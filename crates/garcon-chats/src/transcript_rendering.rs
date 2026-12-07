@@ -6,18 +6,19 @@ use std::path::PathBuf;
 use garcon_base::task_worker::{TaskFailure, TaskWorker, TaskWorkerResult};
 use garcon_ledger::codec::StoredLedgerRow;
 use garcon_stores::shares::{
-    RenderedShareSnapshot, ShareRendering, ShareSnapshotFormat, ShareSnapshotHeader,
+    RenderShareRows, RenderedShareSnapshot, ShareRendering, ShareSnapshotFormat,
+    ShareSnapshotHeader,
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::shares::{render_stored_share, upgrade_share};
+use crate::shares::upgrade_share;
 use crate::transcript_export::{TranscriptExportDocumentRequest, render_stored_export};
 
 pub struct TranscriptRenderingWorker(TaskWorker<RenderTask, StoredLedgerRow, Rendered>);
 
 enum RenderTask {
     Export(TranscriptExportDocumentRequest),
-    Share(ShareSnapshotHeader, u64),
+    Share(ShareSnapshotHeader, u64, RenderShareRows),
     Upgrade(String, ShareSnapshotFormat, PathBuf),
 }
 
@@ -35,8 +36,9 @@ fn render(
         RenderTask::Export(request) => {
             render_stored_export(request, rows, stop).map(Rendered::Export)
         }
-        RenderTask::Share(header, start) => render_stored_share(header, start, rows, stop)
-            .map(|share| Rendered::Share(Some(Box::new(share)))),
+        RenderTask::Share(header, start, render) => {
+            render(header, start, stop).map(|share| Rendered::Share(Some(Box::new(share))))
+        }
         RenderTask::Upgrade(token, format, path) => upgrade_share(&token, format, &path, stop)
             .map(|share| Rendered::Share(share.map(Box::new))),
     }
@@ -84,14 +86,14 @@ impl ShareRendering for TranscriptRenderingWorker {
         &self,
         header: ShareSnapshotHeader,
         content_start_ordinal: u64,
-        rows: Vec<StoredLedgerRow>,
+        render: RenderShareRows,
         signal: Option<&CancellationToken>,
     ) -> TaskWorkerResult<RenderedShareSnapshot> {
         match self
             .0
             .run(
-                RenderTask::Share(header, content_start_ordinal),
-                rows,
+                RenderTask::Share(header, content_start_ordinal, render),
+                Vec::new(),
                 signal,
             )
             .await?

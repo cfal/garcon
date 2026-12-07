@@ -206,7 +206,7 @@ mod tests {
     async fn a_live_cap_change_is_kept_only_after_verification_then_restarts_on_failure() {
         LocalSet::new().run_until(async {
             let session = ClaudeRunningSession::new(ClaudeSessionOptions {
-                agent_session_id: "session-1".into(), session_id: "session-1".into(),
+                agent_session_id: "session-1".into(),
                 chat_id: "chat-1".into(), project_path: ".".into(), model: "synthetic-model[500k]".into(),
                 permission_mode: PermissionMode::Default, thinking_mode: ThinkingMode::None,
                 claude_thinking_mode: None, env_overrides: None,

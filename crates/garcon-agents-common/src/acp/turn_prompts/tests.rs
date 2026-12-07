@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use garcon_cases::{CaseError, replay, unknown};
+use garcon_interface::services::AgentSteerRejectionReason;
 use serde_json::{Value, json};
 use tokio::task::{LocalSet, yield_now};
 use tokio::time::{advance, timeout};
@@ -15,8 +16,10 @@ impl AcpSteeringProtocol for TestSteering {
         result.get("stopReason").and_then(Value::as_str) == Some("cancelled")
     }
 
-    fn refused(&self, error: &AcpRpcError) -> bool {
-        error.has_code(-32001.0)
+    fn rejection_reason(&self, error: &AcpRpcError) -> Option<AgentSteerRejectionReason> {
+        error
+            .has_code(-32001.0)
+            .then_some(AgentSteerRejectionReason::ProviderRejected)
     }
 }
 

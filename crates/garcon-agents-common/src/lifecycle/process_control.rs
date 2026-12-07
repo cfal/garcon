@@ -82,33 +82,68 @@ pub fn probe_executable<T>(
     path: Option<&OsStr>,
     launch: impl FnOnce() -> T,
 ) -> io::Result<T> {
+    let binary = binary.as_ref();
     #[cfg(unix)]
-    {
-        let binary = binary.as_ref();
-        let absent = is_bare(binary)
-            && path.is_some_and(|path| {
-                std::env::split_paths(path).all(|entry| {
-                    std::fs::metadata(path_candidate(entry, binary)).is_err_and(|error| {
-                        matches!(
-                            error.kind(),
-                            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                        )
-                    })
-                })
-            });
-        #[cfg(any(test, feature = "test-support"))]
-        crate::test_support::record_cli_probe(binary, !absent);
-        if absent {
-            return Err(io::Error::from_raw_os_error(libc::ENOENT));
-        }
+    let absent = executable_absent(binary, path);
+    #[cfg(not(unix))]
+    let absent = {
+        let _ = path;
+        false
+    };
+    finish_probe(binary, absent)?;
+    Ok(launch())
+}
+
+pub async fn probe_executable_async(
+    binary: impl AsRef<OsStr>,
+    path: Option<&OsStr>,
+) -> io::Result<()> {
+    let binary = binary.as_ref();
+    #[cfg(unix)]
+    let absent = if is_bare(binary) && path.is_some() {
+        let name = binary.to_owned();
+        let path = path.map(OsStr::to_owned);
+        tokio::task::spawn_blocking(move || executable_absent(&name, path.as_deref()))
+            .await
+            .map_err(io::Error::other)?
+    } else {
+        false
+    };
+    #[cfg(not(unix))]
+    let absent = {
+        let _ = path;
+        false
+    };
+    finish_probe(binary, absent)
+}
+
+fn finish_probe(binary: &OsStr, absent: bool) -> io::Result<()> {
+    #[cfg(any(test, feature = "test-support"))]
+    crate::test_support::record_cli_probe(binary, !absent);
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = binary;
+    #[cfg(unix)]
+    if absent {
+        return Err(io::Error::from_raw_os_error(libc::ENOENT));
     }
     #[cfg(not(unix))]
-    {
-        #[cfg(any(test, feature = "test-support"))]
-        crate::test_support::record_cli_probe(binary.as_ref(), true);
-        let _ = (binary, path);
-    }
-    Ok(launch())
+    let _ = absent;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn executable_absent(binary: &OsStr, path: Option<&OsStr>) -> bool {
+    is_bare(binary)
+        && path.is_some_and(|path| {
+            std::env::split_paths(path).all(|entry| {
+                std::fs::metadata(path_candidate(entry, binary)).is_err_and(|error| {
+                    matches!(
+                        error.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                    )
+                })
+            })
+        })
 }
 
 #[cfg(unix)]

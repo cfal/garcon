@@ -36,7 +36,7 @@ pub struct OpenCodeModelDiscoveryOptions {
     pub discovery_timeout_ms: Option<f64>,
     pub logger: Rc<dyn AgentLogger>,
     pub endpoint: Rc<OpenCodeEndpointCoordinator>,
-    pub is_available: Rc<dyn Fn() -> bool>,
+    pub is_available: Rc<dyn Fn() -> LocalBoxFuture<'static, bool>>,
     pub is_temporarily_unavailable: Rc<dyn Fn() -> bool>,
     pub instance_generation: Rc<dyn Fn() -> u64>,
     pub mark_available: Rc<dyn Fn(u64)>,
@@ -80,7 +80,7 @@ impl OpenCodeModelDiscovery {
     }
 
     pub async fn get_models(self: &Rc<Self>) -> Vec<OpenCodeModelOption> {
-        if !(self.options.is_available)() {
+        if !(self.options.is_available)().await {
             return Vec::new();
         }
         if (self.options.is_temporarily_unavailable)() || self.cache_is_fresh() {

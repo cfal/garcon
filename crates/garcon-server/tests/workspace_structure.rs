@@ -1108,7 +1108,8 @@ fn production_code_does_not_ask_whether_the_thread_is_panicking() {
 }
 
 /// The single-role binaries of ADR-023.
-const THIN_MAINS: [&str; 2] = [
+const THIN_MAINS: [&str; 3] = [
+    "garcon-cli/src/main.rs",
     "garcon-executor/src/main.rs",
     "garcon-controller/src/main.rs",
 ];
@@ -1655,7 +1656,7 @@ const PANIC_SITES: [(&str, [usize; 6]); 33] = [
     ("garcon-base", [0, 0, 7, 0, 0, 2]),
     ("garcon-chats", [0, 0, 6, 0, 0, 1]),
     ("garcon-cli", [0, 0, 2, 0, 0, 0]),
-    ("garcon-contract", [0, 0, 43, 0, 1, 1]),
+    ("garcon-contract", [0, 0, 38, 0, 1, 1]),
     ("garcon-controller", [0, 0, 3, 0, 0, 0]),
     ("garcon-execution", [0, 0, 18, 0, 0, 0]),
     ("garcon-executor", [0, 0, 0, 0, 0, 0]),

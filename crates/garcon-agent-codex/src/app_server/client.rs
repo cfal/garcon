@@ -18,7 +18,7 @@ use garcon_agents_common::lifecycle::process_control::{signal_group, signal_proc
 #[cfg(unix)]
 use garcon_agents_common::lifecycle::process_group::ProcessGroupChild;
 use garcon_agents_common::lifecycle::stdout_frame::{StdoutFrameTooLarge, append_stdout_frame};
-use garcon_agents_common::spawn_failure::spawn_failure_in;
+use garcon_agents_common::spawn_failure::spawn_failure_in_async;
 #[cfg(unix)]
 use garcon_base::log::Logger;
 use garcon_base::{
@@ -311,7 +311,7 @@ mod tests {
                     json!(output)
                 );
                 client
-                    .spawn_with_stdout_cap("bun", &["-e".into(), script], frame.len())
+                    .spawn_with_stdout_cap("bun", &["-e".into(), script], frame.len()).await
                     .unwrap();
                 let process = client.0.state.borrow().process.clone().unwrap();
                 let request = client.pending_request(1, "thread/start", None, None);
@@ -758,7 +758,7 @@ impl CodexAppServerClient {
                 format!("model_catalog_json={}", serde_json::to_string(path)?),
             ]);
         }
-        self.spawn(&resolved.command, &args)?;
+        self.spawn(&resolved.command, &args).await?;
         let initialization = json!({
             "clientInfo":{"name":"garcon","title":"Garcon","version":(options.client_version)()?},
             "capabilities":{"experimentalApi":true,"requestAttestation":false}
@@ -957,11 +957,12 @@ impl CodexAppServerClient {
             .map_err(|_| stdin_unavailable())
     }
 
-    fn spawn(&self, executable: &str, args: &[String]) -> ExecutorResult<()> {
+    async fn spawn(&self, executable: &str, args: &[String]) -> ExecutorResult<()> {
         self.spawn_with_stdout_cap(executable, args, MAX_STDOUT_FRAME_BYTES)
+            .await
     }
 
-    fn spawn_with_stdout_cap(
+    async fn spawn_with_stdout_cap(
         &self,
         executable: &str,
         args: &[String],
@@ -976,14 +977,20 @@ impl CodexAppServerClient {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let env = &self.0.options.env;
-        let spawn_error = |error| {
+        let spawn_error = async |error| {
             let path = env.get("PATH").or_else(|| env.get("Path")).map(OsStr::new);
-            spawn_failure_in(executable, path, error)
+            spawn_failure_in_async(executable, path, error).await
         };
         #[cfg(unix)]
-        let mut owned = ProcessGroupChild::spawn(&mut command).map_err(spawn_error)?;
+        let mut owned = match ProcessGroupChild::spawn(&mut command) {
+            Ok(child) => child,
+            Err(error) => return Err(spawn_error(error).await.into()),
+        };
         #[cfg(windows)]
-        let mut child = command.spawn().map_err(spawn_error)?;
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(error) => return Err(spawn_error(error).await.into()),
+        };
         #[cfg(unix)]
         let (stdin, stdout, stderr) =
             (owned.take_stdin(), owned.take_stdout(), owned.take_stderr());

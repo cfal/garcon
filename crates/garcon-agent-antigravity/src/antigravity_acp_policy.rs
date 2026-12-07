@@ -21,7 +21,10 @@ use garcon_contract::{
     agent_execution::AgentAttachment,
     chat_modes::{PermissionMode, ThinkingMode},
 };
-use garcon_interface::{errors::AgentIntegrationErrorCode as Code, resources::ExecutorResult};
+use garcon_interface::{
+    errors::AgentIntegrationErrorCode as Code, resources::ExecutorResult,
+    services::AgentSteerRejectionReason,
+};
 use garcon_js::trim;
 use serde_json::{Value, json};
 
@@ -350,11 +353,13 @@ impl AcpSteeringProtocol for AntigravitySteering {
             && result.get("usage").is_none_or(Value::is_null)
     }
 
-    fn refused(&self, error: &AcpRpcError) -> bool {
-        error.has_code(-32603.0)
+    fn rejection_reason(&self, error: &AcpRpcError) -> Option<AgentSteerRejectionReason> {
+        // An unanswered permission or question makes the turn temporarily unsteerable.
+        (error.has_code(-32603.0)
             && error
                 .message
-                .contains("answer it or send session/cancel, then send this prompt again")
+                .contains("answer it or send session/cancel, then send this prompt again"))
+        .then_some(AgentSteerRejectionReason::TurnNotSteerable)
     }
 }
 
@@ -362,7 +367,10 @@ pub fn create_antigravity_acp_policy(config: AntigravityConfig) -> AcpAgentPolic
     let mut policy = AcpAgentPolicy::new(ANTIGRAVITY_AGENT_ID, "agy");
     policy.command = Rc::new({
         let config = config.clone();
-        move || config.binary()
+        move || {
+            let config = config.clone();
+            Box::pin(async move { config.binary_async().await })
+        }
     });
     policy.args = Some(vec!["acp".into()]);
     policy.steering = Some(Rc::new(AntigravitySteering));

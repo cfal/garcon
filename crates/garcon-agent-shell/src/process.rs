@@ -59,7 +59,7 @@ mod unix {
                 TerminationSignal, exit_signal_name, signal_group, spawn_in_own_session,
             },
         },
-        spawn_failure::spawn_failure,
+        spawn_failure::spawn_failure_async,
     };
     use tokio::{
         fs,
@@ -117,8 +117,10 @@ mod unix {
         if let Some(environment) = options.environment {
             command.env_clear().envs(environment);
         }
-        let mut child = spawn_in_own_session(&mut command)
-            .map_err(|error| spawn_failure(options.executable, error))?;
+        let mut child = match spawn_in_own_session(&mut command) {
+            Ok(child) => child,
+            Err(error) => return Err(spawn_failure_async(options.executable, error).await.into()),
+        };
         // Only an unwind kills the session; every settled return disarms this after the
         // post-exit escalation below. It stays armed past the leader's reap because
         // descendants keep the group alive through the output drain, the working-directory

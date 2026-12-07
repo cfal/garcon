@@ -11,11 +11,11 @@ pub fn normalize_todo_items(raw: &Value) -> Option<Vec<TodoItem>> {
     coerce_todo_items(raw)
 }
 
-pub fn normalize_tool_input(value: Option<&Opaque>) -> Opaque {
+pub fn normalize_tool_input(value: Option<&Value>) -> Opaque {
     let Some(value) = value else {
         return empty_object();
     };
-    match value.as_value() {
+    match value {
         Value::Null => empty_object(),
         value @ Value::Object(_) => Opaque::from_ref(value),
         Value::String(text) if !text.is_empty() => {

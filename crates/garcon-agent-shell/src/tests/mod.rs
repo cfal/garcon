@@ -1255,6 +1255,37 @@ shell_test!(
 );
 
 shell_test!(
+    fresh_launch_publishes_the_durable_session_before_returning_the_handle,
+    |f| {
+        let command = "while [ ! -e release ]; do sleep 0.01; done; printf settled";
+        f.integration
+            .execution
+            .start(
+                AgentStartRequestV5 {
+                    prompt: command.to_owned(),
+                    ..f.request.clone()
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(f.kinds(), ["session", "started"]);
+        let db = rusqlite::Connection::open(f.session_path().await).unwrap();
+        let content: String = db
+            .query_row(
+                "SELECT json_extract(message, '$.content') FROM records WHERE seq = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(content, command);
+        db.close().unwrap();
+        fs::write(f.root.join("release"), "").await.unwrap();
+        assert_eq!(f.terminal("run-1").await.0, finished("settled"));
+    }
+);
+
+shell_test!(
     publishes_both_captured_streams_only_after_the_process_exits,
     |f| {
         f.integration
@@ -1433,11 +1464,19 @@ async fn fences_shell_admission_while_shutdown_drains_a_native_invocation() {
                 )
                 .await
                 .unwrap();
-            f.integration
-                .execution
-                .start(f.request.clone(), None)
-                .await
-                .unwrap();
+            let mut initial = f.request.clone();
+            initial.context.model = "notes".to_owned();
+            let mut launching = Box::pin(f.integration.execution.start(initial, None));
+            assert!(futures::poll!(&mut launching).is_pending());
+            assert_eq!(
+                f.integration
+                    .execution
+                    .running_sessions(None)
+                    .await
+                    .unwrap()
+                    .len(),
+                1
+            );
             {
                 let mut stop = std::pin::pin!(f.integration.lifecycle.stop());
                 assert!(futures::poll!(&mut stop).is_pending());
@@ -1446,6 +1485,7 @@ async fn fences_shell_admission_while_shutdown_drains_a_native_invocation() {
                 assert_eq!(error.to_string(), "Shell execution has shut down");
                 stop.await.unwrap();
             }
+            launching.await.unwrap();
             assert_eq!(f.ended("run-1"), Some(AgentRunOutcome::Interrupted));
             assert!(f.ended("late-run").is_none());
             assert!(entries(f.root.join("sessions-v1")).is_empty());
@@ -1650,18 +1690,26 @@ async fn a_launch_task_dropped_before_its_first_poll_still_releases_and_settles(
         .run_until(fixture.integration.lifecycle.start())
         .await
         .unwrap();
-    // The launch task is spawned after every await in start, so it has not been polled.
+    // Notes avoid the PATH wait. Polling only the start leaves its admitted task unpolled.
+    let mut request = fixture.request.clone();
+    request.context.model = "notes".to_owned();
     let launching = LocalSet::new();
     launching
-        .run_until(fixture.integration.execution.start(
-            AgentStartRequestV5 {
-                prompt: "printf first".to_owned(),
-                ..fixture.request.clone()
-            },
-            None,
-        ))
-        .await
-        .unwrap();
+        .run_until(async {
+            let mut start = std::pin::pin!(fixture.integration.execution.start(request, None));
+            assert!(futures::poll!(&mut start).is_pending());
+            assert_eq!(
+                fixture
+                    .integration
+                    .execution
+                    .running_sessions(None)
+                    .await
+                    .unwrap()
+                    .len(),
+                1
+            );
+        })
+        .await;
     drop(launching);
     assert!(fixture.ended("run-1").is_none());
     local

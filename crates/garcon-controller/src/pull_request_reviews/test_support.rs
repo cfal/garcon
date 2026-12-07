@@ -828,9 +828,16 @@ impl ArchiveReviewChat for Archive {
 
 /// Waits for spawned work to reach a state, as the original's `until` does.
 pub(super) async fn until(mut check: impl FnMut() -> bool) {
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let mut attempts = 0usize;
         while !check() {
             tokio::task::yield_now().await;
+            attempts += 1;
+            if attempts >= 32 {
+                // Yields OS CPU to background SQLite and Windows symbol-loading threads
+                // without advancing Tokio's paused virtual clock.
+                std::thread::sleep(Duration::from_millis(1));
+            }
         }
     })
     .await

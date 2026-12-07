@@ -30,22 +30,35 @@ use crate::acp::errors::boxed;
 #[cfg(unix)]
 use crate::lifecycle::process_control::signal_process;
 use crate::lifecycle::process_control::spawn_with_child_path;
-use crate::spawn_failure::spawn_failure_in;
+use crate::spawn_failure::spawn_failure_in_async;
 
 type Waited = Shared<LocalBoxFuture<'static, Result<i32, Rc<io::Error>>>>;
 const BUN_STDIN_CHUNK: usize = 4096;
 
 /// `defaultSpawn`: the command over three pipes, in its working directory
 /// and environment.
-pub(super) fn spawn(spec: &AcpSpawnSpec) -> ExecutorResult<Box<dyn AcpProcess>> {
-    let get = |name| {
-        spec.env
-            .get(name)
-            .and_then(Option::as_deref)
-            .map(OsStr::new)
+pub(super) async fn spawn(spec: &AcpSpawnSpec) -> ExecutorResult<Box<dyn AcpProcess>> {
+    let child = match spawn_child(spec) {
+        Ok(child) => child,
+        Err(error) => {
+            let path = path_entry(spec, "PATH").or_else(|| path_entry(spec, "Path"));
+            return Err(spawn_failure_in_async(&spec.command, path, error)
+                .await
+                .into());
+        }
     };
-    let path = get("PATH");
-    let child = spawn_with_child_path(&spec.command, path, |command| {
+    Ok(from_child(child))
+}
+
+fn path_entry<'a>(spec: &'a AcpSpawnSpec, name: &str) -> Option<&'a OsStr> {
+    spec.env
+        .get(name)
+        .and_then(Option::as_deref)
+        .map(OsStr::new)
+}
+
+pub(super) fn spawn_child(spec: &AcpSpawnSpec) -> io::Result<Child> {
+    spawn_with_child_path(&spec.command, path_entry(spec, "PATH"), |command| {
         command
             .args(&spec.args)
             .current_dir(&spec.cwd)
@@ -60,8 +73,6 @@ pub(super) fn spawn(spec: &AcpSpawnSpec) -> ExecutorResult<Box<dyn AcpProcess>> 
             }
         }
     })
-    .map_err(|error| spawn_failure_in(&spec.command, path.or_else(|| get("Path")), error))?;
-    Ok(from_child(child))
 }
 
 pub(super) fn from_child(mut child: Child) -> Box<dyn AcpProcess> {
@@ -446,7 +457,7 @@ mod tests {
                 .map(|(key, value)| (key, Some(value)))
                 .collect(),
         };
-        let mut process = spawn(&spec).unwrap();
+        let mut process = spawn(&spec).await.unwrap();
         let mut stdout = BufReader::new(process.take_stdout().unwrap());
         let mut pid = String::new();
         timeout(Duration::from_secs(3), stdout.read_line(&mut pid))
@@ -535,7 +546,7 @@ mod tests {
                 .map(|(name, value)| (name, Some(value)))
                 .collect(),
         };
-        let mut process = spawn(&spec).unwrap();
+        let mut process = spawn(&spec).await.unwrap();
         let mut stdout = process.take_stdout().unwrap();
         assert_eq!(
             tokio::time::timeout(Duration::from_secs(3), stdout.read_u8())

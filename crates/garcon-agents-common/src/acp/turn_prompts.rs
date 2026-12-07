@@ -9,9 +9,7 @@ use futures::FutureExt;
 use futures::future::{LocalBoxFuture, Shared};
 use garcon_base::event_loop::spawn_started;
 use garcon_interface::resources::ExecutorResult;
-use garcon_interface::services::{
-    AgentSteerFailureOutcome, AgentSteerRejectionReason, AgentSteerResult,
-};
+use garcon_interface::services::{AgentSteerFailureOutcome, AgentSteerResult};
 use garcon_js::json::is_truthy;
 use indexmap::IndexSet;
 use tokio::sync::oneshot;
@@ -339,10 +337,10 @@ impl AcpTurnPrompts {
         if let AcpReply::Error(error) = reply
             && at_send.is_some_and(|overlap| !overlap.acknowledged.get())
             && let Some(rpc) = as_rpc_error(error)
-            && steering.is_some_and(|steering| steering.refused(rpc))
+            && let Some(reason) = steering.and_then(|steering| steering.rejection_reason(rpc))
         {
             return Ok(AgentSteerResult::Rejected {
-                reason: AgentSteerRejectionReason::ProviderRejected,
+                reason,
                 message: rpc.to_string(),
             });
         }

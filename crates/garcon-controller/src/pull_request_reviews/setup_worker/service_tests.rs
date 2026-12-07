@@ -68,8 +68,15 @@ async fn run_state(fixture: &WorkerService) -> Option<State> {
 }
 
 async fn until_async(mut condition: impl AsyncFnMut() -> bool) {
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while !condition().await {}
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let mut attempts = 0usize;
+        while !condition().await {
+            tokio::task::yield_now().await;
+            attempts += 1;
+            if attempts >= 32 {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
     })
     .await
     .expect("the review condition was not reached");

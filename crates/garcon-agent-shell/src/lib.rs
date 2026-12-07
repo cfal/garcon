@@ -1,8 +1,8 @@
 //! Ports `legacy/server-agents/shell/src/index.ts`.
 
 pub mod catalog;
-pub mod execution;
-pub mod native_store;
+mod execution;
+mod native_store;
 pub mod output;
 pub mod process;
 pub mod source;
@@ -46,7 +46,7 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    catalog::{ShellCatalog, is_notes_mode, require_shell},
+    catalog::{ShellCatalog, is_notes_mode, require_shell_async},
     execution::ShellExecution,
     native_store::ShellNativeStore,
 };
@@ -231,7 +231,8 @@ impl AgentConfigurationValidation for ShellConfigurationValidation {
             check_signal(Some(signal))?;
         }
         if !is_notes_mode(&configuration.model) {
-            require_shell(self.0.as_ref(), &configuration.model)?;
+            require_shell_async(self.0.as_ref(), &configuration.model).await?;
+            check_signal(options.as_ref().and_then(|options| options.signal.as_ref()))?;
         }
         if configuration.endpoint.is_some() {
             return Err(AgentIntegrationError::new(
@@ -281,7 +282,11 @@ impl AgentNativeSessionAccess for ShellNativeAccess {
             request.chat.native_session.as_ref(),
             request.chat.agent_session_id.as_deref(),
         )?;
-        drop(self.store.load(session_id, &request.chat.chat_id).await?);
+        self.store
+            .load(session_id, &request.chat.chat_id)
+            .await?
+            .close()
+            .await?;
         Ok(Some(self.store.reference(session_id)?))
     }
 

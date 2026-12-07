@@ -1,41 +1,21 @@
 //! Ports `legacy/server-agents/factory/src/agents/factory/tool-use-converter.ts`.
 
-use garcon_agents_common::shared::normalize_util::{normalize_todo_items, normalize_tool_input};
+use garcon_agents_common::shared::{
+    normalize_util::{normalize_todo_items, normalize_tool_input},
+    tool_use_helpers::{
+        as_number as number, canonicalize_tool_name, first_present, owned_string as string,
+    },
+};
 use garcon_contract::{
     chat_message_coercion::as_optional_changes,
     chat_plan::{TodoItem, TodoStatus},
     chat_types::ToolUseChatMessage as Row,
 };
-use garcon_js::{
-    Number,
-    json::{Opaque, as_number},
-    string_to_number, trim, trim_start,
-};
+use garcon_js::{trim, trim_start};
 use serde_json::Value;
 
-fn string(value: &Value) -> Option<String> {
-    value.as_str().map(str::to_owned)
-}
-
-fn number(value: &Value) -> Option<Number> {
-    let value = as_number(value).or_else(|| value.as_str().map(string_to_number))?;
-    value.is_finite().then_some(Number(value))
-}
-
 fn first<'a>(input: &'a Value, keys: &[&str]) -> &'a Value {
-    keys.iter()
-        .find_map(|key| input.get(*key).filter(|value| !value.is_null()))
-        .unwrap_or(&Value::Null)
-}
-
-fn canonicalize(name: &str) -> String {
-    trim(name)
-        .to_lowercase()
-        .chars()
-        .filter(|character| {
-            !matches!(character, '_' | '-') && !trim(character.encode_utf8(&mut [0; 4])).is_empty()
-        })
-        .collect()
+    first_present(keys.iter().map(|key| input.get(*key)))
 }
 
 fn parse_todo_string(raw: &str) -> Option<Vec<TodoItem>> {
@@ -91,9 +71,9 @@ pub fn convert_factory_tool_use(timestamp: &str, part: &Value) -> Row {
         timestamp: timestamp.clone(),
         tool_id: tool_id.clone(),
         raw_name: raw_name.to_owned(),
-        input: normalize_tool_input(Some(&Opaque::from_value(raw.clone()))),
+        input: normalize_tool_input(Some(raw)),
     };
-    match canonicalize(raw_name).as_str() {
+    match canonicalize_tool_name(raw_name).as_str() {
         "execute" | "bash" | "executecli" => {
             let Some(command) = field(&["command", "cmd"]) else {
                 return unknown();

@@ -49,6 +49,7 @@ impl Fixture {
                 executable.as_os_str(),
                 AbortSignal::new(),
                 &TaskTracker::new(),
+                SessionIdentityPlugin::default(),
             )
             .await
         })

@@ -253,7 +253,7 @@ async fn persists_unique_snippet_aliases_and_removes_an_alias_on_update() {
                 .update(
                     A.into(),
                     preamble(A).definition,
-                    EPOCH.into(),
+                    CatalogTimestamp::fixture(EPOCH),
                     1,
                     || Ok(()),
                     no_references(),

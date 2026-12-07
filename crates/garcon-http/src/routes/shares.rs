@@ -13,7 +13,7 @@ use garcon_base::{
     errors::{ErrorInput, js_string},
     event_loop::spawn_started,
 };
-use garcon_chats::{metadata_store::MetadataIndex, store::ChatRegistry};
+use garcon_chats::{metadata_store::MetadataIndex, shares::render_share_rows, store::ChatRegistry};
 use garcon_contract::{
     chat_id::ChatId,
     share_types::{
@@ -234,7 +234,12 @@ async fn post_share(
                     content_start_ordinal: capture.content_start_ordinal,
                 };
                 deps.shares
-                    .publish(chat, publication, capture.rows, Some(signal))
+                    .publish(
+                        chat,
+                        publication,
+                        render_share_rows(capture.rows),
+                        Some(signal),
+                    )
                     .await
             },
             Some(TranscriptReadSignal::new(signal)),

@@ -47,7 +47,7 @@ pub async fn run_antigravity_models(
     config: &AntigravityConfig,
     deadline: Duration,
 ) -> ExecutorResult<AntigravityCliResult> {
-    let binary = config.binary()?;
+    let binary = config.binary_async().await?;
     let env = child_environment(config, &Default::default())?;
     let shutdown = config.shutdown.as_ref();
     let _admitted = shutdown.map(AcpShutdown::admit).transpose()?;

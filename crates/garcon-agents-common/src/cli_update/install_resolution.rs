@@ -5,7 +5,7 @@ use regress::Regex;
 use serde::Serialize;
 
 use super::{
-    cli_probe::{find_executable, is_executable_file, probe_cli_version},
+    cli_probe::{find_executable_async, is_executable_file_async, probe_cli_version},
     cli_version::compare_cli_versions,
     installer_environment::Environment,
 };
@@ -124,10 +124,11 @@ pub async fn resolve_cli_installation(
             vec!["i".into(), "-g".into(), format!("{package}@latest")],
             "bun-global".into(),
             &context,
-        );
+        )
+        .await;
     } else if normalized.iter().any(|path| is_pnpm_global_path(path)) {
         let mut args = vec!["add".into(), "-g".into()];
-        if let Some(pnpm) = find_executable("pnpm", context.env)
+        if let Some(pnpm) = find_executable_async("pnpm", context.env).await
             && let Some(version) = probe_cli_version(&pnpm, context.env, TOOL_PROBE_TIMEOUT).await
             && compare_cli_versions(&version, "10.4.0").is_some_and(|order| order >= 0.0)
         {
@@ -140,7 +141,8 @@ pub async fn resolve_cli_installation(
             args,
             "pnpm-global".into(),
             &context,
-        );
+        )
+        .await;
     } else if normalized.iter().any(|path| is_yarn_global_path(path)) {
         package_manager_installation(
             &mut installation,
@@ -148,7 +150,8 @@ pub async fn resolve_cli_installation(
             vec!["global".into(), "add".into(), format!("{package}@latest")],
             "yarn-global".into(),
             &context,
-        );
+        )
+        .await;
     } else if let Some(prefix) = npm_prefix {
         let lock = format!("npm-global:{}", normalize_command_path(&prefix));
         package_manager_installation(
@@ -164,21 +167,22 @@ pub async fn resolve_cli_installation(
             ],
             lock,
             &context,
-        );
+        )
+        .await;
     } else if let Some(keg) = homebrew_keg_from_command_path(&paths.real) {
         homebrew_installation(&mut installation, keg, &context).await;
     }
     installation
 }
 
-fn package_manager_installation(
+async fn package_manager_installation(
     installation: &mut CliInstallation,
     (method, tool): (Method, &str),
     args: Vec<String>,
     lock_key: String,
     context: &CliInstallContext<'_>,
 ) {
-    let executable = find_executable(tool, context.env);
+    let executable = find_executable_async(tool, context.env).await;
     let action = update_action(
         executable.as_deref().unwrap_or(tool),
         tool,
@@ -208,10 +212,10 @@ async fn homebrew_installation(
     context: &CliInstallContext<'_>,
 ) {
     let keg_brew = Path::new(&keg.prefix).join("bin").join("brew");
-    let brew = if tokio::fs::metadata(&keg_brew).await.is_ok() && is_executable_file(&keg_brew) {
+    let brew = if is_executable_file_async(&keg_brew).await {
         Some(keg_brew.to_string_lossy().into_owned())
     } else {
-        find_executable("brew", context.env)
+        find_executable_async("brew", context.env).await
     };
     let mut args = vec!["upgrade".into()];
     if keg.cask {
@@ -265,7 +269,7 @@ fn normalize_command_path(command_path: &str) -> String {
 }
 
 async fn resolve_command_paths(command: &str, env: &Environment) -> Option<CliCommandPaths> {
-    let resolved = find_executable(command, env)?;
+    let resolved = find_executable_async(command, env).await?;
     let real = tokio::fs::canonicalize(&resolved).await.ok()?;
     Some(CliCommandPaths {
         resolved,
