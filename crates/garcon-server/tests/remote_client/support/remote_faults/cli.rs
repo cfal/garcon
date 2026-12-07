@@ -6,13 +6,13 @@ use garcon_cli::{
     garcon_client::GarconClient,
 };
 use garcon_contract::cli_runtime_paths::RuntimeSelection;
-use garcon_execution::{
+use garcon_link::{message_session::SessionError, rpc_lane::RpcLane, rpc_protocol::method};
+use garcon_remote_client::{
     executor_manager_ports::BindReverseRequests,
     remote_client::cli_dispatcher::{
         CliDispatchAccess, ControllerCliDispatcher, ControllerCliRoutes,
     },
 };
-use garcon_link::{message_session::SessionError, rpc_lane::RpcLane, rpc_protocol::method};
 
 pub const CONTROLLER: &str = "controller";
 

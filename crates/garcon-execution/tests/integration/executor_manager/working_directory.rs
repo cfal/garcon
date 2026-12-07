@@ -1,3 +1,5 @@
+use std::{cell::RefCell, rc::Rc};
+
 use garcon_chats::store::{ChatRegistry, NewChatRegistryEntry};
 use garcon_contract::{
     chat_id::parse_chat_id, command_output::CommandWorkingDirectory,
@@ -18,7 +20,9 @@ use garcon_ledger::{
     store::{InitializeViewInput, TranscriptLedgerStore},
 };
 
-use super::{LocalSet, Rc, RefCell, Value, fixture, json};
+use garcon_remote_client::executor_manager_fixture::fixture;
+use serde_json::{Value, json};
+use tokio::task::LocalSet;
 
 #[derive(Default)]
 struct Notices(RefCell<Vec<Value>>);

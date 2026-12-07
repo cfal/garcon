@@ -17,9 +17,9 @@ use garcon_js::{Number, number_to_string, trim, utf16};
 use crate::{
     catalog_service::{AgentCatalogService, ModelImageSupport},
     command_validation_error::CommandValidationError,
-    directory::AgentDirectory,
     types::{ExecutionOperationResult, QueuedAttachmentAdmissionPort},
 };
+use garcon_remote_client::directory::AgentDirectory;
 
 pub enum FileAttachmentAdmission {
     Accepted,

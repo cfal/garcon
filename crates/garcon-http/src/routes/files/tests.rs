@@ -7,9 +7,6 @@ use garcon_contract::{
     api_providers::ApiProviderModelDiscoveryResponse, chat_id::parse_chat_id,
     executors::LOCAL_EXECUTOR_ID, preambles::ChatPreambleSelection,
 };
-use garcon_execution::{
-    executor_manager::ExecutorManagerOptions, remote_client::RemoteExecutorClientFactory,
-};
 use garcon_interface::{
     abort_signal::AbortSignal,
     execution_runtime::{
@@ -20,6 +17,9 @@ use garcon_interface::{
     git::{ExecutionGhService, ExecutionGitService},
     integration::AgentIntegration,
     terminals::ExecutionTerminalService,
+};
+use garcon_remote_client::{
+    executor_manager::ExecutorManagerOptions, remote_client::RemoteExecutorClientFactory,
 };
 use garcon_stores::executors::config_store::ExecutorConfigStore;
 use http::Request;

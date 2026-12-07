@@ -11,16 +11,16 @@ use garcon_base::{
 };
 use garcon_cli::discovery::{RuntimeDiscoveryOptions, discover_runtime};
 use garcon_contract::cli_runtime_paths::RuntimeSelection;
-use garcon_execution::{
-    executor_manager_ports::{CreateRemoteExecutor, RemoteExecutorFactory},
-    remote_client::RemoteExecutorClientFactory,
-};
 use garcon_interface::{errors::AgentDeliveryOutcome, execution_runtime::ExecutorAvailability};
 use garcon_js::json::{Opaque, parse};
 use garcon_link::{
     link_handshake::LinkRole,
     rpc::{ExecutorRpc, RpcCallOptions},
     websocket_link::{WebSocketLink, WebSocketLinkOptions},
+};
+use garcon_remote_client::{
+    executor_manager_ports::{CreateRemoteExecutor, RemoteExecutorFactory},
+    remote_client::RemoteExecutorClientFactory,
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -308,7 +308,7 @@ fn remote_client(
     link: Rc<WebSocketLink>,
     id: &str,
     report_setup_error: Rc<dyn Fn(&str)>,
-) -> Rc<dyn garcon_execution::executor_manager_ports::ManagedRemoteExecutor> {
+) -> Rc<dyn garcon_remote_client::executor_manager_ports::ManagedRemoteExecutor> {
     RemoteExecutorClientFactory
         .create(CreateRemoteExecutor {
             executor_id: id.into(),

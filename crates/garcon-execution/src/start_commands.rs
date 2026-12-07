@@ -64,8 +64,6 @@ use crate::{
         CommandSupport, accepted_record, assert_content, idempotency_conflict, validation,
     },
     command_validation_error::CommandValidationError,
-    directory::AgentDirectory,
-    executor_manager::ExecutorManager,
     preamble_selection::StoredPreambleSelection,
     runtime_router::RegisteredTurnRunner,
     session_settings_service::{AgentConfigurationInput, AgentSessionSettingsService},
@@ -78,6 +76,7 @@ use crate::{
         ExecutionOperationResult,
     },
 };
+use garcon_remote_client::{directory::AgentDirectory, executor_manager::ExecutorManager};
 
 #[derive(Clone)]
 pub struct ChatStartInput {

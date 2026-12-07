@@ -10,7 +10,7 @@ use garcon_contract::{
         parse_update_executor_request,
     },
 };
-use garcon_execution::executor_manager::{ExecutorManager, ExecutorSnapshotWire};
+use garcon_remote_client::executor_manager::{ExecutorManager, ExecutorSnapshotWire};
 use garcon_stores::executors::{
     config_store::{ExecutorConfigStore, RemoteExecutorConnection},
     public_url::request_public_url,

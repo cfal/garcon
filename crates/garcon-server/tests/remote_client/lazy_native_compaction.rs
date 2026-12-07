@@ -22,8 +22,9 @@ use garcon_contract::{
     preambles::ChatPreambleSelection,
 };
 use garcon_execution::{
-    agent_registry::{AdoptionChatRegistry, AgentRegistry, AgentRegistryOptions},
-    directory::{AgentDirectory, ExecutionIntegrationDirectory},
+    agent_registry::{
+        AdoptionChatRegistry, AdoptionIntegrations, AgentRegistry, AgentRegistryOptions,
+    },
     file_mentions_port::ResolveFileMentions,
     runtime_router::{
         AgentRuntimeRouterOptions, LaunchContext, RegisteredTurnRunner,
@@ -60,6 +61,7 @@ use garcon_ledger::{
     sqlite_operations::LedgerResult,
     store::{InitializeViewInput, TranscriptLedgerStore},
 };
+use garcon_remote_client::directory::{AgentDirectory, ExecutionIntegrationDirectory};
 use garcon_runtime::agents::integration_host::{
     IntegrationHostFactory, IntegrationHostFactoryOptions,
 };
@@ -332,7 +334,7 @@ async fn check_sources(
         let adoption = Rc::new(TranscriptAdoptionService::new(TranscriptAdoptionOptions {
             store: store.clone(),
             registry: Rc::new(AdoptionChatRegistry::new(chats.clone())),
-            integrations: directory.clone(),
+            integrations: Rc::new(AdoptionIntegrations::new(directory.clone())),
             frozen_history: Rc::new(NoCarryover),
             clock: None,
             logger: None,

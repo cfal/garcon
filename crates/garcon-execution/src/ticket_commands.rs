@@ -26,13 +26,13 @@ use garcon_contract::{
     tickets::{TicketSource, TicketWriteResult},
     transcript_notice_details::TranscriptNoticeDetail,
 };
-use garcon_execution::{executor_manager::ExecutorManager, ticket_project::resolve_ticket_project};
 use garcon_interface::abort_signal::AbortSignal;
 use garcon_js::clock::to_iso_string;
 use garcon_ledger::{
     service::{TranscriptLedgerService, TranscriptNoticeInput},
     sqlite_operations::LedgerResult,
 };
+use garcon_remote_client::executor_manager::ExecutorManager;
 use garcon_stores::tickets::{
     contracts::{TicketAuthority, markup_ticket_context},
     errors::ticket_error,
@@ -42,8 +42,10 @@ use garcon_stores::tickets::{
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use crate::ticket_project::resolve_ticket_project;
+
 #[derive(Clone)]
-pub(crate) struct TicketCommandController {
+pub struct TicketCommandController {
     context: AgentCommandContext,
     replies: AgentCommandReplies,
     chats: Rc<ChatRegistry>,
@@ -53,7 +55,7 @@ pub(crate) struct TicketCommandController {
 }
 
 impl TicketCommandController {
-    pub(crate) fn new(
+    pub fn new(
         context: AgentCommandContext,
         chats: Rc<ChatRegistry>,
         ledger: Rc<TranscriptLedgerService>,

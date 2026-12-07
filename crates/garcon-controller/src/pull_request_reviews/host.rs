@@ -13,8 +13,8 @@ use garcon_contract::{
     execution_defaults::{is_permission_mode_supported, is_thinking_mode_supported},
     scheduled_prompts::NewChatScheduledPromptTarget,
 };
-use garcon_execution::directory::AgentDirectory;
 use garcon_interface::resources::ExecutorResult;
+use garcon_remote_client::directory::AgentDirectory;
 use garcon_stores::{
     api_providers::store::ApiProviderStore, pull_request_reviews::errors::review_invalid,
 };

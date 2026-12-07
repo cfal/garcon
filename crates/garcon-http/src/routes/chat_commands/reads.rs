@@ -10,12 +10,12 @@ use garcon_contract::{
     native_session_lookup::{NativeSessionLookupResponse, parse_native_session_lookup_request},
     project_resolution::{ProjectResolution, ProjectUnavailableReason},
 };
-use garcon_execution::executor_manager::ExecutorManager;
 use garcon_interface::{
     execution_runtime::{ExecutionProjectInspectRequest, ExecutionProjectInspectResponse},
     resources::{ExecutorCallOptions, ExecutorResult},
 };
 use garcon_js::trim;
+use garcon_remote_client::executor_manager::ExecutorManager;
 use http::{Method, Response, StatusCode};
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;

@@ -14,7 +14,7 @@ use garcon_ledger::{
     sqlite_operations::LedgerResult,
 };
 
-use crate::directory::AgentDirectory;
+use garcon_remote_client::directory::AgentDirectory;
 
 pub struct AdoptionChatRegistry(Rc<ChatRegistry>);
 
@@ -75,13 +75,21 @@ pub(crate) fn registered_transcript_chat(
     }
 }
 
-impl TranscriptAdoptionIntegrations for AgentDirectory {
+pub struct AdoptionIntegrations(Rc<AgentDirectory>);
+
+impl AdoptionIntegrations {
+    pub fn new(directory: Rc<AgentDirectory>) -> Self {
+        Self(directory)
+    }
+}
+
+impl TranscriptAdoptionIntegrations for AdoptionIntegrations {
     fn require(
         &self,
         agent_id: &str,
         executor_id: Option<&str>,
     ) -> LedgerResult<LegacyHistoryIntegration> {
-        let integration = AgentDirectory::require(self, agent_id, executor_id)?;
+        let integration = self.0.require(agent_id, executor_id)?;
         Ok(LegacyHistoryIntegration {
             agent_id: integration.descriptor.id.clone(),
             settings: integration.settings.clone(),

@@ -1,5 +1,5 @@
 use super::*;
-use crate::reference_writes::ExecutorReferenceWrites;
+use garcon_remote_client::reference_writes::ExecutorReferenceWrites;
 
 fn selection(prompt: &ScheduledPrompt) -> Option<&ScheduledPromptExecutionSelection> {
     match &prompt.target {

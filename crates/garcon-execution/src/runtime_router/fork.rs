@@ -25,7 +25,6 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    directory::AgentDirectory,
     fork_chat::{ForkSessionRequest, ForkSessions},
     fork_native_history_reader::{ForkNativeHistoryInput, read_forked_native_history},
     integration_chat_reference::to_agent_chat_reference,
@@ -36,6 +35,7 @@ use crate::{
     },
     types::ExecutionOperationResult,
 };
+use garcon_remote_client::directory::AgentDirectory;
 
 use super::preparation::{execution_configuration, validate_endpoint_with_signal};
 

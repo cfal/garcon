@@ -16,9 +16,10 @@ use garcon_ledger::{
 };
 
 use crate::{
-    directory::AgentDirectory, integration_chat_reference::to_agent_chat_reference,
-    session_types::NativeForkCleanup, types::ExecutionOperationResult,
+    integration_chat_reference::to_agent_chat_reference, session_types::NativeForkCleanup,
+    types::ExecutionOperationResult,
 };
+use garcon_remote_client::directory::AgentDirectory;
 
 pub struct ForkNativeHistoryInput<'a> {
     pub target_chat_id: &'a str,

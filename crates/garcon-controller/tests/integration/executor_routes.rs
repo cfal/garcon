@@ -5,13 +5,13 @@ use garcon_controller::{
     config::{ConfigEnvironment, parse_server_config},
     server::Controller,
 };
-use garcon_execution::{
-    executor_manager::{ExecutorManager, ExecutorManagerOptions},
-    remote_client::RemoteExecutorClientFactory,
-};
 use garcon_http::{
     http_route_types::HttpRouteContext,
     routes::executors::{ExecutorManagementOperation, ExecutorManagementRoutes},
+};
+use garcon_remote_client::{
+    executor_manager::{ExecutorManager, ExecutorManagerOptions},
+    remote_client::RemoteExecutorClientFactory,
 };
 use garcon_stores::executors::config_store::ExecutorConfigStore;
 use serde_json::{Value, json};

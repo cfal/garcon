@@ -4,10 +4,10 @@ use garcon_ledger::contracts::transcript_view_id;
 
 use crate::{
     control_state::StoredControlInputEntry,
-    directory::AgentDirectory,
     transcript_notice_writer::{AppendTranscriptNotice, TranscriptNoticeInput},
     types::ExecutionOperationResult,
 };
+use garcon_remote_client::directory::AgentDirectory;
 
 pub fn chat_execution_policy(
     chats: &ChatRegistry,

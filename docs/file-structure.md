@@ -27,6 +27,12 @@ docs/rust/                 Port decisions, map, rules, benchmarks and research
 The native crates follow the boundaries below; [docs/rust/MAP.md](rust/MAP.md) maps
 each original module to its crate.
 
+`crates/garcon-execution` owns chat execution policy and embedded ticket commands.
+`crates/garcon-remote-client` owns the controller's executor directory, remote
+runtime adapters, reconnect handling, reverse CLI dispatch and executor reference
+guards. It uses `garcon-link` without depending directly on chat state or the
+transcript ledger.
+
 Cargo commands for the shipped backend run from the repository root.
 The native app uses the same toolchain but keeps its own Cargo workspace and lock file.
 
@@ -46,7 +52,8 @@ crates/
   garcon-executor/               Worker composition, provider roster, RPC handlers, CLI gateway
   garcon-cli/                    Command-line client
   garcon-http/                   Browser HTTP routes and WebSockets, controller CLI dispatch
-  garcon-execution/              Chat execution, queues, executor orchestration, remote client
+  garcon-execution/              Chat execution, queues, commands, schedules, handoffs
+  garcon-remote-client/          Remote executor RPC client, continuity, target manager
   garcon-chats/                  Chat registry, metadata, carryover, ownership journal
   garcon-ledger/                 Authoritative per-chat SQLite transcript
   garcon-stores/                 Other workspace stores; tickets and reviews on SQLite workers
@@ -112,9 +119,9 @@ Agent-specific integrations remain in `legacy/server-agents/<id>/`. Browser/serv
 
 The Rust names behind the list above: `ExecutionRuntimeApi` is
 `garcon_interface::execution_runtime::ExecutionRuntimeApi`, implemented by the
-runtime and by the remote client in `crates/garcon-execution/src/remote_client/`;
+runtime and by the remote client in `crates/garcon-remote-client/src/remote_client/`;
 `garcon_executor::Executor` is the worker's only public entry; and
-`garcon_execution::executor_manager::ExecutorManager` with
+`garcon_remote_client::executor_manager::ExecutorManager` with
 `garcon_stores::executors::config_store::ExecutorConfigStore` configures the
 controller's targets.
 

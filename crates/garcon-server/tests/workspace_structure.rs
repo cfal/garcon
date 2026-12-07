@@ -24,8 +24,14 @@ fn role(package: &str) -> Option<Role> {
         "garcon-base" | "garcon-cases" | "garcon-contract" | "garcon-interface" | "garcon-ipc"
         | "garcon-js" | "garcon-link" | "garcon-outbound" | "garcon-tls" => Some(Role::Shared),
         "garcon-executor" | "garcon-runtime" | "garcon-agents-common" => Some(Role::Executor),
-        "garcon-controller" | "garcon-stores" | "garcon-ledger" | "garcon-search"
-        | "garcon-chats" | "garcon-execution" | "garcon-http" => Some(Role::Controller),
+        "garcon-controller"
+        | "garcon-stores"
+        | "garcon-ledger"
+        | "garcon-search"
+        | "garcon-chats"
+        | "garcon-execution"
+        | "garcon-http"
+        | "garcon-remote-client" => Some(Role::Controller),
         "garcon-cli" => Some(Role::Client),
         "garcon-server" | "garcon-bench" => Some(Role::Composition),
         name if name.starts_with("garcon-agent-") => Some(Role::Executor),
@@ -223,6 +229,7 @@ fn every_workspace_crate_has_a_role_and_respects_it() {
                     | ("garcon-agents-common", "reqwest")
                     | ("garcon-contract", "async-trait" | "tokio-util")
                     | ("garcon-stores", "garcon-link")
+                    | ("garcon-execution", "garcon-link")
                     | (
                         "garcon-base",
                         "rustls" | "rustls-pki-types" | "webpki-roots"
@@ -232,6 +239,13 @@ fn every_workspace_crate_has_a_role_and_respects_it() {
             }
             if !members.contains(&dependency_id) {
                 continue;
+            }
+            if name == "garcon-remote-client"
+                && dependency != name
+                && dependency != "garcon-stores"
+                && role(dependency) != Some(Role::Shared)
+            {
+                violations.push(format!("{name} depends on controller crate {dependency}"));
             }
             if let Some(to) = role(dependency)
                 && !may_depend_on(from, to)
@@ -1210,7 +1224,7 @@ fn codex_groups_integration_tests_except_process_isolated_fixtures() {
 /// Integration-test binaries in each workspace crate. Each links its crate and
 /// dev-dependencies once more, so a crate gains or loses one only on purpose,
 /// in the commit that updates this table.
-const TEST_BINARIES: [(&str, usize); 34] = [
+const TEST_BINARIES: [(&str, usize); 35] = [
     ("garcon-agent-amp", 5),
     ("garcon-agent-antigravity", 3),
     ("garcon-agent-claude", 5),
@@ -1240,6 +1254,7 @@ const TEST_BINARIES: [(&str, usize); 34] = [
     ("garcon-ledger", 3),
     ("garcon-link", 5),
     ("garcon-outbound", 0),
+    ("garcon-remote-client", 1),
     ("garcon-runtime", 3),
     ("garcon-search", 2),
     ("garcon-server", 4),
@@ -1300,32 +1315,8 @@ fn every_crate_records_its_integration_test_binaries_in_the_table() {
     );
 }
 
-/// Unit-test modules that a crate's `src/` loads from its `tests/` through
-/// `#[path]`, as (declaring file, module file). Moving one beside the source
-/// it tests removes its entry; nothing else crosses between a crate's source
-/// and its tests that way, and `tests/` never loads `src/` modules.
-const SOURCE_MODULES_FROM_TESTS: [(&str, &str); 5] = [
-    (
-        "garcon-execution/src/remote_client/mod.rs",
-        "garcon-execution/tests/support/remote_client_cleanup_tests.rs",
-    ),
-    (
-        "garcon-execution/src/remote_client/mod.rs",
-        "garcon-execution/tests/support/remote_client_producer_tests.rs",
-    ),
-    (
-        "garcon-execution/src/remote_client/mod.rs",
-        "garcon-execution/tests/support/remote_client_sessions_tests.rs",
-    ),
-    (
-        "garcon-execution/src/remote_client/mod.rs",
-        "garcon-execution/tests/support/remote_client_wire_cases.rs",
-    ),
-    (
-        "garcon-runtime/src/git/mod.rs",
-        "garcon-runtime/tests/support/git_fixture.rs",
-    ),
-];
+/// No exceptions to the boundary between a crate's `src/` and `tests/` modules.
+const SOURCE_MODULES_FROM_TESTS: &[(&str, &str)] = &[];
 
 const NESTED_PATH_REJECTION: &str = "declares a #[path] module inside or as an inline module, \
      which the boundary check does not resolve; declare it at file level";
@@ -1648,7 +1639,7 @@ const PANIC_SITE_KINDS: [&str; 6] = [
 /// arguments and constants included. Every site is a reviewed internal
 /// invariant; the table changes only on purpose, in the commit that adds or
 /// removes one.
-const PANIC_SITES: [(&str, [usize; 6]); 32] = [
+const PANIC_SITES: [(&str, [usize; 6]); 33] = [
     ("garcon-agent-amp", [0, 0, 0, 0, 0, 0]),
     ("garcon-agent-antigravity", [0, 0, 2, 0, 0, 0]),
     ("garcon-agent-claude", [0, 0, 5, 0, 0, 0]),
@@ -1673,7 +1664,7 @@ const PANIC_SITES: [(&str, [usize; 6]); 32] = [
     ("garcon-cli", [0, 0, 2, 0, 0, 0]),
     ("garcon-contract", [0, 0, 38, 0, 1, 1]),
     ("garcon-controller", [0, 0, 3, 0, 0, 0]),
-    ("garcon-execution", [0, 0, 19, 0, 0, 1]),
+    ("garcon-execution", [0, 0, 18, 0, 0, 0]),
     ("garcon-executor", [0, 0, 0, 0, 0, 0]),
     ("garcon-http", [0, 0, 20, 0, 0, 2]),
     ("garcon-interface", [0, 0, 0, 0, 0, 0]),
@@ -1682,6 +1673,7 @@ const PANIC_SITES: [(&str, [usize; 6]); 32] = [
     ("garcon-ledger", [0, 0, 5, 0, 0, 1]),
     ("garcon-link", [0, 0, 23, 0, 0, 1]),
     ("garcon-outbound", [0, 0, 0, 0, 0, 0]),
+    ("garcon-remote-client", [0, 0, 1, 0, 0, 1]),
     ("garcon-runtime", [0, 0, 13, 0, 0, 1]),
     ("garcon-search", [0, 0, 3, 0, 0, 0]),
     ("garcon-server", [0, 0, 0, 0, 0, 0]),

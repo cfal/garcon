@@ -6,12 +6,10 @@ use garcon_contract::{
     agent_integration::AgentDescriptor, error_codes::ErrorCode, executors::AgentExecutionTarget,
     scheduled_prompts::NewChatScheduledPromptTarget,
 };
-use garcon_execution::{
-    directory::{AgentDirectory, ExecutionIntegrationDirectory},
-    types::ExecutionOperationResult,
-};
+use garcon_execution::types::ExecutionOperationResult;
 use garcon_interface::integration::AgentIntegration;
 use garcon_js::SystemClock;
+use garcon_remote_client::directory::{AgentDirectory, ExecutionIntegrationDirectory};
 use garcon_stores::api_providers::{
     access::ApiProviderAccess, assignments::ApiProviderAssignmentStore,
     service::ApiProviderService, store::ApiProviderStore,

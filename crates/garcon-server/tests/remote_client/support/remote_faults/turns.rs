@@ -22,8 +22,6 @@ use garcon_contract::{
 use garcon_execution::{
     agent_registry::{AgentRegistry, AgentRegistryOptions},
     command_ledger::CommandLedger,
-    directory::{AgentDirectory, ExecutionIntegrationDirectory},
-    executor_manager_ports::ManagedRemoteExecutor,
     file_mentions_port::ResolveFileMentions,
     runtime_router::{
         AgentRuntimeRouterOptions, LaunchContext, RegisteredTurnRunner,
@@ -46,6 +44,10 @@ use garcon_ledger::{
     sqlite_operations::LedgerResult,
     store::{InitializeViewInput, LedgerKey, TranscriptLedgerStore, TranscriptReadSignal},
     view_reader::TranscriptViewAdoption,
+};
+use garcon_remote_client::{
+    directory::{AgentDirectory, ExecutionIntegrationDirectory},
+    executor_manager_ports::ManagedRemoteExecutor,
 };
 use garcon_stores::api_providers::{
     access::ApiProviderAccess, assignments::ApiProviderAssignmentStore,

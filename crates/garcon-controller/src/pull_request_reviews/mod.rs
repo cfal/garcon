@@ -3,8 +3,8 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_execution::executor_manager::ExecutorManager;
 use garcon_interface::{git::ExecutionGhService, resources::ExecutorResult};
+use garcon_remote_client::executor_manager::ExecutorManager;
 
 pub mod commands;
 pub mod host;

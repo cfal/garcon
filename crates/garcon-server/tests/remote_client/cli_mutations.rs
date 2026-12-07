@@ -27,11 +27,6 @@ use garcon_contract::{
     preambles::ChatPreambleSelection,
     server_runtime::CliContext,
 };
-use garcon_execution::{
-    executor_manager::{ExecutorManager, ExecutorManagerOptions},
-    executor_manager_ports::BindReverseRequests,
-    remote_client::RemoteExecutorClientFactory,
-};
 use garcon_http::{
     cli_listener::{CliListener, CliListenerOptions},
     compose_routes::{RouteMap, compose_routes},
@@ -40,6 +35,11 @@ use garcon_http::{
     routes::{
         executors::create_executor_management_routes, session_name::create_session_name_routes,
     },
+};
+use garcon_remote_client::{
+    executor_manager::{ExecutorManager, ExecutorManagerOptions},
+    executor_manager_ports::BindReverseRequests,
+    remote_client::RemoteExecutorClientFactory,
 };
 use garcon_stores::{executors::config_store::ExecutorConfigStore, settings::SettingsStore};
 use remote_faults::{

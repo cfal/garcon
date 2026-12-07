@@ -25,7 +25,6 @@ use garcon_contract::{
     git_request_validation::validate_git_request,
 };
 use garcon_execution::{
-    executor_manager::ExecutorManager,
     generation_config_source::{
         GenerationDiscoveryAgents, resolve_generation_context_for_selection,
     },
@@ -40,6 +39,7 @@ use garcon_interface::{
     resources::ExecutorCallOptions,
 };
 use garcon_js::trim;
+use garcon_remote_client::executor_manager::ExecutorManager;
 use garcon_stores::settings::SettingsStore;
 use http::{Method, StatusCode};
 use serde_json::{Value, json};

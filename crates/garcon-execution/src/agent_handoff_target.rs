@@ -28,10 +28,10 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     catalog_service::{AgentCatalogService, AgentModelQuery, CatalogQuerySignal},
     command_project_path::resolve_start_project_path,
-    directory::AgentDirectory,
     execution_planning::to_agent_endpoint_selection,
     types::ExecutionOperationResult,
 };
+use garcon_remote_client::directory::AgentDirectory;
 
 pub type InspectHandoffProject =
     dyn Fn(

@@ -23,7 +23,6 @@ use garcon_contract::{
     ws_events::ScheduledPromptsInvalidatedMessage,
 };
 use garcon_execution::{
-    directory::AgentDirectory,
     registered_execution_commands::chat_execution_policy,
     scheduled_prompts::{
         dispatcher::{ScheduledPromptCommands, ScheduledPromptDispatcher},
@@ -43,6 +42,7 @@ use garcon_http::{
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::Clock;
+use garcon_remote_client::directory::AgentDirectory;
 use garcon_stores::{
     preambles::{
         matching::NewChatPreambleContext, selection::resolve_new_chat_preamble_selection,

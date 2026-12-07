@@ -4,12 +4,11 @@ use std::rc::Rc;
 
 use garcon_base::{
     domain_error::DomainError,
+    operation_result::ExecutionOperationResult,
     reference_retention::{ReferenceLease, ReferenceWrites, RetainReferences},
 };
 use garcon_contract::{error_codes::ErrorCode, executors::LOCAL_EXECUTOR_ID};
 use indexmap::IndexSet;
-
-use crate::types::ExecutionOperationResult;
 
 type AssertWritable = dyn Fn(&str) -> ExecutionOperationResult<()>;
 

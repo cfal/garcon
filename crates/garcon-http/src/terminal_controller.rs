@@ -17,12 +17,12 @@ use garcon_contract::{
     terminal_error::TerminalError,
     terminal_identity::parse_terminal_reference,
 };
-use garcon_execution::executor_manager::ExecutorManager;
 use garcon_interface::{
     errors::{AgentDeliveryOutcome, AgentIntegrationErrorCode},
     terminals::{ExecutionTerminalService, TerminalAttachRequest, TerminalAuthority, TerminalPeer},
 };
 use garcon_js::Number;
+use garcon_remote_client::executor_manager::ExecutorManager;
 use indexmap::{IndexMap, IndexSet};
 use uuid::Uuid;
 
@@ -435,10 +435,6 @@ pub(crate) mod tests {
             TerminalServerAttachmentStatus,
         },
     };
-    use garcon_execution::{
-        executor_manager::{ExecutorManager, ExecutorManagerOptions},
-        remote_client::RemoteExecutorClientFactory,
-    };
     use garcon_interface::{
         execution_runtime::{
             ApiProviderDiscoveryRequest, ExecutionProjectService, ExecutionRuntimeApi,
@@ -451,6 +447,10 @@ pub(crate) mod tests {
         terminals::TerminalAttachKind,
     };
     use garcon_js::Number;
+    use garcon_remote_client::{
+        executor_manager::{ExecutorManager, ExecutorManagerOptions},
+        remote_client::RemoteExecutorClientFactory,
+    };
     use garcon_stores::executors::config_store::ExecutorConfigStore;
     use tokio::{sync::oneshot, task::LocalSet};
 

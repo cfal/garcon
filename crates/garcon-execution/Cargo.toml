@@ -23,7 +23,7 @@ garcon-contract.workspace = true
 garcon-interface.workspace = true
 garcon-js.workspace = true
 garcon-ledger.workspace = true
-garcon-link.workspace = true
+garcon-remote-client.workspace = true
 garcon-stores.workspace = true
 indexmap.workspace = true
 regress = { version = "0.12", features = ["utf16"] }
@@ -39,7 +39,7 @@ uuid = { version = "1", features = ["v4"] }
 garcon-base = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
 garcon-ledger = { workspace = true, features = ["test-support"] }
-garcon-link = { workspace = true, features = ["test-support"] }
+garcon-remote-client = { workspace = true, features = ["test-support"] }
 garcon-stores = { workspace = true, features = ["test-support"] }
 rusqlite.workspace = true
 tempfile.workspace = true

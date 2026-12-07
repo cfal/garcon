@@ -39,7 +39,6 @@ use garcon_execution::{
     chat_selection_service::{ChatPreambleSelectionService, ChatPreambleSelectionServiceDeps},
     command_chat_projection::CommandChatProjection,
     command_support::CommandSupport,
-    directory::AgentDirectory,
     preamble_selection::StoredPreambleSelection,
     session_settings_service::SettingsCommitCallback,
 };
@@ -62,6 +61,7 @@ use garcon_ledger::{
     store::{LedgerAdmissionError, TranscriptLedgerStore},
     view_reader::TranscriptViewReader,
 };
+use garcon_remote_client::directory::AgentDirectory;
 use garcon_stores::{
     api_providers::service::ApiProviderService,
     chat_boards::{service::ChatBoardService, setup::initialize_chat_board_service},

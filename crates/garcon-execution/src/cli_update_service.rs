@@ -19,10 +19,8 @@ use indexmap::IndexMap;
 use tokio::task::spawn_local;
 use tokio_util::sync::CancellationToken;
 
-use crate::{
-    directory::AgentDirectory, generation_limits::create_generation_request_signal,
-    types::ExecutionOperationResult,
-};
+use crate::{generation_limits::create_generation_request_signal, types::ExecutionOperationResult};
+use garcon_remote_client::directory::AgentDirectory;
 
 pub const CLI_UPDATE_STATUS_TIMEOUT_MS: u64 = 25_000;
 

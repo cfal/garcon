@@ -1,12 +1,11 @@
 use std::{cell::RefCell, collections::HashMap, error::Error, path::Path, rc::Rc, time::Duration};
 
 use garcon_base::domain_error::{DomainError, as_domain_error};
+use garcon_base::operation_result::ExecutionOperationResult;
 use garcon_base::reference_retention::ReferenceLease;
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::{error_codes::ErrorCode, executors::effective_executor_id};
-use garcon_execution::{
-    reference_writes::ExecutorReferenceWrites, types::ExecutionOperationResult,
-};
+use garcon_remote_client::reference_writes::ExecutorReferenceWrites;
 use serde_json::{Value, json};
 use tokio::{sync::oneshot, task::LocalSet};
 

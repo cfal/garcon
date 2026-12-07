@@ -26,7 +26,6 @@ use indexmap::IndexSet;
 use serde_json::Value;
 
 use crate::{
-    directory::AgentDirectory,
     execution_planning::to_agent_endpoint_selection,
     file_mentions_port::ResolveFileMentions,
     registered_input::input_attachments,
@@ -34,6 +33,7 @@ use crate::{
     session_types::{MissingChatExecutionConfig, PreparedAgentPrompt, RunAgentTurnOptions},
     types::ExecutionOperationResult,
 };
+use garcon_remote_client::directory::AgentDirectory;
 
 pub(super) fn require_chat_for_launch(
     chats: &ChatRegistry,

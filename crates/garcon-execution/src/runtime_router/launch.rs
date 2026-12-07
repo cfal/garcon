@@ -49,7 +49,6 @@ use garcon_stores::api_providers::endpoint_resolver::{
 
 use crate::{
     agent_registry::AgentRegistry,
-    directory::AgentDirectory,
     file_mentions_port::ResolveFileMentions,
     producer_bindings::{
         LaunchSettledEvent, ProducerBindingEvents, ProducerBindingOptions, ProducerBindingTarget,
@@ -69,6 +68,7 @@ use crate::{
         AgentTurnRunnerPort, ExecutionOperationResult, PrepareSteerDelivery, PreparedTurnLedger,
     },
 };
+use garcon_remote_client::directory::AgentDirectory;
 
 use super::preparation::{
     LaunchTranscript, execution_configuration, require_chat_for_launch,

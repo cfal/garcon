@@ -18,6 +18,7 @@ use garcon_execution::{
     delegated_stop_commands::{DelegatedStopCommands, DelegatedStopLifecycle},
     session_commands::SessionCommands,
     start_commands::DelegatedStartCommands,
+    ticket_commands::TicketCommandController,
     types::ExecutionOperationResult,
 };
 use garcon_js::Clock;
@@ -32,10 +33,7 @@ use garcon_stores::{
     tickets::setup::TicketRuntime,
 };
 
-use crate::{
-    execution::ExecutionHandles, scheduled_prompts::ScheduledPrompts,
-    ticket_commands::TicketCommandController,
-};
+use crate::{execution::ExecutionHandles, scheduled_prompts::ScheduledPrompts};
 
 #[derive(Default)]
 pub(super) struct AgentCommandRuntime {

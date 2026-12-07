@@ -23,7 +23,6 @@ use garcon_contract::{
     },
     project_resolution::ProjectResolution,
 };
-use garcon_execution::executor_manager::ExecutorManager;
 use garcon_interface::{
     execution_runtime::ExecutionProjectInspectRequest,
     files::{
@@ -32,6 +31,7 @@ use garcon_interface::{
     },
     resources::{ExecutorCallOptions, ExecutorResult},
 };
+use garcon_remote_client::executor_manager::ExecutorManager;
 use http::{HeaderValue, Method, Response, StatusCode, header::CONTENT_TYPE};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;

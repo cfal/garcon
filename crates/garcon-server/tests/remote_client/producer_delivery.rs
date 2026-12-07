@@ -11,7 +11,6 @@ use std::{
 use garcon_agents_common::execution::runtime_events::{AgentRuntimeEvent, ProviderRunOutcome};
 use garcon_base::{log::Logger, subscription::Subscription};
 use garcon_contract::{chat_types::ChatMessage, command_output::CommandWorkingDirectory};
-use garcon_execution::{TestRemoteProducerBudget, TestRemoteProducerCredit};
 use garcon_interface::{
     execution_runtime::ExecutorAvailability,
     integration::AgentIntegration,
@@ -25,6 +24,7 @@ use garcon_interface::{
     },
     resources::AgentProducerBinding,
 };
+use garcon_remote_client::remote_producer_budget::{Credit, RemoteProducerBudget};
 use remote_faults::{
     Fixture, NativeProvider, assistant_row, context, context_for_chat,
     in_both_directions_with_logger, in_both_directions_with_provider, start,
@@ -432,14 +432,8 @@ async fn closed_producer_admission_drains_the_prefix_without_reporting_binding_l
 
 #[derive(Default)]
 struct BoundedReceipts {
-    budget: Rc<TestRemoteProducerBudget>,
-    held: RefCell<
-        Vec<(
-            RemoteProducerFrame<'static>,
-            RemoteProducerReceipt,
-            TestRemoteProducerCredit,
-        )>,
-    >,
+    budget: Rc<RemoteProducerBudget>,
+    held: RefCell<Vec<(RemoteProducerFrame<'static>, RemoteProducerReceipt, Credit)>>,
     healthy_rows: Cell<usize>,
     failures: RefCell<Vec<String>>,
     reported: RefCell<Vec<HeldReport>>,

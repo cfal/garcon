@@ -11,9 +11,10 @@ use garcon_chats::{
 use garcon_execution::{
     agent_registry::AgentRegistry,
     chat_execution_coordinator::ChatExecutionCoordinator,
-    directory::AgentDirectory,
     handoff_commands::HandoffCommands,
-    transcript_mutation::{TranscriptMutationCoordinator, TranscriptMutationRegistry},
+    transcript_mutation::{
+        ReloadIntegrations, TranscriptMutationCoordinator, TranscriptMutationRegistry,
+    },
 };
 use garcon_http::{
     compose_routes::{DuplicateRoute, RouteMap, compose_routes},
@@ -37,6 +38,7 @@ use garcon_ledger::{
     service::TranscriptLedgerService,
     view_reader::{TranscriptViewAdoption, TranscriptViewReader},
 };
+use garcon_remote_client::directory::AgentDirectory;
 use garcon_stores::settings::SettingsStore;
 
 use crate::execution::ExecutionHandles;
@@ -159,7 +161,7 @@ pub(super) fn chat_reload_handler(options: ChatReloadOptions) -> Rc<ChatReloadHa
             ledger: options.ledger,
             adoption: options.adoption,
             registry: Rc::new(TranscriptMutationRegistry::new(options.chats.clone())),
-            integrations: options.directory,
+            integrations: Rc::new(ReloadIntegrations::new(options.directory)),
             execution: Rc::new(TranscriptMutationCoordinator::new(options.coordinator)),
             reopen_producer: Rc::new(move |chat| options.registry.reopen_transcript_producer(chat)),
             carryover_revision: Rc::new(move |segments, quarantine| {

@@ -4,8 +4,9 @@ use garcon_chats::store::NewChatRegistryEntry;
 use garcon_contract::{
     chat_id::ChatId, executors::AgentExecutionTarget, preambles::ChatPreambleSelection,
 };
-use garcon_execution::{directory::ExecutionIntegrationDirectory, types::ExecutionOperationResult};
+use garcon_execution::types::ExecutionOperationResult;
 use garcon_interface::integration::AgentIntegration;
+use garcon_remote_client::directory::ExecutionIntegrationDirectory;
 
 use super::{read_resend_candidates, reads_resend_candidates, *};
 

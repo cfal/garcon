@@ -17,17 +17,13 @@ pub use executor_client::RemoteExecutorClientFactory;
 pub use executor_client::{
     AfterInitialize, test_client_with_grace, test_client_with_initialization_barrier,
 };
-pub(crate) use remote_producers::{decode_remote_event, finished_launch};
+pub use remote_producers::{decode_remote_event, finished_launch};
 
 #[cfg(test)]
-#[path = "../../tests/support/remote_client_cleanup_tests.rs"]
 mod remote_client_cleanup_tests;
 #[cfg(test)]
-#[path = "../../tests/support/remote_client_producer_tests.rs"]
 mod remote_client_producer_tests;
 #[cfg(test)]
-#[path = "../../tests/support/remote_client_sessions_tests.rs"]
 mod remote_client_sessions_tests;
 #[cfg(test)]
-#[path = "../../tests/support/remote_client_wire_cases.rs"]
 mod remote_client_wire_cases;

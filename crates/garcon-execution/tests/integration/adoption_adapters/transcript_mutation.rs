@@ -1,4 +1,4 @@
-use garcon_execution::transcript_mutation::TranscriptMutationRegistry;
+use garcon_execution::transcript_mutation::{ReloadIntegrations, TranscriptMutationRegistry};
 use garcon_ledger::{
     clear::TranscriptClearRegistry,
     reload::{TranscriptReloadIntegrations, TranscriptReloadRegistry},
@@ -89,9 +89,10 @@ fn reload_uses_only_the_selected_executors_native_importer() {
     for expected in [None, Some(native)] {
         let integration = fixture_integration(Some(legacy.clone()), expected.clone(), None);
         let settings = integration.settings.clone();
-        let directory = AgentDirectory::new(Rc::new(DirectoryFixture(integration)));
+        let directory = Rc::new(AgentDirectory::new(Rc::new(DirectoryFixture(integration))));
+        let adapter = ReloadIntegrations::new(directory);
         let projection =
-            TranscriptReloadIntegrations::require(&directory, "test", Some(REMOTE)).unwrap();
+            TranscriptReloadIntegrations::require(&adapter, "test", Some(REMOTE)).unwrap();
         assert_eq!(projection.agent_id, "test");
         assert!(Rc::ptr_eq(&projection.settings, &settings));
         match expected {

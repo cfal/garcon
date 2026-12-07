@@ -17,11 +17,11 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    directory::AgentDirectory,
     execution_planning::to_agent_endpoint_selection,
     session_loss_retry::{SessionLossRetrySignal, retry_after_session_loss},
     types::ExecutionOperationResult,
 };
+use garcon_remote_client::directory::AgentDirectory;
 
 use super::preparation::validate_endpoint_with_signal;
 

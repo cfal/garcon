@@ -23,6 +23,7 @@ use garcon_base::{
     domain_error::DomainError,
     listener_set::ListenerSet,
     log::Logger,
+    operation_result::{ExecutionOperationResult, contained_result},
     panic_containment::{contain_future, contain_sync, defer, test_fault},
     reference_retention::RetainReferences,
     subscription::Subscription,
@@ -64,7 +65,6 @@ use crate::{
     },
     reference_writes::ExecutorReferenceWrites,
     remote_client::cli_dispatcher::ControllerCliDispatcher,
-    types::{ExecutionOperationResult, contained_result},
 };
 
 type Integrations = Rc<IndexMap<String, Rc<AgentIntegration>>>;

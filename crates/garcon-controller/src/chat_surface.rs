@@ -47,9 +47,7 @@ use garcon_contract::{
     executors::effective_executor_id,
 };
 use garcon_execution::{
-    agent_registry::{AdoptionChatRegistry, AgentRegistry},
-    directory::AgentDirectory,
-    executor_manager::ExecutorManager,
+    agent_registry::{AdoptionChatRegistry, AdoptionIntegrations, AgentRegistry},
     types::ChatExecutionQueries,
 };
 use garcon_http::{
@@ -84,6 +82,7 @@ use garcon_ledger::{
     },
     view_reader::{TranscriptViewAdoption, TranscriptViewReader},
 };
+use garcon_remote_client::{directory::AgentDirectory, executor_manager::ExecutorManager};
 use garcon_stores::settings::{SettingsStore, SettingsStoreOptions};
 
 use crate::execution::ExecutionAdoption;
@@ -143,7 +142,7 @@ impl ChatReadStorage {
         Rc::new(TranscriptAdoptionService::new(TranscriptAdoptionOptions {
             store: self.transcript.store.clone(),
             registry: Rc::new(AdoptionChatRegistry::new(self.registry.clone())),
-            integrations: directory,
+            integrations: Rc::new(AdoptionIntegrations::new(directory)),
             frozen_history: carryover,
             on_adopted,
             logger: Some(logger),

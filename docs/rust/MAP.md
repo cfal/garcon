@@ -13,7 +13,8 @@ they own, not by the binary that happens to link them.
 | `garcon-executor` | Worker composition, provider roster, RPC handlers and private local CLI gateway. Hosts the same runtime capabilities used by Local. |
 | `garcon-cli` | Commands, runtime discovery, HTTP client and presentation. A direct controller request and a delegated request use the same client contract. |
 | `garcon-http` | Browser HTTP routes and WebSockets, authenticated request handling, static assets, per-chat event delivery and controller-side CLI route dispatch. |
-| `garcon-execution` | Turn admission and settlement, queues, executor selection and continuity, controller-side remote client, fork and handoff orchestration. |
+| `garcon-execution` | Turn admission and settlement, queues, executor selection, ticket commands, fork and handoff orchestration. |
+| `garcon-remote-client` | Controller-side executor directory, link lifecycle and continuity, reverse CLI dispatch, reference guards and remote runtime adapters. Has no direct chat or ledger dependency. |
 | `garcon-chats` | Chat registry, metadata, carryover, ownership journal, chat projections and transcript presentation. |
 | `garcon-stores` | Workspace stores for auth, settings, API providers, executors, snippets, preambles, boards, canvases, schedules, shares, reviews and tickets. |
 | `garcon-ledger` | View identity, authoritative per-chat SQLite transcript, writer fencing, staging and read folds. Never chooses a provider. |

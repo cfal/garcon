@@ -10,9 +10,9 @@ use garcon_contract::{
     executors::effective_executor_id,
     project_resolution::{ProjectResolution, ProjectResolutionResponse, ProjectTarget},
 };
-use garcon_execution::executor_manager::ExecutorManager;
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
 use garcon_js::{OptionalNullable, trim};
+use garcon_remote_client::executor_manager::ExecutorManager;
 use http::{HeaderValue, Method, Response, StatusCode, header::CACHE_CONTROL};
 use url::Url;
 

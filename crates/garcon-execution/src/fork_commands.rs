@@ -371,7 +371,7 @@ impl ForkCommands {
 }
 
 pub(crate) fn assert_agent_available(
-    directory: &crate::directory::AgentDirectory,
+    directory: &garcon_remote_client::directory::AgentDirectory,
     source: &ChatRegistryEntry,
 ) -> ExecutionOperationResult<()> {
     if !directory
@@ -385,7 +385,7 @@ pub(crate) fn assert_agent_available(
 }
 
 pub(crate) fn normalize_source_thinking(
-    directory: &crate::directory::AgentDirectory,
+    directory: &garcon_remote_client::directory::AgentDirectory,
     source: &mut ChatRegistryEntry,
 ) -> ExecutionOperationResult<()> {
     let integration = directory

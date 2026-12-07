@@ -6,7 +6,8 @@ use garcon_contract::api_providers::ApiProviderModelDiscoveryResponse;
 use garcon_stores::api_providers::service::{ApiProviderService, PreparedDiscovery};
 use serde_json::Value;
 
-use crate::{executor_manager::ExecutorManager, types::ExecutionOperationResult};
+use crate::types::ExecutionOperationResult;
+use garcon_remote_client::executor_manager::ExecutorManager;
 
 pub struct ApiProviderDiscoveryService {
     pub providers: Rc<ApiProviderService>,

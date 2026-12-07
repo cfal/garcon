@@ -1046,7 +1046,7 @@ fn unknown_failure(message: &str) -> AgentRunFailureDetail {
     }
 }
 
-pub(crate) fn decode_remote_event(
+pub fn decode_remote_event(
     frame: &RemoteProducerFrame<'_>,
     logger: &dyn Logger,
 ) -> AgentProducerNotificationEvent {
@@ -1077,7 +1077,7 @@ pub(crate) fn decode_remote_event(
     })
 }
 
-pub(crate) fn finished_launch(event: &AgentProducerNotificationEvent) -> Option<String> {
+pub fn finished_launch(event: &AgentProducerNotificationEvent) -> Option<String> {
     match event {
         AgentProducerNotificationEvent::Control(AgentProducerControlEvent::LaunchSettled {
             run_id,

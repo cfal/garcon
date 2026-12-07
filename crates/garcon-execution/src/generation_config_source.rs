@@ -20,7 +20,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     catalog_service::{AgentCatalogService, AgentModelQuery},
-    directory::AgentDirectory,
     generation_effective::{
         generation_catalog_needed, is_auto_candidate, needs_generation_availability,
         resolve_effective_generation_config,
@@ -28,6 +27,7 @@ use crate::{
     generation_limits::GenerationRequestSignal,
     types::ExecutionOperationResult,
 };
+use garcon_remote_client::directory::AgentDirectory;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct GenerationContext {

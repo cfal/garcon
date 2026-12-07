@@ -127,7 +127,7 @@ jobs:
       - name: Exercise the native worker in both dial directions
         env:
           GARCON_TEST_RUST_EXECUTOR_BINARY: ${{ github.workspace }}/target/release/garcon-executor
-        run: cargo test --locked --release -p garcon-execution --test integration -- --include-ignored remote_client_interop
+        run: cargo test --locked --release -p garcon-remote-client --test integration -- --include-ignored remote_client_interop
 
       - name: Exercise provider credential release on the standalone controller
         env:

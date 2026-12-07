@@ -34,7 +34,7 @@ use tokio::sync::{Notify, mpsc};
 use tokio_util::task::TaskTracker;
 
 use super::*;
-use crate::ticket_commands::TicketCommandController;
+use garcon_execution::ticket_commands::TicketCommandController;
 
 mod drop_order;
 

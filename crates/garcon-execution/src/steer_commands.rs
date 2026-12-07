@@ -41,7 +41,6 @@ use crate::{
     command_validation_error::CommandValidationError,
     control_projection::ClientChatExecutionControlState,
     control_state::to_client_chat_execution_control_state,
-    directory::AgentDirectory,
     execution_errors::execution_domain_error,
     file_mentions_port::ResolveFileMentions,
     queue_steer_error::QueueEntrySteerError,
@@ -56,6 +55,7 @@ use crate::{
         ExecutionOperationResult,
     },
 };
+use garcon_remote_client::directory::AgentDirectory;
 
 const CAPACITY_MESSAGE: &str = "Steering is temporarily unavailable because the server has retained its maximum number of steering identities";
 

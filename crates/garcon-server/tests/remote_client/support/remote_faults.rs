@@ -18,15 +18,6 @@ use garcon_base::{
     subscription::Subscription,
 };
 use garcon_contract::executors::ExecutorBulkAvailability;
-use garcon_execution::{
-    executor_manager_ports::{
-        BindReverseRequests, CreateRemoteExecutor, ManagedRemoteExecutor, RemoteExecutorFactory,
-    },
-    remote_client::{
-        AfterInitialize, RemoteExecutorClientFactory, test_client_with_grace,
-        test_client_with_initialization_barrier,
-    },
-};
 use garcon_executor::testing::{WorkerFixture, WorkerFixtureRelayOptions};
 use garcon_interface::{
     execution_runtime::ExecutorAvailability, integration::AgentIntegration,
@@ -38,6 +29,15 @@ use garcon_link::{
     rpc_lane::RpcLane,
     session_transport::SessionTransport,
     websocket_link::{WebSocketLink, WebSocketLinkOptions},
+};
+use garcon_remote_client::{
+    executor_manager_ports::{
+        BindReverseRequests, CreateRemoteExecutor, ManagedRemoteExecutor, RemoteExecutorFactory,
+    },
+    remote_client::{
+        AfterInitialize, RemoteExecutorClientFactory, test_client_with_grace,
+        test_client_with_initialization_barrier,
+    },
 };
 use serde_json::Value;
 use tokio::{

@@ -19,13 +19,13 @@ use crate::{
     command_validation_error::CommandValidationError,
     control_state::StoredQueueEntryStatus,
     execution_errors::execution_domain_error,
-    executor_manager::ExecutorManager,
     project_path_update_transaction::{
         ProjectPathTransaction, run_project_path_update_transaction,
     },
     session_types::PrepareProjectPathUpdateRequest,
     types::ExecutionOperationResult,
 };
+use garcon_remote_client::executor_manager::ExecutorManager;
 
 use super::SessionCommands;
 

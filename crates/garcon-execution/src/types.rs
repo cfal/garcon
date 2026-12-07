@@ -3,11 +3,12 @@
 //! The coordinator module owns its options and event subscriptions. The
 //! composition root supplies the concrete owners and runs native-fork cleanup.
 
+pub(crate) use garcon_base::operation_result::contained_panic_error;
+pub use garcon_base::operation_result::{ExecutionOperationResult, contained_result};
 use garcon_base::{
     domain_error::DomainError,
     errors::{DiagnosticError, ErrorInput, ErrorMetadata},
-    log::Logger,
-    panic_containment::{PanicReport, ScopeGuard},
+    panic_containment::ScopeGuard,
 };
 use garcon_contract::{chat_stop::ChatStopOutcome, error_codes::ErrorCode};
 use std::{error::Error, fmt, future::Future, pin::Pin, rc::Rc};
@@ -225,8 +226,6 @@ pub struct StopActiveTurnResult {
 }
 
 pub type ServerControlInput = StoredControlInput;
-
-pub type ExecutionOperationResult<T> = Result<T, Box<dyn Error>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -650,27 +649,6 @@ impl PartialEq for TranscriptSnapshotReservation {
 }
 
 impl Eq for TranscriptSnapshotReservation {}
-
-/// Logs a contained panic once and answers its caller with a generic internal error.
-pub(crate) fn contained_result<T>(
-    logger: &dyn Logger,
-    context: &str,
-    result: Result<ExecutionOperationResult<T>, PanicReport>,
-) -> ExecutionOperationResult<T> {
-    result.unwrap_or_else(|report| {
-        report.log(logger, context);
-        Err(contained_panic_error().into())
-    })
-}
-
-pub(crate) fn contained_panic_error() -> DomainError {
-    DomainError::new(
-        ErrorCode::INTERNAL_ERROR,
-        "Internal server error",
-        500,
-        true,
-    )
-}
 
 /// Releases a snapshot its last holder drops without releasing it.
 pub(crate) type SnapshotReleaseGuard = ScopeGuard<Box<dyn FnOnce()>>;

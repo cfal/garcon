@@ -10,11 +10,13 @@ use garcon_base::{
         testing::{fail_directory_sync, hold_rename},
     },
     log::Logger,
+    subscription::Subscription,
 };
 use garcon_link::{
     noise_ws::{NoiseClientOptions, NoiseConnection, NoiseMessage, connect_noise_web_socket},
     websocket_link::{EXECUTOR_NOISE_CONTEXT, LinkFailure},
 };
+use tempfile::TempDir;
 use tokio::{
     sync::{Notify, mpsc},
     time::{Instant, sleep_until, timeout},
@@ -320,16 +322,7 @@ impl Live {
             ready.notified().await;
         }
         assert!(manager.is_ready(&id));
-        let controller_rpc = factory
-            .0
-            .borrow()
-            .as_ref()
-            .unwrap()
-            .rpc
-            .borrow()
-            .as_ref()
-            .unwrap()
-            .clone();
+        let controller_rpc = factory.controller_rpc().unwrap();
         Self {
             root,
             manager,

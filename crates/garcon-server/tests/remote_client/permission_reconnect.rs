@@ -26,9 +26,7 @@ use garcon_contract::{
     error_codes::ErrorCode, executors::AgentExecutionTarget,
 };
 use garcon_execution::{
-    directory::{AgentDirectory, ExecutionIntegrationDirectory},
     execution_aborts::ExecutionAborts,
-    executor_manager_ports::ManagedRemoteExecutor,
     runtime_router::{
         AgentRuntimeRouter, AgentRuntimeRouterOptions, RoutingChat, RuntimeRouterChats,
         RuntimeTranscriptLedger, session_lifecycle::RuntimeSessions,
@@ -52,6 +50,10 @@ use garcon_ledger::{
     errors::LedgerError,
     service::{TranscriptCommitWork, TranscriptLedgerService, TranscriptLedgerServiceOptions},
     store::{InitializeViewInput, TranscriptLedgerStore},
+};
+use garcon_remote_client::{
+    directory::{AgentDirectory, ExecutionIntegrationDirectory},
+    executor_manager_ports::ManagedRemoteExecutor,
 };
 use remote_faults::{
     AGENT, Fixture, FrozenTime, NativeProvider, assert_unknown, assistant_row, cancelled, context,

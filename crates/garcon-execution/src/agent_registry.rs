@@ -8,8 +8,8 @@ mod project_path;
 mod transcript_commits;
 mod transcript_source;
 
-pub use adoption::AdoptionChatRegistry;
 pub(crate) use adoption::registered_transcript_chat;
+pub use adoption::{AdoptionChatRegistry, AdoptionIntegrations};
 pub use transcript_commits::RegistryTranscriptListener;
 
 use std::rc::Rc;
@@ -19,7 +19,6 @@ use garcon_chats::registry_contracts::ChatRegistryEntry;
 use garcon_contract::slash_commands::SlashCommand;
 
 use crate::{
-    directory::AgentDirectory,
     event_bus::AgentEventBus,
     execution_aborts::ExecutionAborts,
     executor_availability_wiring::ExecutorAvailabilitySessions,
@@ -29,6 +28,7 @@ use crate::{
     },
     types::ExecutionOperationResult,
 };
+use garcon_remote_client::directory::AgentDirectory;
 
 pub type RegistryCarryOverRevision = dyn Fn(&ChatRegistryEntry) -> String;
 

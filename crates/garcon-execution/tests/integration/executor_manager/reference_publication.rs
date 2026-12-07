@@ -12,11 +12,11 @@ use garcon_chats::{
     },
 };
 use garcon_contract::{chat_id::ChatId, error_codes::ErrorCode, preambles::ChatPreambleSelection};
-use garcon_execution::executor_manager::{ExecutorConfigGuards, ExecutorManager};
 use garcon_js::OptionalNullable;
+use garcon_remote_client::executor_manager::{ExecutorConfigGuards, ExecutorManager};
 use tokio::{sync::oneshot, task::LocalSet, time::timeout};
 
-use super::{ID, fixture};
+use garcon_remote_client::executor_manager_fixture::{ID, fixture};
 
 const CHAT: &str = "1767225600000001";
 

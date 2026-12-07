@@ -11,7 +11,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     catalog_service::AgentCatalogService,
-    directory::AgentDirectory,
     generation_config_source::{AgentGenerationSource, resolve_generation_context_for_selection},
     generation_effective::{EffectiveGenerationConfig, resolve_effective_generation_config},
     generation_limits::{GenerationRequestSignal, create_generation_request_signal},
@@ -19,6 +18,7 @@ use crate::{
     session_loss_retry::{SessionLossRetrySignal, retry_after_session_loss},
     types::ExecutionOperationResult,
 };
+use garcon_remote_client::directory::AgentDirectory;
 
 #[derive(Clone)]
 pub struct GenerationSelectionService {
