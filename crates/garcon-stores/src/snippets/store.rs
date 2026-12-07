@@ -18,16 +18,13 @@ use garcon_contract::snippets::{
     SNIPPET_MAX_COUNT, Snippet, SnippetDefinitionInput, SnippetErrorCode, SnippetsSnapshot,
     normalize_snippet, sort_snippets_by_short_name,
 };
-use garcon_js::{
-    clock::{InvalidTimeValue, to_iso_string},
-    date_parse::date_parse,
-    is_safe_integer, json,
-    path::native,
-};
+use garcon_js::{is_safe_integer, json, path::native};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::fs;
 use tokio_util::task::TaskTracker;
+
+use crate::catalog_timestamp::CatalogTimestamp;
 
 use super::{Result, errors::SnippetDomainError};
 
@@ -249,11 +246,11 @@ impl SnippetStore {
         .await
     }
 
-    pub async fn update(
+    pub(super) async fn update(
         self: &Rc<Self>,
         id: String,
         definition: SnippetDefinitionInput,
-        updated_at: String,
+        updated_at: CatalogTimestamp,
         expected_revision: u64,
         validate_short_name: impl FnOnce() -> Result<()> + 'static,
     ) -> Result<()> {
@@ -270,9 +267,7 @@ impl SnippetStore {
             }
             validate_short_name()?;
             let current = &mut snippets[index];
-            let previous = date_parse(&current.updated_at).ok_or(InvalidTimeValue)?;
-            let candidate = date_parse(&updated_at).ok_or(InvalidTimeValue)?;
-            current.updated_at = to_iso_string(candidate.max(previous + 1))?;
+            current.updated_at = updated_at.monotonic_iso_after(&current.updated_at)?;
             current.definition = definition;
             Ok(())
         })

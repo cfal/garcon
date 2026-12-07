@@ -67,7 +67,13 @@ async fn original_and_rust_read_each_others_sorted_catalog_writes() {
             let mut definition = store.get_by_short_name("example3").unwrap().definition;
             definition.short_name = "example12".into();
             store
-                .update("rust".into(), definition, EPOCH.into(), 4, || Ok(()))
+                .update(
+                    "rust".into(),
+                    definition,
+                    CatalogTimestamp::fixture(EPOCH),
+                    4,
+                    || Ok(()),
+                )
                 .await
                 .unwrap();
             let rust = store.snapshot();
@@ -390,7 +396,7 @@ async fn persists_sorted_mutations_private_permissions_and_revision_conflicts() 
                 .update(
                     b.id.clone(),
                     b.definition.clone(),
-                    b.updated_at.clone(),
+                    CatalogTimestamp::fixture(&b.updated_at),
                     2,
                     || Ok(()),
                 )
@@ -432,7 +438,13 @@ async fn keeps_each_snippet_update_timestamp_strictly_monotonic() {
             let mut patch = original.definition;
             patch.template = "Updated".into();
             store
-                .update(original.id, patch, original.updated_at, 1, || Ok(()))
+                .update(
+                    original.id,
+                    patch,
+                    CatalogTimestamp::fixture(&original.updated_at),
+                    1,
+                    || Ok(()),
+                )
                 .await
                 .unwrap();
             assert_eq!(
@@ -716,7 +728,7 @@ async fn installs_the_candidate_and_fences_mutations_after_a_post_rename_failure
                 .update(
                     candidate.id.clone(),
                     candidate.definition.clone(),
-                    candidate.updated_at.clone(),
+                    CatalogTimestamp::fixture(&candidate.updated_at),
                     1,
                     || Ok(()),
                 )

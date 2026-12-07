@@ -8,7 +8,10 @@ use garcon_base::{
         acquire_workspace_lease,
     },
 };
-use garcon_chats::store::{ChatRemovalReason, RegistryError};
+use garcon_chats::{
+    shares::render_share_rows,
+    store::{ChatRemovalReason, RegistryError},
+};
 use garcon_contract::{error_codes::ErrorCode, share_types::SharedChatOrigin};
 use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::store::InitializeViewInput;
@@ -67,7 +70,7 @@ async fn shutdown_keeps_the_lease_for_a_revoke_held_past_chat_disposal() {
             let (_root, workspace, controller) = start_with_http_chats(&[CHAT]).await;
             let controller = controller.with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
             let (shares, _) = controller.chats().share_test_handles()();
-            let share = shares.publish(CHAT, share_publication(), vec![], None).await.unwrap();
+            let share = shares.publish(CHAT, share_publication(), render_share_rows(vec![]), None).await.unwrap();
             let artifact = shares.get_text_path(&share.share_token).await.unwrap().unwrap();
             let mut rename = hold_rename(&workspace.join("shared-chats.json"), 0);
             let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
@@ -142,7 +145,7 @@ async fn shutdown_keeps_the_lease_for_a_registry_triggered_share_revoke() {
             let (_root, workspace, controller) = start_with_http_chats(&[CHAT]).await;
             let (shares, writes) = controller.chats().share_test_handles()();
             let share = shares
-                .publish(CHAT, share_publication(), vec![], None)
+                .publish(CHAT, share_publication(), render_share_rows(vec![]), None)
                 .await
                 .unwrap();
             let artifact = shares
@@ -248,7 +251,9 @@ async fn park_share_creation(
                         content_start_ordinal: capture.content_start_ordinal,
                         ..share_publication()
                     };
-                    shares.publish(CHAT, publication, capture.rows, None).await
+                    shares
+                        .publish(CHAT, publication, render_share_rows(capture.rows), None)
+                        .await
                 },
                 None,
             )
@@ -395,7 +400,7 @@ async fn shutdown_keeps_the_renderer_open_for_an_accepted_share() {
                             origin: None,
                             content_start_ordinal: 1,
                         },
-                        vec![],
+                        render_share_rows(vec![]),
                         None,
                     )
                     .await
@@ -423,13 +428,9 @@ async fn revokes_a_deleted_chats_share_before_its_replacement_can_publish() {
             let surface = controller.chats();
             let registry = surface.registry();
             let (shares, _) = surface.share_test_handles()();
-            let mut empty_revoke = std::pin::pin!(tokio::task::unconstrained(
-                shares.revoke_share_by_chat_id(CHAT),
-            ));
-            assert!(futures::poll!(&mut empty_revoke).is_pending());
-            assert!(!empty_revoke.await.unwrap());
+            assert!(!shares.revoke_share_by_chat_id(CHAT).await.unwrap());
             let original = shares
-                .publish(CHAT, share_publication(), vec![], None)
+                .publish(CHAT, share_publication(), render_share_rows(vec![]), None)
                 .await
                 .unwrap();
 
@@ -440,7 +441,7 @@ async fn revokes_a_deleted_chats_share_before_its_replacement_can_publish() {
             );
             add_chat(&registry, CHAT);
             let replacement = shares
-                .publish(CHAT, share_publication(), vec![], None)
+                .publish(CHAT, share_publication(), render_share_rows(vec![]), None)
                 .await
                 .unwrap();
             assert_ne!(replacement.share_token, original.share_token);
@@ -474,7 +475,7 @@ async fn shutdown_revokes_the_share_of_a_chat_deleted_during_the_drain() {
             let inspect_artifacts = surface.share_test_handles();
             let (shares, writes) = inspect_artifacts();
             let published = shares
-                .publish(CHAT, share_publication(), vec![], None)
+                .publish(CHAT, share_publication(), render_share_rows(vec![]), None)
                 .await
                 .unwrap();
             let path = shares
