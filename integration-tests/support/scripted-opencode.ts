@@ -50,7 +50,8 @@ export const OPENCODE_TEST_PROVIDER = 'garcon-fake';
 export const OPENCODE_TEST_MODEL_ID = 'fake-model';
 export const OPENCODE_TEST_MODEL = `${OPENCODE_TEST_PROVIDER}/${OPENCODE_TEST_MODEL_ID}`;
 export const OPENCODE_TEST_THINKING_MODE = 'none';
-export const OPENCODE_RIPGREP_VERSION = '15.2.0';
+// Matches ripgrep bundled in the pinned Codex Linux packages.
+export const OPENCODE_RIPGREP_VERSION = '16.0.0';
 // Declared with reasoning: true so the server derives low/medium/high thinking
 // variants, letting scripted tests pin variant selection end to end.
 export const OPENCODE_TEST_REASONING_MODEL_ID = 'fake-reasoning';
