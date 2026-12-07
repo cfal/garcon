@@ -13,7 +13,7 @@
 
 <Dialog.Root {open} requestClose={() => onOpenChange(false)}>
 	<Dialog.Content
-		class="top-[var(--app-viewport-center-y)] h-[var(--app-height)] max-h-[var(--app-height)] w-screen max-w-none overflow-y-auto rounded-none border-0 p-6 sm:max-w-none min-[769px]:pointer-fine:top-[50%] min-[769px]:pointer-fine:h-auto min-[769px]:pointer-fine:max-h-[calc(var(--app-height)-2rem)] min-[769px]:pointer-fine:w-[calc(100vw-2rem)] min-[769px]:pointer-fine:max-w-lg min-[769px]:pointer-fine:rounded-lg min-[769px]:pointer-fine:border"
+		class="top-[var(--app-viewport-center-y)] h-[var(--app-height)] max-h-[var(--app-height)] w-[var(--app-width,100%)] max-w-none overflow-y-auto rounded-none border-0 p-6 sm:max-w-none min-[769px]:pointer-fine:top-[50%] min-[769px]:pointer-fine:h-auto min-[769px]:pointer-fine:max-h-[calc(var(--app-height)-2rem)] min-[769px]:pointer-fine:w-[calc(var(--app-width,100%)-2rem)] min-[769px]:pointer-fine:max-w-lg min-[769px]:pointer-fine:rounded-lg min-[769px]:pointer-fine:border"
 	>
 		<Dialog.Header>
 			<Dialog.Title>{m.sidebar_search_legend_help()}</Dialog.Title>

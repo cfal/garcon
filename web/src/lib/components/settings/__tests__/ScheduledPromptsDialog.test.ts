@@ -29,10 +29,10 @@ describe('ScheduledPromptsDialog', () => {
 		const dialog = screen.getByRole('dialog');
 		expect(screen.getByRole('heading', { name: 'Scheduled Prompts' })).toBeTruthy();
 		expect(screen.getByText('Scheduled prompts content')).toBeTruthy();
-		expect(dialog.className).toContain('h-dvh');
-		expect(dialog.className).toContain('w-screen');
+		expect(dialog.className).toContain('h-[var(--app-height,100dvh)]');
+		expect(dialog.className).toContain('w-[var(--app-width,100%)]');
 		expect(dialog.className).toContain('rounded-none');
-		expect(dialog.className).toContain('sm:h-[80dvh]');
+		expect(dialog.className).toContain('sm:h-[min(calc(var(--app-height,100dvh)*0.8),44rem)]');
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
 		expect(appShell.showScheduledPrompts).toBe(false);

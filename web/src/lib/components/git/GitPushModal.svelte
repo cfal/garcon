@@ -41,7 +41,7 @@
 
 <Dialog.Root open requestClose={onClose}>
 	<Dialog.Content
-		class="flex max-h-[80dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[400px]"
+		class="flex max-h-[calc(var(--app-height,100dvh)*0.8)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[400px]"
 		onkeydowncapture={handleKeydown}
 	>
 		<Dialog.Header class="shrink-0 border-b border-border px-4 py-3 text-start">

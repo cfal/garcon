@@ -90,7 +90,7 @@
 			>
 		</span>
 	</menu.SubTrigger>
-	<menu.SubContent class="w-max min-w-36 max-w-[calc(100vw-2rem)]">
+	<menu.SubContent class="w-max min-w-36 max-w-[calc(var(--app-width,100vw)-2rem)]">
 		<menu.RadioGroup value={localSettings.terminalFontSize} onValueChange={setFontSize}>
 			{#each TYPOGRAPHY_SIZE_OPTIONS as size (size)}
 				<menu.RadioItem value={size} closeOnSelect={false}>
