@@ -163,14 +163,6 @@ socket, not incidental scheduler interleaving
 For a provider change, also run its compatibility suite (SACS) and scripted
 provider tests where available, not a live credential-backed substitute.
 
-### Unit Coverage Dispositions
-
-The crate-level `tests/unit-coverage.md` tables document how the port mapped
-reference tests to Rust tests, recordings, integration suites, or explicit gaps.
-`bun test parity/src/__tests__/unit-coverage.test.ts` checks the inventory
-and the cited targets, not whether a cited test's assertions are sufficient.
-Keep those citations accurate when moving retained tests.
-
 ## Rules For Changes
 
 - Read [RULES.md](RULES.md) for error, serialization, async ownership and

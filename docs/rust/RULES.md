@@ -362,29 +362,10 @@ to maintain a second implementation or to keep unobservable JS quirks.
   crate, `tests/<suite>/main.rs` with one module per subject, because each
   `tests/*.rs` file links the whole crate graph again. Assets that are not
   Rust live under `tests/cases`, `tests/inputs`, `tests/oracles` or
-  `tests/fixtures`, and `tests/unit-coverage.md` is the crate's only coverage
-  table. Consolidate existing files crate by crate and update workflows,
-  rerun commands, and coverage citations in the same change. Filter by the
-  module prefix after `--` to preserve a former target's test selection;
-  selecting the consolidated binary alone runs its other modules too.
-- A disposition row states what is true, and `parity/src/unit-coverage.ts`
-  checks it. `tests`, `recording` and `suite` mean every original title is
-  covered and every cited Rust test, case directory and suite file exists.
-  A row that still names an open title is `partial`. A title that cannot be
-  covered is exempted one clause at a time, in exactly this form, and only for
-  one of four reasons:
-  ``Not applicable: KIND `TITLE` [reason: EVIDENCE]`` with KIND
-  `injection-only` (the original test injects a failure no production path
-  produces; the evidence is the probe of both stacks), `no production caller`
-  (the original unit has no caller on a reachable path; the evidence names the
-  search and the boundary that replaced it), or `unit stays JavaScript` (a
-  shipped JavaScript asset; the evidence is the asset path and the
-  test that still covers it), or
-  `input not representable` (the Rust type or signature excludes the input;
-  the evidence names that type and the test at the entry point where the
-  untyped value arrives, if there is one).
-  A title reachable in production is never exempted: cover it or document
-  the reviewed difference.
+  `tests/fixtures`. Consolidate existing files crate by crate and update
+  workflows, rerun commands, and coverage citations in the same change.
+  Filter by the module prefix after `--` to preserve a former target's test
+  selection; selecting the consolidated binary alone runs its other modules too.
 
 ## Build
 

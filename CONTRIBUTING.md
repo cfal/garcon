@@ -27,7 +27,7 @@ bun run build
 cargo run --release -p garcon-server
 ```
 
-Bun installs dependencies, builds the web app, and runs the TypeScript tests and tooling; the server itself is the native binary. `bun run start:original` starts the TypeScript reference server for comparison work only.
+Bun installs dependencies, builds the web app, and runs the TypeScript tests and tooling. Server, provider, and CLI changes belong in `crates/`; [ADR-036](docs/rust/DECISIONS.md#adr-036-freeze-the-typescript-reference-and-end-differential-parity) freezes `legacy/` pending removal.
 
 ## Code quality expectations
 

@@ -250,8 +250,6 @@ test('checks old target operands and ignore entries', () => {
   for (const [file, source] of [['.gitignore', '/target'], ['.github/workflows/example.yml', 'run: target/release/garcon-server']]) {
     expect(liveLayoutSites(file!, source!).some(site => nested.retired(site.path))).toBe(true);
   }
-  expect(liveLayoutSites('server/parity/src/unit-coverage.ts', ".filter((path) => !path.startsWith('target/'))"))
-    .toEqual([]);
 });
 
 test('follows manifest constants, path helper chains and mocked modules', () => {
