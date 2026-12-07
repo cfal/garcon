@@ -6,9 +6,10 @@ const OPEN_POPUP_TRIGGER_SELECTOR = '[aria-haspopup][aria-expanded="true"]';
 
 export class ChatListAutohideState {
 	readonly #options: ChatListAutohideOptions;
+	#active = $derived.by(() => this.#options.active);
 	// Resets whenever autohide activates or deactivates, so a reveal never outlives its session.
 	#revealed = $derived.by(() => {
-		void this.#options.active;
+		void this.#active;
 		return false;
 	});
 
@@ -17,7 +18,7 @@ export class ChatListAutohideState {
 	}
 
 	get active(): boolean {
-		return this.#options.active;
+		return this.#active;
 	}
 
 	get revealed(): boolean {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { createAutohideHarness as createState } from './chat-list-autohide-harness.svelte.js';
+import { createAutohideHarness } from './chat-list-autohide-harness.svelte.js';
 
 describe('ChatListAutohideState', () => {
 	afterEach(() => {
@@ -7,7 +7,7 @@ describe('ChatListAutohideState', () => {
 	});
 
 	it('reveals and collapses only while autohide is active', () => {
-		const harness = createState();
+		const harness = createAutohideHarness();
 
 		expect(harness.autohide.collapsed).toBe(true);
 		harness.autohide.reveal();
@@ -22,10 +22,11 @@ describe('ChatListAutohideState', () => {
 	});
 
 	it('starts each activation collapsed after a reveal in the previous one', () => {
-		const harness = createState();
+		const harness = createAutohideHarness();
 		harness.autohide.reveal();
 
 		harness.setActive(false);
+		expect(harness.autohide.active).toBe(false);
 		harness.setActive(true);
 
 		expect(harness.autohide.collapsed).toBe(true);
@@ -34,7 +35,7 @@ describe('ChatListAutohideState', () => {
 	});
 
 	it('keeps the sidebar revealed while its controls are focused', () => {
-		const { autohide } = createState();
+		const { autohide } = createAutohideHarness();
 		const container = document.createElement('div');
 		const button = document.createElement('button');
 		container.append(button);
@@ -51,7 +52,7 @@ describe('ChatListAutohideState', () => {
 	});
 
 	it('keeps the sidebar revealed while a portalled control is open', () => {
-		const { autohide } = createState();
+		const { autohide } = createAutohideHarness();
 		const container = document.createElement('div');
 		const trigger = document.createElement('button');
 		trigger.setAttribute('aria-haspopup', 'menu');
@@ -69,7 +70,7 @@ describe('ChatListAutohideState', () => {
 	});
 
 	it('collapses when an expanded control is not a popup trigger', () => {
-		const { autohide } = createState();
+		const { autohide } = createAutohideHarness();
 		const container = document.createElement('div');
 		const groupHeader = document.createElement('button');
 		groupHeader.setAttribute('aria-expanded', 'true');

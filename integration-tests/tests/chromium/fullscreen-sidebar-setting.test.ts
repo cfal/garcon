@@ -47,10 +47,10 @@ async function expectFullscreenBounds(
   }, sidebar);
 }
 
-async function toggleSidebarOption(page: Page, name: string): Promise<void> {
+async function toggleSidebarOption(page: Page, name: string): Promise<Locator> {
   const settings = await openAppearanceSettings(page);
   await settings.getByRole('switch', { name, exact: true }).click();
-  await settings.getByRole('button', { name: 'Close', exact: true }).click();
+  return settings;
 }
 
 test('fullscreen sidebar setting persists, resizes on either dock, and yields to auto-hide', async () => {
@@ -108,6 +108,7 @@ test('fullscreen sidebar setting persists, resizes on either dock, and yields to
       ).toBe(false);
 
       await toggleSidebarOption(page, 'Dock chat sidebar on the right');
+      await closeSettings.click();
       await expectFullscreenBounds(page, 'visible');
       const sidebar = page.locator('[data-workspace-chat-list]');
       const sidebarBounds = await sidebar.boundingBox();
@@ -153,7 +154,6 @@ test('fullscreen sidebar setting persists, resizes on either dock, and yields to
       await fullscreen.click();
 
       await toggleSidebarOption(page, 'Auto-hide chat sidebar');
-      await openAppearanceSettings(page);
       expect(await coverage.isDisabled()).toBe(true);
       expect(await coverage.getAttribute('aria-checked')).toBe('false');
       await closeSettings.click();
@@ -161,11 +161,7 @@ test('fullscreen sidebar setting persists, resizes on either dock, and yields to
       await composer.press('Control+Shift+F');
       await expectFullscreenBounds(page, 'hidden');
       await fullscreen.click();
-      await page
-        .getByRole('button', { name: 'Show chat sidebar', exact: true })
-        .press('Enter');
       await toggleSidebarOption(page, 'Auto-hide chat sidebar');
-      await openAppearanceSettings(page);
       expect(await coverage.isEnabled()).toBe(true);
       expect(await coverage.getAttribute('aria-checked')).toBe('false');
       await closeSettings.click();

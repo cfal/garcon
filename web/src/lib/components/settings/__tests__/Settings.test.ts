@@ -15,6 +15,7 @@ import { NotificationsStore } from '$lib/stores/notifications.svelte';
 import { makeReviewsSnapshot } from '$lib/components/pr/__tests__/pull-request-reviews-fixture';
 import type { PullRequestReviewsSnapshot } from '$shared/pull-request-reviews';
 import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence';
+import { HOVER_CAPABLE_MEDIA_QUERY } from '$lib/layout/desktop-layout';
 
 vi.mock('$lib/api/settings.js', () => ({
 	beginTelegramRecipientLink: vi.fn(),
@@ -397,24 +398,28 @@ describe('Settings', () => {
 		}
 	});
 
+	function stubHoverCapability(canHover: boolean): void {
+		vi.stubGlobal(
+			'matchMedia',
+			vi.fn(
+				(media: string) =>
+					({
+						media,
+						matches: media === HOVER_CAPABLE_MEDIA_QUERY && canHover,
+						addEventListener: () => undefined,
+						removeEventListener: () => undefined,
+					}) satisfies Pick<
+						MediaQueryList,
+						'media' | 'matches' | 'addEventListener' | 'removeEventListener'
+					>,
+			),
+		);
+	}
+
 	it.each([true, false])(
 		'places chat sidebar auto-hide and docking under Appearance with hover %s',
 		async (canHover) => {
-			vi.stubGlobal(
-				'matchMedia',
-				vi.fn(
-					(media: string) =>
-						({
-							media,
-							matches: canHover,
-							addEventListener: () => undefined,
-							removeEventListener: () => undefined,
-						}) satisfies Pick<
-							MediaQueryList,
-							'media' | 'matches' | 'addEventListener' | 'removeEventListener'
-						>,
-				),
-			);
+			stubHoverCapability(canHover);
 			localStorage.removeItem(LOCAL_STORAGE_KEYS.localSettings);
 			const appShell = createAppShellStore();
 			appShell.openSettings('behavior');
@@ -462,6 +467,36 @@ describe('Settings', () => {
 			}
 		},
 	);
+
+	it('lets a client without hover turn off an enabled auto-hide', async () => {
+		stubHoverCapability(false);
+		localStorage.setItem(
+			LOCAL_STORAGE_KEYS.localSettings,
+			JSON.stringify({ chatListAutohide: true }),
+		);
+		const appShell = createAppShellStore();
+		appShell.openSettings('appearance');
+		const onLocalToggle = vi.fn();
+		const rendered = render(SettingsTestHost, {
+			appShell,
+			remoteSettings: new RemoteSettingsStore(),
+			onLocalToggle,
+		});
+		try {
+			const autohide = screen.getByRole('switch', { name: 'Auto-hide chat sidebar' });
+			expect(autohide.getAttribute('aria-checked')).toBe('true');
+			expect(screen.getByText('Requires a pointer that can hover.')).toBeTruthy();
+
+			await fireEvent.click(autohide);
+			expect(onLocalToggle).toHaveBeenCalledExactlyOnceWith('chatListAutohide');
+			expect(autohide.getAttribute('aria-checked')).toBe('false');
+			expect(autohide.hasAttribute('disabled')).toBe(true);
+		} finally {
+			rendered.unmount();
+			vi.unstubAllGlobals();
+			localStorage.removeItem(LOCAL_STORAGE_KEYS.localSettings);
+		}
+	});
 
 	it('combines app and server settings while preserving their controls', async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
