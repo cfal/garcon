@@ -8,7 +8,10 @@ use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use garcon_js::{Clock, SystemClock};
 use tokio_util::task::TaskTracker;
 
-use super::{instance_lifecycle::OpenCodeInstance, server_instance::create_open_code_instance};
+use super::{
+    instance_lifecycle::OpenCodeInstance, server_instance::create_open_code_instance,
+    session_identity_plugin::SessionIdentityPlugin,
+};
 use crate::config::OpenCodeConfig;
 
 // Cold platform-binary starts include transpile and plugin initialization.
@@ -67,6 +70,7 @@ pub struct NormalizedOpenCodeRuntimeOptions {
 pub(super) fn normalize_open_code_runtime_options(
     options: &OpenCodeRuntimeOptions,
     processes: &TaskTracker,
+    plugin: &SessionIdentityPlugin,
 ) -> NormalizedOpenCodeRuntimeOptions {
     NormalizedOpenCodeRuntimeOptions {
         startup_timeout_ms: options
@@ -103,8 +107,9 @@ pub(super) fn normalize_open_code_runtime_options(
         requires_executable: options.create_instance.is_none(),
         create_instance: options.create_instance.clone().unwrap_or_else(|| {
             let processes = processes.clone();
+            let plugin = plugin.clone();
             Rc::new(move |signal| {
-                create_open_code_instance(signal, processes.clone()).boxed_local()
+                create_open_code_instance(signal, processes.clone(), plugin.clone()).boxed_local()
             })
         }),
         find_executable: options.find_executable.clone(),
@@ -120,8 +125,12 @@ mod tests {
     #[test]
     fn normalizes_default_timers_and_does_not_require_an_executable_for_an_injected_factory() {
         let processes = TaskTracker::new();
-        let defaults =
-            normalize_open_code_runtime_options(&OpenCodeRuntimeOptions::default(), &processes);
+        let plugin = SessionIdentityPlugin::default();
+        let defaults = normalize_open_code_runtime_options(
+            &OpenCodeRuntimeOptions::default(),
+            &processes,
+            &plugin,
+        );
         assert_eq!(defaults.startup_timeout_ms, 15_000.0);
         assert_eq!(defaults.model_discovery_timeout_ms, 3_000.0);
         assert_eq!(defaults.request_timeout_ms, 10_000.0);
@@ -142,6 +151,7 @@ mod tests {
                 ..Default::default()
             },
             &processes,
+            &plugin,
         );
         assert!(!overrides.requires_executable);
         assert_eq!(overrides.clock.now_ms(), 32);

@@ -1,40 +1,20 @@
+use garcon_agents_common::shared::{
+    normalize_util::normalize_tool_input,
+    tool_use_helpers::{
+        as_number, canonicalize_tool_name, first_present, normalize_plan_steps,
+        owned_string as string,
+    },
+};
 use garcon_contract::{
     chat_message_coercion::{as_allowed_prompts, as_optional_changes, as_optional_string_array},
-    chat_plan::{PlanStep, coerce_todo_items},
+    chat_plan::coerce_todo_items,
     chat_types::{
         AskUserQuestionOption, AskUserQuestionPrompt, BackgroundTaskAction, ToolUseChatMessage,
     },
     tool_schedule::{ToolScheduleRequest, parse_tool_schedule_request},
 };
-use garcon_js::{
-    Number,
-    json::{self, Opaque},
-};
-use num_bigint::BigUint;
-use num_traits::ToPrimitive;
+use garcon_js::json::Opaque;
 use serde_json::{Map, Value};
-
-fn string(value: &Value) -> Option<String> {
-    value.as_str().map(str::to_owned)
-}
-
-fn first_present<'a>(input: &'a Value, keys: &[&str]) -> &'a Value {
-    keys.iter()
-        .find_map(|key| input.get(key).filter(|value| !value.is_null()))
-        .unwrap_or(&Value::Null)
-}
-
-fn as_input(value: &Value) -> Opaque {
-    let fields = match value {
-        Value::Object(fields) => fields.clone(),
-        Value::String(raw) if !raw.is_empty() => match json::from_str(raw) {
-            Ok(Value::Object(fields)) => fields,
-            _ => Map::from_iter([("raw".to_owned(), value.clone())]),
-        },
-        _ => Map::new(),
-    };
-    Opaque::from_value(Value::Object(fields))
-}
 
 fn claude_ask_user_questions(value: &Value) -> Vec<AskUserQuestionPrompt> {
     value
@@ -158,16 +138,11 @@ pub fn convert_claude_tool_use(timestamp: &str, part: &Value) -> ToolUseChatMess
     let tool_id = part["id"].as_str().unwrap_or_default().to_owned();
     let timestamp = timestamp.to_owned();
     let input = &part["input"];
-    let key: String = raw_name
-        .to_lowercase()
-        .chars()
-        .filter(|&ch| {
-            !matches!(ch, '_' | '-') && !garcon_js::trim(ch.encode_utf8(&mut [0; 4])).is_empty()
-        })
-        .collect();
+    let key = canonicalize_tool_name(raw_name);
     use ToolUseChatMessage as Row;
     let text = |key| string(&input[key]);
-    let first = |keys: &[&str]| string(first_present(input, keys));
+    let coalesce = |keys: &[&str]| first_present(keys.iter().map(|key| input.get(key)));
+    let first = |keys: &[&str]| string(coalesce(keys));
 
     match key.as_str() {
         "schedulewakeup" | "croncreate" | "cronlist" | "crondelete" => {
@@ -228,9 +203,9 @@ pub fn convert_claude_tool_use(timestamp: &str, part: &Value) -> ToolUseChatMess
                     timestamp,
                     tool_id,
                     file_path,
-                    offset: as_number(first_present(input, &["offset", "start_line", "startLine"])),
-                    limit: as_number(first_present(input, &["limit", "num_lines", "numLines"])),
-                    end_line: as_number(first_present(input, &["end_line", "endLine"])),
+                    offset: as_number(coalesce(&["offset", "start_line", "startLine"])),
+                    limit: as_number(coalesce(&["limit", "num_lines", "numLines"])),
+                    end_line: as_number(coalesce(&["end_line", "endLine"])),
                 };
             }
         }
@@ -303,7 +278,7 @@ pub fn convert_claude_tool_use(timestamp: &str, part: &Value) -> ToolUseChatMess
             return Row::TodoWrite {
                 timestamp,
                 tool_id,
-                todos: coerce_todo_items(first_present(input, &["todos", "items"])),
+                todos: coerce_todo_items(coalesce(&["todos", "items"])),
             };
         }
         "todoread" => return Row::TodoRead { timestamp, tool_id },
@@ -333,15 +308,7 @@ pub fn convert_claude_tool_use(timestamp: &str, part: &Value) -> ToolUseChatMess
             return Row::UpdatePlan {
                 timestamp,
                 tool_id,
-                todos: coerce_todo_items(first_present(input, &["items", "todos"])).map(|todos| {
-                    todos
-                        .into_iter()
-                        .map(|todo| PlanStep {
-                            content: todo.content,
-                            status: todo.status.into(),
-                        })
-                        .collect()
-                }),
+                todos: normalize_plan_steps(coalesce(&["items", "todos"])),
             };
         }
         "writestdin" => {
@@ -381,32 +348,6 @@ pub fn convert_claude_tool_use(timestamp: &str, part: &Value) -> ToolUseChatMess
         timestamp,
         tool_id,
         raw_name: raw_name.to_owned(),
-        input: as_input(input),
+        input: normalize_tool_input(Some(input)),
     }
-}
-
-fn as_number(value: &Value) -> Option<Number> {
-    let n = match value {
-        Value::String(raw) => {
-            let text = garcon_js::trim(raw);
-            if text.is_empty() {
-                0.0
-            } else if let Some((radix, digits)) =
-                [(16, ['x', 'X']), (8, ['o', 'O']), (2, ['b', 'B'])]
-                    .into_iter()
-                    .find_map(|(radix, prefix)| {
-                        Some((radix, text.strip_prefix('0')?.strip_prefix(prefix)?))
-                    })
-            {
-                if digits.is_empty() || !digits.chars().all(|ch| ch.is_digit(radix)) {
-                    return None;
-                }
-                BigUint::parse_bytes(digits.as_bytes(), radix)?.to_f64()?
-            } else {
-                text.parse::<f64>().ok()?
-            }
-        }
-        _ => json::as_number(value)?,
-    };
-    n.is_finite().then_some(Number(n))
 }

@@ -5,7 +5,7 @@ use garcon_contract::chat_types::ToolUseChatMessage;
 use garcon_js::json::{Opaque, is_truthy};
 use serde_json::{Map, Value};
 
-use super::tool_use_converter::strip_name_separators;
+use garcon_agents_common::shared::tool_use_helpers::canonicalize_tool_name;
 
 // Converts OpenCode permission.asked event payloads into canonical
 // ToolUseMessage subclasses. Unlike tool-use events, permission events
@@ -13,7 +13,7 @@ use super::tool_use_converter::strip_name_separators;
 // the provider permission context instead of pretending a concrete tool ran.
 
 fn canonical_name_for_permission(raw_name: &str) -> String {
-    match strip_name_separators(raw_name).as_str() {
+    match canonicalize_tool_name(raw_name).as_str() {
         "bash" | "shellcommand" | "execcommand" => "Bash".to_owned(),
         "read" => "Read".to_owned(),
         "edit" => "Edit".to_owned(),

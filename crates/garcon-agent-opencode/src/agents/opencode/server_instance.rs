@@ -41,7 +41,7 @@ use tokio_util::task::TaskTracker;
 use super::instance_lifecycle::{OpenCodeInstance, OpenCodeServer, OpenCodeServerTermination};
 use super::jsonc::{self, ParseOptions};
 use super::sdk_client::OpenCodeSdkClient;
-use super::session_identity_plugin::resolve_session_identity_plugin_url;
+use super::session_identity_plugin::SessionIdentityPlugin;
 use crate::errors::{ContainedPanic, error, shared_error};
 
 const PROCESS_STOP_GRACE: Duration = Duration::from_millis(500);
@@ -162,7 +162,7 @@ pub fn merge_open_code_config_content(
 /// carrying the Garcon plugin, and provider-managed updates off.
 pub fn build_open_code_server_env(
     base_env: Option<&ServerEnvironment>,
-    session_identity_plugin_url: Option<&str>,
+    session_identity_plugin_url: &str,
     platform: Option<&str>,
 ) -> Result<ServerEnvironment, Box<dyn Error>> {
     let process_env;
@@ -171,14 +171,6 @@ pub fn build_open_code_server_env(
         None => {
             process_env = process_environment();
             &process_env
-        }
-    };
-    let plugin_url;
-    let session_identity_plugin_url = match session_identity_plugin_url {
-        Some(url) => url,
-        None => {
-            plugin_url = resolve_session_identity_plugin_url()?;
-            plugin_url.as_str()
         }
     };
     let platform = platform.unwrap_or(process_platform());
@@ -234,21 +226,28 @@ fn process_platform() -> &'static str {
 pub(super) async fn create_open_code_instance(
     signal: AbortSignal,
     processes: TaskTracker,
+    plugin: SessionIdentityPlugin,
 ) -> ExecutorResult<Rc<OpenCodeInstance>> {
-    create_open_code_instance_at(OsStr::new("opencode"), signal, &processes).await
+    create_open_code_instance_at(OsStr::new("opencode"), signal, &processes, plugin).await
 }
 
 async fn create_open_code_instance_at(
     executable: &OsStr,
     signal: AbortSignal,
     processes: &TaskTracker,
+    plugin: SessionIdentityPlugin,
 ) -> ExecutorResult<Rc<OpenCodeInstance>> {
     signal.throw_if_aborted()?;
     if processes.is_closed() {
         return Err(error("Error", "OpenCode runtime is shutting down"));
     }
     let lifetime = processes.token();
-    let environment = build_open_code_server_env(None, None, None)?;
+    let url = plugin.resolve().await;
+    signal.throw_if_aborted()?;
+    if processes.is_closed() {
+        return Err(error("Error", "OpenCode runtime is shutting down"));
+    }
+    let environment = build_open_code_server_env(None, &url?, None)?;
     let mut command = Command::new(executable);
     command
         .args(["serve", "--hostname=127.0.0.1", "--port=0"])
@@ -262,6 +261,10 @@ async fn create_open_code_instance_at(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(test)]
+    if let Some(attempted) = &plugin.attempted_spawn {
+        attempted.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     #[cfg(unix)]
     let child = ServerChild::spawn(&mut command);
     #[cfg(not(unix))]
@@ -290,6 +293,7 @@ async fn create_open_code_instance_at(
                 let escalation = sleep(PROCESS_STOP_GRACE);
                 spawn_local(async move {
                     let _lifetime = lifetime;
+                    let _plugin = plugin;
                     let _ = wait_after_process_stop(&mut child, escalation).await;
                 });
             }
@@ -305,6 +309,7 @@ async fn create_open_code_instance_at(
         let exit_observed = exit_observed.clone();
         async move {
             let _lifetime = lifetime;
+            let _plugin = plugin;
             let outcome = contain_future(
                 "opencode.server.observe",
                 observe_process(child, stdout, stderr, closing),
@@ -546,6 +551,9 @@ mod tests {
 
     use super::*;
     use crate::agents::opencode::instance_lifecycle::close_open_code_instance;
+    use crate::agents::opencode::{
+        opencode::OpenCodeRuntime, runtime_options::OpenCodeRuntimeOptions,
+    };
 
     const START: &str = "\
 [ \"$*\" = 'serve --hostname=127.0.0.1 --port=0' ] || exit 78\n\
@@ -562,8 +570,137 @@ exec /bin/sleep 60\n";
     }
 
     async fn start_fake_cli(path: &std::path::Path) -> ExecutorResult<Rc<OpenCodeInstance>> {
-        create_open_code_instance_at(path.as_os_str(), AbortSignal::new(), &TaskTracker::new())
-            .await
+        create_open_code_instance_at(
+            path.as_os_str(),
+            AbortSignal::new(),
+            &TaskTracker::new(),
+            SessionIdentityPlugin::default(),
+        )
+        .await
+    }
+
+    fn runtime_at(
+        executable: PathBuf,
+        processes: TaskTracker,
+        plugin: SessionIdentityPlugin,
+    ) -> Rc<OpenCodeRuntime> {
+        OpenCodeRuntime::new_with_process_tracker(
+            OpenCodeRuntimeOptions {
+                create_instance: Some(Rc::new({
+                    let plugin = plugin.clone();
+                    let processes = processes.clone();
+                    move |signal| {
+                        let executable = executable.clone();
+                        let plugin = plugin.clone();
+                        let processes = processes.clone();
+                        async move {
+                            create_open_code_instance_at(
+                                executable.as_os_str(),
+                                signal,
+                                &processes,
+                                plugin,
+                            )
+                            .await
+                        }
+                        .boxed_local()
+                    }
+                })),
+                ..Default::default()
+            },
+            processes,
+            plugin,
+        )
+    }
+
+    #[tokio::test]
+    async fn concurrent_clients_share_the_runtime_plugin_and_prepared_process() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        LocalSet::new()
+            .run_until(async {
+                let (_directory, executable) = fake_cli(START);
+                let writes = Arc::new(AtomicUsize::new(0));
+                let (entered, mut entering) = tokio::sync::mpsc::unbounded_channel();
+                let mut plugin = SessionIdentityPlugin::default();
+                plugin.before_write = Some(Arc::new({
+                    let writes = writes.clone();
+                    move |path| {
+                        writes.fetch_add(1, Ordering::Relaxed);
+                        entered.send(path.to_owned()).unwrap();
+                    }
+                }));
+                let runtime = runtime_at(executable, TaskTracker::new(), plugin);
+                let (first, second) = timeout(Duration::from_secs(5), async {
+                    tokio::join!(runtime.get_client(), runtime.get_client())
+                })
+                .await
+                .unwrap();
+                assert!(Rc::ptr_eq(&first.unwrap(), &second.unwrap()));
+                let path = entering.try_recv().unwrap();
+                assert!(path.is_file());
+                assert_eq!(writes.load(Ordering::Relaxed), 1);
+                timeout(Duration::from_secs(5), runtime.shutdown())
+                    .await
+                    .unwrap();
+                assert!(!path.parent().unwrap().exists());
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_during_plugin_write_does_not_spawn_the_provider() {
+        use std::sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        LocalSet::new()
+            .run_until(async {
+                let (_directory, executable) = fake_cli(START);
+                let (entered, entering) = tokio::sync::mpsc::unbounded_channel();
+                let (release, released) = std::sync::mpsc::channel();
+                let released = Mutex::new(released);
+                let attempted = Arc::new(AtomicBool::new(false));
+                let mut plugin = SessionIdentityPlugin::default();
+                plugin.before_write = Some(Arc::new(move |path| {
+                    entered.send(path.to_owned()).unwrap();
+                    released
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(10))
+                        .unwrap();
+                }));
+                plugin.attempted_spawn = Some(attempted.clone());
+
+                let runtime = runtime_at(executable.clone(), TaskTracker::new(), plugin);
+                let startup = spawn_local({
+                    let runtime = runtime.clone();
+                    async move { runtime.get_client().await }
+                });
+                let mut entering = entering;
+                let path = timeout(Duration::from_secs(5), entering.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(path.parent().unwrap().is_dir());
+                assert!(!path.exists());
+                assert!(!attempted.load(Ordering::Relaxed));
+                let mut shutdown = runtime.shutdown();
+                assert!(futures::poll!(&mut shutdown).is_pending());
+                release.send(()).unwrap();
+                timeout(Duration::from_secs(5), shutdown).await.unwrap();
+                assert!(startup.await.unwrap().is_err());
+                assert!(
+                    !attempted.load(Ordering::Relaxed),
+                    "shutdown let the provider reach spawn after the held write"
+                );
+                assert!(!executable.with_extension("pid").exists());
+                assert!(!path.parent().unwrap().exists());
+            })
+            .await;
     }
 
     #[tokio::test]
@@ -655,6 +792,7 @@ exec /bin/sleep 60\n";
                     missing.as_os_str(),
                     AbortSignal::new(),
                     &processes,
+                    SessionIdentityPlugin::default(),
                 )
                 .await
                 .err()
@@ -816,19 +954,23 @@ wait \"$child\"\n";
         let identities = local
             .run_until(async {
                 let processes = TaskTracker::new();
+                let plugin = SessionIdentityPlugin::default();
                 let runtime = OpenCodeRuntime::new_with_process_tracker(
                     OpenCodeRuntimeOptions {
                         create_instance: Some(Rc::new({
                             let path = path.clone();
                             let processes = processes.clone();
+                            let plugin = plugin.clone();
                             move |signal| {
                                 let path = path.clone();
                                 let processes = processes.clone();
+                                let plugin = plugin.clone();
                                 async move {
                                     create_open_code_instance_at(
                                         path.as_os_str(),
                                         signal,
                                         &processes,
+                                        plugin,
                                     )
                                     .await
                                 }
@@ -838,6 +980,7 @@ wait \"$child\"\n";
                         ..Default::default()
                     },
                     processes.clone(),
+                    plugin.clone(),
                 );
                 let lifecycle = crate::integration::create_lifecycle(runtime.clone());
                 if !matches!(phase, StopPhase::LazyReady) {
@@ -858,6 +1001,7 @@ wait \"$child\"\n";
                                 path.as_os_str(),
                                 AbortSignal::new(),
                                 &processes,
+                                plugin.clone(),
                             )
                             .await
                             .unwrap(),

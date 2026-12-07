@@ -110,7 +110,11 @@ pub struct ClaudeCli {
 }
 
 impl ClaudeCli {
-    pub fn new(executable: Rc<dyn Fn() -> OsString>, logger: Rc<dyn AgentLogger>) -> Rc<Self> {
+    #[cfg(all(test, unix))]
+    pub(crate) fn new(
+        executable: Rc<dyn Fn() -> OsString>,
+        logger: Rc<dyn AgentLogger>,
+    ) -> Rc<Self> {
         Self::with_executable_reader(Rc::new(move || Ok(executable())), logger)
     }
 
@@ -203,7 +207,8 @@ impl ClaudeCli {
         Ok(turn)
     }
 
-    pub async fn spawn_cli(
+    #[cfg(all(test, unix))]
+    async fn spawn_cli(
         self: &Rc<Self>,
         session: &Rc<ClaudeRunningSession>,
         options: ClaudeSessionOptions,
@@ -242,7 +247,6 @@ impl ClaudeCli {
             model: Some(&options.model),
             permission_mode: Some(options.permission_mode),
             thinking_mode: Some(options.thinking_mode),
-            claude_thinking_mode: options.claude_thinking_mode,
             session_id: (!resume).then_some(session.id.as_str()),
             resume_session_id: resume.then_some(session.id.as_str()),
             stream_json: true,
@@ -539,7 +543,6 @@ impl ClaudeCli {
         let ClaudeResumeRequest {
             execution,
             agent_session_id,
-            ..
         } = request;
         let admission = execution.execution_admission.as_deref();
         assert_claude_execution_open(admission)?;

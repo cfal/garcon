@@ -38,7 +38,7 @@ fn recorded_normalize_util_matches() {
             }
             "normalizeToolInput" => {
                 let value = opaque_argument(function, args.first())?;
-                wire(normalize_tool_input(value.as_ref()))
+                wire(normalize_tool_input(value.as_deref()))
             }
             "normalizeToolResultContent" => {
                 let value = opaque_argument(function, args.first())?;

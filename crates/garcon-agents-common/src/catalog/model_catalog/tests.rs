@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 
+use garcon_base::errors::{NamedError, SharedDiagnosticError};
 use garcon_interface::services::RequireNativeDiscovery;
 use garcon_js::json::Opaque;
 use tokio_util::sync::CancellationToken;
@@ -135,4 +136,37 @@ async fn discovered_models_win_without_reordering_and_cancellation_never_falls_b
         "AbortError"
     );
     assert!(warnings.0.borrow().is_empty());
+}
+
+#[tokio::test]
+async fn wrapped_abort_name_propagates_but_message_and_code_do_not_cancel() {
+    for name in ["AbortError", "Error"] {
+        let warnings = Rc::new(Warnings::default());
+        let catalog = catalog(
+            warnings.clone(),
+            Box::new(move |_| {
+                Box::pin(async move {
+                    Err(SharedDiagnosticError::from_diagnostic(NamedError {
+                        name: name.into(),
+                        message: "AbortError".into(),
+                        code: Some("AbortError".into()),
+                    })
+                    .into())
+                })
+            }),
+        );
+        let request = request(false);
+        let signal = request.signal.clone();
+        let outcome = catalog.snapshot(request).await;
+        assert!(!signal.is_cancelled());
+        if name == "AbortError" {
+            let error = outcome.unwrap_err();
+            assert!(error.is::<SharedDiagnosticError>());
+            assert_eq!(error.to_string(), "AbortError");
+            assert!(warnings.0.borrow().is_empty());
+        } else {
+            assert_eq!(outcome.unwrap().models, catalog.fallback_models);
+            assert_eq!(warnings.0.borrow().len(), 1);
+        }
+    }
 }

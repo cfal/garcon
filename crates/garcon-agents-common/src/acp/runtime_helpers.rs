@@ -172,7 +172,7 @@ pub fn fallback_permission_tool_use(
     let raw_input = first_present(tool_call, &["rawInput", "raw_input", "input", "args"])
         .cloned()
         .map(Opaque::from_value);
-    let input = normalize_tool_input(raw_input.as_ref());
+    let input = normalize_tool_input(raw_input.as_deref());
     let input = if input.as_object().is_some_and(Map::is_empty) {
         let mut input = Map::new();
         for key in ["locations", "content"] {

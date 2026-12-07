@@ -44,8 +44,5 @@ fn path_update() -> crate::runtime_types::ClaudeProjectPathUpdate {
     crate::runtime_types::ClaudeProjectPathUpdate {
         chat_id: CHAT_ID.into(),
         agent_session_id: Some(SESSION.into()),
-        previous_project_path: "/tmp".into(),
-        next_project_path: "/next".into(),
-        native_path: Some("/config/projects/tmp/expected-session.jsonl".into()),
     }
 }
