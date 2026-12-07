@@ -1,0 +1,514 @@
+//! Queue state, control input delivery, idle checks, the queue drain and terminal settlement.
+
+use super::*;
+
+struct TerminalSettlement<'a> {
+    coordinator: &'a ChatExecutionCoordinator,
+    projection: Option<&'a TerminalProjection>,
+}
+
+#[async_trait(?Send)]
+impl TerminalSettlementHost for TerminalSettlement<'_> {
+    fn execution_policy(&self, chat: &str) -> ExecutionOperationResult<AgentExecutionPolicy> {
+        self.coordinator.options.host.execution_policy(chat)
+    }
+
+    fn retire(
+        &self,
+        chat: &str,
+        attempt: &Rc<QueueExecutionAttempt>,
+    ) -> ExecutionOperationResult<()> {
+        self.coordinator.retire_attempt(chat, attempt, None)?;
+        if self
+            .projection
+            .is_some_and(|projection| projection.owns_retirement(chat, attempt))
+        {
+            return Ok(());
+        }
+        self.coordinator
+            .emit(CoordinatorEvent::ProcessingInvalidated(
+                chat,
+                ProcessingInvalidation::TerminalReleased,
+            ))
+    }
+
+    async fn check_idle(&self, chat: &str) -> ExecutionOperationResult<()> {
+        self.coordinator.check_chat_idle(chat).await
+    }
+}
+
+impl ChatExecutionCoordinator {
+    pub async fn on_agent_turn_terminal(
+        &self,
+        chat_id: &str,
+        turn: Option<&TurnEventMetadata>,
+        outcome: AgentTurnSettlementOutcome,
+    ) -> ExecutionOperationResult<WorkingDirectorySettlement> {
+        self.settle_terminal(chat_id, turn, outcome, None).await
+    }
+
+    pub async fn settle_projected_terminal(
+        &self,
+        projection: &TerminalProjection,
+        outcome: AgentTurnSettlementOutcome,
+    ) -> ExecutionOperationResult<WorkingDirectorySettlement> {
+        self.settle_terminal(
+            projection.chat_id(),
+            projection.turn(),
+            outcome,
+            Some(projection),
+        )
+        .await
+    }
+
+    async fn settle_terminal(
+        &self,
+        chat_id: &str,
+        turn: Option<&TurnEventMetadata>,
+        outcome: AgentTurnSettlementOutcome,
+        projection: Option<&TerminalProjection>,
+    ) -> ExecutionOperationResult<WorkingDirectorySettlement> {
+        if !self.options.host.chat_exists(chat_id) {
+            let identity = turn.map(TurnEventMetadata::identity);
+            if let Some(attempt) = self.ownership.attempt(chat_id)
+                && attempt.matches(identity.as_ref())
+            {
+                self.retire_attempt(chat_id, &attempt, None)?;
+            }
+            return Ok(WorkingDirectorySettlement::Settled);
+        }
+        settle_agent_turn(
+            TerminalSettlementDependencies {
+                ownership: &self.ownership,
+                control: self.controls.as_ref(),
+                working_directory: self.options.working_directory_settlement.as_deref(),
+                host: &TerminalSettlement {
+                    coordinator: self,
+                    projection,
+                },
+            },
+            chat_id,
+            turn,
+            outcome,
+        )
+        .await
+    }
+
+    pub fn mark_run_terminal_committed(&self, chat_id: &str, run_id: &str) {
+        self.ownership.mark_run_terminal_committed(chat_id, run_id);
+    }
+
+    pub fn replace_turn_with_transcript_snapshot_reservation(
+        &self,
+        chat_id: &str,
+        turn: &TurnIdentity,
+    ) -> Option<TranscriptSnapshotReservation> {
+        let mut reservation = self
+            .ownership
+            .replace_turn_with_transcript_snapshot(chat_id, turn)?;
+        let untracked = reservation.clone();
+        self.ownership
+            .track_repair_snapshot(&mut reservation, || self.snapshot_release_guard(untracked));
+        Some(reservation)
+    }
+
+    pub fn get_queued_turn_finalization(
+        &self,
+        chat_id: &str,
+        turn_id: Option<&str>,
+    ) -> Option<QueuedTurnFinalization> {
+        self.ownership.finalization(chat_id, turn_id)
+    }
+
+    pub async fn check_chat_idle(&self, chat_id: &str) -> ExecutionOperationResult<()> {
+        if self.shutting_down.get()
+            || self.ownership.is_draining(chat_id)
+            || self.turn_runner.is_chat_running(chat_id)
+        {
+            return Ok(());
+        }
+        let control = self.read_chat_execution_control(chat_id).await?;
+        if self.is_drain_suppressed(chat_id) {
+            // The Stop waiter rearms this drain when it lifts suppression.
+            if self.ownership.has_drain_request(chat_id)
+                && self
+                    .ownership
+                    .has_suppression(chat_id, DrainSuppressionReason::ManualStop)
+            {
+                return Ok(());
+            }
+            if !has_pending_turn_input(&control) {
+                self.ownership.consume_drain_request(chat_id);
+                self.emit(CoordinatorEvent::ChatIdle(chat_id))?;
+            }
+            return Ok(());
+        }
+        let blocked = control.pause.is_some() || !self.options.host.can_dispatch(chat_id);
+        if !blocked
+            && (!control.control_entries.is_empty()
+                || control
+                    .entries
+                    .iter()
+                    .any(|entry| entry.status == StoredQueueEntryStatus::Queued))
+        {
+            return self.trigger_drain(chat_id).await;
+        }
+        if blocked || !has_pending_turn_input(&control) {
+            self.ownership.consume_drain_request(chat_id);
+            self.emit(CoordinatorEvent::ChatIdle(chat_id))?;
+        }
+        Ok(())
+    }
+
+    pub fn retry_queued_steers(&self, chat_id: &str) -> ExecutionOperationResult<()> {
+        self.queued_steers.retry(chat_id)
+    }
+
+    pub async fn read_chat_execution_control(
+        &self,
+        chat_id: &str,
+    ) -> ExecutionOperationResult<StoredChatExecutionControlState> {
+        self.controls.read(chat_id).await
+    }
+
+    pub async fn create_chat_queue_entry(
+        &self,
+        chat_id: &str,
+        content: String,
+        command: Option<QueueCommandIdentity>,
+    ) -> ExecutionOperationResult<QueueEntryMutationResult> {
+        self.controls
+            .create(
+                chat_id,
+                &QueueEntryInput {
+                    raw_content: None,
+                    content,
+                    images: Vec::new(),
+                    command,
+                    submission: None,
+                },
+                None,
+            )
+            .await
+    }
+
+    pub async fn replace_chat_queue_entry(
+        &self,
+        chat_id: &str,
+        input: &ReplaceQueueEntryInput,
+    ) -> ExecutionOperationResult<QueueEntryMutationResult> {
+        self.controls.replace(chat_id, input).await
+    }
+
+    pub async fn delete_chat_queue_entry(
+        &self,
+        chat_id: &str,
+        input: &DeleteQueueEntryInput,
+    ) -> ExecutionOperationResult<QueueCommandMutationResult> {
+        self.controls.delete(chat_id, input).await
+    }
+
+    pub async fn move_chat_queue_entry(
+        &self,
+        chat_id: &str,
+        input: &MoveQueueEntryInput,
+    ) -> ExecutionOperationResult<QueueMoveResult> {
+        self.controls.move_entry(chat_id, input).await
+    }
+
+    pub async fn deliver_control_input(
+        &self,
+        chat_id: &str,
+        content: &str,
+        transcript_view_id: &str,
+        emitting_run_id: Option<&str>,
+        signal: ControlInputSignal<'_>,
+        on_control_run: ControlRunReserved<'_>,
+    ) -> ExecutionOperationResult<()> {
+        self.control_input
+            .deliver(
+                chat_id,
+                content,
+                transcript_view_id,
+                emitting_run_id,
+                signal,
+                on_control_run,
+            )
+            .await
+    }
+
+    pub async fn deliver_server_control_input(
+        &self,
+        chat_id: &str,
+        input: ServerControlInput,
+        signal: ControlInputSignal<'_>,
+    ) -> ExecutionOperationResult<ServerControlDisposition> {
+        match self
+            .offer_server_control_input(chat_id, &input, signal, None)
+            .await?
+        {
+            ServerControlOffer::Delivered => Ok(ServerControlDisposition::Delivered),
+            ServerControlOffer::Queued => Ok(ServerControlDisposition::Queued),
+            ServerControlOffer::AfterTurn { attempt } => {
+                tokio::select! {
+                    biased;
+                    () = signal.token.cancelled() => return Err((signal.reason)()),
+                    () = attempt.wait_until_settled() => {}
+                }
+                self.queue_server_control_input(chat_id, &input, signal)
+                    .await
+            }
+        }
+    }
+
+    pub async fn offer_server_control_input(
+        &self,
+        chat_id: &str,
+        input: &ServerControlInput,
+        signal: ControlInputSignal<'_>,
+        deadline: Option<f64>,
+    ) -> ExecutionOperationResult<ServerControlOffer> {
+        self.check_server_control(chat_id, signal)?;
+        let control = self.controls.read(chat_id).await?;
+        signal.check()?;
+        if control.pause.is_none()
+            && control.control_entries.is_empty()
+            && let Some(target) = self
+                .steer_input
+                .capture_control_target(chat_id, deadline)
+                .await
+        {
+            return Ok(
+                match self
+                    .control_input
+                    .offer_to_captured_target(
+                        chat_id,
+                        &input.content,
+                        &input.transcript_view_id,
+                        &target,
+                        signal,
+                    )
+                    .await?
+                {
+                    CapturedControlOffer::Delivered => ServerControlOffer::Delivered,
+                    CapturedControlOffer::AfterTurn { attempt } => {
+                        ServerControlOffer::AfterTurn { attempt }
+                    }
+                },
+            );
+        }
+        self.queue_server_control_input(chat_id, input, signal)
+            .await?;
+        Ok(ServerControlOffer::Queued)
+    }
+
+    fn check_server_control(
+        &self,
+        chat_id: &str,
+        signal: ControlInputSignal<'_>,
+    ) -> ExecutionOperationResult<()> {
+        signal.check()?;
+        if self.shutting_down.get() {
+            return Err(Box::new(server_shutting_down_error()));
+        }
+        if !self.options.host.chat_exists(chat_id) {
+            return Err(Box::new(chat_not_found_error()));
+        }
+        Ok(())
+    }
+
+    pub async fn queue_server_control_input(
+        &self,
+        chat_id: &str,
+        input: &ServerControlInput,
+        signal: ControlInputSignal<'_>,
+    ) -> ExecutionOperationResult<ServerControlDisposition> {
+        self.check_server_control(chat_id, signal)?;
+        let owner = self.owned();
+        let (chat_id, input) = (chat_id.to_owned(), input.clone());
+        self.owned_operation(Box::pin(async move {
+            owner.controls.enqueue_control(&chat_id, &input).await?;
+            owner.request_drain(&chat_id, "server control input")?;
+            Ok(ServerControlDisposition::Queued)
+        }))
+        .await
+    }
+
+    pub async fn requeue_and_pause_chat(
+        &self,
+        chat_id: &str,
+        entry_id: &str,
+        kind: AutomaticQueuePauseKind,
+    ) -> ExecutionOperationResult<StoredChatExecutionControlState> {
+        self.controls
+            .requeue_and_pause(chat_id, entry_id, kind)
+            .await
+    }
+
+    pub(super) fn invalidate_processing(&self, chat_id: &str) -> ExecutionOperationResult<()> {
+        self.emit(CoordinatorEvent::ProcessingInvalidated(
+            chat_id,
+            ProcessingInvalidation::StateChanged,
+        ))
+    }
+
+    pub(super) fn is_drain_suppressed(&self, chat_id: &str) -> bool {
+        self.ownership
+            .has_suppression(chat_id, DrainSuppressionReason::Abort)
+            || self
+                .ownership
+                .has_suppression(chat_id, DrainSuppressionReason::Deletion)
+    }
+
+    pub(super) fn request_drain(
+        &self,
+        chat_id: &str,
+        context: &str,
+    ) -> ExecutionOperationResult<()> {
+        self.ownership.request_drain(chat_id);
+        if let Some(task) = self.prepare_drain(chat_id)? {
+            let context = context.to_owned();
+            let logger = self.logger.clone();
+            spawn_contained(
+                "execution.drain.task",
+                Rc::new(self.logger.clone()),
+                async move {
+                    if let Err(error) = task.await {
+                        logger.error(&format!("queue: {context} drain error: {error}"));
+                    }
+                },
+            );
+        }
+        Ok(())
+    }
+
+    pub async fn trigger_drain(&self, chat_id: &str) -> ExecutionOperationResult<()> {
+        if let Some(task) = self.prepare_drain(chat_id)? {
+            self.owned_operation(task).await?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn prepare_drain(
+        &self,
+        chat_id: &str,
+    ) -> ExecutionOperationResult<Option<LocalExecutionFuture<'static>>> {
+        if self.shutting_down.get() {
+            return Ok(None);
+        }
+        if self.ownership.has_direct(chat_id)
+            || self.ownership.has_transcript_snapshot(chat_id)
+            || self.ownership.is_draining(chat_id)
+            || self.ownership.has_attempt(chat_id)
+        {
+            self.ownership.request_drain(chat_id);
+            return Ok(None);
+        }
+        if self.is_drain_suppressed(chat_id) || self.turn_runner.is_chat_running(chat_id) {
+            return Ok(None);
+        }
+        let ledger = self.options.host.capture_queue_drain(chat_id)?;
+        self.ownership.consume_drain_request(chat_id);
+        self.ownership.begin_drain(chat_id)?;
+        self.ownership.consume_drain_request(chat_id);
+        let owner = self.owned();
+        let chat_id = chat_id.to_owned();
+        let completed = Rc::new(Cell::new(false));
+        let exited = Rc::new(Cell::new(false));
+        // Armed before the task exists: a task dropped before its first poll still ends the drain.
+        let exit = defer({
+            let owner = owner.clone();
+            let chat_id = chat_id.clone();
+            let completed = completed.clone();
+            let exited = exited.clone();
+            move || {
+                if !completed.get() {
+                    owner.retire_abandoned_attempt(&chat_id);
+                }
+                owner.ownership.end_drain(&chat_id);
+                owner.ownership.exit_manual_stop(&chat_id, false);
+                owner.ownership.notify_owners_changed();
+                // The task's own exit invalidates processing once; a dropped task cannot.
+                if !exited.get() {
+                    owner.refresh_processing_after_panic(&chat_id);
+                }
+            }
+        });
+        Ok(Some(Box::pin(async move {
+            let result = contain_future(
+                "execution.drain",
+                owner.queue_drainer.run(&chat_id, ledger.as_ref()),
+            )
+            .await;
+            test_fault::maybe_panic("execution.drain.settle");
+            completed.set(result.is_ok());
+            exited.set(true);
+            exit.run_now();
+            owner.invalidate_processing(&chat_id)?;
+            owner.execution_result(result)?;
+            if !owner.shutting_down.get() && owner.ownership.has_drain_request(&chat_id) {
+                owner.check_chat_idle(&chat_id).await?;
+            }
+            Ok(())
+        })))
+    }
+
+    pub(super) fn retire_attempt(
+        &self,
+        chat_id: &str,
+        attempt: &Rc<QueueExecutionAttempt>,
+        reason: Option<&AdmissionAbortReason>,
+    ) -> ExecutionOperationResult<()> {
+        if self.ownership.retire_attempt(chat_id, attempt, reason) {
+            self.emit(CoordinatorEvent::TurnSettled(chat_id, &attempt.identity()))?;
+            self.ownership.notify_owners_changed();
+        }
+        Ok(())
+    }
+
+    pub(super) fn rollback_deletion(&self, chat_id: &str) -> ExecutionOperationResult<()> {
+        self.ownership.clear_deletion_suppression(chat_id);
+        self.request_drain(chat_id, "deletion rollback")
+    }
+
+    pub(super) fn rollback_deletion_after_panic(&self, chat: &str) {
+        let rolled_back = contain_sync("execution.deletion.suppression", || {
+            self.rollback_deletion(chat)
+        });
+        self.settle_detached("queue: deletion suppression rollback failed", rolled_back);
+    }
+
+    pub(super) fn refresh_processing_after_panic(&self, chat: &str) {
+        let refresh = contain_sync("execution.processing.recover", || {
+            self.invalidate_processing(chat)
+        });
+        self.settle_detached("queue: processing recovery failed", refresh);
+    }
+
+    /// Logs a detached cleanup's outcome without unwinding into the cleanup that follows.
+    pub(super) fn settle_detached(
+        &self,
+        context: &str,
+        result: Result<ExecutionOperationResult<()>, PanicReport>,
+    ) {
+        match result {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                let _ = contain_sync("execution.cleanup.log", || {
+                    self.logger.warn(&format!("{context}: {error}"));
+                });
+            }
+            Err(report) => report.log(&self.logger, context),
+        }
+    }
+
+    pub(super) fn rearm_after_panic(&self, chat: &str, context: &str) {
+        let rearmed = contain_sync("execution.drain.rearm", || {
+            if self.ownership.has_drain_request(chat) {
+                self.request_drain(chat, context)?;
+            }
+            Ok(())
+        });
+        self.settle_detached("queue: drain rearm failed", rearmed);
+    }
+}

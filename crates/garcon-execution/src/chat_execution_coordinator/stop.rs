@@ -1,0 +1,206 @@
+//! Stop tasks, provider interrupts and the start of shutdown.
+
+use super::*;
+
+pub(super) fn shutdown_reason() -> AdmissionAbortReason {
+    Rc::new(Box::new(std::io::Error::other(
+        "Turn interrupted because the server is shutting down",
+    )))
+}
+
+#[async_trait(?Send)]
+impl InterruptAgentTurnHost for ChatExecutionCoordinator {
+    async fn abort_session(&self, chat: &str) -> ExecutionOperationResult<bool> {
+        let acknowledged = self.turn_runner.abort_session(chat).await?;
+        if self.shutting_down.get() {
+            // Shutdown starts aborts inline, but Bun awaits before retiring the attempt.
+            microtask_hop().await;
+        }
+        Ok(acknowledged)
+    }
+
+    fn retire(
+        &self,
+        chat: &str,
+        attempt: &Rc<QueueExecutionAttempt>,
+        reason: &AdmissionAbortReason,
+    ) -> ExecutionOperationResult<()> {
+        self.retire_attempt(chat, attempt, Some(reason))
+    }
+}
+
+impl ChatExecutionCoordinator {
+    pub fn begin_shutdown(&self) -> Vec<String> {
+        self.shutting_down.set(true);
+        self.ownership.begin_shutdown(&shutdown_reason())
+    }
+
+    pub async fn abort_for_shutdown(&self, chat_id: &str) -> ExecutionOperationResult<bool> {
+        self.ownership.abort_admission(chat_id, &shutdown_reason());
+        Ok(is_stop_satisfied(
+            self.request_stop(chat_id, ChatStopIntent::Stop)
+                .wait()
+                .await?,
+        ))
+    }
+
+    pub async fn wait_for_execution_owners(&self) {
+        self.ownership.wait_for_owners().await;
+    }
+
+    pub async fn wait_for_dispatches(&self) -> ExecutionOperationResult<()> {
+        loop {
+            let tasks: Vec<_> = self.dispatch_tasks.borrow().values().cloned().collect();
+            if tasks.is_empty() {
+                return Ok(());
+            }
+            futures::future::try_join_all(tasks.iter().map(|task| task.wait())).await?;
+        }
+    }
+
+    pub(super) fn request_stop(
+        &self,
+        chat_id: &str,
+        intent: ChatStopIntent,
+    ) -> Rc<TrackedTask<ChatStopOutcome>> {
+        if let Some(task) = self.query_state.stop_tasks.borrow().get(chat_id) {
+            return task.clone();
+        }
+        let interrupted = self.ownership.attempt(chat_id).map(|a| a.identity());
+        let task = Rc::new(TrackedTask::new());
+        self.query_state
+            .stop_tasks
+            .borrow_mut()
+            .insert(chat_id.into(), task.clone());
+        let owner = self.owned();
+        let chat = chat_id.to_owned();
+        let running = task.clone();
+        let mut guard = TrackedTaskGuard::new(running.clone(), {
+            let owner = owner.clone();
+            let chat = chat.clone();
+            move |tracked| {
+                let mut tasks = owner.query_state.stop_tasks.borrow_mut();
+                if tasks
+                    .get(&chat)
+                    .is_some_and(|current| Rc::ptr_eq(current, tracked))
+                {
+                    tasks.shift_remove(&chat);
+                }
+            }
+        });
+        let mut interrupt = Box::pin(contain_future("execution.stop.interrupt", {
+            let owner = owner.clone();
+            let chat = chat.clone();
+            async move { interrupt_agent_turn(&owner.ownership, owner.as_ref(), &chat).await }
+        }));
+        let first = poll_once(interrupt.as_mut());
+        tokio::task::spawn_local(async move {
+            let stopped = match first {
+                Poll::Ready(outcome) => outcome,
+                Poll::Pending => interrupt.await,
+            };
+            let finished = contain_future("execution.stop.finish", async {
+                test_fault::maybe_panic("execution.stop.finish");
+                let outcome = match stopped {
+                    Ok(Ok(outcome)) => outcome,
+                    Ok(Err(error)) => {
+                        owner.logger.warn(&format!(
+                            "queue: provider interrupt failed ({chat}): {}",
+                            match execution_error_input(error.as_ref()) {
+                                ErrorInput::Diagnostic(error) => error.diagnostic_metadata().name,
+                                _ => error_metadata(error.as_ref()).name,
+                            }
+                        ));
+                        ChatStopOutcome::Failed
+                    }
+                    Err(report) => {
+                        report.log_with(
+                            &owner.logger,
+                            "queue: provider interrupt failed",
+                            &[("chatId", serde_json::Value::String(chat.clone()))],
+                        );
+                        ChatStopOutcome::Failed
+                    }
+                };
+                let result = owner.emit(CoordinatorEvent::SessionStopped(
+                    &chat,
+                    outcome,
+                    intent,
+                    interrupted.as_ref(),
+                ));
+                if outcome == ChatStopOutcome::InterruptRequested
+                    && let Some(run) = interrupted
+                        .as_ref()
+                        .and_then(|turn| turn.turn_id.as_deref())
+                {
+                    owner
+                        .options
+                        .host
+                        .wait_for_terminal_enqueue(&chat, run)
+                        .await;
+                }
+                guard.remove();
+                let result = owner
+                    .invalidate_processing(&chat)
+                    .and(result)
+                    .map(|()| outcome);
+                owner.report_tracked_error(&running, &result);
+                result
+            })
+            .await;
+            if finished.is_err() {
+                guard.remove();
+                owner.refresh_processing_after_panic(&chat);
+            }
+            test_fault::maybe_panic("execution.stop.settle");
+            guard.finish(owner.execution_result(finished));
+        });
+        task
+    }
+
+    pub(super) async fn stop(
+        &self,
+        chat_id: &str,
+    ) -> ExecutionOperationResult<StopActiveTurnResult> {
+        let drain_was_active = self.ownership.is_draining(chat_id);
+        self.ownership.enter_abort_suppression(chat_id);
+        self.ownership.enter_manual_stop(chat_id);
+        let pause_completed = Cell::new(false);
+        let release = || {
+            self.ownership.clear_abort_suppression(chat_id);
+            // A pause that never completed keeps no manual-stop hold, as a rejected pause does.
+            let drain_still_active =
+                pause_completed.get() && drain_was_active && self.ownership.is_draining(chat_id);
+            self.ownership.exit_manual_stop(chat_id, drain_still_active);
+        };
+        let abandoned = defer(|| {
+            release();
+            self.rearm_after_panic(chat_id, "stop suppression release");
+        });
+        let paused = contain_future("execution.stop.pause", async {
+            test_fault::maybe_panic("execution.stop.pause");
+            self.controls.pause(chat_id).await
+        })
+        .await;
+        // A panicking pause releases its suppression like a rejected pause.
+        let outcome = match self.execution_result(paused) {
+            Ok(_) => {
+                pause_completed.set(true);
+                self.request_stop(chat_id, ChatStopIntent::Stop)
+                    .wait()
+                    .await
+            }
+            Err(error) => Err(error),
+        };
+        test_fault::maybe_panic("execution.stop.release");
+        abandoned.disarm();
+        release();
+        if self.ownership.has_drain_request(chat_id) {
+            self.request_drain(chat_id, "stop suppression release")?;
+        }
+        Ok(StopActiveTurnResult {
+            outcome: outcome?,
+            control: self.read_chat_execution_control(chat_id).await?,
+        })
+    }
+}

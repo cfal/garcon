@@ -1,0 +1,346 @@
+use super::*;
+
+#[derive(Default)]
+struct DispatchLog(RefCell<Vec<String>>, Cell<bool>);
+
+impl garcon_base::log::Logger for DispatchLog {
+    fn debug(&self, _: &str) {}
+    fn info(&self, _: &str) {}
+    fn warn(&self, _: &str) {}
+    fn error(&self, message: &str) {
+        assert!(!self.1.replace(false), "synthetic reporting panic");
+        self.0.borrow_mut().push(message.into());
+    }
+}
+
+struct UnusedPorts;
+
+impl ChatExecutionCoordinatorHost for UnusedPorts {
+    fn chat_exists(&self, _: &str) -> bool {
+        unreachable!()
+    }
+    fn can_dispatch(&self, _: &str) -> bool {
+        unreachable!()
+    }
+    fn is_control_input_view_current(&self, _: &str, _: &str) -> ExecutionOperationResult<bool> {
+        unreachable!()
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentTurnRunnerPort for UnusedPorts {
+    async fn run_agent_turn(
+        &self,
+        _: &str,
+        _: &str,
+        _: RunAgentTurnOptions,
+    ) -> ExecutionOperationResult<()> {
+        unreachable!()
+    }
+    async fn capture_steer_target(
+        &self,
+        _: &str,
+        _: Option<f64>,
+    ) -> ExecutionOperationResult<Option<garcon_interface::services::AgentSteerTarget>> {
+        unreachable!()
+    }
+    async fn steer_input(
+        &self,
+        _: &str,
+        _: &str,
+        _: &crate::session_types::AgentSteerOptions,
+        _: Option<&garcon_interface::services::AgentSteerTarget>,
+        _: PrepareSteerDelivery<'_>,
+        _: Option<f64>,
+    ) -> ExecutionOperationResult<garcon_interface::services::AgentSteerResult> {
+        unreachable!()
+    }
+    async fn abort_session(&self, _: &str) -> ExecutionOperationResult<bool> {
+        unreachable!()
+    }
+    fn is_chat_running(&self, _: &str) -> bool {
+        unreachable!()
+    }
+}
+
+#[async_trait(?Send)]
+impl AcceptedInputTranscriptPort for UnusedPorts {
+    async fn has_matching_input(
+        &self,
+        _: &str,
+        _: &garcon_contract::chat_types::UserMessage,
+        _: &UserInputAdmissionOptions,
+    ) -> ExecutionOperationResult<bool> {
+        unreachable!()
+    }
+    async fn admit_input(
+        &self,
+        _: &str,
+        _: garcon_contract::chat_types::UserMessage,
+        _: crate::accepted_input_transcript::IdentifiedUserInput<'_>,
+    ) -> ExecutionOperationResult<crate::accepted_input_transcript::AcceptedInputTranscriptResult>
+    {
+        unreachable!()
+    }
+    fn admit_queued_input(
+        &self,
+        _: &str,
+        _: garcon_contract::chat_types::UserMessage,
+        _: crate::accepted_input_transcript::IdentifiedUserInput<'_>,
+    ) -> ExecutionOperationResult<crate::accepted_input_transcript::AcceptedInputTranscriptResult>
+    {
+        unreachable!()
+    }
+    fn discard_prepared_input(&self, _: &str, _: Option<&str>) -> ExecutionOperationResult<()> {
+        unreachable!()
+    }
+}
+
+#[async_trait(?Send)]
+impl ProjectAdmissionPort for UnusedPorts {
+    async fn assert_available(&self, _: &str, _: Option<f64>) -> ExecutionOperationResult<()> {
+        unreachable!()
+    }
+}
+
+impl QueuedAttachmentAdmissionPort for UnusedPorts {
+    fn assert_supported(
+        &self,
+        _: &str,
+        _: &[garcon_contract::ws_requests::AgentCommandImage],
+    ) -> ExecutionOperationResult<()> {
+        unreachable!()
+    }
+}
+
+#[tokio::test]
+async fn reports_detached_dispatch_failures_once_and_does_not_report_waited_failures() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(3),
+                assert_dispatch_reporting(),
+            )
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+fn dispatch_fixture(log: Rc<DispatchLog>) -> Rc<ChatExecutionCoordinator> {
+    use crate::chat_execution_control_repository::InMemoryChatExecutionControlRepository;
+    use garcon_base::unhandled_rejection_policy::install_unhandled_rejection_policy;
+
+    let ports = Rc::new(UnusedPorts);
+    ChatExecutionCoordinator::new(
+        ChatExecutionCoordinatorDeps {
+            turn_runner: ports.clone(),
+            input_transcript: ports.clone(),
+            get_drain_options: Rc::new(|_| unreachable!()),
+            controls: Rc::new(InMemoryChatExecutionControlRepository::new(
+                "fixture".into(),
+            )),
+            options: ChatExecutionCoordinatorOptions {
+                host: ports.clone(),
+                working_directory_settlement: None,
+                project_admission: ports.clone(),
+                attachment_admission: ports,
+                selection_admission_lock: Rc::new(KeyedLock::new()),
+                unhandled_rejections: Rc::new(install_unhandled_rejection_policy(log.clone())),
+            },
+        },
+        Rc::new(garcon_js::clock::ManualClock::new(0)),
+        || unreachable!(),
+        || 0.0,
+    )
+}
+
+async fn assert_dispatch_reporting() {
+    let log = Rc::new(DispatchLog::default());
+    let coordinator = dispatch_fixture(log.clone());
+    for observed in [false, true] {
+        let (release, held) = tokio::sync::oneshot::channel();
+        coordinator.track_dispatch(Box::pin(async move {
+            held.await.unwrap();
+            Err("Synthetic dispatch failure".into())
+        }));
+        if observed {
+            let mut observed_failure = std::pin::pin!(coordinator.wait_for_dispatches());
+            assert!(futures::poll!(&mut observed_failure).is_pending());
+            release.send(()).unwrap();
+            assert_eq!(
+                observed_failure.await.unwrap_err().to_string(),
+                "Synthetic dispatch failure"
+            );
+        } else {
+            let mut done = coordinator
+                .dispatch_tasks
+                .borrow()
+                .values()
+                .next()
+                .unwrap()
+                .done
+                .subscribe();
+            release.send(()).unwrap();
+            done.changed().await.unwrap();
+        }
+        assert_eq!(
+            *log.0.borrow(),
+            ["unhandled rejection (non-fatal): Synthetic dispatch failure"]
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_cancelled_waiter_no_longer_counts_as_observing_task_failure() {
+    let task = TrackedTask::<()>::new();
+    let mut waiter = Box::pin(task.wait());
+    assert!(futures::poll!(&mut waiter).is_pending());
+    assert_eq!(task.waiters.get(), 1);
+    drop(waiter);
+    assert_eq!(task.waiters.get(), 0);
+}
+
+#[tokio::test]
+async fn shared_task_waiters_keep_the_domain_error_name_and_code() {
+    let task = TrackedTask::<()>::new();
+    task.done
+        .send_replace(Some(Err(Rc::new(Box::new(DomainError::new_validation(
+            "Synthetic invalid input",
+        ))))));
+    for _ in 0..2 {
+        let error = task.wait().await.unwrap_err();
+        let ErrorInput::Diagnostic(diagnostic) = execution_error_input(error.as_ref()) else {
+            panic!("shared task error metadata was erased");
+        };
+        let metadata = diagnostic.diagnostic_metadata();
+        assert_eq!(metadata.name, "ValidationDomainError");
+        assert_eq!(metadata.code, Some(ErrorCode::VALIDATION_FAILED.as_str()));
+        assert_eq!(error.to_string(), "Synthetic invalid input");
+    }
+}
+
+#[tokio::test]
+async fn shared_task_waiters_keep_a_crate_specific_diagnostic() {
+    let task = TrackedTask::<()>::new();
+    task.done.send_replace(Some(Err(Rc::new(Box::new(
+        crate::command_ledger::CommandLedgerError::InvalidTime(garcon_js::clock::InvalidTimeValue),
+    )))));
+    let error = task.wait().await.unwrap_err();
+    let ErrorInput::Diagnostic(diagnostic) = execution_error_input(error.as_ref()) else {
+        panic!("shared task error metadata was erased");
+    };
+    assert_eq!(diagnostic.diagnostic_metadata().name, "RangeError");
+}
+
+fn synthetic_panic() -> ExecutionOperationResult<()> {
+    panic!("synthetic dispatch panic")
+}
+
+fn retained_dispatch(coordinator: &ChatExecutionCoordinator) -> Rc<TrackedTask<()>> {
+    let tasks = coordinator.dispatch_tasks.borrow();
+    assert_eq!(tasks.len(), 1);
+    tasks.values().next().unwrap().clone()
+}
+
+async fn settled(task: &TrackedTask<()>) -> String {
+    let mut done = task.done.subscribe();
+    let result = done
+        .wait_for(Option::is_some)
+        .await
+        .unwrap()
+        .clone()
+        .unwrap();
+    result.unwrap_err().to_string()
+}
+
+#[tokio::test]
+async fn dispatch_prefix_and_continuation_panics_settle_tracked_waiters() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(std::time::Duration::from_secs(3), assert_dispatch_panics())
+                .await
+                .unwrap();
+        })
+        .await;
+}
+
+async fn assert_dispatch_panics() {
+    let log = Rc::new(DispatchLog::default());
+    let coordinator = dispatch_fixture(log.clone());
+
+    coordinator.track_dispatch(Box::pin(async { synthetic_panic() }));
+    let prefix = retained_dispatch(&coordinator);
+    assert_eq!(settled(&prefix).await, "Internal server error");
+    tokio::task::yield_now().await;
+    assert!(coordinator.dispatch_tasks.borrow().is_empty());
+
+    let (release, held) = tokio::sync::oneshot::channel();
+    coordinator.track_dispatch(Box::pin(async move {
+        held.await.unwrap();
+        synthetic_panic()
+    }));
+    let continuation = retained_dispatch(&coordinator);
+    let mut first = std::pin::pin!(coordinator.wait_for_dispatches());
+    let mut second = std::pin::pin!(coordinator.wait_for_dispatches());
+    assert!(futures::poll!(&mut first).is_pending());
+    assert!(futures::poll!(&mut second).is_pending());
+    release.send(()).unwrap();
+    assert_eq!(
+        first.await.unwrap_err().to_string(),
+        "Internal server error"
+    );
+    assert_eq!(
+        second.await.unwrap_err().to_string(),
+        "Internal server error"
+    );
+    assert_eq!(settled(&continuation).await, "Internal server error");
+    assert!(coordinator.dispatch_tasks.borrow().is_empty());
+    assert!(
+        log.0.borrow().is_empty(),
+        "a contained panic is not also a rejection"
+    );
+
+    log.1.set(true);
+    coordinator.track_dispatch(Box::pin(async { Err("Synthetic dispatch failure".into()) }));
+    let reporting = retained_dispatch(&coordinator);
+    assert_eq!(settled(&reporting).await, "Internal server error");
+    tokio::task::yield_now().await;
+    assert!(coordinator.dispatch_tasks.borrow().is_empty());
+
+    let fault = test_fault::arm_once("execution.dispatch.settle");
+    let (release, held) = tokio::sync::oneshot::channel();
+    coordinator.track_dispatch(Box::pin(async move {
+        held.await.unwrap();
+        Ok(())
+    }));
+    let mut waiter = std::pin::pin!(coordinator.wait_for_dispatches());
+    assert!(futures::poll!(&mut waiter).is_pending());
+    release.send(()).unwrap();
+    assert_eq!(
+        waiter.await.unwrap_err().to_string(),
+        "Internal server error",
+        "the task guard settles waiters when settlement itself panics"
+    );
+    drop(fault);
+    tokio::task::yield_now().await;
+    assert!(coordinator.dispatch_tasks.borrow().is_empty());
+
+    coordinator.track_dispatch(Box::pin(async { Ok(()) }));
+    coordinator.wait_for_dispatches().await.unwrap();
+    assert!(log.0.borrow().is_empty());
+}
+
+#[tokio::test]
+async fn a_dispatch_dropped_before_its_task_runs_settles_its_waiters() {
+    let coordinator = dispatch_fixture(Rc::new(DispatchLog::default()));
+    let unpolled = tokio::task::LocalSet::new();
+    let tracked = {
+        let _entered = unpolled.enter();
+        coordinator.track_dispatch(Box::pin(futures::future::pending()));
+        retained_dispatch(&coordinator)
+    };
+    drop(unpolled);
+    assert_eq!(settled(&tracked).await, "Internal server error");
+    assert!(coordinator.dispatch_tasks.borrow().is_empty());
+}
