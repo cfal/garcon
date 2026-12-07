@@ -367,7 +367,10 @@ pub fn create_antigravity_acp_policy(config: AntigravityConfig) -> AcpAgentPolic
     let mut policy = AcpAgentPolicy::new(ANTIGRAVITY_AGENT_ID, "agy");
     policy.command = Rc::new({
         let config = config.clone();
-        move || config.binary()
+        move || {
+            let config = config.clone();
+            Box::pin(async move { config.binary_async().await })
+        }
     });
     policy.args = Some(vec!["acp".into()]);
     policy.steering = Some(Rc::new(AntigravitySteering));

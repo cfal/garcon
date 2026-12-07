@@ -1,6 +1,6 @@
 //! Ports `legacy/server-agents/shell/src/native-store.ts`.
 
-use std::{io, rc::Rc, time::Duration};
+use std::{cell::RefCell, collections::HashMap, io, rc::Rc, sync::Arc};
 
 use futures::{StreamExt, stream};
 use garcon_base::{event_loop::EventLoopSteps, json_file_store::sync_directory};
@@ -17,7 +17,7 @@ use garcon_interface::{
     transcript::AgentNativeSessionRef,
 };
 use garcon_js::{Clock, json, path::native, to_iso_string};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params, types::ValueRef};
+use rusqlite::{OptionalExtension, params, types::ValueRef};
 use serde::Serialize;
 use serde_json::{Value, json as object};
 use tokio::{fs, sync::OnceCell};
@@ -25,11 +25,15 @@ use tokio_util::sync::CancellationToken;
 
 const SCHEMA: &str = "CREATE TABLE session (version INTEGER NOT NULL, id TEXT NOT NULL, chat_id TEXT NOT NULL); CREATE TABLE records (seq INTEGER PRIMARY KEY, command_id TEXT NOT NULL, message TEXT NOT NULL, execution TEXT);";
 
+mod database;
+use database::{Database, Session, SessionGuard};
+
 pub struct ShellNativeStore {
     agent_id: String,
     storage: Rc<dyn AgentScopedStorage>,
     clock: Rc<dyn Clock>,
     directory: OnceCell<String>,
+    sessions: RefCell<HashMap<String, Arc<Session>>>,
 }
 
 impl ShellNativeStore {
@@ -43,6 +47,7 @@ impl ShellNativeStore {
             storage,
             clock,
             directory: OnceCell::new(),
+            sessions: RefCell::default(),
         }
     }
 
@@ -132,77 +137,94 @@ impl ShellNativeStore {
 
     pub async fn create(&self, session_id: &str, chat_id: &str) -> ExecutorResult<NativeLog> {
         let path = self.path(session_id).await?;
+        let guard = self.acquire(session_id).await?;
         let mut options = fs::OpenOptions::new();
         options.create_new(true).write(true);
         #[cfg(unix)]
         options.mode(0o600);
         drop(options.open(&path).await?);
-        let result = async {
-            let db = open_database(&path)?;
+        let (id, owner) = (session_id.to_owned(), chat_id.to_owned());
+        let directory = self.directory().await?;
+        let opened = Database::open(path.clone(), guard.clone(), move |db| {
             // EXTRA syncs the directory after each DELETE-journal commit.
             db.execute_batch("PRAGMA journal_mode = DELETE; PRAGMA synchronous = EXTRA;")?;
             db.execute_batch(SCHEMA)?;
-            db.execute(
-                "INSERT INTO session VALUES (1, ?, ?)",
-                params![session_id, chat_id],
-            )?;
-            persist_directory(self.directory().await?).await?;
-            let log = NativeLog {
-                db,
-                clock: self.clock.clone(),
-            };
-            #[cfg(test)]
-            testing::after_open(&log);
-            Ok::<_, Box<dyn std::error::Error>>(log)
-        }
+            db.execute("INSERT INTO session VALUES (1, ?, ?)", params![id, owner])?;
+            Ok(true)
+        })
         .await;
+        let result = match opened {
+            Ok(db) => match persist_directory(directory).await {
+                Ok(()) => Ok(self.log(db)),
+                Err(error) => {
+                    db.close().await?;
+                    Err(error)
+                }
+            },
+            Err(error) => Err(error),
+        };
         if result.is_err() {
-            self.remove(session_id).await?;
+            guard.require_released()?;
+            self.remove_files(&path).await?;
         }
         result
     }
 
     pub async fn load(&self, session_id: &str, chat_id: &str) -> ExecutorResult<NativeLog> {
         let path = self.path(session_id).await?;
+        let guard = self.acquire(session_id).await?;
         if !fs::symlink_metadata(&path).await?.is_file() {
             return Err(unavailable().into());
         }
-        let db = open_database(&path)?;
-        db.execute_batch("PRAGMA synchronous = EXTRA;")?;
-        {
+        let (id, owner) = (session_id.to_owned(), chat_id.to_owned());
+        let db = Database::open(path, guard, move |db| {
+            db.execute_batch("PRAGMA synchronous = EXTRA;")?;
             let mut query = db.prepare("SELECT * FROM session")?;
             let mut rows = query.query([])?;
             let matching = if let Some(header) = rows.next()? {
                 matches!(
                     header.get_ref("version"),
                     Ok(ValueRef::Integer(1) | ValueRef::Real(1.0))
-                ) && matches!(header.get_ref("id"), Ok(ValueRef::Text(id)) if id == session_id.as_bytes())
-                    && matches!(header.get_ref("chat_id"), Ok(ValueRef::Text(owner)) if owner == chat_id.as_bytes())
+                ) && matches!(header.get_ref("id"), Ok(ValueRef::Text(value)) if value == id.as_bytes())
+                    && matches!(header.get_ref("chat_id"), Ok(ValueRef::Text(value)) if value == owner.as_bytes())
             } else {
                 false
             };
             if !matching || rows.next()?.is_some() {
-                return Err(unavailable().into());
+                return Ok(false);
             }
-        }
-        if db
-            .query_row("SELECT 1 FROM records LIMIT 1", [], |_| Ok(()))
-            .optional()?
-            .is_none()
-        {
-            return Err(unavailable().into());
-        }
+            Ok(db.query_row("SELECT 1 FROM records LIMIT 1", [], |_| Ok(()))
+                .optional()?.is_some())
+        }).await?;
+        Ok(self.log(db))
+    }
+
+    async fn acquire(&self, session_id: &str) -> ExecutorResult<Arc<SessionGuard>> {
+        let session = {
+            let mut sessions = self.sessions.borrow_mut();
+            sessions.retain(|_, session| Arc::strong_count(session) > 1 || session.close_failed());
+            sessions.entry(session_id.to_owned()).or_default().clone()
+        };
+        session.acquire().await
+    }
+
+    fn log(&self, db: Database) -> NativeLog {
         let log = NativeLog {
             db,
             clock: self.clock.clone(),
         };
         #[cfg(test)]
         testing::after_open(&log);
-        Ok(log)
+        log
     }
 
     pub async fn remove(&self, session_id: &str) -> ExecutorResult<()> {
         let path = self.path(session_id).await?;
+        let _guard = self.acquire(session_id).await?;
+        self.remove_files(&path).await
+    }
+
+    async fn remove_files(&self, path: &str) -> ExecutorResult<()> {
         for suffix in ["", "-journal", "-wal", "-shm"] {
             ignore_missing(fs::remove_file(format!("{path}{suffix}")).await)?;
         }
@@ -267,13 +289,6 @@ pub mod testing {
 #[cfg(test)]
 mod tests;
 
-fn open_database(path: &str) -> rusqlite::Result<Connection> {
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    // Bun opens with no busy timeout; a locked native log must not block the executor.
-    db.busy_timeout(Duration::ZERO)?;
-    Ok(db)
-}
-
 fn ignore_missing(result: io::Result<()>) -> io::Result<()> {
     match result {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -293,12 +308,12 @@ fn valid_id(id: &str) -> bool {
 }
 
 pub struct NativeLog {
-    db: Connection,
+    db: Database,
     clock: Rc<dyn Clock>,
 }
 
 impl NativeLog {
-    pub fn append(
+    pub async fn append(
         &self,
         command_id: &str,
         message: &ChatMessage,
@@ -306,10 +321,13 @@ impl NativeLog {
     ) -> ExecutorResult<()> {
         let message = serde_json::to_string(message)?;
         let execution = execution.map(json::stringify);
-        self.insert_record(command_id, &message, execution)
+        self.insert_record(command_id, message, execution).await
     }
 
-    pub fn append_process_result(&self, message: &CommandResultMessage) -> ExecutorResult<()> {
+    pub async fn append_process_result(
+        &self,
+        message: &CommandResultMessage,
+    ) -> ExecutorResult<()> {
         // The Shell execution outcome literal stores cwd before capture. Recovery
         // and the normalized chat message retain their own field order.
         #[derive(Serialize)]
@@ -347,37 +365,45 @@ impl NativeLog {
             kind: CommandResultMessage::TYPE,
             content: &message.content,
         })?;
-        self.insert_record(&message.command_id, &stored, None)
+        self.insert_record(&message.command_id, stored, None).await
     }
 
-    fn insert_record(
+    async fn insert_record(
         &self,
         command_id: &str,
-        message: &str,
+        message: String,
         execution: Option<String>,
     ) -> ExecutorResult<()> {
-        self.db.execute(
-            "INSERT INTO records (command_id, message, execution) VALUES (?, ?, ?)",
-            params![command_id, message, execution],
-        )?;
+        let command_id = command_id.to_owned();
+        self.db
+            .query(move |db| {
+                db.execute(
+                    "INSERT INTO records (command_id, message, execution) VALUES (?, ?, ?)",
+                    params![command_id, message, execution],
+                )
+            })
+            .await?;
         Ok(())
     }
 
-    pub fn reconcile(&self) -> ExecutorResult<()> {
+    pub async fn reconcile(&self) -> ExecutorResult<()> {
         let tail = self
             .db
-            .query_row(
-                "SELECT command_id, message, execution FROM records ORDER BY seq DESC LIMIT 1",
-                [],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                    ))
-                },
-            )
-            .optional()?;
+            .query(|db| {
+                db.query_row(
+                    "SELECT command_id, message, execution FROM records ORDER BY seq DESC LIMIT 1",
+                    [],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, Option<String>>(2)?,
+                        ))
+                    },
+                )
+                .optional()
+            })
+            .await?;
         let Some((command_id, message, execution)) = tail else {
             return Ok(());
         };
@@ -399,7 +425,8 @@ impl NativeLog {
                     },
                 },
             );
-            self.append(&command_id, &ChatMessage::CommandResult(message), None)?;
+            self.append(&command_id, &ChatMessage::CommandResult(message), None)
+                .await?;
         }
         Ok(())
     }
@@ -408,22 +435,31 @@ impl NativeLog {
     /// through a second connection.
     #[cfg(test)]
     pub fn execute_batch(&self, sql: &str) -> rusqlite::Result<()> {
-        self.db.execute_batch(sql)
+        let sql = sql.to_owned();
+        self.db.query_for_test(move |db| db.execute_batch(&sql))
     }
 
     /// Reads the durability the log was opened with.
     #[cfg(test)]
     pub fn synchronous(&self) -> rusqlite::Result<i64> {
         self.db
-            .query_row("PRAGMA synchronous", [], |row| row.get(0))
+            .query_for_test(|db| db.query_row("PRAGMA synchronous", [], |row| row.get(0)))
     }
 
-    fn read_batch(&self, seq: i64) -> rusqlite::Result<Vec<(i64, String)>> {
-        let mut query = self
-            .db
-            .prepare("SELECT seq, message FROM records WHERE seq > ? ORDER BY seq LIMIT 64")?;
-        let rows = query.query_map([seq], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        rows.collect()
+    async fn read_batch(&self, seq: i64) -> ExecutorResult<Vec<(i64, String)>> {
+        self.db
+            .query(move |db| {
+                let mut query = db.prepare(
+                    "SELECT seq, message FROM records WHERE seq > ? ORDER BY seq LIMIT 64",
+                )?;
+                let rows = query.query_map([seq], |row| Ok((row.get(0)?, row.get(1)?)))?;
+                rows.collect()
+            })
+            .await
+    }
+
+    pub async fn close(self) -> ExecutorResult<()> {
+        self.db.close().await
     }
 
     pub fn messages(self, signal: CancellationToken) -> AgentHistoryStream<'static> {
@@ -431,31 +467,46 @@ impl NativeLog {
             (self, signal, 0, None),
             |(log, signal, seq, steps)| async move {
                 let mut steps = steps.unwrap_or_else(|| EventLoopSteps::new("shell-native-import"));
-                crate::check_signal(Some(&signal))?;
-                let batch = log.read_batch(seq)?;
-                if batch.is_empty() {
-                    return Ok(None);
-                }
-                let mut seq = seq;
-                let mut rows = Vec::with_capacity(batch.len());
-                for (ordinal, raw) in batch {
-                    let message = parse_message(&raw)?;
-                    match &message {
-                        ChatMessage::User(user)
-                            if user.metadata.as_ref().is_some_and(|metadata| {
-                                metadata.content_mode == Some(ChatContentMode::Literal)
-                            }) => {}
-                        ChatMessage::CommandOutput(_) | ChatMessage::CommandResult(_) => {}
-                        _ => return Err(unavailable().into()),
+                let result = async {
+                    crate::check_signal(Some(&signal))?;
+                    let batch = log.read_batch(seq).await?;
+                    crate::check_signal(Some(&signal))?;
+                    if batch.is_empty() {
+                        return Ok(None);
                     }
-                    rows.push(AgentImportedTranscriptRow {
-                        message,
-                        provider_meta: None,
-                    });
-                    seq = ordinal;
-                    steps.next().await;
+                    let mut seq = seq;
+                    let mut rows = Vec::with_capacity(batch.len());
+                    for (ordinal, raw) in batch {
+                        let message = parse_message(&raw)?;
+                        match &message {
+                            ChatMessage::User(user)
+                                if user.metadata.as_ref().is_some_and(|metadata| {
+                                    metadata.content_mode == Some(ChatContentMode::Literal)
+                                }) => {}
+                            ChatMessage::CommandOutput(_) | ChatMessage::CommandResult(_) => {}
+                            _ => return Err(unavailable().into()),
+                        }
+                        rows.push(AgentImportedTranscriptRow {
+                            message,
+                            provider_meta: None,
+                        });
+                        seq = ordinal;
+                        steps.next().await;
+                    }
+                    Ok(Some((rows, seq)))
                 }
-                Ok(Some((rows, (log, signal, seq, Some(steps)))))
+                .await;
+                match result {
+                    Ok(Some((rows, seq))) => Ok(Some((rows, (log, signal, seq, Some(steps))))),
+                    Ok(None) => {
+                        log.close().await?;
+                        Ok(None)
+                    }
+                    Err(error) => {
+                        let _ = log.close().await;
+                        Err(error)
+                    }
+                }
             },
         )
         .boxed_local()

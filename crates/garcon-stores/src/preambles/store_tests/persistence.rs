@@ -164,7 +164,7 @@ async fn returns_defensive_snapshots_and_preserves_creation_identity_on_update()
                 .update(
                     LOCAL.into(),
                     definition.clone(),
-                    EPOCH.into(),
+                    CatalogTimestamp::fixture(EPOCH),
                     1,
                     || Ok(()),
                     no_references(),

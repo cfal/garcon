@@ -5,6 +5,7 @@
 
 pub mod api_providers;
 pub mod auth;
+mod catalog_timestamp;
 pub mod chat_boards;
 pub mod chat_canvas;
 pub mod executors;

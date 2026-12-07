@@ -15,7 +15,7 @@ use garcon_agents_common::lifecycle::process_control::signal_process;
 use garcon_agents_common::lifecycle::process_control::{
     spawn_with_child_path, terminate_gracefully,
 };
-use garcon_agents_common::spawn_failure::spawn_failure_in;
+use garcon_agents_common::spawn_failure::spawn_failure_in_async;
 #[cfg(unix)]
 use garcon_base::panic_containment::defer;
 use garcon_base::panic_containment::{PanicReport, contain_future, contain_sync};
@@ -195,8 +195,10 @@ pub struct ClaudeProcessOptions {
     pub environment: IndexMap<OsString, OsString>,
 }
 
-pub fn spawn_claude_subprocess(options: ClaudeProcessOptions) -> io::Result<ClaudeSubprocess> {
-    spawn_claude_subprocess_with_stdin(options, Stdio::piped)
+pub async fn spawn_claude_subprocess(
+    options: ClaudeProcessOptions,
+) -> io::Result<ClaudeSubprocess> {
+    spawn_claude_subprocess_with_stdin(options, Stdio::piped).await
 }
 
 #[cfg(all(test, unix))]
@@ -221,7 +223,7 @@ pub(crate) fn override_subprocess_spawn(spawn: Rc<SpawnOverride>) -> impl Drop {
     Reset
 }
 
-pub(crate) fn spawn_claude_subprocess_with_stdin(
+pub(crate) async fn spawn_claude_subprocess_with_stdin(
     options: ClaudeProcessOptions,
     stdin: impl Fn() -> Stdio,
 ) -> io::Result<ClaudeSubprocess> {
@@ -234,7 +236,7 @@ pub(crate) fn spawn_claude_subprocess_with_stdin(
         (key == b"PATH" || cfg!(windows) && key.eq_ignore_ascii_case(b"PATH"))
             .then_some(value.as_os_str())
     });
-    let mut child = spawn_with_child_path(&options.executable, path, |command| {
+    let mut child = match spawn_with_child_path(&options.executable, path, |command| {
         command
             .args(&options.arguments)
             .current_dir(&options.cwd)
@@ -244,8 +246,10 @@ pub(crate) fn spawn_claude_subprocess_with_stdin(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-    })
-    .map_err(|error| spawn_failure_in(&options.executable, path, error))?;
+    }) {
+        Ok(child) => child,
+        Err(error) => return Err(spawn_failure_in_async(&options.executable, path, error).await),
+    };
     let pid = child.id();
     let stdin = child
         .stdin

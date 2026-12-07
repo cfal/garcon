@@ -1,6 +1,7 @@
 use std::{future::ready, path::PathBuf};
 
 use garcon_chats::{
+    shares::render_share_rows,
     store::{ChatRegistry, NewChatRegistryEntry},
     transcript_rendering::TranscriptRenderingWorker,
 };
@@ -172,7 +173,7 @@ async fn publish(workspace: &Path, large: bool) -> String {
                 }),
                 content_start_ordinal: 2,
             },
-            stored,
+            render_share_rows(stored),
             None,
         )
         .await
