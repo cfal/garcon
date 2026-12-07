@@ -69,6 +69,9 @@ export type CodexErrorInfo =
   | 'contextWindowExceeded'
   | 'sessionBudgetExceeded'
   | 'usageLimitExceeded'
+  | 'apiKeySpendLimitExceeded'
+  | 'projectSpendLimitExceeded'
+  | 'organizationSpendLimitExceeded'
   | 'rateLimitExceeded'
   | 'flexUnavailable'
   | 'serverOverloaded'
@@ -215,6 +218,11 @@ export type CodexAgentMessageDisplay =
 export interface CodexAgentMessageModeration {
   moderated: boolean;
   display?: CodexAgentMessageDisplay | null;
+  promptWellbeingResults?: Array<{
+    inputItemId: string;
+    labels: string[];
+    scores: Record<string, number>;
+  }> | null;
 }
 
 export type CodexThreadItem = {
@@ -302,6 +310,7 @@ export type CodexThreadItem = {
       savedPath?: string | null;
       inputImages?: Array<{ path: string; sha256: string }>;
       generationId?: string | null;
+      imageMetadata?: Record<string, unknown>;
     } & ({ fileId: string; result?: string } | { result: string; fileId?: never }))
   | { type: 'enteredReviewMode'; id: string; review: string }
   | { type: 'exitedReviewMode'; id: string; review: string }
@@ -340,6 +349,9 @@ const CODEX_ERROR_INFO_STRINGS = new Set<Extract<CodexErrorInfo, string>>([
   'contextWindowExceeded',
   'sessionBudgetExceeded',
   'usageLimitExceeded',
+  'apiKeySpendLimitExceeded',
+  'projectSpendLimitExceeded',
+  'organizationSpendLimitExceeded',
   'rateLimitExceeded',
   'flexUnavailable',
   'serverOverloaded',
@@ -608,6 +620,7 @@ function validateCodexThreadItem(item: Record<string, unknown>, label: string): 
       if (item.result !== undefined) protocolString(item.result, `${label} result`);
       nullableProtocolString(item.savedPath, `${label} savedPath`);
       nullableProtocolString(item.generationId, `${label} generationId`);
+      if (item.imageMetadata !== undefined) protocolRecord(item.imageMetadata, `${label} imageMetadata`);
       if (item.inputImages !== undefined) {
         for (const [index, value] of protocolArray(item.inputImages, `${label} inputImages`).entries()) {
           const input = protocolRecord(value, `${label} inputImages ${index}`);
@@ -628,6 +641,17 @@ function validateCodexThreadItem(item: Record<string, unknown>, label: string): 
 function validateAgentMessageModeration(value: unknown, label: string): void {
   const moderation = protocolRecord(value, label);
   if (typeof moderation.moderated !== 'boolean') throw new Error(`Invalid ${label} moderated`);
+  if (moderation.promptWellbeingResults != null) {
+    const field = `${label} promptWellbeingResults`;
+    for (const [index, value] of protocolArray(moderation.promptWellbeingResults, field).entries()) {
+      const entry = `${field} ${index}`;
+      const result = protocolRecord(value, entry);
+      protocolString(result.inputItemId, `${entry} inputItemId`);
+      protocolStringArray(result.labels, `${entry} labels`);
+      const scores = protocolRecord(result.scores, `${entry} scores`);
+      if (!Object.values(scores).every(Number.isFinite)) throw new Error(`Invalid ${entry} scores`);
+    }
+  }
   if (moderation.display === undefined || moderation.display === null) return;
   const display = protocolRecord(moderation.display, `${label} display`);
   if (display.version !== 1) throw new Error(`Invalid ${label} display version`);

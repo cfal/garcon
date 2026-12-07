@@ -159,6 +159,9 @@ const CODEX_ERROR_INFO_STRINGS: &[&str] = &[
     "contextWindowExceeded",
     "sessionBudgetExceeded",
     "usageLimitExceeded",
+    "apiKeySpendLimitExceeded",
+    "projectSpendLimitExceeded",
+    "organizationSpendLimitExceeded",
     "rateLimitExceeded",
     "flexUnavailable",
     "serverOverloaded",
@@ -541,6 +544,9 @@ fn validate_codex_thread_item(
             }
             optional_string("savedPath")?;
             optional_string("generationId")?;
+            if let Some(metadata) = item.get("imageMetadata") {
+                protocol_record(Some(metadata), format!("{label} imageMetadata"))?;
+            }
             if item.contains_key("inputImages") {
                 for (index, value) in array("inputImages")?.iter().enumerate() {
                     let input =
@@ -568,6 +574,25 @@ fn validate_agent_message_moderation(value: &Value, label: &str) -> Result<(), C
     let moderation = protocol_record(Some(value), label)?;
     if !moderation.get("moderated").is_some_and(Value::is_boolean) {
         return Err(invalid(format!("{label} moderated")));
+    }
+    if let Some(results) = moderation
+        .get("promptWellbeingResults")
+        .filter(|value| !value.is_null())
+    {
+        let field = format!("{label} promptWellbeingResults");
+        for (index, value) in protocol_array(Some(results), &field)?.iter().enumerate() {
+            let item = format!("{field} {index}");
+            let result = protocol_record(Some(value), &item)?;
+            protocol_string(result.get("inputItemId"), format!("{item} inputItemId"))?;
+            protocol_string_array(result.get("labels"), format!("{item} labels"))?;
+            let scores = protocol_record(result.get("scores"), format!("{item} scores"))?;
+            if !scores
+                .values()
+                .all(|score| as_number(score).is_some_and(f64::is_finite))
+            {
+                return Err(invalid(format!("{item} scores")));
+            }
+        }
     }
     let Some(display) = moderation.get("display").filter(|value| !value.is_null()) else {
         return Ok(());
