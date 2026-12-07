@@ -210,6 +210,7 @@ struct Installer {
     // Leaves a statement unfinalized on each stale entry, so SQLite refuses its close.
     block_stale_close: Cell<bool>,
     blocking_statement: Cell<Option<Statement>>,
+    open_failures: RefCell<Vec<OpenFailure>>,
     close_failures: RefCell<Vec<OpenFailure>>,
     watched: RefCell<Option<OpenFlight>>,
     settled_before_complete: Cell<bool>,
@@ -238,7 +239,10 @@ impl OpenInstaller for Installer {
             OpenOutcome::Opened(_) => "opened",
             OpenOutcome::Missing => "missing",
             OpenOutcome::ProbeFailed(_) => "probe-failed",
-            OpenOutcome::Failed(_) => "failed",
+            OpenOutcome::Failed(failure) => {
+                self.open_failures.borrow_mut().push(failure.clone());
+                "failed"
+            }
             OpenOutcome::Abandoned => "abandoned",
         };
         self.outcomes.borrow_mut().push(kind);
@@ -740,10 +744,16 @@ fn a_panicked_open_is_a_typed_failure_and_the_opener_drains() {
         let flight = start(&opener, CHAT, OpenMode::AcquireOrCreate, &installer);
         hold.entered().await;
         hold.release();
-        let FlightResult::Failed(failure) = settle(&flight).await else {
-            panic!("expected a failed open");
-        };
-        assert!(failure.to_string().contains("planted ledger open panic"));
+        assert!(matches!(settle(&flight).await, FlightResult::Failed));
+        {
+            let failures = installer.open_failures.borrow();
+            assert_eq!(failures.len(), 1);
+            assert!(
+                failures[0]
+                    .to_string()
+                    .contains("planted ledger open panic")
+            );
+        }
         assert_eq!(installer.kinds(), ["failed"]);
         drain_clean(&opener).await;
     });

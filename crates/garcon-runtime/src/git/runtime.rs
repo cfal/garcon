@@ -127,7 +127,7 @@ thread_local! {
 }
 
 impl ProcessAdmission {
-    fn report_refusal(&mut self, method: &str) {
+    fn report_refusal(&mut self, method: &str, #[cfg(test)] hooks: &GitRuntimeHooks) {
         if self.holders.len() == self.last_refusal.len()
             && self
                 .holders
@@ -150,7 +150,9 @@ impl ProcessAdmission {
             .collect();
         let diagnostic = json!({"method": method, "reads": self.reads, "mutations": self.mutations, "admitted": admitted});
         #[cfg(test)]
-        super::runtime_tests::observe_admission_refusal(&diagnostic);
+        if let Some(observe) = &hooks.admission_refused {
+            observe(&diagnostic);
+        }
         create_logger("git:runtime")
             .warn(&format!("Git operation capacity is exhausted {diagnostic}"));
     }
@@ -201,7 +203,21 @@ pub struct GitRuntime {
 }
 
 #[cfg(test)]
-type ObserveProjectMetadata = Box<dyn Fn(&str, &io::Result<std::fs::Metadata>)>;
+type MetadataHook = Box<dyn Fn(&str, &io::Result<std::fs::Metadata>)>;
+
+#[cfg(test)]
+type ValidationHook = Box<dyn Fn(&str) -> futures::future::LocalBoxFuture<'static, ()>>;
+
+#[cfg(test)]
+type AdmissionHook = Box<dyn Fn(&Value)>;
+
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct GitRuntimeHooks {
+    pub(super) project_metadata: Option<MetadataHook>,
+    pub(super) validate_repository: Option<ValidationHook>,
+    pub(super) admission_refused: Option<AdmissionHook>,
+}
 
 struct GitRuntimeState {
     configuration: GitRuntimeOptions,
@@ -213,11 +229,24 @@ struct GitRuntimeState {
     gh: GhOperations,
     unhandled: UnhandledRejectionPolicy,
     #[cfg(test)]
-    observe_project_metadata: Option<ObserveProjectMetadata>,
+    hooks: GitRuntimeHooks,
 }
 
 impl GitRuntime {
     pub fn new(configuration: GitRuntimeOptions) -> Self {
+        Self::construct(
+            configuration,
+            #[cfg(test)]
+            GitRuntimeHooks::default(),
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn new_observed(configuration: GitRuntimeOptions, hooks: GitRuntimeHooks) -> Self {
+        Self::construct(configuration, hooks)
+    }
+
+    fn construct(configuration: GitRuntimeOptions, #[cfg(test)] hooks: GitRuntimeHooks) -> Self {
         let boundary = Rc::new(GitPathBoundary {
             base: to_native_path(&configuration.project_base_path, None).into_owned(),
         });
@@ -237,7 +266,7 @@ impl GitRuntime {
                     "git:runtime",
                 ))),
                 #[cfg(test)]
-                observe_project_metadata: None,
+                hooks,
             }),
         }
     }
@@ -267,7 +296,7 @@ impl GitRuntime {
         validate_git_request(method, &input)?;
         // The validator requires a string projectPath before dispatch.
         let requested_path = input["projectPath"].as_str().unwrap_or_default().to_owned();
-        #[cfg(feature = "test-support")]
+        #[cfg(all(feature = "test-support", not(test)))]
         let prefetch =
             method == GitMethod::GetReviewDocumentFileBodies && input["purpose"] == "prefetch";
         let mutation = is_git_mutation(method);
@@ -288,7 +317,7 @@ impl GitRuntime {
                 state.finish(result, &requested_path, fallback)
             })
             .await;
-        #[cfg(feature = "test-support")]
+        #[cfg(all(feature = "test-support", not(test)))]
         if prefetch {
             use super::review_document_service::testing::{PrefetchPhase, phase};
             phase(PrefetchPhase::Settled).await;
@@ -479,7 +508,11 @@ impl GitRuntimeState {
                     || process.reads >= GIT_MAX_CONCURRENT_QUERIES
             };
             if full {
-                process.report_refusal(method);
+                process.report_refusal(
+                    method,
+                    #[cfg(test)]
+                    &self.hooks,
+                );
                 return Err(GitServiceError::new(
                     Code::GIT_SERVICE_BUSY,
                     "Git operation capacity is exhausted",
@@ -565,10 +598,12 @@ impl GitRuntimeState {
             result => result?,
         };
         #[cfg(test)]
-        super::runtime_tests::observe_repository_validation(&project).await;
+        if let Some(observe) = &self.hooks.validate_repository {
+            observe(&project).await;
+        }
         let metadata = fs::metadata(&project).await;
         #[cfg(test)]
-        if let Some(observe) = &self.observe_project_metadata {
+        if let Some(observe) = &self.hooks.project_metadata {
             observe(&project, &metadata);
         }
         match metadata {

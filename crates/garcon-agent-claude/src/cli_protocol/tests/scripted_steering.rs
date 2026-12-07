@@ -205,6 +205,7 @@ impl Harness {
             cwd: project.clone(),
             environment,
         })
+        .await
         .unwrap_or_else(|error| {
             panic!("Could not launch pinned Claude CLI (run `bun run setup:integration`): {error}")
         });

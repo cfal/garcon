@@ -30,7 +30,7 @@ use super::types::{GitCommandOptions, GitCommandResult, GitCommandTrace, GitProc
 
 const GIT_LOCK_RETRY_DELAY: Duration = Duration::from_millis(100);
 const GIT_LOCK_MAX_RETRIES: usize = 50;
-const GIT_DEFAULT_TIMEOUT_MS: f64 = 30_000.0;
+const GIT_DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 const GIT_DEFAULT_MAX_STDOUT_BYTES: usize = 64 * 1024 * 1024;
 const GIT_DEFAULT_MAX_STDERR_BYTES: usize = 2 * 1024 * 1024;
 const GIT_BLOB_REAP_BUDGET: Duration = Duration::from_secs(5);
@@ -457,7 +457,10 @@ fn run_git_process(
     input: Option<String>,
 ) -> impl Future<Output = ExecutorResult<GitCommandResult>> {
     let deadline = Instant::now()
-        + budget_duration(options.options.timeout_ms.unwrap_or(GIT_DEFAULT_TIMEOUT_MS));
+        + options
+            .options
+            .timeout_ms
+            .map_or(GIT_DEFAULT_TIMEOUT, budget_duration);
     // Bun dispatches the first subprocess before yielding. In particular, a
     // caller abandoning its reply in the same turn must still see the dispatch.
     let first = start_git_attempt(&cwd, &args, &options, deadline, input.is_some());
@@ -634,7 +637,7 @@ pub fn read_git_blob_prefix(
         #[cfg(unix)]
         command.process_group(0);
         apply_environment(&mut command, &options.options);
-        let default_deadline = Instant::now() + timer_delay(GIT_DEFAULT_TIMEOUT_MS);
+        let default_deadline = Instant::now() + GIT_DEFAULT_TIMEOUT;
         let deadline =
             git_operation_deadline().map_or(default_deadline, |d| d.min(default_deadline));
         let child = command
@@ -728,10 +731,10 @@ pub fn strip_diff_headers(diff: &str) -> &str {
     if diff.starts_with("@@") {
         return diff;
     }
-    let Some(position) = garcon_js::utf16::index_of(diff, "\n@@") else {
+    let Some(position) = diff.find("\n@@") else {
         return diff;
     };
-    garcon_js::utf16::slice(diff, position as isize + 1, None)
+    &diff[position + 1..]
 }
 
 pub async fn assert_git_repository(

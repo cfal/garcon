@@ -43,14 +43,13 @@ interface ChatIdDiscoveryControllerOptions {
 
 export class ChatIdDiscoveryController {
   readonly #attempts = new Map<string, ChatIdDiscoveryAttempt>();
-  readonly #controlRunIds = new Map<string, string>();
+  readonly #controlRunFences = new Map<string, { viewId: TranscriptViewId; runId: string | null }>();
 
   constructor(private readonly options: ChatIdDiscoveryControllerOptions) {}
 
   request(input: ChatIdDiscoveryRequest): void {
-    const hasRun = input.runId !== null;
-    const controlRunId = this.#controlRunIds.get(input.chatId);
-    if (controlRunId && (!hasRun || controlRunId === input.runId)) return;
+    const fence = this.#controlRunFences.get(input.chatId);
+    if (fence?.viewId === input.viewId && (input.runId === null || fence.runId === input.runId)) return;
     const current = this.#attempts.get(input.chatId);
     if (current?.pending) return;
     const attempt = {
@@ -80,7 +79,11 @@ export class ChatIdDiscoveryController {
         input.viewId,
         input.runId,
         attempt.abortController.signal,
-        (turnId) => this.#controlRunIds.set(input.chatId, turnId),
+        (turnId) => {
+          if (this.#attempts.get(input.chatId) === attempt) {
+            this.#controlRunFences.set(input.chatId, { viewId: input.viewId, runId: turnId });
+          }
+        },
       );
     } catch (error) {
       this.options.onError?.(error, input.chatId);
@@ -97,10 +100,15 @@ export class ChatIdDiscoveryController {
     );
   }
 
+  noteUserInput(chatId: string, viewId: TranscriptViewId): void {
+    const fence = this.#controlRunFences.get(chatId);
+    if (fence?.viewId === viewId) fence.runId = null;
+  }
+
   discard(chatId: string): void {
     this.#attempts.get(chatId)?.abortController.abort();
     this.#attempts.delete(chatId);
-    this.#controlRunIds.delete(chatId);
+    this.#controlRunFences.delete(chatId);
   }
 
   #recordSuccess(

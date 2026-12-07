@@ -37,28 +37,33 @@ const MAX_ENCODED_RESPONSE_BYTES: usize = GIT_MAX_RESULT_BYTES - 512 * 1024;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing {
-    use super::{Rc, RefCell};
+    use super::Rc;
     use futures::future::LocalBoxFuture;
-    use garcon_base::subscription::Subscription;
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum PrefetchPhase {
         Queued,
         Loading,
+        #[cfg(all(feature = "test-support", not(test)))]
         Settled,
     }
 
-    type Hook = Rc<dyn Fn(PrefetchPhase) -> LocalBoxFuture<'static, ()>>;
+    pub(in crate::git) type Hook = Rc<dyn Fn(PrefetchPhase) -> LocalBoxFuture<'static, ()>>;
 
+    // Compatibility for the external remote-client harness, which installs its hook
+    // after starting the worker. Crate tests inject hooks on the operations instance.
+    #[cfg(all(feature = "test-support", not(test)))]
     thread_local! {
-        static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
+        static HOOK: super::RefCell<Option<Hook>> = const { super::RefCell::new(None) };
     }
 
-    pub fn observe_prefetch(hook: Hook) -> Subscription {
+    #[cfg(all(feature = "test-support", not(test)))]
+    pub fn observe_prefetch(hook: Hook) -> garcon_base::subscription::Subscription {
         let previous = HOOK.replace(Some(hook));
-        Subscription::new(move || drop(HOOK.replace(previous)))
+        garcon_base::subscription::Subscription::new(move || drop(HOOK.replace(previous)))
     }
 
+    #[cfg(all(feature = "test-support", not(test)))]
     pub(in crate::git) async fn phase(phase: PrefetchPhase) {
         let hook = HOOK.with_borrow(Clone::clone);
         if let Some(hook) = hook {
@@ -93,14 +98,47 @@ fn expected_tokens(
 pub struct GitReviewDocumentOperations {
     registry: Rc<GitReviewDocumentRegistry>,
     prefetch: Mutex<()>,
+    #[cfg(test)]
+    observe_prefetch: Option<testing::Hook>,
 }
 
 impl GitReviewDocumentOperations {
     pub fn new(registry: Rc<GitReviewDocumentRegistry>) -> Self {
+        Self::construct(
+            registry,
+            #[cfg(test)]
+            None,
+        )
+    }
+
+    #[cfg(test)]
+    pub(in crate::git) fn new_observed(
+        registry: Rc<GitReviewDocumentRegistry>,
+        observe_prefetch: Option<testing::Hook>,
+    ) -> Self {
+        Self::construct(registry, observe_prefetch)
+    }
+
+    fn construct(
+        registry: Rc<GitReviewDocumentRegistry>,
+        #[cfg(test)] observe_prefetch: Option<testing::Hook>,
+    ) -> Self {
         Self {
             registry,
             prefetch: Mutex::new(()),
+            #[cfg(test)]
+            observe_prefetch,
         }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    async fn prefetch_phase(&self, phase: testing::PrefetchPhase) {
+        #[cfg(test)]
+        if let Some(observe) = &self.observe_prefetch {
+            observe(phase).await;
+        }
+        #[cfg(all(feature = "test-support", not(test)))]
+        testing::phase(phase).await;
     }
 
     pub async fn get_review_document_file_bodies(
@@ -111,7 +149,7 @@ impl GitReviewDocumentOperations {
         // The FIFO lock only serializes prefetches. The future stays in the caller's Git operation scope.
         let _prefetch = if options.purpose == GitReviewBodyPurpose::Prefetch {
             #[cfg(any(test, feature = "test-support"))]
-            testing::phase(testing::PrefetchPhase::Queued).await;
+            self.prefetch_phase(testing::PrefetchPhase::Queued).await;
             let guard = if let Some(signal) = context.signal {
                 tokio::select! {
                     biased;
@@ -237,7 +275,7 @@ impl GitReviewDocumentOperations {
         if !missing.is_empty() {
             #[cfg(any(test, feature = "test-support"))]
             if options.purpose == GitReviewBodyPurpose::Prefetch {
-                testing::phase(testing::PrefetchPhase::Loading).await;
+                self.prefetch_phase(testing::PrefetchPhase::Loading).await;
             }
             let totals = loaded_git_review_body_totals(cached.values());
             let loaded = load_review_diff_batches(document, &missing, context, totals).await?;

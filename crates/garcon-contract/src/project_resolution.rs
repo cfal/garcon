@@ -135,10 +135,8 @@ fn parse_project_target(value: &Value) -> Option<ProjectTarget> {
     let executor_id = match object.get("executorId") {
         None => OptionalNullable::ABSENT,
         Some(Value::Null) => OptionalNullable::NULL,
-        Some(executor_id) if is_executor_id(executor_id) => {
-            // INFALLIBLE: `is_executor_id` accepted a string.
-            let executor_id = executor_id.as_str().expect("an executor ID is a string");
-            OptionalNullable::some(executor_id.to_owned())
+        Some(value @ Value::String(text)) if is_executor_id(value) => {
+            OptionalNullable::some(text.to_owned())
         }
         Some(_) => return None,
     };

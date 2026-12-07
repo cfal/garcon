@@ -64,6 +64,8 @@ mod passive_checkpoint;
 mod read_pages;
 mod residency;
 mod retirement;
+#[cfg(feature = "test-support")]
+mod storage_gate_support;
 pub use anchors::{TranscriptReadSignal, TranscriptWatermark};
 pub use bulk::{ManagedStagedView, StageViewInput};
 #[cfg(feature = "test-support")]
@@ -123,78 +125,19 @@ struct StoreState {
 }
 
 impl TranscriptLedgerStore {
-    #[cfg(feature = "test-support")]
-    pub fn hold_next_cold_open_for_test(
-        &self,
-        chat_id: &str,
-    ) -> LedgerResult<crate::storage_gate::StorageIoHold> {
-        self.hold_storage_io_for_test(chat_id, crate::storage_gate::IoKind::ColdOpen)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn hold_next_physical_close_for_test(
-        &self,
-        chat_id: &str,
-    ) -> LedgerResult<crate::storage_gate::StorageIoHold> {
-        self.hold_storage_io_for_test(chat_id, crate::storage_gate::IoKind::PhysicalClose)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn hold_next_trash_rename_for_test(
-        &self,
-        chat_id: &str,
-    ) -> LedgerResult<crate::storage_gate::StorageIoHold> {
-        self.hold_storage_io_for_test(chat_id, crate::storage_gate::IoKind::TrashRename)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn hold_next_activity_between_pages_for_test(
-        &self,
-        chat_id: &str,
-    ) -> LedgerResult<crate::storage_gate::StorageIoHold> {
-        self.hold_storage_io_for_test(chat_id, crate::storage_gate::IoKind::ActivityBetweenPages)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn hold_next_io_on_loop_for_test(
-        &self,
-        chat_id: &str,
-        kind: crate::storage_gate::InlineIoKind,
-    ) -> LedgerResult<crate::storage_gate::StorageIoHold> {
-        let path = self.storage_io_path(chat_id, kind.io_kind())?;
-        crate::storage_gate::hold_io_on_loop_for_test(kind, path)
-    }
-
-    #[cfg(feature = "test-support")]
-    fn hold_storage_io_for_test(
-        &self,
-        chat_id: &str,
-        kind: crate::storage_gate::IoKind,
-    ) -> LedgerResult<crate::storage_gate::StorageIoHold> {
-        crate::storage_gate::hold_io_for_test(kind, self.storage_io_path(chat_id, kind)?)
-    }
-
-    #[cfg(feature = "test-support")]
-    fn storage_io_path(
-        &self,
-        chat_id: &str,
-        kind: crate::storage_gate::IoKind,
-    ) -> LedgerResult<std::path::PathBuf> {
-        validate_chat_directory_name(chat_id)?;
-        let state = self.state.borrow();
-        let directory = native::join(&[&state.connections.root_directory, chat_id]);
-        let path = match kind {
-            crate::storage_gate::IoKind::TrashRename => directory,
-            _ => native::join(&[&directory, "ledger.sqlite"]),
-        };
-        Ok(path.into())
-    }
-
     pub(crate) fn new_view_id(&self) -> LedgerResult<TranscriptViewId> {
         (self.create_view_id)()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn new(root_directory: &str, options: TranscriptLedgerStoreOptions) -> LedgerResult<Self> {
+        Self::new_inner(root_directory, options)
+    }
+
+    fn new_inner(
+        root_directory: &str,
+        options: TranscriptLedgerStoreOptions,
+    ) -> LedgerResult<Self> {
         let root_directory = crate::directories::ensure_ledger_root_directory(root_directory)?;
         let cache_size = options
             .connection_cache_size
@@ -671,20 +614,6 @@ impl TranscriptLedgerStore {
             Self::record_checkpoint_commit(entry, || 0);
             Ok(current)
         })
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn cache_size_for_storage_gate(&self) -> usize {
-        self.state.borrow().connections.cache_size
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_storage_gate_connection<T>(
-        &self,
-        chat_id: &str,
-        work: impl FnOnce(&rusqlite::Connection) -> LedgerResult<T>,
-    ) -> LedgerResult<T> {
-        self.read(chat_id, |entry| work(&entry.db))
     }
 
     pub(crate) fn activity_tracker(&self) -> Option<Rc<ActivityTracker>> {

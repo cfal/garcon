@@ -22,7 +22,7 @@ use garcon_contract::{
 use garcon_js::{Clock, to_iso_string, trim};
 use serde_json::Value;
 
-use crate::preambles::store::PreambleStore;
+use crate::{catalog_timestamp::CatalogTimestamp, preambles::store::PreambleStore};
 
 use super::{
     Result,
@@ -88,7 +88,7 @@ impl SnippetService {
         let check_name = self.check_name(definition.short_name.clone(), Some(id.clone()));
         let service = self.clone();
         self.mutate(SnippetsInvalidationReason::Updated, async move {
-            let now = to_iso_string(service.clock.now_ms())?;
+            let now = CatalogTimestamp::new(service.clock.now_ms())?;
             service
                 .store
                 .update(id, definition, now, expected_revision, check_name)

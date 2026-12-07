@@ -30,7 +30,6 @@ impl ClaudeExecutionRequest {
     pub(crate) fn session_options(&self, agent_session_id: &str) -> ClaudeSessionOptions {
         ClaudeSessionOptions {
             agent_session_id: agent_session_id.to_owned(),
-            session_id: agent_session_id.to_owned(),
             chat_id: self.chat_id.clone(),
             project_path: self.project_path.clone(),
             model: self.model.clone(),
@@ -51,15 +50,11 @@ pub struct ClaudeStartRequest {
 pub struct ClaudeResumeRequest {
     pub execution: ClaudeExecutionRequest,
     pub agent_session_id: String,
-    pub native_path: Option<String>,
 }
 
 pub struct ClaudeProjectPathUpdate {
     pub chat_id: String,
     pub agent_session_id: Option<String>,
-    pub previous_project_path: String,
-    pub next_project_path: String,
-    pub native_path: Option<String>,
 }
 
 pub fn assert_claude_execution_open(

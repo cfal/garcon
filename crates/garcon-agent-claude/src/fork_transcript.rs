@@ -16,7 +16,7 @@ use garcon_interface::{
     resources::ExecutorResult,
 };
 use garcon_js::{
-    Clock, SystemClock,
+    Clock,
     json::{self, Opaque},
     to_iso_string,
 };
@@ -131,12 +131,6 @@ pub fn create_claude_fork_transcript_transformer(
         async move { transform_entries(input, move || new_id(), clock.as_ref()).await }
             .boxed_local()
     })
-}
-
-pub async fn transform_claude_fork_transcript(
-    input: ForkTranscriptTransformInput,
-) -> ExecutorResult<ForkTranscriptTransformResult> {
-    transform_entries(input, || uuid::Uuid::new_v4().to_string(), &SystemClock).await
 }
 
 async fn transform_entries(

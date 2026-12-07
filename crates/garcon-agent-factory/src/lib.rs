@@ -1,11 +1,11 @@
 //! Ports `legacy/server-agents/factory/src/index.ts`.
 
 pub mod config;
-pub mod execution;
+mod execution;
 pub mod factory_auth;
 pub mod factory_cli;
 pub mod factory_env;
-pub mod factory_model_id;
+mod factory_model_id;
 pub mod factory_models;
 pub mod factory_paths;
 pub mod factory_text;

@@ -1,19 +1,17 @@
-pub use garcon_stores::pull_request_reviews::selection::{
-    AutoReviewDecision, AutoReviewInput, ReviewEligibilityInput, decide_auto_review,
-    decide_queued_auto_review,
-};
-
 #[cfg(test)]
 mod tests {
     use garcon_cases::{CaseError, replay, unknown};
     use garcon_contract::{
         gh::PullRequestSummary, pull_request_reviews::PullRequestReviewSettings,
     };
-    use garcon_stores::pull_request_reviews::store::ReviewSelectionHistory;
+    use garcon_stores::pull_request_reviews::{
+        selection::{
+            AutoReviewInput, ReviewEligibilityInput, decide_auto_review, decide_queued_auto_review,
+        },
+        store::ReviewSelectionHistory,
+    };
     use serde::Deserialize;
     use serde_json::{Value, json};
-
-    use super::*;
 
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]

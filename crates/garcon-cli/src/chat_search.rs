@@ -320,17 +320,6 @@ pub async fn run_chat_search(
     Ok(())
 }
 
-pub fn build_search_read_command_arguments(
-    connection: &CliConnectionOptions,
-    hit: &ChatSearchResult,
-    anchor: &ChatSearchSnippet,
-) -> Vec<String> {
-    search_read_tokens(connection, hit, anchor)
-        .into_iter()
-        .map(|(value, _)| value)
-        .collect()
-}
-
 fn search_read_tokens(
     connection: &CliConnectionOptions,
     hit: &ChatSearchResult,

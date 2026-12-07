@@ -74,6 +74,7 @@ export interface TranscriptLedgerServiceOptions extends Partial<GarconCommandSin
   readonly createRunId?: () => string;
   readonly serverInstanceId?: string;
   readonly onListenerError?: (error: unknown) => void;
+  readonly onInputCommitted?: (chatId: string, viewId: TranscriptViewId) => void;
 }
 
 export class TranscriptLedgerService {
@@ -82,6 +83,7 @@ export class TranscriptLedgerService {
   readonly #createRunId: () => string;
   readonly #serverInstanceId: string;
   readonly #onListenerError: (error: unknown) => void;
+  readonly #onInputCommitted: TranscriptLedgerServiceOptions['onInputCommitted'];
   readonly #commandSinks: GarconCommandSinks;
   readonly #listeners = new Set<(event: TranscriptCommitEvent) => void | Promise<void>>();
   readonly #sessionCommitListeners = new Set<(event: TranscriptSessionCommitEvent) => void>();
@@ -100,6 +102,7 @@ export class TranscriptLedgerService {
     this.#createRunId = options.createRunId ?? (() => crypto.randomUUID());
     this.#serverInstanceId = options.serverInstanceId ?? crypto.randomUUID();
     this.#onListenerError = options.onListenerError ?? (() => undefined);
+    this.#onInputCommitted = options.onInputCommitted;
     this.#permissionEvents = new PermissionControlEvents(this.#onListenerError);
     this.#commandSinks = {
       chatIdRequests: options.chatIdRequests ?? DISABLED_CHAT_ID_REQUEST_SINK,
@@ -269,6 +272,7 @@ export class TranscriptLedgerService {
       preambles: input.preambles ?? [],
     });
     if (composition.inserted) {
+      this.#onInputCommitted?.(input.chatId, input.viewId);
       this.#notify({
         type: 'rows',
         chatId: input.chatId,

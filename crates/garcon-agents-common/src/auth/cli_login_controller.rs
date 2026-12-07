@@ -11,7 +11,7 @@ use std::{
 };
 
 use futures::future::LocalBoxFuture;
-use garcon_base::event_loop::spawn_started;
+use garcon_base::{event_loop::spawn_started, panic_containment::defer};
 use garcon_contract::agent_auth::{
     AgentAuthLoginCompleteResult, AgentAuthLoginLaunchResult, AgentAuthLoginStatus,
     AgentDeviceAuthInfo,
@@ -41,7 +41,7 @@ use crate::lifecycle::{
     process_control::{TerminationSignal, signal_process},
     process_exit_fence::{ProcessExitFence, TerminatingProcess},
 };
-use crate::spawn_failure::spawn_failure_in;
+use crate::spawn_failure::spawn_failure_in_async;
 
 const INITIAL_RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
 const SESSION_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -107,8 +107,10 @@ pub type CliLoginEnvironment = dyn Fn() -> ExecutorResult<IndexMap<OsString, OsS
 pub type ValidateCode = dyn Fn(&str) -> Option<String>;
 pub type ParseOutputError = dyn Fn(&str) -> Option<CliLoginOutputError>;
 
+type ResolveLoginCommand = dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<CliLoginCommand>>;
+
 pub struct CliLoginControllerOptions {
-    pub command: Rc<dyn Fn() -> ExecutorResult<CliLoginCommand>>,
+    command: Rc<ResolveLoginCommand>,
     pub mode: CliLoginMode,
     pub logger: Rc<dyn AgentLogger>,
     pub validate_code: Option<Rc<ValidateCode>>,
@@ -127,6 +129,18 @@ pub struct CliLoginControllerOptions {
 impl CliLoginControllerOptions {
     pub fn new(
         command: impl Fn() -> ExecutorResult<CliLoginCommand> + 'static,
+        mode: CliLoginMode,
+        logger: Rc<dyn AgentLogger>,
+    ) -> Self {
+        Self::new_async(
+            move || Box::pin(std::future::ready(command())),
+            mode,
+            logger,
+        )
+    }
+
+    pub fn new_async(
+        command: impl Fn() -> LocalBoxFuture<'static, ExecutorResult<CliLoginCommand>> + 'static,
         mode: CliLoginMode,
         logger: Rc<dyn AgentLogger>,
     ) -> Self {
@@ -224,10 +238,23 @@ impl CliLoginController {
         });
         self.0.active.replace(Some(session.clone()));
         self.0.start_watchdog(session.clone());
+        let abandoned = defer(|| {
+            if self.0.is_current(&session) {
+                self.0
+                    .finish(&session, Err(SESSION_FAILED_ERROR.to_owned()));
+                if session.kill().is_err() {
+                    self.0
+                        .options
+                        .logger
+                        .debug("Abandoned auth login termination failed", None);
+                }
+            }
+        });
         let result = match self.0.options.mode {
             CliLoginMode::BrowserCode => self.0.launch_browser_code(session.clone()).await,
             CliLoginMode::DeviceCode => self.0.launch_device_code(session.clone()).await,
         };
+        abandoned.disarm();
         if result.is_err() {
             self.0
                 .finish(&session, Err(SESSION_FAILED_ERROR.to_owned()));
@@ -494,11 +521,14 @@ impl Inner {
         self: &Rc<Self>,
         session: Rc<LoginSession>,
     ) -> ExecutorResult<AgentAuthLoginLaunchResult> {
-        let command = (self.options.command)()?;
+        let command = (self.options.command)().await?;
+        if !self.is_current(&session) {
+            return Err(SESSION_EXPIRED_ERROR.into());
+        }
         let options = self.process_options()?;
         let process = match &self.options.spawn_process {
             Some(spawn) => spawn(command, options)?,
-            None => spawn_login_process(command, options)?,
+            None => spawn_login_process(command, options).await?,
         };
         let CliLoginProcess {
             stdin,
@@ -602,7 +632,10 @@ impl Inner {
             .spawn_pty
             .clone()
             .ok_or("Device-code login requires a PTY spawner")?;
-        let command = (self.options.command)()?;
+        let command = (self.options.command)().await?;
+        if !self.is_current(&session) {
+            return Err(SESSION_EXPIRED_ERROR.into());
+        }
         let options = self.process_options()?;
         let inner = self.clone();
         let starting_session = session.clone();
@@ -791,12 +824,12 @@ impl TerminatingProcess for BrowserLoginChild {
     }
 }
 
-fn spawn_login_process(
+async fn spawn_login_process(
     command: CliLoginCommand,
     options: CliLoginProcessOptions,
 ) -> ExecutorResult<CliLoginProcess> {
     use std::process::Stdio;
-    let mut process = Command::new(&command.executable)
+    let mut process = match Command::new(&command.executable)
         .args(command.args)
         .current_dir(options.cwd)
         .env_clear()
@@ -805,14 +838,19 @@ fn spawn_login_process(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| {
+    {
+        Ok(process) => process,
+        Err(error) => {
             let path = options
                 .env
                 .get(OsStr::new("PATH"))
                 .or_else(|| options.env.get(OsStr::new("Path")))
                 .map(OsString::as_os_str);
-            spawn_failure_in(&command.executable, path, error)
-        })?;
+            return Err(spawn_failure_in_async(&command.executable, path, error)
+                .await
+                .into());
+        }
+    };
     let stdin = process
         .stdin
         .take()

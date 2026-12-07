@@ -269,7 +269,7 @@ mod tests {
                     ..Default::default()
                 })
                 .with_shutdown(scope.clone());
-                transport.connect(&AcpSpawnSpec::default()).unwrap();
+                transport.connect(&AcpSpawnSpec::default()).await.unwrap();
                 let (release, held) = oneshot::channel();
                 control.report_next_write(StdinReport::Pending(Box::pin(async {
                     held.await.unwrap();

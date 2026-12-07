@@ -136,6 +136,7 @@ What remains to demonstrate a lift, and what the current checks cover.
 
 ### Code
 
+- Controller storage, done (#1197, #1198, #1203, #1204 and #1208). Bounded-synchronous storage per [ADR-035](DECISIONS.md#adr-035-bounded-synchronous-controller-storage): `tickets.sqlite` and pull-request reviews run on FIFO worker threads; the managed per-chat ledger (`TranscriptLedgerStore::new_managed`) is the production default, with cold open, idle eviction, close, deletion, the handoff `FULL` checkpoint and background `PASSIVE` checkpoints off the loop, all four transcript scans bounded, `busy_timeout = 0` and `wal_autocheckpoint = 0` on the warm writer, and every reader and writer physically joined before the workspace lease is released. [EVENT-LOOP.md](EVENT-LOOP.md) is the maintainer guide. The limits that remain are the residuals ADR-035 accepts.
 - Second ordering pass: 84 sites that exist only to reproduce the original's
   scheduling are caught by tests and removable. Analysis is recorded with the
   port's research notes.
@@ -219,10 +220,12 @@ Code those checks force, removable afterwards (estimated 5,100 to 6,300 producti
   3.0M lines, recorded cases and corpora about 0.8M). Decide whether it stays
   in the tree, moves to a separate repository or artifact store, or is trimmed
   to regression baselines for the Rust server alone.
-- [`AGENTS.md`](../../AGENTS.md) identifies the Rust workspace as shipped, but
-  its server ownership and CLI forwarding guidance still uses the TypeScript
-  reference paths. Point the guidance for shipped behavior to its Rust owners;
-  retain the reference paths where the instructions concern parity.
+- [`AGENTS.md`](../../AGENTS.md) server ownership and event-loop guidance,
+  done. Guidance for shipped behavior names its Rust owners under `crates/`
+  first, with a `Rust Server Development` section for the loop, storage,
+  teardown and verification rules. The TypeScript reference paths stay where
+  the instructions concern parity, the shared browser contracts and the
+  review gates.
 
 ### Owner decisions
 

@@ -27,7 +27,7 @@ export async function scriptedAcpTurnPrompts(steps: Step[]): Promise<unknown[]> 
   const turn = new AcpTurnPrompts({
     steering: {
       likelySuperseded: result => result.stopReason === 'cancelled',
-      refused: error => error.code === -32001,
+      rejectionReason: error => error.code === -32001 ? 'provider-rejected' : null,
     },
     takeFailure: () => {
       const taken = failure;

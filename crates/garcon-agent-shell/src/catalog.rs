@@ -1,6 +1,10 @@
 //! Ports `legacy/server-agents/shell/src/catalog.ts`.
 
-use std::{ffi::OsStr, path::PathBuf, rc::Rc};
+use std::{
+    ffi::{OsStr, OsString},
+    path::PathBuf,
+    rc::Rc,
+};
 
 use async_trait::async_trait;
 use garcon_agents_common::which::which_in;
@@ -63,27 +67,47 @@ pub fn discover_shells(
     if !cfg!(any(target_os = "linux", target_os = "macos")) {
         return Ok(Vec::new());
     }
-    let configured_path = environment.get("PATH")?;
-    let fallback_path = std::env::var_os("PATH");
-    let path = configured_path
-        .as_deref()
-        .map(OsStr::new)
-        .or(fallback_path.as_deref());
+    Ok(discover(environment.get("PATH")?.map(OsString::from)))
+}
+
+pub async fn discover_shells_async(
+    environment: &dyn AgentEnvironmentReader,
+) -> ExecutorResult<Vec<DiscoveredShell>> {
+    if !cfg!(any(target_os = "linux", target_os = "macos")) {
+        return Ok(Vec::new());
+    }
+    let configured = environment.get("PATH")?.map(OsString::from);
+    Ok(tokio::task::spawn_blocking(move || discover(configured)).await?)
+}
+
+fn discover(configured: Option<OsString>) -> Vec<DiscoveredShell> {
+    let path = configured.or_else(|| std::env::var_os("PATH"));
     let cwd = std::env::current_dir().unwrap_or_default();
-    Ok(SHELL_FAMILIES
+    SHELL_FAMILIES
         .into_iter()
         .filter_map(|family| {
-            let executable = which_in(OsStr::new(family.as_str()), path, &cwd)?;
+            let executable = which_in(OsStr::new(family.as_str()), path.as_deref(), &cwd)?;
             Some(DiscoveredShell { family, executable })
         })
-        .collect())
+        .collect()
 }
 
 pub fn require_shell(
     environment: &dyn AgentEnvironmentReader,
     selection: &str,
 ) -> ExecutorResult<DiscoveredShell> {
-    discover_shells(environment)?
+    select_shell(discover_shells(environment)?, selection)
+}
+
+pub async fn require_shell_async(
+    environment: &dyn AgentEnvironmentReader,
+    selection: &str,
+) -> ExecutorResult<DiscoveredShell> {
+    select_shell(discover_shells_async(environment).await?, selection)
+}
+
+fn select_shell(shells: Vec<DiscoveredShell>, selection: &str) -> ExecutorResult<DiscoveredShell> {
+    shells
         .into_iter()
         .find(|shell| shell.family.as_str() == selection)
         .ok_or_else(|| {
@@ -105,7 +129,8 @@ pub struct ShellCatalog {
 impl AgentCatalog for ShellCatalog {
     async fn snapshot(&self, request: AgentCatalogRequest) -> ExecutorResult<AgentCatalogSnapshot> {
         crate::check_signal(Some(&request.signal))?;
-        let shells = discover_shells(self.environment.as_ref())?;
+        let shells = discover_shells_async(self.environment.as_ref()).await?;
+        crate::check_signal(Some(&request.signal))?;
         let configured = match self.environment.get("GARCON_TERMINAL_SHELL")? {
             Some(preferred) => preferred,
             None => self
