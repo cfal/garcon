@@ -1,4 +1,19 @@
+import nativeCounterparts from '../../parity/suite-native-counterparts.json';
+import originalOnly from '../../parity/suite-original-only.json';
 import type { ExecutionBackend } from './execution-backend.js';
+
+const originalOnlyFiles = new Set([
+  'tests/server/agent-settings-migration.test.ts',
+  'tests/server/carryover-bootstrap-migration.test.ts',
+  'tests/server/chat-canvases-durability.test.ts',
+  'tests/server/provider-assignment-startup.test.ts',
+]);
+
+export const RUST_EXCLUDED_SERVER_SUITES: Readonly<Record<string, string>> = Object.freeze({
+  ...nativeCounterparts,
+  ...Object.fromEntries(originalOnly.filter(({ file }) => originalOnlyFiles.has(file))
+    .map(({ file, nativeCounterpart }) => [file, nativeCounterpart])),
+});
 
 export const DISTRIBUTION_SERVER_SUITES: Readonly<Record<string, string>> = Object.freeze({
   'standalone-remote-capabilities': 'Requires packaged standalone and combined controllers plus the standalone worker.',
@@ -80,6 +95,7 @@ export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze
   ].map(name => [name, 'Support-library or injected controller unit contract, not executor dispatch.'])),
   'files-cancellation': 'Owns an HTTP server and a three-way service adapter matrix.',
   'server-suite-inventory': 'Checks lane selection itself.',
+  'ws-protocol-order-verifier': 'Checks the live client order verifier with synthetic socket frames.',
 });
 
 export function serverSuiteName(file: string): string {
@@ -90,10 +106,13 @@ export function scanServerSuiteFiles(cwd: string): string[] {
   return [...new Bun.Glob('tests/server/*.test.{ts,js}').scanSync({ cwd })];
 }
 
-export function selectServerSuites(files: readonly string[], backend: ExecutionBackend): string[] {
+export function selectServerSuites(
+  files: readonly string[], backend: ExecutionBackend, controller = process.env.GARCON_TEST_CONTROLLER ?? 'rust',
+): string[] {
   return files.filter(file => {
     const name = serverSuiteName(file);
     return !Object.hasOwn(DISTRIBUTION_SERVER_SUITES, name)
+      && (controller !== 'rust' || !Object.hasOwn(RUST_EXCLUDED_SERVER_SUITES, file))
       && (backend === 'in-process' || !Object.hasOwn(SINGLE_RUN_SUITES, name));
   }).sort();
 }

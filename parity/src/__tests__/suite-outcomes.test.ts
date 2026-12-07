@@ -190,17 +190,19 @@ test('resolves explicit paths, directories and globs once, and rejects unmatched
 });
 
 test('applies the lane and stack independently of inherited fixture selectors', () => {
-  const inherited = { GARCON_TEST_CONTROLLER: 'rust', GARCON_TEST_WORKER: 'original', GARCON_TEST_RUST_CLI_BINARY: 'custom/cli' };
+  const inherited = { GARCON_TEST_CONTROLLER: 'rust', GARCON_TEST_WORKER: 'original', GARCON_TEST_CLI: 'original', GARCON_TEST_RUST_CLI_BINARY: 'custom/cli' };
   const original = suiteEnvironment(process.cwd(), 'worker-dials', parseStack('original,rust,original'), inherited);
   expect(original.GARCON_TEST_EXECUTION_BACKEND).toBe('remote-executor-dials');
   expect(original.GARCON_TEST_CONTROLLER).toBe('original');
   expect(original.GARCON_TEST_WORKER).toBe('rust');
+  expect(original.GARCON_TEST_CLI).toBe('original');
   expect(original.GARCON_TEST_RUST_CLI_BINARY).toBeUndefined();
 
   const rust = suiteEnvironment(process.cwd(), 'controller-dials', parseStack('rust,original,rust'), inherited);
   expect(rust.GARCON_TEST_EXECUTION_BACKEND).toBe('remote-controller-dials');
   expect(rust.GARCON_TEST_CONTROLLER).toBe('rust');
   expect(rust.GARCON_TEST_WORKER).toBe('original');
+  expect(rust.GARCON_TEST_CLI).toBe('rust');
   expect(rust.GARCON_TEST_RUST_CLI_BINARY).toBe(join(process.cwd(), 'custom/cli'));
   const combined = suiteEnvironment(process.cwd(), 'worker-dials', parseStack('original,rust,original'), {
     GARCON_TEST_RUST_COMBINED_BINARY: 'custom/combined',

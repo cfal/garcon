@@ -1,19 +1,24 @@
 import { readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cliRuntimeFile, type RuntimeKind } from '../../contract/cli-runtime-paths.js';
 import { parseCliRuntimeDescriptor } from '../../contract/server-runtime.js';
 import { cliEnvironment } from './cli-environment.js';
 import { withIntegrationFixture, type IntegrationFixture, type IntegrationFixtureOptions } from './integration-fixture.js';
 import { recordSuiteLaunchSync } from './suite-launch-evidence.js';
+import { requireRustTestBinary } from './rust-test-binary.js';
 
 export type { IntegrationFixture, IntegrationFixtureOptions } from './integration-fixture.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
 export function cliImplementation(runtime?: RuntimeKind): 'original' | 'rust' {
-  if (runtime === undefined) return process.env.GARCON_TEST_RUST_CLI_BINARY ? 'rust' : 'original';
-  const implementation = (runtime === 'controller' ? process.env.GARCON_TEST_CONTROLLER : process.env.GARCON_TEST_WORKER) ?? 'original';
+  if (runtime === undefined) {
+    const { GARCON_TEST_CLI, GARCON_TEST_CONTROLLER, GARCON_TEST_WORKER, GARCON_TEST_RUST_CLI_BINARY } = process.env;
+    return GARCON_TEST_CLI === 'original'
+      || (GARCON_TEST_CONTROLLER === 'original' && GARCON_TEST_WORKER === 'original' && !GARCON_TEST_RUST_CLI_BINARY)
+      ? 'original' : 'rust';
+  }
+  const implementation = (runtime === 'controller' ? process.env.GARCON_TEST_CONTROLLER : process.env.GARCON_TEST_WORKER) ?? 'rust';
   if (implementation !== 'original' && implementation !== 'rust') throw new Error(`Unknown ${runtime} implementation: ${implementation}`);
   return implementation;
 }
@@ -22,9 +27,7 @@ export function cliCommand(runtime?: RuntimeKind): string[] {
   if (cliImplementation(runtime) === 'original') {
     return [process.execPath, fileURLToPath(new URL('../../legacy/cli/main.ts', import.meta.url))];
   }
-  const target = resolve(REPO_ROOT, process.env.CARGO_TARGET_DIR ?? 'target');
-  const name = process.platform === 'win32' ? 'garcon-cli.exe' : 'garcon-cli';
-  return [process.env.GARCON_TEST_RUST_CLI_BINARY ?? join(target, 'release', name)];
+  return [requireRustTestBinary(REPO_ROOT, process.env.GARCON_TEST_RUST_CLI_BINARY, 'garcon-cli')];
 }
 
 // Every suite spawn of the CLI goes through here, so each launch is suite evidence.

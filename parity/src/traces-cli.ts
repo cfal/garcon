@@ -438,7 +438,7 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
       if (!values.lane) throw new Error('Evidence file selection requires --lane.');
       const lane = parseLane(values.lane);
       const cwd = join(repoRoot, 'integration-tests');
-      const ordinary = new Set(selectServerSuites(scanServerSuiteFiles(cwd), laneBackends[lane]));
+      const ordinary = new Set(selectServerSuites(scanServerSuiteFiles(cwd), laneBackends[lane], 'original'));
       const fixtures = await loadSuiteTraces(repoRoot, lane);
       const strict = [...(fixtures?.goldens ?? [])].flatMap(([suite, titles]) =>
         Object.values(titles).some(isStrictGolden) ? [suite] : []);

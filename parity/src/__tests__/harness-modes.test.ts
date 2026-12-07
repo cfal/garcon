@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { cliCommand, cliImplementation } from '../../../integration-tests/support/cli-fixture.js';
 import { executorLaunch } from '../../../integration-tests/support/execution-backend.js';
 import { controllerLaunch } from '../../../integration-tests/support/garcon-process.js';
-
-const root = '/checkout';
 
 function withEnvironment(overrides: Record<string, string | undefined>, run: () => void): void {
   const previous = Object.fromEntries(Object.keys(overrides).map((key) => [key, process.env[key]]));
@@ -20,46 +22,63 @@ function withEnvironment(overrides: Record<string, string | undefined>, run: () 
   }
 }
 
-test('controller selection resolves the original and Rust commands', () => {
+test('controller selection defaults to Rust and requires an executable', () => {
   withEnvironment({
     GARCON_TEST_CONTROLLER: undefined,
-    GARCON_TEST_RUST_CONTROLLER_BINARY: undefined,
+    GARCON_TEST_RUST_CONTROLLER_BINARY: process.execPath,
+    CARGO_TARGET_DIR: undefined,
   }, () => {
-    expect(controllerLaunch(root)).toMatchObject({
-      controller: 'original',
-      command: [process.execPath, 'legacy/server/main.ts'],
-    });
-  });
-  withEnvironment({
-    GARCON_TEST_CONTROLLER: 'rust',
-    GARCON_TEST_RUST_CONTROLLER_BINARY: undefined,
-  }, () => {
-    expect(controllerLaunch(root)).toMatchObject({
-      controller: 'rust',
-      command: ['/checkout/target/release/garcon-server'],
-    });
-    process.env.GARCON_TEST_RUST_CONTROLLER_BINARY = '/rust-controller';
-    expect(controllerLaunch(root).command).toEqual(['/rust-controller']);
-  });
-  withEnvironment({ GARCON_TEST_CONTROLLER: 'invalid' }, () => {
-    expect(() => controllerLaunch(root)).toThrow('Unknown controller: invalid');
+    const root = mkdtempSync(join(tmpdir(), 'garcon-launch-modes-'));
+    try {
+      expect(controllerLaunch(root)).toEqual({ controller: 'rust', command: [process.execPath] });
+      delete process.env.GARCON_TEST_RUST_CONTROLLER_BINARY;
+      const binary = process.platform === 'win32' ? 'garcon-server.exe' : 'garcon-server';
+      expect(() => controllerLaunch(root)).toThrow(`Rust test binary is missing or not executable: ${join(root, 'target', 'release', binary)}. Run cargo build --release -p garcon-server -p garcon-executor -p garcon-cli.`);
+      const notExecutable = join(root, 'not-executable');
+      writeFileSync(notExecutable, '#!/bin/sh\n', { mode: 0o600 });
+      process.env.GARCON_TEST_RUST_CONTROLLER_BINARY = notExecutable;
+      if (process.platform !== 'win32') expect(() => controllerLaunch(root)).toThrow(notExecutable);
+      process.env.GARCON_TEST_CONTROLLER = 'original';
+      expect(controllerLaunch(root).command).toEqual([process.execPath, 'legacy/server/main.ts']);
+      process.env.GARCON_TEST_CONTROLLER = 'invalid';
+      expect(() => controllerLaunch(root)).toThrow('Unknown controller: invalid');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
 test('worker selection resolves the binary for serving and revealing credentials', () => {
-  withEnvironment({ GARCON_TEST_WORKER: undefined, GARCON_TEST_RUST_EXECUTOR_BINARY: '/disabled' }, () => {
-    expect(executorLaunch(root).command).toEqual([process.execPath, 'legacy/server/main.ts', 'executor']);
+  withEnvironment({ GARCON_TEST_WORKER: undefined, GARCON_TEST_RUST_EXECUTOR_BINARY: process.execPath, GARCON_TEST_RUST_COMBINED_BINARY: undefined }, () => {
+    expect(executorLaunch('.')).toEqual({ worker: 'rust', command: [process.execPath] });
+    process.env.GARCON_TEST_RUST_COMBINED_BINARY = process.execPath;
+    expect(executorLaunch('.').command).toEqual([process.execPath, 'executor']);
+    process.env.GARCON_TEST_RUST_COMBINED_BINARY = join(tmpdir(), `missing-garcon-${crypto.randomUUID()}`);
+    expect(() => executorLaunch('.')).toThrow(process.env.GARCON_TEST_RUST_COMBINED_BINARY);
     process.env.GARCON_TEST_WORKER = 'original';
-    expect(executorLaunch(root).command).toEqual([process.execPath, 'legacy/server/main.ts', 'executor']);
+    expect(executorLaunch('.').command).toEqual([process.execPath, 'legacy/server/main.ts', 'executor']);
+    process.env.GARCON_TEST_WORKER = 'invalid';
+    expect(() => executorLaunch('.')).toThrow('Unknown worker: invalid');
   });
-  withEnvironment({ GARCON_TEST_WORKER: 'rust', GARCON_TEST_RUST_EXECUTOR_BINARY: undefined, GARCON_TEST_RUST_COMBINED_BINARY: undefined }, () => {
-    expect(executorLaunch(root).command).toEqual(['/checkout/target/release/garcon-executor']);
-    process.env.GARCON_TEST_RUST_EXECUTOR_BINARY = '/rust-executor';
-    expect(executorLaunch(root).command).toEqual(['/rust-executor']);
-    process.env.GARCON_TEST_RUST_COMBINED_BINARY = '/rust-combined';
-    expect(executorLaunch(root).command).toEqual(['/rust-combined', 'executor']);
-  });
-  withEnvironment({ GARCON_TEST_WORKER: 'invalid' }, () => {
-    expect(() => executorLaunch(root)).toThrow('Unknown worker: invalid');
+});
+
+test('CLI selection defaults to Rust while preserving explicit reference runs', () => {
+  withEnvironment({
+    GARCON_TEST_CLI: undefined,
+    GARCON_TEST_CONTROLLER: undefined,
+    GARCON_TEST_WORKER: undefined,
+    GARCON_TEST_RUST_CLI_BINARY: undefined,
+  }, () => {
+    expect([cliImplementation(), cliImplementation('controller'), cliImplementation('executor')]).toEqual(['rust', 'rust', 'rust']);
+    process.env.GARCON_TEST_CONTROLLER = 'original';
+    expect(cliImplementation()).toBe('rust');
+    process.env.GARCON_TEST_WORKER = 'original';
+    expect(cliImplementation()).toBe('original');
+    process.env.GARCON_TEST_RUST_CLI_BINARY = process.execPath;
+    expect(cliCommand()).toEqual([process.execPath]);
+    process.env.GARCON_TEST_RUST_CLI_BINARY = join(tmpdir(), `missing-garcon-${crypto.randomUUID()}`);
+    expect(() => cliCommand()).toThrow(process.env.GARCON_TEST_RUST_CLI_BINARY);
+    process.env.GARCON_TEST_CLI = 'original';
+    expect(cliCommand()[1]).toEndWith('legacy/cli/main.ts');
   });
 });
