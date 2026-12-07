@@ -13,7 +13,7 @@
 
 <Dialog.Root open={appShell.showSnippets} onOpenChange={handleOpenChange}>
 	<Dialog.Content
-		class="flex h-[var(--app-height,100dvh)] max-h-[var(--app-height,100dvh)] w-[var(--app-width,100%)] max-w-none flex-col gap-0 overflow-hidden rounded-none border-0 p-0 sm:h-[min(calc(var(--app-height,100dvh)*0.8),44rem)] sm:max-h-[calc(var(--app-height,100dvh)-2rem)] sm:w-[calc(var(--app-width,100%)-2rem)] sm:max-w-3xl sm:rounded-lg sm:border"
+		class="flex h-[var(--app-height,100dvh)] max-h-[var(--app-height,100dvh)] w-[var(--app-width,100%)] max-w-none flex-col gap-0 overflow-hidden rounded-none border-0 p-0 sm:h-[min(calc(var(--app-height,100dvh)*0.8),44rem)] sm:max-h-[calc(var(--app-height,100dvh)-2rem)] sm:max-w-3xl sm:rounded-lg sm:border"
 		showCloseButton={true}
 	>
 		<Dialog.Header class="shrink-0 border-b border-border px-5 py-4 sm:px-6">
