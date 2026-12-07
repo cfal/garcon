@@ -1,7 +1,6 @@
 use std::{path::Path, process::Command, time::Instant};
 
-use garcon_js::{Number, json::from_slice};
-use garcon_ledger::{
+use crate::{
     codec::{StoredLedgerRow, decode_ledger_row},
     contracts::{
         LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, RunOrigin,
@@ -11,6 +10,7 @@ use garcon_ledger::{
     service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
     store::{InitializeViewInput, StageViewInput, TranscriptLedgerStore},
 };
+use garcon_js::{Number, json::from_slice};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
@@ -21,7 +21,7 @@ const LATER: &str = "2026-11-28T10:00:00.000Z";
 const VIEW: &str = "activity-view";
 
 fn cases() -> Vec<LedgerRowDraft> {
-    include_str!("../inputs/native-activity.jsonl")
+    include_str!("../../../tests/inputs/native-activity.jsonl")
         .lines()
         .map(|line| {
             let fields: Vec<Value> = from_slice(line.as_bytes()).unwrap();

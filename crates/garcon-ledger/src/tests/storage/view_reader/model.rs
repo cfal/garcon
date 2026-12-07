@@ -1,17 +1,17 @@
 use std::{future::ready, ops::Range};
 
-use garcon_contract::{
-    chat_types::{AssistantMessage, ChatMessage},
-    chat_view::{CHAT_MESSAGES_MAX_LIMIT, TranscriptMessage},
-};
-use garcon_js::Number;
-use garcon_ledger::{
+use crate::{
     codec::decode_stored_ledger_row,
     contracts::{LedgerRowData, LedgerRowDraft, TranscriptViewId, transcript_view_id},
     errors::LedgerError,
     store::StageViewInput,
     view_reader::TranscriptViewReader,
 };
+use garcon_contract::{
+    chat_types::{AssistantMessage, ChatMessage},
+    chat_view::{CHAT_MESSAGES_MAX_LIMIT, TranscriptMessage},
+};
+use garcon_js::Number;
 
 use super::{AT, initialize, reader, store, terminal};
 

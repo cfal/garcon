@@ -7,11 +7,6 @@ pub fn stat_size_if_exists(path: impl AsRef<Path>) -> io::Result<Option<u64>> {
     optional_stat(path, fs::metadata(path)).map(|metadata| metadata.map(|metadata| metadata.len()))
 }
 
-pub fn lstat_if_exists(path: impl AsRef<Path>) -> io::Result<Option<fs::Metadata>> {
-    let path = path.as_ref();
-    optional_stat(path, fs::symlink_metadata(path))
-}
-
 fn optional_stat(
     path: &Path,
     result: io::Result<fs::Metadata>,
@@ -82,10 +77,6 @@ mod tests {
         let child = file_ancestor.join("ledger.sqlite");
         assert_eq!(
             stat_size_if_exists(&child).unwrap_err().kind(),
-            io::ErrorKind::NotADirectory
-        );
-        assert_eq!(
-            lstat_if_exists(&child).unwrap_err().kind(),
             io::ErrorKind::NotADirectory
         );
     }

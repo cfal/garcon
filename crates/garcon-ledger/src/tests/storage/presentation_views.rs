@@ -1,14 +1,6 @@
 use std::{collections::HashSet, path::Path, process::Command, time::Instant};
 
-use garcon_contract::{
-    chat_types::{AssistantMessage, ChatMessage, UserMessage},
-    chat_view::{TranscriptPageRelations, is_relationally_valid_bounded_transcript_page},
-    preambles::{PendingPreambleBoundary, Preamble},
-    transcript_anchor_page::{TranscriptAnchorDirection, TranscriptAnchorPageStatus},
-    transcript_entry_categories::TranscriptEntryOptionalCategory,
-};
-use garcon_interface::producer::AgentRunFailureDetail;
-use garcon_ledger::{
+use crate::{
     anchor_page::AnchorScanInput,
     codec::encode_ledger_draft,
     contracts::{
@@ -21,6 +13,14 @@ use garcon_ledger::{
     projection::{frozen_conversation_drafts, preview_messages},
     service::TranscriptLedgerService,
 };
+use garcon_contract::{
+    chat_types::{AssistantMessage, ChatMessage, UserMessage},
+    chat_view::{TranscriptPageRelations, is_relationally_valid_bounded_transcript_page},
+    preambles::{PendingPreambleBoundary, Preamble},
+    transcript_anchor_page::{TranscriptAnchorDirection, TranscriptAnchorPageStatus},
+    transcript_entry_categories::TranscriptEntryOptionalCategory,
+};
+use garcon_interface::producer::AgentRunFailureDetail;
 use rusqlite::Connection;
 use serde_json::json;
 

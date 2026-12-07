@@ -1,7 +1,7 @@
+use crate::{anchor_page::AnchorScanInput, contracts::transcript_view_id};
 use garcon_contract::transcript_anchor_page::{
     TranscriptAnchorDirection, TranscriptAnchorPageStatus,
 };
-use garcon_ledger::{anchor_page::AnchorScanInput, contracts::transcript_view_id};
 
 use super::bulk_views::{initialize, notice, store};
 
@@ -59,7 +59,7 @@ async fn anchor_pages_include_oversized_rows_and_the_rest_of_the_interval() {
     assert!(page.rows.iter().map(|row| row.ordinal).eq(1..=205));
     for index in [0, 204] {
         assert!(
-            matches!(&page.rows[index].data, garcon_ledger::contracts::LedgerRowData::Notice { message, .. }
+            matches!(&page.rows[index].data, crate::contracts::LedgerRowData::Notice { message, .. }
             if message == &oversized)
         );
     }

@@ -1,11 +1,13 @@
 use std::{error::Error, mem, rc::Rc};
 
+use futures::future::{FutureExt, LocalBoxFuture, Shared};
 use garcon_base::log::Logger;
 
 use crate::{
     blocking_store::{DrainOutcome, LedgerOpener},
     connection_entry::ConnectionEntry,
     connection_setup::CloseStaging,
+    failure_fences::SharedLedgerFailure,
     sqlite_operations::LedgerResult,
 };
 
@@ -16,6 +18,8 @@ use super::{
         checkout::{CheckoutTakeFailure, CheckoutTicket, DrainTicket},
     },
 };
+
+pub(super) type ManagedShutdown = Shared<LocalBoxFuture<'static, Result<(), SharedLedgerFailure>>>;
 
 enum WriterDrainFailure {
     Unlocalized(Box<dyn Error>),
@@ -141,13 +145,42 @@ impl TranscriptLedgerStore {
         self.finish_close(ticket, outcome)
     }
 
-    pub(crate) async fn close_managed_for_shutdown(&self) -> LedgerResult<()> {
-        let opener = self.opener()?;
-        let drain = self.begin_ledger_drain(DrainMode::Shutdown)?;
+    pub(crate) async fn close_managed_for_shutdown(self: &Rc<Self>) -> LedgerResult<()> {
+        let existing = self.state.borrow().connections.managed()?.shutdown.clone();
+        let shutdown = match existing {
+            Some(shutdown) => shutdown,
+            None => {
+                let opener = self.opener()?;
+                let drain = self.begin_ledger_drain(DrainMode::Shutdown)?;
+                let store = self.clone();
+                // The task drains lifecycle_tasks, so it cannot belong to that tracker.
+                let task = tokio::task::spawn_local(async move {
+                    store.run_managed_shutdown(&opener, drain).await
+                });
+                let shutdown = async move {
+                    task.await
+                        .map_err(|error| SharedLedgerFailure::new(error.into()))?
+                        .map_err(SharedLedgerFailure::new)
+                }
+                .boxed_local()
+                .shared();
+                self.state.borrow_mut().connections.managed_mut()?.shutdown =
+                    Some(shutdown.clone());
+                shutdown
+            }
+        };
+        shutdown.await.map_err(Into::into)
+    }
+
+    async fn run_managed_shutdown(
+        &self,
+        opener: &Rc<LedgerOpener>,
+        drain: DrainTicket,
+    ) -> LedgerResult<()> {
         self.seal_activity_readers().await;
         self.seal_passive_checkpoints().await;
         let mut result = self
-            .drain_managed_writers(&opener, &drain)
+            .drain_managed_writers(opener, &drain)
             .await
             .map_err(WriterDrainFailure::error);
         self.lifecycle_tasks().close();
@@ -296,8 +329,154 @@ impl TranscriptLedgerStore {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
-    use crate::store::{InitializeViewInput, close_tests::hold_statement};
+    use crate::store::{
+        InitializeViewInput, LedgerAdmissionError, LedgerPin, close_tests::hold_statement,
+    };
+    use crate::{blocking_store::CloseOutcome, service::TranscriptLedgerService};
+
+    const WAIT: Duration = Duration::from_secs(5);
+
+    async fn pinned_shutdown_writer() -> (
+        tempfile::TempDir,
+        Rc<TranscriptLedgerStore>,
+        LedgerKey,
+        LedgerPin,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let store = Rc::new(
+            TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default())
+                .unwrap(),
+        );
+        let key = store.register_chat_key("shutdown").unwrap();
+        let pin = store.ensure_open_pinned(&key).await.unwrap();
+        (root, store, key, pin)
+    }
+
+    #[tokio::test]
+    async fn managed_shutdown_survives_a_dropped_observer_and_joins_physical_close() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (root, store, key, pin) = pinned_shutdown_writer().await;
+                let wal = root.path().join("shutdown/ledger.sqlite-wal");
+                assert!(wal.is_file());
+                let ticket = store
+                    .reserve_staging_checkout(&key, &pin)
+                    .unwrap()
+                    .ok()
+                    .unwrap();
+                drop(pin);
+                let entry = store.take_entry(&ticket).unwrap().unwrap();
+                let ledger = TranscriptLedgerService::new(store.clone(), Default::default());
+
+                let mut first = Box::pin(ledger.drain_managed_for_shutdown());
+                assert!(futures::poll!(&mut first).is_pending());
+                assert_eq!(
+                    store
+                        .capture_chat_key(key.chat_id())
+                        .unwrap_err()
+                        .downcast_ref(),
+                    Some(&LedgerAdmissionError::Sealed)
+                );
+                drop(first);
+
+                let mut second = Box::pin(store.close_managed_for_shutdown());
+                let status = futures::poll!(&mut second);
+                assert!(
+                    status.is_pending(),
+                    "second shutdown observer must wait for the held writer: {status:?}"
+                );
+                assert!(wal.is_file());
+                drop(second);
+                store.finish_return(ticket, entry, Ok(())).unwrap();
+                tokio::time::timeout(WAIT, async {
+                    while wal.exists() {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                })
+                .await
+                .expect("the writer did not close without a shutdown observer");
+                tokio::time::timeout(WAIT, store.close_managed_for_shutdown())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(store.state.borrow().connections.entries.is_empty());
+                tokio::time::timeout(WAIT, ledger.drain_managed_for_shutdown())
+                    .await
+                    .unwrap()
+                    .unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn managed_shutdown_replays_the_failed_physical_drain() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (_root, store, key, pin) = pinned_shutdown_writer().await;
+                let statement = hold_statement(&store, key.chat_id());
+                drop(pin);
+                let first = tokio::time::timeout(WAIT, store.close_managed_for_shutdown())
+                    .await
+                    .unwrap()
+                    .unwrap_err();
+                assert!(
+                    first
+                        .source()
+                        .is_some_and(|cause| cause.is::<crate::sqlite_operations::SqliteError>())
+                );
+                drop(statement);
+                let second = tokio::time::timeout(WAIT, store.close_managed_for_shutdown())
+                    .await
+                    .unwrap()
+                    .unwrap_err();
+                assert!(std::ptr::eq(
+                    first.source().unwrap(),
+                    second.source().unwrap()
+                ));
+                // Close the fixture without changing the recorded terminal outcome.
+                let entry = store
+                    .state
+                    .borrow_mut()
+                    .connections
+                    .failed_close
+                    .shift_remove(key.chat_id())
+                    .unwrap();
+                let opener = store.opener().unwrap();
+                assert!(matches!(
+                    opener.close_off_loop(key, entry).outcome().await,
+                    CloseOutcome::Closed | CloseOutcome::ClosedCheckpointFailed(_)
+                ));
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn managed_shutdown_does_not_cache_a_busy_reset_as_its_terminal_result() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (_root, store, key, pin) = pinned_shutdown_writer().await;
+                let mut reset = Box::pin(store.reset_managed());
+                assert!(futures::poll!(&mut reset).is_pending());
+                let busy = store.close_managed_for_shutdown().await.unwrap_err();
+                assert_eq!(
+                    busy.downcast_ref(),
+                    Some(&LedgerAdmissionError::CheckoutBusy)
+                );
+                drop(pin);
+                tokio::time::timeout(WAIT, reset).await.unwrap().unwrap();
+                let fresh = store.capture_chat_key(key.chat_id()).unwrap();
+                assert_ne!(fresh, key);
+                drop(store.ensure_open_pinned(&fresh).await.unwrap());
+                tokio::time::timeout(WAIT, store.close_managed_for_shutdown())
+                    .await
+                    .unwrap()
+                    .unwrap();
+            })
+            .await;
+    }
 
     #[tokio::test]
     async fn managed_retirement_discards_abandoned_staging_before_closing() {

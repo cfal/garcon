@@ -1,13 +1,6 @@
 use std::{path::Path, process::Command, rc::Rc, time::Instant};
 
-use garcon_contract::{
-    chat_types::{AssistantMessage, ChatMessage, UserMessage},
-    cli_presentation::{CliBodyDisclosure, CliRowFormat},
-    preambles::{PREAMBLE_COMBINED_MAX_LENGTH, PendingPreambleBoundary, Preamble},
-};
-use garcon_interface::producer::AgentRunFailureDetail;
-use garcon_js::json::from_slice;
-use garcon_ledger::{
+use crate::{
     contracts::{
         AppendChatRowRequest, AppendInputRequest, LedgerCliRowNoticeDetail, LedgerNoticeDetail,
         LedgerRowData, LedgerRowDraft, LedgerUserInputDetail, RunOrigin, RunOutcome,
@@ -17,6 +10,13 @@ use garcon_ledger::{
     input_submission::input_detail,
     store::{InitializeViewInput, TranscriptLedgerStore, TranscriptLedgerStoreOptions},
 };
+use garcon_contract::{
+    chat_types::{AssistantMessage, ChatMessage, UserMessage},
+    cli_presentation::{CliBodyDisclosure, CliRowFormat},
+    preambles::{PREAMBLE_COMBINED_MAX_LENGTH, PendingPreambleBoundary, Preamble},
+};
+use garcon_interface::producer::AgentRunFailureDetail;
+use garcon_js::json::from_slice;
 use serde_json::{Value, json};
 
 const AT: &str = "2026-11-28T09:00:00.000Z";

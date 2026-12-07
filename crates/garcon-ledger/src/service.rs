@@ -209,6 +209,7 @@ impl TranscriptLedgerService {
         expected_view_id: &TranscriptViewId,
         staging_view_id: &TranscriptViewId,
     ) -> LedgerResult<TranscriptView> {
+        self.store.require_unmanaged_lifecycle()?;
         self.close_producer(chat_id)?;
         let view = match self
             .store
@@ -320,6 +321,7 @@ impl TranscriptLedgerService {
         self.store.trim_idle_writers().await;
     }
 
+    /// Retires producers and waits for the store's terminal shutdown result.
     pub async fn drain_managed_for_shutdown(&self) -> LedgerResult<()> {
         self.retire_all_producers()?;
         self.store.close_managed_for_shutdown().await

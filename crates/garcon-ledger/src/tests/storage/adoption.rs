@@ -7,6 +7,24 @@ use std::{
     task::Poll,
 };
 
+use crate::{
+    adoption::{
+        CarryoverQuarantine, LegacyHistoryIntegration, RegisteredTranscriptChat,
+        TranscriptAdoptionIntegrations, TranscriptAdoptionOptions, TranscriptAdoptionRegistry,
+        TranscriptAdoptionService, TranscriptFrozenHistory, TranscriptSessionCache,
+    },
+    contracts::{LedgerNoticeDetail, LedgerRowData, transcript_view_id},
+    errors::{LedgerError, safe_fence_diagnostic},
+    imported_drafts::{ImportedRow, imported_drafts},
+    sqlite_operations::LedgerResult,
+    store::{
+        InitializeViewInput, TranscriptLedgerStore, TranscriptLedgerStoreOptions,
+        TranscriptReadSignal,
+    },
+    view_reader::{
+        TranscriptHistoryUnavailableError, TranscriptViewAdoption, TranscriptViewReader,
+    },
+};
 use futures::{future::LocalBoxFuture, stream};
 use garcon_base::{
     errors::{NamedError, error_metadata},
@@ -27,24 +45,6 @@ use garcon_interface::{
     versioned_settings::VersionedSettings,
 };
 use garcon_js::{clock::ManualClock, json::Opaque};
-use garcon_ledger::{
-    adoption::{
-        CarryoverQuarantine, LegacyHistoryIntegration, RegisteredTranscriptChat,
-        TranscriptAdoptionIntegrations, TranscriptAdoptionOptions, TranscriptAdoptionRegistry,
-        TranscriptAdoptionService, TranscriptFrozenHistory, TranscriptSessionCache,
-    },
-    contracts::{LedgerNoticeDetail, LedgerRowData, transcript_view_id},
-    errors::{LedgerError, safe_fence_diagnostic},
-    imported_drafts::{ImportedRow, imported_drafts},
-    sqlite_operations::LedgerResult,
-    store::{
-        InitializeViewInput, TranscriptLedgerStore, TranscriptLedgerStoreOptions,
-        TranscriptReadSignal,
-    },
-    view_reader::{
-        TranscriptHistoryUnavailableError, TranscriptViewAdoption, TranscriptViewReader,
-    },
-};
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -445,13 +445,10 @@ async fn managed_adoption_notifies_then_repairs_even_when_the_request_is_cancell
             assert_eq!(adoption.ensure(&key, None).await.unwrap(), view);
             assert_eq!(f.adopted.get(), 1);
             assert_eq!(f.registry.repairs.get(), 1);
-            garcon_ledger::service::TranscriptLedgerService::new(
-                f.store.clone(),
-                Default::default(),
-            )
-            .drain_managed_for_shutdown()
-            .await
-            .unwrap();
+            crate::service::TranscriptLedgerService::new(f.store.clone(), Default::default())
+                .drain_managed_for_shutdown()
+                .await
+                .unwrap();
         })
         .await;
 }
@@ -501,18 +498,15 @@ async fn managed_adoption_held_in_import_cannot_seed_notify_or_repair_a_same_id_
             resume.send(()).unwrap();
             assert!(matches!(
                 importing.await.unwrap_err().downcast_ref(),
-                Some(garcon_ledger::store::LedgerAdmissionError::Retired)
+                Some(crate::store::LedgerAdmissionError::Retired)
             ));
             assert_eq!(f.adopted.get(), 0);
             assert_eq!(f.registry.repairs.get(), 0);
             assert_eq!(f.store.existing_current_view(CHAT).unwrap(), Some(view));
-            garcon_ledger::service::TranscriptLedgerService::new(
-                f.store.clone(),
-                Default::default(),
-            )
-            .drain_managed_for_shutdown()
-            .await
-            .unwrap();
+            crate::service::TranscriptLedgerService::new(f.store.clone(), Default::default())
+                .drain_managed_for_shutdown()
+                .await
+                .unwrap();
         })
         .await;
 }
@@ -670,10 +664,7 @@ async fn a_source_abort_keeps_its_named_error_when_the_caller_is_not_aborted() {
     let caller = CancellationToken::new();
     let error = f
         .adoption
-        .ensure(
-            CHAT,
-            Some(garcon_ledger::store::TranscriptReadSignal::new(&caller)),
-        )
+        .ensure(CHAT, Some(crate::store::TranscriptReadSignal::new(&caller)))
         .await
         .unwrap_err()
         .downcast::<NamedError>()
@@ -840,10 +831,7 @@ async fn does_not_announce_failed_or_aborted_adoption() {
         }
         let error = f
             .adoption
-            .ensure(
-                CHAT,
-                Some(garcon_ledger::store::TranscriptReadSignal::new(&signal)),
-            )
+            .ensure(CHAT, Some(crate::store::TranscriptReadSignal::new(&signal)))
             .await
             .unwrap_err();
         let metadata = error_metadata(error.as_ref());

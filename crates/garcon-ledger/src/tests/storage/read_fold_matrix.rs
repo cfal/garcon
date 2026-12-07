@@ -1,13 +1,6 @@
 use std::{collections::HashSet, future::ready, rc::Rc};
 
-use garcon_contract::{
-    chat_command_contracts::PermissionDecisionPayload,
-    chat_types::{ChatMessage, parse_chat_message},
-    cli_presentation::{CliBodyDisclosure, CliRowFormat},
-    transcript_notice_details::TranscriptNoticeDetail,
-};
-use garcon_interface::producer::AgentEstablishedSession;
-use garcon_ledger::{
+use crate::{
     codec::decode_ledger_row,
     contracts::{
         AppendChatRowRequest, LedgerAgentSwitchDetail, LedgerCliRowNoticeDetail,
@@ -21,6 +14,13 @@ use garcon_ledger::{
     service::{TranscriptLedgerService, TranscriptNoticeInput},
     store::TranscriptLedgerStore,
 };
+use garcon_contract::{
+    chat_command_contracts::PermissionDecisionPayload,
+    chat_types::{ChatMessage, parse_chat_message},
+    cli_presentation::{CliBodyDisclosure, CliRowFormat},
+    transcript_notice_details::TranscriptNoticeDetail,
+};
+use garcon_interface::producer::AgentEstablishedSession;
 use serde_json::{Value, json};
 
 use super::bulk_views::{initialize, store};

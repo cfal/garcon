@@ -6,6 +6,23 @@ use std::{
     time::Duration,
 };
 
+use crate::{
+    adoption::{RegisteredTranscriptChat, TranscriptSessionCache},
+    contracts::{
+        LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, LedgerUserInputDetail, RunOrigin,
+        RunOutcome, transcript_view_id,
+    },
+    errors::TranscriptSinkClosedError,
+    producer_lease::ProducerLease,
+    reload::{
+        NativeHistoryIntegration, ReloadChatEntry, TranscriptReloadIntegrations,
+        TranscriptReloadOptions, TranscriptReloadRegistry, TranscriptReloadService,
+        TranscriptReloadServiceOptions,
+    },
+    service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
+    sqlite_operations::LedgerResult,
+    store::{InitializeViewInput, LedgerAdmissionError, TranscriptLedgerStore},
+};
 use futures::{StreamExt, future::LocalBoxFuture, stream};
 use garcon_base::{
     domain_error::as_domain_error,
@@ -33,23 +50,6 @@ use garcon_interface::{
     versioned_settings::VersionedSettings,
 };
 use garcon_js::{clock::ManualClock, json::from_slice};
-use garcon_ledger::{
-    adoption::{RegisteredTranscriptChat, TranscriptSessionCache},
-    contracts::{
-        LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, LedgerUserInputDetail, RunOrigin,
-        RunOutcome, transcript_view_id,
-    },
-    errors::TranscriptSinkClosedError,
-    producer_lease::ProducerLease,
-    reload::{
-        NativeHistoryIntegration, ReloadChatEntry, TranscriptReloadIntegrations,
-        TranscriptReloadOptions, TranscriptReloadRegistry, TranscriptReloadService,
-        TranscriptReloadServiceOptions,
-    },
-    service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
-    sqlite_operations::LedgerResult,
-    store::{InitializeViewInput, LedgerAdmissionError, TranscriptLedgerStore},
-};
 use serde_json::{Value, json};
 use tokio::{sync::oneshot, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
@@ -339,10 +339,7 @@ fn fixture(path: &Path, replacement: &str) -> Fixture {
     fixture_with_rows(store(path, replacement), &initial_rows(), 3)
 }
 
-async fn managed_fixture(
-    path: &Path,
-    fail_reopen: bool,
-) -> (Fixture, garcon_ledger::store::LedgerKey) {
+async fn managed_fixture(path: &Path, fail_reopen: bool) -> (Fixture, crate::store::LedgerKey) {
     let store = store_with_mode(path, REPLACEMENT, true);
     let key = store.register_chat_key(CHAT).unwrap();
     let pin = store.ensure_open_pinned(&key).await.unwrap();
@@ -452,8 +449,8 @@ fn bun(root: &Path, mode: &str) -> Value {
 #[cfg(feature = "test-support")]
 #[tokio::test]
 async fn managed_reload_restores_after_staged_and_postcommit_panics_and_cancellation() {
+    use crate::reload::ReloadWorkPanic;
     use garcon_base::panic_containment::test_fault;
-    use garcon_ledger::reload::ReloadWorkPanic;
 
     LocalSet::new()
         .run_until(async {

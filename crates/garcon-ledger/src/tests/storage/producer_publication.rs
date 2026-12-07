@@ -1,5 +1,14 @@
 use std::{cell::Cell, future::ready, path::Path, process::Command, rc::Rc, time::Instant};
 
+use crate::{
+    codec::StoredLedgerRow,
+    contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, transcript_view_id},
+    garcon_command_publication::{GarconCommandDispatch, canonicalize_garcon_producer_rows},
+    imported_drafts::{ImportedRow, frozen_drafts, imported_drafts},
+    presentation::ledger_rows_to_transcript_messages,
+    service::{TranscriptLedgerService, TranscriptLedgerServiceOptions, TranscriptNoticeInput},
+    store::{StageViewInput, TranscriptLedgerStore},
+};
 use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::{
     chat_types::{AssistantMessage, ChatMessage, TranscriptNoticeMessage, UserMessage},
@@ -10,15 +19,6 @@ use garcon_contract::{
     transcript_notice_details::TranscriptNoticeDetail,
 };
 use garcon_interface::producer::{AgentProducedRow, AgentProducerEvent};
-use garcon_ledger::{
-    codec::StoredLedgerRow,
-    contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, transcript_view_id},
-    garcon_command_publication::{GarconCommandDispatch, canonicalize_garcon_producer_rows},
-    imported_drafts::{ImportedRow, frozen_drafts, imported_drafts},
-    presentation::ledger_rows_to_transcript_messages,
-    service::{TranscriptLedgerService, TranscriptLedgerServiceOptions, TranscriptNoticeInput},
-    store::{StageViewInput, TranscriptLedgerStore},
-};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::task::LocalSet;

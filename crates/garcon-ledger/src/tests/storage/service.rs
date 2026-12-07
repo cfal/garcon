@@ -1,14 +1,6 @@
 use std::{cell::RefCell, future::ready, path::Path, process::Command, rc::Rc, time::Duration};
 
-use garcon_base::keyed_lock::KeyedLock;
-use garcon_contract::cli_presentation::{
-    CliBodyDisclosure, CliPresentation, CliRowFormat, is_cli_presentation,
-};
-use garcon_contract::{
-    chat_types::parse_chat_message, transcript_notice_details::TranscriptNoticeDetail,
-};
-use garcon_js::{clock::ManualClock, date_parse::date_parse};
-use garcon_ledger::{
+use crate::{
     codec::StoredLedgerRow,
     contracts::{
         LedgerPreambleSelectionChangedNoticeDetail, LedgerRowData, LedgerRowDraft, TranscriptView,
@@ -21,6 +13,14 @@ use garcon_ledger::{
     },
     store::{StageViewInput, TranscriptWatermark},
 };
+use garcon_base::keyed_lock::KeyedLock;
+use garcon_contract::cli_presentation::{
+    CliBodyDisclosure, CliPresentation, CliRowFormat, is_cli_presentation,
+};
+use garcon_contract::{
+    chat_types::parse_chat_message, transcript_notice_details::TranscriptNoticeDetail,
+};
+use garcon_js::{clock::ManualClock, date_parse::date_parse};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::{
