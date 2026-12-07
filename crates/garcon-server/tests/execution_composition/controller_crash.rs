@@ -141,10 +141,7 @@ impl Workspace {
             .env("HOME", self.path("home"))
             .env(
                 "GARCON_WEB_BUILD_DIR",
-                concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/../../parity/fixtures/web-build"
-                ),
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/web-build"),
             )
             .arg("--port")
             .arg(port.to_string())
@@ -372,7 +369,6 @@ async fn controller_crash_during_chat_registry_replace_recovers_one_whole_versio
     .expect("crashing during chat registry replacement");
 }
 
-// The archive mutation and its restart projection also run in parity/scenarios/chat-archive.json.
 #[tokio::test]
 async fn controller_crash_after_settings_rename_restores_the_archive_decision() {
     timeout(LIMIT, async {

@@ -24,7 +24,6 @@ use garcon_stores::executors::config_store::ExecutorConfigStore;
 use serde_json::{Value, json};
 use tokio::{
     fs,
-    process::Command,
     task::LocalSet,
     time::{sleep, timeout},
 };
@@ -267,24 +266,10 @@ async fn provider_admission_receipts_for_stop_shutdown_and_deletion_match_bun() 
             fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700))
                 .await
                 .unwrap();
-            let original = timeout(
-                Duration::from_secs(60),
-                Command::new("bun")
-                    .arg(support.join("provider-admission-reasons.ts"))
-                    .arg(&binary)
-                    .arg(scratch.path())
-                    .kill_on_drop(true)
-                    .output(),
-            )
-            .await
-            .unwrap()
+            let expected: [Value; 9] = garcon_js::json::from_str(include_str!(
+                "../fixtures/provider-admission-receipts.json"
+            ))
             .unwrap();
-            assert!(
-                original.status.success(),
-                "{}",
-                String::from_utf8_lossy(&original.stderr)
-            );
-            let expected: [Value; 9] = garcon_js::json::from_slice(&original.stdout).unwrap();
             let mut actual = Vec::new();
             for cause in ["stop", "shutdown", "deletion"] {
                 for provider in ["shell", "amp", "factory"] {

@@ -5,8 +5,6 @@ use garcon_js::json::from_str;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use crate::bun::bun_fixtures;
-
 #[derive(Deserialize)]
 struct Fixtures {
     requests: Vec<String>,
@@ -34,7 +32,7 @@ fn round_trip_gh<R: DeserializeOwned + Serialize>(name: &str, original: &str) {
 
 #[test]
 fn git_and_gh_rpc_payloads_round_trip_bun_json() {
-    let fixtures: Fixtures = from_str(&bun_fixtures("git-wire-fixtures.ts")).unwrap();
+    let fixtures: Fixtures = from_str(include_str!("../fixtures/git-wire.json")).unwrap();
     assert_eq!(fixtures.requests.len(), 54);
     assert_eq!(fixtures.results.len(), 57);
     let mut request_methods = HashSet::new();

@@ -53,7 +53,9 @@ use garcon_js::{
     clock::{ManualClock, to_iso_string},
     json::Opaque,
 };
-use garcon_stores::pull_request_reviews::store::StoredRepository;
+use garcon_stores::pull_request_reviews::store::{
+    PullRequestReviewStore, StoredRepository, StoredRun,
+};
 use rusqlite::{TransactionBehavior, params};
 use serde_json::{Value, json};
 use tokio::{
@@ -479,6 +481,50 @@ fn pull_from(overrides: Value) -> PullRequestSummary {
 /// `pull(overrides)` of the review service tests.
 pub(super) fn pull(overrides: Value) -> PullRequestSummary {
     pull_from(overrides)
+}
+
+pub(crate) fn seed_queued_review(workspace: &Path) {
+    const AT: &str = "2026-01-01T00:00:00.000Z";
+    let store = PullRequestReviewStore::open(workspace).unwrap();
+    let repository: StoredRepository = from(json!({
+        "id":"repository-1",
+        "target":{
+            "type":"new-chat","agentId":"claude","projectPath":"/work/app","model":"fixture-model",
+            "apiProviderId":null,"modelEndpointId":null,"modelProtocol":null,
+            "permissionMode":"plan","thinkingMode":"none","agentSettingsById":{},
+            "tags":[],"preambleChoice":{"mode":"defaults"}
+        },
+        "settings":DEFAULT_PULL_REQUEST_REVIEW_SETTINGS,
+        "nameWithOwner":"example/app","url":"https://github.com/example/app","viewerLogin":"viewer",
+        "createdAt":AT,"updatedAt":AT,
+    }));
+    store
+        .insert_repository(
+            &repository,
+            &PullRequestReviewScan {
+                status: PullRequestReviewScanStatus::Ok,
+                scanned_at: Some(AT.into()),
+                message: None,
+            },
+            &[pull(json!({
+                "title":"Change","createdAt":AT,"updatedAt":AT,"checksState":"none",
+                "url":"https://github.com/example/app/pull/7","reviewRequest":null
+            }))],
+        )
+        .unwrap();
+    store.insert_run(&StoredRun {
+        id: "run-1".into(),
+        repository_id: repository.id,
+        number: Number(7.0),
+        head_sha: HEAD.into(),
+        state: garcon_contract::pull_request_reviews::PullRequestReviewRunState::Queued,
+        created_at: AT.into(),
+        payload: from(json!({
+            "title":"Change","reviewedSha":null,"trigger":"auto","message":null,"chatId":null,
+            "turnId":null,"startedAt":null,"finishedAt":null,"chatArchived":false,
+            "post":{"actor":null,"status":"none","commentUrl":null,"postedAt":null,"message":null}
+        })),
+    }).unwrap();
 }
 
 fn extend(value: &mut Value, overrides: Value) {

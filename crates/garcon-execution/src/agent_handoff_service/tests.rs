@@ -1,4 +1,4 @@
-use std::{path::Path, process::Command};
+use std::path::Path;
 
 use garcon_base::json_file_store::JsonFileStore;
 use garcon_chats::{
@@ -645,25 +645,6 @@ fn assert_recovered(service: &AgentHandoffService, boundary: u64) {
     assert_eq!(rows[0].ordinal, boundary);
 }
 
-fn bun(root: &Path, mode: &str) -> Value {
-    let out = Command::new("bun")
-        .env("GARCON_LOG_LEVEL", "silent")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/agent-handoff.ts"
-        ))
-        .arg(mode)
-        .arg(root)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    garcon_js::json::from_slice(&out.stdout).unwrap()
-}
-
 async fn snapshot(service: &AgentHandoffService) -> Value {
     let chat = service.deps.registry.get_chat(CHAT).unwrap();
     let store = &service.deps.store;
@@ -685,21 +666,27 @@ async fn snapshot(service: &AgentHandoffService) -> Value {
 async fn handoff_decisions_recover_across_both_implementations_with_identical_stored_rows() {
     LocalSet::new()
         .run_until(async {
-            let bun_source = tempfile::tempdir().unwrap();
-            let pending = bun(bun_source.path(), "decide");
-            let (rust, _) = service(bun_source.path()).await;
-            assert_eq!(snapshot(&rust).await, pending);
-            rust.recover_pending_handoffs().await;
-            let recovered = snapshot(&rust).await;
-            rust.deps.store.close().unwrap();
-            assert_eq!(bun(bun_source.path(), "read"), recovered);
+            let mut expected = include_str!("../../tests/fixtures/agent-handoff.jsonl")
+                .lines()
+                .map(|line| garcon_js::json::from_str::<Value>(line).unwrap());
+            let root = tempfile::tempdir().unwrap();
+            let (first, _) = service(root.path()).await;
+            decide(&first).await;
+            let pending = expected.next().unwrap();
+            assert_eq!(snapshot(&first).await, pending);
+            first.deps.store.close().unwrap();
+            drop(first);
 
-            let rust_source = tempfile::tempdir().unwrap();
-            let (rust, _) = service(rust_source.path()).await;
-            decide(&rust).await;
-            assert_eq!(snapshot(&rust).await, pending);
-            rust.deps.store.close().unwrap();
-            assert_eq!(bun(rust_source.path(), "recover"), recovered);
+            let (restarted, _) = service(root.path()).await;
+            assert_eq!(snapshot(&restarted).await, pending);
+            restarted.recover_pending_handoffs().await;
+            let recovered = expected.next().unwrap();
+            assert_eq!(snapshot(&restarted).await, recovered);
+            restarted.deps.store.close().unwrap();
+            drop(restarted);
+
+            let (reopened, _) = service(root.path()).await;
+            assert_eq!(snapshot(&reopened).await, recovered);
         })
         .await;
 }

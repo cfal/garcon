@@ -308,20 +308,10 @@ async fn logout_takes_the_guard_inline_but_awaits_before_starting_the_write() {
 
 #[tokio::test]
 async fn credential_change_keeps_admission_when_the_body_rejects_inline() {
-    let original = tokio::process::Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/auth-credential-order.ts"
-        ))
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        original.status.success(),
-        "{}",
-        String::from_utf8_lossy(&original.stderr)
-    );
-    let original: Value = from_slice(&original.stdout).unwrap();
+    let original: Value = from_slice(include_bytes!(
+        "../../../tests/fixtures/auth-credential-order.json"
+    ))
+    .unwrap();
     assert_eq!(original[0][0], 400);
     assert_eq!(original[0][1]["errorCode"], "AUTH_VALIDATION_FAILED");
     assert_eq!(original[1][0], 429);

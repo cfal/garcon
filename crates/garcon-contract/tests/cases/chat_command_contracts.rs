@@ -10,7 +10,7 @@ use garcon_contract::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::{bun::bun_fixtures, helpers::recorded_cases};
+use crate::helpers::recorded_cases;
 
 fn thrown(error: CommandRequestValidationError) -> CaseError {
     CaseError::new("CommandRequestValidationError", error.message)
@@ -204,7 +204,8 @@ fn chat_fork_command_cases_match() {
 
 #[test]
 fn wire_matches_bun_parser_field_order_and_permission_response_json() {
-    let fixtures = garcon_js::json::parse(&bun_fixtures("chat-command-wire-fixtures.ts")).unwrap();
+    let fixtures =
+        garcon_js::json::parse(include_str!("../fixtures/chat-command-wire.json")).unwrap();
     let requests = fixtures["requests"].as_array().unwrap();
     assert_eq!(requests.len(), 6);
     for (index, request) in requests.iter().enumerate() {

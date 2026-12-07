@@ -399,9 +399,12 @@ async fn preseed_target_metadata(f: &Fixture) {
     } else {
         None
     };
-    metadata
-        .add_new_chat_metadata(&ChatId::parse_str(CHAT).unwrap(), "Synthetic source")
-        .unwrap();
+    let source = ChatId::parse_str(CHAT).unwrap();
+    if metadata.get_chat_metadata(&source).is_none() {
+        metadata
+            .add_new_chat_metadata(&source, "Synthetic source")
+            .unwrap();
+    }
     metadata
         .add_new_chat_metadata(
             &ChatId::parse_str(TARGET).unwrap(),

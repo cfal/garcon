@@ -1,0 +1,57 @@
+{
+  "server": {
+    "files": {
+      "config/notifications.json": "{\n  \"version\": 1,\n  \"telegram\": {\n    \"botToken\": \"123456:seeded-token\",\n    \"botId\": 123456,\n    \"botUsername\": \"Parity_Bot\",\n    \"botFirstName\": \"Parity\",\n    \"recipientUsername\": \"@Someone\",\n    \"recipientDisplayName\": \"Some One\",\n    \"chatId\": \"4242\",\n    \"pendingLinkCode\": \"expired\",\n    \"pendingLinkCreatedAt\": \"2020-01-01T00:00:00.000Z\",\n    \"updateOffset\": 7\n  }\n}"
+    }
+  },
+  "steps": [
+    {
+      "name": "resolve-expired-link",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/app/telegram/recipient/resolve",
+        "json": {}
+      }
+    },
+    {
+      "name": "token-blank",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/app/telegram/token",
+        "json": {
+          "botToken": " "
+        }
+      }
+    },
+    {
+      "name": "clear-recipient",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/app/telegram/recipient"
+      }
+    },
+    {
+      "name": "start-link",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/app/telegram/recipient/link",
+        "json": {}
+      }
+    },
+    {
+      "name": "clear-token",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/app/telegram/token"
+      }
+    },
+    {
+      "name": "start-link-after-clear",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/app/telegram/recipient/link",
+        "json": {}
+      }
+    }
+  ]
+}
