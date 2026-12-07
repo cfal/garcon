@@ -10,8 +10,8 @@ Gemini models remain separately reachable without an agent through the `gemini` 
 
 ## Ownership
 
-- `legacy/server-agents/common/src/acp/` owns the provider-neutral ACP client: the stdio JSON-RPC transport, the typed protocol subset, reconnect policy, and `AcpAgentRuntime`, which is shared by the Cursor and Antigravity integrations. Provider differences are expressed as an `AcpAgentPolicy` plus an `AcpEventConverter`.
-- `legacy/server-agents/antigravity/` owns the Antigravity policy: launch and authentication, model discovery, mode mapping, tool normalization, executor-error detection, login, and one-shot queries.
+- `crates/garcon-agents-common/src/acp/` owns the provider-neutral ACP client: the stdio JSON-RPC transport, the typed protocol subset, reconnect policy, and `AcpAgentRuntime`, which is shared by the Cursor and Antigravity integrations. Provider differences are expressed as an `AcpAgentPolicy` plus an `AcpEventConverter`.
+- `crates/garcon-agent-antigravity/` owns the Antigravity policy: launch and authentication, model discovery, mode mapping, tool normalization, executor-error detection, login, and one-shot queries.
 - Core never branches on `antigravity`. The web layer adds only its label, provider color tokens, and its Settings card. The card is listed under Native Providers beside Claude and Codex: all three are first-party vendor CLIs whose account sign-in Garcon drives in-app, while the Other Agents tab holds harnesses that manage provider sign-in themselves.
 
 ## Why ACP
@@ -134,7 +134,7 @@ For a standalone worker, put the project, location, and container credential pat
 
 ## Models And Modes
 
-`agy models` prints `<id>\t<label>` lines such as `gemini-4-neon-high	Gemini 4 Neon (High)`. Each ID encodes the model family and its thinking level. Like Codex and Claude, Garcon lists one catalog model per family (`gemini-4-neon`, label `Gemini 4 Neon`) and offers the thinking level as the agent's thinking mode: none, low, medium, high, and xhigh. IDs without a level suffix, such as `gemini-pro-orchestrator-neon`, are listed as they are. Discovery runs no session, so it leaves no empty conversation in the user's history. The TypeScript reference under `legacy/` still lists the flattened IDs; the native replay retires that recorded case.
+`agy models` prints `<id>\t<label>` lines such as `gemini-4-neon-high	Gemini 4 Neon (High)`. Each ID encodes the model family and its thinking level. Like Codex and Claude, Garcon lists one catalog model per family (`gemini-4-neon`, label `Gemini 4 Neon`) and offers the thinking level as the agent's thinking mode: none, low, medium, high, and xhigh. IDs without a level suffix, such as `gemini-pro-orchestrator-neon`, are listed as they are. Discovery runs no session, so it leaves no empty conversation in the user's history.
 
 Before each turn, Garcon sets the family through the ACP `model` config option and the level through `thought_level`, as [t3code](https://github.com/pingdotgg/t3code/blob/797fc4471c1cffa7e78329e5451d072d374ff737/apps/server/src/provider/acp/AntigravityAcpSupport.ts#L271-L351) does. Verified against agy 1.5.25:
 
@@ -211,8 +211,8 @@ An interactive permission releases calls older than its target, or all waiting c
 
 ## Testing
 
-- **Unit tests** (`legacy/server-agents/antigravity/src/**/__tests__`) cover configuration and auth-method selection, model parsing, mode mapping, and tool and result normalization. They also cover executor-error detection and the login environment. A runtime suite drives the shared ACP runtime against a fake agent that speaks agy's wire shapes. It covers agent-defined permission option IDs, cancellation (prompt, late, and ignored), in-band executor errors, resume in a new process, and steering acceptance, refusal, and the permission-answer gate.
-- **Shared ACP tests** in `legacy/server-agents/common/src/acp/__tests__` cover authentication-method negotiation, permission-option selection by kind, and the cancel notification.
+- **Provider tests** in [garcon-agent-antigravity](../crates/garcon-agent-antigravity/tests) cover configuration and auth-method selection, model parsing, mode mapping, tool and result normalization, executor-error detection, and the login environment. The integration suite drives the shared ACP runtime against a fake agent that speaks agy's wire shapes, covering permission option IDs, cancellation, in-band errors, resume, and steering.
+- **Shared ACP tests** in the [client](../crates/garcon-agents-common/src/acp/client/tests.rs) and [transport](../crates/garcon-agents-common/src/acp/transport/tests.rs) cover authentication-method negotiation, permission handling, and protocol delivery.
 - **Web tests** cover executor-scoped auth diagnostics, submitting a sign-in code, catalog refresh after Settings closes, and selecting Default or a discovered model in New Chat.
 - **Scripted-model tier** (`integration-tests/tests/server/antigravity-scripted-model.test.ts`) runs the real pinned `agy` behind `FakeGeminiModel`, the Gemini sibling of `FakeClaudeModel` and `FakeCodexModel`, in all three execution lanes with an isolated `HOME`. agy honors `GOOGLE_GEMINI_BASE_URL` with the `gemini-api-key` auth method and streams `POST /v1beta/models/<model>:streamGenerateContent?alt=sse`. Requests without tool declarations are auxiliary (title generation, web-search grounding) and get a canned reply outside the script. The suite covers catalog discovery, command approval and denial, file edits in accept-edits mode, and model switching on resume. It also covers Stop, upstream API errors, resume after a server restart, and the refused project path update.
   - agy keeps a model-supplied `functionCall.id` as the ACP `toolCallId`, so tool IDs are deterministic.

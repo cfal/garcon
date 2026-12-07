@@ -161,10 +161,10 @@ to maintain a second implementation or to keep unobservable JS quirks.
   (`contract/chat-message-coercion.ts`), also where a provider converter of the
   original writes the same keys in another order (the Claude and opencode
   converters write `allowMultiple` before `header` in an ask-user-question
-  prompt). Every reader re-parses a message with the shared parser
-  (`legacy/server/remote/client/remote-agent-integration.ts`,
-  `legacy/server/controller/ledger/codec.ts`, the web projection), so the
-  converter's order is never read. The converter's replay names that subtree,
+  prompt). Readers use canonical message shapes at the remote and storage
+  boundaries (`crates/garcon-remote-client/src/remote_client/remote_agent_integration.rs`,
+  `crates/garcon-ledger/src/codec.rs`) and in the web projection, so the
+  converter's order is not a contract. The converter's replay names that subtree,
   and only it, in a `ResultOrderException` with the reason. The contract type
   does not change and gains no order switch.
 - A provider converter applies the contract's coercion for untrusted array

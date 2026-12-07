@@ -6,7 +6,7 @@ The [transcript-ledger-v5 design](../transcript-ledger-v5-design.md), revision 3
 
 ## Decision And Scope
 
-The execution boundary is the complete provider-level `AgentIntegration`, not controller-side provider code over remote process primitives. The same provider implementation runs inside `ExecutionRuntime` or in a separate Bun worker behind `RemoteExecutorClient`.
+The execution boundary is the complete provider-level `AgentIntegration`, not controller-side provider code over remote process primitives. The provider implementation runs in the executor, whether hosted in the controller process or accessed through `RemoteExecutorClient` on a separate worker.
 
 ```text
 Browser / Garcon CLI
@@ -19,7 +19,7 @@ ExecutionRuntimeApi + provider-level AgentIntegration contracts
         |
         +-- RemoteExecutorClient -> authenticated WebSocket/RPC
                                       |
-                               Bun worker
+                               executor process
                                       |
                                ExecutionRuntime
                                       |
@@ -46,13 +46,13 @@ Ordinary steering, Stop, queueing, compaction, fork, cross-provider handoff, and
 
 The controller owns chat identity and enumeration, canonical per-chat transcript ledgers, Garcon-command interpretation, queues, permissions authorization and durable permission history, scheduling, and application settings. Normalized assistant rows reach the controller before it extracts or acts on Garcon commands.
 
-The executor owns provider startup, binaries, native transport, JSONL/SSE parsing, event translation, native files, discovery, authentication, attachments, compaction, fork, and history import. Provider-specific reference code stays in `legacy/server-agents/<id>/`, behind `@garcon/server-agent-interface`. The worker is not a headless Garcon application: it has no second chat registry, canonical ledger, application queue, or scheduler.
+The executor owns provider startup, binaries, native transport, JSONL/SSE parsing, event translation, native files, discovery, authentication, attachments, compaction, fork, and history import. Provider-specific code stays in `crates/garcon-agent-<id>/`, behind `garcon-interface`. The worker is not a headless Garcon application: it has no second chat registry, canonical ledger, application queue, or scheduler.
 
-An `AgentIntegration` is shared by that provider's chats on an executor; it is not constructed per chat. Operations, producer bindings, permission responses, and other resources provide the narrower lifetimes. Core provider imports remain confined to [default-agent-integrations.ts](../../legacy/server/runtime/agents/default-agent-integrations.ts).
+An `AgentIntegration` is shared by that provider's chats on an executor; it is not constructed per chat. Operations, producer bindings, permission responses, and other resources provide the narrower lifetimes. Core provider imports remain confined to [default_agent_integrations.rs](../../crates/garcon-executor/src/default_agent_integrations.rs).
 
 ## ExecutionRuntimeApi Contract
 
-The authoritative types live in [executor.ts](../../legacy/server-agents/interface/src/contracts/execution-runtime.ts). The current service accessors deliberately do not advertise unimplemented interfaces:
+The [native runtime contract](../../crates/garcon-interface/src/execution_runtime.rs) now exposes Files, Git/GitHub, and Terminals. The first-stage interface below deliberately left these service accessors unsupported:
 
 ```ts
 type ExecutorAvailability = 'ready' | 'reconnecting' | 'offline' | 'disposed';
@@ -83,17 +83,17 @@ interface ExecutionRuntimeApi {
 
 Each executor returns a stable project service and a stable integration per provider ID. Acquisition does not guarantee a later operation succeeds. The remote facades consult the current authenticated session at dispatch; asynchronous methods reject as Promises when unavailable rather than throwing before a Promise exists. There is no hidden offline queue for newly requested mutations.
 
-[ExecutionRuntime](../../legacy/server/runtime/execution-runtime.ts) returns the actual integrations. These are borrowed for the executor's lifetime; callers must stop using them after disposal. No universal lifetime-checking facade was added to local integrations. `dispose()` is idempotent best-effort cleanup, not proof of native process death or revocation of every previously returned local object. Remote session replacement fences transport access separately from native cleanup.
+The [native executor API](../../crates/garcon-executor/src/worker.rs) returns the actual integrations. These are borrowed for the executor's lifetime; callers must stop using them after disposal. No universal lifetime-checking facade was added to local integrations. `dispose()` is idempotent best-effort cleanup, not proof of native process death or revocation of every previously returned local object. Remote session replacement fences transport access separately from native cleanup.
 
 ## Provider Contract And Resources
 
-[integration.ts](../../legacy/server-agents/interface/src/contracts/integration.ts) remains the complete provider contract. [agent-protocol.ts](../../legacy/server/remote/transport/rpc-protocol.ts) maps concrete typed request/result pairs for execution, producers, permissions, catalog, lifecycle, migration, auth, commands, compaction, fork, steering, endpoints, single queries, history readers, native sessions/activity, configuration, and project-path updates. Nullable facets stay nullable; there is no public untyped `invoke()` escape hatch or provider-specific remote implementation.
+[integration.rs](../../crates/garcon-interface/src/integration.rs) remains the complete provider contract. [rpc_protocol.rs](../../crates/garcon-link/src/rpc_protocol.rs) maps concrete typed request/result pairs for execution, producers, permissions, catalog, lifecycle, migration, auth, commands, compaction, fork, steering, endpoints, single queries, history readers, native sessions/activity, configuration, and project-path updates. Nullable facets stay nullable; there is no public untyped `invoke()` escape hatch or provider-specific remote implementation.
 
 Static manifests contain descriptors, attachment metadata, settings descriptors/defaults, scope, and capability flags. Pure settings helpers remain local; operations needing provider state cross the boundary. JSON messages are decoded with the shared message parser so normalized message classes do not lose their behavior at serialization.
 
 ### Scoped Authority
 
-[resources.ts](../../legacy/server-agents/interface/src/contracts/resources.ts) defines references of the form:
+[resources.rs](../../crates/garcon-interface/src/resources.rs) defines references of the form:
 
 ```ts
 interface AgentResourceRef<K extends string> {
@@ -118,7 +118,7 @@ the [upstream idle continuation](https://github.com/openai/codex/blob/fe74a77453
 
 ### Producer Binding And Acceptance
 
-[ProducerBindings](../../legacy/server/controller/agents/producer-bindings.ts) installs the exact controller lease route before calling `producers.bind`, and dispatch waits for registration. Events may precede the execution start/resume reply. Every native operation captures its own publisher; an event never discovers the latest transcript sink by chat ID.
+[ProducerBindings](../../crates/garcon-execution/src/producer_bindings.rs) installs the exact controller lease route before calling `producers.bind`, and dispatch waits for registration. Events may precede the execution start/resume reply. Every native operation captures its own publisher; an event never discovers the latest transcript sink by chat ID.
 
 Worker emission snapshots normalized events and hands them to bounded transport. A transport receipt means transport acceptance, not provider completion or durable controller ledger acceptance. The controller sink remains synchronous: validate the lease, canonicalize the event, commit, then schedule broadcasts through the per-chat event queue. Transport ordinals never become ledger ordinals.
 
@@ -135,7 +135,7 @@ Run terminal does not close the producer binding. Late rows and session facts re
 - Project-path updates use scoped `prepare`, `commit`, and `rollback` operations. Preparations expire after 30 seconds. Expiry retires the reference but does not undo artifacts that may already be authoritative. Explicit known-no-mutation failures unblock another preparation; ambiguous failure or expiry keeps the chat quarantined for this adapter lifetime. This is compensation, not a distributed transaction or automatic reconciliation service.
 - Cancellation is best effort and is not rollback. Authorization already sent cannot be synchronously revoked on the executor.
 
-The common implementations are [producer-adapter.ts](../../legacy/server-agents/common/src/execution/producer-adapter.ts), [control-adapters.ts](../../legacy/server-agents/common/src/execution/control-adapters.ts), and [project-path-adapter.ts](../../legacy/server-agents/common/src/execution/project-path-adapter.ts).
+The common implementations are [producer_adapter.rs](../../crates/garcon-agents-common/src/execution/producer_adapter.rs), [control_adapters.rs](../../crates/garcon-agents-common/src/execution/control_adapters.rs), and [project_path_adapter.rs](../../crates/garcon-agents-common/src/execution/project_path_adapter.rs).
 
 ## Transport And Replay
 
@@ -143,10 +143,14 @@ The common implementations are [producer-adapter.ts](../../legacy/server-agents/
 
 The implementation is original Garcon code using published [XEP-0198 acknowledgement and resumption concepts](https://xmpp.org/extensions/xep-0198.html#resumption). It is not XMPP, does not use the XML wire format, and does not vendor or adapt VS Code source. No transport dependency was added.
 
-- [MessageSession](../../legacy/server/remote/transport/message-session.ts) owns message ordinals, cumulative receipts, retained frames, duplicate suppression, and terminal continuity failure. It is single-use, not resettable.
-- [SessionTransport](../../legacy/server/remote/transport/session-transport.ts) buffers inbound replay until the peer replay fence, drains it in order, and then exposes readiness.
-- [WebSocketLink](../../legacy/server/remote/transport/websocket-link.ts) owns physical dial/listen, authenticated attachment, heartbeats, and creation of replacement logical sessions.
-- [ExecutorRpc](../../legacy/server/remote/transport/rpc.ts) owns typed application calls, results/errors, cancellation, and producer notifications for one captured `SessionTransport`.
+The first stage put retained frames, cumulative receipts and replay readiness
+in the transport. The corresponding Rust owners are
+[message sessions](../../crates/garcon-link/src/message_session.rs),
+[session transport](../../crates/garcon-link/src/session_transport.rs),
+[WebSocket link](../../crates/garcon-link/src/websocket_link.rs), and
+[RPC](../../crates/garcon-link/src/rpc.rs). Their current mechanics follow
+the [transport contract](./transport.md), not the first-stage replay design
+below.
 
 The application envelope is intentionally small:
 
@@ -166,9 +170,9 @@ The inbound buffer survives another transient disconnect because some buffered p
 
 The authentication timer ends after proof verification. Replay has a separate inactivity deadline refreshed only by advancing inbound message ordinals. Heartbeats alone do not extend it. Replay inactivity retires the logical session, not merely the physical socket, so automatic redial cannot perpetually reset a stalled replay.
 
-### Current Bounds
+### First-Stage Bounds
 
-These are implementation defaults, not new operator-facing configuration fields:
+These were first-stage defaults, not current operator-facing configuration:
 
 | Limit | Current value |
 | --- | --- |
@@ -191,7 +195,7 @@ Count and byte limits are independent bounds, not a claim about total process me
 
 ## Session Replacement And Failure Semantics
 
-[RemoteExecutorClient](../../legacy/server/remote/client/executor-client.ts) and its [RemoteAgentIntegration](../../legacy/server/remote/client/remote-agent-integration.ts) objects remain stable. The replacement unit is the logical backing: `MessageSession`/`SessionTransport`, `ExecutorRpc`, manifests/scopes, subscriptions/readers, and worker integration instances. Old RPCs capture old session send endpoints and cannot send into a newer backing.
+[RemoteExecutorClient](../../crates/garcon-remote-client/src/remote_client/executor_client.rs) and its [RemoteAgentIntegration](../../crates/garcon-remote-client/src/remote_client/remote_agent_integration.rs) objects remain stable. The replacement unit is the logical backing: `MessageSession`/`SessionTransport`, `ExecutorRpc`, manifests/scopes, subscriptions/readers, and worker integration instances. Old RPCs capture old session send endpoints and cannot send into a newer backing.
 
 `ExecutorRpc.retireUnknown()` rejects pending outgoing calls as unknown, aborts incoming controllers, unsubscribes receive, and drops late replies/publications. Async continuations verify their exact request entry before sending. Remote producer routes are associated with the owning backing, not just a reused UUID.
 
@@ -207,7 +211,7 @@ retire old transport and RPC
 -> install candidate and publish ready
 ```
 
-Runs must fail before leases close: closing a producer removes its active run and would otherwise suppress the failure event and ownership release. The existing committed terminal path releases coordinator ownership; no new busy predicate or goal-specific owner is added. [server-event-wiring.ts](../../legacy/server/controller/server-event-wiring.ts) connects executor availability to [AgentRuntimeRouter.executionSessionLost](../../legacy/server/controller/agents/runtime-router.ts).
+Runs must fail before leases close: closing a producer removes its active run and would otherwise suppress the failure event and ownership release. The existing committed terminal path releases coordinator ownership; no new busy predicate or goal-specific owner is added. The current [availability wiring](../../crates/garcon-execution/src/executor_availability_wiring.rs) calls [`execution_session_lost`](../../crates/garcon-execution/src/runtime_router/session_lifecycle.rs#L284) when the affected executor loses continuity.
 
 Replacement requires the same executor ID, integration inventory/static manifests, and configured project base. The previously successful `migrateOwnedStorage()` and `start()` lifecycle calls run against the candidate before promotion. These are lifecycle setup, never execution resume or redelivery. Capability/root changes require controller restart; hot plugin inventory and rolling-version negotiation are out of scope.
 
@@ -223,7 +227,7 @@ Replacement requires the same executor ID, integration inventory/static manifest
 
 `ready -> reconnecting -> ready` is a resumable disconnection, not the terminal `offline` edge. New remote calls fail as not dispatched while unavailable; already-sent calls and events can complete through replay. Controller-owned queued work waits for availability and remains process-ephemeral.
 
-Either controller or worker restart permits a fresh session without restarting the survivor. [serveExecutionRuntime](../../legacy/server/remote/server/executor-rpc-server.ts) removes producer subscriptions, retires RPC, aborts history readers, and attempts bounded cleanup. Fresh service does not wait for proof of native death. Residual native work or missing final rows are accepted best-effort losses, as in local crashes and interruption.
+Either controller or worker restart permits a fresh session without restarting the survivor. The [executor RPC server](../../crates/garcon-executor/src/executor_rpc_server.rs) removes producer subscriptions, retires RPC, aborts history readers, and attempts bounded cleanup. Fresh service does not wait for proof of native death. Residual native work or missing final rows are accepted best-effort losses, as in local crashes and interruption.
 
 `execution.resume` is a new provider mutation against an existing native session. Transport reconnection never calls it. Neither reconnect, restart, nor retention failure invokes native import or replaces a transcript. The existing transcript-may-have-changed warning remains advisory; consolidation is exclusively the user's manual Reload action.
 
@@ -233,7 +237,7 @@ A provider-native connection failure is separate from the controller/worker link
 
 ### Project Service
 
-Every agent-serving executor exposes the following narrow service, implemented once by [ProjectService](../../legacy/server/runtime/projects/project-service.ts) and proxied remotely:
+Every agent-serving executor exposes the following narrow service, implemented once by [ProjectService](../../crates/garcon-runtime/src/projects/project_service.rs) and proxied remotely:
 
 ```ts
 interface ExecutionProjectService {
@@ -272,13 +276,13 @@ Persisted preamble scopes are checked lexically as portable paths during loading
 
 ### Single Queries And History
 
-`AgentSingleQueryRequest` takes no cwd, project, or temporary-directory intent. Callers provide the required context in the prompt. CLI adapters can use the executor-local [single-query directory helper](../../legacy/server-agents/common/src/shared/single-query-control.ts); Direct providers need no directory. Cleanup runs in `finally`. Temporary directories are invocation setup, not security sandboxes or a change to tool-permission policy.
+`AgentSingleQueryRequest` takes no cwd, project, or temporary-directory intent. Callers provide the required context in the prompt. CLI adapters can use the executor-local [single-query directory helper](../../crates/garcon-agents-common/src/shared/single_query_control.rs); Direct providers need no directory. The invocation owns cleanup. Temporary directories are invocation setup, not security sandboxes or a change to tool-permission policy.
 
 Native reload and native-fidelity fork call the owning integration, which parses native evidence and yields normalized rows. Remote history uses scoped `history.open/next/close` readers bound to one RPC session, with cancellation and bounded lifetime. Core retains staging, sanitation, and view cutover. Missing/unreadable/interrupted native import fails without replacing the current view; a valid empty import remains distinct. Imported history never dispatches Garcon commands.
 
 ## Host And Trust Boundary
 
-[AgentHost](../../legacy/server-agents/interface/src/contracts/host.ts) is executor-local composition, not a serialized controller object. Provider binaries, native configuration/login, environment, and provider-owned storage belong to the worker account. Controller API-provider credential resolution is the narrow reverse `credentials.resolve` RPC; it does not replicate the whole settings store. The worker is trusted with resolved credentials, prompts, attachments, and provider output.
+[AgentHost](../../crates/garcon-interface/src/host.rs) is executor-local composition, not a serialized controller object. Provider binaries, native configuration/login, environment, and provider-owned storage belong to the worker account. Controller API-provider credential resolution is the narrow reverse `credentials.resolve` RPC; it does not replicate the whole settings store. The worker is trusted with resolved credentials, prompts, attachments, and provider output.
 
 The connector uses preconfigured matching executor IDs and a shared secret of at least 32 characters. HMAC proofs bind roles, version, identities, receive positions, and fresh nonces. The handshake checks the Garcon package version; deployments must still use matching builds because there is no rolling compatibility negotiation or pairing flow. Config files must be accessible only to their OS account on POSIX (normally mode `0600`). The shared secret belongs to the connector, not provider child environments or logs.
 
@@ -326,20 +330,20 @@ Accepted limitations are deliberate:
 
 ## Verification And Source Map
 
-All shipped integrations are wired through [defaultAgentIntegrations](../../legacy/server/runtime/agents/default-agent-integrations.ts): Claude, Codex, OpenCode, Pi, Amp, Cursor, Factory, Direct OpenAI-compatible, Direct OpenAI Responses-compatible, and Direct Anthropic-compatible. Interface conformance is not proof of full provider behavioral parity.
+The [native provider roster](../../crates/garcon-executor/src/default_agent_integrations.rs) is the composition point for shipped integrations. The first stage supported ten integrations; the native suite checks the current roster. Interface conformance is not full provider behavioral coverage.
 
 | Coverage | Evidence |
 | --- | --- |
-| All ten integration contracts through local and both remote dial modes | [integration-conformance.test.ts](../../legacy/server/remote/__tests__/integration-conformance.test.ts) |
-| Bounded send queues, backpressure, connection loss, consumer failure | [message-session.test.ts](../../legacy/server/remote/transport/__tests__/message-session.test.ts), [session-transport.test.ts](../../legacy/server/remote/transport/__tests__/session-transport.test.ts) |
-| Real WebSocket authentication, fresh-session replacement, no mutation retry | [websocket-link.test.js](../../legacy/server/remote/transport/__tests__/websocket-link.test.js), [rpc-disconnect.test.ts](../../legacy/server/remote/transport/__tests__/rpc-disconnect.test.ts) |
-| Async offline rejection and provider query deadlines after setup | [remote-deadlines.test.ts](../../legacy/server/remote/__tests__/remote-deadlines.test.ts) |
-| Stable facades, stale replies/events, independent restart, bounded cleanup | [session-replacement.test.ts](../../legacy/server/remote/transport/__tests__/session-replacement.test.ts), [executor-restart.test.ts](../../integration-tests/tests/server/executor-restart.test.ts) |
-| Immutable operation handles, native session-ID reuse, late rows, closed bindings | [execution-lifecycle.test.ts](../../legacy/server/remote/__tests__/execution-lifecycle.test.ts), [producer-bindings.test.js](../../legacy/server/controller/agents/__tests__/producer-bindings.test.js) |
-| Permission single-flight, history cancellation, immutable event snapshots | [resource-lifecycle.test.ts](../../legacy/server/remote/__tests__/resource-lifecycle.test.ts) |
-| Executor project ownership, portable paths, symlink/size limits, no fallback, disjoint real-process roots | [project-service.test.ts](../../legacy/server/runtime/projects/__tests__/project-service.test.ts), [executor-projects.test.ts](../../integration-tests/tests/server/executor-projects.test.ts) |
+| Shipped integration contracts through Local and both remote dial modes | [Provider conformance](../../crates/garcon-server/tests/remote_client/worker_process/provider_conformance.rs) |
+| Bounded send queues, backpressure, connection loss, consumer failure | [Message-session cases](../../crates/garcon-link/src/message_session.rs), [RPC admission cases](../../crates/garcon-server/tests/remote_client/rpc_admission.rs) |
+| Real WebSocket authentication, fresh-session replacement, no mutation retry | [WebSocket link tests](../../crates/garcon-link/src/websocket_link/tests.rs), [rpc_disconnect.rs](../../crates/garcon-server/tests/remote_client/rpc_disconnect.rs) |
+| Async offline rejection and provider query deadlines after setup | [deadlines.rs](../../crates/garcon-server/tests/remote_client/deadlines.rs) |
+| Stable facades, stale replies/events, independent restart, bounded cleanup | [session_replacement.rs](../../crates/garcon-server/tests/remote_client/session_replacement.rs), [executor-restart.test.ts](../../integration-tests/tests/server/executor-restart.test.ts) |
+| Immutable operation handles, native session-ID reuse, late rows, closed bindings | [execution_lifecycle.rs](../../crates/garcon-server/tests/remote_client/execution_lifecycle.rs), [producer_bindings.rs](../../crates/garcon-execution/tests/integration/producer_bindings.rs) |
+| Permission single-flight, history cancellation, resource retirement | [Permission reconnect](../../crates/garcon-server/tests/remote_client/permission_reconnect.rs), [history cancellation](../../crates/garcon-server/tests/remote_client/history_cancellation.rs), [resource retention](../../crates/garcon-server/tests/remote_client/resource_retention.rs) |
+| Executor project ownership, portable paths, symlink/size limits, no fallback, disjoint real-process roots | [File-mention cases](../../crates/garcon-runtime/tests/cases/projects/file-mentions/cases.jsonl), [executor-projects.test.ts](../../integration-tests/tests/server/executor-projects.test.ts) |
 | Goal-shaped input becomes ordinary turns and empty slash completion permits Enter | [codex-producer-routing.test.ts](../../integration-tests/tests/server/codex-producer-routing.test.ts), [chat-slash-ordering.test.ts](../../integration-tests/tests/e2e/chat-slash-ordering.test.ts) |
-| Shared provider behavior against separate Bun workers and scripted models | [SACS](../../integration-tests/tests/sacs/README.md), [execution-backend.ts](../../integration-tests/support/execution-backend.ts) |
+| Shared provider behavior across execution lanes and scripted models | [SACS](../../integration-tests/tests/sacs/README.md), [execution-backend.ts](../../integration-tests/support/execution-backend.ts) |
 
 The scripted SACS roster is Claude, Codex, OpenCode (Linux), Pi, and all three Direct integrations. Amp and Factory retain their provider-owned test tiers; Cursor remains best-effort/unit-only. They do not gain equivalent remote end-to-end evidence merely by passing conformance.
 
