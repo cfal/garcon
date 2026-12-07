@@ -33,6 +33,16 @@ use super::run::{
 };
 use super::types::{GitCommandOptions, GitProcessError};
 
+#[test]
+fn strips_diff_headers_with_astral_text_on_both_sides_of_the_hunk() {
+    let hunk = "@@ -1 +1 @@\n-old \u{1f680}\n+new \u{1f984}\n";
+    let headers =
+        "diff --git a/\u{1f3a8}.txt b/\u{1f3a8}.txt\n--- a/\u{1f3a8}.txt\n+++ b/\u{1f3a8}.txt\n";
+    assert_eq!(strip_diff_headers(&format!("{headers}{hunk}")), hunk);
+    assert_eq!(strip_diff_headers(hunk), hunk);
+    assert_eq!(strip_diff_headers(headers), headers);
+}
+
 struct FakeGit(TempDir);
 
 impl FakeGit {

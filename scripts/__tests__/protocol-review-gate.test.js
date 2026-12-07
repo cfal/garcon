@@ -99,6 +99,21 @@ test('wire review covers both historical missed protocol bumps', () => {
   ]) expect(protocolReviewProblem({ files, before, after: before, message: 'New capability' })).not.toBeNull();
 });
 
+test('split link modules require a revision bump or a trailer but test modules do not', () => {
+  for (const path of ['rpc/codec.rs', 'websocket_link/handshake.rs']) {
+    for (const root of ['crates', 'rust']) {
+      const file = `${root}/garcon-link/src/${path}`;
+      const input = { files: [file], before: 73, after: 73, message: 'Split link internals' };
+      expect(protocolReviewProblem(input), file).toContain(file);
+      expect(protocolReviewProblem({ ...input, after: 74 }), file).toBeNull();
+      expect(protocolReviewProblem({ ...input, message: 'Protocol-Unchanged: Only relocates the existing wire codec.' }), file).toBeNull();
+    }
+  }
+  for (const path of ['rpc/tests.rs', 'websocket_link/tests/session_setup.rs']) {
+    expect(requiresProtocolReview(`crates/garcon-link/src/${path}`)).toBe(false);
+  }
+});
+
 test('a bump or a substantive unchanged declaration records the review', () => {
   const input = { files: ['contract/chat-types.ts'], before: 44, after: 44, message: 'Refactor' };
   expect(protocolReviewProblem({ ...input, after: 45 })).toBeNull();
