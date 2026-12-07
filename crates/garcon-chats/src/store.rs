@@ -2,7 +2,7 @@
 
 mod mutations;
 
-use garcon_base::persistence::Persistence;
+use garcon_base::persistence::{DetachedWrites, Persistence};
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
 use std::{
     cell::{OnceCell, RefCell},
@@ -19,7 +19,9 @@ use std::{
 use async_trait::async_trait;
 use garcon_base::{
     errors::{DiagnosticError, ErrorMetadata},
-    json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError},
+    json_file_store::{
+        AtomicJsonWriter, JsonFileStore, WriteFileError, repair_private_permissions,
+    },
     listener_set::ListenerSet,
     log::{Logger, create_logger},
     stored_json::parse_stored_json,
@@ -31,9 +33,9 @@ use garcon_contract::{
 use garcon_js::OptionalNullable;
 use indexmap::IndexMap;
 use tokio::sync::Mutex;
-use tokio_util::sync::CancellationToken;
 
 use crate::{
+    debounced_save::DebouncedSave,
     registry_contracts::{ChatRegistryEntry, ChatRegistrySnapshot},
     registry_entry_codec::{RegistryCodecError, parse_registry},
 };
@@ -81,13 +83,7 @@ pub trait RegistryWriter {
     ) -> Result<(), RegistryWriteFailure>;
 }
 
-#[derive(Debug, thiserror::Error)]
-#[error("{cause}")]
-pub struct RegistryWriteFailure {
-    pub renamed: bool,
-    #[source]
-    pub cause: Box<dyn Error>,
-}
+pub use garcon_base::json_file_store::AtomicWriteFailure as RegistryWriteFailure;
 
 #[async_trait(?Send)]
 impl RegistryWriter for JsonFileStore {
@@ -96,19 +92,7 @@ impl RegistryWriter for JsonFileStore {
         path: &Path,
         snapshot: &ChatRegistrySnapshot,
     ) -> Result<(), RegistryWriteFailure> {
-        self.write_json_file_atomic(
-            &path.to_string_lossy(),
-            snapshot,
-            JsonWriteOptions {
-                mode: Some(0o600),
-                trailing_newline: None,
-            },
-        )
-        .await
-        .map_err(|error| RegistryWriteFailure {
-            renamed: matches!(&error, WriteFileError::Atomic(atomic) if atomic.renamed),
-            cause: Box::new(error),
-        })
+        self.write_json(&path.to_string_lossy(), snapshot).await
     }
 }
 
@@ -211,7 +195,8 @@ pub struct ChatRegistry {
     persistence: Persistence,
     listeners: ListenerSet<RegistryCallback>,
     removal_preparer: OnceCell<Rc<RemovalPreparer>>,
-    writes: tokio_util::task::TaskTracker,
+    writes: DetachedWrites,
+    save_timer: DebouncedSave,
 }
 
 struct State {
@@ -223,7 +208,6 @@ struct State {
     durable_providers: HashSet<String>,
     uncertain_providers: HashSet<String>,
     removed_executors: HashMap<String, (u64, ReferenceLease)>,
-    timer: Option<CancellationToken>,
 }
 
 #[derive(Hash)]
@@ -247,18 +231,13 @@ impl ChatRegistry {
         let path = workspace.join("chats.json");
         let (snapshot, loaded_from_disk) = match tokio::fs::read(&path).await {
             Ok(bytes) => {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    if let Err(error) =
-                        tokio::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-                            .await
-                    {
-                        create_logger("chats:registry").warn(&format!(
-                            "sessions: failed to repair chats.json permissions: {error}"
-                        ));
-                    }
-                }
+                repair_private_permissions(
+                    &path,
+                    &create_logger("chats:registry"),
+                    "sessions",
+                    "chats.json",
+                )
+                .await;
                 let value = parse_stored_json(&String::from_utf8_lossy(&bytes), "chats.json")?;
                 (parse_registry(&value)?, true)
             }
@@ -276,7 +255,8 @@ impl ChatRegistry {
             persistence: Persistence::default(),
             listeners: ListenerSet::default(),
             removal_preparer: OnceCell::new(),
-            writes: tokio_util::task::TaskTracker::new(),
+            writes: DetachedWrites::new(),
+            save_timer: DebouncedSave::default(),
             state: RefCell::new(State {
                 snapshot,
                 revision: 0,
@@ -286,7 +266,6 @@ impl ChatRegistry {
                 durable_providers,
                 uncertain_providers: HashSet::new(),
                 removed_executors: HashMap::new(),
-                timer: None,
             }),
         }))
     }

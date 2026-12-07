@@ -6,10 +6,10 @@ use std::io;
 use std::path::Path;
 use std::rc::Rc;
 
-use garcon_base::persistence::Persistence;
+use garcon_base::persistence::{DetachedWrites, Persistence};
 use garcon_base::{
     domain_error::DomainError,
-    json_file_store::{JsonFileStore, sync_directory},
+    json_file_store::{AtomicJsonWriter, JsonFileStore, sync_directory},
     keyed_lock::KeyedLock,
     listener_set::ListenerSet,
     reference_retention::RetainReferences,
@@ -25,9 +25,8 @@ use indexmap::IndexMap;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::{fs, io::AsyncWriteExt};
-use tokio_util::task::TaskTracker;
 
-use super::{Listener, Result, SnapshotWriter, publish, renamed_write, revision};
+use super::{Listener, Result, publish, revision};
 
 const WRITE_LOCK: &str = "assignments";
 pub const ASSIGNMENT_FILE: &str = "api-provider-assignments.json";
@@ -108,9 +107,9 @@ pub struct ApiProviderAssignmentStore {
     state: RefCell<Option<AssignmentFile>>,
     lock: KeyedLock,
     persistence: Persistence,
-    tasks: TaskTracker,
+    tasks: DetachedWrites,
     listeners: ListenerSet<Listener>,
-    writer: Rc<dyn SnapshotWriter<AssignmentFile>>,
+    writer: Rc<dyn AtomicJsonWriter<AssignmentFile>>,
     retain: OnceCell<RetainReferences>,
 }
 
@@ -155,7 +154,9 @@ impl ApiProviderAssignmentStore {
                 &serde_json::json!({ "version": 1, "revision": 0, "assignments": assignments }),
             )?
         };
-        disk.write(&path, &state).await
+        disk.write_json(&path, &state)
+            .await
+            .map_err(|error| error.cause)
     }
 
     pub async fn open(workspace: &str) -> Result<Rc<Self>> {
@@ -164,7 +165,7 @@ impl ApiProviderAssignmentStore {
 
     pub(super) async fn open_with_writer(
         workspace: &str,
-        writer: Rc<dyn SnapshotWriter<AssignmentFile>>,
+        writer: Rc<dyn AtomicJsonWriter<AssignmentFile>>,
     ) -> Result<Rc<Self>> {
         let path = native::join(&[workspace, ASSIGNMENT_FILE]);
         let state = JsonFileStore::default()
@@ -176,7 +177,7 @@ impl ApiProviderAssignmentStore {
             state: RefCell::new(Some(state)),
             lock: KeyedLock::new(),
             persistence: Persistence::default(),
-            tasks: TaskTracker::new(),
+            tasks: DetachedWrites::new(),
             listeners: ListenerSet::default(),
             writer,
             retain: OnceCell::new(),
@@ -190,8 +191,7 @@ impl ApiProviderAssignmentStore {
     }
 
     pub async fn drain(&self) {
-        self.tasks.close();
-        self.tasks.wait().await;
+        self.tasks.drain().await;
     }
 
     pub fn on_changed(&self, listener: Rc<Listener>) -> Subscription {
@@ -313,35 +313,36 @@ impl ApiProviderAssignmentStore {
         mutate: impl FnOnce(&mut ApiProviderAssignments) + 'static,
     ) -> Result<()> {
         let store = self.clone();
-        tokio::task::spawn_local(self.tasks.track_future(async move {
-            store
-                .persistence
-                .run_exclusive(&store.lock, WRITE_LOCK, || async {
-                    let _retained = if let Some(Publication {
-                        assert_current,
-                        executors,
-                    }) = publication
-                    {
-                        if let Some(assert_current) = assert_current {
-                            assert_current()?;
+        self.tasks
+            .run(async move {
+                store
+                    .persistence
+                    .run_exclusive(&store.lock, WRITE_LOCK, || async {
+                        let _retained = if let Some(Publication {
+                            assert_current,
+                            executors,
+                        }) = publication
+                        {
+                            if let Some(assert_current) = assert_current {
+                                assert_current()?;
+                            }
+                            let retain = store.retain.get().ok_or_else(storage_unavailable)?;
+                            Some(retain(&executors, &[])?)
+                        } else {
+                            None
+                        };
+                        let before = store.snapshot()?;
+                        let mut state = before.clone();
+                        mutate(&mut state);
+                        if state == before {
+                            return Ok(());
                         }
-                        let retain = store.retain.get().ok_or_else(storage_unavailable)?;
-                        Some(retain(&executors, &[])?)
-                    } else {
-                        None
-                    };
-                    let before = store.snapshot()?;
-                    let mut state = before.clone();
-                    mutate(&mut state);
-                    if state == before {
-                        return Ok(());
-                    }
-                    state.revision += 1;
-                    store.save(AssignmentFile { version: 1, state }).await
-                })
-                .await?
-        }))
-        .await?
+                        state.revision += 1;
+                        store.save(AssignmentFile { version: 1, state }).await
+                    })
+                    .await?
+            })
+            .await
     }
 
     async fn save(&self, candidate: AssignmentFile) -> Result<()> {
@@ -361,12 +362,12 @@ impl ApiProviderAssignmentStore {
                 return Err("Invalid provider assignment".into());
             }
         }
-        if let Err(error) = self.writer.write(&self.path, &candidate).await {
-            if renamed_write(error.as_ref()) {
+        if let Err(error) = self.writer.write_json(&self.path, &candidate).await {
+            if error.renamed {
                 self.state.replace(None);
                 publish(&self.listeners)?;
             }
-            return Err(error);
+            return Err(error.cause);
         }
         self.state.replace(Some(candidate));
         publish(&self.listeners)

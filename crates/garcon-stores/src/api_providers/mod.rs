@@ -1,9 +1,8 @@
 use std::error::Error;
 
-use garcon_base::json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError};
+use garcon_base::json_file_store::WriteFileError;
 use garcon_base::listener_set::ListenerSet;
 use garcon_js::{is_safe_integer, json};
-use serde::Serialize;
 use serde_json::Value;
 
 type BoxError = Box<dyn Error>;
@@ -44,32 +43,15 @@ fn js_truthy(value: &Value) -> bool {
     }
 }
 
+#[cfg(test)]
 #[derive(Debug, thiserror::Error)]
 #[error(transparent)]
 struct UncertainWrite(BoxError);
 
 pub fn renamed_write(error: &(dyn Error + 'static)) -> bool {
-    error.is::<UncertainWrite>()
-        || matches!(error.downcast_ref::<WriteFileError>(), Some(WriteFileError::Atomic(error)) if error.renamed)
-}
-
-#[async_trait::async_trait(?Send)]
-trait SnapshotWriter<T> {
-    async fn write(&self, path: &str, value: &T) -> Result<()>;
-}
-
-#[async_trait::async_trait(?Send)]
-impl<T: Serialize> SnapshotWriter<T> for JsonFileStore {
-    async fn write(&self, path: &str, value: &T) -> Result<()> {
-        self.write_json_file_atomic(
-            path,
-            value,
-            JsonWriteOptions {
-                mode: Some(0o600),
-                ..Default::default()
-            },
-        )
-        .await
-        .map_err(Into::into)
+    #[cfg(test)]
+    if error.is::<UncertainWrite>() {
+        return true;
     }
+    matches!(error.downcast_ref::<WriteFileError>(), Some(WriteFileError::Atomic(error)) if error.renamed)
 }

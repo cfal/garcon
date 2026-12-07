@@ -1,15 +1,10 @@
 //! Ports `legacy/server/controller/chat-boards/store.ts`.
 
-use std::{
-    cell::{Cell, RefCell},
-    collections::{HashMap, HashSet},
-    error::Error,
-    rc::Rc,
-};
+use std::{error::Error, rc::Rc};
 
 use garcon_base::{
     chat_board_error::ChatBoardDomainError,
-    json_file_store::{JsonFileStore, WriteFileError},
+    json_file_store::{AtomicBytesWriter, JsonFileStore},
     persistence::{Persistence, WriteGuard},
     stored_json::parse_stored_json,
 };
@@ -20,13 +15,15 @@ use garcon_contract::chat_boards::{
 use garcon_js::{json, path::native};
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::{fs, sync::Mutex};
-use tokio_util::task::TaskTracker;
+use tokio::fs;
+
+use crate::revisioned_catalog::{
+    CatalogPolicy, RevisionedCatalog, reordered_by_id, serialize_pretty_json_bytes,
+};
 
 use super::{Result, errors::ChatBoardCatalogCommittedUnknownError};
 
 const VERSION: u8 = 1;
-const MAX_REVISION: u64 = 9_007_199_254_740_991;
 
 #[derive(Serialize)]
 struct ChatBoardsFile<'a> {
@@ -77,21 +74,65 @@ fn parse_text(raw: &str) -> Result<ChatBoardCatalog> {
     parse_file(parse_stored_json(raw, "chat-boards.json")?.as_value())
 }
 
-#[async_trait::async_trait(?Send)]
-pub(super) trait CatalogWriter {
-    async fn write(&self, path: &str, payload: &[u8]) -> Result<()>;
-}
+struct ChatBoardPolicy;
 
-#[async_trait::async_trait(?Send)]
-impl CatalogWriter for JsonFileStore {
-    async fn write(&self, path: &str, payload: &[u8]) -> Result<()> {
-        match self.write_file_atomic(path, payload, Some(0o600)).await {
-            Ok(()) => Ok(()),
-            Err(WriteFileError::Atomic(error)) if error.renamed => {
-                Err(ChatBoardCatalogCommittedUnknownError(error.into()).into())
-            }
-            Err(error) => Err(error.into()),
-        }
+impl CatalogPolicy for ChatBoardPolicy {
+    type State = ChatBoardCatalog;
+
+    fn revision(state: &Self::State) -> u64 {
+        state.revision
+    }
+
+    fn set_revision(state: &mut Self::State, revision: u64) {
+        state.revision = revision;
+    }
+
+    fn serialize(state: &Self::State) -> Result<Vec<u8>> {
+        Ok(serialize_pretty_json_bytes(&ChatBoardsFile {
+            version: VERSION,
+            catalog: state,
+        })?)
+    }
+
+    fn byte_limit() -> Option<(usize, fn() -> Box<dyn Error>)> {
+        Some((CHAT_BOARDS_FILE_MAX_BYTES, || {
+            validation_error("The chat board catalog would exceed the maximum file size").into()
+        }))
+    }
+
+    fn unknown_durability_error() -> Box<dyn Error> {
+        ChatBoardDomainError::new(
+            CODE.catalog_save_unknown,
+            "The chat board catalog has an unconfirmed save; restart the server before further changes.",
+            503,
+            false,
+        )
+        .into()
+    }
+
+    fn revision_conflict_error(current: &Self::State) -> Box<dyn Error> {
+        let mut error = ChatBoardDomainError::new(
+            CODE.revision_conflict,
+            "Chat boards changed in another client; review the latest catalog",
+            409,
+            true,
+        );
+        error.catalog = Some(current.clone());
+        error.into()
+    }
+
+    fn revision_exhausted_error() -> Box<dyn Error> {
+        ChatBoardDomainError::new(
+            CODE.revision_exhausted,
+            "Chat board revision limit reached",
+            503,
+            false,
+        )
+        .into()
+    }
+
+    fn committed_unknown_error(cause: Box<dyn Error>) -> Box<dyn Error> {
+        ChatBoardCatalogCommittedUnknownError(cause).into()
     }
 }
 
@@ -107,13 +148,7 @@ impl CatalogRevisionLease<'_> {
 }
 
 pub struct ChatBoardStore {
-    path: String,
-    lock: Mutex<()>,
-    persistence: Persistence,
-    catalog: RefCell<ChatBoardCatalog>,
-    unknown_durability: Cell<bool>,
-    tasks: TaskTracker,
-    writer: Rc<dyn CatalogWriter>,
+    catalog: RevisionedCatalog<ChatBoardPolicy>,
 }
 
 impl ChatBoardStore {
@@ -123,7 +158,7 @@ impl ChatBoardStore {
 
     pub(super) async fn open_with_writer(
         workspace_dir: &str,
-        writer: Rc<dyn CatalogWriter>,
+        writer: Rc<dyn AtomicBytesWriter>,
     ) -> Result<Rc<Self>> {
         let path = native::join(&[workspace_dir, "chat-boards.json"]);
         let catalog = match fs::read(&path).await {
@@ -140,35 +175,27 @@ impl ChatBoardStore {
             Err(error) => return Err(error.into()),
         };
         Ok(Rc::new(Self {
-            path,
-            lock: Mutex::new(()),
-            persistence: Persistence::default(),
-            catalog: RefCell::new(catalog),
-            unknown_durability: Cell::new(false),
-            tasks: TaskTracker::new(),
-            writer,
+            catalog: RevisionedCatalog::new(path, catalog, writer),
         }))
     }
 
     pub async fn drain(&self) {
-        self.tasks.close();
-        self.tasks.wait().await;
+        self.catalog.drain().await;
     }
 
     pub fn persistence(&self) -> Persistence {
-        self.persistence.clone()
+        self.catalog.persistence()
     }
 
     pub fn snapshot(&self) -> ChatBoardCatalog {
-        self.catalog.borrow().clone()
+        self.catalog.with_state(Clone::clone)
     }
 
     pub async fn acquire_revision(&self, expected: u64) -> Result<CatalogRevisionLease<'_>> {
-        let guard = self.persistence.lock(&self.lock).await?;
-        self.assert_readable(expected)?;
+        let (guard, catalog) = self.catalog.acquire_revision(expected).await?;
         Ok(CatalogRevisionLease {
             _guard: guard,
-            catalog: self.snapshot(),
+            catalog,
         })
     }
 
@@ -249,7 +276,7 @@ impl ChatBoardStore {
         expected_revision: u64,
     ) -> Result<ChatBoardMutationCommit<()>> {
         self.mutate(expected_revision, move |draft| {
-            draft.boards = reordered(&draft.boards, &ordered_ids)
+            draft.boards = reordered_by_id(&draft.boards, &ordered_ids, |board| &board.id)
                 .ok_or_else(|| validation_error("Chat board order is invalid"))?;
             Ok(())
         })
@@ -261,76 +288,21 @@ impl ChatBoardStore {
         expected_revision: u64,
         change: impl FnOnce(&mut ChatBoardCatalog) -> Result<T> + 'static,
     ) -> Result<ChatBoardMutationCommit<T>> {
-        let store = self.clone();
-        tokio::task::spawn_local(self.tasks.track_future(async move {
-            let _guard = store.persistence.lock(&store.lock).await?;
-            store.assert_readable(expected_revision)?;
-            let mut catalog = store.snapshot();
-            if catalog.revision == MAX_REVISION {
-                return Err(ChatBoardDomainError::new(
-                    CODE.revision_exhausted,
-                    "Chat board revision limit reached",
-                    503,
-                    false,
-                )
-                .into());
-            }
-            let result = change(&mut catalog)?;
-            if normalize_chat_board_catalog(&serde_json::to_value(&catalog)?).is_none() {
-                return Err(validation_error("Chat board is invalid").into());
-            }
-            catalog.revision += 1;
-            let mut payload = serde_json::to_vec_pretty(&ChatBoardsFile {
-                version: VERSION,
-                catalog: &catalog,
-            })?;
-            payload.push(b'\n');
-            if payload.len() > CHAT_BOARDS_FILE_MAX_BYTES {
-                return Err(validation_error(
-                    "The chat board catalog would exceed the maximum file size",
-                )
-                .into());
-            }
-            if let Err(error) = store.writer.write(&store.path, &payload).await {
-                if error.is::<ChatBoardCatalogCommittedUnknownError>() {
-                    *store.catalog.borrow_mut() = catalog;
-                    store.unknown_durability.set(true);
+        let commit = self
+            .catalog
+            .mutate(expected_revision, move |catalog| {
+                let result = change(catalog)?;
+                if normalize_chat_board_catalog(&serde_json::to_value(&*catalog)?).is_none() {
+                    return Err(validation_error("Chat board is invalid").into());
                 }
-                return Err(error);
-            }
-            *store.catalog.borrow_mut() = catalog.clone();
-            Ok(ChatBoardMutationCommit { result, catalog })
-        }))
-        .await?
+                Ok(result)
+            })
+            .await?;
+        Ok(ChatBoardMutationCommit {
+            result: commit.output,
+            catalog: (*commit.state).clone(),
+        })
     }
-
-    fn assert_readable(&self, expected_revision: u64) -> Result<()> {
-        if self.unknown_durability.get() {
-            return Err(ChatBoardDomainError::new(CODE.catalog_save_unknown,
-                "The chat board catalog has an unconfirmed save; restart the server before further changes.", 503, false).into());
-        }
-        if self.catalog.borrow().revision != expected_revision {
-            let mut error = ChatBoardDomainError::new(
-                CODE.revision_conflict,
-                "Chat boards changed in another client; review the latest catalog",
-                409,
-                true,
-            );
-            error.catalog = Some(self.snapshot());
-            return Err(error.into());
-        }
-        Ok(())
-    }
-}
-
-fn reordered(boards: &[ChatBoard], ids: &[String]) -> Option<Vec<ChatBoard>> {
-    if ids.len() != boards.len() || ids.iter().collect::<HashSet<_>>().len() != ids.len() {
-        return None;
-    }
-    let by_id: HashMap<_, _> = boards.iter().map(|board| (&board.id, board)).collect();
-    ids.iter()
-        .map(|id| by_id.get(id).map(|board| (*board).clone()))
-        .collect()
 }
 
 fn not_found() -> ChatBoardDomainError {

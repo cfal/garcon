@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use garcon_base::domain_error::DomainError;
 use garcon_base::event_loop::microtask_hop;
-use garcon_base::json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError};
+use garcon_base::json_file_store::{AtomicJsonWriter, JsonFileStore};
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_base::persistence::Persistence;
@@ -164,18 +164,11 @@ pub trait AuthWriter {
 #[async_trait::async_trait(?Send)]
 impl AuthWriter for JsonFileStore {
     async fn write(&self, path: &str, value: &Value) -> Result<(), AuthWriteFailure> {
-        self.write_json_file_atomic(
-            path,
-            value,
-            JsonWriteOptions {
-                mode: Some(0o600),
-                ..Default::default()
-            },
-        )
-        .await
-        .map_err(|error| AuthWriteFailure {
-            renamed: matches!(error, WriteFileError::Atomic(error) if error.renamed),
-        })
+        self.write_json(path, value)
+            .await
+            .map_err(|failure| AuthWriteFailure {
+                renamed: failure.renamed,
+            })
     }
 }
 

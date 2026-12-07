@@ -18,7 +18,7 @@ use futures::future::{FutureExt, LocalBoxFuture, Shared};
 use garcon_base::{
     domain_error::DomainError,
     errors::{ErrorInput, abort_error_with_message, diagnostic_error_code},
-    json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError},
+    json_file_store::{AtomicJsonWriter, JsonFileStore},
     log::{Logger, create_logger},
     persistence::Persistence,
     stored_json::parse_stored_json,
@@ -94,19 +94,7 @@ impl OwnershipJournalWriter for JsonFileStore {
         path: &Path,
         journal: &AgentOwnershipJournalFileV5,
     ) -> Result<(), RegistryWriteFailure> {
-        self.write_json_file_atomic(
-            &path.to_string_lossy(),
-            journal,
-            JsonWriteOptions {
-                mode: Some(0o600),
-                trailing_newline: None,
-            },
-        )
-        .await
-        .map_err(|error| RegistryWriteFailure {
-            renamed: matches!(&error, WriteFileError::Atomic(atomic) if atomic.renamed),
-            cause: Box::new(error),
-        })
+        self.write_json(&path.to_string_lossy(), journal).await
     }
 }
 

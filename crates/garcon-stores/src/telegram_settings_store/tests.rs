@@ -5,6 +5,7 @@ use garcon_base::json_file_store::{QUARANTINE_INFIX, ReadJsonStateError};
 use garcon_js::clock::{ManualClock, SystemClock};
 
 use super::*;
+use garcon_base::json_file_store::AtomicWriteFailure;
 
 fn identity() -> TelegramBotIdentity {
     TelegramBotIdentity {
@@ -266,18 +267,21 @@ struct FailingWriter {
 }
 
 #[async_trait::async_trait(?Send)]
-impl NotificationWriter for FailingWriter {
-    async fn write(
+impl AtomicJsonWriter<NotificationSecretsSnapshot> for FailingWriter {
+    async fn write_json(
         &self,
         path: &str,
         candidate: &NotificationSecretsSnapshot,
-    ) -> Result<(), BoxError> {
+    ) -> Result<(), AtomicWriteFailure> {
         if self.fail_before_write.replace(false) {
-            return Err("disk full".into());
+            return Err(AtomicWriteFailure::new(false, "disk full".into()));
         }
-        NotificationWriter::write(&self.disk, path, candidate).await?;
+        self.disk.write_json(path, candidate).await?;
         if self.fail_after_write.replace(false) {
-            return Err("directory sync failed".into());
+            return Err(AtomicWriteFailure::new(
+                true,
+                "directory sync failed".into(),
+            ));
         }
         Ok(())
     }
