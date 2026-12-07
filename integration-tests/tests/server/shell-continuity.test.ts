@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ExecutorsChangedMessage } from '../../../contract/ws-events.js';
 import type { AgentHandoffRequest } from '../../../contract/chat-command-contracts.js';
-import { tcpLinkProxy } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
+import { tcpLinkProxy } from '../../support/tcp-link-proxy.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { waitForExecutorReconnect } from '../../support/executor-link.js';
 import { rejectionOf } from '../../support/promise-assertions.js';

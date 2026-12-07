@@ -5,12 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
-import { HELD_BUFFER_BYTES, tcpLinkProxy, type ProxyConnection } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
-import type { BulkAttemptFailure } from '../../../legacy/server/remote/transport/bulk-connection.js';
-import { createExecutorSecret } from '../../../legacy/server/remote/transport/connection-url.js';
-import { RpcAdmissionBudgets } from '../../../legacy/server/remote/transport/rpc-admission.js';
-import { ExecutorRpcConnection } from '../../../legacy/server/remote/transport/rpc-connection.js';
-import { WebSocketLink } from '../../../legacy/server/remote/transport/websocket-link.js';
+import { HELD_BUFFER_BYTES, tcpLinkProxy, type ProxyConnection } from '../../support/tcp-link-proxy.js';
 import { ProtocolError } from 'puppeteer-core';
 import {
   antigravityAcpFrames,
@@ -998,34 +993,6 @@ describe('integration support contracts', () => {
       expect(await delivered.atLeast(heartbeat.length + payload.length)).toEqual(Buffer.concat([heartbeat, payload]));
     });
   });
-
-  test('cutting only the worker leg reports peer bulk loss over the live primary', async () => {
-    const options = { executorId: 'test-executor', secret: createExecutorSecret(), noTls: true };
-    const controller = new WebSocketLink({ ...options, role: 'controller' });
-    const worker = new WebSocketLink({ ...options, role: 'worker' });
-    const proxy = await tcpLinkProxy(new URL(worker.listen(0, '127.0.0.1')));
-    try {
-      controller.dial(proxy.url);
-      const [primary, peer] = await withTimeout(Promise.all([controller.ready, worker.ready]), 5_000, () => 'primary link handshake');
-      const loss = Promise.withResolvers<BulkAttemptFailure>();
-      const remote = new ExecutorRpcConnection(worker, peer, { admission: new RpcAdmissionBudgets() });
-      const local = new ExecutorRpcConnection(controller, primary, { admission: new RpcAdmissionBudgets(), bulkFailed: loss.resolve });
-      local.activate();
-      const [bulk] = await Promise.all([local.bulk.wait(), remote.bulk.wait()]);
-      expect(proxy.activeConnectionIds).toEqual([1, 2]);
-      const path = proxy.capture(2);
-      try {
-        path.disconnectLeg('listener');
-        expect(await withTimeout(loss.promise, 5_000, () => 'worker bulk-loss notice')).toMatchObject({
-          sessionId: bulk.transport.id, primarySessionId: primary.id, phase: 'ready', reason: 'Peer lost the bulk connection',
-        });
-        expect(primary.connected).toBe(true);
-        expect(peer.connected).toBe(true);
-      } finally { path.disconnect(); }
-    } finally {
-      await Promise.all([controller.dispose(), worker.dispose(), proxy.close()]);
-    }
-  }, 15_000);
 
   test('bounds what a held proxy direction reads, so its sender meets backpressure', async () => {
     await withProxiedConnection(async ({ client, peer, path, delivered, returned }) => {
@@ -2106,22 +2073,16 @@ describe('startup preferences observation', () => {
     expect(await throwingRejectionOf(drained)).toThrow(/timed out before publication.*"seenRevisions":\[2\]/);
   });
 
-  test('drains the traced client at restart, disconnect, and teardown while its receipt is held', async () => {
-    const trace = await mkdtemp(join(tmpdir(), 'garcon-startup-cutoffs-'));
-    try {
-      const suite = fileURLToPath(new URL('../../support/startup-preferences-cutoffs.suite.ts', import.meta.url));
-      const child = Bun.spawn([process.execPath, 'test', '--max-concurrency=1', suite], {
-        env: { ...process.env, GARCON_TEST_TRACE_DIR: trace },
-        stdout: 'pipe', stderr: 'pipe',
-      });
-      const [status, stdout, stderr] = await Promise.all([
-        child.exited, new Response(child.stdout).text(), new Response(child.stderr).text(),
-      ]);
-      expect(status, stdout + stderr).toBe(0);
-      expect(stderr).toContain('5 pass');
-    } finally {
-      await rm(trace, { recursive: true, force: true });
-    }
+  test('drains the client at restart, disconnect, and teardown while its receipt is held', async () => {
+    const suite = fileURLToPath(new URL('../../support/startup-preferences-cutoffs.suite.ts', import.meta.url));
+    const child = Bun.spawn([process.execPath, 'test', '--max-concurrency=1', suite], {
+      stdout: 'pipe', stderr: 'pipe',
+    });
+    const [status, stdout, stderr] = await Promise.all([
+      child.exited, new Response(child.stdout).text(), new Response(child.stderr).text(),
+    ]);
+    expect(status, stdout + stderr).toBe(0);
+    expect(stderr).toContain('5 pass');
   }, 120_000);
 
   test('records a frame received while the acceptance reply is still in flight', async () => {
@@ -2227,9 +2188,10 @@ describe('startup preferences observation', () => {
   });
 
   for (const twoClients of [false, true]) {
-    test.skipIf(!process.env.GARCON_TEST_TRACE_DIR)(`rejects shared revision credit on ${twoClients ? 'two sockets' : 'one socket'}`, async () => {
+    test(`rejects shared revision credit on ${twoClients ? 'two sockets' : 'one socket'}`, async () => {
       const sockets: ControlledWebSocket[] = [];
       const clients: GarconTestClient[] = [];
+      const startupPreferences = new StartupPreferencesRevisions();
       let sent = 0;
       const server = Bun.serve({
         hostname: '127.0.0.1',
@@ -2257,7 +2219,7 @@ describe('startup preferences observation', () => {
       });
       try {
         const connect = async () => {
-          const client = await GarconTestClient.connect(server.url.href, { createWebSocket: () => {
+          const client = await GarconTestClient.connect(server.url.href, { startupPreferences, createWebSocket: () => {
             const socket = new ControlledWebSocket();
             sockets.push(socket);
             return socket;

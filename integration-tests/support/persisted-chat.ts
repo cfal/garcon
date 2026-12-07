@@ -2,8 +2,53 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { IntegrationDirectories, IntegrationFixture } from './integration-fixture.js';
 import { captureFixtureSettingsBeforeRestart } from './startup-preferences-barrier.js';
-import type { ChatRegistryEntry, ChatRegistrySnapshot } from '../../legacy/server/controller/chats/registry-contracts.js';
-import { CHAT_REGISTRY_VERSION } from '../../legacy/server/controller/chats/registry-contracts.js';
+import type { PermissionMode, ThinkingMode } from '../../contract/chat-modes.js';
+import type { AgentSettingsEnvelope } from '../../contract/agent-integration.js';
+import type { ApiProtocol } from '../../contract/api-providers.js';
+import type { ChatLineage } from '../../contract/chat-parentage.js';
+import type { JsonObject } from '../../contract/json.js';
+import type { NativeSeedReceipt } from '../../contract/transcript-seed.js';
+import type { ChatPreambleSelection, PendingPreambleBoundary } from '../../contract/preambles.js';
+
+export const CHAT_REGISTRY_VERSION = 6;
+
+export interface ChatRegistryEntry {
+  executorId?: string | null;
+  agentId: string;
+  nativeSession: { ownerId: string; schemaVersion: number; value: JsonObject } | null;
+  agentOwnershipEpoch: string;
+  agentSettingsById: Record<string, AgentSettingsEnvelope>;
+  projectPath: string;
+  tags: string[];
+  agentSessionId: string | null;
+  model: string;
+  apiProviderId?: string | null;
+  modelEndpointId?: string | null;
+  modelProtocol?: ApiProtocol | null;
+  lastReadAt?: string | null;
+  permissionMode: PermissionMode;
+  thinkingMode: ThinkingMode;
+  carryOverSegments: readonly {
+    id: string;
+    agentId: string;
+    model: string;
+    capturedAt: string;
+    storedMessageCount: number;
+    visibleMessageCount: number;
+    trailingHandoff: { agentId: string; model: string } | null;
+  }[];
+  nativeSeedReceipt: NativeSeedReceipt | null;
+  carryOverMigrationQuarantine: { artifactId: string; errorCode: string } | null;
+  pendingPreambleBoundary: PendingPreambleBoundary | null;
+  preambleSelection: ChatPreambleSelection;
+  parentChatId: string | null;
+  lineage: ChatLineage | null;
+}
+
+export interface ChatRegistrySnapshot {
+  version: number;
+  sessions: Record<string, ChatRegistryEntry>;
+}
 
 export async function restartWithSeededChat(
   fixture: IntegrationFixture,

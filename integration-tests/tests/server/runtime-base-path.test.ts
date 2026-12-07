@@ -4,13 +4,11 @@ import { join } from 'node:path';
 import type { ReadTextResponse } from '../../../contract/file-contracts.js';
 import type { StartChatCommandResponse } from '../../../contract/chat-command-contracts.js';
 import type { ShareChatResponse, ShareStatusResponse } from '../../../contract/share-types.js';
-import { discoverRuntime } from '../../../legacy/cli/discovery.js';
-import {
-  SHARED_CHAT_RATE_LIMIT_MAX_REQUESTS,
-  SHARED_CHAT_RATE_LIMIT_WINDOW_MS,
-} from '../../../legacy/server/controller/routes/shares.js';
-import { cliConfigDir, cliImplementation, withCliFixture, runCli } from '../../support/cli-fixture.js';
+import { withCliFixture, runCli } from '../../support/cli-fixture.js';
 import { inspectCliContext } from '../../support/ipc-cli-probe.js';
+
+const SHARED_CHAT_RATE_LIMIT_MAX_REQUESTS = 60;
+const SHARED_CHAT_RATE_LIMIT_WINDOW_MS = 60_000;
 
 for (const basePath of ['', '/garcon', '/tools/garcon']) {
   for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
@@ -85,13 +83,8 @@ for (const basePath of ['', '/garcon', '/tools/garcon']) {
         expect((await fetch(origin + share.shareUrl, { headers: { Accept: 'text/html' } })).status).toBe(429);
 
         const checkDiscovery = async () => {
-          if (cliImplementation('controller') === 'rust') {
-            expect(new URL(fixture.garcon.baseUrl).pathname).toBe(basePath || '/');
-            expect((await inspectCliContext(fixture, 'controller')).target).toBe('local');
-          } else {
-            const discovery = await discoverRuntime({ configDir: cliConfigDir(fixture, 'controller'), runtime: 'controller' });
-            expect(new URL(discovery.baseUrl).pathname).toBe(basePath || '/');
-          }
+          expect(new URL(fixture.garcon.baseUrl).pathname).toBe(basePath || '/');
+          expect((await inspectCliContext(fixture, 'controller')).target).toBe('local');
         };
         await checkDiscovery();
         for (const runtime of (executionBackend === 'in-process' ? ['controller'] : ['controller', 'executor']) as ('controller' | 'executor')[]) {

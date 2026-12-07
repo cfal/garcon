@@ -2,9 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { readFile, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { shellQuote } from '../../../legacy/cli/shell-quote.js';
+import { shellQuote } from '../../support/shell-quote.js';
 import type { ChatProcessingUpdatedMessage, ChatSessionCreatedMessage } from '../../../contract/ws-events.js';
-import { aliasTraceFixture, registerCodexReadlineMarker } from '../../../parity/src/trace-sink.js';
 import {
   assistantContents,
   countUserContent,
@@ -44,7 +43,6 @@ describe('scripted Codex escalation', () => {
     const marker = `SCRIPTED_CODEX_ESCALATE_FIRST_${crypto.randomUUID().replaceAll('-', '')}`;
     const reply = `SCRIPTED_CODEX_ESCALATE_FIRST_REPLY_${crypto.randomUUID().replaceAll('-', '')}`;
     const outsidePath = join(process.cwd(), `.scripted-codex-${crypto.randomUUID()}`);
-    aliasTraceFixture('fixtureRoot', outsidePath);
     const command = `printf %s ${marker} > ${shellQuote(outsidePath)} && cat ${shellQuote(outsidePath)}`;
     try {
       await withIntegrationFixture('codex-scripted-escalate-first', async (fixture) => {
@@ -131,7 +129,6 @@ describe('scripted Codex escalation', () => {
     const reply = `SCRIPTED_CODEX_SANDBOX_RETRY_REPLY_${crypto.randomUUID().replaceAll('-', '')}`;
     const prompt = `Run the scripted sandbox-first command for ${marker}.`;
     const outsidePath = join(homedir(), `.scripted-codex-${crypto.randomUUID()}`);
-    aliasTraceFixture('fixtureRoot', outsidePath);
     const command = `printf %s ${marker} > ${shellQuote(outsidePath)} && cat ${shellQuote(outsidePath)}`;
     testEnvironment.model.scriptTurn([codexExecCommandCall('call_sandboxed', command)]);
     testEnvironment.model.scriptTurn((request) => {
@@ -213,8 +210,6 @@ describe('scripted Codex escalation', () => {
     const protocolProbe = createLiveCodexProtocolProbe(serverEnvironment);
     const firstMarker = `SCRIPTED_CODEX_STDIN_FIRST_${crypto.randomUUID().replaceAll('-', '')}`;
     const secondMarker = `SCRIPTED_CODEX_STDIN_SECOND_${crypto.randomUUID().replaceAll('-', '')}`;
-    registerCodexReadlineMarker(firstMarker);
-    registerCodexReadlineMarker(secondMarker);
     const reply = `SCRIPTED_CODEX_STDIN_REPLY_${crypto.randomUUID().replaceAll('-', '')}`;
     const terminalCommand = '/bin/bash --noprofile --norc';
     let sessionId = 0;

@@ -2,16 +2,14 @@ import { expect, test } from 'bun:test';
 import { chmod, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
-import { cliCommand, cliImplementation, spawnCli } from '../../support/cli-fixture.js';
+import { cliCommand, spawnCli } from '../../support/cli-fixture.js';
 import { holdOperation, inspectCliContext } from '../../support/ipc-cli-probe.js';
-import { discoverRuntime } from '../../../legacy/cli/discovery.js';
-import { GarconClient } from '../../../legacy/cli/garcon-client.js';
-import { shellQuote } from '../../../legacy/cli/shell-quote.js';
+import { shellQuote } from '../../support/shell-quote.js';
 import { parseTicketWriteResult } from '../../../contract/ticket-records.js';
 import { effectiveExecutorId } from '../../../contract/executors.js';
 import type { TerminalCreateResponse, TerminalListResponse } from '../../../contract/terminal.js';
 import type { PrimaryWsServerMessage } from '../../../contract/ws-protocol.js';
-import { withIntegrationFixture, type IntegrationFixture, type IntegrationFixtureOptions } from '../../support/integration-fixture.js';
+import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
 import { GarconProcess } from '../../support/garcon-process.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
@@ -19,16 +17,12 @@ import { liveClaudeStartRequest } from '../../support/live-claude.js';
 import { claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
 import { cliRuntimeFile, type RuntimeSelection } from '../../../contract/cli-runtime-paths.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
-import { throwingRejectionOf } from '../../support/promise-assertions.js';
 import { backendsForTrace } from '../../support/execution-backend.js';
-import { aliasTraceFixture } from '../../../parity/src/trace-sink.js';
 
 const workerCli = cliCommand('executor');
 const controllerCli = cliCommand('controller');
 const CLI = workerCli.map(shellQuote).join(' ');
 const CONTROLLER_CLI = controllerCli.map(shellQuote).join(' ');
-const workerIsNative = cliImplementation('executor') === 'rust';
-const controllerIsNative = cliImplementation('controller') === 'rust';
 const INSPECT_CHILD_ENV = `printf 'child-env:%s:%s:%s:%s:%s:%s:%s:end\\n' "$GARCON_CONFIG_DIR" "$GARCON_RUNTIME" "\${GARCON_CLI_RUNTIME-unset}" "\${GARCON_WORKSPACE-unset}" "\${GARCON_WORKSPACE_DIR-unset}" "\${GARCON_CONTROLLER_URL:+present}" "\${GARCON_AGENT_EXECUTOR_CONFIG:+present}"`;
 
 async function installPiEnvironmentProbe(provider: string, captured: string) {
@@ -36,10 +30,8 @@ async function installPiEnvironmentProbe(provider: string, captured: string) {
   await chmod(provider, 0o700);
 }
 
-async function checkPublication(fixture: IntegrationFixture): Promise<string> {
-  const file = cliRuntimeFile(fixture.executionDirs.config, 'executor');
-  expect(await Bun.file(file).exists()).toBe(!workerIsNative);
-  return file;
+async function checkPublication(fixture: IntegrationFixture): Promise<void> {
+  expect(await Bun.file(cliRuntimeFile(fixture.executionDirs.config, 'executor')).exists()).toBe(false);
 }
 
 function workerCommandOptions(fixture: IntegrationFixture, runtime: RuntimeSelection, selected: 'controller' | 'executor' = 'executor') {
@@ -76,7 +68,6 @@ async function attach(client: GarconTestClient, terminalId: string, inventory: T
 async function shellCommand(client: GarconTestClient, terminalId: string, attachmentId: string, command: string) {
   const cursor = client.markEvents();
   const marker = crypto.randomUUID();
-  aliasTraceFixture('terminalFence', marker);
   client.sendTerminal({ type: 'terminal-input', terminalId, attachmentId,
     data: `${command}; printf '\\n%s\\n' '${marker}'\r` });
   let output = '';
@@ -89,20 +80,8 @@ async function shellCommand(client: GarconTestClient, terminalId: string, attach
   return output;
 }
 
-function withExecutorCliFixture<T>(
-  name: string, run: (fixture: IntegrationFixture) => Promise<T>, options: IntegrationFixtureOptions,
-): Promise<T> {
-  return withIntegrationFixture(name, fixture => {
-    aliasTraceFixture('fixtureRoot', fixture.dirs.root);
-    aliasTraceFixture('cliExecutable', CLI, workerCli.join(' '), workerCli.at(-1)!, CONTROLLER_CLI, controllerCli.join(' '), controllerCli.at(-1)!);
-    return run(fixture);
-  }, options);
-}
-
 test.skipIf(process.platform === 'win32' || !backendsForTrace(['in-process']).length)('Local PTY and provider inherit the resolved controller discovery environment', async () => {
   const root = await mkdtemp(join(tmpdir(), 'garcon-child-env-'));
-  // Terminal output keeps raw paths, so only the alias keeps TMPDIR out of the trace.
-  aliasTraceFixture('fixtureRoot', root);
   const configDir = join(root, 'config');
   const provider = join(root, 'pi');
   const captured = join(root, 'provider-env');
@@ -145,7 +124,7 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
       GARCON_CLI_RUNTIME: 'controller', GARCON_WORKSPACE: 'ignored', GARCON_WORKSPACE_DIR: '/ignored',
       GARCON_AGENT_EXECUTOR_CONFIG: 'ignored',
     };
-    await withExecutorCliFixture(`worker-child-env-${backend}`, async (fixture) => {
+    await withIntegrationFixture(`worker-child-env-${backend}`, async (fixture) => {
       const { client, executionDirs } = fixture;
       const executorId = client.executorId;
       await checkPublication(fixture);
@@ -172,24 +151,16 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
   }, 30_000);
 
   test(`CLI gateway preserves targeting, executor authority and a retained shell across restart (${backend})`, async () => {
-    await withExecutorCliFixture(`execution-cli-${backend}`, async (fixture) => {
+    await withIntegrationFixture(`execution-cli-${backend}`, async (fixture) => {
       let client = fixture.client;
       const executorId = client.executorId;
       await checkPublication(fixture);
-      const discover = () => discoverRuntime({ configDir: fixture.executionDirs.config });
-      if (workerIsNative) {
-        const denied = await runCli(fixture, ['list', 'agents', '--json']);
-        expect(denied).toMatchObject({ exitCode: 3, stdout: '' });
-        expect(denied.stderr).toContain('HTTP 403');
-      } else {
-        expect(await throwingRejectionOf(discover())).toThrow('HTTP 403');
-      }
+      const denied = await runCli(fixture, ['list', 'agents', '--json']);
+      expect(denied).toMatchObject({ exitCode: 3, stdout: '' });
+      expect(denied.stderr).toContain('HTTP 403');
       await client.patch(`/api/v1/executors/${executorId}`, { allowControllerCli: true });
-      const originalContext = workerIsNative ? undefined : await discover();
-      const originalClient = originalContext && new GarconClient(originalContext);
-      const nativeProbe = workerIsNative ? await holdOperation(fixture, 'executor', 'read', '') : undefined;
-      if (nativeProbe) expect(nativeProbe.snapshot).toMatchObject({ target: executorId, workspaceName: 'cli-executor-integration' });
-      else expect(originalContext).toMatchObject({ defaultExecutorId: executorId, workspaceName: 'cli-executor-integration' });
+      const nativeProbe = await holdOperation(fixture, 'executor', 'read', '');
+      expect(nativeProbe.snapshot).toMatchObject({ target: executorId, workspaceName: 'cli-executor-integration' });
       try {
         const missing = await runCli(fixture, ['status', fixture.newChatId(), '--messages', '0']);
         expect(missing).toMatchObject({ exitCode: 2, stdout: '' });
@@ -243,18 +214,10 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
         expect(await shellCommand(client, terminal.terminalId, attachment, command)).toContain(`"id": "${chatId}"`);
         await fixture.crashAndRestartGarcon({ preserveExecutorWorker: true });
         client = fixture.client;
-        if (nativeProbe) {
-          expect(await nativeProbe.release()).toMatchObject({ kind: 'http', status: 409, errorCode: 'CLI_CONTROLLER_CHANGED' });
-          const restarted = await inspectCliContext(fixture, 'executor');
-          expect(restarted.endpointGeneration).toBe(nativeProbe.snapshot.endpointGeneration);
-          expect(restarted.controllerInstance).not.toBe(nativeProbe.snapshot.controllerInstance);
-        } else {
-          expect(await originalClient!.verifyRuntime()).toBe(false);
-          expect(await throwingRejectionOf(originalClient!.listChats())).toThrow('restarted');
-          const restarted = await discover();
-          expect(restarted.endpointInstanceId).toBe(originalContext!.endpointInstanceId);
-          expect(restarted.instanceId).not.toBe(originalContext!.instanceId);
-        }
+        expect(await nativeProbe.release()).toMatchObject({ kind: 'http', status: 409, errorCode: 'CLI_CONTROLLER_CHANGED' });
+        const restarted = await inspectCliContext(fixture, 'executor');
+        expect(restarted.endpointGeneration).toBe(nativeProbe.snapshot.endpointGeneration);
+        expect(restarted.controllerInstance).not.toBe(nativeProbe.snapshot.controllerInstance);
         const retryId = /^Request: (.+)$/m.exec(created.stderr)?.[1];
         expect(retryId).toBeDefined();
         const retry = await runCli(fixture, ['ticket', 'create', '--title', 'Synthetic executor ticket', '--project', ticket.ticket.project,
@@ -269,35 +232,25 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
         expect(await shellCommand(client, terminal.terminalId, attachment, command)).toContain(`"id": "${chatId}"`);
         await client.delete('/api/v1/terminals', { terminalId: terminal.terminalId, requestId: 'cli-shell-end' });
       } finally {
-        await nativeProbe?.close();
+        await nativeProbe.close();
       }
     }, { executionBackend: backend, projectRoots: 'separate', namedWorkspace: 'cli-executor-integration',
       serverEnvironment: { GARCON_TERMINAL_SHELL: '/bin/sh' } });
   }, 90_000);
 }
 
-// The recorded title describes the original's selection rule. Native refuses the same ambiguity.
-test.each(backendsForTrace(['remote-controller-dials']).length ? [{ named: true }, { named: false }] : [])('shared-root roles select by start time while children and retry prefixes retain their origin: named=$named', async ({ named }) => {
-  await withExecutorCliFixture('cli-controller-child-context', async (fixture) => {
+test.each(backendsForTrace(['remote-controller-dials']).length ? [{ named: true }, { named: false }] : [])('shared-root roles require explicit selection while children and retry prefixes retain their origin: named=$named', async ({ named }) => {
+  await withIntegrationFixture('cli-controller-child-context', async (fixture) => {
     await fixture.client.patch(`/api/v1/executors/${fixture.client.executorId}`, { allowControllerCli: true });
-    const bothReference = !workerIsNative && !controllerIsNative;
-    const bothNative = workerIsNative && controllerIsNative;
     const checkAmbiguous = async () => {
       const ambiguous = await runCli(fixture, ['list', 'agents', '--json']);
       expect(ambiguous).toMatchObject({ exitCode: 3, stdout: '' });
       expect(ambiguous.stderr).toContain('both controller and executor endpoints are present');
     };
-    if (bothReference) {
-      const warnings: string[] = [];
-      expect((await discoverRuntime({ configDir: fixture.dirs.config }, { warn: (message) => warnings.push(message) })).defaultExecutorId).toBe(fixture.client.executorId);
-      expect(warnings[0]).toContain('selected executor');
-    } else if (bothNative) {
-      await checkAmbiguous();
-    }
+    await checkAmbiguous();
     const created = await runCli(fixture, ['ticket', 'create', '--title', 'Synthetic worker ticket', '--project', 'Synthetic project', '--json'],
-      bothNative ? 'executor' : 'auto');
+      'executor');
     expect(created.exitCode).toBe(0);
-    if (bothReference) expect(created.stderr).toContain('both runtime files exist; selected executor');
     const savedTicket = parseTicketWriteResult(JSON.parse(created.stdout));
     expect(savedTicket.ticket.createdBy).toMatchObject({ kind: 'executor', executorId: fixture.client.executorId });
     const retryPrefix = /^Retry command prefix: garcon-cli (.+)$/m.exec(created.stderr)![1]!;
@@ -313,19 +266,16 @@ test.each(backendsForTrace(['remote-controller-dials']).length ? [{ named: true 
     const output = await shellCommand(fixture.client, terminal.terminalId, attachment, command);
     expect(output).toContain('"principalMode":"local"');
     expect(output).not.toContain('"kind":"executor"');
-    expect(output).not.toContain('both runtime files exist');
     const retarget = `${CLI} --config-dir ${shellQuote(fixture.executionDirs.config)} --runtime executor list agents --json`;
     expect(await shellCommand(fixture.client, terminal.terminalId, attachment, retarget)).toContain('"agents":');
     await fixture.client.delete('/api/v1/terminals', { terminalId: terminal.terminalId, requestId: 'controller-cli-shell-end' });
     await fixture.crashAndRestartGarcon({ preserveExecutorWorker: true });
-    if (bothNative) await checkAmbiguous();
-    const afterRestart = await runCli(fixture, ['list', 'agents', '--json'], bothNative ? 'controller' : 'auto', 'controller');
+    await checkAmbiguous();
+    const afterRestart = await runCli(fixture, ['list', 'agents', '--json'], 'controller');
     expect(afterRestart).toMatchObject({ exitCode: 0 });
     expect(JSON.parse(afterRestart.stdout).agents.length).toBeGreaterThan(0);
-    if (bothReference) expect(afterRestart.stderr).toContain('both runtime files exist; selected controller');
     const retry = await runWorkerCommand(fixture, ['bash', '-c', `${CLI} ${retryPrefix} ticket create --title 'Synthetic worker ticket' --project 'Synthetic project' --request-id ${shellQuote(requestId)} --expected-store-id ${shellQuote(savedTicket.storeId)} --json`]);
     expect(retry.exitCode).toBe(0);
-    expect(retry.stderr).not.toContain('both runtime files exist');
     expect(parseTicketWriteResult(JSON.parse(retry.stdout))).toEqual(savedTicket);
   }, { executionBackend: 'remote-controller-dials', projectRoots: 'separate', sharedConfigRoot: true,
     ...(named ? { namedWorkspace: 'controller-child-context' } : {}), serverEnvironment: { GARCON_TERMINAL_SHELL: '/bin/sh' } });
@@ -334,7 +284,7 @@ test.each(backendsForTrace(['remote-controller-dials']).length ? [{ named: true 
 test.skipIf(!backendsForTrace(['remote-executor-dials']).length)('a real permission-approved Claude tool inherits worker CLI discovery and calls back over the same channel', async () => {
   const environment = await startScriptedClaudeTestEnvironment();
   try {
-    await withExecutorCliFixture('execution-cli-provider', async (fixture) => {
+    await withIntegrationFixture('execution-cli-provider', async (fixture) => {
       const executorId = fixture.client.executorId;
       await fixture.client.patch(`/api/v1/executors/${executorId}`, { allowControllerCli: true });
       const output = join(fixture.executionDirs.project, 'synthetic-cli-output.json');
@@ -364,21 +314,15 @@ test.skipIf(!backendsForTrace(['remote-executor-dials']).length)('a real permiss
   } finally { environment.dispose(); }
 }, 120_000);
 
-test.skipIf(!backendsForTrace(['remote-controller-dials']).length)('a missing worker runtime file keeps execution and terminals available without falling back to Local CLI', async () => {
-  await withExecutorCliFixture('execution-cli-unavailable', async (fixture) => {
+test.skipIf(!backendsForTrace(['remote-controller-dials']).length)('a missing worker CLI endpoint keeps execution and terminals available without falling back to Local CLI', async () => {
+  await withIntegrationFixture('execution-cli-unavailable', async (fixture) => {
     const client = fixture.client;
     const executorId = client.executorId;
-    if (controllerIsNative) {
-      const local = await inspectCliContext(fixture, 'controller');
-      expect(local.target).toBe('local');
-    } else {
-      const local = await discoverRuntime({ configDir: fixture.dirs.config, runtime: 'controller' });
-      expect(local.defaultExecutorId).toBe('local');
-    }
-    const oldFile = await checkPublication(fixture);
+    const local = await inspectCliContext(fixture, 'controller');
+    expect(local.target).toBe('local');
+    await checkPublication(fixture);
     // Native startup already refused the seeded non-directory; no live node is removed.
-    if (workerIsNative) await rm(join(fixture.executionDirs.workspace, '.ipc'));
-    else await rm(oldFile);
+    await rm(join(fixture.executionDirs.workspace, '.ipc'));
     const chatId = fixture.newChatId();
     const turn = await client.startChat(client.directStartRequest({ chatId, projectPath: fixture.executionDirs.project,
       agent: fixture.directAgents.openAi, content: 'Synthetic task without CLI.' }));
@@ -393,17 +337,12 @@ test.skipIf(!backendsForTrace(['remote-controller-dials']).length)('a missing wo
     client.sendTerminal({ type: 'terminal-input', terminalId: terminal.terminalId, attachmentId: attachment, data: 'stty -echo\r' });
     const command = `${CLI} list agents --json`;
     const output = await shellCommand(client, terminal.terminalId, attachment, command);
-    if (workerIsNative) {
-      expect(output).toContain('CLI endpoint is absent');
-      expect(output).toContain('<config-root>/executor/.ipc/cli.sock');
-    } else {
-      expect(output).toContain('no executor runtime file');
-      expect(output).toContain(fixture.executionDirs.config);
-    }
+    expect(output).toContain('CLI endpoint is absent');
+    expect(output).toContain('<config-root>/executor/.ipc/cli.sock');
     expect(output).not.toContain('"agents":');
     await client.delete('/api/v1/terminals', { terminalId: terminal.terminalId, requestId: 'cli-unavailable-shell-end' });
   }, { executionBackend: 'remote-controller-dials', projectRoots: 'separate', namedWorkspace: 'cli-no-gateway', sharedConfigRoot: true,
     serverEnvironment: { GARCON_TERMINAL_SHELL: '/bin/sh' },
-    ...(workerIsNative && { prepareWorkspace: ({ workspace }) => Bun.write(join(workspace, '.ipc'), 'Synthetic non-directory').then(() => undefined) }),
+    prepareWorkspace: ({ workspace }) => Bun.write(join(workspace, '.ipc'), 'Synthetic non-directory').then(() => undefined),
   });
 }, 60_000);

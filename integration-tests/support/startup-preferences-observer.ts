@@ -70,16 +70,6 @@ export class StartupPreferencesRevisions {
   }
 }
 
-const revisionsByTest = new WeakMap<object, Map<string, StartupPreferencesRevisions>>();
-
-export function startupPreferencesRevisions(test: object, controller: string): StartupPreferencesRevisions {
-  const controllers = revisionsByTest.get(test) ?? new Map<string, StartupPreferencesRevisions>();
-  if (!revisionsByTest.has(test)) revisionsByTest.set(test, controllers);
-  let revisions = controllers.get(controller);
-  if (!revisions) controllers.set(controller, revisions = new StartupPreferencesRevisions());
-  return revisions;
-}
-
 interface PendingPublication {
   label: string;
   count: number;

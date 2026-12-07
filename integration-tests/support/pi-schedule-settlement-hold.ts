@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { chmod, copyFile } from 'node:fs/promises';
 import { createServer, type AddressInfo, type Socket } from 'node:net';
 import { join } from 'node:path';
-import { tcpLinkProxy } from '../../legacy/server/remote/__tests__/tcp-link-proxy.js';
+import { tcpLinkProxy } from './tcp-link-proxy.js';
 import { executionBackend } from './execution-backend.js';
 import type { ScriptedPiTestEnvironment } from './scripted-pi.js';
 

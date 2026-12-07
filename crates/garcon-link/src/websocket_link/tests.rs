@@ -519,6 +519,7 @@ enum Fault {
     Short,
     FailWrite,
     FullBuffer,
+    IsolatedClose,
 }
 
 type WireRecords = Rc<RefCell<Vec<Vec<u8>>>>;
@@ -540,7 +541,7 @@ impl NoiseTransport for EncryptedWire {
 
     fn write(&self, mut frame: Vec<u8>) -> Result<(), RejectedWrite> {
         match self.fault.get() {
-            Fault::Blackhole => return Ok(()),
+            Fault::Blackhole | Fault::IsolatedClose => return Ok(()),
             Fault::FirstFrameOnly => self.fault.set(Fault::Blackhole),
             Fault::BlockAfterOneFrame => self.fault.set(Fault::FullBuffer),
             Fault::FailAfterOneFrame => self.fault.set(Fault::FailWrite),
@@ -558,6 +559,9 @@ impl NoiseTransport for EncryptedWire {
     }
 
     fn close(&self) {
+        if matches!(self.fault.get(), Fault::IsolatedClose) {
+            return;
+        }
         if let Some(peer) = self.peer.upgrade() {
             spawn_local(async move { peer.fail(NoiseErrorCode::TransportClosed) });
         }
@@ -2747,6 +2751,10 @@ impl PairedRpc {
     }
 
     async fn new_unstarted(dialer: LinkRole) -> Self {
+        Self::with_caller_options(dialer, RpcConnectionOptions::default()).await
+    }
+
+    async fn with_caller_options(dialer: LinkRole, caller_options: RpcConnectionOptions) -> Self {
         let controller = WebSocketLink::new(options(LinkRole::Controller)).unwrap();
         let worker = WebSocketLink::new(options(LinkRole::Worker)).unwrap();
         let (left, right) = if dialer == LinkRole::Controller {
@@ -2769,7 +2777,7 @@ impl PairedRpc {
                     redial_delays_ms: Some(vec![0]),
                     ..BulkConnectionTiming::default()
                 },
-                ..RpcConnectionOptions::default()
+                ..caller_options
             },
         )
         .unwrap();
@@ -3068,6 +3076,42 @@ async fn bulk_recovery_adopts_running_work_without_waiting_for_it() {
                 assert_eq!(executions.get(), 1);
                 eventually(|| pair.service.diagnostics().calls.incoming.total == 0).await;
                 drop(subscription);
+                pair.dispose().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn cutting_only_the_worker_bulk_leg_reports_loss_over_the_live_primary() {
+    LocalSet::new()
+        .run_until(async {
+            for role in [LinkRole::Controller, LinkRole::Worker] {
+                let (send, mut failures) = mpsc::unbounded_channel();
+                let pair = PairedRpc::with_caller_options(
+                    role,
+                    RpcConnectionOptions {
+                        bulk_failed: Some(Rc::new(move |failure| send.send(failure).unwrap())),
+                        ..RpcConnectionOptions::default()
+                    },
+                )
+                .await;
+                pair.caller.activate().unwrap();
+                let path = pair.attach_bulk(role, false).await;
+                let (bulk, worker_bulk) = pair.active_bulk().await;
+                let controller = &pair.caller.primary.transport;
+                let worker = &pair.service.primary.transport;
+
+                // Suppresses both the encrypted close record and the underlying socket close.
+                path.worker_gate.set(Fault::IsolatedClose);
+                worker_bulk.transport.close(None);
+                let failure = within(failures.recv()).await.unwrap().failure;
+                assert_eq!(failure.reason, "Peer lost the bulk connection");
+                assert_eq!(failure.phase, BulkPhase::Ready);
+                assert_eq!(failure.session_id, bulk.transport.id);
+                assert_eq!(failure.primary_session_id, controller.id);
+                assert!(controller.connected());
+                assert!(worker.connected());
                 pair.dispose().await;
             }
         })

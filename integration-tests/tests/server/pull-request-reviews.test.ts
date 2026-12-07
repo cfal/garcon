@@ -21,7 +21,7 @@ const NEXT_HEAD = 'b'.repeat(40);
 async function prepareGitHub(dirs: { root: string }): Promise<void> {
   const bin = join(dirs.root, 'gh-bin');
   await mkdir(bin);
-  await copyFile(new URL('../../../legacy/server/remote/__tests__/fixtures/fake-gh.js', import.meta.url), join(bin, 'gh'));
+  await copyFile(new URL('../../fixtures/fake-gh.js', import.meta.url), join(bin, 'gh'));
   await chmod(join(bin, 'gh'), 0o755);
   await symlink(process.execPath, join(bin, 'bun'));
 }

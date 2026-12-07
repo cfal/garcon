@@ -39,7 +39,7 @@ test('controller selection defaults to Rust and requires an executable', () => {
       process.env.GARCON_TEST_RUST_CONTROLLER_BINARY = notExecutable;
       if (process.platform !== 'win32') expect(() => controllerLaunch(root)).toThrow(notExecutable);
       process.env.GARCON_TEST_CONTROLLER = 'original';
-      expect(controllerLaunch(root).command).toEqual([process.execPath, 'legacy/server/main.ts']);
+      expect(() => controllerLaunch(root)).toThrow('Unknown controller: original');
       process.env.GARCON_TEST_CONTROLLER = 'invalid';
       expect(() => controllerLaunch(root)).toThrow('Unknown controller: invalid');
     } finally {
@@ -56,13 +56,13 @@ test('worker selection resolves the binary for serving and revealing credentials
     process.env.GARCON_TEST_RUST_COMBINED_BINARY = join(tmpdir(), `missing-garcon-${crypto.randomUUID()}`);
     expect(() => executorLaunch('.')).toThrow(process.env.GARCON_TEST_RUST_COMBINED_BINARY);
     process.env.GARCON_TEST_WORKER = 'original';
-    expect(executorLaunch('.').command).toEqual([process.execPath, 'legacy/server/main.ts', 'executor']);
+    expect(() => executorLaunch('.')).toThrow('Unknown worker: original');
     process.env.GARCON_TEST_WORKER = 'invalid';
     expect(() => executorLaunch('.')).toThrow('Unknown worker: invalid');
   });
 });
 
-test('CLI selection defaults to Rust while preserving explicit reference runs', () => {
+test('CLI selection defaults to Rust and rejects retired implementations', () => {
   withEnvironment({
     GARCON_TEST_CLI: undefined,
     GARCON_TEST_CONTROLLER: undefined,
@@ -71,15 +71,19 @@ test('CLI selection defaults to Rust while preserving explicit reference runs', 
   }, () => {
     expect([cliImplementation(), cliImplementation('controller'), cliImplementation('executor')]).toEqual(['rust', 'rust', 'rust']);
     process.env.GARCON_TEST_CONTROLLER = 'original';
-    expect(cliImplementation()).toBe('rust');
+    expect(() => cliImplementation()).toThrow('Unknown controller implementation: original');
+    expect(() => cliImplementation('controller')).toThrow('Unknown controller implementation: original');
+    delete process.env.GARCON_TEST_CONTROLLER;
     process.env.GARCON_TEST_WORKER = 'original';
-    expect(cliImplementation()).toBe('original');
+    expect(() => cliImplementation()).toThrow('Unknown executor implementation: original');
+    expect(() => cliImplementation('executor')).toThrow('Unknown executor implementation: original');
+    delete process.env.GARCON_TEST_WORKER;
     process.env.GARCON_TEST_RUST_CLI_BINARY = process.execPath;
     expect(cliCommand()).toEqual([process.execPath]);
     process.env.GARCON_TEST_RUST_CLI_BINARY = join(tmpdir(), `missing-garcon-${crypto.randomUUID()}`);
     expect(() => cliCommand()).toThrow(process.env.GARCON_TEST_RUST_CLI_BINARY);
     process.env.GARCON_TEST_CLI = 'original';
-    expect(cliCommand()[1]).toEndWith('legacy/cli/main.ts');
+    expect(() => cliCommand()).toThrow('Unknown cli implementation: original');
     process.env.GARCON_TEST_CLI = 'invalid';
     expect(() => cliImplementation()).toThrow('Unknown cli implementation: invalid');
   });

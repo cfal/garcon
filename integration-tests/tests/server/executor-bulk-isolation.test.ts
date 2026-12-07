@@ -1,8 +1,6 @@
 import { expect, test } from 'bun:test';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { discoverRuntime } from '../../../legacy/cli/discovery.js';
-import { GarconClient } from '../../../legacy/cli/garcon-client.js';
 import type { AgentTurnReceipt } from '../../../contract/agent-turn-receipt.js';
 import type { AgentStopResponse, ForkChatResponse } from '../../../contract/chat-command-contracts.js';
 import type { ExecutionGitResults } from '../../../contract/git-execution.js';
@@ -14,7 +12,7 @@ import type { TerminalCreateResponse, TerminalListResponse, TerminalStreamServer
 import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
 import { observePending, withBulkFixture } from '../../support/executor-bulk-fixture.js';
-import { cliConfigDir, cliImplementation } from '../../support/cli-fixture.js';
+import { cliConfigDir } from '../../support/cli-fixture.js';
 import { inspectCliContext, invokeCliProbe } from '../../support/ipc-cli-probe.js';
 
 for (const backend of remoteBackendsForTrace()) {
@@ -56,9 +54,7 @@ for (const backend of remoteBackendsForTrace()) {
       await client.patch(`/api/v1/executors/${executorId}`, { allowControllerCli: true });
       const role = 'executor';
       const configDir = cliConfigDir(fixture, role);
-      const original = cliImplementation(role) === 'original'
-        ? new GarconClient(await discoverRuntime({ configDir, runtime: role })) : null;
-      const pinned = original ? null : await inspectCliContext(fixture, role);
+      const pinned = await inspectCliContext(fixture, role);
 
       const turns = [];
       for (let index = 0; index < 8; index++) {
@@ -88,25 +84,21 @@ for (const backend of remoteBackendsForTrace()) {
         executorId, project, document, files: ['example.txt'], purpose: 'visible',
       }));
       const history = observePending(client.reloadChat(historyId));
-      const exported = observePending(original
-        ? original.getTranscriptExport({ chatId: historyId, format: 'markdown', exclusions: [] })
-        : invokeCliProbe<TranscriptExportResponse>(configDir, role, 'export', historyId));
+      const exported = observePending(invokeCliProbe<TranscriptExportResponse>(configDir, role, 'export', historyId));
       await Promise.all([
         bulk.waitForBytes('toTarget', before.toTarget + 100),
         bulk.waitForBytes('fromTarget', before.fromTarget + 100),
       ]);
 
       await client.ping();
-      if (original) expect(await original.verifyRuntime()).toBe(true);
-      else expect(await inspectCliContext(fixture, role)).toMatchObject({
-        target: executorId, controllerInstance: pinned!.controllerInstance, endpointGeneration: pinned!.endpointGeneration,
+      expect(await inspectCliContext(fixture, role)).toMatchObject({
+        target: executorId, controllerInstance: pinned.controllerInstance, endpointGeneration: pinned.endpointGeneration,
       });
       const receipt = { chatId: turns[0]!.chatId, turnId: turns[0]!.accepted.turnId };
-      expect(original ? await original.getTurnReceipt(receipt.chatId, receipt.turnId)
-        : await invokeCliProbe<AgentTurnReceipt>(configDir, role, 'receipt', receipt)).toMatchObject({ state: 'pending' });
+      expect(await invokeCliProbe<AgentTurnReceipt>(configDir, role, 'receipt', receipt)).toMatchObject({ state: 'pending' });
       expect(await client.post('/api/v1/git/quick-summary', { executorId, project })).toMatchObject({ status: 'ready' });
       const stop = { chatId: turns[0]!.chatId, clientRequestId: crypto.randomUUID() };
-      expect(original ? await original.stopChat(stop) : await invokeCliProbe<AgentStopResponse>(configDir, role, 'stop', stop))
+      expect(await invokeCliProbe<AgentStopResponse>(configDir, role, 'stop', stop))
         .toMatchObject({ outcome: 'interrupt-requested' });
       await turns[0]!.held.expectAbort();
       expect(await client.waitForTurnTerminal(turns[0]!.chatId, turns[0]!.accepted.turnId, { afterIndex: cursor }))
@@ -142,7 +134,7 @@ for (const backend of remoteBackendsForTrace()) {
       // Reverse bulk RPC can invoke forward primary work without holding its reply lane.
       const forkId = fixture.newChatId();
       const fork = { sourceChatId: historyId, chatId: forkId };
-      const forked = original ? await original.forkChat(fork) : await invokeCliProbe<ForkChatResponse>(configDir, role, 'fork', fork);
+      const forked = await invokeCliProbe<ForkChatResponse>(configDir, role, 'fork', fork);
       expect(forked.chat.id).toBe(forkId);
       expect((await client.getMessages(forkId)).lastOrdinal).toBeGreaterThanOrEqual(25);
       await client.delete('/api/v1/terminals', { terminalId: terminal.terminalId, requestId: 'synthetic-bulk-terminal-close' });

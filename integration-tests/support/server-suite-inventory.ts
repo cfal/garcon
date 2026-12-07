@@ -1,18 +1,24 @@
-import nativeCounterparts from '../../parity/suite-native-counterparts.json';
-import originalOnly from '../../parity/suite-original-only.json';
 import type { ExecutionBackend } from './execution-backend.js';
 
-const originalOnlyFiles = new Set([
-  'tests/server/agent-settings-migration.test.ts',
-  'tests/server/carryover-bootstrap-migration.test.ts',
-  'tests/server/chat-canvases-durability.test.ts',
-  'tests/server/provider-assignment-startup.test.ts',
-]);
+// Kept until the root inventory check no longer reads the old exclusion export.
+export const RUST_EXCLUDED_SERVER_SUITES: Readonly<Record<string, string>> = Object.freeze({});
 
-export const RUST_EXCLUDED_SERVER_SUITES: Readonly<Record<string, string>> = Object.freeze({
-  ...nativeCounterparts,
-  ...Object.fromEntries(originalOnly.filter(({ file }) => originalOnlyFiles.has(file))
-    .map(({ file, nativeCounterpart }) => [file, nativeCounterpart])),
+export const FIXTURE_ONLY_SUITES: Readonly<Record<string, string>> = Object.freeze({
+  'tests/server/antigravity-probes.test.ts': 'ACP probe wrapper supervision.',
+  'tests/server/antigravity-rejected-start-probe.test.ts': 'ACP probe behavior when startup is rejected.',
+  'tests/server/codex-fixture.test.ts': 'Scripted CLI fixture isolation.',
+  'tests/server/fake-chat-completions-model.test.ts': 'Fake model behavior.',
+  'tests/server/fake-claude-model.test.ts': 'Fake model behavior.',
+  'tests/server/git-fixture.test.ts': 'Git fixture isolation.',
+  'tests/server/ledger-publication-witness.test.ts': 'Synthetic ledger and socket histories exercise the witness checker without a server.',
+  'tests/server/live-claude-protocol-probe.test.ts': 'Pinned CLI probe harness.',
+  'tests/server/live-codex-credential-proxy.test.ts': 'Credential proxy test harness.',
+  'tests/server/live-codex-protocol-probe.test.ts': 'Pinned CLI probe harness.',
+  'tests/server/opencode-supervisor.test.ts': 'Scripted process supervisor.',
+  'tests/server/persisted-chat-support.test.ts': 'Persisted chat test helpers.',
+  'tests/server/reload-helper.test.ts': 'Transcript reload test helper.',
+  'tests/server/server-suite-inventory.test.ts': 'Integration lane inventory.',
+  'tests/server/ws-protocol-order-verifier.test.ts': 'Synthetic WebSocket frames exercise the live order verifier.',
 });
 
 export const DISTRIBUTION_SERVER_SUITES: Readonly<Record<string, string>> = Object.freeze({
@@ -46,54 +52,48 @@ export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze
   'executor-scripted-worker-replacement': 'Exercises a pending scripted provider turn and a fresh worker in both dial directions.',
   'permission-delivery-cleanup-precedence': 'Exercises a claimed permission and a history read fence on a scripted remote worker.',
   'runtime-base-path': 'Owns the root/nested mount and Local/remote transport matrix.',
-  'claude-scripted-steering-protocol': 'Direct pinned CLI protocol; no Garcon executor dispatch.',
-  'codex-schema-compatibility': 'Direct pinned CLI protocol; no Garcon executor dispatch.',
-  'codex-history-api': 'Direct pinned CLI history API; no Garcon executor dispatch.',
-  'codex-scripted-fork-projection-race': 'Coordinates two local Codex processes at the SQLite writer lock; exercised on both stacks.',
-  'codex-native-shutdown': 'Direct pinned CLI process cleanup; no Garcon executor dispatch.',
-  'pi-model-discovery': 'Direct pinned CLI catalog fixtures; no Garcon executor dispatch.',
-  'pi-session-projection': 'Compares native JSONL projection to the pinned Pi SDK.',
+  'codex-scripted-fork-projection-race': 'Coordinates two local Codex processes at the SQLite writer lock on a Local executor.',
+  'pi-model-discovery': 'Discovers pinned Pi CLI models from isolated Local installations.',
+  'session-name': 'Verifies committed title publication on Local.',
   ...Object.fromEntries([
     'account-credentials', 'garcon-cli-schedules', 'scheduled-prompt-toggles',
     'shell-agent', 'shell-search',
-    'api-provider-assignments', 'cross-executor-handoff', 'execution-worker-process', 'executor-admission', 'executor-app',
+    'api-provider-assignments', 'cross-executor-handoff', 'executor-admission', 'executor-app',
     'executor-bulk-isolation', 'executor-bulk-reconnect', 'executor-save-worker-restart',
-    'executor-cli-response-limits', 'executor-cli', 'executor-cli-loopback-proxy', 'executor-cli-management', 'executor-cli-targets',
+    'executor-cli', 'executor-cli-loopback-proxy', 'executor-cli-management', 'executor-cli-targets',
     'executor-config-updates',
     'executor-delete-cleanup', 'executor-files', 'executor-generation-settings',
     'executor-gh', 'executor-git-admission', 'executor-git-cancellation',
     'executor-git-generation', 'executor-git-normalization', 'executor-git-output-limits',
-    'executor-git-prefetch-cancellation', 'executor-git-concurrency',
-    'executor-git-symlinks', 'executor-git', 'executor-history-cancellation',
-    'executor-isolation', 'executor-launch-cancellation', 'executor-launch-reconnect', 'executor-path-preferences',
-    'executor-permission-reconnect', 'executor-project-base', 'executor-project-cancellation',
+    'executor-git-concurrency',
+    'executor-git-symlinks', 'executor-git',
+    'executor-isolation', 'executor-path-preferences',
+    'executor-project-base',
     'executor-projects', 'executor-provider-discovery', 'executor-proxy-url', 'executor-queue-reconnect',
-    'executor-reference-deletion', 'executor-resource-retention', 'executor-restart', 'executor-rpc-continuity',
-    'executor-retained-configuration', 'executor-scheduler-isolation',
+    'executor-reference-deletion', 'executor-restart', 'executor-rpc-continuity',
+    'executor-retained-configuration',
     'executor-scripted-permission-reconnect', 'executor-scripted-steer-reconnect',
-    'executor-session-setup', 'executor-shutdown', 'executor-shutdown-features',
-    'executor-terminal-pressure', 'executor-terminals', 'executor-ticket-defaults',
-    'executor-unknown-agent', 'git-input-boundaries', 'lazy-native-compaction',
+    'executor-shutdown', 'executor-shutdown-features',
+    'executor-terminals', 'executor-ticket-defaults',
+    'executor-unknown-agent', 'git-input-boundaries',
     'lazy-native-sessions', 'pull-request-reviews', 'shell-notes', 'shell-offline-fork', 'shell-schedules',
   ].map(name => [name, 'Owns its Local/remote fixtures or explicit transport/management matrix.'])),
   ...Object.fromEntries([
-    'agent-settings-migration', 'carryover-bootstrap-migration', 'scheduled-prompt-migration',
-    'provider-assignment-startup', 'auth-corrupt-state', 'cli-runtime-startup',
+    'scheduled-prompt-migration',
+    'auth-corrupt-state',
   ].map(name => [name, 'Seeds controller storage or tests process discovery/startup directly.'])),
   ...Object.fromEntries([
-    'chat-boards', 'chat-canvases', 'chat-canvases-durability', 'chat-reorder', 'chat-sort',
+    'chat-boards', 'chat-canvases', 'chat-reorder', 'chat-sort',
     'tickets', 'websocket-backpressure', 'websocket-payload-limit', 'websocket-request-validation',
   ].map(name => [name, 'Controller persistence, ordering or browser delivery; no runtime contract under test.'])),
   ...Object.fromEntries([
-    'antigravity-probes', 'codex-fixture', 'delegated-start-interleavings', 'fake-claude-model',
-    'opencode-supervisor', 'project-path-publication',
+    'antigravity-probes', 'codex-fixture', 'fake-claude-model',
+    'opencode-supervisor',
     'execution-backend', 'fake-chat-completions-model', 'fixture-auth', 'git-fixture', 'support-contract',
     'persisted-chat-support', 'reload-helper', 'live-claude-protocol-probe',
     'live-codex-protocol-probe', 'live-codex-credential-proxy',
-    'garcon-agent-command-reload', 'garcon-schedule-pipeline',
     'antigravity-rejected-start-probe',
   ].map(name => [name, 'Support-library or injected controller unit contract, not executor dispatch.'])),
-  'files-cancellation': 'Owns an HTTP server and a three-way service adapter matrix.',
   'ledger-fixture': 'Checks SQLite fixtures and native read/write interoperability on Local only.',
   'server-suite-inventory': 'Checks lane selection itself.',
   'ws-protocol-order-verifier': 'Checks the live client order verifier with synthetic socket frames.',
@@ -108,12 +108,11 @@ export function scanServerSuiteFiles(cwd: string): string[] {
 }
 
 export function selectServerSuites(
-  files: readonly string[], backend: ExecutionBackend, controller = process.env.GARCON_TEST_CONTROLLER ?? 'rust',
+  files: readonly string[], backend: ExecutionBackend, _controller?: string,
 ): string[] {
   return files.filter(file => {
     const name = serverSuiteName(file);
     return !Object.hasOwn(DISTRIBUTION_SERVER_SUITES, name)
-      && (controller !== 'rust' || !Object.hasOwn(RUST_EXCLUDED_SERVER_SUITES, file))
       && (backend === 'in-process' || !Object.hasOwn(SINGLE_RUN_SUITES, name));
   }).sort();
 }
