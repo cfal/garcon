@@ -720,10 +720,10 @@ continuations, three settled awaits deep, drained before the second callback.
 That is a real runtime difference, not a guarantee that independent work
 will run in the same order across executions.
 
-The [Local strict pilot](../../parity/evidence/458d54ebcf1a07a68e59c596ffda0e9420bd4505/local-receive-order-pilot.md)
+The Local strict pilot (`parity/evidence/458d54ebcf1a07a68e59c596ffda0e9420bd4505/local-receive-order-pilot.md`)
 found 29 stable and 4 unstable original titles. Native reordered 28 of the
-29 stable titles while the default projection matched. The
-[release follow-up at `2d5b424dd`](../../parity/evidence/458d54ebcf1a07a68e59c596ffda0e9420bd4505/local-receive-order-2d5b424dd.md)
+29 stable titles while the default projection matched. The release follow-up at
+`2d5b424dd` (`parity/evidence/458d54ebcf1a07a68e59c596ffda0e9420bd4505/local-receive-order-2d5b424dd.md`)
 matched 27 of 29 without changing the goldens. Across the seven-suite
 Local and remote survey, Bun itself changed order in 52 of 123 lane/title
 pairs. The [seven-suite integration snapshot](https://github.com/cfal/garcon/commit/1920bb3ec210696f79ff37e9e86c552dd52b4f29)
@@ -809,8 +809,8 @@ and read receipts retain their full multiplicity.
 is diagnostic after a terminal for the same correlated turn on the same chat and
 socket. It is reported with the turn and error, and left out of all projections
 before recording or comparing. A first failure or a second `agent-run-finished`
-stays compared. Rust must not publish the extra failure; see the
-[accepted one-terminal contract](../../parity/known-differences.md#release-and-transport-behavior).
+stays compared. Rust must not publish the extra failure; the accepted
+one-terminal contract was recorded in `parity/known-differences.md#release-and-transport-behavior`.
 
 **Search status (A3).** The first same-phase change arms a 250 ms timer.
 Later changes replace its pending value without resetting it. A phase
@@ -905,8 +905,8 @@ to be within 64 tokens per field with the same sign of `preTokens - postTokens`
 and keeps the first sample's literal values. Comparison applies both checks
 against the stored values, so exchanging the estimates fails even within
 the tolerance. The exception is keyed to the two suite names, the compaction
-row type, and these fields. New Pi suites need an explicit entry in
-[`pi-compaction-estimates.ts`](../../parity/src/pi-compaction-estimates.ts); other
+row type, and these fields. New Pi suites needed an explicit entry in
+`parity/src/pi-compaction-estimates.ts`; other
 suites compare the estimates exactly. Only broadcast rows are aligned.
 A compaction row in a reload reply would compare exactly; no golden records
 one today.
@@ -923,10 +923,10 @@ and the original itself does not consistently produce. Keep Tokio and fix
 contract failures at their owning boundaries.
 
 Consequences: Strict receive-order traces remain a discovery tool alongside
-ADR-020's existing checks. Classify each difference: fix contract failures;
-record harmless variations once under
-[Accepted interleaving](../../parity/known-differences.md#accepted-interleaving),
-not as per-title parity requirements. Passing a strict sample does not prove
+ADR-020's existing checks. Fix contract failures rather than setting per-title
+parity requirements for harmless variations. The historical comparison recorded
+those variations in `parity/known-differences.md#accepted-interleaving`.
+Passing a strict sample does not prove
 that other schedules preserve the contract; use held tests for the required
 order where possible.
 

@@ -707,7 +707,8 @@
           "workspace/carryover-transcripts/trash": "0700",
           "workspace/shares": "0700",
           "workspace/transcript-ledgers": "0700",
-          "workspace/transcript-ledgers/{{source-view.body.chatId}}": "0700"
+          "workspace/transcript-ledgers/{{source-view.body.chatId}}": "0700",
+          "config/.ipc": "0700"
         },
         "files": {
           "config/api-providers.json": {
@@ -2635,7 +2636,8 @@
           "workspace/transcript-ledgers/{{fork-at-old-watermark.body.chat.id}}": "0700",
           "workspace/transcript-ledgers/{{source-view.body.chatId}}": "0700",
           "workspace/transcript-ledgers/{{start-with-default-preambles.body.chat.id}}": "0700",
-          "workspace/transcript-ledgers/{{start-with-explicit-empty.body.chat.id}}": "0700"
+          "workspace/transcript-ledgers/{{start-with-explicit-empty.body.chat.id}}": "0700",
+          "config/.ipc": "0700"
         },
         "files": {
           "config/api-providers.json": {

@@ -1,9 +1,0 @@
-tests/server/chat-activity-recovery.test.ts
-tests/server/delegated-start-progress.test.ts
-tests/server/execution-backend.test.ts
-tests/server/execution-worker-process.test.ts
-tests/server/executor-delete-cleanup.test.ts
-tests/server/executor-reference-deletion.test.ts
-tests/server/executor-restart.test.ts
-tests/server/persistence-lifecycle.test.ts
-tests/server/repeated-agent-handoff.test.ts

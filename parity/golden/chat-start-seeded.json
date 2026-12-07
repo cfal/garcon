@@ -178,7 +178,8 @@
           "workspace/shares": "0700",
           "workspace/transcript-ledgers": "0700",
           "workspace/transcript-ledgers/{{start.body.chat.id}}": "0700",
-          "workspace/transcript-ledgers/{{start.body.chat.parentChatId}}": "0700"
+          "workspace/transcript-ledgers/{{start.body.chat.parentChatId}}": "0700",
+          "config/.ipc": "0700"
         },
         "files": {
           "config/api-providers.json": {

@@ -1,35 +1,57 @@
-import { writeFile } from 'node:fs/promises';
+import { Database } from 'bun:sqlite';
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { parseChatId } from '../../contract/chat-id.js';
 import { AssistantMessage } from '../../contract/chat-types.js';
 import { CHAT_MESSAGES_MAX_LIMIT } from '../../contract/chat-view.js';
+import { LedgerFixture, type LedgerRowDraft } from '../../integration-tests/support/ledger-fixture.js';
 import type { ParityDirectories } from './environment.js';
 
-export async function seedReplayPages({ workspaceDir }: ParityDirectories): Promise<void> {
-  const { TranscriptLedgerStore } = await import('../../legacy/server/controller/ledger/store.js');
-  const { transcriptViewId } = await import('../../legacy/server/controller/ledger/contracts.js');
-  const chatId = '1000000000000001';
-  const viewId = transcriptViewId('55555555-5555-4555-8555-555555555555');
-  const at = '2026-01-03T12:00:00.000Z';
-  const store = new TranscriptLedgerStore(join(workspaceDir, 'transcript-ledgers'), { now: () => at });
+const at = '2026-01-03T12:00:00.000Z';
+
+async function seedLedger(workspace: string, chatId: string, viewId: string, rows: readonly LedgerRowDraft[] = []): Promise<void> {
+  const root = join(workspace, 'transcript-ledgers');
+  const directory = join(root, parseChatId(chatId));
+  const path = join(directory, 'ledger.sqlite');
+  // The disk witness compares exact sqlite_master definitions in creation order.
+  const schema = await readFile(new URL('../fixtures/ledger-v3.sql', import.meta.url), 'utf8');
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await writeFile(path, '', { flag: 'wx', mode: 0o600 });
+  const db = new Database(path);
   try {
-    store.initializeCurrentView(chatId, { viewId, contentStartOrdinal: 1 });
-    store.append(chatId, viewId, Array.from({ length: CHAT_MESSAGES_MAX_LIMIT + 2 }, () => ({
-      kind: 'provider-row',
-      at,
-      message: new AssistantMessage(at, 'Synthetic equal reply.'),
-    })));
+    db.transaction(() => db.exec(schema))();
   } finally {
-    store.close();
+    db.close();
+  }
+  await chmod(path, 0o600);
+
+  const fixture = new LedgerFixture(root);
+  try {
+    fixture.initializeCurrentView(chatId, { viewId, createdAt: at, contentStartOrdinal: 1 });
+    if (rows.length) fixture.append(chatId, viewId, rows);
+  } finally {
+    fixture.close();
   }
 }
 
-export async function seedClaudeDrift({ workspaceDir, projectDir }: ParityDirectories): Promise<void> {
-  const { TranscriptLedgerStore } = await import('../../legacy/server/controller/ledger/store.js');
-  const { transcriptViewId } = await import('../../legacy/server/controller/ledger/contracts.js');
+export async function seedTranscriptViews({ workspaceDir }: ParityDirectories, views: Record<string, string>): Promise<void> {
+  for (const [chatId, viewId] of Object.entries(views)) await seedLedger(workspaceDir, chatId, viewId);
+}
+
+export async function seedReplayPages({ workspaceDir }: ParityDirectories): Promise<void> {
   const chatId = '1000000000000001';
-  const viewId = transcriptViewId('55555555-5555-4555-8555-555555555555');
+  const viewId = '55555555-5555-4555-8555-555555555555';
+  await seedLedger(workspaceDir, chatId, viewId, Array.from({ length: CHAT_MESSAGES_MAX_LIMIT + 2 }, () => ({
+    kind: 'provider-row',
+    at,
+    message: new AssistantMessage(at, 'Synthetic equal reply.'),
+  })));
+}
+
+export async function seedClaudeDrift({ workspaceDir, projectDir }: ParityDirectories): Promise<void> {
+  const chatId = '1000000000000001';
+  const viewId = '55555555-5555-4555-8555-555555555555';
   const agentSessionId = '11111111-1111-4111-8111-111111111111';
-  const at = '2026-01-03T12:00:00.000Z';
   const nativePath = join(workspaceDir, 'synthetic-native-history.jsonl');
   const nativeSession = { ownerId: 'claude', schemaVersion: 1, value: { path: nativePath, agentSessionId } };
   const committed = 'Synthetic assistant row already committed to the ledger.';
@@ -49,14 +71,8 @@ export async function seedClaudeDrift({ workspaceDir, projectDir }: ParityDirect
       carryOverMigrationQuarantine: null, parentChatId: null, lineage: null,
     },
   } }), { mode: 0o600 });
-  const store = new TranscriptLedgerStore(join(workspaceDir, 'transcript-ledgers'), { now: () => at });
-  try {
-    store.initializeCurrentView(chatId, { viewId, contentStartOrdinal: 1 });
-    store.append(chatId, viewId, [
-      { kind: 'session', at, detail: { agentSessionId, nativeSession, nativeSeedReceipt: null } },
-      { kind: 'provider-row', at, message: new AssistantMessage(at, committed) },
-    ]);
-  } finally {
-    store.close();
-  }
+  await seedLedger(workspaceDir, chatId, viewId, [
+    { kind: 'session', at, detail: { agentSessionId, nativeSession, nativeSeedReceipt: null } },
+    { kind: 'provider-row', at, message: new AssistantMessage(at, committed) },
+  ]);
 }

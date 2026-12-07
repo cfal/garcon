@@ -48,9 +48,7 @@ check the role split and other architectural constraints.
 | Performance | [Benchmarks](BENCHMARKS.md) and `garcon-bench` | Process, request and workload measurements. Measure `dist` builds on an otherwise idle host. |
 
 The [ledger conformance map](../../crates/garcon-ledger/tests/cts-coverage.md)
-maps transcript requirements to evidence. [Known differences](../../parity/known-differences.md)
-and [archived parity reports](../../parity/evidence/) document the port, not
-required comparisons for a current change.
+maps transcript requirements to evidence.
 
 <a id="open-questions"></a>
 

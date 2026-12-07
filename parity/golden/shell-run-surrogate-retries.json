@@ -292,7 +292,7 @@
               "permissionMode": "default",
               "preview": {
                 "firstMessage": "while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done",
-                "lastMessage": "# \udc01"
+                "lastMessage": "# �"
               },
               "processingPhase": "running",
               "projectPath": "{{projectDir}}",
@@ -707,7 +707,8 @@
           "workspace/transcript-ledgers": "0700",
           "workspace/transcript-ledgers/{{continuation-run.body.chat.id}}": "0700",
           "workspace/transcript-ledgers/{{fork-run.body.chat.id}}": "0700",
-          "workspace/transcript-ledgers/{{seed-source.body.chat.id}}": "0700"
+          "workspace/transcript-ledgers/{{seed-source.body.chat.id}}": "0700",
+          "config/.ipc": "0700"
         },
         "files": {
           "config/api-providers.json": {
@@ -887,7 +888,7 @@
                   "createdAt": "{{timestamp}}",
                   "firstMessage": "while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done",
                   "lastActivity": "{{timestamp}}",
-                  "lastMessage": "# \udc01",
+                  "lastMessage": "# �",
                   "source": "live",
                   "transcriptViewId": "{{uuid}}"
                 },
@@ -896,7 +897,7 @@
                   "createdAt": "{{timestamp}}",
                   "firstMessage": "while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done",
                   "lastActivity": "{{timestamp}}",
-                  "lastMessage": ": > direct-must-not-run; # \ud800",
+                  "lastMessage": ": > direct-must-not-run; # �",
                   "source": "live",
                   "transcriptViewId": "{{source-view.body.transcriptViewId}}"
                 }
@@ -1615,7 +1616,7 @@
                   "user-input",
                   "{{timestamp}}",
                   "direct-input",
-                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"direct-input\",\"message\":{\"content\":\": > direct-must-not-run; # \\ud800\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
+                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"direct-input\",\"message\":{\"content\":\": > direct-must-not-run; # �\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
                 ],
                 [
                   "{{uuid}}",
@@ -1748,7 +1749,7 @@
                   "user-input",
                   "{{timestamp}}",
                   "direct-input",
-                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"direct-input\",\"message\":{\"content\":\": > direct-must-not-run; # \\ud800\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
+                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"direct-input\",\"message\":{\"content\":\": > direct-must-not-run; # �\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
                 ],
                 [
                   "{{uuid}}",
@@ -1756,7 +1757,7 @@
                   "user-input",
                   "{{timestamp}}",
                   "fork-input",
-                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"fork-input\",\"message\":{\"content\":\"# \\udc01\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
+                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"fork-input\",\"message\":{\"content\":\"# �\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
                 ],
                 [
                   "{{uuid}}",
@@ -1873,7 +1874,7 @@
                   "user-input",
                   "{{timestamp}}",
                   "direct-input",
-                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"direct-input\",\"message\":{\"content\":\": > direct-must-not-run; # \\ud800\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
+                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"direct-input\",\"message\":{\"content\":\": > direct-must-not-run; # �\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
                 ],
                 [
                   "{{source-view.body.transcriptViewId}}",

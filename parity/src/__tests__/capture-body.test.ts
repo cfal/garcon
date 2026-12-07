@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { createServer, Socket, type AddressInfo } from 'node:net';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, spyOn, test } from 'bun:test';
-import { captureStep, textOrBytes, type Capture, type HeadLengthEvidence } from '../capture.js';
+import { captureStep, textOrBytes, type Capture } from '../capture.js';
 import type { StartedServer } from '../environment.js';
 import { mergeRuns } from '../golden.js';
 import { byteBody, InvalidHttpFraming, validateRange } from '../http-framing.js';
@@ -94,7 +94,7 @@ test('rejects a line break in a raw header value before sending the request', as
   await expect(captureStep(server, step, placeholders)).rejects.toThrow('Invalid character');
 });
 
-test('witnesses the HEAD and identity GET bytes at the same step without changing normal negotiation', async () => {
+test('captures HEAD representation headers with default and explicit negotiation', async () => {
   const bytes = Buffer.from(' { "label": "雪" }\n');
   const requests: string[][] = [];
   const probe = createServer(socket => {
@@ -114,20 +114,24 @@ test('witnesses the HEAD and identity GET bytes at the same step without changin
     const port = String((probe.address() as AddressInfo).port);
     const origin = `http://127.0.0.1:${port}`;
     const target = { ...server, port, origin, baseUrl: origin };
-    const step: ScenarioStep = { name: 'head', http: { method: 'HEAD', path: '/api/v1/app/settings' } };
-    const evidence = Promise.withResolvers<HeadLengthEvidence>();
-    const result = await captureStep(target, step, resolvePlaceholders(target, step, new Map(), new Date()), { head: evidence.resolve });
-    expect(result).toMatchObject({ body: { kind: 'empty' } });
+    const path = '/api/v1/app/settings';
+    const encoding = { 'Accept-Encoding': 'identity' };
+    const head = { status: 200, headers: { 'content-length': String(bytes.length) }, body: { kind: 'empty' } };
+    for (const http of [
+      { method: 'HEAD', path },
+      { method: 'HEAD', path, headers: encoding },
+      { method: 'GET', path, headers: encoding },
+    ] as const) {
+      const step: ScenarioStep = { name: 'request', http };
+      const result = await captureStep(target, step, resolvePlaceholders(target, step, new Map(), new Date()));
+      expect(result).toMatchObject(http.method === 'HEAD' ? head : { status: 200, body: { kind: 'json', value: { label: '雪' } } });
+    }
     expect(requests.map(lines => [lines[0], lines.find(line => line.startsWith('accept-encoding:'))])).toEqual([
       ['head /api/v1/app/settings http/1.1', 'accept-encoding: gzip'],
       ['head /api/v1/app/settings http/1.1', 'accept-encoding: identity'],
       ['get /api/v1/app/settings http/1.1', 'accept-encoding: identity'],
     ]);
     expect(requests.every(lines => lines.includes('authorization: bearer session-token'))).toBe(true);
-    const { head, identityHead, identityGet } = await evidence.promise;
-    expect(head.bodyBytes).toBe(0);
-    expect(identityHead).toEqual(head);
-    expect(Buffer.from(identityGet.bodyBase64, 'base64')).toEqual(bytes);
   } finally {
     await new Promise<void>(resolve => probe.close(() => resolve()));
   }

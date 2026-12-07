@@ -1,4 +1,4 @@
-import { captureStep, IncompleteWebSocketCapture, type Capture, type HeadLengthEvidence, type ReloadCaptureEvidence } from './capture.js';
+import { captureStep, IncompleteWebSocketCapture, type Capture, type ReloadCaptureEvidence } from './capture.js';
 import { startServer, type ServerBuild } from './environment.js';
 import { InvalidHttpFraming } from './http-framing.js';
 import { diskNormalizer, normalizeCapture, volatileValues, type Normalization } from './normalize.js';
@@ -14,7 +14,6 @@ export interface CaseRun {
   name: string;
   capture: Json;
   unresolvedPlaceholder?: string;
-  headLengthEvidence?: HeadLengthEvidence;
 }
 
 // Values the scenario fixed itself, in a seed, a path, or a request body: a
@@ -46,7 +45,7 @@ function fixedValues(scenario: Scenario): Normalization['fixed'] {
 // step stops the server and starts it again on the same directories. The last
 // case is what the server left in config/ and workspace/ after it stopped.
 export async function runScenario(repoRoot: string, build: ServerBuild, scenario: Scenario,
-  witnessHeads?: ReadonlySet<string>, witnessReload?: (step: string, evidence: ReloadCaptureEvidence) => Promise<void>): Promise<CaseRun[]> {
+  witnessReload?: (step: string, evidence: ReloadCaptureEvidence) => Promise<void>): Promise<CaseRun[]> {
   let server = await startServer(repoRoot, build, scenario.server);
   try {
     const runs: CaseRun[] = [];
@@ -84,13 +83,11 @@ export async function runScenario(repoRoot: string, build: ServerBuild, scenario
       }
       for (const [value, placeholder] of placeholders.carried) carried.set(value, placeholder);
       let capture: Json;
-      let headLengthEvidence: HeadLengthEvidence | undefined;
       let reloadEvidence: ReloadCaptureEvidence | undefined;
       try {
-        const raw = await captureStep(server, step, placeholders, {
-          ...(witnessHeads?.has(step.name) && { head: evidence => { headLengthEvidence = evidence; } }),
-          ...(witnessReload && { reload: evidence => { reloadEvidence = evidence; } }),
-        });
+        const raw = await captureStep(server, step, placeholders, witnessReload ? evidence => {
+          reloadEvidence = evidence;
+        } : undefined);
         captures.set(step.name, raw);
         if ('body' in raw && raw.body.kind === 'json') {
           for (const [value, placeholder] of responseIdentifiers(step.name, raw.body.value)) {
@@ -106,7 +103,7 @@ export async function runScenario(repoRoot: string, build: ServerBuild, scenario
       } finally {
         if (witnessReload && reloadEvidence) await witnessReload(step.name, reloadEvidence);
       }
-      runs.push({ name: step.name, capture, ...(headLengthEvidence && { headLengthEvidence }) });
+      runs.push({ name: step.name, capture });
     }
     // Deferred writes land on their own before the last stop, so the snapshot
     // shows what the server had written without a shutdown to flush it.

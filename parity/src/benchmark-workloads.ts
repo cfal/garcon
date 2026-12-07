@@ -12,13 +12,13 @@ import { FakeChatCompletionsModel, chatCompletionsText } from '../../integration
 import { GarconTestClient } from '../../integration-tests/support/garcon-client.js';
 import { startServer, type ServerBuild, type StartedServer } from './environment.js';
 
-interface Build { name: string; build: ServerBuild; controller: 'original' | 'rust' }
+interface Build { name: string; build: ServerBuild }
 interface Stats { cpuMicros: number; rssMiB: number; pids: number[] }
 interface Context {
   repoRoot: string;
   binaryDir: string;
   webBuildDir: string;
-  builds: Build[];
+  build: Build;
   repetitions: number;
   processTree(...roots: number[]): Stats;
   record(): Promise<unknown>;
@@ -379,10 +379,8 @@ async function longWorkloads(context: Context, build: Build, round: number): Pro
 
 const remoteBytes = 2 * 1024 * 1024;
 const terminalBytes = 1 * 1024 * 1024;
-type Worker = 'original' | 'rust';
-
-function remoteConfiguration(build: Build, worker: Worker): string {
-  return `${build.name} + ${worker === 'rust' ? 'Rust' : 'Bun'} worker`;
+function remoteConfiguration(build: Build): string {
+  return `${build.name} + Rust worker`;
 }
 
 function terminalEvent<K extends TerminalStreamServerMessage['type']>(type: K, attachmentId: string) {
@@ -390,9 +388,9 @@ function terminalEvent<K extends TerminalStreamServerMessage['type']>(type: K, a
     message.type === type && 'attachmentId' in message && message.attachmentId === attachmentId;
 }
 
-async function remoteWorkloads(context: Context, build: Build, worker: Worker, round: number): Promise<void> {
-  const env = { GARCON_TEST_CONTROLLER: build.controller,
-    GARCON_TEST_WORKER: worker, GARCON_TEST_RUST_CONTROLLER_BINARY: join(context.binaryDir, 'garcon-server'),
+async function remoteWorkloads(context: Context, build: Build, round: number): Promise<void> {
+  const env = { GARCON_TEST_CONTROLLER: 'rust',
+    GARCON_TEST_WORKER: 'rust', GARCON_TEST_RUST_CONTROLLER_BINARY: join(context.binaryDir, 'garcon-server'),
     GARCON_TEST_RUST_EXECUTOR_BINARY: join(context.binaryDir, 'garcon-executor'), GARCON_TEST_RUST_COMBINED_BINARY: '' };
   const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   const root = await mkdtemp(join(tmpdir(), 'garcon-bench-remote-'));
@@ -402,7 +400,7 @@ async function remoteWorkloads(context: Context, build: Build, worker: Worker, r
   const environment = { GARCON_TERMINAL_SHELL: '/bin/sh',
     GARCON_WEB_BUILD_DIR: context.webBuildDir };
   const backend = new ExecutionBackendFixture('remote-controller-dials', dirs, environment);
-  const configuration = remoteConfiguration(build, worker);
+  const configuration = remoteConfiguration(build);
   const key = (name: string): Key => ({ section: 'G', name, configuration, clients: 1, round });
   const file = 'benchmark.txt';
   const terminalFile = 'terminal-benchmark.txt';
@@ -505,21 +503,16 @@ async function measureFixture(context: Context, key: Key, run: (pending: Context
 }
 
 export async function measureWorkloads(context: Context, scope: 'all' | 'remote' = 'all'): Promise<void> {
+  const { build } = context;
   for (let round = 1; round <= context.repetitions; round++) {
-    for (let offset = 0; offset < context.builds.length; offset++) {
-      const build = context.builds[(round - 1 + offset) % context.builds.length]!;
-      if (scope === 'all') {
-        for (const [section, name, run] of [['D', 'Turns', turnWorkloads], ['E', 'Long chat and fan-out', longWorkloads]] as const) {
-          await measureFixture(context, { section, name, configuration: build.name, clients: 1, round },
-            (pending) => run(pending, build, round));
-        }
-      }
-      const workers = round % 2 ? ['original', 'rust'] as const : ['rust', 'original'] as const;
-      for (const worker of workers) {
-        await measureFixture(context, { section: 'G', name: 'Remote fixture', configuration: remoteConfiguration(build, worker), clients: 1, round },
-          (pending) => remoteWorkloads(pending, build, worker, round));
+    if (scope === 'all') {
+      for (const [section, name, run] of [['D', 'Turns', turnWorkloads], ['E', 'Long chat and fan-out', longWorkloads]] as const) {
+        await measureFixture(context, { section, name, configuration: build.name, clients: 1, round },
+          (pending) => run(pending, build, round));
       }
     }
+    await measureFixture(context, { section: 'G', name: 'Remote fixture', configuration: remoteConfiguration(build), clients: 1, round },
+      (pending) => remoteWorkloads(pending, build, round));
   }
 }
 
@@ -550,21 +543,18 @@ export function renderWorkloads(data: WorkloadData, repetitions: number): string
     '- The remote controller and worker share the host and connect over loopback. CPU and resident memory include both process trees. File reads use identity encoding and wait for bulk readiness. The terminal workload issues 16 consecutive 1 MiB transfers, each gated on receipt of the complete preceding transfer. The unpaced 2 MiB pilot detached under native terminal backpressure and is not a comparable timing.',
   ];
   const complete = groups(data.samples).filter((runs) => runs.length === repetitions);
-  const peer = (sample: Sample, stack: string) => `${stack}${sample.configuration.match(/ \+ .* worker$/)?.[0] ?? ''}`;
-  const comparable = complete.filter(([run]) => ['Bun original', 'Rust native'].every((stack) => complete.some(([other]) =>
-    other?.section === run!.section && other.name === run!.name && other.clients === run!.clients && other.configuration === peer(run!, stack))));
   const table = (section: Key['section']) => {
     lines.push('', `## ${headings[section]}`, '',
       '| Scenario | Clients | Configuration | Ops/run | Ops/s | MB/s | p50 (ms) | p99 (ms) | CPU/op (us) | RSS (MiB) |',
       '| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
-    for (const runs of comparable.filter(([run]) => run!.section === section)) {
+    for (const runs of complete.filter(([run]) => run!.section === section)) {
       const { name, clients, configuration } = runs[0]!;
       const stat = (compute: (sample: Sample) => number) => format(median(runs.map(compute)));
       lines.push(`| ${name} | ${clients} | ${configuration} | ${runs[0]!.operationMs.length} | ${stat((r) => r.operationMs.length * 1000 / r.elapsedMs)} | ${stat((r) => r.bytes / r.elapsedMs / 1000)} | ${stat((r) => median(r.operationMs))} | ${stat((r) => quantile(r.operationMs, 0.99))} | ${stat((r) => r.cpuMicros / r.operationMs.length)} | ${stat((r) => r.rssMiB)} |`);
     }
   };
   for (const section of ['B', 'C', 'D'] as const) table(section);
-  const streaming = comparable.filter(([run]) => run?.providerChunks);
+  const streaming = complete.filter(([run]) => run?.providerChunks);
   lines.push('', '### Streaming Throughput', '',
     '| Configuration | Model chunks/s | Durable assistant rows/s | Broadcast assistant rows/s | CPU/assistant row (us) |',
     '| --- | ---: | ---: | ---: | ---: |');
@@ -578,7 +568,7 @@ export function renderWorkloads(data: WorkloadData, repetitions: number): string
     'One separate browser socket probes at roughly 100 Hz while each measured workload runs; the CPU samples include this traffic. The table uses the median of run p99s and the largest observed round trip, not a pooled percentile.', '',
     '| Scenario | Configuration | Median p99 (ms) | Maximum (ms) | Pings across runs | Stall lines |',
     '| --- | --- | ---: | ---: | ---: | ---: |');
-  for (const runs of comparable.filter(([run]) => run!.section === 'E')) {
+  for (const runs of complete.filter(([run]) => run!.section === 'E')) {
     const { name, configuration } = runs[0]!;
     const probes = runs.filter((r) => r.probeMs.length);
     if (!probes.length) continue;

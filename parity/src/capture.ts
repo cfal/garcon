@@ -64,13 +64,6 @@ export interface CapturedExchange {
   body: CapturedBody;
 }
 
-type WireHead = { status: number; headers: Record<string, string>; bodyBytes: number };
-export interface HeadLengthEvidence {
-  head: WireHead;
-  identityHead: WireHead;
-  identityGet: { status: number; headers: Record<string, string>; bodyBase64: string };
-}
-
 export interface CapturedSocket {
   request: { path: string; auth: RequestAuth; protocols: string[]; activateChat?: string };
   opened: boolean;
@@ -103,8 +96,7 @@ function base64Url(input: string | Buffer): string {
   return Buffer.from(input).toString('base64url');
 }
 
-// A well-formed HS256 token signed with an unrelated secret. A port must
-// reject it exactly as the original does.
+// A well-formed HS256 token signed with an unrelated secret.
 function forgedToken(username: string): string {
   const header = base64Url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const now = Math.floor(Date.now() / 1000);
@@ -147,7 +139,7 @@ export function textOrBytes(bytes: Uint8Array, contentType: string): CapturedBod
   return { kind: 'text', value: text };
 }
 
-export function contractHeaders(headers: Headers): Record<string, string> {
+function contractHeaders(headers: Headers): Record<string, string> {
   const captured: Record<string, string> = {};
   for (const name of CONTRACT_HEADERS) {
     const value = headers.get(name);
@@ -158,7 +150,7 @@ export function contractHeaders(headers: Headers): Record<string, string> {
   return captured;
 }
 
-export function decodeBody(bytes: Uint8Array, encoding: string | null): Uint8Array {
+function decodeBody(bytes: Uint8Array, encoding: string | null): Uint8Array {
   if (bytes.length === 0) return bytes;
   switch (encoding) {
     case 'gzip': return gunzipSync(bytes);
@@ -192,7 +184,7 @@ async function rawHttpResponse(url: URL, method: string, headers: string[], body
 }
 
 async function captureHttp(server: StartedServer, step: HttpStep, placeholders: Placeholders,
-  signal = AbortSignal.timeout(30_000), witnessHead?: (evidence: HeadLengthEvidence) => void): Promise<CapturedExchange> {
+  signal = AbortSignal.timeout(30_000)): Promise<CapturedExchange> {
   const auth = step.auth ?? 'token';
   const headers = new Headers();
   for (const [name, value] of Object.entries(step.headers ?? {})) headers.set(name, expandPlaceholders(value, placeholders.values));
@@ -231,19 +223,6 @@ async function captureHttp(server: StartedServer, step: HttpStep, placeholders: 
       if (!headers.has('User-Agent')) headers.set('User-Agent', `Bun/${Bun.version}`);
     }
     response = await captureHeadResponse(target, [...headers, ...(raw ?? [])], signal);
-    if (witnessHead) {
-      // The regular replay request keeps its negotiation. The companion pair
-      // uses identical request headers and runs before the next scenario step.
-      const identity = [...headers, ...(raw ?? [])].filter(([name]) => name.toLowerCase() !== 'accept-encoding');
-      identity.push(['Accept-Encoding', 'identity']);
-      const head = await captureHeadResponse(target, identity, signal);
-      validateHeadHeaders(head.headers);
-      const get = await rawHttpResponse(target, 'GET', identity.flat(), undefined, signal);
-      const observedHead = ({ status, headers, bytes }: typeof response): WireHead =>
-        ({ status, headers: contractHeaders(headers), bodyBytes: bytes.length });
-      witnessHead({ head: observedHead(response), identityHead: observedHead(head),
-        identityGet: { status: get.status, headers: contractHeaders(get.headers), bodyBase64: get.bytes.toString('base64') } });
-    }
   } else if (raw) {
     const target = new URL(url);
     if (!hasHeader('host')) headers.set('Host', target.host);
@@ -480,7 +459,7 @@ async function waitForChatMetadata(server: StartedServer, step: HttpStep, placeh
 }
 
 export async function captureStep(server: StartedServer, step: ScenarioStep, placeholders: Placeholders,
-  witnesses?: { head?: (evidence: HeadLengthEvidence) => void; reload?: (evidence: ReloadCaptureEvidence) => void }): Promise<Capture> {
+  witnessReload?: (evidence: ReloadCaptureEvidence) => void): Promise<Capture> {
   if (step.http) {
     if (step.http.waitForModelRequest) {
       if (!server.waitForModelRequest) throw new Error('No held model turn to wait for');
@@ -501,7 +480,7 @@ export async function captureStep(server: StartedServer, step: ScenarioStep, pla
         await Bun.sleep(25);
       }
     }
-    if (!step.http.waitForTurnReceipt) return captureHttp(server, step.http, placeholders, undefined, witnesses?.head);
+    if (!step.http.waitForTurnReceipt) return captureHttp(server, step.http, placeholders);
     server.releaseModelResponse?.();
     const signal = AbortSignal.timeout(10_000);
     for (;;) {
@@ -511,5 +490,5 @@ export async function captureStep(server: StartedServer, step: ScenarioStep, pla
       await Bun.sleep(25);
     }
   }
-  return captureWebSocket(server, step.ws!, placeholders, witnesses?.reload);
+  return captureWebSocket(server, step.ws!, placeholders, witnessReload);
 }

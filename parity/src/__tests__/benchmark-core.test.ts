@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BENCHMARK_RAW_VERSION, readPreviousBenchmark } from '../benchmark-core.js';
+import { renderWorkloads, type WorkloadData } from '../benchmark-workloads.js';
 
 const metadata = { commit: 'benchmark-fixture', repetitions: 2 };
 const raw = { version: BENCHMARK_RAW_VERSION, metadata, load: [{ configuration: 'Rust native' }] };
@@ -18,10 +19,9 @@ async function importRaw(input: object) {
   }
 }
 
-test('refuses the previous three-stack benchmark format', async () => {
-  // Raw samples from before the front door was retired: no version, one of its three configurations.
-  const legacy = { metadata, load: [{ configuration: 'Default front door' }], fallback: [] };
-  await expect(importRaw(legacy)).rejects.toThrow('incompatible benchmark format');
+test('refuses the previous differential benchmark format', async () => {
+  const differential = { ...raw, version: 2, load: [...raw.load, { configuration: 'Bun original' }] };
+  await expect(importRaw(differential)).rejects.toThrow('incompatible benchmark format');
 });
 
 test('refuses current-format samples from a different build or method', async () => {
@@ -30,4 +30,16 @@ test('refuses current-format samples from a different build or method', async ()
 
 test('imports current-format samples from the same build and method', async () => {
   expect(await importRaw(raw)).toEqual(raw);
+});
+
+test('renders complete native workloads without a second stack', () => {
+  const native = {
+    section: 'G', name: 'Bulk lane file read', configuration: 'Rust native + Rust worker', clients: 1, round: 1,
+    operationMs: [25], elapsedMs: 25, bytes: 10, cpuMicros: 150, rssMiB: 12, peakRssMiB: null,
+    rssProbeCount: 0, providerChunks: 0, providerRows: 0, broadcastRows: 0, probeMs: [], stalls: [],
+  } satisfies WorkloadData['samples'][number];
+  const samples = [native, { ...native, round: 2 }, { ...native, name: 'Incomplete sample' }];
+  const report = renderWorkloads({ samples, omissions: [] }, 2).join('\n');
+  expect(report).toContain('| Bulk lane file read | 1 | Rust native + Rust worker |');
+  expect(report).not.toContain('Incomplete sample');
 });

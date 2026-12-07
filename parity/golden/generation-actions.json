@@ -85,9 +85,9 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Internal server error",
-            "errorCode": "INTERNAL_ERROR",
-            "retryable": true,
+            "error": "Request body must not be null",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
             "success": false
           }
         },
@@ -101,7 +101,7 @@
           "method": "POST",
           "path": "/api/v1/chats/title/generate"
         },
-        "status": 500
+        "status": 400
       },
       "noise": []
     },
@@ -276,7 +276,8 @@
           "workspace/carryover-transcripts/tmp": "0700",
           "workspace/carryover-transcripts/trash": "0700",
           "workspace/shares": "0700",
-          "workspace/transcript-ledgers": "0700"
+          "workspace/transcript-ledgers": "0700",
+          "config/.ipc": "0700"
         },
         "files": {
           "config/api-providers.json": {

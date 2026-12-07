@@ -175,7 +175,7 @@
               "permissionMode": "default",
               "preview": {
                 "firstMessage": "while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done",
-                "lastMessage": ": > handoff-must-not-run; # \ud800"
+                "lastMessage": ": > handoff-must-not-run; # �"
               },
               "processingPhase": "running",
               "projectPath": "{{projectDir}}",
@@ -449,7 +449,8 @@
           "workspace/transcript-ledgers": "0700",
           "workspace/transcript-ledgers/{{refuse-handoff.body.chat.id}}": "0700",
           "workspace/transcript-ledgers/{{run-replacement.body.chat.id}}": "0700",
-          "workspace/transcript-ledgers/{{seed-source.body.chat.id}}": "0700"
+          "workspace/transcript-ledgers/{{seed-source.body.chat.id}}": "0700",
+          "config/.ipc": "0700"
         },
         "files": {
           "config/api-providers.json": {
@@ -620,7 +621,7 @@
                   "createdAt": "{{timestamp}}",
                   "firstMessage": "while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done",
                   "lastActivity": "{{timestamp}}",
-                  "lastMessage": ": > handoff-must-not-run; # \ud800",
+                  "lastMessage": ": > handoff-must-not-run; # �",
                   "source": "live",
                   "transcriptViewId": "{{uuid}}"
                 },
@@ -1357,7 +1358,7 @@
                   "user-input",
                   "{{timestamp}}",
                   "shell-refuse-input",
-                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"shell-refuse-input\",\"message\":{\"content\":\": > handoff-must-not-run; # \\ud800\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
+                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"shell-refuse-input\",\"message\":{\"content\":\": > handoff-must-not-run; # �\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
                 ],
                 [
                   "{{uuid}}",
