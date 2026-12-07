@@ -393,6 +393,38 @@ mod tests {
         assert_eq!(clock.1.get(), 1);
     }
 
+    #[tokio::test]
+    async fn renders_local_date_in_the_configured_timezone() {
+        const MARKER: &str = "GARCON_TEST_RENDER_LOCAL_DATE";
+        if std::env::var_os(MARKER).is_none() {
+            let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+            command
+                .args(["--exact", "routes::scheduled_prompts::tests::renders_local_date_in_the_configured_timezone"])
+                .env("TZ", "America/Los_Angeles")
+                .env(MARKER, "1");
+            garcon_cases::child_test::run_passing_child_test(command).await;
+            return;
+        }
+
+        let clock = CountingClock(
+            ManualClock::new(date_parse("2030-01-02T01:00:00.000Z").unwrap()),
+            Cell::new(0),
+        );
+        let response = render_prompt(
+            &json!({
+                "chatId":"1000000000000001",
+                "prompt":"  {{chat_id}} {{current_date}} {{current_date_local}} \\{{chat_id}} {{unknown}}\n",
+            }),
+            &clock,
+        ).unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.body().as_deref().unwrap(),
+            br#"{"success":true,"chatId":"1000000000000001","expandedText":"  1000000000000001 2030-01-02 2030-01-01 {{chat_id}} {{unknown}}\n"}"#
+        );
+        assert_eq!(clock.1.get(), 1);
+    }
+
     #[test]
     fn rejects_malformed_or_oversized_template_expansion_before_any_schedule_operation() {
         let clock = ManualClock::default();

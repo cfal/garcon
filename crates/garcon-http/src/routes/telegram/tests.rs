@@ -456,8 +456,8 @@ async fn unconfigured_telegram_routes_match_the_original_server() {
         .run_until(async {
             replay(
                 "telegram",
-                include_str!("../../../../../parity/scenarios/telegram.json"),
-                include_str!("../../../../../parity/golden/telegram.json"),
+                include_str!("../../../tests/fixtures/scenarios/telegram.json"),
+                include_str!("../../../tests/fixtures/golden/telegram.json"),
                 29,
             )
             .await
@@ -471,8 +471,8 @@ async fn seeded_telegram_routes_match_the_original_server() {
         .run_until(async {
             replay(
                 "telegram-seeded",
-                include_str!("../../../../../parity/scenarios/telegram-seeded.json"),
-                include_str!("../../../../../parity/golden/telegram-seeded.json"),
+                include_str!("../../../tests/fixtures/scenarios/telegram-seeded.json"),
+                include_str!("../../../tests/fixtures/golden/telegram-seeded.json"),
                 14,
             )
             .await
@@ -486,8 +486,8 @@ async fn token_tests_without_a_saved_token_match_the_original_server() {
         .run_until(async {
             replay(
                 "telegram-token-test",
-                include_str!("../../../../../parity/scenarios/telegram-token-test.json"),
-                include_str!("../../../../../parity/golden/telegram-token-test.json"),
+                include_str!("../../../tests/fixtures/scenarios/telegram-token-test.json"),
+                include_str!("../../../tests/fixtures/golden/telegram-token-test.json"),
                 9,
             )
             .await

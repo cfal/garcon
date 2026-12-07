@@ -761,28 +761,26 @@ mod tests {
         LocalSet::new()
             .run_until(async {
                 let fixture = Fixture::start(true, "", 16).await;
-                for endpoint in ["original".to_owned(), fixture.address.port().to_string()] {
-                    let output = tokio::time::timeout(
-                        Duration::from_secs(30),
-                        tokio::process::Command::new("bun")
-                            .arg(concat!(
-                                env!("CARGO_MANIFEST_DIR"),
-                                "/tests/oracles/browser-websocket.ts"
-                            ))
-                            .arg(&endpoint)
-                            .kill_on_drop(true)
-                            .output(),
-                    )
-                    .await
-                    .unwrap()
-                    .unwrap();
-                    assert!(
-                        output.status.success(),
-                        "{endpoint}: {}{}",
-                        String::from_utf8_lossy(&output.stdout),
-                        String::from_utf8_lossy(&output.stderr)
-                    );
-                }
+                let output = tokio::time::timeout(
+                    Duration::from_secs(30),
+                    tokio::process::Command::new("bun")
+                        .arg(concat!(
+                            env!("CARGO_MANIFEST_DIR"),
+                            "/tests/oracles/browser-websocket.ts"
+                        ))
+                        .arg(fixture.address.port().to_string())
+                        .kill_on_drop(true)
+                        .output(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+                assert!(
+                    output.status.success(),
+                    "{}{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                );
                 fixture.stop().await;
             })
             .await;

@@ -1,0 +1,479 @@
+{
+  "cases": [
+    {
+      "name": "resolve-expired-link",
+      "expected": {
+        "status": 409,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram link expired or changed. Start a new link.",
+            "errorCode": "telegram_link_changed",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "token-blank",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "botToken is required",
+            "errorCode": "telegram_bot_token_required",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "clear-recipient",
+      "expected": {
+        "status": 200,
+        "body": {
+          "kind": "json",
+          "value": {
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {},
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "",
+                "pinnedProjectPaths": [],
+                "recentProjectPaths": []
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{projectDir}}",
+              "recentAgentSettings": [],
+              "telegram": {
+                "botFirstName": "Parity",
+                "botTokenAvailable": true,
+                "botUsername": "parity_bot",
+                "linkUrl": null,
+                "pendingLink": false,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {},
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "contextWindowTokens": 500000,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 0
+            },
+            "success": true
+          }
+        }
+      }
+    },
+    {
+      "name": "start-link",
+      "expected": {
+        "status": 200,
+        "body": {
+          "kind": "json",
+          "value": {
+            "linkUrl": "https://t.me/parity_bot?start=[..hex:32]",
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {},
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "",
+                "pinnedProjectPaths": [],
+                "recentProjectPaths": []
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{projectDir}}",
+              "recentAgentSettings": [],
+              "telegram": {
+                "botFirstName": "Parity",
+                "botTokenAvailable": true,
+                "botUsername": "parity_bot",
+                "linkUrl": "https://t.me/parity_bot?start=[..hex:32]",
+                "pendingLink": true,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {},
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "contextWindowTokens": 500000,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 0
+            },
+            "success": true
+          }
+        }
+      }
+    },
+    {
+      "name": "clear-token",
+      "expected": {
+        "status": 200,
+        "body": {
+          "kind": "json",
+          "value": {
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {},
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "",
+                "pinnedProjectPaths": [],
+                "recentProjectPaths": []
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{projectDir}}",
+              "recentAgentSettings": [],
+              "telegram": {
+                "botFirstName": null,
+                "botTokenAvailable": false,
+                "botUsername": null,
+                "linkUrl": null,
+                "pendingLink": false,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {
+                "notifications": {
+                  "telegram": {
+                    "enabled": false
+                  }
+                }
+              },
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "contextWindowTokens": 500000,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 1
+            },
+            "success": true
+          }
+        }
+      }
+    },
+    {
+      "name": "start-link-after-clear",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram bot token is not configured",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "resolve-expired-link~malformed-json",
+      "expected": {
+        "status": 409,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram link expired or changed. Start a new link.",
+            "errorCode": "telegram_link_changed",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "resolve-expired-link~non-ascii-json",
+      "expected": {
+        "status": 409,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram link expired or changed. Start a new link.",
+            "errorCode": "telegram_link_changed",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "token-blank~malformed-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Malformed JSON",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "token-blank~non-ascii-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "botToken is required",
+            "errorCode": "telegram_bot_token_required",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "start-link~malformed-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram bot token is not configured",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "start-link~non-ascii-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram bot token is not configured",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "start-link-after-clear~malformed-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram bot token is not configured",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "start-link-after-clear~non-ascii-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram bot token is not configured",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    }
+  ]
+}

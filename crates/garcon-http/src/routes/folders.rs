@@ -160,3 +160,48 @@ fn coerced_text(value: &Value) -> String {
     }
     trim(&js_string(ErrorInput::Json(value))).to_owned()
 }
+
+#[cfg(test)]
+mod tests {
+    use garcon_js::clock::ManualClock;
+    use serde_json::json;
+    use tokio::task::LocalSet;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn sanitizes_folder_filters_on_create_and_update() {
+        LocalSet::new().run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let workspace = root.path().to_str().unwrap();
+            let settings = SettingsStore::open(workspace, Default::default()).await.unwrap();
+            let clock = ManualClock::new(1_000);
+            let url = Url::parse("http://fixture.test/api/v1/app/folders").unwrap();
+            let create = mutate(&settings, &clock, Mutation::Create, &json!({
+                "name":" Important review ",
+                "filter":{
+                    "textTokens":[" bug ","",7],"tags":[" triage ",null],"agents":[" codex "],
+                    "models":[" gpt-5.4 ",false],"status":" unread ","ignored":["value"]
+                }
+            }), &url).await.unwrap();
+            assert_eq!(create.status(), StatusCode::OK);
+            let folder = &settings.folders()[0];
+            assert_eq!(folder.name, "Important review");
+            assert_eq!(folder.created_at, "1970-01-01T00:00:01.000Z");
+            assert_eq!(serde_json::to_value(&folder.filter).unwrap(), json!({
+                "textTokens":["bug"],"tags":["triage"],"agents":["codex"],"models":["gpt-5.4"],"status":"unread"
+            }));
+
+            let update = mutate(&settings, &clock, Mutation::Update, &json!({
+                "id":folder.id,
+                "filter":{"textTokens":[" one "],"tags":[" alpha ",""],"agents":[" codex "],
+                    "models":[" gpt-5 "],"status":"invalid"}
+            }), &url).await.unwrap();
+            assert_eq!(update.status(), StatusCode::OK);
+            let disk = SettingsStore::open(workspace, Default::default()).await.unwrap();
+            assert_eq!(serde_json::to_value(&disk.folders()[0].filter).unwrap(), json!({
+                "textTokens":["one"],"tags":["alpha"],"agents":["codex"],"models":["gpt-5"]
+            }));
+        }).await;
+    }
+}

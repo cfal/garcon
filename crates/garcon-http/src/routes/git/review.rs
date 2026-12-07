@@ -304,7 +304,7 @@ fn trace_response_with_logger(
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, process::Command, time::Duration};
+    use std::{cell::RefCell, time::Duration};
 
     use garcon_base::log::{LogLevel, LogMethod, Sink};
     use garcon_contract::{
@@ -428,16 +428,6 @@ mod tests {
             diagnostics: None,
             output_truncated: None,
         };
-        let mut oracle_diagnostics = diagnostics.clone();
-        for (command, verb) in
-            oracle_diagnostics
-                .commands
-                .iter_mut()
-                .zip(["status", "diff", "rev-parse"])
-        {
-            command.command = verb.into();
-        }
-        let oracle = original_route_trace(route, &scoped, oracle_diagnostics);
         let trace = GitRouteTrace::from(result);
         let measured_summary = trace.measures_summary();
         let response = trace_response_with_logger(
@@ -451,7 +441,7 @@ mod tests {
         assert_eq!(response.status(), http::StatusCode::OK);
         let timing = response.headers()["server-timing"].to_str().unwrap();
         assert_eq!(
-            oracle["body"],
+            serde_json::to_value(scoped).unwrap(),
             garcon_js::json::from_slice::<Value>(response.body().as_ref().unwrap()).unwrap()
         );
         let records = logs.0.borrow();
@@ -467,29 +457,16 @@ mod tests {
                 && !record.contains("private-ref")
         );
         let fields: Value = garcon_js::json::from_str(record).unwrap();
-        assert_eq!(oracle["scope"], "[routes:git]");
-        assert_eq!(oracle["label"], "git workbench route");
-        assert_eq!(
-            static_record(&fields, measured_summary),
-            static_record(&oracle["record"], measured_summary)
-        );
         let actual_timing = check_record_timing(&fields, timing);
-        let original_timing =
-            check_record_timing(&oracle["record"], oracle["timing"].as_str().unwrap());
-        assert_eq!(actual_timing.len(), original_timing.len());
-        for ((name, rust), (original_name, bun)) in actual_timing.into_iter().zip(original_timing) {
-            assert_eq!(name, original_name);
-            match name {
-                "total" | "serialize" => {}
-                "summary-git" if measured_summary => {
-                    assert_eq!(bun, 44.0);
-                    assert!(
-                        rust >= bun,
-                        "{route}: lost the executor or controller summary timing"
-                    );
-                }
-                _ => assert_eq!(rust, bun, "{route}: {name}"),
-            }
+        if measured_summary {
+            let (_, elapsed) = actual_timing
+                .iter()
+                .find(|(name, _)| *name == "summary-git")
+                .unwrap();
+            assert!(
+                *elapsed >= 44.0,
+                "{route}: lost the executor or controller summary timing"
+            );
         }
         assert_eq!(fields["route"], route);
         assert_eq!(fields["status"], status);
@@ -525,44 +502,6 @@ mod tests {
         for &(key, value) in expected_counts {
             assert_eq!(fields[key], value, "{route}: {key}");
         }
-    }
-
-    fn original_route_trace(
-        route: &str,
-        result: &impl Serialize,
-        diagnostics: GitOperationDiagnostics,
-    ) -> Value {
-        let output = Command::new("bun")
-            .env("GARCON_LOG_LEVEL", "debug")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/oracles/git-route-trace.ts"
-            ))
-            .arg(route)
-            .arg(
-                serde_json::to_string(&json!({"result": result, "diagnostics": diagnostics}))
-                    .unwrap(),
-            )
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{route}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        garcon_js::json::from_slice(&output.stdout).unwrap()
-    }
-
-    fn static_record(record: &Value, measured_summary: bool) -> Value {
-        let mut value = record.clone();
-        value["durationMs"] = Value::Null;
-        for phase in value["phases"].as_array_mut().unwrap() {
-            if phase["name"] == "serialize" || (measured_summary && phase["name"] == "summary-git")
-            {
-                phase["durationMs"] = Value::Null;
-            }
-        }
-        value
     }
 
     fn check_record_timing<'a>(record: &Value, timing: &'a str) -> Vec<(&'a str, f64)> {

@@ -139,7 +139,7 @@ fn reconnect_error(request: &ReconnectStateQueryRequest, diagnostic: &str) -> Se
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::Cell, path::Path, process::Command};
+    use std::{cell::Cell, path::Path};
 
     use garcon_chats::chat_processing_activity::{RunningChatSource, TurnReservationSource};
     use garcon_contract::queue_state::{QueueEntryKind, QueuePause, QueuePauseKind};
@@ -316,22 +316,8 @@ mod tests {
             vec![SNAPSHOT.into(), MISSING.into(), UNAVAILABLE.into()],
         );
         let bytes = handler.reconnect(&request, INSTANCE).await.unwrap();
-        let original = Command::new("bun")
-            .arg(
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../garcon-contract/tests/oracles/reconnect-state-producer.ts"),
-            )
-            .output()
-            .unwrap();
-        assert!(
-            original.status.success(),
-            "{}",
-            String::from_utf8_lossy(&original.stderr)
-        );
-        assert_eq!(
-            std::str::from_utf8(&bytes).unwrap(),
-            std::str::from_utf8(&original.stdout).unwrap().trim_end()
-        );
+        let original = include_str!("../../../garcon-contract/tests/fixtures/reconnect-state.json");
+        assert_eq!(std::str::from_utf8(&bytes).unwrap(), original.trim_end());
     }
 
     #[tokio::test]

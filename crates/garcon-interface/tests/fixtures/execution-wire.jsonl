@@ -1,0 +1,35 @@
+{"chatId":"fixture-chat","projectPath":"/work/repo","model":"fixture-model","permissionMode":"default","thinkingMode":"none","settings":{"ownerId":"codex","schemaVersion":1,"values":{}},"endpoint":null,"runId":"fixture-run","producerBinding":{"executorId":"fixture-executor","instanceId":"fixture-instance","integrationId":"codex","kind":"producer","id":"fixture-producer"},"submission":{"clientMessageId":null,"timestamp":"2026-11-20T00:00:00Z","presentation":{"origin":"cli","disclosure":"collapsed"}},"prompt":"Synthetic input","attachments":[{"kind":"image","data":"Zml4dHVyZQ==","name":null,"mimeType":"image/png"}],"carriedContext":{"prefix":"<carried-context version=\"3\">Synthetic fixture</carried-context>","summaryTruncated":true}}
+{"chatId":"fixture-chat","projectPath":"/work/repo","model":"fixture-model","permissionMode":"default","thinkingMode":"none","settings":{"ownerId":"codex","schemaVersion":1,"values":{}},"endpoint":null,"runId":"fixture-run","producerBinding":{"executorId":"fixture-executor","instanceId":"fixture-instance","integrationId":"codex","kind":"producer","id":"fixture-producer"},"agentSessionId":"fixture-session","nativeSession":{"ownerId":"codex","schemaVersion":1,"value":{"2":2,"10":10,"n":1,"big":9007199254740992,"exp21":1e+21,"zero":0}},"prompt":"Synthetic follow-up","attachments":[]}
+{"executorId":"fixture-executor","instanceId":"fixture-instance","integrationId":"codex","kind":"execution","id":"fixture-execution"}
+[{"agentSessionId":"fixture-session","status":null,"startedAt":null},{"agentSessionId":"fixture-other-session","status":"busy","startedAt":"2026-11-20T00:00:00Z"}]
+{"model":"fixture-model","permissionMode":"default","thinkingMode":"none","settings":{"ownerId":"codex","schemaVersion":1,"values":{}},"endpoint":null}
+{"args":["fixture-session",{"model":"fixture-model","permissionMode":"default","thinkingMode":"none","settings":{"ownerId":"codex","schemaVersion":1,"values":{}},"endpoint":null,"permissionModeExplicit":true},{"model":"fixture-model","permissionMode":"default","thinkingMode":"none","settings":{"ownerId":"codex","schemaVersion":1,"values":{}},"endpoint":null}]}
+{"chat":{"chatId":"fixture-chat","agentId":"codex","agentSessionId":"fixture-session","projectPath":"/work/repo","model":"fixture-model","nativeSession":{"ownerId":"codex","schemaVersion":1,"value":{"2":2,"10":10,"n":1,"big":9007199254740992,"exp21":1e+21,"zero":0}},"carryOverRevision":"fixture-revision","nativeSeedReceipt":{"agentSessionId":"fixture-session","placement":"user-prefix","format":"v3-xml","codeUnitLength":64,"sha256":"dbafb87c906eeabd5d92d5523a40e4bbcc4fad71e22868918ba147a81ec03336"},"settings":{"ownerId":"codex","schemaVersion":1,"values":{}}},"nextProjectPath":"/work/other"}
+{"preparation":{"executorId":"fixture-executor","instanceId":"fixture-instance","integrationId":"codex","kind":"project-path-preparation","id":"fixture-project-path-preparation"}}
+{"preparation":{"executorId":"fixture-executor","instanceId":"fixture-instance","integrationId":"codex","kind":"project-path-preparation","id":"fixture-project-path-preparation"},"nativeSession":null}
+{"preparation":{"executorId":"fixture-executor","instanceId":"fixture-instance","integrationId":"codex","kind":"project-path-preparation","id":"fixture-project-path-preparation"},"nativeSession":{"ownerId":"codex","schemaVersion":1,"value":{"2":2,"10":10,"n":1,"big":9007199254740992,"exp21":1e+21,"zero":0}}}
+null
+{"kind":"provider-reference","value":"fixture-native-source"}
+{"selectionLabel":"Fixture format","inputFormatByModel":{"fixture-model":"plain"}}
+{"fileMimeTypes":"any","inlineTextMaxBytes":4096}
+{"ready":false,"reason":"Synthetic unavailability"}
+{"strict":true,"requireNativeDiscovery":true}
+{"models":[{"value":"fixture-model","label":"Fixture model","supportsImages":false}],"defaultModel":"fixture-model","requiresStrictModelDiscovery":false,"generation":{"priority":2,"model":"fixture-model"}}
+{"scope":{"kind":"chat","recordId":"fixture-chat","selectedAgentId":"codex"},"model":"legacy-model"}
+{"chatId":"fixture-chat","projectPath":"/work/repo","model":"fixture-model","agentSessionId":null,"legacyNativePath":"/work/fixture-history","legacyValues":{"fixture":{"2":2,"10":10,"n":1,"big":9007199254740992,"exp21":1e+21,"zero":0}}}
+{"scope":{"kind":"chat","recordId":"fixture-chat","selectedAgentId":"codex"},"legacyValues":{"fixture":{"2":2,"10":10,"n":1,"big":9007199254740992,"exp21":1e+21,"zero":0}}}
+{"scope":{"kind":"execution-defaults","recordId":"global","selectedAgentId":null},"legacyValues":{"fixture":{"2":2,"10":10,"n":1,"big":9007199254740992,"exp21":1e+21,"zero":0}}}
+{"authenticated":true,"canReauth":false,"label":"Fixture login","source":"cli"}
+{"launched":true,"alreadyRunning":false,"sessionId":"login-fixture","deviceAuth":{"url":"https://example.invalid","needsCode":true}}
+{"submitted":true,"sessionId":"login-fixture"}
+{"state":"running","running":true,"sessionId":"login-fixture","completionPending":false}
+[{"name":"fixture","source":"command","description":"Synthetic command"}]
+{"chatId":"fixture-chat","agentSessionId":"fixture-session","nativeSession":{"ownerId":"codex","schemaVersion":1,"value":{"2":2,"10":10,"n":1,"big":9007199254740992,"exp21":1e+21,"zero":0}},"producerBinding":{"executorId":"fixture-executor","instanceId":"fixture-instance","integrationId":"codex","kind":"producer","id":"fixture-producer"},"expectedRunId":"fixture-run"}
+{"executorId":"fixture-executor","instanceId":"fixture-instance","integrationId":"codex","kind":"steer-target","id":"fixture-steer-target"}
+{"chatId":"fixture-chat","projectPath":"/work/repo","agentSessionId":"fixture-session","nativeSession":{"ownerId":"codex","schemaVersion":1,"value":{"2":2,"10":10,"n":1,"big":9007199254740992,"exp21":1e+21,"zero":0}},"target":{"executorId":"fixture-executor","instanceId":"fixture-instance","integrationId":"codex","kind":"steer-target","id":"fixture-steer-target"},"input":"Synthetic steer","clientMessageId":"fixture-message"}
+{"kind":"accepted"}
+{"kind":"rejected","reason":"turn-changed","message":"Synthetic rejection"}
+{"kind":"failed","outcome":"unknown","message":"Synthetic uncertainty"}
+{"apiProviderId":"fixture-provider","endpointId":"main","providerLabel":"Fixture","protocol":"openai-compatible","baseUrl":"https://example.invalid","model":"fixture-model","isLocal":false,"capabilities":null,"headers":{},"credential":null}
+{"prompt":"Synthetic query","model":"fixture-model","thinkingMode":"none","timeoutMs":1000.5,"settings":{"ownerId":"codex","schemaVersion":1,"values":{}},"endpoint":{"apiProviderId":"fixture-provider","endpointId":"main","providerLabel":"Fixture","protocol":"openai-compatible","baseUrl":"https://example.invalid","model":"fixture-model","isLocal":false,"capabilities":null,"headers":{},"credential":null}}
+{"ownerId":"codex","schemaVersion":1,"value":{"2":2,"10":10,"n":1,"big":9007199254740992,"exp21":1e+21,"zero":0}}

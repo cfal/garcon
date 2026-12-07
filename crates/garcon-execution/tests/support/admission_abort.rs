@@ -1,5 +1,3 @@
-use std::process::Command;
-
 use garcon_base::errors::abort_error;
 use garcon_execution::{
     chat_command_settlement::ChatCommandSettlement,
@@ -137,14 +135,9 @@ async fn initial_input_does_not_read_control_during_the_coordinators_first_poll(
 
 #[tokio::test]
 async fn cancelled_start_command_receipts_match_bun() {
-    let oracle = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/coordinator-oracle.ts");
-    let result = Command::new("bun").arg(oracle).output().unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    let expected: [Value; 3] = garcon_js::json::from_slice(&result.stdout).unwrap();
+    let expected: [Value; 3] =
+        garcon_js::json::from_str(include_str!("../fixtures/cancelled-start-receipts.json"))
+            .unwrap();
     LocalSet::new()
         .run_until(async {
             for (cause, expected) in ["stop", "shutdown", "deletion"].into_iter().zip(expected) {

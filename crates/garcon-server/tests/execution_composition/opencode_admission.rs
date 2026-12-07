@@ -1,6 +1,6 @@
 //! Compares stored Local OpenCode cancellation receipts with Bun.
 
-use std::{error::Error, path::Path, process::Command, rc::Rc};
+use std::{error::Error, rc::Rc};
 
 use garcon_agent_opencode::agents::opencode::{
     opencode::OpenCodeRuntime,
@@ -125,15 +125,9 @@ async fn cancelled_receipt(operation: Operation, reason: &str, shutting_down: bo
 
 #[tokio::test]
 async fn cancelled_opencode_admission_receipts_match_bun() {
-    let oracle =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/opencode-admission-oracle.ts");
-    let bun = Command::new("bun").arg(oracle).output().unwrap();
-    assert!(
-        bun.status.success(),
-        "{}",
-        String::from_utf8_lossy(&bun.stderr)
-    );
-    let expected: [[Value; 3]; 3] = garcon_js::json::from_slice(&bun.stdout).unwrap();
+    let expected: [[Value; 3]; 3] =
+        garcon_js::json::from_str(include_str!("../fixtures/opencode-admission-receipts.json"))
+            .unwrap();
     let reasons = [
         ("Turn interrupted by the user", false),
         ("Turn interrupted because the server is shutting down", true),

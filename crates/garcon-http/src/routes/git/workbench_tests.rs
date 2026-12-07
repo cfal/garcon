@@ -322,20 +322,10 @@ async fn assert_failed_git_body_reaches_outer_handler() {
     use garcon_base::log::create_logger;
     use std::io;
 
-    let oracle = tokio::process::Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/git-body-read-error.ts"
-        ))
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        oracle.status.success(),
-        "{}",
-        String::from_utf8_lossy(&oracle.stderr)
-    );
-    let expected: Value = garcon_js::json::from_slice(&oracle.stdout).unwrap();
+    let expected: Value = garcon_js::json::from_str(include_str!(
+        "../../../tests/fixtures/git-body-read-error.json"
+    ))
+    .unwrap();
     assert_eq!(
         expected,
         json!({"status": 500, "body": {

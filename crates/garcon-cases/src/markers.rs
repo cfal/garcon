@@ -1,4 +1,4 @@
-//! The markers of `parity/src/unit/encode.ts`: how a recording writes
+//! The markers of the recording encoder: how a recording writes
 //! the values JSON cannot hold. A marker is an object whose `$` key names the
 //! kind; a plain object that has a `$` property is wrapped in an `object`
 //! marker, so the two are never confused.
