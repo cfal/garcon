@@ -56,9 +56,11 @@ pub type BuildEnv = Rc<dyn Fn(&AcpExecutionRequest) -> ExecutorResult<AcpChildEn
 pub type BuildPrompt = Rc<dyn Fn(&AcpExecutionRequest) -> ExecutorResult<AcpPrompt>>;
 pub type ResolveNativePath = Rc<dyn Fn(&str) -> Option<String>>;
 
+pub type ResolveCommand = Rc<dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<String>>>;
+
 pub struct AcpAgentPolicy {
     pub agent_id: String,
-    pub command: Rc<dyn Fn() -> ExecutorResult<String>>,
+    pub command: ResolveCommand,
     pub args: Option<Vec<String>>,
     pub abort_strategy: AcpAbortStrategy,
     pub steering: Option<Rc<dyn AcpSteeringProtocol>>,
@@ -77,7 +79,7 @@ impl AcpAgentPolicy {
         let command = command.into();
         Self {
             agent_id: agent_id.into(),
-            command: Rc::new(move || Ok(command.clone())),
+            command: Rc::new(move || Box::pin(std::future::ready(Ok(command.clone())))),
             args: None,
             abort_strategy: AcpAbortStrategy::default(),
             steering: None,

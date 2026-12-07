@@ -32,7 +32,8 @@ use super::{
     process_input_failure::{PromptInputExitFailure, exit_code_after_input_failure},
 };
 use crate::{
-    shared::single_query_input::capture_single_query_input_failure, spawn_failure::spawn_failure,
+    shared::single_query_input::capture_single_query_input_failure,
+    spawn_failure::spawn_failure_async,
 };
 
 #[derive(Clone, Copy)]
@@ -41,13 +42,13 @@ pub enum CommandStdin {
     Null,
 }
 
-pub fn spawn_command(
+pub async fn spawn_command(
     binary: &str,
     child_path: Option<&OsStr>,
     stdin: CommandStdin,
     configure: impl Fn(&mut Command),
 ) -> ExecutorResult<Child> {
-    spawn_with_child_path(binary, child_path, |command| {
+    match spawn_with_child_path(binary, child_path, |command| {
         configure(command);
         command
             .stdin(match stdin {
@@ -57,8 +58,10 @@ pub fn spawn_command(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-    })
-    .map_err(|error| spawn_failure(binary, error).into())
+    }) {
+        Ok(child) => Ok(child),
+        Err(error) => Err(spawn_failure_async(binary, error).await.into()),
+    }
 }
 
 pub async fn collect_output(

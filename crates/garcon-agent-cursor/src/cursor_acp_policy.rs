@@ -42,7 +42,7 @@ pub fn create_cursor_acp_policy(
     let mut policy = AcpAgentPolicy::new(CURSOR_AGENT_ID, "cursor-agent");
     policy.command = Rc::new({
         let config = config.clone();
-        move || config.binary()
+        move || Box::pin(std::future::ready(config.binary()))
     });
     policy.args = Some(vec!["acp".into()]);
     policy.abort_strategy = AcpAbortStrategy::ProcessRestart;

@@ -54,7 +54,7 @@ pub async fn run_antigravity_single_query(
         |signal| async move {
             let query = AcpSingleQueryOptions {
                 spawn: AcpSpawnSpec {
-                    command: config.binary()?,
+                    command: config.binary_async().await?,
                     args: vec!["acp".into()],
                     cwd: options.project_path,
                     env: child_environment(config, &Default::default())?,
