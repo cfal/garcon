@@ -3,10 +3,8 @@
 Garcon's controller serves the browser API and owns workspace state. Execution
 runs either in the same process through the Local executor or on a remote
 executor. Rust is the sole product implementation and behavioral authority.
-[ADR-036](DECISIONS.md#adr-036-freeze-the-typescript-reference-and-end-differential-parity)
-freezes the TypeScript server, providers and CLI in `legacy/`. Implement
-changes in `crates/` and update `contract/` and `web/` when shared DTOs or UI
-change. A matching legacy implementation or re-recording is not required.
+Implement changes in `crates/` and update `contract/` and `web/` when
+shared DTOs or UI change.
 
 ## Binaries
 
@@ -26,7 +24,7 @@ for the two authenticated lanes.
 
 Use the pinned [Rust toolchain](../../rust-toolchain.toml) and a C toolchain for
 native dependencies. Use the Bun version pinned by CI (currently 1.4.3) for
-the web build and test tooling, including retained legacy fixtures. Bun is
+the web build and test tooling, including native scenario fixtures. Bun is
 not required to run the native server.
 
 From the repository root, install the JavaScript dependencies and build the
@@ -140,8 +138,7 @@ that exercises the behavior, then run the relevant boundary checks:
 - **Scenario replay:** With a release build in the default target directory,
   run `bun run parity:replay:native` from the repository root. The scenarios
   pin HTTP, WebSocket and on-disk behavior. A green replay does not cover
-  behavior outside its scenarios. Original replay and `parity:record` are
-  not part of native verification.
+  behavior outside its scenarios.
   See [the parity CLI](../../parity/cli.ts) for custom binaries and reports.
 - **Native integration:** Build the release binaries and install the
   integration test dependencies. Run the relevant suites on Local

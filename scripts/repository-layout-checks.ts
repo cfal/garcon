@@ -76,8 +76,6 @@ const historical = new Map<string, ReadonlySet<string>>([
     'server/controller/agents/__tests__/cross-executor-handoff.test.ts',
     'server/controller/settings/__tests__/generation-executor-selection.test.ts',
   ])],
-  ['docs/rust/DECISIONS.md', new Set(['server', 'server-agents', 'cli'])],
-  ['docs/rust/research/sqlite.md', new Set(['server', 'server-agents'])],
 ]);
 
 export function liveLayoutSites(file: string, source: string): PathSite[] {

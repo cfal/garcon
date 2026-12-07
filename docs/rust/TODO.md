@@ -3,31 +3,8 @@
 [#1075](https://github.com/cfal/garcon/pull/1075) shipped the Rust server without a TypeScript fallback.
 [DECISIONS.md](DECISIONS.md) records that history and [ADR-036](DECISIONS.md#adr-036-freeze-the-typescript-reference-and-end-differential-parity) sets the policy for the work below.
 
-## Milestone 2: Legacy Deletion and Native Packaging
+## Native Packaging
 
-- Decouple the 153 Rust test files identified as depending on the Bun
-  reference. Use synthetic inputs and independent expected results for pure
-  conversions; use native invariant tests or executable peers for process,
-  timing, IPC, and durability behavior. Keep shared wire tests and fake
-  providers that do not import the reference.
-- Decouple the 122 identified files in [integration-tests](../../integration-tests/):
-  move shared fixtures into its support layer, replace TypeScript preload
-  faults with native witnesses, and exercise Pi model discovery against
-  the native API with the pinned CLI.
-- Replace the two remaining web and contract test imports of legacy code
-  with synthetic wire fixtures, and make [the release canary](../../scripts/smoke-canary.ts)
-  seed and verify an isolated workspace without legacy imports.
-- Promote the [129 scenarios and their goldens](MAP.md#end-to-end-verification)
-  to native-canonical regression coverage. Preserve raw HTTP and WebSocket,
-  restart, and post-shutdown disk checks, including cases currently seeded
-  through the reference. Verify the retained baseline and a planted wire or
-  disk mismatch before removing roughly 163 MiB of differential `parity/`
-  data and tooling.
-- Rehearse a clean checkout without either retired directory. Replace
-  remaining package, Docker, CI, and test inventory dependencies. Remove
-  the legacy revision mirror without weakening executor wire review.
-  Verify native suites, packaging, and the v0.4.2 upgrade path on a
-  synthetic workspace, then delete `legacy/` and differential tooling.
 - Add `crates/garcon-xtask` and `cargo xtask dist` for Bun-free Rust
   packaging of binaries and prebuilt web assets. Bun remains for the web
   build, shared TypeScript contracts, and integration tooling.
