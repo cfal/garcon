@@ -27,7 +27,7 @@ use garcon_agents_common::{
         },
         shared_probe::{InFlightProbes, SharedProbe, shared_probe},
     },
-    spawn_failure::spawn_failure,
+    spawn_failure::spawn_failure_async,
 };
 use garcon_base::{
     errors::{ErrorInput, abort_error_with_message, js_string},
@@ -518,7 +518,7 @@ impl PiRpcRuntime {
         let (binary, args) = argv.split_first().ok_or("Pi CLI command is empty")?;
         let env = build_pi_cli_env(request.env_overrides.as_ref());
         let path = env.get("PATH").map(OsStr::new);
-        let mut proc = spawn_with_child_path(binary, path, |command| {
+        let mut proc = match spawn_with_child_path(binary, path, |command| {
             command
                 .args(args)
                 .current_dir(&request.project_path)
@@ -528,8 +528,10 @@ impl PiRpcRuntime {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .kill_on_drop(true);
-        })
-        .map_err(|error| spawn_failure(binary, error))?;
+        }) {
+            Ok(child) => child,
+            Err(error) => return Err(spawn_failure_async(binary, error).await.into()),
+        };
         let stdin = proc
             .stdin
             .take()

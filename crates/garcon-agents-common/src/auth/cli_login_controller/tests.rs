@@ -28,6 +28,12 @@ impl AgentLogger for Logger {
     }
 }
 
+fn sync_command(
+    command: impl Fn() -> ExecutorResult<CliLoginCommand> + 'static,
+) -> Rc<ResolveLoginCommand> {
+    Rc::new(move || Box::pin(std::future::ready(command())))
+}
+
 fn options(logger: Rc<Logger>) -> CliLoginControllerOptions {
     let mut opts = CliLoginControllerOptions::new(
         || {
@@ -100,6 +106,75 @@ fn fake_controller(
 
 const URL_LINE: &[u8] = b"Open https://auth.example/login\n";
 
+#[tokio::test]
+async fn dropping_launch_during_command_resolution_releases_the_login_slot() {
+    LocalSet::new()
+        .run_until(async {
+            let (mut fixture, process) = fixture();
+            let first = Cell::new(true);
+            let mut opts = options(Rc::new(Logger::default()));
+            opts.command = Rc::new(move || {
+                let held = first.replace(false);
+                Box::pin(async move {
+                    if held {
+                        std::future::pending::<()>().await;
+                    }
+                    Ok(CliLoginCommand {
+                        executable: "synthetic-cli".into(),
+                        args: vec!["login".into()],
+                    })
+                })
+            });
+            let controller = fake_controller(process, opts);
+            let mut launching = Box::pin(controller.launch());
+            assert!(futures::poll!(&mut launching).is_pending());
+            assert!(matches!(
+                controller.status(None),
+                AgentAuthLoginStatus::Running { .. }
+            ));
+
+            drop(launching);
+            assert!(matches!(
+                controller.status(None),
+                AgentAuthLoginStatus::Idle { .. }
+            ));
+            assert!(matches!(
+                controller.status(Some("synthetic-attempt-1")),
+                AgentAuthLoginStatus::Failed { error, .. } if error == SESSION_FAILED_ERROR
+            ));
+
+            fixture.stdout.write_all(URL_LINE).await.unwrap();
+            let retry = controller.launch().await.unwrap();
+            assert!(retry.launched && !retry.already_running);
+            assert_eq!(retry.session_id, "synthetic-attempt-2");
+            fixture.exit.borrow_mut().take().unwrap().send(0).unwrap();
+            controller.stop().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn dropping_launch_after_spawn_terminates_the_login_process() {
+    LocalSet::new()
+        .run_until(async {
+            let (fixture, process) = fixture();
+            let controller = fake_controller(process, options(Rc::new(Logger::default())));
+            let mut launching = Box::pin(controller.launch());
+            assert!(futures::poll!(&mut launching).is_pending());
+            assert_eq!(fixture.kills.get(), 0);
+
+            drop(launching);
+            assert_eq!(fixture.kills.get(), 1);
+            assert!(matches!(
+                controller.status(None),
+                AgentAuthLoginStatus::Idle { .. }
+            ));
+            fixture.exit.borrow_mut().take().unwrap().send(0).unwrap();
+            controller.stop().await.unwrap();
+        })
+        .await;
+}
+
 #[test]
 fn recorded_login_parsers_match() {
     replay(
@@ -165,7 +240,7 @@ async fn propagates_lazy_command_and_environment_read_failures_in_both_login_mod
                     });
                     let mut opts = options(Rc::new(Logger::default()));
                     opts.mode = mode;
-                    opts.command = Rc::new({
+                    opts.command = sync_command({
                         let reader = reader.clone();
                         move || {
                             Ok(CliLoginCommand {
@@ -417,7 +492,7 @@ async fn drains_real_process_pipes_after_the_url_and_retries_without_closing_std
         let (succeeded, wait_succeeded) = oneshot::channel();
         let succeeded = RefCell::new(Some(succeeded));
         let mut opts = options(Rc::new(Logger::default()));
-        opts.command = Rc::new(|| Ok(CliLoginCommand { executable: "bun".into(), args: vec!["-e".into(), r#"
+        opts.command = sync_command(|| Ok(CliLoginCommand { executable: "bun".into(), args: vec!["-e".into(), r#"
             const { createInterface } = require('node:readline');
             process.stdout.write('Open https://auth.example/');
             process.stderr.write('other stream\n');
@@ -627,7 +702,7 @@ async fn stop_kills_and_reaps_a_browser_login_that_ignores_term() {
             let root = tempfile::tempdir().unwrap();
             let mut opts = options(Rc::new(Logger::default()));
             opts.cwd = Some(root.path().to_path_buf());
-            opts.command = Rc::new(|| {
+            opts.command = sync_command(|| {
                 Ok(CliLoginCommand {
                     executable: "/bin/sh".into(),
                     args: [

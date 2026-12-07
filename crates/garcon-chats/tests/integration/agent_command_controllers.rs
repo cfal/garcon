@@ -1096,14 +1096,29 @@ async fn suppresses_uncorrelated_markers_after_its_control_turn() {
             until(|| fixture.events.borrow().len() == 1).await;
             input.run_id = Some("control-run".into());
             controller.request(input.clone());
+            controller.note_user_input(SOURCE, &transcript_view_id(NEXT_VIEW).unwrap());
+            controller.request(input.clone());
             input.run_id = None;
-            controller.request(input);
+            controller.request(input.clone());
+            controller.note_user_input(SOURCE, &input.view_id);
+            controller.request(input.clone());
             tokio::task::yield_now().await;
+            assert_eq!(fixture.discovery_deliveries.get(), 1);
             assert_eq!(fixture.events.borrow().len(), 1);
             assert_eq!(
                 fixture.events.borrow()[0]["detail"]["type"],
                 "chat-id-disclosure"
             );
+            input.run_id = Some("control-run".into());
+            controller.request(input.clone());
+            until(|| fixture.events.borrow().len() == 2).await;
+            assert_eq!(fixture.discovery_deliveries.get(), 2);
+
+            controller.discard(SOURCE);
+            input.run_id = None;
+            controller.request(input);
+            until(|| fixture.events.borrow().len() == 3).await;
+            assert_eq!(fixture.discovery_deliveries.get(), 3);
         })
         .await;
 }

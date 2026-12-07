@@ -112,9 +112,9 @@ export class AcpTurnPrompts {
   }
 
   #settleReply(reply: PromptReply, overlapAtSend: Overlap | null, successor: Overlap | null): AgentSteerResult {
-    if ('error' in reply && overlapAtSend && !overlapAtSend.acknowledged
-      && reply.error instanceof AcpRpcError && this.events.steering?.refused(reply.error)) {
-      return { kind: 'rejected', reason: 'provider-rejected', message: reply.error.message };
+    if ('error' in reply && overlapAtSend && !overlapAtSend.acknowledged && reply.error instanceof AcpRpcError) {
+      const reason = this.events.steering?.rejectionReason(reply.error);
+      if (reason) return { kind: 'rejected', reason, message: reply.error.message };
     }
 
     const candidate = this.events.takeFailure();

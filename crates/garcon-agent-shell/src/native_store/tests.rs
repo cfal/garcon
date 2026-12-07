@@ -118,6 +118,206 @@ fn literal_input(timestamp: &str, content: &str, format: InputFormat) -> ChatMes
     })
 }
 
+#[tokio::test]
+async fn dropped_history_waits_for_worker_close_before_removal() {
+    use std::{
+        sync::{Arc, Mutex},
+        thread,
+        time::Duration,
+    };
+
+    use futures::poll;
+    use tokio::sync::oneshot;
+
+    use crate::native_store::database::testing::{CloseBoundary, observe_close};
+
+    let root = tempfile::tempdir().unwrap();
+    let host = conformance_host("shell", root.path()).unwrap();
+    let store = ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
+    let log = store.create(SESSION_ID, CHAT_ID).await.unwrap();
+    let loop_thread = thread::current().id();
+    let writer_thread = log.db.query(|_| Ok(thread::current().id())).await.unwrap();
+    assert_ne!(writer_thread, loop_thread);
+    log.append(
+        "synthetic-command",
+        &literal_input("1970-01-01T00:00:00.000Z", "true", InputFormat::Plain),
+        None,
+    )
+    .await
+    .unwrap();
+    log.reconcile().await.unwrap();
+    log.close().await.unwrap();
+
+    let (entered, closing) = oneshot::channel();
+    let (release, held) = std::sync::mpsc::channel();
+    let hold = Mutex::new(Some((entered, held)));
+    let (closed, mut settled) = oneshot::channel();
+    let closed = Mutex::new(Some(closed));
+    let _observe = observe_close(Arc::new(move |boundary| match boundary {
+        CloseBoundary::Before => {
+            let (entered, held) = hold.lock().unwrap().take().unwrap();
+            entered.send(thread::current().id()).unwrap();
+            held.recv().unwrap();
+        }
+        CloseBoundary::After => closed.lock().unwrap().take().unwrap().send(()).unwrap(),
+    }));
+    let log = store.load(SESSION_ID, CHAT_ID).await.unwrap();
+    let reader_thread = log.db.query(|_| Ok(thread::current().id())).await.unwrap();
+    assert_ne!(reader_thread, loop_thread);
+    let mut history = log.messages(CancellationToken::new());
+    assert_eq!(history.try_next().await.unwrap().unwrap().len(), 2);
+    drop(history);
+    assert_eq!(closing.await.unwrap(), reader_thread);
+
+    let path = store.path(SESSION_ID).await.unwrap();
+    let removal = store.remove(SESSION_ID);
+    tokio::pin!(removal);
+    assert!(poll!(&mut removal).is_pending());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), &mut removal)
+            .await
+            .is_err()
+    );
+    assert!(std::path::Path::new(&path).exists());
+    release.send(()).unwrap();
+    removal.await.unwrap();
+    assert_eq!(settled.try_recv(), Ok(()));
+    assert!(!std::path::Path::new(&path).exists());
+}
+
+#[tokio::test]
+async fn closes_before_failed_create_cleanup_and_failed_load_return() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    use crate::native_store::{
+        database::testing::{CloseBoundary, observe_close},
+        testing::set_hooks,
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let host = conformance_host("shell", root.path()).unwrap();
+    let store = ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
+    let path = store.path(SESSION_ID).await.unwrap();
+    let closed = Arc::new(AtomicBool::new(false));
+    let _observe = observe_close(Arc::new({
+        let closed = closed.clone();
+        let loop_thread = std::thread::current().id();
+        move |boundary| {
+            assert_ne!(std::thread::current().id(), loop_thread);
+            if matches!(boundary, CloseBoundary::After) {
+                closed.store(true, Ordering::Release);
+            }
+        }
+    }));
+    let sync = set_hooks(
+        None,
+        Some(Rc::new({
+            let closed = closed.clone();
+            let file = path.clone();
+            move |_| {
+                if std::path::Path::new(&file).exists() {
+                    assert!(!closed.load(Ordering::Acquire));
+                    Err("synthetic sync failure".into())
+                } else {
+                    assert!(closed.load(Ordering::Acquire));
+                    Ok(())
+                }
+            }
+        })),
+    );
+    assert_eq!(
+        store
+            .create(SESSION_ID, CHAT_ID)
+            .await
+            .err()
+            .unwrap()
+            .to_string(),
+        "synthetic sync failure"
+    );
+    assert!(!std::path::Path::new(&path).exists());
+    drop(sync);
+
+    store
+        .create(SESSION_ID, CHAT_ID)
+        .await
+        .unwrap()
+        .close()
+        .await
+        .unwrap();
+    closed.store(false, Ordering::Release);
+    assert!(store.load(SESSION_ID, CHAT_ID).await.is_err());
+    assert!(closed.load(Ordering::Acquire));
+
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute("DROP TABLE records", []).unwrap();
+    db.close().unwrap();
+    closed.store(false, Ordering::Release);
+    let error = store.load(SESSION_ID, CHAT_ID).await.err().unwrap();
+    assert!(error.is::<rusqlite::Error>());
+    assert!(closed.load(Ordering::Acquire));
+    store.remove(SESSION_ID).await.unwrap();
+}
+
+#[tokio::test]
+async fn history_closes_before_eof_decode_error_and_cancellation() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    use crate::native_store::database::testing::{CloseBoundary, observe_close};
+
+    let root = tempfile::tempdir().unwrap();
+    let host = conformance_host("shell", root.path()).unwrap();
+    let store = ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
+    let log = store.create(SESSION_ID, CHAT_ID).await.unwrap();
+    log.append(
+        "synthetic-command",
+        &literal_input("1970-01-01T00:00:00.000Z", "true", InputFormat::Plain),
+        None,
+    )
+    .await
+    .unwrap();
+    log.close().await.unwrap();
+
+    let closed = Arc::new(AtomicBool::new(false));
+    let _observe = observe_close(Arc::new({
+        let closed = closed.clone();
+        move |boundary| {
+            if matches!(boundary, CloseBoundary::After) {
+                closed.store(true, Ordering::Release);
+            }
+        }
+    }));
+    let log = store.load(SESSION_ID, CHAT_ID).await.unwrap();
+    let mut history = log.messages(CancellationToken::new());
+    assert_eq!(history.try_next().await.unwrap().unwrap().len(), 1);
+    assert!(!closed.load(Ordering::Acquire));
+    assert!(history.try_next().await.unwrap().is_none());
+    assert!(closed.swap(false, Ordering::AcqRel));
+
+    let log = store.load(SESSION_ID, CHAT_ID).await.unwrap();
+    let signal = CancellationToken::new();
+    let mut history = log.messages(signal.clone());
+    signal.cancel();
+    assert!(history.try_next().await.is_err());
+    assert!(closed.swap(false, Ordering::AcqRel));
+
+    let log = store.load(SESSION_ID, CHAT_ID).await.unwrap();
+    log.execute_batch("UPDATE records SET message = '{invalid'")
+        .unwrap();
+    assert!(
+        log.messages(CancellationToken::new())
+            .try_next()
+            .await
+            .is_err()
+    );
+    assert!(closed.load(Ordering::Acquire));
+}
+
 /// The original reads the rows the port reconciled and prints the same bytes.
 #[tokio::test]
 async fn original_reads_the_same_reconciled_database() {
@@ -134,11 +334,12 @@ async fn original_reads_the_same_reconciled_database() {
         ),
         None,
     )
+    .await
     .unwrap();
-    drop(log);
+    log.close().await.unwrap();
     let log = store.load(SESSION_ID, CHAT_ID).await.unwrap();
-    log.reconcile().unwrap();
-    log.reconcile().unwrap();
+    log.reconcile().await.unwrap();
+    log.reconcile().await.unwrap();
     let outcomes: Vec<_> = log
         .messages(CancellationToken::new())
         .try_concat()
@@ -289,8 +490,9 @@ mod store_tests {
             &literal_input("2026-01-01T00:00:00.000Z", "true", InputFormat::Plain),
             None,
         )
+        .await
         .unwrap();
-        drop(log);
+        log.close().await.unwrap();
         drop(store.load(SESSION_ID, CHAT_ID).await.unwrap());
         assert_eq!(*configured.borrow(), [3, 3]);
     }
@@ -310,10 +512,11 @@ mod store_tests {
             ),
             None,
         )
+        .await
         .unwrap();
-        drop(log);
+        log.close().await.unwrap();
         let recovered = store.load(SESSION_ID, CHAT_ID).await.unwrap();
-        recovered.reconcile().unwrap();
+        recovered.reconcile().await.unwrap();
         let messages: Vec<_> = recovered
             .messages(CancellationToken::new())
             .try_concat()
@@ -370,6 +573,7 @@ mod store_tests {
             )
             .unwrap();
         let log = store.load(SESSION_ID, CHAT_ID).await.unwrap();
-        assert!(log.reconcile().is_err());
+        assert!(log.reconcile().await.is_err());
+        log.close().await.unwrap();
     }
 }

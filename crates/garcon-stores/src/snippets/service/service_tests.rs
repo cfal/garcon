@@ -716,3 +716,38 @@ async fn checks_the_expected_revision_before_reporting_a_deleted_update_target()
     })
     .await;
 }
+
+#[tokio::test]
+async fn snippet_update_validates_the_clock_before_revision_and_name() {
+    with_fixture(async |f| {
+        let snippet = f.create("review", "Original", "").await;
+        f.create("taken", "Other", "").await;
+        let before = f.service.snapshot();
+        let conflict = definition("taken", "Updated", "");
+        f.observed.events.borrow_mut().clear();
+        f.clock.set(i64::MAX);
+        for revision in [before.revision - 1, before.revision] {
+            let error = f
+                .service
+                .update(revision, &snippet.id, &conflict)
+                .await
+                .unwrap_err();
+            assert!(error.is::<garcon_js::clock::InvalidTimeValue>(), "{error}");
+        }
+        f.clock.set(0);
+        for (revision, code) in [
+            (before.revision - 1, SnippetErrorCode::REVISION_CONFLICT),
+            (before.revision, SnippetErrorCode::NAME_CONFLICT),
+        ] {
+            let error = f
+                .service
+                .update(revision, &snippet.id, &conflict)
+                .await
+                .unwrap_err();
+            assert_snippet_error(error, code, 409);
+        }
+        assert_eq!(f.service.snapshot(), before);
+        assert!(f.events().is_empty());
+    })
+    .await;
+}

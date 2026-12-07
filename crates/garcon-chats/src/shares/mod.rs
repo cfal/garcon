@@ -15,8 +15,8 @@ use garcon_ledger::{
     presentation::ledger_row_to_message,
 };
 use garcon_stores::shares::{
-    RenderedShareSnapshot, ShareSnapshotFormat, ShareSnapshotHeader, decode_legacy_share_snapshot,
-    decode_share_snapshot, encode_share_snapshot,
+    RenderShareRows, RenderedShareSnapshot, ShareSnapshotFormat, ShareSnapshotHeader,
+    decode_legacy_share_snapshot, decode_share_snapshot, encode_share_snapshot,
 };
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -44,6 +44,12 @@ pub fn withhold_execution_context(mut message: Value) -> Value {
         _ => (),
     }
     message
+}
+
+pub fn render_share_rows(rows: Vec<StoredLedgerRow>) -> RenderShareRows {
+    Box::new(move |header, content_start, stop| {
+        render_stored_share(header, content_start, rows, stop)
+    })
 }
 
 pub(super) fn render_stored_share(

@@ -2,6 +2,7 @@
 
 use std::{collections::HashSet, future::Future, rc::Rc};
 
+use crate::catalog_timestamp::CatalogTimestamp;
 use garcon_base::{event_loop::spawn_started, reference_retention::RetainReferences};
 use garcon_contract::{
     executors::effective_executor_id,
@@ -91,7 +92,7 @@ impl PreambleService {
         let service = self.clone();
         self.short_names
             .run_mutation(async move {
-                let now = to_iso_string(service.clock.now_ms())?;
+                let now = CatalogTimestamp::new(service.clock.now_ms())?;
                 service
                     .mutate(
                         PreamblesInvalidationReason::Updated,
