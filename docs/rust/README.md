@@ -77,9 +77,13 @@ debug info and symbol stripping at the release defaults, so backtraces still
 name functions. The host bundle, the static executor package and the
 Docker image's Rust stage build it into `target/dist/` (or
 `target/<triple>/dist/`), and the [benchmark driver](../../parity/bench.ts) reads
-that directory. Workspace tests and source launches stay on `release`,
-which links each test binary much faster. The CI `rust-dist` job runs the
-native scenario replay and distribution checks against the `dist` binaries.
+that directory. Source launches stay on `release`, which links much faster.
+CI runs the workspace tests on the `ci-test` profile: `release` with debug
+assertions and integer overflow checks enabled. The Codex Code Mode parser's
+stack tests also run on `release`, because its production stack budgets
+depend on debug assertions. The CI `rust-dist` job runs the
+native scenario replay, distribution checks and the remote continuity suites
+against the `dist` binaries, including the standalone `garcon-controller`.
 
 The profile was chosen from the release profile comparison in
 [BENCHMARKS.md](BENCHMARKS.md) (Release Profiles). Against the release
@@ -123,7 +127,8 @@ cargo test --locked -p garcon-controller
 ```
 
 Substitute the owning crate. Run affected dependents for shared changes and
-use `--release` to reproduce release-only behavior. For manifest or role
+use `--release` to reproduce release-only behavior, or `--profile ci-test` to
+reproduce the CI unit test build. For manifest or role
 boundary changes, run `cargo test --locked -p garcon-server --test workspace_structure`.
 See the [Linux native checks](../../.github/workflows/rust-parity.yml) and
 [Windows smoke](../../.github/workflows/rust-windows.yml) workflows for CI commands.
