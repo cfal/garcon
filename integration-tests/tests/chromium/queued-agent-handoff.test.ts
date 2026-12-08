@@ -23,7 +23,7 @@ test('keeps a busy handoff with its chat and queues it from the composer', async
       const editor = composer.locator('textarea');
       const pending = page.locator('[data-pending-agent-switch]');
       const model = composer.locator('[data-slot="model-selector-trigger"]');
-      await browserExpect(model).toContainText(directAgents.openAi.provider.model);
+      await browserExpect(model).toContainText('Integration Echo');
       await model.click();
       await page.getByRole('button', { name: 'Anthropic', exact: true }).click();
       await page.getByRole('option', { name: 'Integration Anthropic Echo', exact: true }).click();
