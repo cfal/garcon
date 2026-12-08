@@ -36,6 +36,8 @@
 		onShare: () => void;
 		onProjectPath: () => void;
 		onSetParent: () => void;
+		isArchiveMutationPending: boolean;
+		onToggleArchive: () => void;
 		onFork: () => void;
 		onDelete: () => void;
 	}
@@ -62,6 +64,8 @@
 		onShare,
 		onProjectPath,
 		onSetParent,
+		isArchiveMutationPending,
+		onToggleArchive,
 		onFork,
 		onDelete,
 	}: CurrentChatMenuProps = $props();
@@ -109,6 +113,8 @@
 			{onShare}
 			{onProjectPath}
 			{onSetParent}
+			{isArchiveMutationPending}
+			{onToggleArchive}
 			{onFork}
 			{onDelete}
 		/>

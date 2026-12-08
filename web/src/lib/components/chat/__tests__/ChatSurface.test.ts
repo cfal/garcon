@@ -22,6 +22,7 @@ const { sessions, executors, workspace } = vi.hoisted(() => ({
 		selectedChat: null as ChatSessionRecord | null,
 		isLoadingChats: false,
 		setSelectedChatId: vi.fn(),
+		isArchiveMutationPending: vi.fn(() => false),
 	},
 }));
 
@@ -130,12 +131,26 @@ describe('ChatSurface mobile toolbar', () => {
 		sessions.selectedChat = { ...chat(), status: 'running' };
 		const chatActions = {
 			requestParent: vi.fn(), requestDelete: vi.fn(), requestRename: vi.fn(), requestDetails: vi.fn(),
-			requestShare: vi.fn(), requestProjectPath: vi.fn(), configurePreambles: vi.fn(), fork: vi.fn(), reload: vi.fn(),
+			requestShare: vi.fn(), requestProjectPath: vi.fn(), toggleArchive: vi.fn(), configurePreambles: vi.fn(),
+			fork: vi.fn(), reload: vi.fn(),
 		} satisfies WorkspaceChatActions;
 		render(ChatSurface, { ...props(new SubagentToolbarState()), chatActions });
 		await fireEvent.click(screen.getByRole('button', { name: m.sidebar_actions_settings() }));
 		await fireEvent.click(screen.getByRole('menuitem', { name: m.chat_parent_title() }));
 		expect(chatActions.requestParent).toHaveBeenCalledWith(sessions.selectedChat);
+	});
+
+	it('archives the mobile toolbar chat', async () => {
+		sessions.selectedChat = { ...chat(), status: 'running' };
+		const chatActions = {
+			requestParent: vi.fn(), requestDelete: vi.fn(), requestRename: vi.fn(), requestDetails: vi.fn(),
+			requestShare: vi.fn(), requestProjectPath: vi.fn(), toggleArchive: vi.fn(), configurePreambles: vi.fn(),
+			fork: vi.fn(), reload: vi.fn(),
+		} satisfies WorkspaceChatActions;
+		render(ChatSurface, { ...props(new SubagentToolbarState()), chatActions });
+		await fireEvent.click(screen.getByRole('button', { name: m.sidebar_actions_settings() }));
+		await fireEvent.click(screen.getByRole('menuitem', { name: m.sidebar_chats_archive() }));
+		expect(chatActions.toggleArchive).toHaveBeenCalledWith(sessions.selectedChat);
 	});
 	afterEach(() => {
 		cleanup();

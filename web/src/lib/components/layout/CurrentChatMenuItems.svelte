@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Archive from '@lucide/svelte/icons/archive';
 	import Edit2 from '@lucide/svelte/icons/pencil';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import GitFork from '@lucide/svelte/icons/git-fork';
@@ -43,6 +44,8 @@
 		onShare,
 		onProjectPath,
 		onSetParent,
+		isArchiveMutationPending,
+		onToggleArchive,
 		onFork,
 		onDelete,
 	}: {
@@ -66,6 +69,8 @@
 		onShare: () => void;
 		onProjectPath: () => void;
 		onSetParent: () => void;
+		isArchiveMutationPending: boolean;
+		onToggleArchive: () => void;
 		onFork: () => void;
 		onDelete: () => void;
 	} = $props();
@@ -175,6 +180,15 @@
 		>
 			<RefreshCw />
 			{m.sidebar_chats_reload()}
+		</menu.Item>
+	{/if}
+	{#if selectedChat.status !== 'draft'}
+		<menu.Item
+			disabled={isArchiveMutationPending}
+			onSelect={() => !isArchiveMutationPending && onToggleArchive()}
+		>
+			<Archive />
+			{selectedChat.isArchived ? m.sidebar_chats_unarchive() : m.sidebar_chats_archive()}
 		</menu.Item>
 	{/if}
 	<menu.Separator />

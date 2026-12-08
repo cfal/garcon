@@ -32,6 +32,7 @@
 		requestShare() {},
 		requestProjectPath() {},
 		requestParent() {},
+		toggleArchive() {},
 		configurePreambles() {},
 		fork() {},
 		reload() {},
@@ -172,6 +173,10 @@
 						: undefined}
 					onProjectPath={() => selectedChat && chatActions.requestProjectPath(selectedChat)}
 					onSetParent={() => selectedChat && chatActions.requestParent(selectedChat)}
+					isArchiveMutationPending={selectedChat
+						? sessions.isArchiveMutationPending(selectedChat.id)
+						: false}
+					onToggleArchive={() => selectedChat && chatActions.toggleArchive(selectedChat)}
 					onFork={() => selectedChat && chatActions.fork(selectedChat)}
 					onDelete={() => selectedChat && chatActions.requestDelete(selectedChat)}
 				/>
