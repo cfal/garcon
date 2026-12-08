@@ -381,6 +381,79 @@ fn command(root: &Path) -> Command {
     child
 }
 
+#[tokio::test]
+async fn files_tree_uses_the_worker_home_with_an_explicit_project_base() {
+    assert_files_tree_home(Some("projects")).await;
+}
+
+#[tokio::test]
+async fn files_tree_ignores_the_controller_project_base_and_uses_the_worker_home() {
+    assert_files_tree_home(None).await;
+}
+
+async fn assert_files_tree_home(project_base: Option<&str>) {
+    timeout(
+        DEADLINE,
+        tokio::task::LocalSet::new().run_until(async {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().canonicalize().unwrap();
+            let home = root.join("projects/home");
+            tokio::fs::create_dir_all(&home).await.unwrap();
+            let secret = create_executor_secret().unwrap();
+            let (link, mut receive, _session) = controller(secret.clone());
+            let mut url = Url::parse(&link.listen(0, "0.0.0.0", None).await.unwrap()).unwrap();
+            url.set_host(Some("127.0.0.1")).unwrap();
+            url.set_fragment(Some(&format!("secret={secret}")));
+            let mut command = command(&root);
+            command
+                .current_dir(&root)
+                .env("HOME", "projects/home")
+                .env("USERPROFILE", "profile-is-not-home-on-unix")
+                .env("GARCON_PROJECT_BASE_DIR", "controller-projects")
+                .env("GARCON_CONTROLLER_URL", url.as_str())
+                .args(["--config-dir", root.to_str().unwrap(), "--no-tls"]);
+            if let Some(project_base) = project_base {
+                command.args(["--project-base-dir", project_base]);
+            }
+            let mut worker = command.spawn().unwrap();
+            let (_, text, stdout) = first_frame(&mut worker).await;
+            let rpc = connected(&mut receive).await;
+            let bulk = rpc.bulk.wait(None, None).await.unwrap();
+            let tree = call(&bulk, "", method::FILES_TREE, json!({}))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                tree["fileRootPath"],
+                root.join(project_base.unwrap_or("projects/home"))
+                    .to_str()
+                    .unwrap()
+            );
+            assert_eq!(tree["homeDirectory"]["path"], home.to_str().unwrap());
+            stop_child(worker, stdout, text).await;
+            link.dispose().await;
+        }),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn refuses_blank_project_base_before_startup() {
+    let temp = tempfile::tempdir().unwrap();
+    for blank in ["", " \t"] {
+        let mut child = command(temp.path());
+        child.args(["--listen", "0", "--no-tls", "--project-base-dir", blank]);
+        let output = timeout(DEADLINE, child.output()).await.unwrap().unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("Invalid --project-base-dir value: must be a non-empty directory path.")
+        );
+    }
+}
+
 async fn first_frame(child: &mut Child) -> (Value, String, BufReader<ChildStdout>) {
     let mut stdout = BufReader::new(child.stdout.take().unwrap());
     let mut line = String::new();

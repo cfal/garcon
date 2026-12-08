@@ -274,6 +274,80 @@ fn freezes_initialized_config_and_resolves_the_process_home_against_cwd() {
 }
 
 #[test]
+fn needs_an_explicit_config_root_when_home_is_missing() {
+    let parse = |args: &[&str], variables: &[(&str, &str)], process_home: &str| {
+        parse_server_config(
+            &owned_args(args),
+            &ConfigEnvironment {
+                variables: &variables
+                    .iter()
+                    .map(|(key, value)| ((*key).into(), (*value).into()))
+                    .collect(),
+                server_root: "/fixture/install",
+                process_home,
+            },
+        )
+    };
+    let process_home = "/fixture/process-home";
+    let unset = parse(&[], &[], process_home).unwrap();
+    let empty = parse(&[], &[("HOME", "")], process_home).unwrap();
+    assert_eq!(unset, empty);
+    assert_eq!(unset.config_dir, "/fixture/process-home/.garcon");
+
+    for (variables, home) in [
+        (&[][..], ""),
+        (&[("HOME", "")][..], ""),
+        (&[][..], " \t"),
+        (&[("HOME", "")][..], " \t"),
+        (
+            &[("HOME", " \t"), ("USERPROFILE", "/fixture/profile")][..],
+            "/fixture/process-home",
+        ),
+    ] {
+        let error = parse(&[], variables, home).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("set HOME or specify --config-dir")
+        );
+        let config = parse(&["--config-dir=/fixture/config"], variables, home).unwrap();
+        assert_eq!(config.workspace_dir, "/fixture/config/workspace-default");
+    }
+    let config = parse(
+        &[
+            "--config-dir=/fixture/config",
+            "--workspace-dir=/fixture/workspace",
+        ],
+        &[],
+        "",
+    )
+    .unwrap();
+    assert_eq!(config.config_dir, "/fixture/config");
+    assert_eq!(config.workspace_dir, "/fixture/workspace");
+    assert_eq!(config.home_directory_path, "/fixture/config");
+    assert_eq!(config.project_base_path, "/fixture/config");
+    let config = parse(&[], &[("GARCON_CONFIG_DIR", "/fixture/config")], "").unwrap();
+    assert_eq!(config.workspace_dir, "/fixture/config/workspace-default");
+}
+
+#[test]
+fn rejects_explicitly_blank_project_bases() {
+    for blank in ["", " \t"] {
+        for result in [
+            configure(&["--project-base-dir", blank], &[]),
+            configure(&[], &[("GARCON_PROJECT_BASE_DIR", blank)]),
+        ] {
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("--project-base-dir")
+            );
+        }
+    }
+}
+
+#[test]
 fn validates_websocket_client_limits_during_initialization() {
     for invalid in ["many", "-1", "NaN"] {
         let error = configure(&[], &[("GARCON_MAX_WS_CLIENTS", invalid)]).unwrap_err();

@@ -697,3 +697,46 @@ fn one_chat(args: &[&str], verb: &str) -> Result<ChatId, CliError> {
     };
     control_chat_id(chat, verb)
 }
+
+#[cfg(all(test, windows))]
+mod config_directory_tests {
+    use super::*;
+
+    #[test]
+    fn windows_discovery_uses_userprofile_and_ignores_home() {
+        const CHILD: &str = "GARCON_TEST_CLI_PROFILE_CHILD";
+        let cwd = std::env::current_dir().unwrap();
+        let profile = cwd.join("fixture-profile");
+        if std::env::var_os(CHILD).is_some() {
+            let parsed = parse_cli_args(
+                &["list", "agents"],
+                &ConfigDirectoryEnvironment::from_process(),
+                None,
+                cwd.to_str().unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                parsed.connection.config_dir,
+                profile.join(".garcon").to_str().unwrap()
+            );
+            return;
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "args::config_directory_tests::windows_discovery_uses_userprofile_and_ignores_home",
+            ])
+            .env_remove("GARCON_CONFIG_DIR")
+            .env("UserProfile", &profile)
+            .env("HOME", cwd.join("fixture-shell-home"))
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}

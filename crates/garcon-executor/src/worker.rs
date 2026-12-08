@@ -63,7 +63,7 @@ use tokio_util::task::TaskTracker;
 use url::Url;
 use uuid::Uuid;
 
-use crate::cli::environment_value;
+use crate::cli::{environment_home, environment_value};
 use crate::cli_gateway::CliGateway;
 use crate::default_agent_integrations::default_agent_integrations;
 use crate::executor_rpc_server::{ExecutorRpcServer, decode_opaque, describe, not_dispatched};
@@ -347,9 +347,22 @@ impl Executor {
         if let Some(environment) = options.child_environment.clone() {
             projects = projects.with_child_environment(environment);
         }
+        let home_directory = options
+            .child_environment
+            .as_ref()
+            .and_then(|environment| environment_home(environment))
+            .map(|home| {
+                let cwd = std::env::current_dir()?;
+                Ok::<_, std::io::Error>(garcon_js::path::native::resolve(
+                    &cwd.to_string_lossy(),
+                    &[&home],
+                ))
+            })
+            .transpose()?;
         let files = FilesService::new(FilesServiceOptions {
             executor_id: options.executor_id.clone(),
             project_base_path: options.project_base_path.clone(),
+            home_directory,
             assert_available: Some(available.clone()),
             ..Default::default()
         });
