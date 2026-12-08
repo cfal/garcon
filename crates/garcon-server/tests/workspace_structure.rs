@@ -907,9 +907,6 @@ const RELEASED_WITHOUT_DROP: [(&str, &str); 5] = [
     ("garcon-ledger", "ProducerLease"),
 ];
 
-/// Lease and guard types whose owners are adding a `Drop`. This list only shrinks.
-const AWAITING_DROP: [(&str, &str); 0] = [];
-
 /// A lease or guard that releases nothing when a panic unwinds past it leaks
 /// what it holds, so each type with such a name implements `Drop`. Types are
 /// read from the workspace's `src` trees, outside `#[cfg(test)]` modules, and
@@ -989,10 +986,7 @@ fn lease_and_guard_types_release_on_drop() {
     }
 
     let dropped: BTreeSet<_> = types.dropped.iter().map(key).collect();
-    let allowed: BTreeSet<_> = RELEASED_WITHOUT_DROP
-        .into_iter()
-        .chain(AWAITING_DROP)
-        .collect();
+    let allowed: BTreeSet<_> = RELEASED_WITHOUT_DROP.into_iter().collect();
     let leaking: Vec<_> = types
         .declared
         .iter()
@@ -1315,9 +1309,6 @@ fn every_crate_records_its_integration_test_binaries_in_the_table() {
     );
 }
 
-/// No exceptions to the boundary between a crate's `src/` and `tests/` modules.
-const SOURCE_MODULES_FROM_TESTS: &[(&str, &str)] = &[];
-
 const NESTED_PATH_REJECTION: &str = "declares a #[path] module inside or as an inline module, \
      which the boundary check does not resolve; declare it at file level";
 const COMPUTED_PATH_REJECTION: &str = "gives #[path] a value other than a string literal, which \
@@ -1478,7 +1469,6 @@ fn path_modules_stay_on_their_side_of_the_crate() {
     let metadata = metadata();
     let members = strings(&metadata["workspace_members"]);
     let root = crates_root().canonicalize().unwrap();
-    // Joined with "/" on every platform, as SOURCE_MODULES_FROM_TESTS is written.
     let relative = |path: &Path| {
         path.strip_prefix(&root)
             .unwrap_or(path)
@@ -1488,7 +1478,6 @@ fn path_modules_stay_on_their_side_of_the_crate() {
             .join("/")
     };
     let mut violations = Vec::new();
-    let mut crossings = BTreeSet::new();
     for package in metadata["packages"].as_array().unwrap() {
         if !members.contains(&package["id"].as_str().unwrap()) {
             continue;
@@ -1532,7 +1521,10 @@ fn path_modules_stay_on_their_side_of_the_crate() {
                         violations.push(format!("{file} loads {module} from outside its crate"));
                     }
                     (Some("src"), Some("tests")) => {
-                        crossings.insert((file, module));
+                        violations.push(format!(
+                            "{file} loads {module} from the crate's tests; a unit-test module lives beside \
+                             the source it tests"
+                        ));
                     }
                     (Some(from), Some(to)) => violations.push(format!(
                         "{file} loads {module} from the crate's {to} into its {from}"
@@ -1540,22 +1532,6 @@ fn path_modules_stay_on_their_side_of_the_crate() {
                 }
             }
         }
-    }
-    let recorded: BTreeSet<(String, String)> = SOURCE_MODULES_FROM_TESTS
-        .iter()
-        .map(|(file, module)| ((*file).to_owned(), (*module).to_owned()))
-        .collect();
-    for (file, module) in crossings.difference(&recorded) {
-        violations.push(format!(
-            "{file} loads {module} from the crate's tests; a unit-test module lives beside \
-             the source it tests"
-        ));
-    }
-    for (file, module) in recorded.difference(&crossings) {
-        violations.push(format!(
-            "SOURCE_MODULES_FROM_TESTS lists {file} loading {module}, which it no longer does; \
-             remove the entry"
-        ));
     }
     assert!(violations.is_empty(), "{}", violations.join("\n"));
 }

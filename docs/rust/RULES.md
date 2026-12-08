@@ -24,6 +24,11 @@ to maintain a second implementation or to keep unobservable JS quirks.
   Local and remote execution through the same capability interfaces.
 - Expose only modules and types needed across crate boundaries. Check changes
   to the dependency graph with the workspace structure tests.
+- Keep `garcon-base` together: shared primitives and common errors do not
+  form independent product roles, and splitting them would add crate edges
+  for the same consumers. Keep `garcon-contract` flat: shared wire vocabulary
+  has one owner, and moving files behind re-exports adds indirection without
+  improving the dependency graph.
 
 ## Errors
 
@@ -58,17 +63,12 @@ to maintain a second implementation or to keep unobservable JS quirks.
   Higher-level crates downcast their own diagnostic error types before
   populating a public `errorCode`, with a test of the erased path.
 - Lone surrogates (standing compatibility decision). The JSON boundary
-  replaces an unpaired surrogate with U+FFFD. A recorded case in which the
-  original rejects or treats specially a string only because of an unpaired
-  surrogate, and Rust accepts the replaced text, is listed in the case's
-  `known-differences.jsonl` with the reason "lone surrogate replaced at the
-  JSON boundary" and the port's exact result; it needs no further approval.
+  replaces an unpaired surrogate with U+FFFD. Record the replaced text's
+  native result directly in boundary tests.
   Never make a validator reject a genuine U+FFFD, and never add a lossless
-  string type to carry surrogates. A function whose original works on UTF-16
-  code units is still ported and tested on code units. The same holds for a
-  result: where slicing by code units leaves an unpaired surrogate in what the
-  original returns, the port returns U+FFFD in its place and the case is
-  listed with the reason "unpaired surrogate in a result".
+  string type to carry surrogates. Functions that work on UTF-16 code units
+  are tested on those units. Where slicing by code units leaves an unpaired
+  surrogate, the result contains U+FFFD in its place.
   Exception, before a durable write: where the original refuses an
   ill-formed string before it writes (creating the account, changing the
   username, a ticket mutation, a chat row, a stored path), the port refuses
@@ -92,11 +92,8 @@ to maintain a second implementation or to keep unobservable JS quirks.
   original indexes a plain object with an untrusted key and so returns an
   inherited member (`table["__proto__"]`, `"constructor"`, `"toString"`),
   or assigns through such a key and changes a prototype instead of adding an
-  entry, Rust looks up and stores own keys only and takes the original's
-  normal path for a missing or present key. Each recorded case that differs
-  is listed in the case's `known-differences.jsonl` with the reason
-  "prototype lookup in the original" and the exact Rust result; it needs
-  no further approval. Rust never emulates a prototype.
+  entry, Rust looks up and stores own keys only. Record the native result
+  directly. Rust never emulates a prototype.
 - A request header is read as Fetch's `headers.get()` returns it: every field
   of that name, each trimmed, joined with `", "`. Reading only the first
   field accepts requests the original refuses.
@@ -130,10 +127,8 @@ to maintain a second implementation or to keep unobservable JS quirks.
   `serde_json`'s. They replace a lone surrogate escape, which a JavaScript
   string can hold and a Rust `String` cannot, with U+FFFD instead of failing
   the whole document.
-- A number beyond the double range (`1e400`, which the original reads as
-  infinity and prints as `null`) is a parse error. Record such cases in
-  `known-differences.jsonl` with the reason "number beyond the double range
-  is a parse error at the JSON boundary".
+- A number beyond the double range (such as `1e400`) is a parse error.
+  Assert the native boundary error in the case itself.
 - The parser bounds container depth before allocating a recursive value.
   `garcon_js::json::MAX_JSON_DEPTH` is below Bun 1.4.3's measured
   40,000-container round-trip limit so Rust worker stacks can drop parsed
@@ -162,9 +157,9 @@ to maintain a second implementation or to keep unobservable JS quirks.
   prompt). Readers use canonical message shapes at the remote and storage
   boundaries (`crates/garcon-remote-client/src/remote_client/remote_agent_integration.rs`,
   `crates/garcon-ledger/src/codec.rs`) and in the web projection, so the
-  converter's order is not a contract. The converter's replay names that subtree,
-  and only it, in a `ResultOrderException` with the reason. The contract type
-  does not change and gains no order switch.
+  former converter's field order does not define the contract. Record the
+  native serialization order in converter tests. Do not add an order switch
+  to the contract type.
 - A provider converter applies the contract's coercion for untrusted array
   fields (`as_optional_changes`, `as_allowed_prompts`), not a normalization
   of its own. Early typed validation is canonical under ADR-036.
@@ -275,16 +270,14 @@ to maintain a second implementation or to keep unobservable JS quirks.
 
 ## Files and SQLite
 
-- Formats on disk are contract: both implementations read each other's files.
+- Formats on disk are contract.
   Keep file names, modes (0600 files, 0700 directories), the temporary-name
   and rename sequence of atomic writes, and the JSON layout.
 - The current workspace version is 10 (`workspace/workspace-version.json`,
   `{"version": 10}`), the only one the native server opens (ADR-014). A seeded
-  test workspace carries that file and `workspace/api-provider-assignments.json`;
-  without them the original runs its migration ladder over the seeds or fails
-  to start.
+  test workspace carries that file and `workspace/api-provider-assignments.json`.
 - SQLite schema text, `user_version`, statement text and stored formats are
-  contract and stay exact, as both implementations read each other's files.
+  covered by native storage tests. Change the durable contract deliberately.
   A cold open keeps the pragma order `busy_timeout`, `journal_mode`,
   `synchronous`, `foreign_keys`. Connection residency and the pragmas of an
   installed writer follow
@@ -310,9 +303,9 @@ to maintain a second implementation or to keep unobservable JS quirks.
 ## Tests
 
 - Use `cargo test` for native unit and `garcon-cases` table tests. Edit
-  `cases.jsonl` directly with independent expectations; optional manifests
-  provide provenance, not a lock. Keep the exact retirement and stale-approval
-  checks. Never write a recorded result into a dispatcher.
+  `cases.jsonl` directly with independent expected values, outcomes, and
+  deterministic field order. The runner rejects an empty corpus, duplicate
+  IDs, and unhandled cases. Never write an expected result into a dispatcher.
 - Preserve tests that pin observable behavior. Do not reproduce mocks of the
   reference's implementation details or weaken a test to make it pass.
 - A replay dispatcher is a thin adapter. It converts the recorded arguments
@@ -370,9 +363,9 @@ to maintain a second implementation or to keep unobservable JS quirks.
 - Use the Rust toolchain pinned in `rust-toolchain.toml`.
 - From the repository root, run `cargo fmt -p <crate>`, then `cargo clippy -p <crate> --all-targets --
   -D warnings`, then `cargo test -p <crate>`.
-- Use the Bun version CI pins, 1.4.3 (ADR-026), for test tooling, native
-  scenario replay and retained oracles. Those oracles can behave differently
-  on newer Bun versions.
+- Use Bun for test tooling, native scenario replay, and external client or
+  wire peers. Keep pure compatibility assertions in Rust rather than
+  depending on a particular Bun release at test runtime.
 - Inherit versions from `[workspace.dependencies]` where available. Declare
   crate-specific dependencies in the owning crate's manifest.
 - For reference tests that use the checkout itself as a project, scope

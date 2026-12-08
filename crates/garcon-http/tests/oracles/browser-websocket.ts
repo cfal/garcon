@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import { createConnection, type Socket } from 'node:net';
 import { constants, deflateRawSync, inflateRawSync } from 'node:zlib';
 
-if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, got ${Bun.version}`);
 const sharedLimit = 65_535;
 const browserLimit = 32_768;
 const deflateOffer = 'permessage-deflate; client_max_window_bits';

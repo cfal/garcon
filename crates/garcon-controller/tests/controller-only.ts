@@ -5,7 +5,6 @@ import { withTimeout } from '../../../integration-tests/support/deferred.ts';
 import { fixtureAuthToken, prepareFixtureAuth } from '../../../integration-tests/support/fixture-auth.ts';
 import { pumpLines } from '../../../integration-tests/support/garcon-process.ts';
 
-assert.equal(Bun.version, '1.4.3');
 const [binary, root] = Bun.argv.slice(2) as [string, string];
 const failShutdown = Bun.argv[4] === 'fail-shutdown';
 const config = join(root, 'config');

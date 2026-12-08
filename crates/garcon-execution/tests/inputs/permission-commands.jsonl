@@ -1,6 +1,0 @@
-{"fn":"permissionCommandsTrace","args":["ok"]}
-{"fn":"permissionCommandsTrace","args":["lost"]}
-{"fn":"permissionCommandsTrace","args":["rejected"]}
-{"fn":"permissionCommandsTrace","args":["unknown"]}
-{"fn":"permissionCommandsTrace","args":["stale"]}
-{"fn":"permissionCommandsTrace","args":["structured"]}

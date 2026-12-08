@@ -1,29 +1,36 @@
-use std::{path::Path, process::Command};
+use garcon_js::{json::from_str, unicode};
+use serde::Deserialize;
 
-use garcon_js::unicode;
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Cases {
+    properties: Vec<(u32, u8)>,
+    final_sigma: Vec<(u32, u8)>,
+    lowercase: Vec<(u32, String)>,
+}
 
-fn run_bun_oracle(script: &str) -> Vec<u8> {
-    let script = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join(script);
-    let output = Command::new("bun")
-        .arg(script)
-        .output()
-        .expect("run Bun Unicode oracle");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output.stdout
+fn load() -> Cases {
+    from_str(include_str!("fixtures/unicode-semantics.json")).unwrap()
+}
+
+// The frozen table stores each mask once per consecutive code-point range.
+fn masks(ranges: Vec<(u32, u8)>) -> impl Iterator<Item = (u32, u8)> {
+    assert_eq!(ranges.last().unwrap().0, 0x11_0000);
+    ranges
+        .into_iter()
+        .scan(0, |start, (end, mask)| {
+            assert!(end > *start);
+            let range = *start..end;
+            *start = end;
+            Some(range.map(move |code| (code, mask)))
+        })
+        .flatten()
 }
 
 #[test]
-fn unicode_property_classes_match_bun_for_every_scalar() {
-    let data = run_bun_oracle("unicode-oracle.ts");
-    assert_eq!(data.len(), 0x11_0000);
-    for (code, expected) in data.into_iter().enumerate() {
-        let Some(character) = char::from_u32(code as u32) else {
+fn unicode_property_classes_for_every_scalar() {
+    for (code, expected) in masks(load().properties) {
+        let Some(character) = char::from_u32(code) else {
             assert_eq!(expected, 0, "U+{code:04X}");
             continue;
         };
@@ -40,50 +47,33 @@ fn unicode_property_classes_match_bun_for_every_scalar() {
 }
 
 #[test]
-fn rust_lowercase_matches_bun_across_unicode() {
-    let data = run_bun_oracle("lowercase-oracle.ts");
-    let (contexts, changed) = data.split_at(0x11_0000);
-    let changed: Vec<(usize, String)> = garcon_js::json::from_slice(changed).unwrap();
-    let mut changed = changed.into_iter().peekable();
-    let mut scalar_mismatches = 0;
-    let mut contextual_mismatches = 0;
-    let mut examples = Vec::new();
-    let final_sigma = '\u{03c2}';
-    for (code, &expected_context) in contexts.iter().enumerate() {
-        let Some(character) = char::from_u32(code as u32) else {
+fn scalar_lowercase_and_final_sigma_contexts() {
+    let Cases {
+        final_sigma,
+        lowercase,
+        ..
+    } = load();
+    let mut changed = lowercase.into_iter().peekable();
+    let sigma = '\u{03c2}';
+    for (code, expected_context) in masks(final_sigma) {
+        let Some(character) = char::from_u32(code) else {
             continue;
         };
         let original = character.to_string();
         let expected = changed
             .next_if(|(point, _)| *point == code)
             .map_or_else(|| original.clone(), |(_, mapped)| mapped);
-        let actual = original.to_lowercase();
-        if actual != expected {
-            scalar_mismatches += 1;
-            if examples.len() < 16 {
-                examples.push(format!("U+{code:04X}: Bun {expected:?}, Rust {actual:?}"));
-            }
-        }
+        assert_eq!(original.to_lowercase(), expected, "U+{code:04X}");
 
         let before = format!("A\u{03a3}{character}").to_lowercase();
-        let before_with_cased_suffix = format!("A\u{03a3}{character}A").to_lowercase();
+        let before_with_suffix = format!("A\u{03a3}{character}A").to_lowercase();
         let after = format!("{character}\u{03a3}").to_lowercase();
-        let after_with_cased_prefix = format!("A{character}\u{03a3}").to_lowercase();
-        let actual_context = u8::from(before.chars().nth(1) == Some(final_sigma))
-            | (u8::from(before_with_cased_suffix.chars().nth(1) == Some(final_sigma)) << 1)
-            | (u8::from(after.ends_with(final_sigma)) << 2)
-            | (u8::from(after_with_cased_prefix.ends_with(final_sigma)) << 3);
-        if actual_context != expected_context {
-            contextual_mismatches += 1;
-            if examples.len() < 16 {
-                examples.push(format!("U+{code:04X} final sigma: Bun {expected_context:04b}, Rust {actual_context:04b}"));
-            }
-        }
+        let after_with_prefix = format!("A{character}\u{03a3}").to_lowercase();
+        let actual_context = u8::from(before.chars().nth(1) == Some(sigma))
+            | (u8::from(before_with_suffix.chars().nth(1) == Some(sigma)) << 1)
+            | (u8::from(after.ends_with(sigma)) << 2)
+            | (u8::from(after_with_prefix.ends_with(sigma)) << 3);
+        assert_eq!(actual_context, expected_context, "U+{code:04X} final sigma");
     }
     assert!(changed.next().is_none());
-    assert!(
-        scalar_mismatches == 0 && contextual_mismatches == 0,
-        "{scalar_mismatches} scalar and {contextual_mismatches} final-sigma mismatches:\n{}",
-        examples.join("\n"),
-    );
 }

@@ -1,5 +1,0 @@
-{"fn":"formatTextTable","args":[["TITLE","N"],[["\ufeffA\u00a0\tB\r\nC\u2029D","1"],["\u0085\u001bX",""],[" \t ","33"]]]}
-{"fn":"formatTextTable","args":[["NAME","VALUE"],[["\ud83d\ude00\ud83d\ude00","A"],["\u00fc\u00df","B"],["e\u0301","C"]]]}
-{"fn":"formatTextTable","args":[["A","B"],[["Wide"],["Narrow","Column","Extra"],[]]]}
-{"fn":"formatTextTable","args":[[],[]]}
-{"fn":"formatTextTable","args":[[],[["no column"]]]}

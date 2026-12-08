@@ -3,8 +3,7 @@
 Keep the original domain nouns. Convert names to Rust casing, not to new
 terminology: `workspaceDir` becomes `workspace_dir`; `ExecutionRuntimeApi`
 does not become a generic `Client`. The module and crate layout in
-[MAP.md](MAP.md) defines ownership. A planned crate below is a destination,
-not a claim that its implementations have landed.
+[MAP.md](MAP.md) defines current ownership.
 
 ## Runtime and transport
 
@@ -16,7 +15,7 @@ not a claim that its implementations have landed.
 | `executorId` | `executor_id` | Execution-target identity. Not a session, process, graph node or connection identity. Wire name stays `executorId`. |
 | `ExecutionRuntimeApi` | `ExecutionRuntimeApi` in `garcon-interface` | Provider-neutral executor contract, used for both Local and remote. |
 | `AgentIntegration` | `AgentIntegration` in `garcon-interface` | Provider integration and its capability facets. Provider behavior stays in `garcon-agent-<id>`. |
-| `RemoteExecutorClient` | `RemoteExecutorClient` in `garcon-execution` | Implements controller-side execution over the executor link. |
+| `RemoteExecutorClient` | `RemoteExecutorClient` in `garcon-remote-client` | Implements controller-side execution over the executor link. |
 | Noise link, RPC session | `garcon-link` | Authenticated transport. A replacement connection starts a new session; recovery is not wire replay. |
 | Primary / bulk lane | Primary / bulk | Paired executor transport lanes with distinct duties and failure domains. Neither is the browser socket. |
 | Browser primary socket | Browser socket in `garcon-http` | Browser JSON WebSocket, with a per-peer delivery budget. Separate from the executor's primary lane. |
@@ -43,14 +42,13 @@ not a claim that its implementations have landed.
 
 | Term | Meaning |
 | --- | --- |
-| Original | TypeScript server running on pinned Bun 1.4.3, the behavior oracle. |
-| Front door | Transitional `garcon-server` entry point that serves native units or forwards to the original. |
+| Original | The retired TypeScript server that supplied the port's behavioral reference on Bun 1.4.3. |
+| Front door | The transitional `garcon-server` entry point that served native units or forwarded to the original. |
 | Unit | Named port scope in MAP, not necessarily one crate, one route, or one unit test. |
 | Recording / replay | A scenario's captured original exchanges and the run that compares those exchanges against an implementation. |
-| Unit case | Recorded invocation of a pure module with its TypeScript arguments and result. Separate from edge scenarios and suite traces. |
+| Unit case | Native table test in `cases.jsonl` with arguments and an expected Rust outcome. Separate from edge scenarios and suite traces. |
 | JavaScript compatibility helpers | `garcon-js`; JS semantics such as UTF-16, JSON, numbers and lexical path operations, not application policy. |
 | Shared wire contract | `garcon-contract` DTOs and codecs; Rust casing may differ but message names and property spelling do not change. |
-| `lib/` of `legacy/server-agents/common` | A crate cannot have a module named `lib`, so `lib/{errors,jsonl,json-file-store}.ts` are `garcon_agents_common::{errors, jsonl, json_file_store}` at the crate root. |
 
 Sources: [MAP.md](MAP.md), [RULES.md](RULES.md), [DECISIONS.md](DECISIONS.md),
 [executor transport](../executor/transport.md),

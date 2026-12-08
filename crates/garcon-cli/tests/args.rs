@@ -1,4 +1,4 @@
-use garcon_cases::{CaseError, ReplayOptions, ResultOrderException, replay_with_options, unknown};
+use garcon_cases::{CaseError, replay, unknown};
 use garcon_cli::{
     args::{CliInput, Command, ParsedCommand, parse_cli_args},
     chat_metadata::ChatMetadataCommand,
@@ -37,17 +37,8 @@ fn cli_arguments_match_the_original() {
         );
         return;
     }
-    let options = ReplayOptions {
-        result_order_exceptions: &[ResultOrderException {
-            function: "parseCliArgs",
-            path: "$.result",
-            reason: "The Rust parser returns an enum, projected to the original flat private command object",
-        }],
-        ..Default::default()
-    };
-    replay_with_options(
+    replay(
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/args"),
-        options,
         |function, args| {
             if function != "parseCliArgs" {
                 return Err(CaseError::unhandled(function));

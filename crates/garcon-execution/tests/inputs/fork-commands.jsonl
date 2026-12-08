@@ -1,6 +1,0 @@
-{"fn":"forkCommandIdentity","args":["fork",{"chatId":"1795810498301001","sourceChatId":"1795810498301000","clientRequestId":"request"}]}
-{"fn":"forkCommandIdentity","args":["fork",{"chatId":"1795810498301001","sourceChatId":"1795810498301000","clientRequestId":"request","upToOrdinal":42,"transcriptViewId":"fixture-view"}]}
-{"fn":"forkCommandIdentity","args":["fork",{"chatId":"1795810498301001","sourceChatId":"1795810498301000","clientRequestId":"request","upToOrdinal":42,"transcriptViewId":"fixture-view","allowHandoffFork":true}]}
-{"fn":"forkCommandIdentity","args":["fork-run",{"chatId":"1795810498301001","sourceChatId":"1795810498301000","clientRequestId":"request","clientMessageId":"message","command":"Synthetic follow-up"}]}
-{"fn":"forkCommandIdentity","args":["fork-run",{"chatId":"1795810498301001","sourceChatId":"1795810498301000","clientRequestId":"request","clientMessageId":"message","command":"Synthetic follow-up","allowHandoffFork":true}]}
-{"fn":"forkCommandIdentity","args":["fork-run",{"chatId":"1795810498301001","sourceChatId":"1795810498301000","clientRequestId":"request","clientMessageId":"message","command":"Synthetic follow-up","images":[],"permissionMode":"acceptEdits","thinkingMode":"high","agentSettings":{"ownerId":"codex","schemaVersion":1,"values":{}},"model":"fixture","apiProviderId":null,"modelEndpointId":null,"modelProtocol":null}]}

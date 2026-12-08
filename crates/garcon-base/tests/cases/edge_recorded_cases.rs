@@ -6,10 +6,7 @@ use bytes::Bytes;
 use garcon_base::domain_error::DomainError;
 use garcon_base::errors::{ErrorInput, NamedError};
 use garcon_base::{errors, http_body, http_error, portable_path, server_runtime, terminal_framing};
-use garcon_cases::{
-    CaseError, NativeRetirements, javascript_number, markers, replay,
-    replay_with_native_retirements, round_tripped, text, unknown,
-};
+use garcon_cases::{CaseError, javascript_number, markers, replay, round_tripped, text, unknown};
 use garcon_contract::{
     error_codes::is_error_code,
     terminal::{TerminalStreamServerPayload, parse_terminal_stream_server_message},
@@ -36,14 +33,11 @@ fn duplicate_header_values(
 
 #[test]
 fn server_runtime_cases_match() {
-    let stats = replay_with_native_retirements(
+    let stats = replay(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/server-common/server-runtime"
         ),
-        NativeRetirements {
-            cases: &[("createServerRuntimeProof", 0..=2)],
-        },
         |function, args| match function {
             "listeningServerUrl" | "advertisedServerUrl" => {
                 let address = required_text(function, args.first())?;
@@ -57,7 +51,7 @@ fn server_runtime_cases_match() {
             _ => Err(CaseError::unhandled(function)),
         },
     );
-    assert_eq!((stats.total, stats.native_retired), (9, 3));
+    assert_eq!(stats.total, 9);
     assert_eq!(stats.passed, stats.total);
     assert_eq!(stats.with_wildcards, 0);
 }
@@ -245,14 +239,11 @@ fn edge_parity_cases_match() {
         .enable_all()
         .build()
         .unwrap();
-    let stats = replay_with_native_retirements(
+    let stats = replay(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/server-common/edge-parity"
         ),
-        NativeRetirements {
-            cases: &[("runtimeProofFixture", 0..=1)],
-        },
         |function, args| match function {
             "jsonBodyFixture" => {
                 let content_type = text(function, args.first())?;
@@ -350,7 +341,7 @@ fn edge_parity_cases_match() {
             _ => Err(CaseError::unhandled(function)),
         },
     );
-    assert_eq!((stats.total, stats.native_retired), (40, 2));
+    assert_eq!(stats.total, 40);
     assert_eq!(stats.passed, stats.total);
     assert_eq!(stats.with_wildcards, 0);
 }

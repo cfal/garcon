@@ -1,7 +1,4 @@
-//! `which` against Bun 1.4.3, the runtime of the original, on the PATH
-//! layouts `tests/oracles/which.ts` generates: the oracle runs every case in
-//! its own Bun process and prints the answer Bun gave. The layouts are
-//! POSIX, so this test exists only on Unix.
+//! Path spelling and permission cases on a synthetic Unix PATH.
 
 #![cfg(unix)]
 
@@ -27,11 +24,6 @@ struct Case {
     expected: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct Reply {
-    cases: Vec<Case>,
-}
-
 // Restores the directory's mode even when the case's assertion fails.
 struct Unsearchable<'a>(&'a Path);
 
@@ -50,65 +42,104 @@ impl Drop for Unsearchable<'_> {
 }
 
 #[test]
-fn which_matches_bun_on_generated_path_layouts() {
+fn which_respects_path_spelling_and_permissions() {
     let directory = tempfile::tempdir().expect("a temporary directory");
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/which.ts"
-        ))
-        .arg(directory.path())
-        .output()
-        .expect("bun runs the oracle");
-    assert!(
-        output.status.success(),
-        "the oracle failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let reply: Reply = garcon_js::json::from_slice(&output.stdout).expect("the oracle prints JSON");
-    assert!(reply.cases.len() >= 110, "{} cases", reply.cases.len());
-    // The unsearchable cases hold their directory only if their hold arrived.
-    assert_eq!(
-        reply
-            .cases
-            .iter()
-            .filter(|case| case.hold_directory.is_some())
-            .count(),
-        2
-    );
-
-    let mut mismatches = Vec::new();
-    for case in &reply.cases {
-        let _hold = case
+    let root = directory.path().to_str().unwrap();
+    let has_fifo = make_layout(directory.path());
+    let mut count = 0;
+    for line in include_str!("../cases/which/matrix.jsonl").lines() {
+        let case: Case = garcon_js::json::from_str(line).unwrap();
+        if case.label == "fifo" && !has_fifo {
+            continue;
+        }
+        count += 1;
+        let expand = |value: &str| {
+            value
+                .replace("@ROOT@", root)
+                .replace("@RELATIVE_ROOT@", &root[1..])
+        };
+        let hold_directory = case
             .hold_directory
             .as_deref()
-            .map(|directory| Unsearchable::new(Path::new(directory)));
+            .map(expand)
+            .map(PathBuf::from);
+        let _hold = hold_directory.as_deref().map(Unsearchable::new);
         let actual = which_in(
-            OsStr::new(&case.name),
-            case.path.as_deref().map(OsStr::new),
-            Path::new(&case.cwd),
+            OsStr::new(&expand(&case.name)),
+            case.path.as_deref().map(expand).as_deref().map(OsStr::new),
+            Path::new(&expand(&case.cwd)),
         );
-        let expected = case.expected.as_deref().map(PathBuf::from);
-        if actual != expected {
-            mismatches.push(format!(
-                "{}: expected {}, got {}",
-                case.label,
-                case.expected
-                    .as_deref()
-                    .map_or_else(|| "null".to_owned(), |path| format!("{path:?}")),
-                actual
-                    .as_deref()
-                    .map_or_else(|| "null".to_owned(), |path| format!("{path:?}"))
-            ));
-        }
+        // The three absolute leading-slash cases record the native spelling:
+        // which_in strips one leading slash, resolving to the same file.
+        let expected = case.expected.as_deref().map(expand);
+        assert_eq!(
+            actual.as_deref().map(Path::as_os_str),
+            expected.as_deref().map(OsStr::new),
+            "{}",
+            case.label
+        );
     }
-    assert!(
-        mismatches.is_empty(),
-        "{} of {} cases differ:\n{}",
-        mismatches.len(),
-        reply.cases.len(),
-        mismatches.join("\n")
-    );
+    assert_eq!(count, 111 + usize::from(has_fifo));
+}
+
+fn make_layout(root: &Path) -> bool {
+    use std::os::unix::fs::symlink;
+
+    for directory in ["a/sub", "b", "cwd", "space dir", "locked"] {
+        fs::create_dir_all(root.join(directory)).unwrap();
+    }
+    let executable = |name: &str, mode| {
+        let file = root.join(name);
+        fs::write(&file, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    for name in [
+        "a/tool",
+        "a/onlya",
+        "b/tool",
+        "b/onlyb",
+        "b/both",
+        "cwd/tool",
+        "cwd/cwdexec",
+        "a/sub/tool",
+        "space dir/with space",
+        "space dir/line1\nline2",
+        "space dir/\u{fc}n\u{ef}c\u{f6}d\u{e9}",
+        "a/a\\tool",
+        "a/ leading",
+        "a/TOOL",
+        "locked/tool",
+    ] {
+        executable(name, 0o755);
+    }
+    for (name, mode) in [
+        ("a/noexec", 0o644),
+        ("a/both", 0o600),
+        ("a/tool.exe", 0o644),
+    ] {
+        executable(name, mode);
+    }
+    for octal in [
+        "010", "001", "011", "110", "101", "111", "711", "700", "400", "444", "644", "750", "751",
+        "550", "510", "000", "4755", "2755", "1777", "100",
+    ] {
+        executable(
+            &format!("a/m{octal}"),
+            u32::from_str_radix(octal, 8).unwrap(),
+        );
+    }
+    for (target, name) in [
+        ("a/tool", "a/link"),
+        ("a/missing-target", "a/broken"),
+        ("a/loop", "a/loop"),
+        ("a", "linked"),
+    ] {
+        symlink(root.join(target), root.join(name)).unwrap();
+    }
+    Command::new("mkfifo")
+        .arg(root.join("a/fifo"))
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 #[test]

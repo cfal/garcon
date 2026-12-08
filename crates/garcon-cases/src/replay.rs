@@ -1,13 +1,12 @@
-//! Replaying a recording against a port through a dispatcher.
+//! Runs a native case corpus against its dispatcher.
 
-use std::{borrow::Cow, collections::BTreeMap, ops::RangeInclusive, path::Path};
+use std::{borrow::Cow, path::Path};
 
 use serde_json::{Map, Value, json};
 
 use crate::compare::{self, Difference};
-use crate::manifest::{self, RecordedCase};
+use crate::corpus::{self, Case, Corpus};
 use crate::markers;
-use crate::result_order::{OrderExceptions, ResultOrderException};
 
 /// How many failing cases are listed before the grouped differences.
 const LISTED_FAILURES: usize = 50;
@@ -68,9 +67,7 @@ impl CaseError {
     }
 
     /// An argument of the case cannot be given to the port as it was
-    /// recorded. The case fails whatever the recording holds: the recording
-    /// holds a call the port cannot receive, and `--guard` and `--json` of the
-    /// recorder keep those out of it.
+    /// recorded. The case fails regardless of its expected result.
     pub fn undeliverable(reason: impl Into<String>) -> Self {
         Self {
             outcome: Outcome::Undeliverable(reason.into()),
@@ -99,22 +96,20 @@ impl CaseError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stats {
-    /// Cases exercised by the native dispatcher, excluding native retirements.
+    /// Cases exercised by the native dispatcher.
     pub total: usize,
     pub passed: usize,
     // Cases whose recorded result has a wildcard, which match less than exactly.
     pub with_wildcards: usize,
-    pub known_differences: usize,
-    pub native_retired: usize,
 }
 
 struct Failure<'a> {
-    case: &'a RecordedCase,
+    case: &'a Case,
     difference: Difference,
 }
 
 struct Report<'a> {
-    module: String,
+    path: &'a Path,
     failures: Vec<Failure<'a>>,
     stats: Stats,
 }
@@ -146,75 +141,32 @@ fn result_for<'a>(expected: &Value, actual: &'a Value, error_marker: &str) -> Co
     }
 }
 
-fn check_result(
-    case: &RecordedCase,
-    actual: &Value,
-    error_marker: &str,
-    known_differences: &mut usize,
-    exceptions: &mut OrderExceptions<'_>,
-) -> Option<Difference> {
-    let original_actual = result_for(&case.result, actual, error_marker);
-    let original = compare::first_difference(&case.result, &original_actual).or_else(|| {
-        compare::first_key_order_difference(&case.result, &original_actual, |path| {
-            exceptions.visit(&case.function, path)
-        })
-    });
-    let Some(known) = &case.known else {
-        return original.map(in_case);
-    };
-    if original.is_none() {
-        return Some(Difference {
-            path: "$.result".to_owned(),
-            kind: "stale-known-difference",
-            expected: format!("a difference still present ({})", known.reason),
-            actual: "matches the original recording".to_owned(),
-        });
-    }
-    let actual = result_for(&known.result, actual, error_marker);
-    if let Some(difference) = compare::first_difference_exact(&known.result, &actual)
-        .or_else(|| compare::first_key_order_difference(&known.result, &actual, |_| false))
-    {
-        return Some(in_case(difference));
-    }
-    *known_differences += 1;
-    None
+fn check_result(case: &Case, actual: &Value, error_marker: &str) -> Option<Difference> {
+    let actual = result_for(&case.result, actual, error_marker);
+    compare::first_difference(&case.result, &actual)
+        .or_else(|| compare::first_key_order_difference(&case.result, &actual))
+        .map(in_case)
 }
 
-fn wildcard_cases(recording: &manifest::Recording) -> impl Iterator<Item = (&str, Vec<String>)> {
+fn wildcard_cases(recording: &Corpus) -> impl Iterator<Item = (&str, Vec<String>)> {
     recording.cases.iter().filter_map(|case| {
         let paths = compare::wildcard_paths(&case.result, "$.result");
         (!paths.is_empty()).then_some((case.id.as_str(), paths))
     })
 }
 
-fn check<'a, F>(
-    recording: &'a manifest::Recording,
-    dispatch: &mut F,
-    with_wildcards: usize,
-    exceptions: &mut OrderExceptions<'_>,
-) -> Report<'a>
+fn check<'a, F>(recording: &'a Corpus, dispatch: &mut F, with_wildcards: usize) -> Report<'a>
 where
     F: FnMut(&str, &[Value]) -> Result<Value, CaseError>,
 {
     let mut failures: Vec<Failure<'a>> = Vec::new();
-    let mut known_differences = 0;
     for case in &recording.cases {
         let difference = match dispatch(&case.function, &case.args) {
-            Ok(value) => check_result(
-                case,
-                &value,
-                "returned-error",
-                &mut known_differences,
-                exceptions,
-            ),
+            Ok(value) => check_result(case, &value, "returned-error"),
             Err(error) => match &error.outcome {
-                Outcome::Error { .. } | Outcome::Thrown(_) => check_result(
-                    case,
-                    &error.recorded(),
-                    "rejection",
-                    &mut known_differences,
-                    exceptions,
-                ),
+                Outcome::Error { .. } | Outcome::Thrown(_) => {
+                    check_result(case, &error.recorded(), "rejection")
+                }
                 Outcome::Unhandled => Some(Difference {
                     path: "$".to_owned(),
                     kind: "unhandled",
@@ -235,37 +187,24 @@ where
     }
     let total = recording.cases.len();
     Report {
-        module: recording.module.clone(),
+        path: &recording.path,
         stats: Stats {
             total,
             passed: total - failures.len(),
             with_wildcards,
-            known_differences,
-            native_retired: 0,
         },
         failures,
     }
 }
 
 fn summary(report: &Report<'_>) -> String {
-    let mut summary = format!(
-        "{}: {}/{} unit cases match ({} with wildcards, {} known differences)",
-        report.module,
-        report.stats.passed - report.stats.known_differences,
+    format!(
+        "{}: {}/{} unit cases match ({} with wildcards)",
+        report.path.display(),
+        report.stats.passed,
         report.stats.total,
         report.stats.with_wildcards,
-        report.stats.known_differences,
-    );
-    let retired = report.stats.native_retired;
-    if retired != 0 {
-        use std::fmt::Write;
-        let _ = write!(
-            summary,
-            "; {retired} native-retired of {} recorded",
-            report.stats.total + retired,
-        );
-    }
-    summary
+    )
 }
 
 /// Failures that differ the same way share one field and kind, so one port
@@ -338,9 +277,7 @@ fn render(report: &Report<'_>) -> String {
 /// function name and arguments, and compares what it returns with the
 /// recorded result, including object key order. Prints the first difference
 /// of each failing case and groups differences by path and kind, then panics
-/// unless every case matches. An approved `known-differences.jsonl` entry must
-/// match the port's result exactly and fails if the result matches the original again.
-/// An edited case file, an unhandled function, or a wildcard result fails.
+/// unless every case matches. An unhandled function or a wildcard result fails.
 pub fn replay<F>(cases_dir: impl AsRef<Path>, dispatch: F) -> Stats
 where
     F: FnMut(&str, &[Value]) -> Result<Value, CaseError>,
@@ -353,137 +290,23 @@ where
 pub fn replay_with_expected_wildcards<F>(
     cases_dir: impl AsRef<Path>,
     expected_wildcards: usize,
-    dispatch: F,
-) -> Stats
-where
-    F: FnMut(&str, &[Value]) -> Result<Value, CaseError>,
-{
-    replay_with_options(
-        cases_dir,
-        ReplayOptions {
-            expected_wildcards,
-            ..Default::default()
-        },
-        dispatch,
-    )
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-pub struct ReplayOptions<'a> {
-    pub expected_wildcards: usize,
-    pub result_order_exceptions: &'a [ResultOrderException<'a>],
-}
-
-/// Named cases retained for provenance but no longer dispatched in Rust.
-pub struct NativeRetirements<'a> {
-    /// Exact recorded IDs, grouped as `(function, first..=last)`.
-    pub cases: &'a [(&'a str, RangeInclusive<usize>)],
-}
-
-impl NativeRetirements<'_> {
-    fn apply(self, recording: &mut manifest::Recording) -> usize {
-        let module = &recording.module;
-        assert!(!self.cases.is_empty(), "{module}: empty native retirement");
-        let mut ids = BTreeMap::new();
-        for (function, numbers) in self.cases {
-            assert!(
-                !numbers.is_empty(),
-                "{module}: empty retirement range for {function}"
-            );
-            for number in numbers.clone() {
-                let id = format!("{function}#{number}");
-                assert!(
-                    ids.insert(id, (*function, false)).is_none(),
-                    "{module}: duplicate retirement {function}#{number}"
-                );
-            }
-        }
-        recording.cases.retain(|case| {
-            let Some((function, seen)) = ids.get_mut(&case.id) else {
-                return true;
-            };
-            assert!(
-                !*seen && case.function == *function,
-                "{module}: duplicate or misbound recorded case {}",
-                case.id
-            );
-            assert!(
-                case.known.is_none(),
-                "{module}: retired case {} still has a known difference",
-                case.id
-            );
-            *seen = true;
-            false
-        });
-        for (id, (_, seen)) in &ids {
-            assert!(*seen, "{module}: retirement names missing case {id}");
-        }
-        ids.len()
-    }
-}
-
-/// Validates the full corpus and retires only the named native IDs before dispatch.
-pub fn replay_with_native_retirements<F>(
-    cases_dir: impl AsRef<Path>,
-    retirements: NativeRetirements<'_>,
-    dispatch: F,
-) -> Stats
-where
-    F: FnMut(&str, &[Value]) -> Result<Value, CaseError>,
-{
-    run_replay(
-        cases_dir.as_ref(),
-        ReplayOptions::default(),
-        Some(retirements),
-        dispatch,
-    )
-}
-
-/// Replays with explicitly scoped result order exceptions. Each exception
-/// must match at least one structurally comparable result subtree.
-pub fn replay_with_options<F>(
-    cases_dir: impl AsRef<Path>,
-    options: ReplayOptions<'_>,
-    dispatch: F,
-) -> Stats
-where
-    F: FnMut(&str, &[Value]) -> Result<Value, CaseError>,
-{
-    run_replay(cases_dir.as_ref(), options, None, dispatch)
-}
-
-fn run_replay<F>(
-    cases_dir: &Path,
-    options: ReplayOptions<'_>,
-    retirements: Option<NativeRetirements<'_>>,
     mut dispatch: F,
 ) -> Stats
 where
     F: FnMut(&str, &[Value]) -> Result<Value, CaseError>,
 {
-    let mut exceptions = OrderExceptions::new(options.result_order_exceptions);
-    let mut recording = manifest::read(cases_dir).unwrap_or_else(|message| panic!("{message}"));
-    let retired = retirements.map_or(0, |retirements| retirements.apply(&mut recording));
+    let recording = corpus::read(cases_dir.as_ref()).unwrap_or_else(|message| panic!("{message}"));
     let mut count = 0;
     for (case, paths) in wildcard_cases(&recording) {
         println!("  WILDCARD {case} at {}", paths.join(", "));
         count += 1;
     }
-    let expected_wildcards = options.expected_wildcards;
     assert!(
         count == expected_wildcards,
         "{}: expected {expected_wildcards} wildcard cases, found {count}",
-        recording.module,
+        recording.path.display(),
     );
-    let mut report = check(&recording, &mut dispatch, count, &mut exceptions);
-    report.stats.native_retired = retired;
-    let unused = exceptions.report();
-    assert!(
-        unused.is_empty(),
-        "{}\nUnused result key-order exceptions: {}",
-        render(&report),
-        unused.join("; ")
-    );
+    let report = check(&recording, &mut dispatch, count);
     if report.failures.is_empty() {
         println!("{}", summary(&report));
         return report.stats;
@@ -495,16 +318,11 @@ where
 mod tests {
     use super::*;
 
-    fn check<'a, F>(recording: &'a manifest::Recording, dispatch: &mut F) -> Report<'a>
+    fn check<'a, F>(recording: &'a Corpus, dispatch: &mut F) -> Report<'a>
     where
         F: FnMut(&str, &[Value]) -> Result<Value, CaseError>,
     {
-        super::check(
-            recording,
-            dispatch,
-            wildcard_cases(recording).count(),
-            &mut OrderExceptions::new(&[]),
-        )
+        super::check(recording, dispatch, wildcard_cases(recording).count())
     }
 
     #[test]
@@ -519,7 +337,6 @@ mod tests {
                 Ok(json!({"a": 2, "z": if function == "orderOnly" { 1 } else { 7 }}))
             },
             0,
-            &mut OrderExceptions::new(&[]),
         );
         assert_eq!(report.stats.passed, 0);
         assert_eq!(report.failures[0].case.function, "orderOnly");
@@ -541,94 +358,8 @@ mod tests {
         });
     }
 
-    #[test]
-    fn exceptions_only_cover_the_function_and_result_subtree_they_name() {
-        let snapshot = json!({"z": 1, "a": {"z": 2, "a": 3}});
-        let reordered = json!({"a": {"a": 3, "z": 2}, "z": 1});
-        let stable_outer = json!({"connection": snapshot, "outer": true});
-        let (_dir, recording) = recording(&[
-            ("parseUpdate", json!([]), stable_outer.clone()),
-            (
-                "parseUpdate",
-                json!(["reorder outer"]),
-                json!({"outer": true, "connection": snapshot}),
-            ),
-            ("other", json!([]), stable_outer),
-            ("parseSnapshot", json!([]), snapshot.clone()),
-            ("parseAll", json!([]), json!([snapshot, snapshot])),
-            (
-                "parseSnapshot",
-                json!(["wrong value"]),
-                json!({"stays": true}),
-            ),
-        ]);
-        let entries = [
-            ResultOrderException {
-                function: "parseUpdate",
-                path: "$.result.connection",
-                reason: "Caller-owned connection.",
-            },
-            ResultOrderException {
-                function: "parseSnapshot",
-                path: "$.result",
-                reason: "Caller-owned snapshot.",
-            },
-            ResultOrderException {
-                function: "parseAll",
-                path: "$.result[*]",
-                reason: "Caller-owned elements.",
-            },
-        ];
-        let mut exceptions = OrderExceptions::new(&entries);
-        let report = super::check(
-            &recording,
-            &mut |function, args| {
-                Ok(match function {
-                    "parseUpdate" | "other" => json!({"connection": reordered, "outer": true}),
-                    "parseSnapshot" if args.is_empty() => reordered.clone(),
-                    "parseAll" => json!([reordered, reordered]),
-                    _ => json!({"stays": false}),
-                })
-            },
-            0,
-            &mut exceptions,
-        );
-        assert_eq!(report.failures.len(), 3);
-        assert_eq!(report.failures[2].difference.path, "$.result.stays");
-        assert_eq!(
-            report
-                .failures
-                .iter()
-                .filter(|issue| issue.difference.kind == "key-order")
-                .map(|issue| issue.difference.path.as_str())
-                .collect::<Vec<_>>(),
-            ["$.result", "$.result.connection",]
-        );
-        assert!(exceptions.report().is_empty());
-    }
-
-    #[test]
-    #[should_panic(
-        expected = "Unused result key-order exceptions: parse at $.result.removed (Passed through.)"
-    )]
-    fn fails_an_unused_order_exception() {
-        let (dir, _) = recording(&[("parse", json!([]), json!({"renamed": {"x": 1}}))]);
-        replay_with_options(
-            dir.path(),
-            ReplayOptions {
-                result_order_exceptions: &[ResultOrderException {
-                    function: "parse",
-                    path: "$.result.removed",
-                    reason: "Passed through.",
-                }],
-                ..Default::default()
-            },
-            |_, _| Ok(json!({"renamed": {"x": 1}})),
-        );
-    }
-
     // A recording on disk with the given cases of one function.
-    fn recording(cases: &[(&str, Value, Value)]) -> (tempfile::TempDir, manifest::Recording) {
+    fn recording(cases: &[(&str, Value, Value)]) -> (tempfile::TempDir, Corpus) {
         let directory = tempfile::tempdir().expect("a temporary directory");
         let lines: Vec<String> = cases
             .iter()
@@ -640,81 +371,12 @@ mod tests {
             .collect();
         let text = format!("{}\n", lines.join("\n"));
         std::fs::write(directory.path().join("cases.jsonl"), &text).expect("the case file");
-        std::fs::write(
-            directory.path().join("manifest.json"),
-            json!({ "module": "fixture.ts" }).to_string(),
-        )
-        .expect("the manifest");
-        let read = manifest::read(directory.path()).expect("the recording reads back");
+        let read = corpus::read(directory.path()).expect("the corpus reads back");
         (directory, read)
     }
 
     fn echo(_function: &str, args: &[Value]) -> Result<Value, CaseError> {
         Ok(args.to_vec().into())
-    }
-
-    #[test]
-    fn retirement_replays_the_remaining_ids_of_the_same_function() {
-        let (dir, _) = recording(&[
-            ("parse", json!([0]), json!([0])),
-            ("parse", json!([1]), json!([1])),
-            ("parse", json!([2]), json!([2])),
-        ]);
-        let mut calls = Vec::new();
-        let stats = replay_with_native_retirements(
-            dir.path(),
-            NativeRetirements {
-                cases: &[("parse", 1..=1)],
-            },
-            |function, args| {
-                calls.extend_from_slice(args);
-                echo(function, args)
-            },
-        );
-        assert_eq!(calls, [json!(0), json!(2)]);
-        assert_eq!((stats.passed, stats.total, stats.native_retired), (2, 2, 1));
-    }
-
-    #[test]
-    #[should_panic(expected = "duplicate retirement parse#0")]
-    fn retirement_rejects_duplicate_ids() {
-        let (dir, _) = recording(&[("parse", json!([0]), json!([0]))]);
-        replay_with_native_retirements(
-            dir.path(),
-            NativeRetirements {
-                cases: &[("parse", 0..=0), ("parse", 0..=0)],
-            },
-            echo,
-        );
-    }
-
-    #[test]
-    #[should_panic(expected = "retirement names missing case parse#1")]
-    fn retirement_rejects_an_unknown_id() {
-        let (dir, _) = recording(&[("parse", json!([0]), json!([0]))]);
-        replay_with_native_retirements(
-            dir.path(),
-            NativeRetirements {
-                cases: &[("parse", 1..=1)],
-            },
-            echo,
-        );
-    }
-
-    #[test]
-    #[should_panic(expected = "FAIL context#1 at $ (unhandled)")]
-    fn retirement_does_not_allow_an_unhandled_survivor() {
-        let (dir, _) = recording(&[
-            ("probe", json!([]), json!([])),
-            ("context", json!([]), json!([])),
-        ]);
-        replay_with_native_retirements(
-            dir.path(),
-            NativeRetirements {
-                cases: &[("probe", 0..=0)],
-            },
-            |function, _| Err(CaseError::unhandled(function)),
-        );
     }
 
     #[test]
@@ -773,153 +435,8 @@ mod tests {
                 total: 3,
                 passed: 3,
                 with_wildcards: 0,
-                known_differences: 0,
-                native_retired: 0,
             }
         );
-    }
-
-    fn approval(directory: &Path, line: &Value) -> manifest::Recording {
-        std::fs::write(
-            directory.join("known-differences.jsonl"),
-            format!("{line}\n"),
-        )
-        .expect("the known difference file");
-        manifest::read(directory).expect("the known difference applies to a recorded case")
-    }
-
-    #[test]
-    fn an_approved_result_must_match_exactly_and_is_counted_apart() {
-        let (directory, _) = recording(&[
-            ("f", json!([1]), json!({"source": "original"})),
-            ("f", json!([2]), json!([2])),
-        ]);
-        let recording = approval(
-            directory.path(),
-            &json!({
-                "fn": "f", "args": [1], "result": {"source": "[..]"}, "reason": "synthetic fixture"
-            }),
-        );
-        let report = check(&recording, &mut |_, args| {
-            if args == [json!(1)] {
-                Ok(json!({"source": "[..]"}))
-            } else {
-                echo("f", args)
-            }
-        });
-        assert_eq!(
-            (report.stats.passed, report.stats.known_differences),
-            (2, 1)
-        );
-        assert_eq!(
-            summary(&report),
-            "fixture.ts: 1/2 unit cases match (0 with wildcards, 1 known differences)"
-        );
-        let changed = check(&recording, &mut |_, args| {
-            if args == [json!(1)] {
-                Ok(json!({"source": "different"}))
-            } else {
-                echo("f", args)
-            }
-        });
-        assert_eq!(changed.failures[0].difference.path, "$.result.source");
-        assert_eq!(changed.stats.known_differences, 0);
-        let stale = check(&recording, &mut |_, args| {
-            if args == [json!(1)] {
-                Ok(json!({"source": "original"}))
-            } else {
-                echo("f", args)
-            }
-        });
-        assert_eq!(stale.failures[0].difference.kind, "stale-known-difference");
-    }
-
-    #[test]
-    fn an_approval_of_an_error_never_accepts_an_unhandled_call() {
-        let (directory, _) = recording(&[("f", json!([]), json!("original"))]);
-        let recording = approval(
-            directory.path(),
-            &json!({
-                "fn": "f", "args": [], "result": {"$": "error", "name": "Error", "message": "approved", "properties": {"status": 409}},
-                "reason": "synthetic fixture"
-            }),
-        );
-        let approved = check(&recording, &mut |_, _| {
-            Err(CaseError::new("Error", "approved").with_property("status", 409))
-        });
-        assert_eq!(
-            (approved.stats.passed, approved.stats.known_differences),
-            (1, 1)
-        );
-        let absent = check(&recording, &mut |fn_name, _| {
-            Err(CaseError::unhandled(fn_name))
-        });
-        assert_eq!(absent.failures[0].difference.kind, "unhandled");
-    }
-
-    #[test]
-    fn an_approved_result_in_the_wrong_order_does_not_count_as_a_match() {
-        let (directory, _) = recording(&[("f", json!([]), json!({"original": true}))]);
-        let recording = approval(
-            directory.path(),
-            &json!({"fn": "f", "args": [], "result": {"z": 1, "a": 2}, "reason": "synthetic fixture"}),
-        );
-        let report = check(&recording, &mut |_, _| Ok(json!({"a": 2, "z": 1})));
-        assert_eq!(
-            (report.stats.passed, report.stats.known_differences),
-            (0, 0)
-        );
-        assert_eq!(report.failures[0].difference.kind, "key-order");
-    }
-
-    #[test]
-    fn an_approved_order_only_difference_is_stale_only_if_ordinary_replay_matches() {
-        let (directory, _) = recording(&[("f", json!([]), json!({"z": 1, "a": 2}))]);
-        let recording = approval(
-            directory.path(),
-            &json!({
-                "fn": "f", "args": [], "result": {"a": 2, "z": 1}, "reason": "synthetic fixture"
-            }),
-        );
-        let mut dispatch = |_: &str, _: &[Value]| Ok(json!({"a": 2, "z": 1}));
-        let approved = check(&recording, &mut dispatch);
-        assert_eq!(
-            (approved.stats.passed, approved.stats.known_differences),
-            (1, 1)
-        );
-        let stale = super::check(
-            &recording,
-            &mut dispatch,
-            0,
-            &mut OrderExceptions::new(&[ResultOrderException {
-                function: "f",
-                path: "$.result",
-                reason: "Caller-owned test value.",
-            }]),
-        );
-        assert_eq!(stale.failures[0].difference.kind, "stale-known-difference");
-    }
-
-    #[test]
-    fn an_approval_does_not_inherit_the_ordinary_order_exception() {
-        let (directory, _) = recording(&[("f", json!([]), json!({"z": 1, "a": 2}))]);
-        let recording = approval(
-            directory.path(),
-            &json!({
-                "fn": "f", "args": [], "result": {"z": 3, "a": 2}, "reason": "synthetic fixture"
-            }),
-        );
-        let report = super::check(
-            &recording,
-            &mut |_, _| Ok(json!({"a": 2, "z": 3})),
-            0,
-            &mut OrderExceptions::new(&[ResultOrderException {
-                function: "f",
-                path: "$.result",
-                reason: "Caller-owned test value.",
-            }]),
-        );
-        assert_eq!(report.failures[0].difference.kind, "key-order");
     }
 
     #[test]
@@ -966,96 +483,6 @@ mod tests {
         let (_dir, recording) = recording(&[("f", json!([]), tagged.clone())]);
         let returned = check(&recording, &mut |_, _| Ok(tagged.clone()));
         assert_eq!(returned.failures[0].difference.path, "$.result.$");
-    }
-
-    #[test]
-    fn an_approval_of_an_explicit_error_outcome_checks_the_dispatch_arm() {
-        let error = CaseError::new("DomainError", "bad");
-        let mut rejection = error.recorded();
-        rejection["$"] = json!("rejection");
-        let mut returned = error.recorded();
-        returned["$"] = json!("returned-error");
-        let (directory, _) = recording(&[("f", json!([]), rejection)]);
-        let recording = approval(
-            directory.path(),
-            &json!({
-                "fn": "f", "args": [], "result": returned, "reason": "synthetic fixture"
-            }),
-        );
-        assert_eq!(
-            check(&recording, &mut |_, _| Ok(error.recorded()))
-                .stats
-                .known_differences,
-            1
-        );
-        assert_eq!(
-            check(&recording, &mut |_, _| Err(error.clone())).failures[0]
-                .difference
-                .kind,
-            "stale-known-difference"
-        );
-    }
-
-    #[test]
-    fn a_legacy_error_approval_requires_migration_on_either_explicit_arm() {
-        let old = CaseError::new("Error", "old");
-        let new = CaseError::new("Error", "new");
-        let mut sidecar = json!({ "fn": "f", "args": [], "result": new.recorded(), "reason": "synthetic fixture" });
-
-        let (directory, _) = recording(&[("f", json!([]), old.recorded())]);
-        let legacy = approval(directory.path(), &sidecar);
-        assert_eq!(
-            check(&legacy, &mut |_, _| Ok(new.recorded()))
-                .stats
-                .known_differences,
-            1
-        );
-        assert_eq!(
-            check(&legacy, &mut |_, _| Err(new.clone()))
-                .stats
-                .known_differences,
-            1
-        );
-
-        for (marker, rejects) in [("returned-error", false), ("rejection", true)] {
-            let mut result = old.recorded();
-            result["$"] = json!(marker);
-            let (directory, _) = recording(&[("f", json!([]), result)]);
-            sidecar["result"]["$"] = json!("error");
-            std::fs::write(
-                directory.path().join("known-differences.jsonl"),
-                sidecar.to_string(),
-            )
-            .expect("the legacy known difference file");
-            assert!(
-                matches!(manifest::read(directory.path()), Err(error) if error.contains("f#0: approved Error outcome kind not recorded"))
-            );
-
-            sidecar["result"]["$"] = json!(marker);
-            let migrated = approval(directory.path(), &sidecar);
-            let returning = check(&migrated, &mut |_, _| Ok(new.recorded()));
-            let rejecting = check(&migrated, &mut |_, _| Err(new.clone()));
-            let (right, wrong) = if rejects {
-                (rejecting, returning)
-            } else {
-                (returning, rejecting)
-            };
-            assert_eq!(right.stats.known_differences, 1, "{marker}");
-            assert_eq!(wrong.failures[0].difference.path, "$.result.$", "{marker}");
-        }
-    }
-
-    #[test]
-    fn an_approval_without_a_recorded_case_fails_to_load() {
-        let (directory, _) = recording(&[("f", json!([1]), json!("original"))]);
-        std::fs::write(
-            directory.path().join("known-differences.jsonl"),
-            r#"{"fn":"f","args":[2],"result":null,"reason":"synthetic fixture"}"#,
-        )
-        .expect("the known difference file");
-        assert!(
-            matches!(manifest::read(directory.path()), Err(error) if error.contains("stale known difference"))
-        );
     }
 
     #[test]
@@ -1237,8 +664,6 @@ mod tests {
                 total: 3,
                 passed: 2,
                 with_wildcards: 2,
-                known_differences: 0,
-                native_retired: 0,
             }
         );
     }

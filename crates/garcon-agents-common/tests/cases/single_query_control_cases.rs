@@ -6,9 +6,7 @@ use std::time::Duration;
 use garcon_agents_common::shared::single_query_control::{
     SingleQueryControlOptions, single_query_runtime_options, with_single_query_control,
 };
-use garcon_cases::{
-    CaseError, ReplayOptions, ResultOrderException, replay_with_options, round_tripped,
-};
+use garcon_cases::{CaseError, replay, round_tripped};
 use garcon_interface::services::AgentSingleQueryRequest;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
@@ -36,19 +34,11 @@ fn recorded_single_query_control_matches() {
         .start_paused(true)
         .build()
         .unwrap();
-    let stats = replay_with_options(
+    let stats = replay(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/single-query-control"
         ),
-        ReplayOptions {
-            result_order_exceptions: &[ResultOrderException {
-                function: "runtimeOptions",
-                path: "$.result",
-                reason: "in-process options object, never serialized; a settings key named signal keeps its position in the original",
-            }],
-            ..Default::default()
-        },
         |function, args| match function {
             "runtimeOptions" => {
                 let request: AgentSingleQueryRequest = typed(function, args.first())?;

@@ -1,26 +1,15 @@
 use garcon_agent_factory::tool_use_converter::convert_factory_tool_use;
-use garcon_cases::{
-    CaseError, ReplayOptions, ResultOrderException, markers, replay_with_options, round_tripped,
-    text,
-};
+use garcon_cases::{CaseError, markers, replay, round_tripped, text};
 use garcon_contract::chat_types::ToolUseChatMessage as Row;
 use serde_json::Value;
 
 #[test]
 fn recorded_factory_tool_uses_match() {
-    let stats = replay_with_options(
+    let stats = replay(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/tool-use-converter"
         ),
-        ReplayOptions {
-            result_order_exceptions: &[ResultOrderException {
-                function: "convertFactoryToolUse",
-                path: "$.result.fields.todos[*]",
-                reason: "Factory's string todo parser writes status first; the shared reader writes content first",
-            }],
-            ..Default::default()
-        },
         |function, args| {
             if function != "convertFactoryToolUse" {
                 return Err(CaseError::unhandled(function));

@@ -1,8 +1,4 @@
-//! Replays the recorded behavior of common backend primitives
-//! (ADR-020). `bun parity/cli.ts unit record <module> --tests <its
-//! tests> --inputs tests/inputs/server-common/<module>.jsonl --out
-//! tests/cases/server-common/<module>` writes each recording, and every case
-//! must match here.
+//! Edit tests/cases/<module>/cases.jsonl directly.
 
 use garcon_base::domain_error::transcript_unavailable_message;
 use garcon_cases::{CaseError, Stats, replay};

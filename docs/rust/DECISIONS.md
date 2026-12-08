@@ -556,7 +556,7 @@ verification requirement in ADR-021.
 
 ## ADR-026: Bun 1.4.3 is the reference runtime
 
-Status: accepted (2026-11-28)
+Status: historical (accepted 2026-11-28; superseded by ADR-036 for native tests)
 
 Context: CI and the release build pin Bun 1.4.3. The original behaves
 differently on 1.4.5: a refused WebSocket
@@ -1211,9 +1211,12 @@ E2E, live conformance, search scale and endurance, and Bombadil CI exercise
 applicable. `GarconTestClient` verifies [ADR-033](#adr-033-match-contract-order-not-scheduler-order)
 WebSocket protocol order live, rather than requiring the same scheduler order.
 
-Maintain the 433 `cases.jsonl` unit corpora directly as Rust table tests
-through `garcon-cases`; optional `manifest.json` files provide provenance,
-not SHA-256 or row-count locks. Keep the 129 black-box HTTP, WebSocket, and
+Maintain the `cases.jsonl` unit corpora directly as Rust table tests
+through `garcon-cases`. Expected results, including native error outcomes
+and deterministic ordering, live in each row without recorder manifests
+or overlays. Pure specification checks use fixed expectations; external
+Bun peers exercise the live wire or transport without exact-version guards.
+Keep the 129 black-box HTTP, WebSocket, and
 disk scenarios active through `bun run parity:replay:native`. The
 [committed baseline](../../parity/replay-report-native.md) records 13,409
 matching cases and 129 matching disk snapshots. Extract the remaining live

@@ -22,15 +22,17 @@
   under `executor create` as well as connection updates.
 - Define and test the native CLI response to unsolicited HTTP `101`;
   it must not treat an unrequested upgrade as a successful operation.
-- Bind the [ticket streamed-body oracle](../../crates/garcon-http/tests/oracles/ticket-streamed-body.ts)
-  listeners to `127.0.0.1`.
 
 ## Post-Parity JS Compatibility and Internal Debt
 
 [ADR-036](DECISIONS.md#adr-036-freeze-the-typescript-reference-and-end-differential-parity)
 unlocks an estimated 5,100 to 6,300 lines of cleanup. Keep observable wire
 and disk contracts and change independently tested behavior explicitly.
+Native table tests now hold their expected outcomes directly; recorder
+manifests, overlays, and unused inputs are gone. Pure specification checks
+use frozen Rust assertions; live client and wire peers still use Bun.
 
+- Retire the `Bun.serve` self-probe (`browser-close.ts`) in `server_sockets.rs` and update the `which.rs` and `spawn_failure.rs` module docs to describe native tests.
 - Replace `garcon_js::timer_delay` and its JavaScript 32-bit and NaN
   `setTimeout` clamping with typed `Duration`s at the nine production callers.
   Drop Bun's four-second HTTP idle-timer rounding.
@@ -50,12 +52,6 @@ and disk contracts and change independently tested behavior explicitly.
   unmanaged `garcon-ledger` branches. Consolidate remaining controller startup
   `#[cfg(test)]` hooks and `NEXT_TEST_OPTIONS` thread-locals behind explicit
   test setup.
-- Keep `garcon-base` together: shared primitives and common errors do not
-  form independent product roles, and splitting them would add crate edges
-  for the same consumers. Keep `garcon-contract` flat: shared wire
-  vocabulary is one owner, and moving files behind re-exports would churn
-  imports and fixture paths without improving the dependency graph.
-
 ## Platforms and Profile-Guided Performance
 
 - Package and smoke-test a Windows x64 `dist` bundle, including combined
@@ -66,8 +62,9 @@ and disk contracts and change independently tested behavior explicitly.
   case-insensitive keys, and refuse missing HOME consistently when no
   explicit configuration directory is available.
 - Package and smoke-test a static Linux `aarch64` musl executor.
-- Extend Unix provider process-group cleanup beyond Codex and OpenCode with
-  owned-child tests. Resolve the worker's `HOME` and `--project-base-dir`
+- Extend Unix provider process-group cleanup with owned-child tests. Codex
+  app-server, OpenCode, Shell, and Pi model discovery (`pi_models`) already
+  use process groups. Resolve the worker's `HOME` and `--project-base-dir`
   consistently from its execution environment.
 - Re-baseline [BENCHMARKS.md](BENCHMARKS.md) on `dist` binaries with
   [ADR-035](DECISIONS.md#adr-035-bounded-synchronous-controller-storage)

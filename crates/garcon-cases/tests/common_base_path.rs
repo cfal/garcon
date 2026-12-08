@@ -161,9 +161,11 @@ fn recording_copy() -> (tempfile::TempDir, std::path::PathBuf) {
     let copy = tempfile::tempdir().expect("a temporary directory");
     let directory = copy.path().join("base-path");
     fs::create_dir(&directory).expect("the directory");
-    for name in ["cases.jsonl", "manifest.json"] {
-        fs::copy(format!("{CASES}/{name}"), directory.join(name)).expect("the recording");
-    }
+    fs::copy(
+        format!("{CASES}/cases.jsonl"),
+        directory.join("cases.jsonl"),
+    )
+    .expect("the corpus");
     (copy, directory)
 }
 

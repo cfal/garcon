@@ -1,7 +1,6 @@
 import { usageDayFormatter, type AgentUsageReport, type UsageReadRequest } from '../../../../contract/usage.ts';
 import { sampleBucket, sampleReport } from '../inputs/common/usage-guards.ts';
 
-if (Bun.version !== '1.4.3') throw new Error(`expected Bun 1.4.3, got ${Bun.version}`);
 
 const request = { sinceDay: '2026-10-26', untilDay: '2026-10-27', timeZone: 'Asia/Kathmandu' } satisfies UsageReadRequest;
 const report = {

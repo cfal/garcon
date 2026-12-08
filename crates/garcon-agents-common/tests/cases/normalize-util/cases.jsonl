@@ -36,8 +36,8 @@
 {"id":"normalizeToolInput#20","fn":"normalizeToolInput","args":["{\"__proto__\":{\"x\":1}}"],"result":{"__proto__":{"x":1}},"origin":"rust/garcon-agents-common/tests/inputs/normalize-util.jsonl:36"}
 {"id":"normalizeToolInput#21","fn":"normalizeToolInput","args":["{\"1\":1,\"b\":2}"],"result":{"1":1,"b":2},"origin":"rust/garcon-agents-common/tests/inputs/normalize-util.jsonl:37"}
 {"id":"normalizeToolInput#22","fn":"normalizeToolInput","args":["{\"a\":1.0,\"b\":1e21,\"c\":9007199254740993}"],"result":{"a":1,"b":1e+21,"c":9007199254740992},"origin":"rust/garcon-agents-common/tests/inputs/normalize-util.jsonl:38"}
-{"id":"normalizeToolInput#23","fn":"normalizeToolInput","args":["{\"a\":\"\\ud800\"}"],"result":{"a":{"$":"utf16","value":[55296],"text":"�"}},"origin":"rust/garcon-agents-common/tests/inputs/normalize-util.jsonl:39"}
-{"id":"normalizeToolInput#24","fn":"normalizeToolInput","args":["{\"n\":1e400}"],"result":{"n":{"$":"number","value":"Infinity"}},"origin":"rust/garcon-agents-common/tests/inputs/normalize-util.jsonl:40"}
+{"id":"normalizeToolInput#23","fn":"normalizeToolInput","args":["{\"a\":\"\\ud800\"}"],"result":{"a":"\ufffd"},"origin":"rust/garcon-agents-common/tests/inputs/normalize-util.jsonl:39"}
+{"id":"normalizeToolInput#24","fn":"normalizeToolInput","args":["{\"n\":1e400}"],"result":{"raw":"{\"n\":1e400}"},"origin":"rust/garcon-agents-common/tests/inputs/normalize-util.jsonl:40"}
 {"id":"normalizeToolInput#25","fn":"normalizeToolInput","args":[{"constructor":1,"toString":2,"hasOwnProperty":3,"__proto__":4}],"result":{"constructor":1,"toString":2,"hasOwnProperty":3,"__proto__":4},"origin":"rust/garcon-agents-common/tests/inputs/normalize-util.jsonl:41"}
 {"id":"normalizeToolResultContent#0","fn":"normalizeToolResultContent","args":[null],"result":{},"origin":"rust/garcon-agents-common/tests/inputs/normalize-util.jsonl:42"}
 {"id":"normalizeToolResultContent#1","fn":"normalizeToolResultContent","args":[{"$":"undefined"}],"result":{},"origin":"rust/garcon-agents-common/tests/inputs/normalize-util.jsonl:43"}
@@ -62,6 +62,6 @@
 {"id":"normalizeToolResultContent#20","fn":"normalizeToolResultContent","args":["plain text"],"result":{"raw":"plain text"},"origin":"rust/garcon-agents-common/tests/inputs/normalize-util.jsonl:62"}
 {"id":"normalizeToolResultContent#21","fn":"normalizeToolResultContent","args":["{\"a\":1}x"],"result":{"raw":"{\"a\":1}x"},"origin":"rust/garcon-agents-common/tests/inputs/normalize-util.jsonl:63"}
 {"id":"normalizeToolResultContent#22","fn":"normalizeToolResultContent","args":["[{\"content\":\"a\"}]"],"result":{"items":[{"content":"a"}]},"origin":"rust/garcon-agents-common/tests/inputs/normalize-util.jsonl:64"}
-{"id":"normalizeToolResultContent#23","fn":"normalizeToolResultContent","args":["{\"a\":\"\\ud800\"}"],"result":{"a":{"$":"utf16","value":[55296],"text":"�"}},"origin":"rust/garcon-agents-common/tests/inputs/normalize-util.jsonl:65"}
-{"id":"normalizeToolResultContent#24","fn":"normalizeToolResultContent","args":["[1e400]"],"result":{"items":[{"$":"number","value":"Infinity"}]},"origin":"rust/garcon-agents-common/tests/inputs/normalize-util.jsonl:66"}
+{"id":"normalizeToolResultContent#23","fn":"normalizeToolResultContent","args":["{\"a\":\"\\ud800\"}"],"result":{"a":"\ufffd"},"origin":"rust/garcon-agents-common/tests/inputs/normalize-util.jsonl:65"}
+{"id":"normalizeToolResultContent#24","fn":"normalizeToolResultContent","args":["[1e400]"],"result":{"raw":"[1e400]"},"origin":"rust/garcon-agents-common/tests/inputs/normalize-util.jsonl:66"}
 {"id":"normalizeToolResultContent#25","fn":"normalizeToolResultContent","args":["Kı 中😀é"],"result":{"raw":"Kı 中😀é"},"origin":"rust/garcon-agents-common/tests/inputs/normalize-util.jsonl:67"}
