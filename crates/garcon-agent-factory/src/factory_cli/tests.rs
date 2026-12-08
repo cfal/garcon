@@ -197,6 +197,63 @@ async fn shutdown_reports_lost_registered_and_provisional_exit_observations() {
 }
 
 #[tokio::test]
+async fn shutdown_releases_images_and_waiters_when_exit_observation_is_lost() {
+    scenario(async {
+        for release_before_shutdown in [false, true] {
+            let fixture = Fixture::new(FactoryRuntimeOptions::default());
+            let runtime = &fixture.runtime;
+            let images = PrivateTempDir::create_in(
+                "test-images-",
+                fixture.root.path(),
+                Some(&runtime.0.image_directories),
+            )
+            .await
+            .unwrap();
+            let path = images.path().to_owned();
+            fs::write(path.join("image.png"), "synthetic")
+                .await
+                .unwrap();
+
+            let session = runtime.session(CHAT, ID);
+            let turn = runtime.turn(
+                fixture.request("lost").execution.operation,
+                Some(images),
+                None,
+            );
+            let (observe, exited) = watch::channel(None);
+            turn.process
+                .replace(Some(Rc::new(CommandChild::with_exit_observer(
+                    None, exited,
+                ))));
+            session.active.replace(Some(turn.clone()));
+            session.sources.borrow_mut().push(turn.clone());
+            runtime.0.sessions.borrow_mut().insert(ID.into(), session);
+
+            let waiter = spawn_started(async move { turn.completed.cancelled().await });
+            if release_before_shutdown {
+                runtime.release_session(CHAT, Some(ID));
+            }
+            let shutdown = runtime.shutdown();
+            assert!(!waiter.is_finished());
+            drop(observe);
+
+            let error = timeout(Duration::from_secs(2), shutdown)
+                .await
+                .expect("Factory shutdown waited for images still owned by a retired turn")
+                .unwrap_err();
+            assert_eq!(error.keys(), [ID]);
+            timeout(Duration::from_secs(2), waiter)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!fs::try_exists(path).await.unwrap());
+            assert!(runtime.0.exits.assert_clear(ID).is_err());
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn escalates_retains_unconfirmed_admission_and_recovers_on_late_exit() {
     scenario(async {
         let fixture = Fixture::new(FactoryRuntimeOptions {
@@ -495,7 +552,13 @@ fn submits_attachment_removal_before_turn_completion_returns() {
             let fixture = Fixture::new(FactoryRuntimeOptions::default());
             let runtime = &fixture.runtime;
             let session = runtime.session(CHAT, ID);
-            let images = tempfile::tempdir_in(fixture.root.path()).unwrap();
+            let images = PrivateTempDir::create_in(
+                "test-images-",
+                fixture.root.path(),
+                Some(&runtime.0.image_directories),
+            )
+            .await
+            .unwrap();
             std::fs::write(images.path().join("image.png"), "synthetic").unwrap();
             let path = images.path().to_path_buf();
             let turn = runtime.turn(

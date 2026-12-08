@@ -375,7 +375,8 @@ impl AgentNativeSessionAccess for NativeEvidence {
         }
         Ok(self
             .reader
-            .source_path(&reference)?
+            .source_path(&reference)
+            .await?
             .map(|value| AgentTranscriptSourceLocation::FilesystemPath { value }))
     }
 

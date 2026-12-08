@@ -11,7 +11,7 @@ use garcon_agents_common::shared::idle_session_purger::{
 };
 use garcon_base::panic_containment::{contain_sync, defer, test_fault};
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
-use garcon_js::{Clock, timer_delay};
+use garcon_js::Clock;
 use serde_json::json;
 use tokio::{
     task::{JoinHandle, spawn_local},
@@ -20,6 +20,7 @@ use tokio::{
 
 use super::{
     endpoint_coordinator::OpenCodeEndpointCoordinator,
+    request_control::deadline_delay,
     turn_events::{OpenCodeSession, SessionStatus},
 };
 use crate::logging::{log_contained, log_fields};
@@ -93,7 +94,7 @@ impl OpenCodeIdleLifecycle {
         if self.retirement_timer.borrow().is_some() {
             return;
         }
-        let period = timer_delay(
+        let period = deadline_delay(
             self.options
                 .retirement_check_interval_ms
                 .unwrap_or(DEFAULT_RETIREMENT_CHECK_INTERVAL_MS),

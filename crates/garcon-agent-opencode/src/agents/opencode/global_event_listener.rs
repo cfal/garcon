@@ -16,7 +16,6 @@ use garcon_base::{
 };
 use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
-use garcon_js::timer_delay;
 use indexmap::IndexMap;
 use serde_json::json;
 use tokio::{
@@ -26,7 +25,7 @@ use tokio::{
 };
 
 use super::{
-    request_control::OpenCodeTimeoutError,
+    request_control::{OpenCodeTimeoutError, deadline_delay},
     sdk_client::OpenCodeClient,
     sse_events::{OpenCodeSseFrameTooLarge, SseEvent, stream_global_events},
 };
@@ -329,7 +328,7 @@ impl OpenCodeGlobalEventListener {
         };
 
         let timeout_ms = self.options.request_timeout_ms;
-        let waiting = sleep(timer_delay(timeout_ms));
+        let waiting = sleep(deadline_delay(timeout_ms));
         let weak_attempt = Rc::downgrade(&attempt);
         attempt.ready_timer.replace(Some(spawn_local(async move {
             waiting.await;
@@ -502,7 +501,7 @@ impl OpenCodeGlobalEventListener {
         let generation = attempt.generation;
         let signal = attempt.signal.clone();
         let timeout_ms = self.options.heartbeat_timeout_ms;
-        let watchdog = sleep(timer_delay(timeout_ms));
+        let watchdog = sleep(deadline_delay(timeout_ms));
         attempt
             .heartbeat_timer
             .replace(Some(spawn_local(async move {
@@ -577,7 +576,7 @@ impl OpenCodeGlobalEventListener {
             state.attempt = None;
         }
         let listener = Rc::downgrade(self);
-        let delay = sleep(timer_delay(delay_ms));
+        let delay = sleep(deadline_delay(delay_ms));
         state.retry_timer = Some(spawn_local(async move {
             delay.await;
             let Some(listener) = listener.upgrade() else {

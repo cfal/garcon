@@ -1,10 +1,13 @@
-use std::{ffi::OsStr, process::Stdio};
+use std::{ffi::OsStr, process::Stdio, time::Duration};
 
-use garcon_agents_common::lifecycle::process_control::probe_executable_async;
+use garcon_agents_common::lifecycle::process_control::{
+    probe_executable_async, spawn_with_child_path,
+};
 use garcon_js::{json, trim};
 use serde::Serialize;
 use serde_json::Value;
-use tokio::process::Command;
+
+const AUTH_STATUS_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,11 +43,21 @@ pub async fn get_claude_auth_status(
     let path = std::env::var_os("PATH");
     let output = match probe_executable_async(binary, path.as_deref()).await {
         Ok(()) => {
-            Command::new(binary)
-                .args(["auth", "status"])
-                .stdin(Stdio::null())
-                .output()
-                .await
+            match spawn_with_child_path(binary, path.as_deref(), |command| {
+                command
+                    .args(["auth", "status"])
+                    .envs(std::env::vars_os())
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .kill_on_drop(true);
+            }) {
+                Ok(child) => tokio::time::timeout(AUTH_STATUS_TIMEOUT, child.wait_with_output())
+                    .await
+                    .map_err(std::io::Error::from)
+                    .and_then(|result| result),
+                Err(error) => Err(error),
+            }
         }
         Err(error) => Err(error),
     };
@@ -168,5 +181,49 @@ mod tests {
         assert!(!status.authenticated);
         assert!(status.can_reauth);
         assert!(status.label.is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn hung_auth_probe_is_bounded_and_reaped() {
+        use tokio::{
+            fs,
+            time::{self, Instant, sleep, timeout},
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let binary = directory.path().join("fake-claude-auth");
+        write_executable(
+            &binary,
+            "#!/bin/sh\nprintf '%s' \"$$\" > \"$0.pid\"\nexec /bin/sleep 30\n",
+            0o700,
+        )
+        .unwrap();
+        let pid_path = binary.with_extension("pid");
+        let auth =
+            tokio::spawn(
+                async move { get_claude_auth_status(binary.as_os_str(), None, None).await },
+            );
+        let pid = timeout(Duration::from_secs(3), async {
+            loop {
+                if let Ok(pid) = fs::read_to_string(&pid_path).await
+                    && !pid.is_empty()
+                {
+                    break pid;
+                }
+                sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        time::pause();
+        time::advance(AUTH_STATUS_TIMEOUT).await;
+        let status = auth.await.unwrap();
+        time::resume();
+        assert!(!status.authenticated);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while fs::try_exists(format!("/proc/{pid}")).await.unwrap() {
+            assert!(Instant::now() < deadline, "auth subprocess was not reaped");
+            sleep(Duration::from_millis(5)).await;
+        }
     }
 }

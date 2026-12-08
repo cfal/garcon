@@ -1,4 +1,7 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use async_trait::async_trait;
 use garcon_agents_common::{
@@ -30,7 +33,7 @@ use garcon_interface::{
     services::AgentSteerResult,
 };
 use indexmap::IndexMap;
-use tokio::sync::OnceCell;
+use tokio::sync::{MappedMutexGuard, Mutex, MutexGuard};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -62,7 +65,8 @@ pub struct CodexExecution {
     pub(crate) native_sessions: Rc<PathNativeSessionCodec>,
     pub(crate) config: CodexConfig,
     pub(crate) auth: Rc<CodexAuthStatusResolver>,
-    pub(crate) model_catalog: OnceCell<CompiledCodexModelCatalog>,
+    pub(crate) model_catalog: Mutex<Option<CompiledCodexModelCatalog>>,
+    pub(crate) model_catalog_closed: Cell<bool>,
 }
 
 #[async_trait(?Send)]
@@ -246,11 +250,8 @@ impl CodexExecution {
         {
             return Err(invalid_endpoint().into());
         }
-        let catalog = self
-            .model_catalog
-            .get_or_try_init(CompiledCodexModelCatalog::prepare)
-            .await?;
-        let runtime = build_codex_app_server_endpoint_runtime(&endpoint, catalog)
+        let catalog = self.model_catalog().await?;
+        let runtime = build_codex_app_server_endpoint_runtime(&endpoint, &catalog)
             .await?
             .ok_or_else(invalid_endpoint)?;
         Ok(Some(runtime.codex_config))
@@ -263,11 +264,31 @@ impl CodexExecution {
         if !matches!(auth_kind, "api-key" | "external") {
             return Ok(None);
         }
-        let catalog = self
-            .model_catalog
-            .get_or_try_init(CompiledCodexModelCatalog::prepare)
-            .await?;
-        build_codex_host_provider_config(auth_kind, catalog).await
+        let catalog = self.model_catalog().await?;
+        build_codex_host_provider_config(auth_kind, &catalog).await
+    }
+
+    async fn model_catalog(
+        &self,
+    ) -> ExecutorResult<MappedMutexGuard<'_, CompiledCodexModelCatalog>> {
+        let mut catalog = self.model_catalog.lock().await;
+        if self.model_catalog_closed.get() {
+            return Err("Codex model catalog has shut down".into());
+        }
+        if catalog.is_none() {
+            *catalog = Some(CompiledCodexModelCatalog::prepare().await?);
+        }
+        MutexGuard::try_map(catalog, Option::as_mut)
+            .map_err(|_| "Codex model catalog is unavailable".into())
+    }
+
+    pub(crate) async fn close_model_catalog(&self) -> ExecutorResult<()> {
+        self.model_catalog_closed.set(true);
+        let catalog = self.model_catalog.lock().await.take();
+        if let Some(catalog) = catalog {
+            catalog.close().await?;
+        }
+        Ok(())
     }
 }
 

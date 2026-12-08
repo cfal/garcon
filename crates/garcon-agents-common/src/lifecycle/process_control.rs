@@ -1,6 +1,8 @@
 use std::{ffi::OsStr, future::Future, io, process::ExitStatus, time::Duration};
 #[cfg(unix)]
 use std::{ffi::OsString, path::PathBuf};
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod strict_exec;
 
 #[cfg(unix)]
 use nix::{
@@ -19,60 +21,21 @@ pub enum TerminationSignal {
 }
 
 /// Launches a command whose configuration sets the child's PATH explicitly.
-/// Absolute candidates let GNU/Linux use posix_spawn instead of a full fork.
-/// The configuration may be called more than once if a candidate does not launch.
+/// The configuration must supply the complete child environment.
 pub fn spawn_with_child_path(
     binary: impl AsRef<OsStr>,
     path: Option<&OsStr>,
-    configure: impl Fn(&mut Command),
+    configure: impl FnOnce(&mut Command),
 ) -> io::Result<Child> {
     let binary = binary.as_ref();
-    let build = |program: &OsStr| {
-        let mut command = Command::new(program);
-        configure(&mut command);
-        command
-    };
+    let mut command = Command::new(binary);
+    command.env_clear();
+    configure(&mut command);
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    if is_bare(binary)
-        && let Some(path) = path
-    {
-        let mut entries = std::env::split_paths(path).peekable();
-        while let Some(directory) = entries.next() {
-            if !directory.is_absolute() {
-                break;
-            }
-            let candidate = path_candidate(directory, binary);
-            match build(&candidate).arg0(binary).spawn() {
-                Err(error)
-                    if matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ENOTDIR)) =>
-                {
-                    if entries.peek().is_none() {
-                        return Err(error);
-                    }
-                }
-                Err(error)
-                    if matches!(
-                        error.raw_os_error(),
-                        Some(
-                            libc::EACCES
-                                | libc::ENOEXEC
-                                | libc::ENAMETOOLONG
-                                | libc::ESTALE
-                                | libc::ENODEV
-                                | libc::ETIMEDOUT
-                        )
-                    ) =>
-                {
-                    break;
-                }
-                result => return result,
-            }
-        }
-    }
+    strict_exec::install(&mut command, binary, path)?;
     #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
     let _ = path;
-    // Keep execvp's CWD-relative search, errno precedence, and script fallback.
-    build(binary).spawn()
+    command.spawn()
 }
 
 /// Skips a discovery launch in the current directory when PATH cannot contain
@@ -375,7 +338,7 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn preserves_execvp_permission_and_script_fallback() {
+        async fn preserves_path_permissions_without_interpreting_shebangless_files() {
             let cwd = tempfile::tempdir().unwrap();
             let blocked = cwd.path().join("blocked");
             fs::create_dir(&blocked).unwrap();
@@ -385,13 +348,21 @@ mod tests {
             })
             .unwrap_err();
             assert_eq!(error.raw_os_error(), Some(libc::EACCES));
-            write_executable(&cwd.path().join(TOOL), b"printf fallback\n", 0o755).unwrap();
-            assert_eq!(
-                compare(cwd.path().as_os_str(), cwd.path()).await,
-                b"fallback"
-            );
+            let tool = cwd.path().join(TOOL);
+            write_executable(&tool, b"/usr/bin/touch marker\n", 0o755).unwrap();
             let path = std::env::join_paths([&blocked, cwd.path()]).unwrap();
-            assert_eq!(compare(&path, cwd.path()).await, b"fallback");
+            for (binary, path) in [
+                (OsStr::new(TOOL), path.as_os_str()),
+                (OsStr::new(TOOL), OsStr::new("")),
+                (tool.as_os_str(), path.as_os_str()),
+            ] {
+                let error = spawn_with_child_path(binary, Some(path), |command| {
+                    configure(command, path, cwd.path());
+                })
+                .unwrap_err();
+                assert_eq!(error.raw_os_error(), Some(libc::ENOEXEC));
+                assert!(!cwd.path().join("marker").exists());
+            }
         }
     }
 
