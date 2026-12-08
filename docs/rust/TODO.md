@@ -43,9 +43,17 @@ use frozen Rust assertions; live client and wire peers still use Bun.
 - Extend Unix provider process-group cleanup with owned-child tests across
   remaining providers (Codex, OpenCode, Shell, Pi model discovery, Git, and
   `gh` already use process groups).
-- Re-baseline [BENCHMARKS.md](BENCHMARKS.md) on `dist` binaries with
+- Close idle per-chat ledger connections under
   [ADR-035](DECISIONS.md#adr-035-bounded-synchronous-controller-storage)
-  managed storage. Profile before pursuing a single-pass preview fold on
-  10,000-row Reload, single-pass decode on 10,000-row Fork, shared WebSocket
-  frame compression at 64 subscribers, or parent-handle resolution for Git
-  comparisons with more than 100 files.
+  managed residency. Every chat started keeps `ledger.sqlite`, `-wal` and
+  `-shm` open despite the 10-writer idle cap: three descriptors and about
+  0.25 MiB RSS per chat, 342 MiB at 1,200 chats. Peak RSS during the
+  benchmark's turn workloads rose from 96 to 296 MiB, and under a 1,024 soft
+  `RLIMIT_NOFILE` the 332nd chat's turn failed with `EMFILE`
+  ([Turn-Phase Memory](BENCHMARKS.md#turn-phase-memory)).
+- Compress identical WebSocket broadcast frames once per message instead of
+  once per peer, the one candidate the `dist` and ADR-035 re-baseline kept
+  ([Profile-Gated Hypotheses](BENCHMARKS.md#profile-gated-hypotheses)).
+  Per-peer compression is 50% of server CPU for 100-byte rows to 64 sockets,
+  and a 60 KB row to 64 subscribers costs 24.5 ms of loop CPU with a 23.7 ms
+  probe ping p99. Sharing the bytes needs per-message deflate state.
