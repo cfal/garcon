@@ -34,24 +34,8 @@ WORKDIR /app
 COPY package.json bun.lock bunfig.toml ./
 COPY patches/ patches/
 COPY contract/package.json contract/
-COPY legacy/server/package.json legacy/server/
 COPY web/package.json web/
-COPY legacy/cli/package.json legacy/cli/
 COPY native/package.json native/
-COPY legacy/server-agents/interface/package.json legacy/server-agents/interface/
-COPY legacy/server-agents/common/package.json legacy/server-agents/common/
-COPY legacy/server-agents/amp/package.json legacy/server-agents/amp/
-COPY legacy/server-agents/antigravity/package.json legacy/server-agents/antigravity/
-COPY legacy/server-agents/claude/package.json legacy/server-agents/claude/
-COPY legacy/server-agents/codex/package.json legacy/server-agents/codex/
-COPY legacy/server-agents/cursor/package.json legacy/server-agents/cursor/
-COPY legacy/server-agents/direct-anthropic-compatible/package.json legacy/server-agents/direct-anthropic-compatible/
-COPY legacy/server-agents/direct-openai-compatible/package.json legacy/server-agents/direct-openai-compatible/
-COPY legacy/server-agents/direct-openai-responses-compatible/package.json legacy/server-agents/direct-openai-responses-compatible/
-COPY legacy/server-agents/factory/package.json legacy/server-agents/factory/
-COPY legacy/server-agents/opencode/package.json legacy/server-agents/opencode/
-COPY legacy/server-agents/pi/package.json legacy/server-agents/pi/
-COPY legacy/server-agents/shell/package.json legacy/server-agents/shell/
 COPY parity/package.json parity/
 
 RUN bun install --frozen-lockfile --filter '!garcon-native'

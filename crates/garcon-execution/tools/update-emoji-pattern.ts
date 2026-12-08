@@ -2,7 +2,7 @@ import { readdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
-const require = createRequire(new URL('../../../legacy/server/package.json', import.meta.url));
+const require = createRequire(import.meta.url);
 const { version } = require('emoji-regex/package.json');
 const { default: emojiRegex } = await import(require.resolve('emoji-regex'));
 const { source, flags } = emojiRegex();

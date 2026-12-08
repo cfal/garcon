@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { compileOptionsForTarget } from '../build-exe.js';
 import { requireRustBinaries, rustBundleBinaries, shippedRustProfile, writeBundleChecksums } from '../rust-packaging.js';
 
 const repoRoot = path.resolve(import.meta.dir, '../..');
@@ -130,26 +129,6 @@ bun scripts/smoke-rust-processes.js ${binaries} --static-executor "$binary"
   ]);
 }
 
-describe('compileOptionsForTarget', () => {
-  test('uses Bun target resolution when no executable is configured', () => {
-    expect(compileOptionsForTarget('linux-x64', 'dist/garcon', {})).toEqual({
-      target: 'bun-linux-x64-baseline',
-      outfile: 'dist/garcon',
-    });
-  });
-
-  test('uses the configured executable for the requested target', () => {
-    expect(compileOptionsForTarget('linux-x64', 'dist/garcon', {
-      GARCON_BUN_COMPILE_LINUX_X64_EXECUTABLE: ' ./targets/bun ',
-      GARCON_BUN_COMPILE_WINDOWS_X64_EXECUTABLE: './targets/bun.exe',
-    })).toEqual({
-      target: 'bun-linux-x64-baseline',
-      outfile: 'dist/garcon',
-      executablePath: path.resolve('./targets/bun'),
-    });
-  });
-});
-
 describe('Rust packaging', () => {
   const target = (name, kind) => ({ name, targets: [{ name, kind: [kind] }] });
   const packages = [
@@ -186,16 +165,19 @@ describe('Rust packaging', () => {
     }
   });
 
-  test('plain start points at the native binary instead of starting the TypeScript server', async () => {
+  test('plain start points at the native binary and no scripts offer the original server', async () => {
     const { scripts } = JSON.parse(await Bun.file(path.join(repoRoot, 'package.json')).text());
     const result = Bun.spawnSync([process.execPath, 'run', 'start'], { cwd: repoRoot, stdout: 'pipe', stderr: 'pipe' });
     expect(result.exitCode).not.toBe(0);
     expect(result.stderr.toString()).toContain('cargo run --release -p garcon-server --');
     for (const name of ['server', 'help', 'cli', 'build-exe:rust']) expect(scripts[name]).toBeUndefined();
-    expect(scripts['start:original']).toBe('bun scripts/start.js');
-    expect(scripts['server:original']).toBe('bun legacy/server/main.ts');
-    expect(Object.entries(scripts).filter(([, command]) => /server\/main\.ts|scripts\/start\.js|--original/.test(command))
-      .every(([name]) => name.includes(':original'))).toBe(true);
+    expect(Object.keys(scripts).filter(name => name.includes(':original'))).toEqual([]);
+  });
+
+  test('rejects the retired packaging mode', () => {
+    const result = Bun.spawnSync([process.execPath, 'scripts/build-exe.js', '--original'], { cwd: repoRoot });
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain('Use no options for the Rust bundle or --static-executor');
   });
 
   test('shipped builds use a dist profile that keeps unwinding and symbols and leaves release at its defaults', async () => {

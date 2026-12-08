@@ -35,7 +35,7 @@ export function compareScenario(golden: Golden | null, runs: CaseRun[], scenario
   });
   // A step added without recording again would otherwise never be checked.
   const unrecorded = runs.filter((run) => !recorded.has(run.name)).map((run) =>
-    result(run.name, { path: '$', kind: 'extra', expected: '(not recorded)', actual: 'a generated case; run bun run parity:record --scenario ' + scenario }));
+    result(run.name, { path: '$', kind: 'extra', expected: '(not recorded)', actual: 'a generated case; run bun parity/cli.ts record --scenario ' + scenario }));
   return { scenario, missingGolden: false, cases: [...cases, ...unrecorded] };
 }
 

@@ -31,7 +31,7 @@ test('counts the scenarios whose disk snapshot matched, and fails a golden recor
   const before = { scenario: 'before', cases: [{ name: 'ok', expected: 1, noise: [] }] };
   const stale = compareScenario(before, runs({}), 'before');
   expect(replaySummary([stale], renderReport('original', [stale])))
-    .toContain('FAIL before/disk-snapshot at $: expected (not recorded), got a generated case; run bun run parity:record --scenario before');
+    .toContain('FAIL before/disk-snapshot at $: expected (not recorded), got a generated case; run bun parity/cli.ts record --scenario before');
   expect(replayPassed([stale])).toBe(false);
 });
 

@@ -46,6 +46,12 @@ test('protocol integration typechecks on exactly one required matrix leg after b
   const matrix = protocol.strategy.matrix;
   expect(matrix.execution_backend.filter(backend => backend === 'in-process')).toHaveLength(1);
   expect(matrix.suite.filter(suite => suite.name === 'server-1-of-4')).toHaveLength(1);
+  const typecheck = protocol.steps.findIndex(step => step.run === 'bun run typecheck');
+  expect(protocol.steps.slice(0, typecheck)).toContainEqual({
+    name: 'Install workspace dependencies for integration typechecking',
+    if: protocol.steps[typecheck].if,
+    run: "bun install --frozen-lockfile --filter '!garcon-native'",
+  });
   expect(protocol.steps.filter(step => step.run === 'bun run typecheck')).toEqual([
     {
       name: 'Type-check integration tests',

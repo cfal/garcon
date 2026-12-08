@@ -20,7 +20,7 @@ Use `--build <command>` to replay another native binary or
 The full run writes [replay-report-native.md](replay-report-native.md).
 
 To update an intentional behavior change, run
-`bun run parity:record --scenario <name>` and review the golden diff, including
+`bun parity/cli.ts record --scenario <name>` and review the golden diff, including
 any changed wildcards, before replaying. The native goldens include the
 previously approved differences. The retired differential artifacts and their
 rationale remain in the parent baseline, `b779f10007`.

@@ -5,7 +5,6 @@ import { dirname, join } from 'node:path';
 import { layoutPaths } from '../layout-paths.ts';
 import { protocolReviewProblem, protocolRevision, recordedDeclaration, requiresProtocolReview, reviewedAfterPublication, rustWireFiles, sharedWireFiles } from '../protocol-review-gate.ts';
 
-const originalProtocol = 'server/remote/transport/rpc-protocol.ts';
 const rustProtocol = 'rust/garcon-link/src/rpc_protocol.rs';
 // The curated paths name the layout before the move; the repository has each at one layout.
 const present = file => layoutPaths(file).find(path => existsSync(new URL(`../../${path}`, import.meta.url)));
@@ -13,11 +12,6 @@ const present = file => layoutPaths(file).find(path => existsSync(new URL(`../..
 test('every curated wire source names an existing module', () => {
   for (const file of [...sharedWireFiles, ...rustWireFiles]) expect(present(file), file).toBeDefined();
   expect(requiresProtocolReview('contract/transcript-seed.ts')).toBe(true);
-});
-
-test('the Rust and TypeScript peers identify the same protocol revision', async () => {
-  const read = async file => protocolRevision(await Bun.file(new URL(`../../${present(file)}`, import.meta.url)).text());
-  expect(await read(rustProtocol)).toBe(await read(originalProtocol));
 });
 
 test('guards Rust integration contracts without guarding crate glue or test support', () => {
@@ -34,6 +28,7 @@ test('guards Rust integration contracts without guarding crate glue or test supp
 
 test('reviews Rust wire changes after adoption, including when Rust is the only peer source', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'garcon-wire-gate-'));
+  const originalProtocol = 'server/remote/transport/rpc-protocol.ts';
   const gateFile = 'scripts/protocol-review-gate.ts';
   const cliProtocol = 'rust/garcon-link/src/cli_protocol.rs';
   function write(relative, source) {

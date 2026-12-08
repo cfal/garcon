@@ -38,7 +38,7 @@ let dockerignore;
 let dockerPublishWorkflow;
 let rootPackage;
 let integrationPackage;
-let opencodeAgentPackage;
+let opencodeSdkClient;
 let opencodeSupervisor;
 
 beforeAll(async () => {
@@ -51,7 +51,7 @@ beforeAll(async () => {
     dockerPublishWorkflow,
     rootPackage,
     integrationPackage,
-    opencodeAgentPackage,
+    opencodeSdkClient,
     opencodeSupervisor,
   ] = await Promise.all([
     readFile(path.join(repositoryRoot, 'Dockerfile'), 'utf8'),
@@ -62,20 +62,16 @@ beforeAll(async () => {
     readFile(path.join(repositoryRoot, '.github/workflows/docker-publish.yml'), 'utf8'),
     readFile(path.join(repositoryRoot, 'package.json'), 'utf8').then(JSON.parse),
     readFile(path.join(repositoryRoot, 'integration-tests/package.json'), 'utf8').then(JSON.parse),
-    readFile(path.join(repositoryRoot, 'legacy/server-agents/opencode/package.json'), 'utf8').then(JSON.parse),
+    readFile(path.join(repositoryRoot, 'crates/garcon-agent-opencode/src/agents/opencode/sdk_client.rs'), 'utf8'),
     readFile(path.join(repositoryRoot, 'integration-tests/support/opencode-process-supervisor.ts'), 'utf8'),
   ]);
 });
 
 describe('Docker contract', () => {
-  test('stages every workspace manifest before the frozen install', async () => {
+  test('stages exactly the active workspace manifests before the frozen install', () => {
     const installLayer = dockerfile.slice(0, dockerfile.indexOf('RUN bun install --frozen-lockfile'));
-    for (const workspace of rootPackage.workspaces) {
-      const glob = new Bun.Glob(`${workspace}/package.json`);
-      for await (const manifest of glob.scan({ cwd: repositoryRoot })) {
-        expect(installLayer).toContain(`COPY ${manifest} ${path.dirname(manifest)}/`);
-      }
-    }
+    expect([...installLayer.matchAll(/^COPY (\S+\/package\.json) (\S+)$/gm)].map(match => match[0]).sort())
+      .toEqual(rootPackage.workspaces.map(workspace => `COPY ${workspace}/package.json ${workspace}/`).sort());
   });
 
   test('excludes native client tooling from the server image install', () => {
@@ -147,11 +143,11 @@ describe('Docker contract', () => {
   });
 
   test('provisions every CLI-backed agent integration', async () => {
-    const directories = await readdir(path.join(repositoryRoot, 'legacy/server-agents'), { withFileTypes: true });
+    const directories = await readdir(path.join(repositoryRoot, 'crates'), { withFileTypes: true });
+    const prefix = 'garcon-agent-';
     const agentIds = directories
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
-      .filter((name) => name !== 'common' && name !== 'interface' && !name.startsWith('direct-'))
+      .filter(entry => entry.isDirectory() && entry.name.startsWith(prefix) && !entry.name.startsWith(prefix + 'direct-'))
+      .map(entry => entry.name.slice(prefix.length))
       .sort();
 
     expect(Object.keys(provisionedAgents).sort()).toEqual(agentIds);
@@ -172,7 +168,7 @@ describe('Docker contract', () => {
   test('keeps the OpenCode CLI, SDK, and integration supervisor aligned', () => {
     const openCodeVersion = integrationPackage.devDependencies['opencode-ai'];
     expect(dockerfile).toContain(`ARG OPENCODE_VERSION=${openCodeVersion}`);
-    expect(opencodeAgentPackage.dependencies['@opencode-ai/sdk']).toBe(openCodeVersion);
+    expect(opencodeSdkClient).toContain(`\`@opencode-ai/sdk/v2\` (${openCodeVersion})`);
     expect(opencodeSupervisor).toContain(`export const PINNED_OPENCODE_VERSION = '${openCodeVersion}';`);
     expect(dockerfile).not.toContain('opencode-ai@latest');
   });

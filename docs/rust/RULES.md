@@ -2,8 +2,7 @@
 
 Read these with the [workspace guide](README.md) and the relevant product
 contract before changing Rust code. Rust is the behavioral authority.
-[ADR-036](DECISIONS.md#adr-036-freeze-the-typescript-reference-and-end-differential-parity)
-freezes `legacy/`. Implement features and fixes in `crates/`, with
+Implement features and fixes in `crates/`, with
 `contract/` and `web/` changes for shared DTOs and UI. References to
 original behavior below describe existing boundaries, not a requirement
 to maintain a second implementation or to keep unobservable JS quirks.
@@ -13,8 +12,7 @@ to maintain a second implementation or to keep unobservable JS quirks.
 - Preserve observable behavior in refactors, including validation order:
   when input is invalid in two ways, the first error is part of the contract.
 - Review intentional behavior changes explicitly. Update the contract and
-  native tests together. Neither `parity:record` nor original-side
-  `parity:replay` is required.
+  native tests together.
 
 ## Crates
 
