@@ -523,6 +523,7 @@ function createDeps(chat = createRunningChat()) {
 		},
 	};
 	const conversationUi = {
+		pendingAgentHandoffs: new ConversationUiState().pendingAgentHandoffs,
 		captureExecutionResponse: (): ExecutionResponseReceiver => conversationUi,
 		pendingPermissionRequests: [] as PendingPermissionRequest[],
 		previousPermissionMode: null as PermissionMode | null,
@@ -5988,6 +5989,35 @@ describe('ConversationSessionController', () => {
 
 			expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull();
 			expect(deps.composerState.inputText).toBe('Retry me');
+		});
+
+		it('never resends a pick once a live queue update reflects it, even if the entry is removed before rendering', async () => {
+			const { deps } = createDeps(createRunningChat({ isProcessing: true }));
+			const conversationUi = new ConversationUiState();
+			const controller = new ConversationSessionController({ ...deps, conversationUi });
+			controller.handleChatSwitchIfChanged('chat-1');
+			pickCodex(controller);
+			await flushPromises();
+			deps.composerState.inputText = 'Synthetic handoff with a lost reply';
+			mockCreateQueuedInput.mockRejectedValueOnce(new TypeError('Synthetic connection loss'));
+			mockCreateQueuedInput.mockRejectedValueOnce(new TypeError('Synthetic connection loss'));
+
+			expect(await controller.submitForChat('chat-1')).toBe('unknown');
+			expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull();
+
+			conversationUi.setExecutionControlFromLiveUpdate('chat-1', { ...emptyControl(), version: 2 });
+			const matching = controlWithQueue({ entries: [switchingEntry('codex')] });
+			conversationUi.setExecutionControlFromLiveUpdate('chat-1', { ...matching, version: 1 });
+			expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull();
+
+			conversationUi.setExecutionControlFromLiveUpdate('chat-1', { ...matching, version: 3 });
+			conversationUi.setExecutionControlFromLiveUpdate('chat-1', { ...emptyControl(), version: 4 });
+
+			expect(controller.pendingAgentHandoff('chat-1')).toBeNull();
+			deps.composerState.inputText = 'Synthetic follow-up on the original agent';
+			mockCreateQueuedInput.mockResolvedValueOnce(queuedResponse());
+			expect(await controller.submitForChat('chat-1')).toBe('accepted');
+			expect(mockCreateQueuedInput.mock.lastCall?.[0].handoff).toBeUndefined();
 		});
 
 		it('runs an idle chat on the pick without same-agent overrides', async () => {
