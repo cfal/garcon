@@ -15,7 +15,7 @@ use std::{
         Arc, Mutex, OnceLock,
         mpsc::{self, SyncSender},
     },
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use serde::Serialize;
@@ -42,14 +42,7 @@ pub struct Recorder {
     slow_opens: Mutex<Vec<serde_json::Value>>,
     loop_io: Mutex<LoopIoCounts>,
     sqlite_threads: Mutex<BTreeMap<&'static str, ThreadCounts>>,
-    append_observer: OnceLock<AppendObserver>,
 }
-
-type AppendObserver = fn(
-    &rusqlite::Connection,
-    &Recorder,
-    &mut dyn FnMut() -> LedgerResult<()>,
-) -> (LedgerResult<()>, serde_json::Value);
 
 #[derive(Clone, Copy, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,10 +86,8 @@ pub fn in_ledger_callback<T>(work: impl FnOnce() -> T) -> T {
 #[derive(Default)]
 pub struct RowStamps {
     pub admission: Option<Instant>,
-    pub commit_start: Option<Instant>,
     pub commit: Option<Instant>,
     pub registration: Option<Instant>,
-    pub checkpoint_trace: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -107,8 +98,6 @@ pub enum IoKind {
     PhysicalClose,
     TrashRename,
     ActivityBetweenPages,
-    EvictionClose,
-    ExplicitClose,
     WarmWriter,
     BulkStage,
 }
@@ -141,7 +130,6 @@ struct ArmedIo {
 enum IoSignal {
     Observe {
         entered: SyncSender<Instant>,
-        release: Option<mpsc::Receiver<()>>,
     },
     Hold {
         id: Arc<()>,
@@ -222,7 +210,6 @@ impl Recorder {
             slow_opens: Mutex::default(),
             loop_io: Mutex::default(),
             sqlite_threads: Mutex::default(),
-            append_observer: OnceLock::new(),
         }
     }
 
@@ -246,33 +233,15 @@ impl Recorder {
         self.sqlite_threads.lock().unwrap().clone()
     }
 
-    pub fn observe_appends(&self, observer: AppendObserver) {
-        assert!(self.append_observer.set(observer).is_ok());
-    }
-
-    pub fn observes_appends(&self) -> bool {
-        self.append_observer.get().is_some()
-    }
-
     pub fn on_loop(&self) -> bool {
         CONTROLLER_LOOP.with(Cell::get)
     }
 
     fn tracks_row(&self, id: &str) -> bool {
-        id.starts_with(ROW_PREFIX) || (self.observes_appends() && id.starts_with("held-"))
+        id.starts_with(ROW_PREFIX)
     }
 
     pub fn arm(&self, path: PathBuf, kind: IoKind, entered: SyncSender<Instant>) {
-        self.arm_baseline(path, kind, entered, None);
-    }
-
-    pub fn arm_baseline(
-        &self,
-        path: PathBuf,
-        kind: IoKind,
-        entered: SyncSender<Instant>,
-        release: Option<mpsc::Receiver<()>>,
-    ) {
         let mut armed = self.armed.lock().unwrap();
         assert!(
             armed.is_none(),
@@ -281,7 +250,7 @@ impl Recorder {
         *armed = Some(ArmedIo {
             path,
             kind,
-            signal: IoSignal::Observe { entered, release },
+            signal: IoSignal::Observe { entered },
         });
     }
 
@@ -351,13 +320,12 @@ pub fn admitted(id: &str, started: Option<Instant>) {
 }
 
 pub(crate) fn around_append(
-    db: &rusqlite::Connection,
     row: &LedgerRow,
-    mut work: impl FnMut() -> LedgerResult<()>,
+    work: impl FnOnce() -> LedgerResult<()>,
 ) -> LedgerResult<()> {
-    let Some((recorder, id)) = RECORDER
+    let Some(id) = RECORDER
         .get()
-        .and_then(|recorder| measured_id(recorder, row).map(|id| (recorder, id)))
+        .and_then(|recorder| measured_id(recorder, row))
     else {
         return work();
     };
@@ -371,33 +339,7 @@ pub(crate) fn around_append(
         assert!(context.borrow_mut().replace(id.to_owned()).is_none());
     });
     let _reset = Reset;
-    if let Some(observer) = recorder.append_observer.get() {
-        let (result, receipt) = observer(db, recorder, &mut work);
-        let mut rows = recorder.rows.lock().unwrap();
-        assert!(
-            rows.entry(id.to_owned())
-                .or_default()
-                .checkpoint_trace
-                .replace(receipt)
-                .is_none()
-        );
-        result
-    } else {
-        work()
-    }
-}
-
-pub(crate) fn commit_started() {
-    if let Some(recorder) = RECORDER
-        .get()
-        .filter(|recorder| recorder.observes_appends())
-    {
-        APPEND.with(|context| {
-            if let Some(id) = context.borrow().as_deref() {
-                recorder.stamp(id, |row| &mut row.commit_start, Instant::now());
-            }
-        });
-    }
+    work()
 }
 
 pub(crate) fn committed() {
@@ -558,13 +500,8 @@ pub(crate) fn enter_path_io(kind: IoKind, path: &Path) -> Option<IoOperation> {
     let signal = armed.take().unwrap().signal;
     drop(armed);
     match signal {
-        IoSignal::Observe { entered, release } => {
+        IoSignal::Observe { entered } => {
             let _ = entered.try_send(started);
-            if let Some(release) = release {
-                release
-                    .recv_timeout(Duration::from_secs(10))
-                    .expect("storage hold was not released");
-            }
         }
         IoSignal::Hold {
             entered, release, ..

@@ -118,7 +118,7 @@ mod platform {
     }
 
     fn executable(path: &Path) -> bool {
-        // `metadata` follows symlinks, as the original's check does.
+        // `metadata` follows symlinks.
         std::fs::metadata(path)
             .is_ok_and(|metadata| metadata.is_file() && metadata.mode() & OWNER_EXECUTE != 0)
     }

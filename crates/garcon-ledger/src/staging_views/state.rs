@@ -159,10 +159,15 @@ pub(crate) fn warn_staging_cleanup_deferred(
 
 #[cfg(test)]
 mod tests {
+    use rusqlite::Connection;
     use serde_json::json;
 
     use super::*;
-    use crate::contracts::{LedgerNoticeDetail, LedgerRowData, transcript_view_id};
+    use crate::{
+        contracts::{LedgerNoticeDetail, LedgerRowData, transcript_view_id},
+        staging_views::encode_draft,
+        store::{InitializeViewInput, StageViewInput},
+    };
 
     #[test]
     fn staging_cleanup_warning_excludes_nested_error_details() {
@@ -214,5 +219,70 @@ mod tests {
         let rows = vec![notice("synthetic".into()); BULK_WRITE_ROWS + 1];
         assert!(staging.fits_one_transaction(&rows[..BULK_WRITE_ROWS]));
         assert!(!staging.fits_one_transaction(&rows));
+    }
+
+    #[tokio::test]
+    async fn staging_yields_before_the_next_row_at_the_exact_payload_budget() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let workspace = tempfile::tempdir().unwrap();
+                let store = Rc::new(
+                    TranscriptLedgerStore::new_managed(
+                        workspace.path().to_str().unwrap(),
+                        Default::default(),
+                    )
+                    .unwrap(),
+                );
+                let pin = store.pin_chat_for_test("chat").await.unwrap();
+                store
+                    .initialize_current_view(
+                        "chat",
+                        InitializeViewInput {
+                            view_id: None,
+                            content_start_ordinal: 1,
+                            rows: &[],
+                        },
+                    )
+                    .unwrap();
+                drop(pin);
+                let empty = notice(String::new());
+                let overhead = garcon_js::utf16::len(
+                    &encode_draft(&empty, &mut HashSet::new())
+                        .unwrap()
+                        .encoded
+                        .payload_json,
+                );
+                let half_budget = notice("x".repeat(BULK_WRITE_BYTES / 2 - overhead));
+                let rows = [half_budget.clone(), half_budget, notice("next".into())];
+                let mut staging = std::pin::pin!(store.stage_view_for_test(
+                    "chat",
+                    StageViewInput {
+                        view_id: transcript_view_id("staging").unwrap(),
+                        content_start_ordinal: 1,
+                        rows: &rows,
+                    }
+                ));
+                assert!(futures::poll!(staging.as_mut()).is_pending());
+                let committed = || -> i64 {
+                    Connection::open(workspace.path().join("chat/ledger.sqlite"))
+                        .unwrap()
+                        .query_row(
+                            "SELECT count(*) FROM transcript_rows WHERE view_id = 'staging'",
+                            [],
+                            |row| row.get(0),
+                        )
+                        .unwrap()
+                };
+                // The pin waits for the first batch to return the writer, and
+                // the unpolled stage cannot start the next batch meanwhile.
+                let pin = store.pin_chat_for_test("chat").await.unwrap();
+                assert_eq!(committed(), 2);
+                drop(pin);
+                let staged = staging.await.unwrap();
+                assert_eq!(committed(), 3);
+                store.discard_managed_staging_view(staged).await;
+                store.close_for_test().await.unwrap();
+            })
+            .await;
     }
 }

@@ -1143,6 +1143,122 @@ async fn handoff_tail_cannot_apply_after_its_intent_is_discharged_between_pages(
 }
 
 #[tokio::test]
+async fn handoff_tail_cannot_advance_a_replaced_or_recreated_view() {
+    LocalSet::new()
+        .run_until(async {
+            for recreate in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let (service, _) = service(dir.path()).await;
+                let intent = decide(&service).await;
+                let view = transcript_view_id(VIEW).unwrap();
+                let store = &service.deps.store;
+                let original_head = store
+                    .with_pin_for_test(CHAT, |pinned| {
+                        pinned.append(CHAT, &view, &vec![notice(); 1001])?;
+                        pinned.high_watermark(CHAT)
+                    })
+                    .await
+                    .unwrap();
+                // Staging needs the writer to itself, so the successor is
+                // staged before the tail holds its pin and promoted mid-scan.
+                let mut successor = if recreate {
+                    None
+                } else {
+                    Some(
+                        store
+                            .stage_view_for_test(
+                                CHAT,
+                                garcon_ledger::store::StageViewInput {
+                                    view_id: transcript_view_id("successor").unwrap(),
+                                    content_start_ordinal: 1,
+                                    rows: &[notice()],
+                                },
+                            )
+                            .await
+                            .unwrap(),
+                    )
+                };
+
+                let mut boundary = std::pin::pin!(service.execute_step(
+                    &intent,
+                    RecoveryStep::LedgerBoundary,
+                    true,
+                ));
+                assert!(
+                    futures::poll!(boundary.as_mut()).is_pending(),
+                    "tail must yield between pages"
+                );
+                let error = if let Some(staged) = &mut successor {
+                    let pin = store.pin_chat_for_test(CHAT).await.unwrap();
+                    service
+                        .deps
+                        .ledger
+                        .replace_managed_current_view(staged, &pin)
+                        .unwrap();
+                    drop(pin);
+                    boundary.await.unwrap_err()
+                } else {
+                    // Deletion fences the incarnation at once and waits for
+                    // the tail's pin before it retires the writer.
+                    let key = store.capture_chat_key(CHAT).unwrap();
+                    let mut deletion =
+                        std::pin::pin!(service.deps.ledger.delete_managed_chat(&key));
+                    assert!(futures::poll!(deletion.as_mut()).is_pending());
+                    let error = boundary.await.unwrap_err();
+                    deletion.await.unwrap();
+                    store
+                        .with_pin_for_test(CHAT, |pinned| {
+                            pinned.initialize_current_view(
+                                CHAT,
+                                InitializeViewInput {
+                                    view_id: Some(view.clone()),
+                                    content_start_ordinal: 1,
+                                    rows: &vec![notice(); original_head.ordinal as usize],
+                                },
+                            )
+                        })
+                        .await
+                        .unwrap();
+                    error
+                };
+                if recreate {
+                    assert!(
+                        matches!(error.downcast_ref(), Some(LedgerAdmissionError::Retired)),
+                        "{error}"
+                    );
+                } else {
+                    assert!(
+                        matches!(error.downcast_ref(), Some(LedgerError::StaleView { .. })),
+                        "{error}"
+                    );
+                }
+                let (head, current, rows) = store
+                    .with_pin_for_test(CHAT, |pinned| {
+                        Ok((
+                            pinned.high_watermark(CHAT)?,
+                            pinned.current_view(CHAT)?.unwrap(),
+                            pinned.current_rows(CHAT)?,
+                        ))
+                    })
+                    .await
+                    .unwrap();
+                if recreate {
+                    assert_eq!(head, original_head);
+                } else {
+                    assert_eq!(head.ordinal, 1);
+                }
+                assert_eq!(current.content_start_ordinal, 1);
+                assert!(
+                    !rows
+                        .iter()
+                        .any(|row| matches!(row.data, LedgerRowData::AgentSwitch { .. }))
+                );
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn does_not_retry_a_boundary_discharged_during_background_recovery() {
     LocalSet::new()
         .run_until(async {

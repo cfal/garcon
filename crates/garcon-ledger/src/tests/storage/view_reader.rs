@@ -793,3 +793,64 @@ async fn finds_only_exact_correlation_deterministically_without_scanning_or_chan
 
 #[path = "view_reader/model.rs"]
 mod model;
+
+#[tokio::test]
+async fn absent_ledgers_are_not_created_cancellation_propagates_corruption_is_not_missing() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            let reader = reader(&store);
+            let source = TicketSource {
+                chat_id: CHAT_ID.into(),
+                transcript_view_id: VIEW.into(),
+                ordinal: 1,
+            };
+            // Startup registers the chat; its existing-only probe creates nothing.
+            let key = store.register_chat_key(CHAT_ID).unwrap();
+            assert!(store.probe_existing_pinned(&key).await.unwrap().is_none());
+            assert_eq!(
+                reader.resolve_ticket_source(&source, None).unwrap(),
+                TicketSourceResolution::OutcomeUnavailable {
+                    chat_id: CHAT_ID.into()
+                }
+            );
+            assert!(!root.path().join(CHAT_ID).exists());
+            let cancelled = CancellationToken::new();
+            cancelled.cancel();
+            let reason = || std::io::Error::other("Synthetic ticket lookup cancellation").into();
+            let signal = TranscriptReadSignal::with_reason(&cancelled, &reason);
+            assert_eq!(
+                reader
+                    .resolve_ticket_source(&source, Some(signal))
+                    .unwrap_err()
+                    .to_string(),
+                "Synthetic ticket lookup cancellation"
+            );
+            assert!(!root.path().join(CHAT_ID).exists());
+
+            drop(initialize(&store, CHAT_ID, VIEW, &[]).await);
+            store.close_chat_for_test(CHAT_ID).await.unwrap();
+            let db = Connection::open(root.path().join(CHAT_ID).join("ledger.sqlite")).unwrap();
+            db.execute_batch("PRAGMA user_version = 999").unwrap();
+            db.close().unwrap();
+            let key = store.capture_chat_key(CHAT_ID).unwrap();
+            assert!(store.probe_existing_pinned(&key).await.is_err());
+            assert_eq!(
+                reader
+                    .resolve_ticket_source(&source, Some(signal))
+                    .unwrap_err()
+                    .to_string(),
+                "Synthetic ticket lookup cancellation"
+            );
+            let error = reader.resolve_ticket_source(&source, None).unwrap_err();
+            assert!(error.is::<TranscriptHistoryUnavailableError>());
+            let domain = as_domain_error(error.as_ref()).unwrap();
+            assert_eq!(
+                (domain.code, domain.status, domain.retryable),
+                (ErrorCode::TRANSCRIPT_UNAVAILABLE, 422, false)
+            );
+            store.close_for_test().await.unwrap();
+        })
+        .await;
+}

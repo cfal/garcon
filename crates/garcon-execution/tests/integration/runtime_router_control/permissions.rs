@@ -259,6 +259,27 @@ async fn responds_through_the_exact_claimed_permission_occurrence_capability() {
 }
 
 #[tokio::test]
+async fn failed_claim_restoration_does_not_make_the_permission_actionable() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new("lost").await;
+            f.ledger
+                .fail_next_permission_restore_read_for_test(RetiredPermissionControl {
+                    chat_id: CHAT.into(),
+                    view_id: transcript_view_id("view-1").unwrap(),
+                    run_id: RUN.into(),
+                    permission_occurrence_id: FIRST.into(),
+                });
+            let error = f.resolve(FIRST).await.unwrap_err();
+            assert!(error.is::<ExecutorSessionLostError>(), "{error}");
+            assert_eq!(*f.actions.borrow(), ["claimed"]);
+            assert_not_actionable(f.resolve(FIRST).await.unwrap_err());
+            assert_eq!(f.responses().len(), 1);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn tlv5_perm_05_routes_a_response_only_to_the_occurrence_left_live_by_a_delayed_terminal() {
     LocalSet::new()
         .run_until(async {

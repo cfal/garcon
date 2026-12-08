@@ -73,14 +73,21 @@ pub async fn initialize_tickets(
 }
 
 pub async fn prepare_tickets(workspace_dir: &Path) -> PreparedTickets {
-    prepare_tickets_with_options(workspace_dir, TicketStoreOptions::default()).await
+    prepared_tickets(
+        PreparedTicketService::open(workspace_dir, TicketStoreOptions::default()).await,
+    )
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub async fn prepare_tickets_with_options(
     workspace_dir: &Path,
     store_options: TicketStoreOptions,
 ) -> PreparedTickets {
-    match PreparedTicketService::open(workspace_dir, store_options).await {
+    prepared_tickets(PreparedTicketService::open(workspace_dir, store_options).await)
+}
+
+fn prepared_tickets(opened: Result<PreparedTicketService>) -> PreparedTickets {
+    match opened {
         Ok(prepared) => PreparedTickets(Some(prepared)),
         Err(_) => {
             create_logger("tickets")

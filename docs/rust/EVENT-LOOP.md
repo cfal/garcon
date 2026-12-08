@@ -64,7 +64,7 @@ external reader can grow a chat's WAL.
 
 ## Choosing The Primitive
 
-`TranscriptLedgerStore::new_managed` is the production constructor, so the table
+`TranscriptLedgerStore::new_managed` is the store constructor, so the table
 assumes managed residency.
 
 | Work | Owner | Where it runs |

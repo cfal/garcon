@@ -701,25 +701,14 @@ fn append_notice(
     let ordinal = entry.next_ordinal;
     let mut rows = materialize_rows(view_id, encoded, ordinal)?;
     let append = || {
-        #[cfg(feature = "test-support")]
-        let timing = if entry.memory.checkpoint_key.is_none() {
-            crate::storage_gate::enter_io(crate::storage_gate::IoKind::WarmWriter, &entry.db)
-        } else {
-            None
-        };
-        let result = with_warm_writer_io(entry, || {
+        with_warm_writer_io(entry, || {
             run_transaction(&entry.db, || {
                 insert_encoded_rows(&entry.db, view_id, encoded, ordinal)
             })
-        });
-        #[cfg(feature = "test-support")]
-        if let Some(timing) = timing {
-            timing.finish(result.is_ok());
-        }
-        result
+        })
     };
     #[cfg(feature = "test-support")]
-    crate::storage_gate::around_append(&entry.db, &rows[0], append)?;
+    crate::storage_gate::around_append(&rows[0], append)?;
     #[cfg(not(feature = "test-support"))]
     append()?;
     entry.next_ordinal += 1;
@@ -814,5 +803,103 @@ mod close_tests {
                 detail: LedgerNoticeDetail::Other(serde_json::json!({}).into()),
             },
         }
+    }
+
+    fn managed_with_cache(root: &tempfile::TempDir, size: usize) -> Rc<TranscriptLedgerStore> {
+        Rc::new(
+            TranscriptLedgerStore::new_managed(
+                root.path().to_str().unwrap(),
+                TranscriptLedgerStoreOptions {
+                    connection_cache_size: Some(size),
+                    ..Default::default()
+                },
+            )
+            .unwrap(),
+        )
+    }
+
+    #[tokio::test]
+    async fn tlv5_test_07_ledger_eviction_and_close_return_connections_to_baseline() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let store = managed_with_cache(&root, 2);
+                for round in 0..4 {
+                    let chats = ["cached", "evicted", "new"].map(|role| format!("{role}-{round}"));
+                    let mut expected = Vec::new();
+                    for (index, chat) in chats.iter().enumerate() {
+                        if index == 2 {
+                            // Touching the first writer leaves the second least recently used.
+                            let touched = store.with_installed_pin_for_test(&chats[0], |store| {
+                                store.current_view(&chats[0])
+                            });
+                            assert!(touched.unwrap().is_some());
+                        }
+                        let pin = store.pin_chat_for_test(chat).await.unwrap();
+                        let view = initialize(&store, chat);
+                        let rows = store
+                            .append(chat, &view.view_id, &[notice_draft(chat)])
+                            .unwrap();
+                        let (checkpoints, database) =
+                            observe_checkpoints(&store, chat, "PASSIVE", Authorization::Allow);
+                        let wal = database.with_file_name("ledger.sqlite-wal");
+                        assert!(wal.exists(), "{chat}");
+                        drop(pin);
+                        expected.push((rows, checkpoints, wal));
+                    }
+
+                    // Three unpinned writers exceed the cache of two. The idle
+                    // trim retires exactly the least recently used one.
+                    let candidate = store.idle_eviction_candidate().unwrap();
+                    assert_eq!(candidate.chat_id(), chats[1]);
+                    store.evict_if_idle(&candidate).await.unwrap();
+                    assert!(store.idle_eviction_candidate().is_none());
+                    let (entries, failed_close) = {
+                        let state = store.state.borrow();
+                        let cache = &state.connections;
+                        (
+                            cache.entries.keys().cloned().collect::<Vec<_>>(),
+                            cache.failed_close.len(),
+                        )
+                    };
+                    assert_eq!(entries, [chats[0].clone(), chats[2].clone()]);
+                    assert_eq!(failed_close, 0);
+                    assert_eq!(expected[1].1.load(Ordering::Relaxed), 1);
+                    assert!(
+                        !expected[1].2.exists(),
+                        "evicted SQLite handle is still open"
+                    );
+                    assert_eq!(expected[0].1.load(Ordering::Relaxed), 0);
+                    assert_eq!(expected[2].1.load(Ordering::Relaxed), 0);
+
+                    store.close_chat_for_test(&chats[0]).await.unwrap();
+                    assert_eq!(expected[0].1.load(Ordering::Relaxed), 1);
+                    assert!(
+                        !expected[0].2.exists(),
+                        "explicitly closed SQLite handle is still open"
+                    );
+                    assert_eq!(expected[2].1.load(Ordering::Relaxed), 0);
+                    store.close_chat_for_test(&chats[2]).await.unwrap();
+                    {
+                        let state = store.state.borrow();
+                        assert!(state.connections.entries.is_empty());
+                        assert!(state.connections.failed_close.is_empty());
+                    }
+
+                    let reopened = managed_with_cache(&root, 1);
+                    for (chat, (rows, checkpoints, wal)) in chats.iter().zip(expected) {
+                        assert_eq!(checkpoints.load(Ordering::Relaxed), 1, "{chat}");
+                        assert!(!wal.exists(), "{chat}");
+                        let reread = reopened
+                            .with_pin_for_test(chat, |pinned| pinned.current_rows(chat))
+                            .await
+                            .unwrap();
+                        assert_eq!(reread, rows, "{chat}");
+                    }
+                    reopened.close_for_test().await.unwrap();
+                }
+                store.close_for_test().await.unwrap();
+            })
+            .await;
     }
 }

@@ -113,7 +113,7 @@ async fn fixture(
     tempfile::TempDir,
     RegisteredInputTranscript,
     Effects,
-    Option<LedgerPin>,
+    LedgerPin,
 ) {
     fixture_with_registry(scenario, preambles, Default::default()).await
 }
@@ -126,7 +126,7 @@ async fn fixture_with_registry(
     tempfile::TempDir,
     RegisteredInputTranscript,
     Effects,
-    Option<LedgerPin>,
+    LedgerPin,
 ) {
     let root = tempfile::tempdir().unwrap();
     let chats = ChatRegistry::open_with_options(root.path(), registry_options)
@@ -155,13 +155,10 @@ async fn fixture_with_registry(
     chat.entry.pending_preamble_boundary =
         matches!(scenario, "boundary" | "slash" | "repair" | "literal").then(boundary);
     chats.add_chat(chat).unwrap();
-    // Registered input reads its transcript synchronously under a caller-held writer pin.
-    let pin = if scenario == "missing-view" {
-        // Startup registers every persisted chat, including one whose view is missing.
-        store.register_chat_key(CHAT).unwrap();
-        None
-    } else {
-        let pin = store.pin_chat_for_test(CHAT).await.unwrap();
+    // Registered input reads its transcript synchronously under a writer pin
+    // its caller holds, as the queue drainer does, also when no view exists.
+    let pin = store.pin_chat_for_test(CHAT).await.unwrap();
+    if scenario != "missing-view" {
         store
             .initialize_current_view(
                 CHAT,
@@ -172,8 +169,7 @@ async fn fixture_with_registry(
                 },
             )
             .unwrap();
-        Some(pin)
-    };
+    }
     let mut integration = fixture_integration(None, None, None);
     if scenario == "literal" {
         Rc::get_mut(&mut integration).unwrap().literal_execution = Some(AgentLiteralExecution {

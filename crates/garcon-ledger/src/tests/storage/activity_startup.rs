@@ -74,6 +74,19 @@ async fn deletion_reports_a_rename_failure_without_losing_the_ledger() {
                 .unwrap();
             assert_ne!(io.kind(), std::io::ErrorKind::NotFound);
             assert!(root.path().join(&chat).join("ledger.sqlite").is_file());
+            // The failed delete leaves a tombstone, so the chat is retired rather than absent.
+            let retired = store.probe_current_view_for_test(&chat).await.unwrap_err();
+            assert!(
+                matches!(retired.downcast_ref(), Some(LedgerAdmissionError::Retired)),
+                "{retired}"
+            );
+            let reopened = super::bulk_views::store(root.path());
+            let head = reopened
+                .with_pin_for_test(&chat, |pinned| pinned.high_watermark(&chat))
+                .await
+                .unwrap();
+            assert_eq!(head.ordinal, 1);
+            reopened.close_for_test().await.unwrap();
         })
         .await;
 }

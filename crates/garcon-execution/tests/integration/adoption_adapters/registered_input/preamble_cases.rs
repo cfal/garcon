@@ -74,7 +74,7 @@ struct Fixture {
     _root: tempfile::TempDir,
     adapter: RegisteredInputTranscript,
     catalog: Rc<Catalog>,
-    _pin: Option<garcon_ledger::store::LedgerPin>,
+    _pin: garcon_ledger::store::LedgerPin,
 }
 
 impl Fixture {

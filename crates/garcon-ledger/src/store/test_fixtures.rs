@@ -4,11 +4,15 @@
 
 use std::rc::Rc;
 
-use rusqlite::params;
+use garcon_js::path::native;
+use rusqlite::{Connection, OpenFlags, params};
 
 use crate::{
+    blocking_store::OpenFailure,
+    connection_setup::{OFF_LOOP_BUSY_TIMEOUT, load_views, validated_current_view},
     contracts::{LedgerCheckpoint, LedgerRow, TranscriptView, TranscriptViewStatus},
     errors::LedgerError,
+    file_stat::stat_size_if_exists,
     input_composition::ResendCache,
     sqlite_operations::{
         LedgerResult, as_error, bind_ordinal, run_transaction, with_warm_writer_io,
@@ -20,7 +24,9 @@ use super::{
     InitializeViewInput, LedgerPin, ManagedStagedView, StageViewInput, TranscriptLedgerStore,
     TranscriptLedgerStoreOptions,
     read_pages::{STORED_COLUMNS, read_rows},
-    require_current, validate_content_start_ordinal,
+    require_current,
+    residency::ResidentView,
+    validate_chat_directory_name, validate_content_start_ordinal,
 };
 
 impl TranscriptLedgerStore {
@@ -163,22 +169,33 @@ impl TranscriptLedgerStore {
         self.delete_chat(&key).await
     }
 
-    /// Reads the current view without creating a ledger that does not exist.
-    /// A retired incarnation was deleted, so it has no view either.
+    /// Reads the current view without registering, opening or creating the
+    /// chat's ledger: from the installed writer when one serves the chat, and
+    /// otherwise read-only from its database file. It waits for a release,
+    /// checkout or open in flight, and reports a failed delete or release
+    /// instead of treating the chat as absent.
     pub async fn probe_current_view_for_test(
         self: &Rc<Self>,
         chat_id: &str,
     ) -> LedgerResult<Option<TranscriptView>> {
-        let key = match self.register_chat_key(chat_id) {
-            Err(error) if error.downcast_ref() == Some(&super::LedgerAdmissionError::Retired) => {
-                return Ok(None);
+        validate_chat_directory_name(chat_id)?;
+        loop {
+            match self.resident_view_for_test(chat_id)? {
+                ResidentView::Installed(view) => return Ok(view),
+                ResidentView::Settling(changed) => changed.notified().await,
+                ResidentView::OnDisk => break,
             }
-            key => key?,
-        };
-        match self.probe_existing_pinned(&key).await? {
-            Some(pin) => self.current_view_for_pin(&key, &pin),
-            None => Ok(None),
         }
+        let path = native::join(&[
+            &self.state.borrow().connections.root_directory,
+            chat_id,
+            "ledger.sqlite",
+        ]);
+        tokio::task::spawn_blocking(move || {
+            read_current_view_on_disk(&path).map_err(OpenFailure::capture)
+        })
+        .await?
+        .map_err(|failure| failure.to_error())
     }
 
     /// Runs synchronous reads or writes under a pin released before returning.
@@ -224,4 +241,16 @@ impl TranscriptLedgerStore {
         let pin = self.pin_chat_for_test(chat_id).await?;
         self.replace_managed_current_view(&mut staged, &pin)
     }
+}
+
+fn read_current_view_on_disk(path: &str) -> LedgerResult<Option<TranscriptView>> {
+    if stat_size_if_exists(path)?.unwrap_or(0) == 0 {
+        return Ok(None);
+    }
+    let db =
+        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(as_error)?;
+    db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT).map_err(as_error)?;
+    let current = load_views(&db).and_then(|views| validated_current_view(&views));
+    db.close().map_err(|(_, error)| as_error(error))?;
+    current
 }

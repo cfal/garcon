@@ -1112,28 +1112,17 @@ async fn assert_permission_fenced(fence: PermissionFence) {
         always_allow: None,
         response: None,
     };
-    // Deletion and shutdown retire the ledger itself, so the completion cannot address the chat.
-    let fenced = |error: &(dyn std::error::Error + 'static)| match fence {
-        PermissionFence::ChatDeletion
-            if error.downcast_ref() == Some(&crate::store::LedgerAdmissionError::UnknownChat) =>
-        {
-            true
-        }
-        PermissionFence::LedgerClose
-            if error.to_string() == "Transcript ledger store is closed" =>
-        {
-            true
-        }
-        _ => matches!(
-            error.downcast_ref(),
-            Some(LedgerError::PermissionNotActionable)
-        ),
-    };
     let rejected = fixture
         .service
         .complete_permission_resolution(&claim, decision)
         .unwrap_err();
-    assert!(fenced(rejected.as_ref()), "{fence:?}: {rejected}");
+    assert!(
+        matches!(
+            rejected.downcast_ref(),
+            Some(LedgerError::PermissionNotActionable)
+        ),
+        "{fence:?}: {rejected}"
+    );
     fixture
         .service
         .abandon_permission_resolution(&claim)
@@ -1142,7 +1131,13 @@ async fn assert_permission_fenced(fence: PermissionFence) {
         .service
         .claim_permission_resolution(&action)
         .unwrap_err();
-    assert!(fenced(reclaimed.as_ref()), "{fence:?}: {reclaimed}");
+    assert!(
+        matches!(
+            reclaimed.downcast_ref(),
+            Some(LedgerError::PermissionNotActionable)
+        ),
+        "{fence:?}: {reclaimed}"
+    );
 
     if matches!(fence, PermissionFence::ChatDeletion) {
         assert!(!fixture.root.path().join(CHAT).exists());

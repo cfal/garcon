@@ -39,8 +39,6 @@ pub enum LedgerAdmissionError {
     NotInstalled,
     #[error("Transcript ledger writer is reserved for maintenance")]
     CheckoutBusy,
-    #[error("Transcript seeding is unavailable for the managed ledger store")]
-    SeedUnavailable,
 }
 
 use LedgerAdmissionError as Admission;
@@ -359,6 +357,58 @@ enum Acquire {
     Wait(Rc<Notify>),
     Opening(OpenFlight, AwaitingOpen),
     RetiringOpen(OpenFlight),
+}
+
+/// What a test probe finds for a chat without registering, pinning or opening it.
+#[cfg(any(test, feature = "test-support"))]
+pub(super) enum ResidentView {
+    /// The installed writer's current view.
+    Installed(Option<TranscriptView>),
+    /// No writer serves the chat, so its database file holds the answer.
+    OnDisk,
+    /// A release, checkout, open or reset is settling.
+    Settling(Rc<Notify>),
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl TranscriptLedgerStore {
+    pub(super) fn resident_view_for_test(&self, chat_id: &str) -> LedgerResult<ResidentView> {
+        self.require_open()?;
+        let state = self.state.borrow();
+        let cache = &state.connections;
+        let residency = &cache.residency;
+        if residency.is_resetting() {
+            return Ok(ResidentView::Settling(residency.changed.clone()));
+        }
+        residency.require_admitting()?;
+        let Some(slot) = residency.slots.get(chat_id) else {
+            return Ok(ResidentView::OnDisk);
+        };
+        if slot.registration == Registration::Releasing
+            || slot.checkout.is_some()
+            || slot.opening.is_some()
+        {
+            return Ok(ResidentView::Settling(residency.changed.clone()));
+        }
+        if slot.registration == Registration::ReleaseFailed {
+            return Err(cache
+                .open_failure(chat_id)
+                .unwrap_or_else(|| Admission::Retired.into()));
+        }
+        // A failed delete keeps its tombstone while the files may remain.
+        slot.require_live()?;
+        if let Some(failure) = state
+            .fences
+            .read_failure(chat_id)
+            .or_else(|| cache.open_failure(chat_id))
+        {
+            return Err(failure);
+        }
+        Ok(match cache.entries.get(chat_id) {
+            Some(entry) if slot.pins.is_some() => ResidentView::Installed(entry.current.clone()),
+            _ => ResidentView::OnDisk,
+        })
+    }
 }
 
 impl TranscriptLedgerStore {

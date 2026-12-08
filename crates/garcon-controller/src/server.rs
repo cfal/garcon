@@ -77,7 +77,7 @@ use garcon_stores::auth::token::AuthTokens;
 use garcon_stores::chat_canvas::store::CanvasStore;
 use garcon_stores::executors::config_store::ExecutorConfigStore;
 use garcon_stores::telegram_settings_store::TelegramSettingsStore;
-use garcon_stores::tickets::{service::TicketServiceOptions, setup::prepare_tickets_with_options};
+use garcon_stores::tickets::service::TicketServiceOptions;
 use tokio_util::sync::CancellationToken;
 
 use self::catalog_configuration::CatalogConfiguration;
@@ -593,10 +593,14 @@ async fn bind_controller(
     }
     // A slow database open must not consume the chat surface's startup search publication window.
     #[cfg(not(test))]
-    let ticket_store = garcon_stores::tickets::store::TicketStoreOptions::default();
+    let prepared_tickets =
+        garcon_stores::tickets::setup::prepare_tickets(lease.workspace_dir()).await;
     #[cfg(test)]
-    let ticket_store = std::mem::take(&mut resources.test.ticket_store);
-    let prepared_tickets = prepare_tickets_with_options(lease.workspace_dir(), ticket_store).await;
+    let prepared_tickets = garcon_stores::tickets::setup::prepare_tickets_with_options(
+        lease.workspace_dir(),
+        std::mem::take(&mut resources.test.ticket_store),
+    )
+    .await;
     #[cfg(not(test))]
     let prepared_reviews = super::pull_request_reviews::setup_worker::prepare_reviews(
         lease.workspace_dir(),

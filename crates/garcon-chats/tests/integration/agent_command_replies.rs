@@ -43,7 +43,9 @@ use garcon_ledger::{
     projection::frozen_conversation_drafts,
     service::TranscriptLedgerService,
     sqlite_operations::LedgerResult,
-    store::{InitializeViewInput, LedgerPin, TranscriptLedgerStore},
+    store::{
+        InitializeViewInput, LedgerAdmissionError, LedgerPin, StageViewInput, TranscriptLedgerStore,
+    },
 };
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
@@ -582,6 +584,101 @@ async fn retains_an_actionable_domain_failure_without_leaking_unknown_exception_
                 assert_eq!(progress_phases(&rows), ["failed"]);
                 assert!(matches!(&rows[0].data, LedgerRowData::Notice { message, .. } if message == &expected), "{rows:?}");
             }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn does_not_recreate_a_deleted_chat_or_publish_into_its_replacement_view() {
+    LocalSet::new()
+        .run_until(async {
+            // Deletion fences the incarnation at once and waits for the
+            // progress to release its writer pin before it removes the ledger.
+            let f = ProgressLedger::new().await;
+            f.pin.take();
+            let key = f.store.capture_chat_key(CHAT).unwrap();
+            let mut deletion = std::pin::pin!(f.ledger.delete_managed_chat(&key));
+            assert!(futures::poll!(deletion.as_mut()).is_pending());
+            let error = f
+                .progress
+                .report(AgentStartProgressPhase::StartingAgent, None)
+                .unwrap_err();
+            assert!(
+                matches!(error.downcast_ref(), Some(LedgerAdmissionError::Retired)),
+                "{error}"
+            );
+            f.signal.cancel();
+            f.drain().await;
+            deletion.await.unwrap();
+            assert!(!f.root.path().join(CHAT).exists());
+            f.progress
+                .report(AgentStartProgressPhase::StartingAgent, None)
+                .unwrap();
+            assert!(!f.root.path().join(CHAT).exists());
+            let pin = f.store.pin_chat_for_test(CHAT).await.unwrap();
+            initialize_progress_view(&f.store, "22222222-2222-4222-8222-222222222222");
+            f.progress
+                .report(AgentStartProgressPhase::StartingAgent, None)
+                .unwrap();
+            assert!(f.store.current_rows(CHAT).unwrap().is_empty());
+            drop(pin);
+
+            // Staging needs the writer to itself, so the replacement is staged
+            // before a progress takes its pin and promoted while it holds it.
+            let f = ProgressLedger::new().await;
+            f.pin.take();
+            f.progress.dispose();
+            let mut staged = f
+                .store
+                .stage_view_for_test(
+                    CHAT,
+                    StageViewInput {
+                        view_id: transcript_view_id("33333333-3333-4333-8333-333333333333")
+                            .unwrap(),
+                        content_start_ordinal: 1,
+                        rows: &[],
+                    },
+                )
+                .await
+                .unwrap();
+            let pin = f.store.pin_chat_for_test(CHAT).await.unwrap();
+            let progress = AgentStartProgress::new(
+                Rc::new(AgentCommandLedgerNotices {
+                    store: Rc::clone(&f.store),
+                    service: f.ledger.clone(),
+                }),
+                &f.ledger,
+                CHAT,
+                STARTUP_TURN,
+                f.signal.clone(),
+                f.tasks.clone(),
+            )
+            .unwrap();
+            f.ledger
+                .replace_managed_current_view(&mut staged, &pin)
+                .unwrap();
+            drop(pin);
+            f.ledger.drain_commit_notifications().await;
+            // The replacement retires the progress and its pin, so the
+            // deletion completes and a chat recreated with the captured view
+            // ID does not receive its notices.
+            let key = f.store.capture_chat_key(CHAT).unwrap();
+            tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                f.ledger.delete_managed_chat(&key),
+            )
+            .await
+            .expect("the replaced progress kept its writer pin")
+            .unwrap();
+            let pin = f.store.pin_chat_for_test(CHAT).await.unwrap();
+            initialize_progress_view(&f.store, VIEW);
+            progress
+                .report(AgentStartProgressPhase::StartingAgent, None)
+                .unwrap();
+            f.signal.cancel();
+            f.drain().await;
+            assert!(f.store.current_rows(CHAT).unwrap().is_empty());
+            drop(pin);
         })
         .await;
 }
