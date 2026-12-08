@@ -21,6 +21,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     contracts::TranscriptViewId,
     errors::{LedgerError, UNDECODABLE_LEDGER_ROW},
+    off_loop_connection,
     sqlite_operations::{LedgerResult, SqliteError, bind_ordinal},
 };
 
@@ -375,7 +376,7 @@ fn read_ledger_run_outcome(
     token: &CancellationToken,
     #[cfg(feature = "test-support")] between_pages: impl FnMut(&Connection),
 ) -> Result<Option<ChatRunOutcome>, ReadOutcomeError> {
-    let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut db = off_loop_connection::open(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     #[cfg(feature = "test-support")]
     crate::storage_gate::track_handle(&mut db);
     db.busy_timeout(Duration::from_millis(5000))?;

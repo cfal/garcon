@@ -20,6 +20,7 @@ mod input_composition;
 pub mod input_submission;
 mod native_activity_query;
 pub mod native_history_seed;
+mod off_loop_connection;
 pub mod preamble_application;
 pub mod preamble_history;
 pub mod preamble_sanitation;

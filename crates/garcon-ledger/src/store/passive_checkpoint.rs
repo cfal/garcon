@@ -8,12 +8,12 @@ use std::{
 };
 
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::OpenFlags;
 use serde_json::json;
 use tokio::sync::Semaphore;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-use crate::connection_entry::ConnectionEntry;
+use crate::{connection_entry::ConnectionEntry, off_loop_connection};
 
 use super::{LedgerKey, TranscriptLedgerStore};
 
@@ -231,7 +231,7 @@ fn checkpoint(
     path: &Path,
     #[cfg(test)] before_close: Option<BeforeClose>,
 ) -> rusqlite::Result<Frames> {
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    let db = off_loop_connection::open(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     #[cfg(feature = "test-support")]
     let db = {
         let mut db = db;

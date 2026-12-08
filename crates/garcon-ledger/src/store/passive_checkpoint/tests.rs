@@ -2,12 +2,15 @@ use std::{
     path::Path,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
 use futures::poll;
-use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+use rusqlite::{
+    Connection, ffi,
+    hooks::{AuthAction, AuthContext, Authorization},
+};
 use tokio::{sync::oneshot, task::LocalSet, time::timeout};
 
 use super::*;
@@ -495,6 +498,159 @@ async fn warm_appends_share_wal_with_passive_and_activity_during_eviction() {
                 assert_eq!(after.closes_on_loop, before.closes_on_loop);
                 assert_eq!(after.handle_drops_on_loop, before.handle_drops_on_loop);
             }
+        })
+        .await;
+}
+
+/// Returns the main database file of `db` after a read has mapped its WAL index.
+fn wal_index_file(db: &Connection) -> *mut ffi::sqlite3_file {
+    db.query_row("PRAGMA schema_version", [], |_| Ok(()))
+        .unwrap();
+    let mut file = std::ptr::null_mut::<ffi::sqlite3_file>();
+    // SAFETY: FILE_POINTER stores the main database file, which lives as long as `db`.
+    let code = unsafe {
+        ffi::sqlite3_file_control(
+            db.handle(),
+            c"main".as_ptr(),
+            ffi::SQLITE_FCNTL_FILE_POINTER,
+            std::ptr::from_mut(&mut file).cast(),
+        )
+    };
+    assert_eq!(code, ffi::SQLITE_OK);
+    file
+}
+
+/// Takes or releases slot 0, the WAL write lock, which `walIndexReadHdr` takes
+/// after reading a torn WAL-index header.
+fn wal_write_lock(file: *mut ffi::sqlite3_file, flags: std::ffi::c_int) -> std::ffi::c_int {
+    // SAFETY: `file` belongs to an open WAL database whose index is mapped.
+    unsafe { (*(*file).pMethods).xShmLock.unwrap()(file, 0, 1, flags) }
+}
+
+#[tokio::test]
+async fn an_off_loop_handle_never_takes_the_wal_write_lock_that_fences_warm_writes() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = managed(root.path());
+            let (_, pin, view) = warm(&store, "a").await;
+            let path = db_path(root.path(), "a");
+            let off_loop =
+                crate::off_loop_connection::open(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            let stock =
+                Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            let (off_loop_file, stock_file) = (wal_index_file(&off_loop), wal_index_file(&stock));
+            for mode in [ffi::SQLITE_SHM_EXCLUSIVE, ffi::SQLITE_SHM_SHARED] {
+                assert_eq!(
+                    wal_write_lock(off_loop_file, ffi::SQLITE_SHM_LOCK | mode),
+                    ffi::SQLITE_BUSY
+                );
+            }
+            assert_eq!(store.append("a", &view, &[notice()]).unwrap().len(), 1);
+            let lock = ffi::SQLITE_SHM_LOCK | ffi::SQLITE_SHM_EXCLUSIVE;
+            assert_eq!(wal_write_lock(stock_file, lock), ffi::SQLITE_OK);
+            let start = Instant::now();
+            let error = store.append("a", &view, &[notice()]).unwrap_err();
+            assert!(start.elapsed() < Duration::from_millis(25));
+            assert!(matches!(
+                error.downcast_ref(),
+                Some(LedgerError::Fenced { .. })
+            ));
+            assert_eq!(
+                safe_fence_diagnostic(error.as_ref()).cause_code,
+                "SQLITE_BUSY"
+            );
+            let unlock = ffi::SQLITE_SHM_UNLOCK | ffi::SQLITE_SHM_EXCLUSIVE;
+            assert_eq!(wal_write_lock(stock_file, unlock), ffi::SQLITE_OK);
+            let rows: i64 = off_loop
+                .query_row("SELECT count(*) FROM transcript_rows", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(rows, 2);
+            drop((off_loop, stock, pin));
+            store.close_managed_for_shutdown().await.unwrap();
+        })
+        .await;
+}
+
+struct StopOnDrop(Arc<AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+#[tokio::test]
+async fn warm_appends_survive_concurrent_off_loop_header_reads() {
+    const APPENDS: usize = 1_000;
+    const READERS: usize = 3;
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = managed(root.path());
+            let (_, pin, view) = warm(&store, "a").await;
+            store.configure_passive_checkpoints_for_test(1, usize::MAX, i64::MAX, i64::MAX);
+            let path = db_path(root.path(), "a");
+            let stop = StopOnDrop(Arc::new(AtomicBool::new(false)));
+            let reading = Arc::new(AtomicUsize::new(0));
+            // Each read begins a transaction, which reads the WAL-index header
+            // while the loop commits.
+            let readers = (0..READERS)
+                .map(|_| {
+                    let (path, stop, reading) = (path.clone(), stop.0.clone(), reading.clone());
+                    std::thread::spawn(move || {
+                        let mut reads = 0_usize;
+                        while !stop.load(Ordering::Acquire) {
+                            let db = crate::off_loop_connection::open(
+                                &path,
+                                OpenFlags::SQLITE_OPEN_READ_ONLY,
+                            )
+                            .unwrap();
+                            for _ in 0..16 {
+                                db.query_row(
+                                    "SELECT max(ordinal) FROM transcript_rows",
+                                    [],
+                                    |_| Ok(()),
+                                )
+                                .unwrap();
+                                reads += 1;
+                            }
+                            db.close().unwrap();
+                            if reads == 16 {
+                                reading.fetch_add(1, Ordering::Release);
+                            }
+                        }
+                        reads
+                    })
+                })
+                .collect::<Vec<_>>();
+            let writes = async {
+                while reading.load(Ordering::Acquire) < READERS {
+                    tokio::task::yield_now().await;
+                }
+                for append in 0..APPENDS {
+                    assert_eq!(store.append("a", &view, &[notice()]).unwrap().len(), 1);
+                    if append % 8 == 0 {
+                        tokio::task::yield_now().await;
+                    }
+                }
+                stop.0.store(true, Ordering::Release);
+            };
+            let activity = async {
+                while !stop.0.load(Ordering::Acquire) {
+                    assert_eq!(store.last_run_outcome("a", &view).await.unwrap(), None);
+                }
+            };
+            timeout(WAIT, async { tokio::join!(writes, activity) })
+                .await
+                .unwrap();
+            for reader in readers {
+                assert!(reader.join().unwrap() > 0);
+            }
+            settled(&store).await;
+            assert_eq!(store.current_rows("a").unwrap().len(), APPENDS + 1);
+            drop(pin);
+            store.close_managed_for_shutdown().await.unwrap();
         })
         .await;
 }

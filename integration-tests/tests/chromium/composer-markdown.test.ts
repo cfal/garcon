@@ -38,6 +38,8 @@ test('message format defaults to Formatted and is controlled only by persisted B
     await mkdir(artifacts, { recursive: true });
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
+      // The shell enters its mobile layout asynchronously, so the baseline waits for the layout this width selects.
+      await browserExpect(page.locator('.mobile-shell')).toHaveCount(width <= 768 ? 1 : 0);
       // No selector or spacer sits above the original input surface.
       const geometry = await composer.evaluate(element => {
         const input = element.querySelector('[data-composer-markdown-editor]')!;
