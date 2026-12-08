@@ -11,17 +11,9 @@
 
 ## Security, Correctness and CLI Polish
 
-- Redact handoff compaction prompts and warning cause chains without losing
-  safe diagnostic context (OBS.01/TEST.09). Cover both the public failure
-  response and the logs.
-- Make Linux glibc refuse shebang-less executable text with `ENOEXEC` like
-  static musl; test that neither build falls back to a shell.
-- Reset the SPA resend opt-out on a confirmed same-view server restart,
-  without treating a transient disconnect as a restart.
-- Correct the bundled control preamble's CLI path and document `--no-tls`
-  under `executor create` as well as connection updates.
-- Define and test the native CLI response to unsolicited HTTP `101`;
-  it must not treat an unrequested upgrade as a successful operation.
+- Redact raw upstream causes from generic transcript-history route warning
+  logs in `crates/garcon-http/src/routes/transcript_history_error.rs`
+  (closing the remaining OBS.01 route gap).
 
 ## Post-Parity JS Compatibility and Internal Debt
 
@@ -34,8 +26,8 @@ use frozen Rust assertions; live client and wire peers still use Bun.
 
 - Retire the `Bun.serve` self-probe (`browser-close.ts`) in `server_sockets.rs` and update the `which.rs` and `spawn_failure.rs` module docs to describe native tests.
 - Replace `garcon_js::timer_delay` and its JavaScript 32-bit and NaN
-  `setTimeout` clamping with typed `Duration`s at the nine production callers.
-  Drop Bun's four-second HTTP idle-timer rounding.
+  `setTimeout` clamping with typed `Duration`s at the remaining callers
+  (`single_query_control.rs` and `git/run.rs`).
 - Remove the roughly 25 to 30 `microtask_hop`s that only match port-era
   scheduler timing. Use held barriers to prove ADR-033 order and shutdown
   ownership still hold.
@@ -58,14 +50,10 @@ use frozen Rust assertions; live client and wire peers still use Bun.
   `garcon-server`. Expand the Windows native test selection, investigate the
   observed shutdown over six seconds and 4.6-second cold ledger open, and
   use Job Objects to clean up owned provider process trees.
-- Unify controller and worker Windows environment lookup to use ASCII
-  case-insensitive keys, and refuse missing HOME consistently when no
-  explicit configuration directory is available.
 - Package and smoke-test a static Linux `aarch64` musl executor.
-- Extend Unix provider process-group cleanup with owned-child tests. Codex
-  app-server, OpenCode, Shell, and Pi model discovery (`pi_models`) already
-  use process groups. Resolve the worker's `HOME` and `--project-base-dir`
-  consistently from its execution environment.
+- Extend Unix provider process-group cleanup with owned-child tests across
+  remaining providers (Codex, OpenCode, Shell, Pi model discovery, Git, and
+  `gh` already use process groups).
 - Re-baseline [BENCHMARKS.md](BENCHMARKS.md) on `dist` binaries with
   [ADR-035](DECISIONS.md#adr-035-bounded-synchronous-controller-storage)
   managed storage. Profile before pursuing a single-pass preview fold on
