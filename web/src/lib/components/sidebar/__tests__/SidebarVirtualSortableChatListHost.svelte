@@ -29,6 +29,7 @@
 		selectedChatId?: string | null;
 		isMobile?: boolean;
 		isFiltered?: boolean;
+		isMultiSelectMode?: boolean;
 		displayOptions?: Partial<SidebarDisplayOptions>;
 		rowHeight?: number;
 		viewportAttached?: boolean;
@@ -41,6 +42,8 @@
 		onRegisterWindowDnd?: (windowDnd: WorkspaceWindowDndController) => void;
 		onToggleProjectCollapsed?: (projectKey: string) => void;
 		onSortChatOrder?: (sortKey: ChatOrderSortKey) => void;
+		onEnterMultiSelect?: (chatId: string) => void;
+		onChatSelect?: (chatId: string) => void;
 	}
 
 	let {
@@ -50,6 +53,7 @@
 		selectedChatId = null,
 		isMobile = false,
 		isFiltered = false,
+		isMultiSelectMode = false,
 		displayOptions: displayOptionsInput = {},
 		rowHeight,
 		viewportAttached = true,
@@ -62,6 +66,8 @@
 		onRegisterWindowDnd,
 		onToggleProjectCollapsed,
 		onSortChatOrder = () => {},
+		onEnterMultiSelect,
+		onChatSelect = () => {},
 	}: SidebarVirtualSortableChatListHostProps = $props();
 	untrack(() => setExecutorsTestContext(executors));
 
@@ -142,6 +148,7 @@
 		currentTime={new Date('2025-01-01T03:00:00.000Z')}
 		{isMobile}
 		{isFiltered}
+		{isMultiSelectMode}
 		{displayOptions}
 		{rowHeight}
 		{reorder}
@@ -150,7 +157,8 @@
 		{onToggleProjectCollapsed}
 		newWindowEdges={workspaceSplitAdmissions()}
 		actions={{
-			onChatSelect: () => {},
+			onEnterMultiSelect,
+			onChatSelect,
 			onDeleteChat: () => {},
 			onStartRenameChat: () => {},
 			onTogglePinned: () => {},

@@ -2089,6 +2089,123 @@ describe('SidebarVirtualSortableChatList', () => {
 		);
 	});
 
+	it('enters multi-select when a mobile long press is released in place', async () => {
+		vi.useFakeTimers();
+		const persist = vi.fn();
+		const onEnterMultiSelect = vi.fn();
+		const onChatSelect = vi.fn();
+
+		render(SidebarVirtualSortableChatListHost, {
+			rows: makeRows(20),
+			isMobile: true,
+			rowHeight,
+			onPersistReorder: persist,
+			onEnterMultiSelect,
+			onChatSelect,
+		});
+		await tick();
+		const { row0 } = installTouchGeometry();
+
+		await fireEvent.touchStart(row0, {
+			touches: [touchAt(1, 20, 44)],
+			changedTouches: [touchAt(1, 20, 44)],
+		});
+		vi.advanceTimersByTime(370);
+		await tick();
+		await fireEvent.touchEnd(window, {
+			touches: [],
+			changedTouches: [touchAt(1, 20, 44)],
+		});
+		await fireEvent.click(row0.querySelector('button')!);
+		await tick();
+
+		expect(onEnterMultiSelect).toHaveBeenCalledExactlyOnceWith('chat-0');
+		expect(onChatSelect).not.toHaveBeenCalled();
+		expect(persist).not.toHaveBeenCalled();
+		expect(row0.className).not.toContain('opacity-45');
+	});
+
+	it('enters multi-select on a mobile long press under a derived sort', async () => {
+		vi.useFakeTimers();
+		const onEnterMultiSelect = vi.fn();
+
+		render(SidebarVirtualSortableChatListHost, {
+			rows: makeRows(20),
+			isMobile: true,
+			rowHeight,
+			displayOptions: { sortMode: 'recent' },
+			onEnterMultiSelect,
+		});
+		await tick();
+		const { row0 } = installTouchGeometry();
+
+		await fireEvent.touchStart(row0, {
+			touches: [touchAt(1, 20, 44)],
+			changedTouches: [touchAt(1, 20, 44)],
+		});
+		vi.advanceTimersByTime(370);
+		await tick();
+
+		expect(onEnterMultiSelect).toHaveBeenCalledExactlyOnceWith('chat-0');
+		await fireEvent.touchEnd(window, {
+			touches: [],
+			changedTouches: [touchAt(1, 20, 44)],
+		});
+	});
+
+	it('leaves long press selection to the menu outside the mobile layout', async () => {
+		vi.useFakeTimers();
+		const onEnterMultiSelect = vi.fn();
+
+		render(SidebarVirtualSortableChatListHost, {
+			rows: makeRows(20),
+			rowHeight,
+			displayOptions: { sortMode: 'recent' },
+			onEnterMultiSelect,
+		});
+		await tick();
+		const { row0 } = installTouchGeometry();
+
+		await fireEvent.touchStart(row0, {
+			touches: [touchAt(1, 20, 44)],
+			changedTouches: [touchAt(1, 20, 44)],
+		});
+		vi.advanceTimersByTime(370);
+		await fireEvent.touchEnd(window, {
+			touches: [],
+			changedTouches: [touchAt(1, 20, 44)],
+		});
+
+		expect(onEnterMultiSelect).not.toHaveBeenCalled();
+	});
+
+	it('ignores a long press while multi-select is already active', async () => {
+		vi.useFakeTimers();
+		const onEnterMultiSelect = vi.fn();
+
+		render(SidebarVirtualSortableChatListHost, {
+			rows: makeRows(20),
+			isMobile: true,
+			isMultiSelectMode: true,
+			rowHeight,
+			onEnterMultiSelect,
+		});
+		await tick();
+		const { row0 } = installTouchGeometry();
+
+		await fireEvent.touchStart(row0, {
+			touches: [touchAt(1, 20, 44)],
+			changedTouches: [touchAt(1, 20, 44)],
+		});
+		vi.advanceTimersByTime(370);
+		await fireEvent.touchEnd(window, {
+			touches: [],
+			changedTouches: [touchAt(1, 20, 44)],
+		});
+
+		expect(onEnterMultiSelect).not.toHaveBeenCalled();
+	});
+
 	it('preserves the dragged row element while optimistic order changes', async () => {
 		vi.useFakeTimers();
 		const chats = Array.from({ length: 20 }, (_, index) => makeChat(index));
