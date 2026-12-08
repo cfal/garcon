@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Capture, CapturedExchange } from '../capture.js';
 import type { StartedServer } from '../environment.js';
-import { diskNormalizer, normalizeCapture } from '../normalize.js';
+import { anyUuid, diskNormalizer, normalizeCapture, uuidNumbering } from '../normalize.js';
 import {
   dayOf, dayPlaceholders, dayPattern, expandJson, expandPlaceholders, placeholderNames, resolvePlaceholders,
   responseIdentifiers,
@@ -261,10 +261,13 @@ describe('normalizeCapture', () => {
       request: { method: 'GET', path: '/api/v1/executors/{{create.body.id}}', auth: 'token' },
       status: 200,
       headers: {},
-      body: { kind: 'json', value: { id: '{{create.body.id}}', other: '{{uuid}}', url: '{{origin}}/api/v1/executors/{{create.body.id}}' } },
+      body: { kind: 'json', value: { id: '{{create.body.id}}', other: '{{uuid1}}', url: '{{origin}}/api/v1/executors/{{create.body.id}}' } },
     });
-    // Without the reference the same value keeps the generic placeholder.
-    expect((normalizeCapture(capture, server) as { body: { value: Json } }).body.value).toMatchObject({ id: '{{uuid}}' });
+    // Without the reference the same value is numbered like any other UUID of the case.
+    expect(normalizeCapture(capture, server)).toMatchObject({
+      request: { path: '/api/v1/executors/{{uuid1}}' },
+      body: { value: { id: '{{uuid1}}', other: '{{uuid2}}', url: '{{origin}}/api/v1/executors/{{uuid1}}' } },
+    });
     expect(normalizeCapture(text(`ticket of ${executorId}`), server, { carried })).toMatchObject({ body: { value: 'ticket of {{create.body.id}}' } });
   });
 
@@ -296,29 +299,29 @@ describe('diskNormalizer', () => {
       seeded: '2026-01-03T12:00:00.000Z', made: '2026-11-27T10:04:31.123Z',
       requestId: '00000000-0000-4000-8000-000000000001', commentId: 'f4e1d2c3-b5a6-4789-9abc-def012345678',
       path: '{{projectDir}}',
-    })).toEqual({
+    }, uuidNumbering())).toEqual({
       seeded: '2026-01-03T12:00:00.000Z', made: '{{timestamp}}',
-      requestId: '00000000-0000-4000-8000-000000000001', commentId: '{{uuid}}',
+      requestId: '00000000-0000-4000-8000-000000000001', commentId: '{{uuid1}}',
       path: '{{projectDir}}',
     });
     // A response's placeholder names a made identifier, and the name a request gave it comes first.
     const named = diskNormalizer(server, {
       carried: [['f4e1d2c3-b5a6-4789-9abc-def012345678', '{{show.body.comment.id}}'], ['f4e1d2c3-b5a6-4789-9abc-def012345678', '{{make.body.id}}']],
     });
-    expect(named({ id: 'f4e1d2c3-b5a6-4789-9abc-def012345678' })).toEqual({ id: '{{show.body.comment.id}}' });
+    expect(named({ id: 'f4e1d2c3-b5a6-4789-9abc-def012345678' }, anyUuid)).toEqual({ id: '{{show.body.comment.id}}' });
   });
 
   test('shows a number that holds a day in epoch milliseconds under that day, unless the scenario fixed it', () => {
     const normalize = diskNormalizer(server, { clock: new Date('2026-11-27T23:30:00.000Z'), fixed: [1762243200000] });
-    expect(normalize({ expiresAtMs: 1798414200000, seededAtMs: 1762243200000, outside: 10000000000000, revision: 42 }))
+    expect(normalize({ expiresAtMs: 1798414200000, seededAtMs: 1762243200000, outside: 10000000000000, revision: 42 }, anyUuid))
       .toEqual({ expiresAtMs: '{{todayPlus30}}', seededAtMs: 1762243200000, outside: 10000000000000, revision: 42 });
     // Without a clock a number compares as it is.
-    expect(diskNormalizer(server)({ expiresAtMs: 1798414200000 })).toEqual({ expiresAtMs: 1798414200000 });
+    expect(diskNormalizer(server)({ expiresAtMs: 1798414200000 }, anyUuid)).toEqual({ expiresAtMs: 1798414200000 });
   });
 
   test('shows the secrets the harness wrote under their placeholders, and any other hash as it is', () => {
     const normalize = diskNormalizer(secrets);
-    expect(normalize({ passwordHash: '$2b$04$fixture-hash', jwtSecret: 'a'.repeat(64), changed: '$2b$04$another-hash' }))
+    expect(normalize({ passwordHash: '$2b$04$fixture-hash', jwtSecret: 'a'.repeat(64), changed: '$2b$04$another-hash' }, anyUuid))
       .toEqual({ passwordHash: '{{passwordHash}}', jwtSecret: '{{jwtSecret}}', changed: '$2b$04$another-hash' });
   });
 });

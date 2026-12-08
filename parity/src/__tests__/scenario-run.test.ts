@@ -69,8 +69,8 @@ describe('a scenario run against the stand-in controller', () => {
   test('a later step names a value of an earlier response, and later responses repeat it', async () => {
     const golden = await recording();
     const create = golden.cases.find((entry) => entry.name === 'create')!;
-    // The response that gave the value keeps the generic placeholder.
-    expect(create.expected).toMatchObject({ body: { value: { id: '{{uuid}}', name: 'one' } } });
+    // The response that gave the value shows it under the case's first UUID number.
+    expect(create.expected).toMatchObject({ body: { value: { id: '{{uuid1}}', name: 'one' } } });
     expect(create.noise).toEqual([]);
     // The recorded request is the template, and the response shows the value under the placeholder.
     expect(recorded(golden, 'rename').request.path).toBe('/api/v1/things/{{create.body.id}}');
