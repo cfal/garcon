@@ -49,7 +49,7 @@
 	import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy.js';
 	import { SidebarVirtualChatListController } from './SidebarVirtualChatListController.js';
 	import { SidebarWorkspaceChatDragBridge } from './sidebar-workspace-chat-drag-bridge.js';
-	import { SidebarTouchReorderController } from './sidebar-touch-reorder-controller.js';
+	import { SidebarTouchPressController } from './sidebar-touch-press-controller.js';
 	import {
 		bindSidebarAutoScroll,
 		bindSidebarDesktopReorder,
@@ -147,7 +147,7 @@
 			untrack(() => {
 				workspaceChatDrag.endIfOwned(draggingChatId!);
 				reorder.cancel();
-				touchReorder.cancel();
+				touchPress.cancel();
 				clearDragPresentation();
 			});
 			return;
@@ -161,7 +161,7 @@
 		) {
 			untrack(() => {
 				reorder.cancel();
-				touchReorder.cancel();
+				touchPress.cancel();
 				activeDrop = null;
 				lastValidDrop = null;
 			});
@@ -279,7 +279,7 @@
 
 	function startSidebarDrag(row: SidebarVirtualChatRow): void {
 		if (!dragEnabled) return;
-		touchReorder.cancel();
+		touchPress.cancel();
 		clearDragPresentation();
 		draggingChatId = row.chat.id;
 		dragScopeKey = row.reorderScopeKey;
@@ -290,7 +290,7 @@
 	}
 
 	function cancelUnmountedDragSource(chatId: string): void {
-		touchReorder.sourceUnmounted(chatId);
+		touchPress.sourceUnmounted(chatId);
 		if (draggingChatId !== chatId || chatRowForId(chatId)) return;
 		// Window-only drags (derived sort modes) survive a source row unmount: a
 		// real drop still reaches the list-level monitor and ends the drag there,
@@ -458,24 +458,37 @@
 		return null;
 	}
 
-	const touchReorder = new SidebarTouchReorderController({
-		canActivate: () => reorderEnabled && draggingChatId === null,
+	function touchReorderSource(element: HTMLElement, row: SidebarVirtualChatRow) {
+		const list = rowListFromElement(element);
+		const reorderScopeKey = rowScopeFromElement(element);
+		if (!list || !reorderScopeKey || !row.reorderScopeIds.includes(row.chat.id)) return null;
+		return getSidebarChatDragData({
+			chatId: row.chat.id,
+			list,
+			reorderScopeKey,
+			index: -1,
+			instanceId,
+		});
+	}
+
+	const touchPress = new SidebarTouchPressController({
+		canReorder: () => reorderEnabled && draggingChatId === null,
+		// Long press selection is the mobile counterpart of Ctrl/Cmd+Click.
+		canSelect: (chatId) =>
+			isMobile &&
+			!isMultiSelectMode &&
+			draggingChatId === null &&
+			actions.onEnterMultiSelect !== undefined &&
+			chatRowForId(chatId)?.contextOnly !== true,
+		onSelect: (chatId) => actions.onEnterMultiSelect?.(chatId),
 		viewport: () => viewportRef,
 		scrollBy: (delta) => virtual.scrollBy(delta),
 		resolveSource(target) {
 			const element = rowElementFromTarget(target);
-			if (!element) return null;
-			const chatId = element.dataset.sidebarVirtualRow;
-			const list = rowListFromElement(element);
-			const reorderScopeKey = rowScopeFromElement(element);
-			if (
-				!chatId ||
-				!list ||
-				!reorderScopeKey ||
-				!chatRowForId(chatId)?.reorderScopeIds.includes(chatId)
-			)
-				return null;
-			return getSidebarChatDragData({ chatId, list, reorderScopeKey, index: -1, instanceId });
+			const chatId = element?.dataset.sidebarVirtualRow;
+			const row = chatId ? chatRowForId(chatId) : null;
+			if (!element || !row) return null;
+			return { chatId: row.chat.id, reorder: touchReorderSource(element, row) };
 		},
 		onActivate(source) {
 			clearDragPresentation();
@@ -554,7 +567,7 @@
 </script>
 
 <div
-	{@attach touchReorder.attach}
+	{@attach touchPress.attach}
 	bind:clientWidth={listWidth}
 	class="relative min-h-full"
 	style={`height:${totalHeight}px;`}
