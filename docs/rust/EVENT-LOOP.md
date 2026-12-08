@@ -215,9 +215,10 @@ in this order:
 
 1. Seal admission: workspace writes close, executors quiesce, handoffs stop,
    scheduled prompts and workspace features stop, and browser sockets drain.
-2. Drain executor configuration and mutations, stop the web listener, dispose
-   the chat surface with its flushes, close executor sockets, and stop the CLI
-   listener.
+2. Drain executor configuration and mutations, dispose the chat surface with
+   its flushes while the sealed web listener keeps refusing new workspace
+   writes with `503`, close executor sockets, stop the web and CLI listeners,
+   and then close and join the transcript rendering worker.
 3. Drain and seal each store owner, wait for admitted HTTP workspace writes,
    close workspace features and tickets, and wait for every persistence owner
    and flush. The ticket worker joins its thread here.

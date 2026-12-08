@@ -160,7 +160,7 @@ pub(crate) struct StartedChatSurface {
     carryover: Rc<CarryoverLifecycle>,
     metadata: Rc<MetadataIndex>,
     reader: Rc<TranscriptViewReader>,
-    artifacts: Rc<TranscriptArtifactRoutes>,
+    pub(crate) artifacts: Rc<TranscriptArtifactRoutes>,
     wiring: Rc<ServerEventWiring>,
     search: SearchSurface,
     event_subscriptions: [Subscription; 2],
@@ -794,5 +794,12 @@ impl StartedChatSurface {
     ) -> impl Fn() -> (Rc<garcon_stores::shares::ShareStore>, TaskTracker) + use<> {
         let artifacts = self.artifacts.clone();
         move || artifacts.share_test_handles()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn transcript_rendering_for_test(
+        &self,
+    ) -> Rc<garcon_chats::transcript_rendering::TranscriptRenderingWorker> {
+        self.artifacts.rendering_for_test()
     }
 }

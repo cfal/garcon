@@ -20,6 +20,7 @@ impl StartedChatSurface {
     #[cfg(test)]
     pub(crate) async fn dispose(self, quiesced: QuiescedChatSurface) -> ExecutorResult<()> {
         let persistence = self.persistence();
+        let artifacts = self.artifacts.clone();
         let mut flushes = Vec::new();
         let mut result = self
             .dispose_with_flushes(quiesced, &mut flushes, crate::server::TEST_SHUTDOWN_TIMEOUT)
@@ -30,6 +31,8 @@ impl StartedChatSurface {
                 result = flushed;
             }
         }
+        // Without a listener to drain, rendering closes with the surface.
+        artifacts.close_rendering().await;
         // LedgerRetirement owns ledger retirement, including sealing and joining trash removals.
         for owner in persistence {
             owner.wait().await;
@@ -49,7 +52,7 @@ impl StartedChatSurface {
             commands: Box::pin(self.drain_command_producers()),
             recovery: Box::pin(self.drain_recovery()),
             artifacts: Box::pin(async {
-                self.artifacts.close().await;
+                self.artifacts.drain_writes().await;
                 Ok(())
             }),
         }
@@ -60,7 +63,8 @@ impl StartedChatSurface {
         }
         if drained.is_err() {
             self.cancel_order_lock_waits.cancel();
-            self.artifacts.close_without_draining();
+            // Rendering closes after the listeners drain, in controller cleanup.
+            self.artifacts.seal_writes();
         }
         let background_drained = drained.is_ok();
         record_error(

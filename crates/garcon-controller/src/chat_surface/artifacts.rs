@@ -32,7 +32,7 @@ use garcon_stores::{
 };
 use tokio_util::task::TaskTracker;
 
-pub(super) struct TranscriptArtifactRoutes {
+pub(crate) struct TranscriptArtifactRoutes {
     rendering: Rc<TranscriptRenderingWorker>,
     shares: Rc<ShareStore>,
     limiter: Rc<RateLimiter<ShareClock>>,
@@ -140,19 +140,31 @@ impl TranscriptArtifactRoutes {
         self.revocation.replace(Some(subscription));
     }
 
-    fn seal_writes(&self) {
+    pub(super) fn seal_writes(&self) {
         drop(self.revocation.borrow_mut().take());
         self.writes.close();
         self.limiter.dispose();
     }
 
-    pub(super) async fn close(&self) {
+    /// Drains share mutations and chat-removal revocations. Rendering stays
+    /// open for requests the listeners admitted.
+    pub(super) async fn drain_writes(&self) {
         self.seal_writes();
         self.writes.wait().await;
+    }
+
+    /// Closes share reads and joins the rendering thread once the listeners
+    /// that route to it have drained.
+    pub(crate) async fn close_rendering(&self) {
         self.rendering.close_and_join().await;
     }
 
-    pub(super) fn close_without_draining(&self) {
+    pub(super) async fn close(&self) {
+        self.drain_writes().await;
+        self.close_rendering().await;
+    }
+
+    pub(crate) fn close_without_draining(&self) {
         self.seal_writes();
         self.rendering.close();
     }
@@ -164,5 +176,10 @@ impl TranscriptArtifactRoutes {
     #[cfg(test)]
     pub(super) fn share_test_handles(&self) -> (Rc<ShareStore>, TaskTracker) {
         (self.shares.clone(), self.writes.clone())
+    }
+
+    #[cfg(test)]
+    pub(super) fn rendering_for_test(&self) -> Rc<TranscriptRenderingWorker> {
+        self.rendering.clone()
     }
 }
