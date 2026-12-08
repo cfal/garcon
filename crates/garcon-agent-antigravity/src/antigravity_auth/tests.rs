@@ -388,7 +388,21 @@ async fn checks_an_enterprise_method_with_agy_models_where_authenticate_could_op
     .await;
 }
 
-async fn abort_probe(method: &str, headless: bool, call: &str) {
+/// Counts the callers waiting on in-flight probes, apart from the registry.
+fn waiters<T>(in_flight: &InFlightProbes<T>) -> usize {
+    in_flight
+        .borrow()
+        .values()
+        .map(|probe| probe.handles().saturating_sub(1))
+        .sum()
+}
+
+async fn abort_probe(
+    method: &str,
+    headless: bool,
+    call: &str,
+    in_flight_waiters: fn(&AntigravityProbes) -> usize,
+) {
     let peer = Peer::new();
     let probes = peer.probes(method);
     peer.set("hold", "").await;
@@ -403,13 +417,20 @@ async fn abort_probe(method: &str, headless: bool, call: &str) {
         error_metadata(result.unwrap_err().as_ref()).name,
         "AbortError"
     );
-    fs::remove_file(peer.root.path().join("hold"))
-        .await
-        .unwrap();
-    assert_eq!(
-        status(&probes, false, headless).await["authenticated"],
-        true
-    );
+    assert_eq!(in_flight_waiters(&probes), 0);
+    // A settled probe no longer shares, so the hold stays until the next
+    // status check has joined the probe the aborted one left running.
+    let next = status(&probes, false, headless);
+    let release = async {
+        while in_flight_waiters(&probes) == 0 {
+            sleep(Duration::from_millis(2)).await;
+        }
+        fs::remove_file(peer.root.path().join("hold"))
+            .await
+            .unwrap();
+    };
+    let (next, ()) = tokio::join!(next, release);
+    assert_eq!(next["authenticated"], true);
     assert_eq!(
         peer.calls()
             .await
@@ -458,12 +479,21 @@ fn aborts_status_while_the_binary_probe_is_queued_without_launching_version() {
 
 #[tokio::test]
 async fn stops_waiting_on_the_shared_probe_when_the_caller_aborts() {
-    bounded(abort_probe("oauth-personal", false, "models")).await;
+    bounded(abort_probe("oauth-personal", false, "models", |probes| {
+        waiters(&probes.models)
+    }))
+    .await;
 }
 
 #[tokio::test]
 async fn stops_waiting_on_a_shared_enterprise_probe_when_the_status_check_is_aborted() {
-    bounded(abort_probe("oauth-business", true, "authenticate")).await;
+    bounded(abort_probe(
+        "oauth-business",
+        true,
+        "authenticate",
+        |probes| waiters(&probes.authentication),
+    ))
+    .await;
 }
 
 #[tokio::test]

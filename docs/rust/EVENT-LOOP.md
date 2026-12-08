@@ -194,6 +194,17 @@ background checkpoint is `PASSIVE` only, and the activity connection is
 read-only. Any `SQLITE_BUSY` or `422` under normal in-process concurrency is a
 defect, not contention, and a stop.
 
+A reader alone can still take the WAL write lock: SQLite reads the WAL-index
+header without a lock, and a reader that finds it torn by a commit in progress
+takes the write lock for a moment to read it again (`walIndexReadHdr`). A warm
+write that begins inside that moment fails at once. The background checkpoint
+and activity connections therefore open through the off-loop VFS
+(`crates/garcon-ledger/src/off_loop_connection.rs`), which wraps the default VFS
+and refuses them the write lock, so SQLite retries their read instead. Such a
+handle cannot run WAL recovery, so it opens only while the chat's warm writer is
+installed. An external reader is not wrapped and can fence a warm write the same
+way an external writer does.
+
 An external writer lock is refused instead of waited for. An external
 `BEGIN IMMEDIATE` makes a warm write fail at once with a write fence and a
 non-retryable `422 TRANSCRIPT_UNAVAILABLE`; reads of prior rows still succeed
