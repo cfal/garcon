@@ -864,22 +864,8 @@ fn tool_result_converter_cases_match() {
 
 #[test]
 fn tool_use_converter_cases_match() {
-    use garcon_cases::{ReplayOptions, ResultOrderException, replay_with_options};
-
-    let order_exceptions =
-        ["convertOpenCodeToolUse", "convertOpenCodeQuestionToolUse"].map(|function| {
-            ResultOrderException {
-                function,
-                path: "$.result.fields.questions[*]",
-                reason: "The shared parser writes header before allowMultiple",
-            }
-        });
-    replay_with_options(
+    replay(
         format!("{CASES}/tool-use-converter"),
-        ReplayOptions {
-            result_order_exceptions: &order_exceptions,
-            ..Default::default()
-        },
         |function, args| match function {
             "convertOpenCodeToolUse" => Ok(tool_use_instance(&convert_open_code_tool_use(
                 &text_arg(function, args, 0)?,

@@ -74,17 +74,17 @@ impl BrowserSocketLimits {
         let idle = idle.0;
         let backpressure = backpressure.0;
         if !bun_integer(max_message) {
-            return Err("websocket expects maxPayloadLength to be an integer");
+            return Err("WebSocket maxPayloadLength must be a nonnegative integer");
         }
         if !bun_integer(idle) {
-            return Err("websocket expects idleTimeout to be an integer");
+            return Err("WebSocket idleTimeout must be a nonnegative integer");
         }
         let idle_seconds = idle as u64 as u16;
         if idle_seconds > 960 {
-            return Err("websocket expects idleTimeout to be 960 or less");
+            return Err("WebSocket idleTimeout must be at most 960 seconds");
         }
         if !bun_integer(backpressure) {
-            return Err("websocket expects backpressureLimit to be an integer");
+            return Err("WebSocket backpressureLimit must be a nonnegative integer");
         }
         Ok(Self {
             idle_seconds,
@@ -761,28 +761,26 @@ mod tests {
         LocalSet::new()
             .run_until(async {
                 let fixture = Fixture::start(true, "", 16).await;
-                for endpoint in ["original".to_owned(), fixture.address.port().to_string()] {
-                    let output = tokio::time::timeout(
-                        Duration::from_secs(30),
-                        tokio::process::Command::new("bun")
-                            .arg(concat!(
-                                env!("CARGO_MANIFEST_DIR"),
-                                "/tests/oracles/browser-websocket.ts"
-                            ))
-                            .arg(&endpoint)
-                            .kill_on_drop(true)
-                            .output(),
-                    )
-                    .await
-                    .unwrap()
-                    .unwrap();
-                    assert!(
-                        output.status.success(),
-                        "{endpoint}: {}{}",
-                        String::from_utf8_lossy(&output.stdout),
-                        String::from_utf8_lossy(&output.stderr)
-                    );
-                }
+                let output = tokio::time::timeout(
+                    Duration::from_secs(30),
+                    tokio::process::Command::new("bun")
+                        .arg(concat!(
+                            env!("CARGO_MANIFEST_DIR"),
+                            "/tests/oracles/browser-websocket.ts"
+                        ))
+                        .arg(fixture.address.port().to_string())
+                        .kill_on_drop(true)
+                        .output(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+                assert!(
+                    output.status.success(),
+                    "{}{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                );
                 fixture.stop().await;
             })
             .await;
@@ -2213,19 +2211,19 @@ mod tests {
         assert_eq!(limits(1.0, 65_536.0, 1.0).unwrap().idle_seconds, 0);
         assert_eq!(
             limits(1.0, 961.0, f64::INFINITY).err(),
-            Some("websocket expects idleTimeout to be 960 or less")
+            Some("WebSocket idleTimeout must be at most 960 seconds")
         );
         assert_eq!(
             limits(f64::INFINITY, 961.0, 1.0).err(),
-            Some("websocket expects maxPayloadLength to be an integer")
+            Some("WebSocket maxPayloadLength must be a nonnegative integer")
         );
         assert_eq!(
             limits(1.0, (1_u64 << 51) as f64, 1.0).err(),
-            Some("websocket expects idleTimeout to be an integer")
+            Some("WebSocket idleTimeout must be a nonnegative integer")
         );
         assert_eq!(
             limits(1.0, 0.0, f64::INFINITY).err(),
-            Some("websocket expects backpressureLimit to be an integer")
+            Some("WebSocket backpressureLimit must be a nonnegative integer")
         );
         let limits = limits(4_294_967_304.0, 1.0, 4_294_967_296.0).unwrap();
         assert_eq!(limits.shared_message_bytes, 8);

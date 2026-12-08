@@ -744,29 +744,20 @@ mod tests {
             "{\"sessionId\":\"synthetic-session\",\"uuid\":\"earlier\",\"type\":\"user\",\"timestamp\":\"2026-07-21T14:00:01.000Z\",\"message\":{\"role\":\"user\",\"content\":\"synthetic prompt\"}}\n",
             "{\"sessionId\":",
         )).await.unwrap();
-        for (mode, strict) in [("lenient", false), ("strict", true)] {
-            let original = tokio::process::Command::new("bun")
-                .arg(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/tests/oracles/history-loader.ts"
-                ))
-                .arg(&path)
-                .arg(mode)
-                .output()
-                .await
-                .unwrap();
-            assert!(
-                original.status.success(),
-                "{}",
-                String::from_utf8_lossy(&original.stderr)
-            );
+        for (strict, expected) in [
+            (
+                false,
+                include_str!("../tests/fixtures/history-loader.json").trim_end(),
+            ),
+            (true, r#"{"error":"Claude transcript record 4 is invalid"}"#),
+        ] {
             let encoded = match load_claude_chat_messages(path.to_str(), None, strict).await {
                 Ok(rows) => serde_json::to_string(&rows.iter().map(|row| {
                     json!({"message":encoded(row), "source":encoded(&get_native_message_revision_source(row))})
                 }).collect::<Vec<_>>()).unwrap(),
                 Err(error) => serde_json::to_string(&json!({"error":error.to_string()})).unwrap(),
             };
-            assert_eq!(encoded, String::from_utf8(original.stdout).unwrap());
+            assert_eq!(encoded, expected);
         }
     }
 }

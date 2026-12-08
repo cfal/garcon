@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/carryover/page-codec.ts`.
-
 use std::{
     fs::File,
     io::{self, Read},
@@ -199,11 +197,24 @@ pub async fn decode_carry_over_page(
     descriptor: &CarryOverPageDescriptor,
     signal: Option<&CancellationToken>,
 ) -> Result<Vec<ChatMessage>, CarryOverPageCodecError> {
+    decode_page_job(path, descriptor, signal, ()).await
+}
+
+pub(super) async fn decode_page_job(
+    path: &Path,
+    descriptor: &CarryOverPageDescriptor,
+    signal: Option<&CancellationToken>,
+    custody: impl Send + 'static,
+) -> Result<Vec<ChatMessage>, CarryOverPageCodecError> {
     check_signal(signal)?;
     let path = path.to_owned();
     let descriptor = descriptor.clone();
     let signal = signal.cloned();
-    task::spawn_blocking(move || decode_page(&path, &descriptor, signal.as_ref())).await?
+    task::spawn_blocking(move || {
+        let _custody = custody;
+        decode_page(&path, &descriptor, signal.as_ref())
+    })
+    .await?
 }
 
 fn decode_page(
@@ -224,6 +235,8 @@ fn decode_page(
         file: File::open(path)?,
         failure: None,
     };
+    #[cfg(test)]
+    tests::after_source_open(path);
     let contents = decompress(&mut source, descriptor.uncompressed_bytes, signal)?;
     if contents.len() as u64 != descriptor.uncompressed_bytes {
         return Err(integrity(
@@ -345,10 +358,19 @@ mod tests {
     }
 
     static SOURCE_OPEN_BARRIER: Mutex<Option<SourceOpenBarrier>> = Mutex::new(None);
+    static HELD_SOURCE_BARRIER: Mutex<Option<SourceOpenBarrier>> = Mutex::new(None);
 
     pub(super) fn before_source_open(path: &Path) {
+        hold(path, &SOURCE_OPEN_BARRIER);
+    }
+
+    pub(super) fn after_source_open(path: &Path) {
+        hold(path, &HELD_SOURCE_BARRIER);
+    }
+
+    fn hold(path: &Path, slot: &Mutex<Option<SourceOpenBarrier>>) {
         let gate = {
-            let mut slot = SOURCE_OPEN_BARRIER.lock().unwrap();
+            let mut slot = slot.lock().unwrap();
             slot.as_ref()
                 .is_some_and(|barrier| barrier.path == path)
                 .then(|| slot.take().unwrap())
@@ -403,6 +425,36 @@ mod tests {
                 std::fs::remove_file(&path).unwrap();
             }
         }
+    }
+
+    #[tokio::test]
+    async fn dropping_a_page_read_does_not_release_the_workspace_before_its_file_closes() {
+        use super::super::transcript_store::CarryOverTranscriptStore;
+
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("page.json.br");
+        let page = encode_page(b"[".to_vec(), 0, 0, 0, None).unwrap();
+        std::fs::write(&path, &page.bytes).unwrap();
+        let (reached, opened) = oneshot::channel();
+        let (release, wait) = mpsc::channel();
+        *HELD_SOURCE_BARRIER.lock().unwrap() = Some(SourceOpenBarrier {
+            path: path.clone(),
+            reached,
+            release: wait,
+        });
+
+        let store = CarryOverTranscriptStore::new(root.path(), Default::default());
+        let mut read = Box::pin(store.decode_page(&path, &page.descriptor, None));
+        tokio::select! {
+            result = &mut read => panic!("read settled while holding the file: {result:?}"),
+            reached = timeout(OPEN_DEADLINE, opened) => reached.unwrap().unwrap(),
+        }
+        drop(read);
+        let mut drain = Box::pin(store.drain_page_reads());
+        assert!(futures::poll!(&mut drain).is_pending());
+        release.send(()).unwrap();
+        timeout(OPEN_DEADLINE, drain).await.unwrap();
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

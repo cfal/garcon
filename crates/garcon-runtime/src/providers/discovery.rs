@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/providers/discovery.ts`.
+//! Ports `server/runtime/providers/discovery.ts` (TypeScript reference).
 
 use std::collections::HashSet;
 use std::time::Duration;

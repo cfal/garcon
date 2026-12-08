@@ -116,9 +116,12 @@ impl AgentHandoffService {
         ledgers: Option<&ContinuationLedgers>,
     ) {
         if let Err(cleanup) = self.delete_continuation_ledger(chat_id, ledgers).await {
-            create_logger("agents:handoff").warn(&format!(
-                "Failed to remove the continuation ledger for {chat_id}: {cleanup}"
-            ));
+            warn_handoff_failure(
+                chat_id,
+                "discard-continuation-ledger",
+                None,
+                cleanup.as_ref(),
+            );
         }
     }
 

@@ -114,7 +114,7 @@ describe.skipIf(process.platform !== 'linux')('settings filesystem errors (Linux
     const prlimit = Bun.which('prlimit');
     if (!prlimit) throw new Error('The Linux settings write-error test needs prlimit');
     const root = await mkdtemp(join(tmpdir(), 'garcon-settings-write-error-'));
-    const native = process.env.GARCON_TEST_CONTROLLER === 'rust';
+    const native = (process.env.GARCON_TEST_CONTROLLER ?? 'rust') === 'rust';
     const launchPrefix = native
       ? ['/bin/sh', '-ec', 'trap "" XFSZ; exec "$@"', 'garcon-fsize']
       : ['/bin/sh', '-ec', 'trap "" XFSZ; preload=$1; bun=$2; shift 2; exec "$bun" --preload "$preload" "$@"',

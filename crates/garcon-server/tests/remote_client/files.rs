@@ -75,6 +75,88 @@ async fn an_oversized_save_revision_fails_before_accessing_the_session() {
 }
 
 remote_fault_test! {
+async fn only_the_original_worker_reconciles_a_parked_save() {
+    remote_faults::in_both_directions_with_restarts(|_, _| (), async |fixture, ()| {
+        let files = fixture.client.get_files_service(None).await.unwrap();
+        let target = ExecutionFileTarget {
+            project_path: fixture.project.clone(),
+            file_path: "save.txt".into(),
+        };
+        let path = std::path::Path::new(&fixture.project).join(&target.file_path);
+        let primary = fixture.controller.current().unwrap();
+        let instance = fixture.integration().await.producers.scope().unwrap().instance_id;
+        fs::write(&path, "original").await.unwrap();
+        let initial = files.read(target.clone(), None).await.unwrap();
+        let mut requests = fixture.from_controller.observe("request", "files.save");
+        let mut replies = fixture.from_worker.hold_bulk("result", "files.save");
+        let mut reconciliations = fixture.from_controller.observe("request", "calls.reconcile");
+
+        let mut same = Box::pin(files.save(
+            save(&target, "same worker", &initial.revision, FileSaveConflictResolution::Reject),
+            None,
+        ));
+        let reply = tokio::select! {
+            result = &mut same => panic!("first save settled before its held reply: {result:?}"),
+            reply = replies.recv() => reply.unwrap(),
+        };
+        let same_id = requests.recv().await.unwrap().body["id"].clone();
+        assert_eq!(reply.body["id"], same_id);
+        assert_eq!(fs::read_to_string(&path).await.unwrap(), "same worker");
+        reply.session.close(None);
+        let recovered = reconciliations.recv().await.unwrap();
+        assert_eq!(recovered.session.lane, RpcLane::Bulk);
+        assert_ne!(recovered.session.id, reply.session.id);
+        assert_eq!(recovered.body["request"]["calls"][0]["id"], same_id);
+        let saved = same.await.unwrap();
+        assert_eq!(saved.revision, reply.body["value"]["revision"].as_str().unwrap());
+        assert_eq!(fixture.controller.current().unwrap().id, primary.id);
+        assert!(requests.try_recv().is_err(), "save must not execute twice");
+
+        let mut parked = Box::pin(files.save(
+            save(&target, "old worker", &saved.revision, FileSaveConflictResolution::Reject),
+            None,
+        ));
+        let reply = tokio::select! {
+            result = &mut parked => panic!("second save settled before its held reply: {result:?}"),
+            reply = replies.recv() => reply.unwrap(),
+        };
+        let parked_id = requests.recv().await.unwrap().body["id"].clone();
+        assert_eq!(reply.body["id"], parked_id);
+        assert_eq!(fs::read_to_string(&path).await.unwrap(), "old worker");
+
+        fixture.stop_worker_for_restart().await;
+        let worker = fixture.start_replacement_worker(|_, _| {}).await;
+        fixture.ready_after(Some(&primary.id)).await;
+        assert_ne!(fixture.integration().await.producers.scope().unwrap().instance_id, instance);
+        let error = parked.await.unwrap_err();
+        domain(error.as_ref(), ErrorCode::FILE_SAVE_OUTCOME_UNKNOWN, 503);
+
+        let mut replacement_reconciliations = 0;
+        while let Ok(frame) = reconciliations.try_recv() {
+            replacement_reconciliations += 1;
+            assert!(frame.body["request"]["calls"].as_array().unwrap().iter()
+                .all(|call| call["id"] != parked_id));
+        }
+        assert!(replacement_reconciliations > 0, "must observe replacement reconciliation");
+
+        let reopened = files.read(target.clone(), None).await.unwrap();
+        assert_eq!(reopened.bytes, b"old worker");
+        let fresh = files.save(
+            save(&target, "new worker", &reopened.revision, FileSaveConflictResolution::Reject),
+            None,
+        ).await.unwrap();
+        let fresh_request = requests.recv().await.unwrap();
+        assert_ne!(fresh_request.body["id"], parked_id);
+        assert_ne!(fresh_request.body["id"], same_id);
+        assert!(requests.try_recv().is_err());
+        assert_ne!(fresh.revision, reopened.revision);
+        assert_eq!(fs::read_to_string(&path).await.unwrap(), "new worker");
+        worker.dispose().await;
+    }).await;
+}
+}
+
+remote_fault_test! {
 async fn bounded_inline_reads_and_saves_preserve_content_and_revisions_on_the_bulk_lane() {
     in_both_directions(async |fixture| {
         let files = fixture.client.get_files_service(None).await.unwrap();

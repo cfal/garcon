@@ -1,4 +1,4 @@
-use std::{path::Path, process::Command};
+use std::path::Path;
 
 use garcon_base::json_file_store::{AtomicWriteFailure, WriteFileError};
 use serde_json::json;
@@ -8,10 +8,6 @@ use super::*;
 use crate::revisioned_catalog::MAX_REVISION;
 
 const EPOCH: &str = "2026-11-28T10:20:30.000Z";
-const ORACLE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/oracles/snippets-disk.ts"
-);
 
 fn snippet(id: &str, short_name: &str) -> Snippet {
     Snippet {
@@ -30,29 +26,14 @@ fn code(error: Box<dyn Error>) -> SnippetErrorCode {
     error.downcast_ref::<SnippetDomainError>().unwrap().code
 }
 
-fn run_bun(operation: &str, workspace: &Path) -> Value {
-    let version = Command::new("bun").arg("--version").output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&version.stdout).trim(), "1.4.3");
-    let output = Command::new("bun")
-        .arg(ORACLE)
-        .arg(operation)
-        .arg(workspace)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    json::from_slice(&output.stdout).unwrap()
-}
-
 #[tokio::test]
 async fn original_and_rust_read_each_others_sorted_catalog_writes() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let bun = run_bun("write", root.path());
+            let path = root.path().join("snippets.json");
+                std::fs::write(&path, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/snippets-disk-seed.json"))).unwrap();
+                let bun: Value = garcon_js::json::from_str(r#"{"snapshot":{"revision":2,"snippets":[{"id":"original-2","shortName":"example2","template":"Synthetic {{arguments}}","defaultArguments":"argument-2","createdAt":"2026-11-28T10:20:30.000Z","updatedAt":"2026-11-28T10:20:30.000Z"},{"id":"original-10","shortName":"example10","template":"Synthetic {{arguments}}","defaultArguments":"argument-10","createdAt":"2026-11-28T10:20:30.000Z","updatedAt":"2026-11-28T10:20:30.000Z"}]}}"#).unwrap();
             let store = SnippetStore::open(root.path().to_str().unwrap())
                 .await
                 .unwrap();
@@ -82,13 +63,16 @@ async fn original_and_rust_read_each_others_sorted_catalog_writes() {
             assert_eq!(rust.revision, 5);
             assert_eq!(rust.snippets[0].id, "original-10");
             assert_eq!(rust.snippets[1].updated_at, "2026-11-28T10:20:30.001Z");
-            let read = run_bun("read", root.path());
+            let read: Value = garcon_js::json::from_str(r#"{"snapshot":{"revision":5,"snippets":[{"id":"original-10","shortName":"example10","template":"Synthetic {{arguments}}","defaultArguments":"argument-10","createdAt":"2026-11-28T10:20:30.000Z","updatedAt":"2026-11-28T10:20:30.000Z"},{"id":"rust","shortName":"example12","template":"Synthetic {{arguments}}","defaultArguments":"default","createdAt":"2026-11-28T10:20:30.000Z","updatedAt":"2026-11-28T10:20:30.001Z"}]}}"#).unwrap();
             assert_eq!(serde_json::to_value(rust).unwrap(), read["snapshot"]);
             let disk = fs::read_to_string(root.path().join("snippets.json"))
                 .await
                 .unwrap();
             assert!(disk.ends_with("}\n"));
-            assert_eq!(disk, read["disk"].as_str().unwrap());
+            let reopened = SnippetStore::open(root.path().to_str().unwrap()).await.unwrap();
+            assert_eq!(serde_json::to_value(reopened.snapshot()).unwrap(), read["snapshot"]);
+            let disk: Value = garcon_js::json::from_str(&disk).unwrap();
+            assert_eq!(disk["version"], 2);
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -143,24 +127,35 @@ async fn migration_skips_invalid_and_duplicate_entries_and_initializes_blank_arg
 
 #[tokio::test]
 async fn migration_never_accepts_a_malformed_short_name_after_projection() {
-    let original = tempfile::tempdir().unwrap();
     let rust = tempfile::tempdir().unwrap();
     let source = r#"{"version":1,"revision":3,"snippets":[{"id":"bad","shortName":"bad\ud800","template":"Synthetic","createdAt":"2026-11-28T10:20:30.000Z","updatedAt":"2026-11-28T10:20:30.000Z"},{"id":"good","shortName":"valid","template":"Fixture","createdAt":"2026-11-28T10:20:30.000Z","updatedAt":"2026-11-28T10:20:30.000Z"}]}"#;
-    let original_path = original.path().join("snippets.json");
     let rust_path = rust.path().join("snippets.json");
-    fs::write(&original_path, source).await.unwrap();
     fs::write(&rust_path, source).await.unwrap();
-    let bun = run_bun("read", original.path());
     let store = SnippetStore::open(rust.path().to_str().unwrap())
         .await
         .unwrap();
     let snapshot = store.snapshot();
     assert_eq!(snapshot.snippets.len(), 1);
     assert_eq!(snapshot.snippets[0].id, "good");
-    assert_eq!(serde_json::to_value(snapshot).unwrap(), bun["snapshot"]);
     assert_eq!(
-        fs::read(&original_path).await.unwrap(),
-        fs::read(&rust_path).await.unwrap()
+        fs::read_to_string(&rust_path).await.unwrap(),
+        concat!(
+            r#"{
+  "version": 2,
+  "revision": 3,
+  "snippets": [
+    {
+      "id": "good",
+      "shortName": "valid",
+      "template": "Fixture",
+      "defaultArguments": "",
+      "createdAt": "2026-11-28T10:20:30.000Z",
+      "updatedAt": "2026-11-28T10:20:30.000Z"
+    }
+  ]
+}"#,
+            "\n"
+        )
     );
 }
 

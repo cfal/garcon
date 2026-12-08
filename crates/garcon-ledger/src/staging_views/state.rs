@@ -18,7 +18,7 @@ use tokio::sync::Notify;
 use crate::{
     connection_setup::view_record,
     contracts::{LedgerRowDraft, TranscriptViewId},
-    errors::LedgerError,
+    errors::{LedgerError, transcript_failure_metadata},
     sqlite_operations::{
         LedgerResult, as_error, bind_ordinal, run_timed_transaction, run_transaction,
     },
@@ -304,7 +304,7 @@ impl StagingViews {
                 Some(LedgerError::BulkOperationAbandoned { .. })
             )
         {
-            LOGGER.warn(&format!("Transcript staging view cleanup failed; it is removed on the next open {chat_id} {error}"));
+            warn_discard_failure(&*LOGGER, chat_id, view_id, error.as_ref());
         }
         if matches!(result, Ok(false)) {
             return true;
@@ -373,6 +373,21 @@ impl StagingViews {
             .into())
         }
     }
+}
+
+fn warn_discard_failure(
+    logger: &dyn Logger,
+    chat_id: &str,
+    view_id: &TranscriptViewId,
+    error: &(dyn std::error::Error + 'static),
+) {
+    let metadata = transcript_failure_metadata(error);
+    logger.warn(&format!(
+        "Transcript staging view cleanup failed; it is removed on the next open: chatId={chat_id} viewId={} class={} code={}",
+        view_id.as_str(),
+        metadata.name,
+        metadata.code.unwrap_or("UNKNOWN"),
+    ));
 }
 
 #[cfg(test)]
@@ -449,6 +464,39 @@ mod tests {
                 "phases": { "prepare": { "wallMs": 50, "processCpuMs": 0 } },
             })
         );
+    }
+
+    #[test]
+    fn staging_cleanup_warning_excludes_nested_error_details() {
+        use garcon_base::{
+            domain_error::DomainError,
+            log::{LogLevel, LogMethod, ScopedLogger, Sink},
+        };
+        use std::{cell::RefCell, io};
+
+        #[derive(Default)]
+        struct Logs(RefCell<Vec<String>>);
+        impl Sink for Logs {
+            fn write(&self, level: LogMethod, line: &str) {
+                assert_eq!(level, LogMethod::Warn);
+                self.0.borrow_mut().push(line.into());
+            }
+        }
+
+        let logs = Logs::default();
+        let logger = ScopedLogger::with_sink("ledger", LogLevel::Warn, &logs);
+        let error = DomainError::new_validation("synthetic-private-row")
+            .with_cause(io::Error::other("synthetic-private-staging-source").into());
+        warn_discard_failure(
+            &logger,
+            "synthetic-chat",
+            &transcript_view_id("synthetic-view").unwrap(),
+            &error,
+        );
+        let lines = logs.0.borrow();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("chatId=synthetic-chat viewId=synthetic-view class=ValidationDomainError code=VALIDATION_FAILED"));
+        assert!(!lines[0].contains("synthetic-private"));
     }
 
     fn notice(message: String) -> LedgerRowDraft {

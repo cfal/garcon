@@ -3,7 +3,6 @@ use std::rc::Rc;
 use garcon_cases::fixtures::write_executable;
 use garcon_interface::host::AgentEnvironmentReader;
 use serde_json::json;
-use tokio::process::Command;
 
 use super::*;
 
@@ -64,23 +63,27 @@ async fn auth_probe_matches_bun_without_a_real_account_or_cli() {
             home: home.to_str().unwrap().into(),
             api_key: mode == "configured-key",
         }));
-        let oracle = Command::new("bun")
-            .arg(format!("{ORACLES}/auth.ts"))
-            .env("GARCON_CODEX_CLI", &executable)
-            .env("SYNTHETIC_MODE", mode)
-            .env_remove("CODEX_API_KEY")
-            .env_remove("OPENAI_API_KEY")
-            .env_remove("OPENAI_BASE_URL")
-            .arg(&home)
-            .arg(timeout.to_string())
-            .output()
-            .await
-            .unwrap();
-        assert!(
-            oracle.status.success(),
-            "{}",
-            String::from_utf8_lossy(&oracle.stderr)
-        );
+        let expected = match mode {
+            "chatgpt" => {
+                r#"{"status":{"authenticated":true,"canReauth":true,"label":"synthetic@example.invalid","kind":"chatgpt"}}"#
+            }
+            "api-key" | "configured-key" => {
+                r#"{"status":{"authenticated":true,"canReauth":false,"label":"","kind":"api-key"}}"#
+            }
+            "not-logged-in" => {
+                r#"{"status":{"authenticated":false,"canReauth":true,"label":"","kind":"none"}}"#
+            }
+            "failure" => {
+                r#"{"error":{"code":"PROVIDER_FAILURE","message":"Codex login status exited with code 9: Synthetic fault","retryable":true}}"#
+            }
+            "timeout" => {
+                r#"{"error":{"code":"TIMEOUT","message":"Codex authentication check timed out after 75ms.","retryable":true}}"#
+            }
+            "missing-cli" => {
+                r#"{"error":{"code":"PROVIDER_FAILURE","message":"Codex CLI was not found on this executor. Put Codex on the service PATH or set GARCON_CODEX_CLI to its executable (codex.exe on Windows).","retryable":false}}"#
+            }
+            _ => unreachable!(),
+        };
         let actual =
             get_auth_status_with_environment(&config, None, Duration::from_millis(timeout), || {
                 IndexMap::from([
@@ -100,10 +103,6 @@ async fn auth_probe_matches_bun_without_a_real_account_or_cli() {
                 json!({"error":{"code":error.code.as_str(),"message":error.message,"retryable":error.retryable}})
             }
         };
-        assert_eq!(
-            serde_json::to_vec(&actual).unwrap(),
-            oracle.stdout,
-            "{mode}"
-        );
+        assert_eq!(serde_json::to_string(&actual).unwrap(), expected, "{mode}");
     }
 }

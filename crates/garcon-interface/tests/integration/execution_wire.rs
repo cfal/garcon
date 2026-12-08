@@ -1,4 +1,4 @@
-use std::{process::Command, sync::OnceLock};
+use std::sync::OnceLock;
 
 use garcon_contract::{
     agent_auth::{AgentAuthLoginCompleteResult, AgentAuthLoginLaunchResult, AgentAuthLoginStatus},
@@ -18,19 +18,7 @@ use tokio_util::sync::CancellationToken;
 fn fixtures() -> &'static [String] {
     static FIXTURES: OnceLock<Vec<String>> = OnceLock::new();
     FIXTURES.get_or_init(|| {
-        let output = Command::new("bun")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/execution-wire-fixtures.ts"
-            ))
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let fixtures = String::from_utf8(output.stdout).unwrap();
+        let fixtures = include_str!("../fixtures/execution-wire.jsonl");
         let lines: Vec<_> = fixtures.lines().map(str::to_owned).collect();
         assert_eq!(lines.len(), 35);
         lines

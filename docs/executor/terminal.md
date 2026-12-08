@@ -1,12 +1,12 @@
 # Terminals On Executors
 
-Status: implemented on Local and remote executors, updated 2026-09-24. The contracts below describe the current transport and govern PTY lifetime, replay, session limits, creation targets, and host selection. Channel splitting remains a separate pending decision. Illustrative wire names are not a replacement for the typed service contract.
+Status: implemented on Local and remote executors, updated 2026-09-24. The contracts below describe the current transport and govern PTY lifetime, replay, session limits, creation targets, and host selection. Terminals travel on the primary lane of the [paired Noise transport](./transport.md). Illustrative wire names are not a replacement for the typed service contract.
 
 This follows [Executor Interfaces](./interface.md), [Executors In The App](./app-integration.md), and [Files On Executors](./files.md). The historical baseline was inspected at `808d869658325b62c60c23782e986f76ded8b7a3`. Terminals reuse the executor-scoped service and transport infrastructure shared with Files and agents.
 
 ## Decisions
 
-- Agents, files, and terminals currently share one controller-to-executor Noise WebSocket. This does not settle the channel-splitting decision. Do not add scheduling or lifecycle machinery solely to compensate for sharing a channel.
+- Agents and terminals use the primary lane; file content and listings use bulk. Do not add channels or schedulers for terminal replay.
 - PTYs belong to the executor process, not its current controller connection or provider-serving generation. Browser network changes, controller restarts, and arbitrarily long disconnections must not terminate a surviving executor's shells.
 - Preserve today's bounded output tail and visible truncation. Full-screen recovery is best effort; users can run `reset` themselves. Do not build screen snapshots or automatically send recovery commands.
 - Allow eight retained terminal sessions per principal per executor, including exited sessions until removal.
@@ -29,9 +29,9 @@ Out of scope: durable terminal recovery, command execution queues, cross-executo
 
 ## Current Implementation
 
-The process-owned [TerminalRuntime](../../legacy/server/runtime/terminals/runtime.ts) lends a service to each replaceable executor session. Local uses that service directly; [RemoteTerminalService](../../legacy/server/remote/client/remote-terminals.ts) adapts the same contract over Noise RPC and attachment-qualified events. [TerminalController](../../legacy/server/controller/terminals/controller.ts) owns browser routing and authentication, not remote PTY lifetime.
+The process-owned [TerminalRuntime](../../crates/garcon-runtime/src/terminals/runtime.rs) lends a service to each replaceable executor session. Local uses that service directly; [RemoteTerminalService](../../crates/garcon-remote-client/src/remote_client/remote_terminals.rs) adapts the same contract over Noise RPC and attachment-qualified events. [TerminalController](../../crates/garcon-http/src/terminal_controller.rs) owns browser routing and authentication, not remote PTY lifetime.
 
-The [terminal service contract](../../legacy/server-agents/interface/src/contracts/terminals.ts) supports list, create, rename, terminate, attach, input, resize, and peer cleanup. Lists return process-runtime identity and an attachment epoch. Creates check the expected runtime; attaches check the listed epoch. Qualified IDs preserve executor, runtime, and session identity through browser state and layout.
+The [terminal service contract](../../crates/garcon-interface/src/terminals.rs) supports list, create, rename, terminate, attach, input, resize, and peer cleanup. Lists return process-runtime identity and an attachment epoch. Creates check the expected runtime; attaches check the listed epoch. Qualified IDs preserve executor, runtime, and session identity through browser state and layout.
 
 The browser keeps per-executor inventories, bounded fragments, sequence-gap recovery, and retained xterm renderers. Creation menus offer available hosts with per-executor admission. Default names contain the host; custom titles retain host context in the mobile picker. An attachment indicator remains visible at narrow widths.
 
@@ -41,7 +41,7 @@ This section describes the pre-remoting implementation at the revision above, no
 
 ### Controller And PTY
 
-[TerminalManager](../../legacy/server/runtime/terminals/terminal-manager.ts) lived once in the controller, outside `ExecutionRuntime`. Its state was entirely in memory:
+[TerminalManager](../../crates/garcon-runtime/src/terminals/terminal_manager.rs) lived once in the controller, outside `ExecutionRuntime`. Its state was entirely in memory:
 
 - Sessions are partitioned by server-derived principal and identified by a random terminal UUID.
 - Each principal can retain eight sessions, including exited sessions not yet removed.
@@ -52,15 +52,15 @@ This section describes the pre-remoting implementation at the revision above, no
 - Rename updates metadata and notifies subscribers. Natural exit preserves the session and its output; explicit termination removes the session and requests PTY cleanup.
 - Graceful controller shutdown calls `shutdown()` and requests termination of remaining PTYs. Nothing reconstructs them after restart.
 
-The installed `bun-pty` version is 0.4.10, recorded in [bun.lock](../../bun.lock). Its API delivers strings, uses a streaming UTF-8 decoder internally, and exposes `write`, `resize`, and `kill`. This is the existing implementation to reuse, not replace with pipes or a home-grown PTY engine. A kill request and the library's exit callback must not be treated as proof that every descendant process has died.
+The [native PTY adapter](../../crates/garcon-runtime/src/terminals/pty.rs) uses `portable-pty`. A kill request or exit notification is not proof that every descendant process has died.
 
 The executor contract then advertised `terminals: false`, and `getTerminalService()` was unsupported for both implementations. Local routes bypassed it; remote-target guards and project-resolution UI rejected remote terminal creation.
 
 ### Browser Protocol
 
-There is one browser WebSocket endpoint, `/ws`. [PrimaryWsHandler](../../legacy/server/controller/ws/primary.ts) multiplexes terminal messages alongside Chat; terminals do not currently open a separate browser socket.
+There is one browser WebSocket endpoint, `/ws`. [PrimaryWsHandler](../../crates/garcon-http/src/ws/primary.rs) multiplexes terminal messages alongside Chat; terminals do not currently open a separate browser socket.
 
-[HTTP routes](../../legacy/server/controller/routes/terminals.ts) provide list/create/rename/terminate at `/api/v1/terminals`. [Shared contracts](../../contract/terminal.ts) define the stream messages:
+[HTTP routes](../../crates/garcon-http/src/routes/terminals.rs) provide list/create/rename/terminate at `/api/v1/terminals`. [Shared contracts](../../contract/terminal.ts) define the stream messages:
 
 ```text
 Browser -> controller: attach, input, resize
@@ -69,7 +69,7 @@ Controller -> browser: attached, output, replay batch/fragment,
                        replay-truncated, error
 ```
 
-[TerminalStreamHandler](../../legacy/server/controller/ws/terminal-stream.ts) takes identity from the authenticated socket, not message fields. Authorization expires at the socket principal's token deadline: terminal queues/subscriptions are detached while the shared Chat connection stays open. Browser credential refresh takes effect through a replacement `/ws`, as described in [Security Notes](../security.md).
+[TerminalStreamHandler](../../crates/garcon-http/src/ws/terminal_stream.rs) takes identity from the authenticated socket, not message fields. Authorization expires at the socket principal's token deadline: terminal queues/subscriptions are detached while the shared Chat connection stays open. Browser credential refresh takes effect through a replacement `/ws`, as described in [Security Notes](../security.md).
 
 ### Three Existing Lifetimes
 
@@ -83,9 +83,9 @@ The manager serializes input and resize, coalesces only adjacent resizes, and re
 
 ### Output And Recovery
 
-Each PTY output callback receives a monotonically increasing terminal `sequence`. [TerminalReplayBuffer](../../legacy/server/runtime/terminals/terminal-replay-buffer.ts) retains a one-MiB tail per terminal. Attach supplies `afterSequence`; if that cursor is older than retained output, the server emits `terminal-replay-truncated` before replay.
+Each PTY output callback receives a monotonically increasing terminal `sequence`. [TerminalReplayBuffer](../../crates/garcon-runtime/src/terminals/terminal_replay_buffer.rs) retains a one-MiB tail per terminal. Attach supplies `afterSequence`; if that cursor is older than retained output, the server emits `terminal-replay-truncated` before replay.
 
-[TerminalOutputQueue](../../legacy/server/controller/ws/terminal-output-queue.ts) already fragments large messages, batches replay, applies byte/count budgets, and rotates delivery across terminals. Ordinary per-terminal overflow detaches that terminal and reports an error; an inability to deliver even control/error traffic can still close the shared browser socket.
+[TerminalOutputQueue](../../crates/garcon-http/src/ws/terminal_output_queue.rs) already fragments large messages, batches replay, applies byte/count budgets, and rotates delivery across terminals. Ordinary per-terminal overflow detaches that terminal and reports an error; an inability to deliver even control/error traffic can still close the shared browser socket.
 
 [TerminalRegistry](../../web/src/lib/terminal/sessions/terminal-registry.svelte.ts) lists before restoring attachments, fences delayed List responses against newer stream mutations, suppresses duplicate output, assembles fragments, and resends dimensions after attaching. A full page reload starts a new renderer and replays available history; a retained renderer resumes from its received sequence.
 
@@ -115,11 +115,11 @@ Browser terminal registry + retained xterm runtime
           /                  \
 Local terminal manager     Remote facade
           |                  |
-       bun-pty       Noise WebSocket / RPC + events
+       native PTY    Noise WebSocket / RPC + events
                              |
                     Executor terminal manager
                              |
-                          bun-pty
+                          native PTY
 ```
 
 `ExecutionRuntimeApi.getTerminalService()` exposes a typed executor service. PTY ownership, output sequence/replay, attachment arbitration, and idempotency live in its process-owned manager. Local routes call the same implementation directly. Do not split local and remote terminal behavior into independent managers with subtly different contracts.
@@ -325,7 +325,7 @@ Use the worker's shell, environment, and root, not values silently inherited fro
 
 Noise covers controller-to-executor traffic, not the browser hop or terminal contents at rest/in memory. Do not log keystrokes, output, tokens, or connection secrets. Preserve existing browser token-expiry behavior after remoting, including passive output detachment.
 
-Advertise terminal capability accurately for the executor platform/build. Validate the real native `bun-pty` dependency and shell in the public worker/executable packaging, not only a fake `IPty`. Failure to load/spawn should be terminal-local and typed; it must not prevent unrelated provider execution or Files use.
+Advertise terminal capability accurately for the executor platform/build. Validate the real native PTY adapter and shell in the public worker/executable packaging, not only a fake `IPty`. Failure to load/spawn should be terminal-local and typed; it must not prevent unrelated provider execution or Files use.
 
 ## Deferred Work
 
@@ -335,7 +335,7 @@ Terminal survival across executor process restart, full-screen snapshots, automa
 
 ## Verification Criteria
 
-Existing focused coverage lives under [terminal manager tests](../../legacy/server/runtime/terminals/__tests__/terminal-manager.test.js), [stream tests](../../legacy/server/controller/ws/__tests__/terminal-stream.test.js), [registry tests](../../web/src/lib/terminal/sessions/__tests__/terminal-registry.test.ts), and the [terminal window lifecycle E2E](../../integration-tests/tests/e2e/terminal-window-lifecycle.test.ts). Retain those behaviors and add cross-executor evidence:
+Existing focused coverage lives under [terminal manager tests](../../crates/garcon-runtime/src/terminals/tests.rs), [stream tests](../../crates/garcon-http/src/ws/terminal_stream/tests.rs), [registry tests](../../web/src/lib/terminal/sessions/__tests__/terminal-registry.test.ts), and the [terminal window lifecycle E2E](../../integration-tests/tests/e2e/terminal-window-lifecycle.test.ts). Retain those behaviors and add cross-executor evidence:
 
 - Local plus two workers, colliding terminal/path/title fixtures, and two principals: every control, output event, placement, and replay remains scoped correctly.
 - Both connection directions through public worker startup; actual shell startup, Unicode/ANSI output, resize, input, natural exit, and cleanup with the real PTY dependency.

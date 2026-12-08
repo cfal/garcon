@@ -226,28 +226,42 @@ async fn readonly_git_disables_optional_locks_without_changing_default_environme
     .await;
 }
 
-// The original's Bun.spawn refuses executable text without a shebang, as musl does; glibc's
-// execvp retries it through sh. Recorded in parity/known-differences.md.
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn a_shebang_less_git_on_path_runs_on_glibc_and_is_refused_on_musl() {
+async fn a_shebang_less_git_on_path_is_refused_without_running_it() {
     locally(async {
         let git = FakeGit::new("");
-        write_executable(&git.0.path().join("git"), "printf shebang-less", 0o755).unwrap();
-        let result = run_git(
+        let binary = git.0.path().join("git");
+        write_executable(&binary, "/usr/bin/touch marker", 0o755).unwrap();
+        let error = run_git(
             git.cwd(),
             args("status"),
             read_only_git_options(git.options()),
         )
-        .await;
-        #[cfg(target_env = "gnu")]
-        assert_eq!(result.unwrap().stdout, "shebang-less");
-        #[cfg(target_env = "musl")]
+        .await
+        .unwrap_err();
+        assert_eq!(
+            error
+                .downcast_ref::<std::io::Error>()
+                .unwrap()
+                .raw_os_error(),
+            Some(libc::ENOEXEC)
+        );
+        assert!(!std::path::Path::new(git.cwd()).join("marker").exists());
+        write_executable(&binary, "#!/bin/sh\nprintf 'script'", 0o755).unwrap();
+        assert_eq!(
+            run_git(git.cwd(), args("status"), git.options())
+                .await
+                .unwrap()
+                .stdout,
+            "script"
+        );
+        std::fs::remove_file(&binary).unwrap();
+        std::os::unix::fs::symlink("/bin/true", &binary).unwrap();
         assert!(
-            result
-                .unwrap_err()
-                .to_string()
-                .contains("Exec format error")
+            run_git(git.cwd(), args("status"), git.options())
+                .await
+                .is_ok()
         );
     })
     .await;
@@ -371,26 +385,6 @@ async fn missing_and_non_executable_git_match_bun() {
             if non_executable {
                 std::fs::write(directory.path().join("git"), "not executable").unwrap();
             }
-            let original = tokio::process::Command::new("bun")
-                .args([
-                    "-e",
-                    r#"
-const cwd = Bun.argv.at(-1);
-try {
-  const child = Bun.spawn(['git', '--version'], { cwd, env: { PATH: cwd }, stdout: 'ignore' });
-  await child.exited;
-} catch (error) {
-  console.log(JSON.stringify({ code: error.code, message: error.message }));
-}
-"#,
-                    cwd,
-                ])
-                .output()
-                .await
-                .unwrap();
-            assert!(original.status.success(), "{:?}", original.stderr);
-            let expected: serde_json::Value =
-                garcon_js::json::from_slice(&original.stdout).unwrap();
             let error = run_git(
                 cwd,
                 args("--version"),
@@ -404,7 +398,7 @@ try {
             assert_eq!(
                 json!({ "code": diagnostic_error_code(ErrorInput::Error(error.as_ref())),
                     "message": error.to_string() }),
-                expected
+                json!({"code": "ENOENT", "message": "Executable not found in $PATH: \"git\""})
             );
         }
     })

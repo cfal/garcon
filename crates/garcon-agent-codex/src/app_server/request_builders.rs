@@ -2,7 +2,7 @@ use std::sync::LazyLock;
 
 use futures::{FutureExt, future::LocalBoxFuture};
 use garcon_agents_common::shared::{
-    attachment_files::materialize_attachment_files,
+    attachment_files::materialize_attachment_files_tracked,
     attachments::{AttachmentInput, is_image_attachment},
 };
 use garcon_contract::{
@@ -591,8 +591,16 @@ pub struct CodexTurnAttachments {
 pub async fn write_attachments_to_temp_files(
     attachments: &[AgentAttachment],
 ) -> ExecutorResult<CodexTurnAttachments> {
+    write_tracked_attachments_to_temp_files(attachments, None).await
+}
+
+pub(crate) async fn write_tracked_attachments_to_temp_files(
+    attachments: &[AgentAttachment],
+    directories: Option<&tokio_util::task::TaskTracker>,
+) -> ExecutorResult<CodexTurnAttachments> {
     let inputs: Vec<_> = attachments.iter().map(AttachmentInput::from).collect();
-    let mut materialized = materialize_attachment_files("codex-attachments", &inputs).await?;
+    let mut materialized =
+        materialize_attachment_files_tracked("codex-attachments", &inputs, directories).await?;
     let mut image_paths = Vec::new();
     let mut file_paths = Vec::new();
     for file in std::mem::take(&mut materialized.files) {

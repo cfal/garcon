@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/shell/src/index.ts`.
+//! Ports `server-agents/shell/src/index.ts` (TypeScript reference).
 
 pub mod catalog;
 mod execution;

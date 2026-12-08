@@ -1,0 +1,7 @@
+{"argv":["app-server","--listen","stdio://","--config","features.goals=false","--config","features.wake_on_agent_messages=false","--config","features.default_mode_request_user_input=true"]}
+{"id":1,"method":"initialize","params":{"clientInfo":{"name":"garcon","title":"Garcon","version":"0.1.0"},"capabilities":{"experimentalApi":true,"requestAttestation":false}}}
+{"method":"initialized"}
+{"id":2,"method":"thread/list","params":{"cursor":null,"limit":500,"sortKey":"updated_at","sortDirection":"desc","archived":false,"useStateDbOnly":false}}
+{"id":3,"method":"thread/list","params":{"cursor":null,"limit":500,"sortKey":"updated_at","sortDirection":"desc","archived":false,"useStateDbOnly":false}}
+{"id":4,"method":"thread/list","params":{"cursor":null,"limit":500,"sortKey":"updated_at","sortDirection":"desc","archived":false,"useStateDbOnly":false}}
+{"id":5,"method":"thread/list","params":{"cursor":"second-page","limit":500,"sortKey":"updated_at","sortDirection":"desc","archived":false,"useStateDbOnly":false}}

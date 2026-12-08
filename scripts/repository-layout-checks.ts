@@ -76,8 +76,6 @@ const historical = new Map<string, ReadonlySet<string>>([
     'server/controller/agents/__tests__/cross-executor-handoff.test.ts',
     'server/controller/settings/__tests__/generation-executor-selection.test.ts',
   ])],
-  ['docs/rust/DECISIONS.md', new Set(['server', 'server-agents', 'cli'])],
-  ['docs/rust/research/sqlite.md', new Set(['server', 'server-agents'])],
 ]);
 
 export function liveLayoutSites(file: string, source: string): PathSite[] {
@@ -127,9 +125,6 @@ export function liveLayoutSites(file: string, source: string): PathSite[] {
       // Outside fences, a slash in prose (such as "server/UI") is not a path.
       if (markdown && fence === undefined && line.slice(0, m.index).split('`').length % 2 !== 0) continue;
       const path = repoPath('.', m[0]);
-      // Coverage walks paths relative to the crates directory, not the checkout.
-      if (path === workspaceTarget && file.endsWith('/src/unit-coverage.ts')
-        && line.trim() === `.filter((path) => !path.startsWith('${workspaceTarget}/'))`) continue;
       if (!historical.get(file)?.has(path)) operands.push(path);
     }
     const cwd = workspaceCwd.exec(line)?.[1];

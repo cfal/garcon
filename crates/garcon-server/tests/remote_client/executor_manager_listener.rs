@@ -347,6 +347,279 @@ async fn reverse_credentials_require_the_current_primary_endpoint() {
 }
 }
 
+remote_fault_test! {
+async fn reverse_credentials_follow_the_current_assignment_in_both_dial_directions() {
+    LocalSet::new().run_until(async {
+        for controller_dials in [true, false] {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(15),
+                reverse_credential_policy(controller_dials),
+            ).await.unwrap_or_else(|_| panic!("credential peer timed out (controller dials: {controller_dials})"));
+        }
+    }).await;
+}
+}
+
+async fn reverse_credential_policy(controller_dials: bool) {
+    use crate::support::remote_faults::Wire;
+    use garcon_base::{
+        executor_connection_url::create_executor_secret, executor_disconnect::as_agent_call_error,
+    };
+    use garcon_contract::{
+        agent_execution::{AgentCredentialReference, AgentCredentialReferenceKind},
+        api_providers::{ApiProtocol, ApiProviderCatalogEntry},
+    };
+    use garcon_controller::{
+        config::{ConfigEnvironment, parse_server_config},
+        server::Controller,
+        workspace_version::open_workspace,
+    };
+    use garcon_executor::testing::WorkerFixtureRelayOptions;
+    use garcon_interface::{
+        errors::AgentIntegrationErrorCode as Code, host::AgentResolveCredentialRequest,
+    };
+    use serde_json::Value;
+    use std::{collections::BTreeMap, path::Path};
+
+    const KEY: &str = "synthetic-credential";
+    const OTHER: &str = "synthetic-anthropic";
+    let root = TempDir::new().unwrap();
+    let project = root.path().to_str().unwrap();
+    let mut config = parse_server_config(
+        &[
+            "--port=0".into(),
+            "--bind-address=0.0.0.0".into(),
+            format!("--config-dir={project}/config"),
+            format!("--workspace-dir={project}/workspace"),
+        ],
+        &ConfigEnvironment {
+            variables: &BTreeMap::new(),
+            server_root: project,
+            process_home: project,
+        },
+    )
+    .unwrap();
+    config.auth_disabled = true;
+    let workspace = Path::new(&config.workspace_dir);
+    tokio::fs::create_dir_all(workspace).await.unwrap();
+    open_workspace(workspace).await.unwrap();
+    let store = ExecutorConfigStore::open(&config.workspace_dir)
+        .await
+        .unwrap();
+    let link_for = |secret| {
+        let mut options = WebSocketLinkOptions::new(LinkRole::Worker, secret);
+        options.no_tls = true;
+        WebSocketLink::new(options).unwrap()
+    };
+    let (remote, link) = if controller_dials {
+        let secret = create_executor_secret().unwrap();
+        let link = link_for(secret.clone());
+        let address = link.listen(0, "0.0.0.0", None).await.unwrap();
+        let url =
+            executor_connection_url(&address.replace("0.0.0.0", "127.0.0.1"), &secret).unwrap();
+        let remote = store.create(json!({
+            "direction":"controller-connects", "label":"Credential peer", "connectionUrl":url, "noTls":true,
+        }), None).await.unwrap();
+        (remote, link)
+    } else {
+        let remote = store
+            .create(
+                json!({
+                    "direction":"executor-connects", "label":"Credential peer", "noTls":true,
+                }),
+                None,
+            )
+            .await
+            .unwrap();
+        let link = link_for(remote.secret.clone());
+        (remote, link)
+    };
+    let wire = Wire::new(&link);
+    let mut descriptions = wire.hold("result", "executor.describe");
+    let mut synthetic_migration = wire.hold("error", method::LIFECYCLE_MIGRATE_OWNED_STORAGE);
+    let mut synthetic_start = wire.hold("error", method::LIFECYCLE_START);
+    let mut credential_requests = wire.hold("request", method::CREDENTIALS_RESOLVE);
+    let mut reader = None;
+    let worker = WorkerFixture::start(
+        link.clone(),
+        &remote.id,
+        project,
+        Vec::new().into(),
+        AGENT,
+        WorkerFixtureRelayOptions::default(),
+        |host| {
+            reader = Some(host.api_providers.clone());
+            let mut integration = Rc::new(Provider::new(host)).integration();
+            integration.descriptor.supported_endpoint_protocols =
+                vec![ApiProtocol::OpenAiCompatible];
+            integration
+        },
+    )
+    .unwrap();
+    let reader = reader.unwrap();
+    let controller = Controller::start_without_local(config).await.unwrap();
+    let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+    if !controller_dials {
+        link.dial(&format!("ws://{address}/executor/{}", remote.id))
+            .unwrap();
+    }
+    // Advertises a second integration with a deliberately incompatible endpoint protocol.
+    descriptions.recv().await.unwrap().release_edited(|frame| {
+        let value = &mut frame["value"];
+        let mut other = value["integrations"][0].clone();
+        other["descriptor"]["id"] = json!(OTHER);
+        other["descriptor"]["supportedEndpointProtocols"] = json!([ApiProtocol::AnthropicMessages]);
+        other["scope"]["integrationId"] = json!(OTHER);
+        other["settings"]["defaults"]["ownerId"] = json!(OTHER);
+        value["integrations"].as_array_mut().unwrap().push(other);
+        value["info"]["integrationIds"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(OTHER));
+    });
+    // The advertised integration needs no storage or startup beyond this credential probe.
+    for response in [&mut synthetic_migration, &mut synthetic_start] {
+        response.recv().await.unwrap().release_edited(|body| {
+            *body = json!({"type":"result", "id":body["id"], "value":null});
+        });
+    }
+    let request = async |verb: &str, path: &str, body: Value, status: StatusCode| {
+        use http_body_util::BodyExt;
+        let stream = TcpStream::connect(address).await.unwrap();
+        let (mut conn, driver) = http1::handshake(TokioIo::new(stream)).await.unwrap();
+        let driver = tokio::task::spawn_local(driver);
+        let response = conn
+            .send_request(
+                Request::builder()
+                    .method(verb)
+                    .uri(path)
+                    .header("Host", "localhost")
+                    .header("Connection", "close")
+                    .header("Content-Type", "application/json")
+                    .body(Full::new(Bytes::from(body.to_string())))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        driver.await.unwrap().unwrap();
+        garcon_js::json::from_slice::<Value>(&body).unwrap()
+    };
+    loop {
+        let snapshot = request("GET", "/api/v1/executors", Value::Null, StatusCode::OK).await;
+        let executors = snapshot["executors"].as_array().unwrap();
+        assert!(
+            executors
+                .iter()
+                .any(|entry| entry["id"] == "local" && entry["availability"] == "offline")
+        );
+        if executors
+            .iter()
+            .any(|entry| entry["id"] == remote.id && entry["availability"] == "ready")
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let created = request(
+        "POST",
+        "/api/v1/api-providers",
+        json!({
+            "executorIds": [], "templateId":"custom", "label":"Credential fixture",
+            "endpoint":{
+                "protocol":"openai-compatible", "baseUrl":"https://api.synthetic.test/v1",
+                "apiKey":KEY, "capabilities":{"chatCompletions":true, "responses":false},
+                "defaultModel":"echo", "models":[{"value":"echo", "label":"Echo"}],
+                "supportsImages":false, "modelDiscovery":"openai-models",
+            },
+        }),
+        StatusCode::CREATED,
+    )
+    .await;
+    let provider: ApiProviderCatalogEntry = serde_json::from_value(created).unwrap();
+    let reference = AgentCredentialReference {
+        kind: AgentCredentialReferenceKind::ApiProviderEndpoint,
+        api_provider_id: provider.id,
+        endpoint_id: provider.endpoints[0].id.clone(),
+        revision: provider.revision,
+    };
+    let assignment = format!(
+        "/api/v1/api-provider-assignments?executorId={}&apiProviderId={}",
+        remote.id, reference.api_provider_id
+    );
+
+    let mut resolve = async |integration: &str, reference: AgentCredentialReference| {
+        let (result, ()) = tokio::join!(
+            reader.resolve_credential(AgentResolveCredentialRequest {
+                reference,
+                signal: CancellationToken::new()
+            }),
+            async {
+                let frame = credential_requests.recv().await.unwrap();
+                assert_eq!(frame.session.lane, RpcLane::Primary);
+                frame.release_edited(|body| body["integrationId"] = json!(integration));
+            }
+        );
+        result
+    };
+    let denied = |result: ExecutorResult<Option<AgentResolvedCredential>>, code, message| {
+        let error = result.err().expect("credential request must be refused");
+        let error = as_agent_call_error(error.as_ref()).expect("expected a definite RPC refusal");
+        assert_eq!(error.outcome, AgentDeliveryOutcome::Rejected);
+        assert_eq!(error.code, code);
+        if let Some(message) = message {
+            assert_eq!(error.message, message);
+        }
+    };
+    let unavailable = Code::API_PROVIDER_UNAVAILABLE;
+    denied(resolve(AGENT, reference.clone()).await, unavailable, None);
+    request("PUT", &assignment, json!({}), StatusCode::OK).await;
+    let released = resolve(AGENT, reference.clone()).await.unwrap().unwrap();
+    assert_eq!(
+        (released.kind.as_str(), released.value.as_str()),
+        ("api-key", KEY)
+    );
+    denied(
+        resolve("synthetic-uninstalled", reference.clone()).await,
+        Code::UNAVAILABLE,
+        Some("Operation is not permitted on the controller"),
+    );
+    denied(
+        resolve(OTHER, reference.clone()).await,
+        Code::INVALID_ENDPOINT,
+        None,
+    );
+    denied(
+        resolve(
+            AGENT,
+            AgentCredentialReference {
+                endpoint_id: "wrong_endpoint".into(),
+                ..reference.clone()
+            },
+        )
+        .await,
+        unavailable,
+        None,
+    );
+    denied(
+        resolve(
+            AGENT,
+            AgentCredentialReference {
+                revision: reference.revision + 1,
+                ..reference.clone()
+            },
+        )
+        .await,
+        Code::API_PROVIDER_CONFIGURATION_CHANGED,
+        None,
+    );
+    request("DELETE", &assignment, Value::Null, StatusCode::OK).await;
+    denied(resolve(AGENT, reference).await, unavailable, None);
+    worker.dispose().await;
+    controller.shutdown().await.unwrap();
+}
+
 async fn closed(mut wire: TokioIo<Upgraded>) {
     let mut first = [0];
     let received = wire.read(&mut first).await.unwrap();

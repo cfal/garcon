@@ -394,6 +394,10 @@ export class ConversationTranscriptOverlayStore {
 		return this.#entry(chatId).clearResendExclusions();
 	}
 
+	clearResendExclusionsAfterRestart(): void {
+		for (const entry of this.#entries.values()) entry.clearResendExclusions();
+	}
+
 	applyCommittedBatch(batch: CommittedOverlayBatch): ConversationTranscriptOverlayMutation {
 		return this.#entry(batch.chatId).applyCommittedBatch(batch);
 	}

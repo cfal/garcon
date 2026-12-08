@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { compileOptionsForTarget } from '../build-exe.js';
 import { requireRustBinaries, rustBundleBinaries, shippedRustProfile, writeBundleChecksums } from '../rust-packaging.js';
 
 const repoRoot = path.resolve(import.meta.dir, '../..');
@@ -58,7 +57,6 @@ fi
         GARCON_TEST_RUST_CLI_PROBE: `${workspace}/${binaries}/examples/ipc-restart-probe`,
       },
     }),
-    run('Run native smoke suites', 'bash parity/native-smoke-stage.sh', { env: { GARCON_SMOKE_RELEASE_DIR: `${workspace}/${binaries}` } }),
     run('Verify remote provider credential release on the shipped controller and executor', String.raw`set -euo pipefail
 test "$GARCON_TEST_CONTROLLER:$GARCON_TEST_WORKER" = rust:rust
 sha256sum "$GARCON_TEST_RUST_STANDALONE_CONTROLLER_BINARY" "$GARCON_TEST_RUST_EXECUTOR_BINARY"
@@ -119,14 +117,6 @@ bun scripts/smoke-rust-processes.js ${binaries} --static-executor "$binary"
     action('Upload the static Linux executor', 'actions/upload-artifact', {
       name: 'garcon-executor-linux-x86_64-musl', path: 'dist/rust-static-executor/', 'if-no-files-found': 'error',
     }),
-    run('Replay recordings against the original',
-      'bun run parity:replay --report "$RUNNER_TEMP/replay-original.md" --reload-jsonl "$RUNNER_TEMP/replay-original-reloads.jsonl"',
-      { id: 'replay_original' }),
-    action('Upload original replay failure evidence', 'actions/upload-artifact', {
-      name: 'original-replay-failure-${{ github.run_attempt }}',
-      path: '${{ runner.temp }}/replay-original.md\n${{ runner.temp }}/replay-original-reloads.jsonl\n',
-      'if-no-files-found': 'error',
-    }, { if: "failure() && steps.replay_original.outcome == 'failure'" }),
     run('Replay recordings against the native controller',
       `bun parity/cli.ts replay --build ${binaries}/garcon-server --report "$RUNNER_TEMP/replay-native.md" --reload-jsonl "$RUNNER_TEMP/replay-native-reloads.jsonl"`,
       { id: 'replay_native' }),
@@ -138,26 +128,6 @@ bun scripts/smoke-rust-processes.js ${binaries} --static-executor "$binary"
     run('Check the committed native replay report', 'diff -u parity/replay-report-native.md "$RUNNER_TEMP/replay-native.md"'),
   ]);
 }
-
-describe('compileOptionsForTarget', () => {
-  test('uses Bun target resolution when no executable is configured', () => {
-    expect(compileOptionsForTarget('linux-x64', 'dist/garcon', {})).toEqual({
-      target: 'bun-linux-x64-baseline',
-      outfile: 'dist/garcon',
-    });
-  });
-
-  test('uses the configured executable for the requested target', () => {
-    expect(compileOptionsForTarget('linux-x64', 'dist/garcon', {
-      GARCON_BUN_COMPILE_LINUX_X64_EXECUTABLE: ' ./targets/bun ',
-      GARCON_BUN_COMPILE_WINDOWS_X64_EXECUTABLE: './targets/bun.exe',
-    })).toEqual({
-      target: 'bun-linux-x64-baseline',
-      outfile: 'dist/garcon',
-      executablePath: path.resolve('./targets/bun'),
-    });
-  });
-});
 
 describe('Rust packaging', () => {
   const target = (name, kind) => ({ name, targets: [{ name, kind: [kind] }] });
@@ -195,16 +165,19 @@ describe('Rust packaging', () => {
     }
   });
 
-  test('plain start points at the native binary instead of starting the TypeScript server', async () => {
+  test('plain start points at the native binary and no scripts offer the original server', async () => {
     const { scripts } = JSON.parse(await Bun.file(path.join(repoRoot, 'package.json')).text());
     const result = Bun.spawnSync([process.execPath, 'run', 'start'], { cwd: repoRoot, stdout: 'pipe', stderr: 'pipe' });
     expect(result.exitCode).not.toBe(0);
     expect(result.stderr.toString()).toContain('cargo run --release -p garcon-server --');
     for (const name of ['server', 'help', 'cli', 'build-exe:rust']) expect(scripts[name]).toBeUndefined();
-    expect(scripts['start:original']).toBe('bun scripts/start.js');
-    expect(scripts['server:original']).toBe('bun legacy/server/main.ts');
-    expect(Object.entries(scripts).filter(([, command]) => /server\/main\.ts|scripts\/start\.js|--original/.test(command))
-      .every(([name]) => name.includes(':original'))).toBe(true);
+    expect(Object.keys(scripts).filter(name => name.includes(':original'))).toEqual([]);
+  });
+
+  test('rejects the retired packaging mode', () => {
+    const result = Bun.spawnSync([process.execPath, 'scripts/build-exe.js', '--original'], { cwd: repoRoot });
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain('Use no options for the Rust bundle or --static-executor');
   });
 
   test('shipped builds use a dist profile that keeps unwinding and symbols and leaves release at its defaults', async () => {
@@ -231,14 +204,16 @@ describe('Rust packaging', () => {
     }
   });
 
-  test('Rust Parity runs workspace tests with the release profile', async () => {
+  test('Rust Parity runs release workspace tests without differential replay', async () => {
     const parity = await readWorkflow('rust-parity');
-    const tests = parity.jobs['rust-parity'].steps.filter((step) => step.run?.startsWith('cargo test'));
+    const steps = parity.jobs['rust-parity'].steps;
+    const tests = steps.filter((step) => step.run?.startsWith('cargo test'));
     expect(tests.length).toBeGreaterThan(0);
     for (const step of tests) {
       expect(step['working-directory']).toBeUndefined();
       expect(step.run).toMatch(/ --release(?: |$)/);
     }
+    expect(steps.map(step => step.run ?? '').join('\n')).not.toMatch(/unit replay-all|known-differences-inventory/);
   });
 
   test('PR distribution validation uses only verified same-run inputs and builds just the test probe', async () => {
@@ -271,7 +246,7 @@ describe('Rust packaging', () => {
     'Verify remote provider credential release on the shipped controller and executor',
     'Verify executor capabilities without Local in both dial directions',
     'Upload the static Linux executor',
-    'Upload original replay failure evidence',
+    'Replay recordings against the native controller',
     'Upload native replay failure evidence',
     'Check the committed native replay report',
   ])('rejects a reusable dist workflow without %s', async (removed) => {

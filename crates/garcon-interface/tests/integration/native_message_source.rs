@@ -1,5 +1,3 @@
-use std::process::Command;
-
 use garcon_interface::native_message_source::*;
 use garcon_js::json::{Opaque, from_str};
 use serde::{Deserialize, Serialize};
@@ -39,19 +37,7 @@ struct Outcome {
 
 #[test]
 fn native_source_lifecycle_matches_bun() {
-    let original = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/native-message-source-fixtures.ts"
-        ))
-        .output()
-        .unwrap();
-    assert!(
-        original.status.success(),
-        "{}",
-        String::from_utf8_lossy(&original.stderr)
-    );
-    let stdout = String::from_utf8(original.stdout).unwrap();
+    let stdout = include_str!("../fixtures/native-message-source.jsonl");
     assert_eq!(stdout.lines().count(), 7);
     for (index, line) in stdout.lines().enumerate() {
         let Fixture {

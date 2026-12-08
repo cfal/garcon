@@ -7,7 +7,7 @@ import { rejectionOf } from '../../support/promise-assertions.js';
 
 describe('native queued agent handoff', () => {
   // Remote lanes start the chat on Local and queue the switch onto the worker executor.
-  test.skipIf(process.env.GARCON_TEST_CONTROLLER !== 'rust')('runs a queued agent handoff after the turn ahead of it and later entries on its target', async () => {
+  test('runs a queued agent handoff after the turn ahead of it and later entries on its target', async () => {
     await withIntegrationFixture('queued-agent-handoff', async (fixture) => {
       const chatId = fixture.newChatId();
       const source = fixture.directAgents.openAi;
@@ -87,7 +87,7 @@ describe('native queued agent handoff', () => {
     }, { projectRoots: 'separate' });
   });
 
-  test.skipIf(process.env.GARCON_TEST_CONTROLLER !== 'rust')('keeps a queued entry on its agent when the switching entry ahead of it is removed', async () => {
+  test('keeps a queued entry on its agent when the switching entry ahead of it is removed', async () => {
     await withIntegrationFixture('queued-agent-handoff-removal', async (fixture) => {
       const chatId = fixture.newChatId();
       const source = fixture.directAgents.openAi;

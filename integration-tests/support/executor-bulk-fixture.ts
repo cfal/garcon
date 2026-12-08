@@ -3,11 +3,15 @@ import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ExecutorSnapshot } from '../../contract/executors.js';
 import type { ExecutorsChangedMessage } from '../../contract/ws-events.js';
-import { tcpLinkProxy, type ProxyConnection } from '../../legacy/server/remote/__tests__/tcp-link-proxy.js';
+import { tcpLinkProxy, type ProxyConnection } from './tcp-link-proxy.js';
 import { withIntegrationFixture, type IntegrationFixture } from './integration-fixture.js';
 
 export const BULK_BACKENDS = ['remote-controller-dials', 'remote-executor-dials'] as const;
 export type BulkBackend = typeof BULK_BACKENDS[number];
+
+export function controllerToWorkerDirection(backend: BulkBackend): 'toTarget' | 'fromTarget' {
+  return backend === 'remote-controller-dials' ? 'toTarget' : 'fromTarget';
+}
 
 export async function waitForBulk(fixture: IntegrationFixture, availability: NonNullable<ExecutorSnapshot['bulk']>['availability'] = 'ready') {
   const { client } = fixture;

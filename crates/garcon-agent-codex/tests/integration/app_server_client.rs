@@ -658,39 +658,11 @@ fn utility_fixture(
     )
 }
 
-async fn original_utility_trace(
-    fixture: &Fixture,
-    native_path: &std::path::Path,
-    mode: &str,
-) -> String {
-    let output = tokio::process::Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/app-server-utility.ts"
-        ))
-        .arg(&fixture.command)
-        .arg(native_path)
-        .arg(&fixture.trace)
-        .arg(mode)
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let original = fs::read_to_string(&fixture.trace).unwrap();
-    fs::remove_file(&fixture.trace).unwrap();
-    original
-}
-
 #[tokio::test]
 async fn utility_rejects_unsupported_requests_and_denies_unowned_approvals() {
     LocalSet::new().run_until(async {
         let fixture = Rc::new(Fixture::new(FIXTURE));
         let mode = "utility-server-requests";
-        let original = original_utility_trace(&fixture, &fixture._directory.path().join("unused.jsonl"), mode).await;
         let logger = Rc::new(DiscoveryLogger::default());
         let utility = CodexAppServerUtility::new(
             Rc::new({
@@ -703,7 +675,7 @@ async fn utility_rejects_unsupported_requests_and_denies_unowned_approvals() {
         let result = tokio::time::timeout(Duration::from_secs(3), utility.resolve_native_path(Some("thread"))).await;
         utility.shutdown().await;
         assert_eq!(result.expect("utility did not answer the peer requests").unwrap(), None);
-        assert_eq!(fs::read_to_string(&fixture.trace).unwrap(), original);
+        assert_eq!(fs::read_to_string(&fixture.trace).unwrap(), include_str!("../fixtures/app-server-utility-server-requests.jsonl"));
         let frames = fixture.frames();
         assert!(frames.contains(&json!({
             "id":"unsupported", "error":{"code":-32601,"message":"Unsupported Codex app-server request: synthetic/unknown"},
@@ -725,13 +697,12 @@ async fn retries_retryable_utility_app_server_overloads_and_reads_the_next_page(
         let fixture = Rc::new(Fixture::new(FIXTURE));
         let path = fixture._directory.path().join("synthetic.jsonl");
         tokio::fs::write(&path, "{}\n").await.unwrap();
-        let original = original_utility_trace(&fixture, &path, "utility-overload").await;
         let utility = utility_fixture(fixture.clone(), "utility-overload", path.clone());
         let (left, right) = tokio::join!(utility.resolve_native_path(Some("thread")), utility.resolve_native_path(Some("thread")));
         assert_eq!(left.unwrap().as_deref(), path.to_str());
         assert_eq!(right.unwrap().as_deref(), path.to_str());
         utility.shutdown().await;
-        assert_eq!(fs::read_to_string(&fixture.trace).unwrap(), original);
+        assert_eq!(fs::read_to_string(&fixture.trace).unwrap(), include_str!("../fixtures/app-server-utility-overload.jsonl"));
         let frames = fixture.frames();
         assert_eq!(frames.iter().filter(|frame| frame["method"] == "initialize").count(), 1);
         let params: Vec<_> = frames.iter().filter(|frame| frame["method"] == "thread/list")
@@ -1031,12 +1002,6 @@ async fn clearing_a_pending_skill_probe_cannot_cache_its_empty_result() {
 async fn rust_and_bun_send_the_same_startup_and_request_bytes() {
     LocalSet::new().run_until(async {
         let fixture = Fixture::new(FIXTURE);
-        let oracle = tokio::process::Command::new("bun")
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracles/app-server-client.ts"))
-            .arg(&fixture.command).arg(&fixture.trace).output().await.unwrap();
-        assert!(oracle.status.success(), "{}", String::from_utf8_lossy(&oracle.stderr));
-        let original = fs::read_to_string(&fixture.trace).unwrap();
-        fs::remove_file(&fixture.trace).unwrap();
         let mut options = fixture.options("");
         options.config = Some(json!({
             "model_providers":{"synthetic.provider":{"name":"fixture","supports_websockets":false}},
@@ -1066,7 +1031,7 @@ async fn rust_and_bun_send_the_same_startup_and_request_bytes() {
         assert_eq!(client.steer_turn(&steer_params(), Some(options)).await.unwrap()["turnId"], "turn");
         assert!(prepared.get());
         client.shutdown().await.unwrap();
-        assert_eq!(fs::read_to_string(&fixture.trace).unwrap(), original);
+        assert_eq!(fs::read_to_string(&fixture.trace).unwrap(), include_str!("../fixtures/app-server-startup.jsonl"));
     }).await;
 }
 

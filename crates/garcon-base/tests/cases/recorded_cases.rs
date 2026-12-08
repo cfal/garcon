@@ -1,8 +1,4 @@
-//! Replays the recordings of the `legacy/server/common/` modules ported in this crate
-//! (ADR-020). `bun parity/cli.ts unit record <module> --tests <its
-//! tests> --inputs tests/inputs/server-common/<module>.jsonl --out
-//! tests/cases/server-common/<module>` writes each recording, and every case
-//! must match here.
+//! Edit tests/cases/<module>/cases.jsonl directly.
 
 use garcon_base::domain_error::transcript_unavailable_message;
 use garcon_cases::{CaseError, Stats, replay};
@@ -35,5 +31,5 @@ fn domain_error_cases_match() {
             _ => Err(CaseError::unhandled(function)),
         },
     );
-    assert_all_match("legacy/server/common/domain-error.ts", stats);
+    assert_all_match("domain-error", stats);
 }

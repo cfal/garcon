@@ -1,4 +1,4 @@
-use std::{process::Command, time::Duration};
+use std::time::Duration;
 
 use garcon_contract::{
     agent_execution::{
@@ -254,15 +254,12 @@ async fn cancelled_receipt(cause: &str, undelivered_read: bool) -> Value {
 
 #[tokio::test]
 async fn claude_credential_wait_cancellation_receipts_match_bun_for_stop_shutdown_and_deletion() {
-    let oracle = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../garcon-agent-claude/tests/oracles/admission-abort.ts");
-    let expected = Command::new("bun").arg(oracle).output().unwrap();
-    assert!(
-        expected.status.success(),
-        "{}",
-        String::from_utf8_lossy(&expected.stderr)
-    );
-    let expected: [Value; 3] = garcon_js::json::from_slice(&expected.stdout).unwrap();
+    // A cancelled credential wait settles with the ordinary cancelled-start receipts.
+    let expected: [Value; 3] = garcon_js::json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../garcon-execution/tests/fixtures/cancelled-start-receipts.json"
+    )))
+    .unwrap();
     LocalSet::new()
         .run_until(async {
             for (cause, expected) in ["stop", "shutdown", "deletion"].into_iter().zip(expected) {

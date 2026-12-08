@@ -1,8 +1,7 @@
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
-use std::time::Duration;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use garcon_base::domain_error::{DomainError, as_domain_error};
@@ -252,29 +251,55 @@ fn list_request(path: &str) -> ExecutionFileListRequest {
     }
 }
 
-async fn bun(root: &Path, command: &str, argument: Option<&Path>) -> Value {
-    let output = tokio::time::timeout(
-        Duration::from_secs(25),
-        Command::new("bun")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/oracles/files-peer.ts"
-            ))
-            .arg(root)
-            .arg(command)
-            .args(argument)
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    from_slice(&output.stdout).unwrap()
+fn disk_revision(path: &Path) -> String {
+    let stat = path.metadata().unwrap();
+    revision_from_stat(RevisionStat {
+        dev: stat.dev().into(),
+        ino: stat.ino().into(),
+        size: stat.size().into(),
+        mtime_ns: i128::from(stat.mtime()) * 1_000_000_000 + i128::from(stat.mtime_nsec()),
+        ctime_ns: i128::from(stat.ctime()) * 1_000_000_000 + i128::from(stat.ctime_nsec()),
+    })
+}
+
+fn expected_snapshot(root: &str) -> Value {
+    let name = Path::new(root).file_name().unwrap().to_str().unwrap();
+    let quote = |s: &str| {
+        serde_json::to_string(s)
+            .unwrap()
+            .trim_matches('"')
+            .to_owned()
+    };
+    let expected = include_str!("../../tests/fixtures/files-snapshot.json")
+        .replace("<root>", &quote(root))
+        .replace("<root-name>", &quote(name))
+        .replace(
+            "<revision>",
+            &disk_revision(&Path::new(root).join("project/stable.txt")),
+        );
+    let mut result: Value = garcon_js::json::from_str(&expected).unwrap();
+    for entry in result["tree"]["entries"].as_array_mut().unwrap() {
+        let stat = std::fs::metadata(entry["path"].as_str().unwrap()).unwrap();
+        entry["modified"] = json!(
+            garcon_js::to_iso_string(stat.mtime() * 1000 + stat.mtime_nsec() / 1_000_000).unwrap()
+        );
+        let mode = "rwxrwxrwx"
+            .chars()
+            .enumerate()
+            .map(|(i, c)| {
+                if stat.mode() & (1 << (8 - i)) == 0 {
+                    '-'
+                } else {
+                    c
+                }
+            })
+            .collect::<String>();
+        entry["permissionsRwx"] = json!(mode);
+        if entry["type"] == "directory" {
+            entry["size"] = json!(stat.size());
+        }
+    }
+    result
 }
 
 async fn snapshot(service: &FilesService, root: &str) -> Value {
@@ -347,7 +372,7 @@ async fn typescript_and_rust_share_file_identity_metadata_and_order() {
             let temp = tokio::task::spawn_blocking(fixture_tree).await.unwrap();
             let root = temp.0.path().to_str().unwrap();
             let service = service(root);
-            let expected = bun(temp.0.path(), "snapshot", None).await;
+            let expected = expected_snapshot(root);
             let actual = snapshot(&service, root).await;
             for key in expected.as_object().unwrap().keys() {
                 assert_eq!(actual[key], expected[key], "snapshot differs at {key}");
@@ -400,13 +425,12 @@ async fn typescript_and_rust_agree_on_revisions_after_writes_by_both() {
             let root = temp.0.path().to_str().unwrap();
             let stable = target(&format!("{root}/project"), "stable.txt");
             let service = service(root);
-            let initial = bun(temp.0.path(), "file", None).await;
+            let file = temp.0.path().join("project/stable.txt");
+            let first = disk_revision(&file);
             let read = service.read(stable.clone(), None).await.unwrap();
-            assert_eq!(
-                json!({ "bytes": STANDARD.encode(read.bytes), "path": read.path, "revision": read.revision }),
-                initial["read"]
-            );
-            let first = initial["read"]["revision"].as_str().unwrap();
+            assert_eq!(read.path, file.to_str().unwrap());
+            assert_eq!(read.bytes, b"original\0bytes");
+            assert_eq!(read.revision, first);
             let save = service
                 .save(
                     ExecutionFileSave {
@@ -422,35 +446,35 @@ async fn typescript_and_rust_agree_on_revisions_after_writes_by_both() {
                 .await
                 .unwrap();
             assert_ne!(save.revision, first);
-            let after_rust = bun(temp.0.path(), "file", None).await;
-            assert_eq!(after_rust["revision"]["revision"], save.revision);
-            assert_eq!(
-                after_rust["read"]["bytes"],
-                STANDARD.encode("a Rust write\n")
-            );
+            assert_eq!(save.revision, disk_revision(&file));
+            assert_eq!(tokio::fs::read(&file).await.unwrap(), b"a Rust write\n");
 
-            let request_file = temp.0.path().join("save-request.json");
-            let request = |revision| {
-                json!({"content": "a Bun write\n", "expectedRevision": revision}).to_string()
+            tokio::fs::write(&file, "external write\n").await.unwrap();
+            let external = disk_revision(&file);
+            assert_ne!(external, save.revision);
+            let read = service.read(stable.clone(), None).await.unwrap();
+            assert_eq!(read.bytes, b"external write\n");
+            assert_eq!(read.revision, external);
+            let write = |revision| ExecutionFileSave {
+                target: stable.clone(),
+                request: SaveTextRequest {
+                    content: "second service write\n".to_owned(),
+                    expected_revision: revision,
+                    conflict_resolution: FileSaveConflictResolution::Reject,
+                },
             };
-            tokio::fs::write(&request_file, request(first))
-                .await
-                .unwrap();
-            let conflict = bun(temp.0.path(), "save", Some(&request_file)).await;
-            assert_eq!(conflict["error"]["code"], "FILE_REVISION_CONFLICT");
-            tokio::fs::write(&request_file, request(&save.revision))
-                .await
-                .unwrap();
-            let bun_saved = bun(temp.0.path(), "save", Some(&request_file)).await;
-            let revision = service.revision(stable.clone(), None).await.unwrap();
             assert_eq!(
-                serialized(revision),
-                json!({"status":"ready","revision":bun_saved["ok"]["revision"]})
+                observed(service.save(write(save.revision), None).await),
+                json!({"error":{"code":"FILE_REVISION_CONFLICT","message":"File changed on disk","status":409,"retryable":false}})
             );
-            assert_eq!(
-                service.read(stable, None).await.unwrap().bytes,
-                b"a Bun write\n"
-            );
+            assert_eq!(tokio::fs::read(&file).await.unwrap(), b"external write\n");
+            let saved = service.save(write(external), None).await.unwrap();
+            let revision = disk_revision(&file);
+            assert_eq!(serialized(saved), json!({
+                "success":true, "path":file, "message":"File saved successfully", "revision":revision
+            }));
+            assert_eq!(serialized(service.revision(stable, None).await.unwrap()), json!({"status":"ready","revision":revision}));
+            assert_eq!(tokio::fs::read(file).await.unwrap(), b"second service write\n");
         })
         .await;
 }
@@ -466,10 +490,6 @@ async fn typescript_and_rust_create_one_directory_in_the_canonical_parent() {
         service.can_create_directories(),
         "Linux build host needs descriptor paths"
     );
-    let expected = bun(temp.0.path(), "create", None).await;
-    tokio::fs::remove_dir(format!("{project}/folder/with spaces "))
-        .await
-        .unwrap();
     let created = service
         .create_directory(
             ExecutionDirectoryCreation {
@@ -481,7 +501,10 @@ async fn typescript_and_rust_create_one_directory_in_the_canonical_parent() {
         .await
         .unwrap();
     assert_eq!(created.path, format!("{project}/folder/with spaces "));
-    assert_eq!(serialized(created), expected["ok"]);
+    assert_eq!(
+        serialized(created),
+        json!({"name":"with spaces ","path":format!("{project}/folder/with spaces "),"type":"directory"})
+    );
     let recreated = service
         .create_directory(
             ExecutionDirectoryCreation {
@@ -492,10 +515,7 @@ async fn typescript_and_rust_create_one_directory_in_the_canonical_parent() {
         )
         .await;
     assert_eq!(observed(recreated)["error"]["code"], "FILE_ALREADY_EXISTS");
-    assert_eq!(
-        bun(temp.0.path(), "create", None).await["error"]["code"],
-        "FILE_ALREADY_EXISTS"
-    );
+    assert!(temp.0.path().join("project/folder/with spaces ").is_dir());
 }
 
 #[tokio::test]
@@ -522,9 +542,6 @@ async fn project_inspection_git_and_bounded_mentions_match_typescript() {
             }
             tokio::fs::write(project.join("excess"), b"not admitted").await.unwrap();
             let prompt = "Check @\"design note.md\" @notes-alias @escape @loop-one @named-pipe @stable.txt, @big0 @big1 @big2 @big3 @big4 @big5 @excess";
-            let request = temp.0.path().join("mentions.txt");
-            tokio::fs::write(&request, prompt).await.unwrap();
-            let expected = bun(temp.0.path(), "project", Some(&request)).await;
             let service = ProjectService::new(root, std::rc::Rc::new(|_| Ok(()))).unwrap();
             let mut inspected = Vec::new();
             for (path, git) in [
@@ -549,7 +566,12 @@ async fn project_inspection_git_and_bounded_mentions_match_typescript() {
                 ResolveFileMentionsRequest { project_path: project.to_str().unwrap().to_owned(), command: prompt.to_owned() },
                 None,
             ).await.unwrap();
-            assert_eq!(serialized(inspected), expected["inspected"]);
+            assert_eq!(serialized(inspected), json!([
+                {"resolution":{"kind":"available","effectiveProjectKey":project},"isGitRepository":true},
+                {"resolution":{"kind":"available","effectiveProjectKey":project.join("folder")}},
+                {"resolution":{"kind":"available","effectiveProjectKey":root},"isGitRepository":false},
+                {"resolution":{"kind":"available","effectiveProjectKey":project.join("folder")}},
+            ]));
             assert!(resolved.contains("@design note.md\n````\nnotes ```"));
             assert!(resolved.contains("@stable.txt\n[Garcon omitted this binary file.]"));
             assert!(resolved.contains("[Garcon truncated this file at 131072 bytes.]"));
@@ -557,7 +579,12 @@ async fn project_inspection_git_and_bounded_mentions_match_typescript() {
             assert!(!resolved.contains("not in project"));
             assert!(!resolved.contains("\n@named-pipe\n"));
             assert!(!resolved.contains("\n@excess\n"));
-            let expected = expected["resolved"].as_str().unwrap();
+            let truncated = "[Garcon truncated this file at 131072 bytes.]";
+            let omitted = "[Garcon omitted this file because the @file context limit was reached.]";
+            let expected = format!(
+                "{prompt}\n\nReferenced file contents from @file mentions:\n\n@design note.md\n````\nnotes ```\n\n````\n\n@stable.txt\n[Garcon omitted this binary file.]\n\n@big0\n```\n{}\n\n{truncated}\n```\n\n@big1\n```\n{}\n\n{truncated}\n```\n\n@big2\n```\n{}\n\n{truncated}\n```\n\n@big3\n{omitted}\n\n@big4\n{omitted}\n\n@big5\n{omitted}",
+                "a".repeat(131_072), "b".repeat(131_072), "c".repeat(131_062)
+            );
             assert_eq!(resolved.len(), expected.len(), "different resolved context length");
             assert!(resolved == expected, "different resolved context bytes");
         })
@@ -582,7 +609,6 @@ async fn large_directories_reject_tree_overflow_and_return_bounded_lists() {
     let root = temp.path().to_str().unwrap();
     let large = format!("{root}/large");
     let service = service(root);
-    let original = bun(temp.path(), "large", None).await;
     let actual = json!({
         "tree": observed(service.tree(directory(&large), None).await),
         "browse": serialized(service.browse(directory(&large), None).await.unwrap()),
@@ -591,17 +617,31 @@ async fn large_directories_reject_tree_overflow_and_return_bounded_lists() {
     assert_eq!(actual["tree"]["error"]["code"], "FILE_LIST_TOO_LARGE");
     assert_eq!(actual["browse"].as_array().unwrap().len(), 1);
     assert_eq!(actual["list"]["truncated"], true);
-    for key in ["tree", "browse"] {
-        assert_eq!(
-            actual[key], original[key],
-            "large directory differs at {key}"
-        );
-    }
-    assert_eq!(actual["list"]["truncated"], original["list"]["truncated"]);
-    let actual = actual["list"]["files"].as_array().unwrap();
-    let expected = original["list"]["files"].as_array().unwrap();
-    assert_eq!(actual.len(), expected.len(), "large list entry count");
-    for (index, (actual, expected)) in actual.iter().zip(expected).enumerate() {
-        assert_eq!(actual, expected, "large list entry at {index}");
-    }
+    assert_eq!(
+        actual["tree"],
+        json!({"error":{
+            "code":"FILE_LIST_TOO_LARGE","message":"Directory contains too many entries to display","status":413,"retryable":false
+        }})
+    );
+    assert_eq!(
+        actual["browse"],
+        json!([{"name":"folder","path":format!("{large}/folder"),"type":"directory"}])
+    );
+    // Admission follows the filesystem's enumeration order; presentation is sorted.
+    let mut names = std::fs::read_dir(&large)
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|entry| entry.file_type().unwrap().is_file())
+        .map(|entry| entry.file_name().into_string().unwrap());
+    let entry = |name: &str| json!({"name":name,"path":format!("{large}/{name}"),"relativePath":name,"type":"file"});
+    let entry_bytes = entry(&format!("0000-{}", "x".repeat(220)))
+        .to_string()
+        .len();
+    let mut expected = names
+        .by_ref()
+        .take((1024 * 1024) / entry_bytes)
+        .collect::<Vec<_>>();
+    expected.sort_unstable();
+    let expected = expected.iter().map(|name| entry(name)).collect::<Vec<_>>();
+    assert_eq!(actual["list"]["files"], json!(expected));
 }

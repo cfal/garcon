@@ -1,4 +1,4 @@
-//! Ports `legacy/server/remote/server/producer-relay.ts`.
+//! Ports `server/remote/server/producer-relay.ts` (TypeScript reference).
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;

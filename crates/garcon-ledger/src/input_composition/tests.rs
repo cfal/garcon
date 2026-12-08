@@ -425,12 +425,104 @@ fn rolled_back_write_rehydrates_then_resend_still_reads_through_the_write_fence(
         store.resend_candidates(CHAT).unwrap(),
         std::slice::from_ref(&prior)
     );
-    assert_eq!(take_rows_visited(), 1, "rehydrate invalidates the cache");
+    assert_eq!(
+        take_rows_visited(),
+        0,
+        "rehydrate keeps the committed cache"
+    );
     assert_eq!(
         store.resend_candidates_through(CHAT, &mark).unwrap(),
         [prior]
     );
     assert_eq!(take_rows_visited(), 0);
+}
+
+#[tokio::test]
+async fn managed_seed_and_replacement_compose_and_read_resend_without_sql_scans() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = Rc::new(
+                TranscriptLedgerStore::new_managed(
+                    root.path().to_str().unwrap(),
+                    Default::default(),
+                )
+                .unwrap(),
+            );
+            let key = store.register_chat_key(CHAT).unwrap();
+            let mut rows = vec![draft(LedgerRowData::UserInput {
+                detail: input(false, false),
+            })];
+            rows.extend(std::iter::repeat_with(notice).take(1100));
+            rows.push(terminal(RunOutcome::Finished));
+            rows.push(draft(LedgerRowData::UserInput {
+                detail: input(false, false),
+            }));
+            rows.push(draft(LedgerRowData::UserInput {
+                detail: input(true, false),
+            }));
+            rows.push(terminal(RunOutcome::Interrupted));
+            let candidate_ordinal = rows.len() as u64 - 2;
+            let seed = store
+                .seed_current_view(
+                    &key,
+                    InitializeViewInput {
+                        view_id: None,
+                        content_start_ordinal: 1,
+                        rows: &rows,
+                    },
+                )
+                .await
+                .unwrap();
+
+            let pin = store.probe_existing_pinned(&key).await.unwrap().unwrap();
+            let candidates = store.resend_candidates(CHAT).unwrap();
+            assert_eq!(
+                candidates.iter().map(|row| row.ordinal).collect::<Vec<_>>(),
+                [candidate_ordinal]
+            );
+            assert_eq!(
+                take_rows_visited(),
+                0,
+                "managed seed must install the cache"
+            );
+            drop(pin);
+            let mut staged = store
+                .stage_view_for_key(
+                    &key,
+                    &seed.view_id,
+                    StageViewInput {
+                        view_id: crate::contracts::transcript_view_id("replacement").unwrap(),
+                        content_start_ordinal: 1,
+                        rows: &rows,
+                    },
+                    None,
+                )
+                .await
+                .unwrap();
+            let pin = store.probe_existing_pinned(&key).await.unwrap().unwrap();
+            let view = store
+                .replace_managed_current_view(&mut staged, &pin)
+                .unwrap();
+            let composition =
+                append_input(&store, &view.view_id, &input(false, false), None).unwrap();
+            assert_eq!(
+                composition
+                    .prompt
+                    .iter()
+                    .map(|row| row.ordinal)
+                    .collect::<Vec<_>>(),
+                [candidate_ordinal, composition.input.ordinal]
+            );
+            assert_eq!(
+                take_rows_visited(),
+                0,
+                "replacement must install the cache before compose"
+            );
+            drop(pin);
+            store.close_managed_for_shutdown().await.unwrap();
+        })
+        .await;
 }
 
 pub(super) async fn measure_on_managed_writer() {

@@ -498,6 +498,7 @@ function installContext({
 			isLoadingChats: false,
 			isChatProcessing: () => false,
 			processingPhase: () => null,
+			isArchiveMutationPending: () => false,
 		},
 		processingReconciler: { addPresentation: () => () => {} },
 		modelCatalog: {
@@ -545,6 +546,7 @@ const chatActions = {
 	requestShare: vi.fn(),
 	requestProjectPath: vi.fn(),
 	requestParent: vi.fn(),
+	toggleArchive: vi.fn(),
 	configurePreambles: vi.fn(),
 	fork: vi.fn(),
 	reload: vi.fn(),
@@ -870,6 +872,18 @@ describe('WorkspaceRoot', () => {
 			screen.getByRole('menuitem', { name: m.sidebar_tooltips_edit_chat_name() }),
 		).toBeTruthy();
 		expect(screen.getByRole('menuitem', { name: m.sidebar_tooltips_delete_chat() })).toBeTruthy();
+	});
+
+	it('archives the chat owned by the tab context menu', async () => {
+		installContext();
+		renderRoot();
+
+		await fireEvent.contextMenu(screen.getByRole('tab', { name: 'Chat A' }));
+		await fireEvent.click(await screen.findByRole('menuitem', { name: m.sidebar_chats_archive() }));
+
+		expect(chatActions.toggleArchive).toHaveBeenCalledWith(
+			expect.objectContaining({ id: 'chat-a' }),
+		);
 	});
 
 	it.each([false, true])(

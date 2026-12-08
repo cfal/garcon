@@ -16,7 +16,9 @@
 		type InlineMermaidThumbnailSize,
 		type UserMessageAlignment,
 	} from '$lib/stores/local-settings.svelte.js';
+	import { HOVER_CAPABLE_MEDIA_QUERY } from '$lib/layout/desktop-layout';
 	import * as m from '$lib/paraglide/messages.js';
+	import { MediaQuery } from 'svelte/reactivity';
 	import ThemeSettingsCard from './ThemeSettingsCard.svelte';
 	import TypographySettings from './TypographySettings.svelte';
 	interface SettingRowOptions {
@@ -24,6 +26,8 @@
 		description?: string;
 	}
 	const ls = getLocalSettings();
+	// Autohide reveals the sidebar on hover, so it cannot work without a hover-capable pointer.
+	const hoverCapability = new MediaQuery(HOVER_CAPABLE_MEDIA_QUERY);
 	const chatMaxWidthOptions: Array<{ value: ChatMaxWidth; label: () => string }> = [
 		{ value: 'none', label: m.settings_chat_max_width_none },
 		{ value: 'large', label: m.settings_chat_max_width_large },
@@ -120,6 +124,21 @@
 				m.settings_collapse_delegated_chats_by_default(),
 				ls.collapseDelegatedChatsByDefault,
 				() => ls.toggle('collapseDelegatedChatsByDefault'),
+			)}
+			{@render settingRow(
+				m.settings_autohide_sidebar(),
+				ls.chatListAutohide,
+				() => ls.toggle('chatListAutohide'),
+				{
+					// Stays enabled while on so a profile carried to a touch device can turn it off.
+					disabled: !hoverCapability.current && !ls.chatListAutohide,
+					description: hoverCapability.current
+						? undefined
+						: m.settings_autohide_sidebar_requires_hover(),
+				},
+			)}
+			{@render settingRow(m.settings_dock_sidebar_right(), ls.chatListDock === 'right', () =>
+				ls.set('chatListDock', ls.chatListDock === 'right' ? 'left' : 'right'),
 			)}
 			{@render settingRow(
 				m.settings_fullscreen_covers_sidebar(),

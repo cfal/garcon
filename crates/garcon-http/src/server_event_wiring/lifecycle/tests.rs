@@ -1324,19 +1324,11 @@ async fn control_update_with_a_queued_entry_matches_bun_bytes_and_the_shared_par
             fixture.wiring.wait_for_idle().await.unwrap();
             let wire = fixture.control_events.take();
             assert_eq!(wire.len(), 1);
-            let bun = Command::new("bun")
-                .arg(
-                    Path::new(env!("CARGO_MANIFEST_DIR"))
-                        .join("tests/oracles/chat-execution-control-event.ts"),
-                )
-                .output()
-                .unwrap();
-            assert!(
-                bun.status.success(),
-                "{}",
-                String::from_utf8_lossy(&bun.stderr)
+            assert_eq!(
+                wire[0],
+                include_str!("../../../tests/fixtures/chat-execution-control-event.json")
+                    .trim_end()
             );
-            assert_eq!(wire[0], String::from_utf8(bun.stdout).unwrap().trim_end());
             let parsed = garcon_contract::ws_events::parse_server_ws_message(
                 &garcon_js::json::parse(&wire[0]).unwrap(),
             )

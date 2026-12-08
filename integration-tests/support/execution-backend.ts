@@ -7,6 +7,7 @@ import { BoundedLog } from './bounded-log.js';
 import type { IntegrationDirectories } from './integration-fixture.js';
 import { parseExecutors, type ExecutorConnection } from '../../contract/executors.js';
 import { recordSuiteLaunch } from './suite-launch-evidence.js';
+import { requireRustTestBinary } from './rust-test-binary.js';
 
 export type ExecutionBackend = 'in-process' | 'remote-controller-dials' | 'remote-executor-dials';
 export type ExecutorReadiness = 'primary' | 'primary-and-bulk';
@@ -35,16 +36,14 @@ export function backendsForTrace<const T extends ExecutionBackend>(choices: read
   return choices.filter(backend => backend === selected);
 }
 
-export function executorLaunch(repoRoot: string): { command: string[] } {
-  const worker = process.env.GARCON_TEST_WORKER ?? 'original';
-  if (worker === 'original') return { command: [process.execPath, 'legacy/server/main.ts', 'executor'] };
-  if (worker === 'rust') {
-    const combined = process.env.GARCON_TEST_RUST_COMBINED_BINARY;
-    return combined
-      ? { command: [combined, 'executor'] }
-      : { command: [process.env.GARCON_TEST_RUST_EXECUTOR_BINARY ?? join(repoRoot, 'target/release/garcon-executor')] };
-  }
-  throw new Error(`Unknown worker: ${worker}`);
+export function executorLaunch(repoRoot: string) {
+  const worker = process.env.GARCON_TEST_WORKER ?? 'rust';
+  if (worker !== 'rust') throw new Error(`Unknown worker: ${worker}`);
+  const combined = process.env.GARCON_TEST_RUST_COMBINED_BINARY;
+  const command = combined
+    ? [requireRustTestBinary(repoRoot, combined, 'garcon-server'), 'executor']
+    : [requireRustTestBinary(repoRoot, process.env.GARCON_TEST_RUST_EXECUTOR_BINARY, 'garcon-executor')];
+  return { worker, command };
 }
 
 const WORKER_PORT_SPAN = 10_000;
@@ -118,7 +117,6 @@ export class ExecutorProcess {
     readonly environment: Record<string, string>;
     readonly connection: { readonly kind: 'listen'; readonly port: number; readonly bindAddress?: string } | { readonly kind: 'dial'; readonly url: string };
   }): Promise<ExecutorProcess> {
-    const implementation = process.env.GARCON_TEST_WORKER ?? 'original';
     const launch = executorLaunch(input.repoRoot);
     const env = isolatedEnvironment(input.directories.home, input.environment);
     await mkdir(env.TMPDIR, { recursive: true });
@@ -133,7 +131,7 @@ export class ExecutorProcess {
     });
     const worker = new ExecutorProcess(child, { ...launch, repoRoot: input.repoRoot, configDir: input.directories.config });
     try {
-      await recordSuiteLaunch('worker', implementation);
+      await recordSuiteLaunch('worker', launch.worker);
       return worker;
     } catch (error) {
       await worker.stop().catch(() => undefined);

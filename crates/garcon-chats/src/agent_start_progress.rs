@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/agent-start-progress.ts`.
-
 use std::{
     cell::{Cell, RefCell},
     error::Error,

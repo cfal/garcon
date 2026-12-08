@@ -26,7 +26,7 @@ use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route_types::{Route, RouteResult},
+    http_route_types::{Route, RouteResponse, RouteResult},
     json_route::{json_response, unknown_error_response},
 };
 
@@ -112,24 +112,22 @@ async fn get_messages(
         };
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
-        struct RawHistoryReply<'a> {
+        struct RawHistoryReply {
             history_state: ChatHistoryState,
-            chat_id: &'a str,
+            chat_id: String,
             #[serde(flatten)]
             page: TranscriptPage,
             resend_candidates: Vec<ResendCandidate>,
             limit: u64,
         }
-        Ok(json_response(
-            StatusCode::OK,
-            &RawHistoryReply {
-                history_state: ChatHistoryState::Complete,
-                chat_id: &chat_id,
-                page,
-                resend_candidates,
-                limit: args.limit,
-            },
-        )?)
+        transcript_json_response(RawHistoryReply {
+            history_state: ChatHistoryState::Complete,
+            chat_id: chat_id.to_string(),
+            page,
+            resend_candidates,
+            limit: args.limit,
+        })
+        .await
     };
     match work.await {
         Ok(reply) => Ok(reply),
@@ -137,6 +135,13 @@ async fn get_messages(
             transcript_history_error_with_logger(error.as_ref(), &chat_id, signal, logger)
         }
     }
+}
+
+pub(super) async fn transcript_json_response(
+    reply: impl Serialize + Send + 'static,
+) -> Result<RouteResponse, Box<dyn std::error::Error>> {
+    // Even a one-row history response can exceed the inline budget once encoded.
+    Ok(tokio::task::spawn_blocking(move || json_response(StatusCode::OK, &reply)).await??)
 }
 
 fn invalid(error: DomainError) -> RouteResult {

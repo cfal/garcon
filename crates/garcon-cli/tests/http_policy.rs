@@ -1,4 +1,4 @@
-use std::{path::Path, process::ExitCode};
+use std::{path::Path, process::ExitCode, time::Duration};
 
 use garcon_cli::{
     discovery::{RuntimeDiscoveryOptions, discover_runtime},
@@ -8,7 +8,12 @@ use garcon_contract::{
     chat_tags_contracts::SetChatTagsRequest, cli_runtime_paths::RuntimeSelection,
     executors::UpdateExecutorRequest,
 };
-use tokio::process::Command;
+use garcon_ipc::{Endpoint, RuntimeKind};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    process::Command,
+    time::timeout,
+};
 use tokio_util::sync::CancellationToken;
 
 mod http_policy_ipc;
@@ -49,6 +54,7 @@ async fn main() -> ExitCode {
         probe_mutations(config).await;
         return ExitCode::SUCCESS;
     }
+    rejects_unsolicited_upgrade().await;
     let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let harness = std::env::current_exe().unwrap();
     if cfg!(unix) {
@@ -78,6 +84,74 @@ async fn main() -> ExitCode {
         String::from_utf8_lossy(&output.stderr)
     );
     ExitCode::SUCCESS
+}
+
+async fn rejects_unsolicited_upgrade() {
+    let root = tempfile::tempdir().unwrap();
+    let endpoint = Endpoint::resolve(root.path(), RuntimeKind::Controller)
+        .await
+        .unwrap();
+    let mut listener = endpoint.listen().await.unwrap();
+    let context = serde_json::json!({
+        "serverInstanceId": "synthetic-controller",
+        "defaultExecutorId": "local",
+        "workspaceName": null,
+        "role": "controller",
+        "endpointGeneration": listener.generation().to_string(),
+    });
+    let context_reply = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{context}",
+        context.to_string().len()
+    );
+    let upgrade =
+        "HTTP/1.1 101 Switching Protocols\r\nConnection: upgrade\r\nUpgrade: example\r\n\r\n";
+    let peer = async {
+        for (request, reply) in [
+            ("GET /api/v1/cli/context ", context_reply.as_str()),
+            ("GET /api/v1/chats/turn-receipt?", upgrade),
+            ("POST /api/v1/chats/search/rebuild ", upgrade),
+        ] {
+            let mut stream = BufReader::new(listener.accept().await.unwrap());
+            let mut line = String::new();
+            stream.read_line(&mut line).await.unwrap();
+            assert!(line.starts_with(request), "{line}");
+            loop {
+                line.clear();
+                assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                assert!(!line.to_ascii_lowercase().starts_with("upgrade:"));
+            }
+            stream.get_mut().write_all(reply.as_bytes()).await.unwrap();
+        }
+    };
+    let probe = async {
+        let client = discover(root.path().to_str().unwrap()).await.unwrap();
+        let read = client
+            .get_turn_receipt("1785337200123456", "upgrade", None)
+            .await
+            .unwrap_err();
+        assert!(matches!(read, GarconClientError::Transport(_)), "{read}");
+        assert!(read.to_string().contains("no confirmed response"));
+        assert!(!read.to_string().contains("outcome is unknown"));
+        let mutation = client.rebuild_transcript_search(None).await.unwrap_err();
+        assert!(mutation.to_string().contains("mutation outcome is unknown"));
+        assert!(matches!(
+            mutation
+                .diagnostic()
+                .cause
+                .as_deref()
+                .and_then(|cause| cause.downcast_ref::<GarconClientError>()),
+            Some(GarconClientError::Transport(_))
+        ));
+    };
+    timeout(Duration::from_secs(10), async {
+        tokio::join!(peer, probe);
+    })
+    .await
+    .unwrap();
+    listener.close().await.unwrap();
 }
 
 async fn discover(config_dir: &str) -> Result<GarconClient, GarconClientError> {

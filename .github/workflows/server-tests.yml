@@ -26,60 +26,11 @@ jobs:
         with:
           bun-version: 1.4.3
 
-      - name: Install server dependencies
-        working-directory: legacy/server
-        run: bun install --frozen-lockfile
+      - name: Install test dependencies
+        run: bun install --frozen-lockfile --filter '!garcon-native'
 
-      - name: Install Shell test dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends zsh fish
-          zsh --version
-          fish --version
-
-      - name: Type-check server and provider agents
+      - name: Type-check native replay tooling
         run: bun run typecheck:server
-
-      - name: Check runtime promise ownership
-        run: bun run lint:runtime
 
       - name: Run server tests
         run: bun run test:server
-
-      # Runners have procfs; this repeats the file-service tests as a system
-      # without descriptor paths, where directory creation is unsupported.
-      - name: Run file-service tests without descriptor paths
-        run: bun run test:server:no-descriptor-paths
-
-  transcript-search-scale-gate:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.3
-
-      - name: Install server dependencies
-        working-directory: legacy/server
-        run: bun install --frozen-lockfile
-
-      - name: Install web dependencies
-        working-directory: web
-        run: bun install --frozen-lockfile
-
-      - name: Install integration-test dependencies
-        working-directory: integration-tests
-        run: bun install --frozen-lockfile
-
-      - name: Compile Paraglide messages
-        working-directory: web
-        run: bun run i18n:compile
-
-      - name: Run transcript search scale gate
-        run: bun run test:search-gate

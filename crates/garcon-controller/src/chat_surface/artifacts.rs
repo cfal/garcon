@@ -59,6 +59,7 @@ impl TranscriptArtifactRoutes {
                 ..ShareStoreOptions::new(rendering.clone())
             },
         ));
+        rendering.bind_share_persistence(shares.persistence());
         shares.init().await?;
         let limiter = shared_chat_limiter(trust_proxy, clock.clone());
         Ok(Self {
@@ -148,7 +149,7 @@ impl TranscriptArtifactRoutes {
     pub(super) async fn close(&self) {
         self.seal_writes();
         self.writes.wait().await;
-        self.rendering.close();
+        self.rendering.close_and_join().await;
     }
 
     pub(super) fn close_without_draining(&self) {

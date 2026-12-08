@@ -5,9 +5,7 @@ import type { TerminalCreateResponse, TerminalListResponse } from '../../../cont
 import type { PrimaryWsServerMessage } from '../../../contract/ws-protocol.js';
 import type { TicketBootstrap, TicketDetail, TicketWriteResult } from '../../../contract/tickets.js';
 import { webSocketProtocolsForAuth } from '../../../contract/ws-auth.js';
-import { discoverRuntime } from '../../../legacy/cli/discovery.js';
-import { CLI_SERVER_INSTANCE_HEADER } from '../../../contract/server-runtime.js';
-import { cliConfigDir, cliImplementation, cliRuntime, runCli } from '../../support/cli-fixture.js';
+import { cliConfigDir, cliRuntime, runCli } from '../../support/cli-fixture.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
 import { GarconProcess } from '../../support/garcon-process.js';
@@ -107,22 +105,12 @@ for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor
         const listed = await runCli(fixture, ['ticket', 'list', '--assignee', `user:${credentials.username}`, '--json'], runtime);
         expect(listed, listed.stderr).toMatchObject({ exitCode: 0, stderr: '' });
         expect(JSON.parse(listed.stdout).items).toHaveLength(1);
-        if (cliImplementation(runtime) === 'rust') {
-          const denied = await invokeCliProbe<{ status: number; body: unknown }>(configDir, runtime,
-            'unlisted-password-change', { body: JSON.stringify(passwords) });
-          if (runtime === 'controller') expect(denied).toEqual({ status: 404, body: null });
-          else expect(denied).toEqual({ status: 403, body: {
-            success: false, errorCode: 'CLI_ACCESS_DENIED', error: 'This operation is not available through the CLI gateway', retryable: false,
-          } });
-        } else {
-          const connection = await discoverRuntime({ configDir, runtime });
-          const denied = await fetch(`${connection.baseUrl}/api/v1/auth/password`, {
-            method: 'PATCH', headers: { Authorization: `Bearer ${connection.localCapability}`, 'Content-Type': 'application/json',
-              [CLI_SERVER_INSTANCE_HEADER]: connection.instanceId },
-            body: JSON.stringify(passwords),
-          });
-          expect(denied.status).toBe(403);
-        }
+        const denied = await invokeCliProbe<{ status: number; body: unknown }>(configDir, runtime,
+          'unlisted-password-change', { body: JSON.stringify(passwords) });
+        if (runtime === 'controller') expect(denied).toEqual({ status: 404, body: null });
+        else expect(denied).toEqual({ status: 403, body: {
+          success: false, errorCode: 'CLI_ACCESS_DENIED', error: 'This operation is not available through the CLI gateway', retryable: false,
+        } });
         await verifyCredentials();
         held.releaseEcho();
         await replacement!.waitForTurnTerminal(chatId, turn.turnId!);

@@ -1,4 +1,4 @@
-//! Ports `legacy/server/remote/server/terminal-rpc-server.ts`.
+//! Ports `server/remote/server/terminal-rpc-server.ts` (TypeScript reference).
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};

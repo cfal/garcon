@@ -6,6 +6,7 @@ import { Deferred, withTimeout } from './deferred.js';
 import { fixtureAuthToken, prepareFixtureAuth } from './fixture-auth.js';
 import { linuxUptimeTicks } from './fixture-strays.js';
 import { recordSuiteLaunch } from './suite-launch-evidence.js';
+import { requireRustTestBinary } from './rust-test-binary.js';
 
 const SERVER_READY_PATTERN = /Started at (http:\/\/[^\s]+)/;
 const LOG_CAPACITY = 2_000;
@@ -158,16 +159,12 @@ async function verifyWindowsIpcTeardown(
 }
 
 export function controllerLaunch(repoRoot: string) {
-  const controller = process.env.GARCON_TEST_CONTROLLER ?? 'original';
-  if (controller === 'original') return { controller, command: [process.execPath, 'legacy/server/main.ts'] };
-  const releaseBinary = join(repoRoot, 'target/release/garcon-server');
-  if (controller === 'rust') {
-    return {
-      controller,
-      command: [process.env.GARCON_TEST_RUST_CONTROLLER_BINARY ?? releaseBinary],
-    };
-  }
-  throw new Error(`Unknown controller: ${controller}`);
+  const controller = process.env.GARCON_TEST_CONTROLLER ?? 'rust';
+  if (controller !== 'rust') throw new Error(`Unknown controller: ${controller}`);
+  return {
+    controller,
+    command: [requireRustTestBinary(repoRoot, process.env.GARCON_TEST_RUST_CONTROLLER_BINARY, 'garcon-server')],
+  };
 }
 
 export class GarconProcess {

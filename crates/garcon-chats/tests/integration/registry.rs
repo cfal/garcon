@@ -2,7 +2,6 @@ use std::{
     cell::{Cell, RefCell},
     io,
     path::Path,
-    process::Command,
     rc::Rc,
 };
 
@@ -121,24 +120,6 @@ fn id(chat: &str) -> ChatId {
     parse_chat_id(&json!(chat)).unwrap()
 }
 
-fn bun(workspace: &Path, mode: &str) -> Opaque {
-    let response = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/registry-disk.ts"
-        ))
-        .arg(mode)
-        .arg(workspace)
-        .output()
-        .unwrap();
-    assert!(
-        response.status.success(),
-        "Bun {mode}: {}",
-        String::from_utf8_lossy(&response.stderr)
-    );
-    garcon_js::json::from_slice(&response.stdout).unwrap()
-}
-
 fn fixture(chat: &str) -> ChatRegistryEntry {
     let opaque: Opaque =
         from_str(r#"{"b":1.0,"10":"ten","2":"two","big":9007199254740993,"exp21":1e21,"zero":-0}"#)
@@ -189,7 +170,23 @@ async fn current_registries_interoperate_through_both_real_writers() {
         .run_until(async {
             let bun_directory = directory();
             let rust_directory = directory();
-            let from_bun = bun(bun_directory.path(), "write");
+            let from_bun: Opaque = from_str(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/registry-disk-write.json"
+            )))
+            .unwrap();
+            tokio::fs::write(
+                bun_directory.path().join("chats.json"),
+                from_bun["file"].as_str().unwrap(),
+            )
+            .await
+            .unwrap();
+            tokio::fs::write(
+                bun_directory.path().join("workspace-version.json"),
+                b"{\"version\":10}\n",
+            )
+            .await
+            .unwrap();
             let bun_registry = ChatRegistry::open(bun_directory.path()).await.unwrap();
             assert!(bun_registry.loaded_from_disk());
             assert_eq!(bun_registry.list_chat_ids(), [id(LOCAL), id(REMOTE)]);
@@ -239,13 +236,7 @@ async fn current_registries_interoperate_through_both_real_writers() {
                 from_bun["file"].as_str().unwrap(),
                 "new entries through both writers"
             );
-            let bun_reads_rust = bun(rust_directory.path(), "inspect");
             let reloaded_rust = ChatRegistry::open(rust_directory.path()).await.unwrap();
-            let serialized = serde_json::to_string(&reloaded_rust.list_all_chats()).unwrap();
-            assert_eq!(
-                serialized,
-                garcon_js::json::stringify(&bun_reads_rust["entries"])
-            );
             assert_eq!(
                 reloaded_rust.list_all_chats(),
                 bun_registry.list_all_chats()
@@ -262,12 +253,33 @@ async fn current_registries_interoperate_through_both_real_writers() {
                 .await
                 .unwrap();
             bun_registry.flush().await.unwrap();
-            let bun_rewrites_rust = bun(rust_directory.path(), "rewrite");
+            let rewritten: Opaque = from_str(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/registry-disk-rewrite.json"
+            )))
+            .unwrap();
+            reloaded_rust
+                .update_chat_phased(
+                    REMOTE,
+                    ChatRegistryPatch {
+                        tags: Some(vec!["fixture".into(), "next".into()]),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            reloaded_rust.flush().await.unwrap();
+            assert_eq!(
+                tokio::fs::read_to_string(reloaded_rust.path())
+                    .await
+                    .unwrap(),
+                rewritten["file"].as_str().unwrap()
+            );
             assert_eq!(
                 tokio::fs::read_to_string(bun_registry.path())
                     .await
                     .unwrap(),
-                bun_rewrites_rust["file"].as_str().unwrap(),
+                rewritten["file"].as_str().unwrap(),
                 "updated loaded entries in both directions"
             );
             let reloaded = ChatRegistry::open(rust_directory.path()).await.unwrap();

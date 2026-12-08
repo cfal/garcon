@@ -1,9 +1,5 @@
 //! Ports `session-identity-plugin.test.js` and
 //! `autocompaction-architecture.test.js`.
-//!
-//! The two tests that run the plugin's `shell.env` hook are not ported: the
-//! plugin stays JavaScript because OpenCode loads it, and the original's test
-//! keeps running it. The port embeds that file byte for byte.
 
 use garcon_agent_opencode::agents::opencode::server_instance::{
     ServerEnvironment, build_open_code_server_env, merge_open_code_config_content,
@@ -194,12 +190,48 @@ fn removes_case_insensitive_ambient_aliases_on_windows() {
 
 #[test]
 fn includes_the_dependency_free_plugin_in_the_build() {
-    let checked_in = std::fs::read_to_string(format!(
-        "{CRATE}/../../legacy/server-agents/opencode/src/agents/opencode/garcon-session-identity.mjs"
-    ))
-    .expect("the checked-in plugin");
+    for dependency in ["import ", "import(", "require("] {
+        assert!(
+            !GARCON_SESSION_IDENTITY_PLUGIN.contains(dependency),
+            "{dependency}"
+        );
+    }
 
-    assert_eq!(GARCON_SESSION_IDENTITY_PLUGIN, checked_in);
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("garcon-session-identity.mjs"),
+        GARCON_SESSION_IDENTITY_PLUGIN,
+    )
+    .unwrap();
+    let output = std::process::Command::new("bun")
+        .current_dir(directory.path())
+        .env_remove("NODE_PATH")
+        .args([
+            "--no-install",
+            "-e",
+            r#"
+import assert from 'node:assert/strict';
+import { GarconSessionIdentity } from './garcon-session-identity.mjs';
+const { 'shell.env': hook } = await GarconSessionIdentity();
+const first = { env: { KEEP_FIRST: 'yes', OPENCODE_SESSION_ID: 'ambient' } };
+const second = { env: { KEEP_SECOND: 'yes' } };
+await Promise.all([
+  hook({ sessionID: 'session-first' }, first),
+  hook({ sessionID: 'session-second' }, second),
+]);
+assert.deepEqual(first.env, { KEEP_FIRST: 'yes', OPENCODE_SESSION_ID: 'session-first' });
+assert.deepEqual(second.env, { KEEP_SECOND: 'yes', OPENCODE_SESSION_ID: 'session-second' });
+await hook({}, first);
+assert.deepEqual(first.env, { KEEP_FIRST: 'yes' });
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]

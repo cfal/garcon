@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/acp/policy.ts`.
+//! Ports `server-agents/common/src/acp/policy.ts` (TypeScript reference).
 
 use std::collections::BTreeMap;
 use std::rc::Rc;

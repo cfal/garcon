@@ -5,6 +5,7 @@ native/**
 !native/package.json
 target
 crates/*/tests/cases
+# Replay inputs are not needed to build the image; Bun still needs the workspace manifest.
 parity/**
 !parity/package.json
 dist

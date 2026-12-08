@@ -1,7 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
     path::Path,
-    process::Command,
     rc::Rc,
     time::Duration,
 };
@@ -49,7 +48,7 @@ use garcon_interface::{
     transcript::{AgentChatReference, AgentNativeSessionRef},
     versioned_settings::VersionedSettings,
 };
-use garcon_js::{clock::ManualClock, json::from_slice};
+use garcon_js::clock::ManualClock;
 use serde_json::{Value, json};
 use tokio::{sync::oneshot, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
@@ -428,24 +427,6 @@ fn fixture_with_restore_fault(
     }
 }
 
-fn bun(root: &Path, mode: &str) -> Value {
-    let out = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/reload-oracle.ts"
-        ))
-        .arg(mode)
-        .arg(root)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    from_slice(&out.stdout).unwrap()
-}
-
 #[cfg(feature = "test-support")]
 #[tokio::test]
 async fn managed_reload_restores_after_staged_and_postcommit_panics_and_cancellation() {
@@ -619,14 +600,16 @@ async fn reload_replaces_the_view_and_reopens_the_producer_on_an_unmanaged_store
 async fn tlv5_l10_02_reload_preserves_the_frozen_prefix_and_matches_bun_bytes_in_both_directions() {
     LocalSet::new()
         .run_until(async {
-            let original = tempfile::tempdir().unwrap();
-            let expected = bun(original.path(), "write");
+            let expected: Value = garcon_js::json::from_str(
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/reload-oracle-write.json"
+                ))
+                .trim_end(),
+            )
+            .unwrap();
             let replacement = expected["replacement"]["viewId"].as_str().unwrap();
-            let original_read = snapshot(&store(original.path(), replacement)).await;
-            assert_eq!(
-                original_read,
-                serde_json::to_string(&expected["snapshot"]).unwrap()
-            );
+            let expected_snapshot = serde_json::to_string(&expected["snapshot"]).unwrap();
             let dir = tempfile::tempdir().unwrap();
             let f = fixture(dir.path(), replacement);
             let progress = Rc::new(RefCell::new(Vec::<ChatReloadProgress>::new()));
@@ -662,11 +645,15 @@ async fn tlv5_l10_02_reload_preserves_the_frozen_prefix_and_matches_bun_bytes_in
                 ),
                 (1, 1, 1)
             );
-            assert_eq!(snapshot(&f.store).await, original_read);
-            assert_eq!(bun(dir.path(), "read")["snapshot"], expected["snapshot"]);
-            assert!(!original_read.contains("Synthetic earlier context"));
-            assert!(!original_read.contains("Synthetic private preamble"));
-            assert!(original_read.contains("Visible question"));
+            assert_eq!(snapshot(&f.store).await, expected_snapshot);
+            f.store.close().unwrap();
+            assert_eq!(
+                snapshot(&store(dir.path(), replacement)).await,
+                expected_snapshot
+            );
+            assert!(!expected_snapshot.contains("Synthetic earlier context"));
+            assert!(!expected_snapshot.contains("Synthetic private preamble"));
+            assert!(expected_snapshot.contains("Visible question"));
         })
         .await;
 }

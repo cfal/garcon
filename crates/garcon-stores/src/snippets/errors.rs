@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/snippets/errors.ts`.
-
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_contract::snippets::SnippetErrorCode;
 

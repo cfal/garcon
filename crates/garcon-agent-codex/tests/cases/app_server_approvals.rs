@@ -5,9 +5,7 @@ use garcon_agent_codex::app_server::{
     },
     protocol::{JsonRpcId, JsonRpcServerRequest},
 };
-use garcon_cases::{
-    CaseError, ReplayOptions, ResultOrderException, replay_with_options, text, unknown,
-};
+use garcon_cases::{CaseError, replay, text, unknown};
 use garcon_js::{
     Number,
     clock::ManualClock,
@@ -53,19 +51,11 @@ fn error_value(error: CodexApprovalError) -> Value {
 #[test]
 fn recorded_approval_messages_and_native_decisions_match() {
     let clock = ManualClock::new(1_793_577_600_000);
-    replay_with_options(
+    replay(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/app-server-approvals"
         ),
-        ReplayOptions {
-            result_order_exceptions: &[ResultOrderException {
-                function: "buildApprovalMessage",
-                path: "$.result.requestedTool.questions[*]",
-                reason: "Codex creates options last; the shared parser writes them before header",
-            }],
-            ..Default::default()
-        },
         |function, args| {
             Ok(match function {
                 "isApprovalRequest" => {

@@ -10,7 +10,7 @@ import {
 } from '../../../contract/pull-request-reviews.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction, collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
-import { initializeFixtureRepository } from '../../support/git-fixture.js';
+import { FAKE_GH_CLI, initializeFixtureRepository } from '../../support/git-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 
 const HEAD = '3f9c2ab41d6e0c7b8a5f2e1d9c4b3a2f1e0d9c8b';
@@ -378,7 +378,7 @@ test('reviews pull requests in chats and shows them in the Github inbox', async 
     prepareWorkspace: async dirs => {
       const bin = join(dirs.root, 'gh-bin');
       await mkdir(bin);
-      await copyFile(new URL('../../../legacy/server/remote/__tests__/fixtures/fake-gh.js', import.meta.url), join(bin, 'gh'));
+      await copyFile(FAKE_GH_CLI, join(bin, 'gh'));
       await chmod(join(bin, 'gh'), 0o755);
       await symlink(process.execPath, join(bin, 'bun'));
       await writeFile(join(dirs.project, 'gh-fixture.json'), JSON.stringify({

@@ -253,7 +253,9 @@ async fn run_codex_login_status(
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(cfg!(not(unix)));
+            .kill_on_drop(true);
+        #[cfg(unix)]
+        command.process_group(0);
     }) {
         Ok(child) => child,
         Err(error) => {

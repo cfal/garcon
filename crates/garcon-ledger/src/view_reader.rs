@@ -2,7 +2,11 @@ use std::{cell::Cell, error::Error, future::Future, rc::Rc};
 
 use futures::future::LocalBoxFuture;
 pub use garcon_base::domain_error::TranscriptHistoryUnavailableError;
-use garcon_base::{domain_error::DomainError, errors::NamedError, event_loop::microtask_hop};
+use garcon_base::{
+    domain_error::DomainError,
+    errors::NamedError,
+    event_loop::{EventLoopSteps, microtask_hop},
+};
 use garcon_contract::{
     chat_view::{
         CHAT_MESSAGES_MAX_LIMIT, TranscriptAppend, TranscriptMessage, TranscriptPage,
@@ -24,7 +28,7 @@ use crate::{
     codec::StoredLedgerRow,
     contracts::{TranscriptView, TranscriptViewId},
     errors::LedgerError,
-    presentation::ledger_rows_to_transcript_messages,
+    presentation::{ledger_row_to_message, ledger_rows_to_transcript_messages},
     sqlite_operations::LedgerResult,
     store::{LedgerKey, LedgerPin, TranscriptLedgerStore, TranscriptReadSignal},
 };
@@ -340,6 +344,20 @@ impl TranscriptViewReader {
                 )
                 .await?;
             assert_current()?;
+            let mut steps = EventLoopSteps::new("anchor-window-projection");
+            let mut messages = Vec::new();
+            for row in rows {
+                if let Some(message) = ledger_row_to_message(chat_id, &row) {
+                    messages.push(TranscriptMessage {
+                        ordinal: Number(row.ordinal as f64),
+                        message,
+                    });
+                }
+                if steps.due() {
+                    steps.next().await;
+                    assert_current()?;
+                }
+            }
             Ok(TranscriptAnchorRead {
                 start_ordinal,
                 end_ordinal,
@@ -349,7 +367,7 @@ impl TranscriptViewReader {
                 transcript_view_id: view.view_id,
                 watermark_ordinal: watermark,
                 last_ordinal: head.ordinal,
-                messages: ledger_rows_to_transcript_messages(chat_id, &rows),
+                messages,
             })
         }
         .await;

@@ -1,7 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -21,7 +20,7 @@ use garcon_http::json_route::json_response;
 use garcon_http::listener::{HttpRequest, Listener};
 use garcon_http::{app_title, routes};
 use http::{HeaderValue, Method, Request, Response, StatusCode};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::task::LocalSet;
@@ -291,63 +290,27 @@ async fn streamed_file_ranges_and_atomic_replacement_match_bun_on_the_wire() {
             );
             let (addr, shutdown) = start(router).await;
             let root = root.path().to_owned();
-            let output = tokio::task::spawn_blocking(move || {
-                let run = |port: Option<u16>| {
-                    let mut command = Command::new("bun");
-                    command
-                        .arg(concat!(
-                            env!("CARGO_MANIFEST_DIR"),
-                            "/tests/oracles/file-response.ts"
-                        ))
-                        .arg(&root);
-                    if let Some(port) = port {
-                        command.arg(port.to_string());
-                    }
-                    let output = command.output().unwrap();
-                    assert!(
-                        output.status.success(),
-                        "{}",
-                        String::from_utf8_lossy(&output.stderr)
-                    );
-                    garcon_js::json::parse(&String::from_utf8(output.stdout).unwrap()).unwrap()
-                };
-                let original = run(None);
-                let native = run(Some(addr.port()));
-                (original, native)
-            })
-            .await
-            .unwrap();
+            let output = tokio::process::Command::new("bun")
+                .arg(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/oracles/file-response.ts"
+                ))
+                .arg(&root)
+                .arg(addr.port().to_string())
+                .kill_on_drop(true)
+                .output()
+                .await
+                .unwrap();
             shutdown.cancel();
-            let (mut original, native) = output;
-            assert_eq!(
-                original["consumer"],
-                serde_json::json!({ "stoppedBeforeEof": true, "cancelled": true })
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
             );
-            original.as_object_mut().unwrap().shift_remove("consumer");
-            // On HEAD with Range fallback Bun sends chunked, but Hyper sends no framing header.
-            for index in [13, 14] {
-                let case = &mut original["responses"][index];
-                assert_eq!(case["headers"]["transfer-encoding"], "chunked");
-                case["headers"]
-                    .as_object_mut()
-                    .unwrap()
-                    .shift_remove("transfer-encoding");
-                assert_eq!(native["responses"][index]["headers"], serde_json::json!({}));
-                assert_eq!(
-                    garcon_js::json::as_number(&native["responses"][index]["length"]),
-                    Some(0.0)
-                );
-            }
-            for (index, (native, original)) in native["responses"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .zip(original["responses"].as_array().unwrap())
-                .enumerate()
-            {
-                assert_eq!(native, original, "wire file-response case {index}");
-            }
-            assert_eq!(native, original);
+            let native: Value = garcon_js::json::from_slice(&output.stdout).unwrap();
+            let expected: Value =
+                garcon_js::json::from_str(include_str!("fixtures/file-response.json")).unwrap();
+            assert_eq!(native, expected);
         })
         .await;
 }
@@ -1252,202 +1215,200 @@ async fn native_routes_cover_the_original_inventory() {
         &routes::tickets::create_ticket_routes(&tickets),
     ])
     .unwrap();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let output = Command::new("bun")
-        .arg("crates/garcon-http/tests/oracles/native-route-coverage.ts")
-        .args(routes.iter().flat_map(|(path, methods)| {
-            methods.keys().map(move |method| format!("{method} {path}"))
-        }))
+    let actual: std::collections::BTreeSet<_> = routes
+        .iter()
+        .flat_map(|(path, methods)| methods.keys().map(move |method| format!("{method} {path}")))
         // The controller mounts these with live execution state and chat stores.
-        .args([
-            "GET /api/v1/agents",
-            "GET /api/v1/agents/auth",
-            "GET /api/v1/agents/auth/login",
-            "GET /api/v1/agents/cli-updates",
-            "GET /api/v1/agents/readiness",
-            "GET /api/v1/models",
-            "GET /api/v1/usage",
-            "POST /api/v1/agents/auth/login",
-            "POST /api/v1/agents/auth/login/complete",
-            "POST /api/v1/agents/cli-updates",
-            "POST /api/v1/api-providers/models",
-            "POST /api/v1/api-providers/test",
-            "GET /api/v1/app/generation/effective",
-            "POST /api/v1/app/generation/test",
-            "POST /api/v1/chats/title/generate",
-            "POST /api/v1/prompts/refine",
-            "DELETE /api/v1/chats/share",
-            "GET /api/v1/chats",
-            "GET /api/v1/chats/details",
-            "GET /api/v1/chats/export",
-            "GET /api/v1/chats/handoff-artifact",
-            "GET /api/v1/chats/messages",
-            "GET /api/v1/chats/preambles",
-            "GET /api/v1/chats/queue",
-            "GET /api/v1/chats/rows",
-            "GET /api/v1/chats/search/status",
-            "GET /api/v1/chats/share/status",
-            "GET /api/v1/chats/snapshot",
-            "GET /api/v1/chats/tags",
-            "GET /api/v1/chats/ticket-source",
-            "PATCH /api/v1/chats/tags",
-            "PATCH /api/v1/chats/tags/delta",
-            "POST /api/v1/chats/tag-transition",
-            "PUT /api/v1/chats/parent",
-            "PUT /api/v1/chats/tags",
-            "GET /api/v1/chats/turn-receipt",
-            "GET /api/v1/chats/validate-start",
-            "POST /api/v1/chats/lookup-native-session",
-            "POST /api/v1/chats/permissions/decision",
-            "POST /api/v1/chats/stop",
-            "POST /api/v1/chats/interrupt-and-send",
-            "POST /api/v1/chats/compact",
-            "POST /api/v1/chats/clear",
-            "DELETE /api/v1/chats",
-            "PATCH /api/v1/chats/execution-settings",
-            "PATCH /api/v1/chats/model",
-            "PATCH /api/v1/chats/project-path",
-            "POST /api/v1/chats/start",
-            "POST /api/v1/chats/run",
-            "POST /api/v1/chats/steer",
-            "POST /api/v1/chats/queue/entries",
-            "PUT /api/v1/chats/queue/entries",
-            "DELETE /api/v1/chats/queue/entries",
-            "PUT /api/v1/chats/queue/entries/move",
-            "POST /api/v1/chats/queue/entries/steer",
-            "POST /api/v1/chats/queue/clear",
-            "POST /api/v1/chats/queue/pause",
-            "POST /api/v1/chats/queue/resume",
-            "GET /api/v1/commands",
-            "GET /api/v1/executors",
-            "GET /api/v1/files/browse",
-            "GET /api/v1/files/content",
-            "GET /api/v1/files/identity",
-            "GET /api/v1/files/list",
-            "GET /api/v1/files/revision",
-            "GET /api/v1/files/text",
-            "GET /api/v1/files/tree",
-            "GET /api/v1/gh/pull-request",
-            "GET /api/v1/gh/pull-requests",
-            "GET /api/v1/gh/status",
-            "GET /api/v1/git/status",
-            "POST /api/v1/git/initial-commit",
-            "POST /api/v1/git/commit",
-            "POST /api/v1/git/generate-commit-message",
-            "POST /api/v1/git/generate-name",
-            "GET /api/v1/git/branches",
-            "GET /api/v1/git/refs",
-            "POST /api/v1/git/checkout",
-            "POST /api/v1/git/create-branch",
-            "POST /api/v1/git/history/commits",
-            "POST /api/v1/git/history/commit/snapshot",
-            "POST /api/v1/git/comparisons/snapshot",
-            "POST /api/v1/git/comparisons/freshness",
-            "GET /api/v1/git/remote-status",
-            "POST /api/v1/git/fetch",
-            "POST /api/v1/git/pull",
-            "POST /api/v1/git/push",
-            "GET /api/v1/git/remotes",
-            "POST /api/v1/git/discard",
-            "POST /api/v1/git/delete-untracked",
-            "POST /api/v1/git/workbench/snapshot",
-            "POST /api/v1/git/working-tree/fingerprint",
-            "POST /api/v1/git/quick-summary",
-            "POST /api/v1/git/review-documents/files",
-            "POST /api/v1/git/stage-selection",
-            "POST /api/v1/git/stage-hunk",
-            "GET /api/v1/git/worktrees",
-            "GET /api/v1/git/targets",
-            "POST /api/v1/git/worktrees/create",
-            "POST /api/v1/git/worktrees/remove",
-            "POST /api/v1/git/revert-commit",
-            "POST /api/v1/git/commit-index",
-            "POST /api/v1/git/stage-paths",
-            "GET /api/v1/git/conflicts",
-            "GET /api/v1/git/conflict-details",
-            "POST /api/v1/git/conflict/accept",
-            "POST /api/v1/git/conflict/resolve",
-            "GET /api/v1/git/stashes",
-            "POST /api/v1/git/stash/create",
-            "POST /api/v1/git/stash/apply",
-            "POST /api/v1/git/stash/pop",
-            "POST /api/v1/git/stash/drop",
-            "GET /api/v1/git/file-history",
-            "GET /api/v1/git/blame",
-            "GET /api/v1/git/graph",
-            "GET /api/v1/projects/resolve",
-            "GET /api/v1/shared",
-            "GET /shared/:token",
-            "GET /shared/llm/:token",
-            "GET /api/v1/terminals",
-            "POST /api/v1/tickets/project-default",
-            "POST /api/v1/terminals",
-            "PATCH /api/v1/terminals",
-            "DELETE /api/v1/terminals",
-            "GET /api/v1/scheduled-prompts",
-            "POST /api/v1/scheduled-prompts",
-            "PUT /api/v1/scheduled-prompts",
-            "DELETE /api/v1/scheduled-prompts",
-            "PUT /api/v1/scheduled-prompts/enabled",
-            "PUT /api/v1/scheduled-prompts/reorder",
-            "POST /api/v1/scheduled-prompts/in",
-            "POST /api/v1/chats/combined-messages",
-            "POST /api/v1/chats/fork",
-            "POST /api/v1/chats/fork-run",
-            "POST /api/v1/chats/handoff-run",
-            "POST /api/v1/chats/agent-handoff",
-            "POST /api/v1/chats/rows",
-            "POST /api/v1/chats/search",
-            "POST /api/v1/chats/search/navigate",
-            "POST /api/v1/chats/search/rebuild",
-            "POST /api/v1/chats/share",
-            "DELETE /api/v1/preambles",
-            "POST /api/v1/preambles",
-            "PUT /api/v1/preambles",
-            "PUT /api/v1/preambles/reorder",
-            "PUT /api/v1/chats/preambles",
-            "POST /api/v1/preambles/selection-preview",
-            "DELETE /api/v1/snippets",
-            "POST /api/v1/snippets",
-            "POST /api/v1/snippets/expand",
-            "PUT /api/v1/snippets",
-            "DELETE /api/v1/executors/:executorId",
-            "PATCH /api/v1/executors/:executorId",
-            "POST /api/v1/executors",
-            "POST /api/v1/files/directories",
-            "PUT /api/v1/app/session-name",
-            "PUT /api/v1/chats/last-selected",
-            "PUT /api/v1/files/text",
-            "POST /api/v1/pull-request-reviews/runs/abandon",
-            "GET /api/v1/pull-request-reviews",
-            "POST /api/v1/pull-request-reviews/repositories",
-            "PUT /api/v1/pull-request-reviews/repositories",
-            "DELETE /api/v1/pull-request-reviews/repositories",
-            "POST /api/v1/pull-request-reviews/scan",
-            "GET /api/v1/pull-request-reviews/runs",
-            "POST /api/v1/pull-request-reviews/runs",
-            "GET /api/v1/pull-request-reviews/runs/detail",
-            "GET /api/v1/pull-request-reviews/runs/recovery",
-            "POST /api/v1/pull-request-reviews/runs/stop",
-            "POST /api/v1/pull-request-reviews/runs/post",
-            "GET /api/v1/app/settings",
-            "PUT /api/v1/app/settings",
-            "POST /api/v1/app/telegram/test",
-            "POST /api/v1/app/telegram/token/test",
-            "PUT /api/v1/app/telegram/token",
-            "DELETE /api/v1/app/telegram/token",
-            "POST /api/v1/app/telegram/recipient/link",
-            "POST /api/v1/app/telegram/recipient/resolve",
-            "DELETE /api/v1/app/telegram/recipient",
-        ])
-        .current_dir(root)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+        .chain(
+            [
+                "GET /api/v1/agents",
+                "GET /api/v1/agents/auth",
+                "GET /api/v1/agents/auth/login",
+                "GET /api/v1/agents/cli-updates",
+                "GET /api/v1/agents/readiness",
+                "GET /api/v1/models",
+                "GET /api/v1/usage",
+                "POST /api/v1/agents/auth/login",
+                "POST /api/v1/agents/auth/login/complete",
+                "POST /api/v1/agents/cli-updates",
+                "POST /api/v1/api-providers/models",
+                "POST /api/v1/api-providers/test",
+                "GET /api/v1/app/generation/effective",
+                "POST /api/v1/app/generation/test",
+                "POST /api/v1/chats/title/generate",
+                "POST /api/v1/prompts/refine",
+                "DELETE /api/v1/chats/share",
+                "GET /api/v1/chats",
+                "GET /api/v1/chats/details",
+                "GET /api/v1/chats/export",
+                "GET /api/v1/chats/handoff-artifact",
+                "GET /api/v1/chats/messages",
+                "GET /api/v1/chats/preambles",
+                "GET /api/v1/chats/queue",
+                "GET /api/v1/chats/rows",
+                "GET /api/v1/chats/search/status",
+                "GET /api/v1/chats/share/status",
+                "GET /api/v1/chats/snapshot",
+                "GET /api/v1/chats/tags",
+                "GET /api/v1/chats/ticket-source",
+                "PATCH /api/v1/chats/tags",
+                "PATCH /api/v1/chats/tags/delta",
+                "POST /api/v1/chats/tag-transition",
+                "PUT /api/v1/chats/parent",
+                "PUT /api/v1/chats/tags",
+                "GET /api/v1/chats/turn-receipt",
+                "GET /api/v1/chats/validate-start",
+                "POST /api/v1/chats/lookup-native-session",
+                "POST /api/v1/chats/permissions/decision",
+                "POST /api/v1/chats/stop",
+                "POST /api/v1/chats/interrupt-and-send",
+                "POST /api/v1/chats/compact",
+                "POST /api/v1/chats/clear",
+                "DELETE /api/v1/chats",
+                "PATCH /api/v1/chats/execution-settings",
+                "PATCH /api/v1/chats/model",
+                "PATCH /api/v1/chats/project-path",
+                "POST /api/v1/chats/start",
+                "POST /api/v1/chats/run",
+                "POST /api/v1/chats/steer",
+                "POST /api/v1/chats/queue/entries",
+                "PUT /api/v1/chats/queue/entries",
+                "DELETE /api/v1/chats/queue/entries",
+                "PUT /api/v1/chats/queue/entries/move",
+                "POST /api/v1/chats/queue/entries/steer",
+                "POST /api/v1/chats/queue/clear",
+                "POST /api/v1/chats/queue/pause",
+                "POST /api/v1/chats/queue/resume",
+                "GET /api/v1/commands",
+                "GET /api/v1/executors",
+                "GET /api/v1/files/browse",
+                "GET /api/v1/files/content",
+                "GET /api/v1/files/identity",
+                "GET /api/v1/files/list",
+                "GET /api/v1/files/revision",
+                "GET /api/v1/files/text",
+                "GET /api/v1/files/tree",
+                "GET /api/v1/gh/pull-request",
+                "GET /api/v1/gh/pull-requests",
+                "GET /api/v1/gh/status",
+                "GET /api/v1/git/status",
+                "POST /api/v1/git/initial-commit",
+                "POST /api/v1/git/commit",
+                "POST /api/v1/git/generate-commit-message",
+                "POST /api/v1/git/generate-name",
+                "GET /api/v1/git/branches",
+                "GET /api/v1/git/refs",
+                "POST /api/v1/git/checkout",
+                "POST /api/v1/git/create-branch",
+                "POST /api/v1/git/history/commits",
+                "POST /api/v1/git/history/commit/snapshot",
+                "POST /api/v1/git/comparisons/snapshot",
+                "POST /api/v1/git/comparisons/freshness",
+                "GET /api/v1/git/remote-status",
+                "POST /api/v1/git/fetch",
+                "POST /api/v1/git/pull",
+                "POST /api/v1/git/push",
+                "GET /api/v1/git/remotes",
+                "POST /api/v1/git/discard",
+                "POST /api/v1/git/delete-untracked",
+                "POST /api/v1/git/workbench/snapshot",
+                "POST /api/v1/git/working-tree/fingerprint",
+                "POST /api/v1/git/quick-summary",
+                "POST /api/v1/git/review-documents/files",
+                "POST /api/v1/git/stage-selection",
+                "POST /api/v1/git/stage-hunk",
+                "GET /api/v1/git/worktrees",
+                "GET /api/v1/git/targets",
+                "POST /api/v1/git/worktrees/create",
+                "POST /api/v1/git/worktrees/remove",
+                "POST /api/v1/git/revert-commit",
+                "POST /api/v1/git/commit-index",
+                "POST /api/v1/git/stage-paths",
+                "GET /api/v1/git/conflicts",
+                "GET /api/v1/git/conflict-details",
+                "POST /api/v1/git/conflict/accept",
+                "POST /api/v1/git/conflict/resolve",
+                "GET /api/v1/git/stashes",
+                "POST /api/v1/git/stash/create",
+                "POST /api/v1/git/stash/apply",
+                "POST /api/v1/git/stash/pop",
+                "POST /api/v1/git/stash/drop",
+                "GET /api/v1/git/file-history",
+                "GET /api/v1/git/blame",
+                "GET /api/v1/git/graph",
+                "GET /api/v1/projects/resolve",
+                "GET /api/v1/shared",
+                "GET /shared/:token",
+                "GET /shared/llm/:token",
+                "GET /api/v1/terminals",
+                "POST /api/v1/tickets/project-default",
+                "POST /api/v1/terminals",
+                "PATCH /api/v1/terminals",
+                "DELETE /api/v1/terminals",
+                "GET /api/v1/scheduled-prompts",
+                "POST /api/v1/scheduled-prompts",
+                "PUT /api/v1/scheduled-prompts",
+                "DELETE /api/v1/scheduled-prompts",
+                "PUT /api/v1/scheduled-prompts/enabled",
+                "PUT /api/v1/scheduled-prompts/reorder",
+                "POST /api/v1/scheduled-prompts/in",
+                "POST /api/v1/chats/combined-messages",
+                "POST /api/v1/chats/fork",
+                "POST /api/v1/chats/fork-run",
+                "POST /api/v1/chats/handoff-run",
+                "POST /api/v1/chats/agent-handoff",
+                "POST /api/v1/chats/rows",
+                "POST /api/v1/chats/search",
+                "POST /api/v1/chats/search/navigate",
+                "POST /api/v1/chats/search/rebuild",
+                "POST /api/v1/chats/share",
+                "DELETE /api/v1/preambles",
+                "POST /api/v1/preambles",
+                "PUT /api/v1/preambles",
+                "PUT /api/v1/preambles/reorder",
+                "PUT /api/v1/chats/preambles",
+                "POST /api/v1/preambles/selection-preview",
+                "DELETE /api/v1/snippets",
+                "POST /api/v1/snippets",
+                "POST /api/v1/snippets/expand",
+                "PUT /api/v1/snippets",
+                "DELETE /api/v1/executors/:executorId",
+                "PATCH /api/v1/executors/:executorId",
+                "POST /api/v1/executors",
+                "POST /api/v1/files/directories",
+                "PUT /api/v1/app/session-name",
+                "PUT /api/v1/chats/last-selected",
+                "PUT /api/v1/files/text",
+                "POST /api/v1/pull-request-reviews/runs/abandon",
+                "GET /api/v1/pull-request-reviews",
+                "POST /api/v1/pull-request-reviews/repositories",
+                "PUT /api/v1/pull-request-reviews/repositories",
+                "DELETE /api/v1/pull-request-reviews/repositories",
+                "POST /api/v1/pull-request-reviews/scan",
+                "GET /api/v1/pull-request-reviews/runs",
+                "POST /api/v1/pull-request-reviews/runs",
+                "GET /api/v1/pull-request-reviews/runs/detail",
+                "GET /api/v1/pull-request-reviews/runs/recovery",
+                "POST /api/v1/pull-request-reviews/runs/stop",
+                "POST /api/v1/pull-request-reviews/runs/post",
+                "GET /api/v1/app/settings",
+                "PUT /api/v1/app/settings",
+                "POST /api/v1/app/telegram/test",
+                "POST /api/v1/app/telegram/token/test",
+                "PUT /api/v1/app/telegram/token",
+                "DELETE /api/v1/app/telegram/token",
+                "POST /api/v1/app/telegram/recipient/link",
+                "POST /api/v1/app/telegram/recipient/resolve",
+                "DELETE /api/v1/app/telegram/recipient",
+            ]
+            .map(str::to_owned),
+        )
+        .collect();
+    let expected = include_str!("fixtures/http-route-inventory.txt")
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(actual, expected);
 }
 
 #[tokio::test]

@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/shell/src/process.ts`.
+//! Ports `server-agents/shell/src/process.ts` (TypeScript reference).
 
 use std::path::Path;
 
@@ -47,10 +47,7 @@ pub async fn execute_shell(options: ShellProcessOptions<'_>) -> ExecutorResult<S
 
 #[cfg(unix)]
 mod unix {
-    use std::{
-        cell::RefCell, future::pending, io, os::unix::fs::PermissionsExt, process::Stdio,
-        time::Duration,
-    };
+    use std::{cell::RefCell, future::pending, io, process::Stdio, time::Duration};
 
     use garcon_agents_common::{
         lifecycle::{
@@ -59,6 +56,7 @@ mod unix {
                 TerminationSignal, exit_signal_name, signal_group, spawn_in_own_session,
             },
         },
+        shared::private_temp_dir::PrivateTempDir,
         spawn_failure::spawn_failure_async,
     };
     use tokio::{
@@ -80,16 +78,10 @@ mod unix {
         options: ShellProcessOptions<'_>,
     ) -> ExecutorResult<ShellProcessResult> {
         crate::check_signal(Some(options.signal))?;
-        let directory = tempfile::Builder::new()
-            .prefix("command-")
-            .permissions(std::fs::Permissions::from_mode(0o700))
-            .tempdir_in(options.temporary_root)?;
+        let directory = PrivateTempDir::create_in("command-", options.temporary_root, None).await?;
         let result = run(options, directory.path()).await;
-        let directory = directory.keep();
-        match fs::remove_dir_all(directory).await {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
-            _ => result,
-        }
+        directory.cleanup().await?;
+        result
     }
 
     async fn run(

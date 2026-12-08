@@ -6,7 +6,7 @@ import type { TranscriptSearchStatusResponse } from '../../../contract/chat-sear
 import type { ClearChatRequest } from '../../../contract/chat-clear.js';
 import { isRecord } from '../../../contract/json.js';
 import type { SettingsChangedMessage, TranscriptSearchStatusMessage } from '../../../contract/ws-events.js';
-import { TRANSCRIPT_SEARCH_SCHEMA_VERSION } from '../../../legacy/server-agents/common/src/search/schema.js';
+import { TRANSCRIPT_SEARCH_SCHEMA_VERSION } from '../../support/search-corpus-fixture.js';
 import {
   SEARCH_CORPUS_TIER_S,
   bulkAppendCorpusRows,

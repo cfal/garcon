@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 pub mod agents;
 mod cancellation;
+mod command_spawn;
 pub mod files;
 pub mod gh;
 pub mod git;

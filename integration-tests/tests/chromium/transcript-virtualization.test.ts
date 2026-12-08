@@ -14,8 +14,7 @@ import {
   type ChatMessage,
 } from '../../../contract/chat-types.js';
 import type { TranscriptMessage } from '../../../contract/chat-view.js';
-import type { LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.js';
-import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
+import { LedgerFixture, type LedgerRowDraft } from '../../support/ledger-fixture.js';
 import type { IntegrationFixture } from '../../support/integration-fixture.js';
 import {
   closeChromiumBrowser,
@@ -374,7 +373,7 @@ async function appendLedgerRows(
 ): Promise<void> {
   await fixture.integration.restartGarcon({
     beforeStart: async () => {
-      const store = new TranscriptLedgerStore(
+      const store = new LedgerFixture(
         join(fixture.integration.dirs.workspace, 'transcript-ledgers'),
       );
       try {

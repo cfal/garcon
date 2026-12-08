@@ -3,6 +3,7 @@ use std::{io, rc::Rc};
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_base::errors::{ErrorInput, has_node_error_code};
+use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::{
     chat_types::ChatMessage, transcript_seed::retarget_native_seed_receipt_if_preserved,
 };
@@ -25,7 +26,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::fork_jsonl::{
     CreateTargetPath, ForkJsonlOutcome, ForkJsonlRequest, JsonlSourcePrefixChangedError,
-    RewriteEntry, TransformEntries, fork_jsonl_transcript,
+    RewriteEntry, TransformEntries, fork_jsonl_transcript_stepped,
 };
 use crate::{
     execution::admission::check_signal,
@@ -116,6 +117,7 @@ async fn fork_jsonl_at_provider_point(
     options: &JsonlNativeForkingOptions,
     request: AgentNativeForkRequest,
 ) -> ExecutorResult<AgentNativeForkOutcome> {
+    let mut steps = EventLoopSteps::new("fork-jsonl");
     let source = options
         .native_sessions
         .decode(request.source.native_session.as_ref())?;
@@ -137,26 +139,29 @@ async fn fork_jsonl_at_provider_point(
         return Err(transcript_unavailable("Source native transcript is unavailable").into());
     };
     let point = if request.provider_meta.is_some() {
-        Some(resolve_provider_point(options, &request).await?)
+        Some(resolve_provider_point(options, &request, &mut steps).await?)
     } else {
         None
     };
-    let result = fork_jsonl_transcript(ForkJsonlRequest {
-        source_path,
-        source_agent_session_id,
-        cutoff_line: point.map(|(line, _)| line as f64),
-        allow_unmaterialized_whole_session: point.is_none()
-            && options.allow_unmaterialized_whole_session,
-        leading_line_count: None,
-        retained_message_counts: point.into_iter().collect::<IndexMap<_, _>>(),
-        rewrite_entry: options
-            .create_rewrite_entry
-            .as_ref()
-            .and_then(|create| create())
-            .or_else(|| options.rewrite_entry.clone()),
-        transform_entries: options.transform_entries.clone(),
-        create_target_path: options.create_target_path.clone(),
-    })
+    let result = fork_jsonl_transcript_stepped(
+        ForkJsonlRequest {
+            source_path,
+            source_agent_session_id,
+            cutoff_line: point.map(|(line, _)| line as f64),
+            allow_unmaterialized_whole_session: point.is_none()
+                && options.allow_unmaterialized_whole_session,
+            leading_line_count: None,
+            retained_message_counts: point.into_iter().collect::<IndexMap<_, _>>(),
+            rewrite_entry: options
+                .create_rewrite_entry
+                .as_ref()
+                .and_then(|create| create())
+                .or_else(|| options.rewrite_entry.clone()),
+            transform_entries: options.transform_entries.clone(),
+            create_target_path: options.create_target_path.clone(),
+        },
+        &mut steps,
+    )
     .await
     .map_err(|error| -> Box<dyn std::error::Error> {
         if error.is::<JsonlSourcePrefixChangedError>() {
@@ -204,7 +209,10 @@ async fn fork_jsonl_at_provider_point(
                     signal: request.signal,
                 })
                 .await?;
-            forked_messages = forked.messages.into_iter().map(|row| row.value).collect();
+            forked_messages.reserve(forked.messages.len());
+            steps
+                .for_each(forked.messages, |row| forked_messages.push(row.value))
+                .await;
             if let Some(expected) = expected_semantic_digest {
                 let actual = match &options.semantic_digest {
                     Some(digest) => Some(digest(&forked_messages).await?),
@@ -241,6 +249,7 @@ async fn fork_jsonl_at_provider_point(
 async fn resolve_provider_point(
     options: &JsonlNativeForkingOptions,
     request: &AgentNativeForkRequest,
+    steps: &mut EventLoopSteps,
 ) -> ExecutorResult<(u64, u64)> {
     let expected = request
         .provider_meta
@@ -273,6 +282,7 @@ async fn resolve_provider_point(
             }
         })?;
     for message in native.messages {
+        steps.next().await;
         let Some(source) = get_native_message_revision_source(&message) else {
             continue;
         };

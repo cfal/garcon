@@ -3,16 +3,12 @@ use garcon_agent_claude::{
     permission_tool_converter::convert_claude_permission_request,
     tool_use_converter::convert_claude_tool_use,
 };
-use garcon_cases::{
-    CaseError, ReplayOptions, ResultOrderException, markers, replay_with_options, text, unknown,
-};
+use garcon_cases::{CaseError, markers, replay, text, unknown};
 use garcon_contract::chat_types::{ChatMessage, ToolUseChatMessage};
 use garcon_interface::{
     native_message_source::get_native_message_revision_source, producer::AgentRequestedPermission,
 };
 use serde_json::{Value, json};
-
-const QUESTION_ORDER: &str = "the original converter writes allowMultiple before header; the shared parser applied by readers writes header first";
 
 fn encode(row: &ToolUseChatMessage) -> Value {
     use ToolUseChatMessage as Row;
@@ -47,16 +43,8 @@ fn encode(row: &ToolUseChatMessage) -> Value {
 
 #[test]
 fn recorded_cli_stream_rows_and_native_sources_match() {
-    replay_with_options(
+    replay(
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/cli-stream"),
-        ReplayOptions {
-            result_order_exceptions: &[ResultOrderException {
-                function: "convertCliStreamFrame",
-                path: "$.result[*].message.fields.questions[*]",
-                reason: QUESTION_ORDER,
-            }],
-            ..Default::default()
-        },
         |function, args| {
             if function != "convertCliStreamFrame" {
                 return Err(CaseError::unhandled(function));
@@ -94,19 +82,11 @@ fn recorded_cli_stream_rows_and_native_sources_match() {
 
 #[test]
 fn recorded_claude_tool_use_matches() {
-    let stats = replay_with_options(
+    replay(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/tool-use-converter"
         ),
-        ReplayOptions {
-            result_order_exceptions: &[ResultOrderException {
-                function: "convertClaudeToolUse",
-                path: "$.result.fields.questions[*]",
-                reason: QUESTION_ORDER,
-            }],
-            ..Default::default()
-        },
         |function, args| {
             if function != "convertClaudeToolUse" {
                 return Err(CaseError::unhandled(function));
@@ -116,24 +96,15 @@ fn recorded_claude_tool_use_matches() {
             Ok(encode(&convert_claude_tool_use(timestamp, &part)))
         },
     );
-    assert_eq!(stats.known_differences, 2);
 }
 
 #[test]
 fn recorded_claude_permission_requests_match() {
-    replay_with_options(
+    replay(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/permission-tool-converter"
         ),
-        ReplayOptions {
-            result_order_exceptions: &[ResultOrderException {
-                function: "convertClaudePermissionRequest",
-                path: "$.result.requestedTool.fields.questions[*]",
-                reason: QUESTION_ORDER,
-            }],
-            ..Default::default()
-        },
         |function, args| {
             if function != "convertClaudePermissionRequest" {
                 return Err(CaseError::unhandled(function));

@@ -67,7 +67,7 @@ export interface ConversationUiPort {
 	finishPlanModeForChat(chatId: string): PermissionMode | null;
 	getExecutionControl(chatId: string | null | undefined): ChatExecutionControlState | null;
 	markExecutionControlSocketDisconnected(): void;
-	confirmExecutionControlSocketInstance(serverInstanceId: string, probeStartedAt?: number): boolean;
+	confirmExecutionControlSocketInstance(serverInstanceId: string, probeStartedAt?: number): 'current' | 'restart' | null;
 	acceptsExecutionControlSocketObservation(serverInstanceId: string, startedAt: number): boolean;
 	isExecutionControlSocketInstanceConfirmed(serverInstanceId: string): boolean;
 	setExecutionControlFromLiveUpdate(chatId: string, control: ChatExecutionControlState): void;
@@ -230,9 +230,9 @@ export class ConversationUiState implements ConversationUiPort {
 		return this.executionControlAuthority.acceptsSocketObservation(serverInstanceId, startedAt);
 	}
 
-	confirmExecutionControlSocketInstance(serverInstanceId: string, probeStartedAt?: number): boolean {
+	confirmExecutionControlSocketInstance(serverInstanceId: string, probeStartedAt?: number): 'current' | 'restart' | null {
 		const decision = this.executionControlAuthority.confirmSocketInstance(serverInstanceId, probeStartedAt);
-		if (!decision) return false;
+		if (!decision) return null;
 		if (decision.kind === 'replace') {
 			this.#clearExecutionControls();
 			this.transientFeedByChatId = {};
@@ -242,7 +242,7 @@ export class ConversationUiState implements ConversationUiPort {
 			this.unassignedPreviousPermissionMode = null;
 		}
 		this.onSocketInstanceConfirmed?.(serverInstanceId);
-		return true;
+		return decision.restarted ? 'restart' : 'current';
 	}
 
 	isExecutionControlSocketInstanceConfirmed(serverInstanceId: string): boolean {

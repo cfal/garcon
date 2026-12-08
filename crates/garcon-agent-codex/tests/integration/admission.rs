@@ -1,7 +1,7 @@
-use std::{cell::Cell, error::Error, process::Command};
+use std::{cell::Cell, error::Error};
 
 use garcon_interface::{execution::AgentExecutionAdmission, resources::ExecutorResult};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
@@ -44,27 +44,17 @@ impl AgentExecutionAdmission for Admission {
 }
 
 pub(super) fn cancellation_cases() -> [(&'static str, Value); 3] {
-    let result = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../garcon-execution/tests/support/coordinator-oracle.ts"
-        ))
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    let [stop, shutdown, delete]: [Value; 3] = garcon_js::json::from_slice(&result.stdout).unwrap();
     [
-        ("Turn interrupted by the user", stop),
-        (
-            "Turn interrupted because the server is shutting down",
-            shutdown,
-        ),
-        ("Turn interrupted because the chat was deleted", delete),
+        "Turn interrupted by the user",
+        "Turn interrupted because the server is shutting down",
+        "Turn interrupted because the chat was deleted",
     ]
+    .map(|reason| {
+        (
+            reason,
+            json!({"error": reason, "errorCode": "INTERNAL_ERROR"}),
+        )
+    })
 }
 
 pub(super) fn assert_matches_receipt(error: &(dyn Error + 'static), receipt: &Value) {

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { DEFAULT_PULL_REQUEST_REVIEW_SETTINGS, type PullRequestReviewsSnapshot } from '../../../contract/pull-request-reviews.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction, collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
-import { initializeFixtureRepository } from '../../support/git-fixture.js';
+import { FAKE_GH_CLI, initializeFixtureRepository } from '../../support/git-fixture.js';
 
 const lineCount = 2_500;
 const threadLine = 1_000;
@@ -154,7 +154,7 @@ test('retains a large highlighted threaded review through inbox refresh, failure
     prepareWorkspace: async dirs => {
       const bin = join(dirs.root, 'gh-bin');
       await mkdir(bin);
-      await copyFile(new URL('../../../legacy/server/remote/__tests__/fixtures/fake-gh.js', import.meta.url), join(bin, 'gh'));
+      await copyFile(FAKE_GH_CLI, join(bin, 'gh'));
       await chmod(join(bin, 'gh'), 0o755);
       await symlink(process.execPath, join(bin, 'bun'));
       await symlink(Bun.which('git')!, join(bin, 'git'));

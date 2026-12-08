@@ -640,21 +640,11 @@ async fn cli_discovery_outputs_match_bun_against_the_same_real_process() {
                     std::fs::write(peer.root.path().join(marker), "").unwrap();
                 }
             }
-            let oracle = tokio::process::Command::new("bun")
-                .arg(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/tests/oracles/discovery-wire.ts"
-                ))
-                .arg(&peer.binary)
-                .kill_on_drop(true)
-                .output()
-                .await
-                .unwrap();
-            assert!(
-                oracle.status.success(),
-                "{}",
-                String::from_utf8_lossy(&oracle.stderr)
-            );
+            let expected = if failing {
+                r#"{"auth":{"authenticated":false,"canReauth":false,"label":"","source":"none","detail":"Cursor status output is not valid JSON."},"models":[],"warnings":["Cursor model discovery failed with code 4: Synthetic listing failure."]}"#
+            } else {
+                r#"{"auth":{"authenticated":true,"canReauth":false,"label":"dev@example.test","source":"cli"},"models":[{"value":"gpt-5.5-extra-high","label":"GPT-5.5 Extra High","supportsImages":false},{"value":"auto","label":"Auto","supportsImages":false}],"warnings":[]}"#
+            };
             let config = CursorConfig::new(peer.environment(None));
             let warnings = Warnings::default();
             let auth = garcon_agent_cursor::cursor_auth::get_cursor_auth_status(&config)
@@ -665,7 +655,7 @@ async fn cli_discovery_outputs_match_bun_against_the_same_real_process() {
             let actual = json!({"auth":auth,"models":models,"warnings":warnings.0.into_inner()});
             assert_eq!(
                 serde_json::to_string(&actual).unwrap(),
-                String::from_utf8(oracle.stdout).unwrap().trim_end()
+                expected
             );
         }
     })
@@ -676,10 +666,6 @@ async fn cli_discovery_outputs_match_bun_against_the_same_real_process() {
 async fn matches_bun_runtime_rows_and_outcomes_when_reconnecting_and_loading_a_native_session() {
     bounded(async {
         let peer = Peer::new();
-        let oracle = tokio::process::Command::new("bun")
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracles/runtime-wire.ts"))
-            .arg(&peer.binary).arg(peer.root.path()).kill_on_drop(true).output().await.unwrap();
-        assert!(oracle.status.success(), "{}", String::from_utf8_lossy(&oracle.stderr));
         let (runtime, send, mut events) = peer.runtime();
         let mut request = peer.request(&send, "First.", "first");
         request.model = "gpt-5.5-xhigh-fast".into();
@@ -706,7 +692,7 @@ async fn matches_bun_runtime_rows_and_outcomes_when_reconnecting_and_loading_a_n
                 }
             }
         }
-        let expected = String::from_utf8(oracle.stdout).unwrap();
+        let expected = include_str!("../fixtures/runtime-wire.json");
         let actual = json!({"session":{"agentSessionId":session.agent_session_id,"nativePath":session.native_path},"output":output});
         assert_eq!(serde_json::to_string(&actual).unwrap(), expected.trim_end());
         runtime.shutdown().await.unwrap();

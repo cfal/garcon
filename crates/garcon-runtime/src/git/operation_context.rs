@@ -1,15 +1,15 @@
-//! Ports `legacy/server/runtime/git/operation-context.ts`.
+//! Ports `server/runtime/git/operation-context.ts` (TypeScript reference).
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::Rc;
+use std::time::Duration;
 
 use garcon_base::errors::{is_abort_error, is_timeout_error};
 use garcon_base::path_boundary::resolve_real_within_base;
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode};
 use garcon_contract::git_execution::GIT_OPERATION_TIMEOUT_MS;
 use garcon_interface::{abort_signal::AbortSignal, resources::ExecutorResult};
-use garcon_js::timer_delay;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until};
@@ -117,8 +117,15 @@ pub async fn with_git_operation_with_environment<T, Fut>(
 where
     Fut: Future<Output = ExecutorResult<T>>,
 {
-    let timeout = timeout_ms.unwrap_or(GIT_OPERATION_TIMEOUT_MS as f64);
-    let deadline = Instant::now() + timer_delay(timeout);
+    let minimum = Duration::from_millis(1);
+    let timeout = match timeout_ms {
+        Some(ms) if ms.is_finite() => Duration::try_from_secs_f64((ms / 1000.0).clamp(0.0, 1e9))
+            .unwrap_or(minimum)
+            .max(minimum),
+        Some(_) => minimum,
+        None => Duration::from_millis(GIT_OPERATION_TIMEOUT_MS),
+    };
+    let deadline = Instant::now() + timeout;
     let signal = caller.map_or_else(CancellationToken::new, |caller| {
         caller.token().child_token()
     });
@@ -316,6 +323,26 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn huge_finite_timeouts_have_a_bounded_deadline() {
+        LocalSet::new()
+            .run_until(with_git_operation(
+                "/project",
+                None,
+                Some(1e22),
+                false,
+                |_| async {
+                    assert_eq!(
+                        git_operation_deadline().unwrap() - Instant::now(),
+                        Duration::from_secs(1_000_000_000)
+                    );
+                    Ok(())
+                },
+            ))
+            .await
+            .unwrap();
+    }
 
     #[test]
     fn read_cancellation_recognizes_native_timeout_and_abort_flags() {

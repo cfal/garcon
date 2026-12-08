@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/pi/src/agents/pi/lazy-runtime.ts`.
+//! Ports `server-agents/pi/src/agents/pi/lazy-runtime.ts` (TypeScript reference).
 
 use std::{
     cell::{Cell, RefCell},

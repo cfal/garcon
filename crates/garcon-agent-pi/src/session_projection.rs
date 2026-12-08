@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/pi/src/agents/pi/session-projection.ts`.
+//! Ports `server-agents/pi/src/agents/pi/session-projection.ts` (TypeScript reference).
 
 #[cfg(test)]
 mod tests;

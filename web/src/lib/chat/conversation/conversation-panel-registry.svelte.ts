@@ -631,6 +631,10 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		this.#applyOverlayMutation(chatId, this.options.overlays.clearResendExclusions(chatId));
 	}
 
+	clearResendExclusionsAfterRestart(): void {
+		this.options.overlays.clearResendExclusionsAfterRestart();
+	}
+
 	replaceResendCandidates(chatId: string, candidates: readonly ResendCandidate[]): void {
 		this.#applyOverlayMutation(
 			chatId,

@@ -975,36 +975,27 @@ async fn does_not_load_or_write_through_a_link_or_accept_a_directory() {
         .await;
 }
 
-async fn bun_snapshot(root: &str, command: &str, id: &str) -> Value {
-    let output = tokio::process::Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/direct-session-file.ts"
-        ))
-        .args([root, command, id])
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    json::from_slice(&output.stdout).unwrap()
-}
-
 #[tokio::test]
 async fn bun_and_rust_share_exact_session_rows_and_file_bytes() {
     LocalSet::new()
         .run_until(async {
             let fixture = Fixture::new();
-            let original = bun_snapshot(&fixture.storage.root, "write", ID).await;
-            let ours = fixture.store.load(ID).await.unwrap();
-            let header = serde_json::to_value(&ours.header).unwrap();
-            assert_eq!(header, original["header"]);
+            let expected = include_str!("../../../tests/fixtures/direct-session.jsonl");
+            let first_bytes = expected.lines().take(2).collect::<Vec<_>>().join("\n") + "\n";
+            fixture.create().await;
             assert_eq!(
-                serde_json::to_value(&ours.records).unwrap(),
-                original["records"]
+                fs::read_to_string(&fixture.file).await.unwrap(),
+                first_bytes
+            );
+            let ours = fixture.store.load(ID).await.unwrap();
+            assert_eq!(
+                serde_json::to_string(&ours.header).unwrap(),
+                expected.lines().next().unwrap()
+            );
+            assert_eq!(ours.records.len(), 1);
+            assert_eq!(
+                serde_json::to_string(&ours.records[0]).unwrap(),
+                expected.lines().nth(1).unwrap()
             );
             fixture
                 .store
@@ -1014,22 +1005,12 @@ async fn bun_and_rust_share_exact_session_rows_and_file_bytes() {
                 })
                 .await
                 .unwrap();
-            let records = fixture.store.load(ID).await.unwrap().records;
-            let reopened = bun_snapshot(&fixture.storage.root, "read", ID).await;
-            assert_eq!(serde_json::to_value(&records).unwrap(), reopened["records"]);
-            let expected_bytes = format!(
-                "{}\n{}\n{}\n",
-                serde_json::to_string(&header).unwrap(),
-                serde_json::to_string(&records[0]).unwrap(),
-                serde_json::to_string(&records[1]).unwrap()
-            );
-            assert_eq!(reopened["bytes"].as_str(), Some(expected_bytes.as_str()));
-            assert!(
-                reopened["bytes"]
-                    .as_str()
-                    .unwrap()
-                    .starts_with(original["bytes"].as_str().unwrap())
-            );
+            let reopened = fixture.store.load(ID).await.unwrap();
+            assert_eq!(reopened.records.len(), 2);
+            for (record, row) in reopened.records.iter().zip(expected.lines().skip(1)) {
+                assert_eq!(serde_json::to_string(record).unwrap(), row);
+            }
+            assert_eq!(fs::read_to_string(&fixture.file).await.unwrap(), expected);
         })
         .await;
 }

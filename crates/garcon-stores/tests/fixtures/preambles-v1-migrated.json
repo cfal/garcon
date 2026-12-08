@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "revision": 7,
+  "preambles": [
+    {
+      "id": "d36d22a1-49e9-4de3-b7ab-80668e845559",
+      "enabled": true,
+      "title": "Fixture",
+      "content": "Synthetic body",
+      "scope": {
+        "type": "project-paths",
+        "rules": [
+          {
+            "projectPath": "/work/�",
+            "includeNested": false
+          }
+        ]
+      },
+      "agentIds": [],
+      "tagFilter": {
+        "mode": "any",
+        "tags": []
+      },
+      "createdAt": "2026-11-28T09:10:11.123Z",
+      "updatedAt": "2026-11-28T09:10:11.123Z"
+    }
+  ],
+  "retiredPreambleIds": []
+}

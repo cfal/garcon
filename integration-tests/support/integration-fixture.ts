@@ -10,7 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hasNodeErrorCode } from '../../legacy/server/common/errors.js';
+import { hasNodeErrorCode } from './filesystem-fixture.js';
 import {
   DIRECT_ANTHROPIC_COMPATIBLE_AGENT_ID,
   DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID,
@@ -53,7 +53,7 @@ async function settleSearchStartup(garcon: GarconProcess, client: GarconTestClie
   if (status.phase !== 'disabled') return;
   // The disabled snapshot does not acknowledge publication. Wait out its 250 ms
   // coalescer plus margin from the startup banner (search/controller.ts initialize;
-  // legacy/server-agents/common/src/search/transcript-search-service.ts #scheduleEmit;
+  // crates/garcon-search/
   // crates/garcon-search/src/transcript_search_service/status.rs schedule_emit).
   const remaining = garcon.startedAt + 300 - performance.now();
   if (remaining > 0) await Bun.sleep(remaining);
@@ -414,7 +414,6 @@ export class IntegrationFixture {
         executorId: backend.executorId,
         redactSensitiveDiagnostics: options.redactSensitiveDiagnostics,
         beforeConnect: waitForSearchStartup ? (client) => settleSearchStartup(started, client) : undefined,
-        traceServerTimeZone: controllerEnvironment.TZ,
       });
       await client.ping();
       const openAiProvider = await client.createOpenAiProvider(fakeProviders.openAi.baseUrl);
@@ -528,8 +527,6 @@ export class IntegrationFixture {
       executorId: this.#backend.executorId,
       redactSensitiveDiagnostics: this.#redactSensitiveDiagnostics,
       requestTimeoutMs: options.requestTimeoutMs,
-      traceAfterControllerRestart: this.hasRestartedController,
-      traceServerTimeZone: this.#serverEnvironment.TZ,
     });
     try {
       await observer.ping();
@@ -771,8 +768,8 @@ export class IntegrationFixture {
       controllerMarker,
       workerMarker,
       inProcess: this.#backend.backend === 'in-process',
-      controllerRust: (process.env.GARCON_TEST_CONTROLLER ?? 'original') === 'rust',
-      workerRust: (process.env.GARCON_TEST_WORKER ?? 'original') === 'rust',
+      controllerRust: (process.env.GARCON_TEST_CONTROLLER ?? 'rust') === 'rust',
+      workerRust: (process.env.GARCON_TEST_WORKER ?? 'rust') === 'rust',
       controllerCrashTicks: this.#controllerCrashTicks,
       workerCrashTicks: this.#workerCrashTicks,
     });
@@ -816,12 +813,10 @@ export class IntegrationFixture {
       authToken: started.authToken,
       executorId: this.#backend.executorId,
       redactSensitiveDiagnostics: this.#redactSensitiveDiagnostics,
-      traceAfterControllerRestart: true,
       beforeConnect: this.#settleSearchStartup && !observeStartupEvents ? async (client) => {
         await beforeConnect?.(client);
         await settleSearchStartup(started, client);
       } : beforeConnect,
-      traceServerTimeZone: this.#serverEnvironment.TZ,
     });
     this.#clients.set('primary', this.client);
     try {

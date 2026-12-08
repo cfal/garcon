@@ -449,14 +449,35 @@ pub fn validated_current_view(views: &[ViewRecord]) -> LedgerResult<Option<Trans
 }
 
 pub fn rehydrate_connection(entry: &mut ConnectionEntry) -> LedgerResult<()> {
-    *entry.memory.resend.get_mut() = ResendCache::default();
     let current = validated_current_view(&load_views(&entry.db)?)?;
     let ordinal = match &current {
         Some(view) => next_ordinal(&entry.db, view.view_id.as_str())?,
         None => 1,
     };
+    // A rolled-back warm write leaves the committed view and cache intact.
+    if entry.next_ordinal != ordinal
+        || entry.current.as_ref().map(|view| &view.view_id)
+            != current.as_ref().map(|view| &view.view_id)
+    {
+        *entry.memory.resend.get_mut() = ResendCache::default();
+    }
     entry.current = current;
     entry.next_ordinal = ordinal;
+    Ok(())
+}
+
+pub(crate) fn rehydrate_checked_out_connection(entry: &mut ConnectionEntry) -> LedgerResult<()> {
+    rehydrate_connection(entry)?;
+    if let Some(view) = &entry.current
+        && !entry
+            .memory
+            .resend
+            .get_mut()
+            .covers_tip(&view.view_id, entry.next_ordinal - 1)
+        && let Ok(resend) = ResendCache::load(&entry.db, &view.view_id, entry.next_ordinal - 1)
+    {
+        *entry.memory.resend.get_mut() = resend;
+    }
     Ok(())
 }
 

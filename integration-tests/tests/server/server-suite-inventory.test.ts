@@ -1,15 +1,13 @@
 import { expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import fixtureOnlySuites from '../../../parity/suite-fixture-only.json';
-import nativeCounterparts from '../../../parity/suite-native-counterparts.json';
-import { DISTRIBUTION_SERVER_SUITES, selectServerSuites, serverSuiteName, SERVER_TITLE_PLATFORM_LIMITS, SINGLE_RUN_SUITES } from '../../support/server-suite-inventory.js';
+import { DISTRIBUTION_SERVER_SUITES, FIXTURE_ONLY_SUITES, selectServerSuites, serverSuiteName, SERVER_TITLE_PLATFORM_LIMITS, SINGLE_RUN_SUITES } from '../../support/server-suite-inventory.js';
 import { STARTUP_PREFERENCES_EXCEPTIONS } from '../../support/startup-preferences-inventory.js';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const files = [...new Bun.Glob('tests/server/*.test.{ts,js}').scanSync({ cwd: root })];
 
-test('startup preference exceptions are owned by traced server suites', async () => {
+test('startup preference exceptions are owned by server suites', async () => {
   for (const [key, { suite, reason }] of Object.entries(STARTUP_PREFERENCES_EXCEPTIONS)) {
     const file = `tests/server/${suite}.test.ts`;
     expect(files).toContain(file);
@@ -18,7 +16,7 @@ test('startup preference exceptions are owned by traced server suites', async ()
   }
 });
 
-test('server lanes share one inventory and new suites default to runtime parity', () => {
+test('native lanes share an inventory and new suites run on all backends', () => {
   const local = selectServerSuites(files, 'in-process');
   const remote = selectServerSuites(files, 'remote-controller-dials');
   expect(local).toEqual(files.filter(file => !Object.hasOwn(DISTRIBUTION_SERVER_SUITES, serverSuiteName(file))).sort());
@@ -67,8 +65,9 @@ test('server suites without a launch fixture declare their evidence classificati
   ].map(name => `../../support/${name}.js`));
   const transpiler = new Bun.Transpiler({ loader: 'ts' });
   const undeclared: string[] = [];
+  for (const file of Object.keys(FIXTURE_ONLY_SUITES)) expect(files).toContain(file);
   for (const file of files) {
-    if (Object.hasOwn(fixtureOnlySuites, file) || Object.hasOwn(nativeCounterparts, file)) continue;
+    if (Object.hasOwn(FIXTURE_ONLY_SUITES, file)) continue;
     const imports = transpiler.scanImports(await readFile(`${root}/${file}`, 'utf8'));
     if (!imports.some(({ path }) => launchModules.has(path))) undeclared.push(file);
   }

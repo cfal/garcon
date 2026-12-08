@@ -22,25 +22,6 @@ use tokio_util::sync::CancellationToken;
 
 const SESSION: &str = "synthetic-session";
 
-async fn bun_diagnostic(home: &str) -> String {
-    let oracle = tokio::process::Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/history-wire.ts"
-        ))
-        .args([home, home, "diagnostic"])
-        .kill_on_drop(true)
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        oracle.status.success(),
-        "{}",
-        String::from_utf8_lossy(&oracle.stderr)
-    );
-    String::from_utf8(oracle.stdout).unwrap().trim_end().into()
-}
-
 async fn load_error(home: &str, signal: CancellationToken) -> Box<dyn std::error::Error> {
     load_importable_cursor_chat_messages_by_session_id(
         SESSION.into(),
@@ -68,9 +49,7 @@ async fn keeps_real_path_diagnostics_even_if_cancelled() {
         signal.cancel();
         let error = load_error(home, signal.clone()).await;
         assert!(error.is::<std::io::Error>());
-        let original = bun_diagnostic(home).await;
-        assert_eq!(original, "ENOTDIR");
-        assert_eq!(diagnostic_error_code(ErrorInput::Error(&*error)), original);
+        assert_eq!(diagnostic_error_code(ErrorInput::Error(&*error)), "ENOTDIR");
 
         fs::remove_file(parent).unwrap();
         fs::create_dir(parent).unwrap();
@@ -81,9 +60,7 @@ async fn keeps_real_path_diagnostics_even_if_cancelled() {
             assert_eq!(blocked.kind(), std::io::ErrorKind::PermissionDenied);
             let error = load_error(home, signal).await;
             assert!(error.is::<std::io::Error>());
-            let original = bun_diagnostic(home).await;
-            assert_eq!(original, "EACCES");
-            assert_eq!(diagnostic_error_code(ErrorInput::Error(&*error)), original);
+            assert_eq!(diagnostic_error_code(ErrorInput::Error(&*error)), "EACCES");
         }
         fs::set_permissions(parent, fs::Permissions::from_mode(0o700)).unwrap();
     })
@@ -105,9 +82,10 @@ async fn distinguishes_a_range_error_from_cancelled_history_load() {
         drop(db);
         let error = load_error(home, CancellationToken::new()).await;
         assert!(error.is::<garcon_js::InvalidTimeValue>());
-        let original = bun_diagnostic(home).await;
-        assert_eq!(original, "RangeError");
-        assert_eq!(diagnostic_error_code(ErrorInput::Error(&*error)), original);
+        assert_eq!(
+            diagnostic_error_code(ErrorInput::Error(&*error)),
+            "RangeError"
+        );
 
         let signal = CancellationToken::new();
         signal.cancel();
@@ -384,9 +362,17 @@ async fn compare_wire_store(scenario: &str) {
             let root = tempfile::tempdir().unwrap();
             let home = root.path().to_str().unwrap();
             let project = root.path().join("project").to_string_lossy().into_owned();
-            let oracle = tokio::process::Command::new("bun").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracles/history-wire.ts"))
-                .args([home, &project, scenario]).kill_on_drop(true).output().await.unwrap();
-            assert!(oracle.status.success(), "{}", String::from_utf8_lossy(&oracle.stderr));
+            let path = if scenario == "stream" {
+                cursor_stream_json_store_db_path(SESSION, &project, Some(home))
+            } else {
+                cursor_acp_store_db_path(SESSION, Some(home))
+            }.unwrap();
+            let db = store(&path);
+            if scenario == "long" {
+                seed_long_graph(db);
+            } else {
+                seed_wire_graph(&db);
+            }
             let rows = load_importable_cursor_chat_messages_by_session_id(SESSION.into(), project, Some(home.into()), CancellationToken::new());
             let actual = if scenario == "long" {
                 let mut ticks = tokio::time::interval(Duration::from_millis(1));
@@ -402,15 +388,104 @@ async fn compare_wire_store(scenario: &str) {
                 assert!(longest.max(last_tick.elapsed()) < Duration::from_millis(50));
                 rows
             } else { rows.await.unwrap() };
-            assert_eq!(actual.len(), if scenario == "long" { 1000 } else { 5 });
-            let original = String::from_utf8(oracle.stdout).unwrap();
-            let actual = serde_json::to_string(&actual).unwrap();
-            let original = original.trim_end();
-            if actual != original {
-                let first = actual.bytes().zip(original.bytes()).take_while(|(left, right)| left == right).count();
-                panic!("{scenario} differs from Bun at byte {first}; lengths {} vs {}", actual.len(), original.len());
+            if scenario == "long" {
+                assert_eq!(actual.len(), 1000);
+                for (index, message) in actual.iter().enumerate() {
+                    let kind = if index % 2 == 0 { "user-message" } else { "assistant-message" };
+                    let timestamp = if index == 999 {
+                        "2000-01-01T00:00:01.000Z".to_owned()
+                    } else {
+                        format!("2000-01-01T00:00:00.{:03}Z", index + 1)
+                    };
+                    assert_eq!(serde_json::to_string(message).unwrap(), json!({
+                        "timestamp": timestamp,
+                        "content": format!("Synthetic message {index} {}", "generic words ".repeat(10)),
+                        "type": kind
+                    }).to_string(), "row {index}");
+                }
+            } else {
+                assert_eq!(
+                    serde_json::to_string(&actual).unwrap(),
+                    include_str!("../fixtures/history-wire.json").trim_end(),
+                );
             }
     }).await.unwrap();
+}
+
+fn graph_node(db: &rusqlite::Connection, id: &[u8; 32], bytes: &[u8]) {
+    let id = id
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    db.execute(
+        "INSERT INTO blobs (id, data) VALUES (?, ?)",
+        rusqlite::params![id, bytes],
+    )
+    .unwrap();
+}
+
+fn seed_wire_graph(db: &rusqlite::Connection) {
+    let (first, second, root, child) = ([0xaa; 32], [0xbb; 32], [0xcc; 32], [0xdd; 32]);
+    blob(
+        db,
+        &"bb".repeat(32),
+        &json!({"role": "assistant", "timestamp": 123, "content": [
+            {"type": "reasoning", "text": "Synthetic reasoning."},
+            {"type": "tool-call", "toolName": "Read", "toolCallId": "read-synthetic", "args": {"path": "example.txt", "offset": "0b11"}},
+            {"type": "text", "text": "Result."}
+        ]}),
+    );
+    blob(
+        db,
+        &"aa".repeat(32),
+        &json!({"role": "user", "createdAt": "2026-05-22T12:00:00.000Z",
+            "providerOptions": {"cursor": {"requestId": "request-1"}}, "content": [
+            {"type": "user_info", "text": "Hidden."},
+            {"type": "text", "text": "<system_reminder>Metadata</system_reminder><user_query>First prompt</user_query>"}
+        ]}),
+    );
+    graph_node(db, &root, &[&[1][..], &first].concat());
+    graph_node(db, &child, &[&[1, 0x0a, 0x20][..], &root, &second].concat());
+    blob(
+        db,
+        &"ee".repeat(32),
+        &json!({"role": "tool", "content": [
+            {"type": "tool-result", "toolCallId": "read-synthetic", "toolName": "Read",
+             "result": {"success": {"path": "example.txt", "content": "Value.", "totalLines": 1}}}
+        ]}),
+    );
+    blob(
+        db,
+        &"ff".repeat(32),
+        &json!({"role": "system", "content": "Ignored."}),
+    );
+}
+
+fn seed_long_graph(mut db: rusqlite::Connection) {
+    let transaction = db.transaction().unwrap();
+    let mut parent: Option<[u8; 32]> = None;
+    for turn in 0..1000u16 {
+        let mut message_id = [0xaa; 32];
+        message_id[..2].copy_from_slice(&(999 - turn).to_be_bytes());
+        let role = if turn % 2 == 0 { "user" } else { "assistant" };
+        let message = json!({
+            "role": role,
+            "content": format!("Synthetic message {turn} {}", "generic words ".repeat(10)),
+        });
+        graph_node(&transaction, &message_id, message.to_string().as_bytes());
+        let mut id = [0xbb; 32];
+        id[..2].copy_from_slice(&(999 - turn).to_be_bytes());
+        let mut node = vec![1];
+        if let Some(parent) = parent {
+            node.extend([0x0a, 0x20]);
+            node.extend(parent);
+        }
+        node.extend([0x12, 0x20]);
+        node.extend(message_id);
+        graph_node(&transaction, &id, &node);
+        parent = Some(id);
+    }
+    transaction.commit().unwrap();
 }
 
 fn request(home: &str, id: &str) -> AgentHistoryImportRequest {

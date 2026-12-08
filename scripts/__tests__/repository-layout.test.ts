@@ -16,6 +16,7 @@ function trackedFiles(): string[] {
 }
 
 function operationalFile(file: string, layout: ReturnType<typeof checkoutLayout>): boolean {
+  if (/^docs\/rust\/(?:research\/.*|DECISIONS|GLOSSARY)\.md$/.test(file)) return false;
   if (file.endsWith('.md')) {
     const evidence = layout.parityRoot + '/evidence/';
     return !(file.startsWith(evidence) && /^[0-9a-f]{40}\//.test(file.slice(evidence.length)));
@@ -24,7 +25,7 @@ function operationalFile(file: string, layout: ReturnType<typeof checkoutLayout>
   if (['Dockerfile', '.gitignore', '.dockerignore', '.gitattributes', 'eslint.config.js'].includes(file)) return true;
   if (/(?:^|\/)(?:package|tsconfig[^/]*|manifest)\.json$/.test(file) || file === 'bun.lock') return true;
   // The history gates deliberately contain the retired identities.
-  if (/^scripts\/(?:layout-paths|protocol-review-gate|test-debt-gate|repository-layout-checks)\.ts$/.test(file)) return false;
+  if (/^scripts\/(?:layout-paths|protocol-review-gate|repository-layout-checks)\.ts$/.test(file)) return false;
   if (/^scripts\/[^/]+\.[jt]s$/.test(file) || /^integration-tests\/support\/[^/]+\.ts$/.test(file)) return true;
   return file.startsWith(layout.parityRoot + '/')
     && !file.includes('/__tests__/') && /\.(?:ts|sh)$/.test(file);
@@ -154,17 +155,32 @@ test('rejects planted old directory tokens, cwd commands and Markdown links', ()
     'parity/README.md', 'legacy/cli/main.ts', 'rust-toolchain.toml',
   ]);
   expect(targets.filter(site => returned.retired(site.path)).map(site => site.path)).toEqual([
-    'server', 'server/parity/README.md',
+    'server', 'server/parity/README.md', 'legacy/cli/main.ts',
   ]);
 });
 
 test('rejects the former shared directory and package without retiring local common directories', () => {
   const renamed = checkoutLayout(['Cargo.toml', 'contract/package.json']);
   expect(renamed.retired('common/chat-types.ts')).toBe(true);
-  expect(renamed.retired('legacy/server/common/path.ts')).toBe(false);
+  expect(renamed.retired('legacy/server/common/path.ts')).toBe(true);
   expect(renamed.retiredPackage('@garcon/common')).toBe(true);
   expect(renamed.retiredPackage('@garcon/contract')).toBe(false);
   expect(renamed.retiredPackage('@garcon/server-agent-common')).toBe(false);
+});
+
+test('retired trees cannot return and only historical records bypass the path scan', () => {
+  for (const layout of [nested, returned]) {
+    for (const file of ['legacy/server/main.ts', 'legacy/server-agents/claude/package.json',
+      'legacy/cli/main.ts', './legacy/new-file.ts', 'server/legacy/cli/main.ts', 'server/legacy/new-file.ts']) {
+      expect(layout.retired(file), file).toBe(true);
+    }
+  }
+  for (const file of ['docs/rust/research/sqlite.md', 'docs/rust/DECISIONS.md', 'docs/rust/GLOSSARY.md']) {
+    expect(operationalFile(file, returned), file).toBe(false);
+  }
+  expect(operationalFile('docs/rust/README.md', returned)).toBe(true);
+  expect(operationalFile('crates/garcon-test/tests/cases/wire/manifest.json', returned)).toBe(true);
+  expect(operationalFile('crates/garcon-test/tests/fixtures/wire/manifest.json', returned)).toBe(true);
 });
 
 test('rejects planted parent counts without a web build or a Cargo compile', () => {
@@ -250,8 +266,6 @@ test('checks old target operands and ignore entries', () => {
   for (const [file, source] of [['.gitignore', '/target'], ['.github/workflows/example.yml', 'run: target/release/garcon-server']]) {
     expect(liveLayoutSites(file!, source!).some(site => nested.retired(site.path))).toBe(true);
   }
-  expect(liveLayoutSites('server/parity/src/unit-coverage.ts', ".filter((path) => !path.startsWith('target/'))"))
-    .toEqual([]);
 });
 
 test('follows manifest constants, path helper chains and mocked modules', () => {
@@ -275,14 +289,14 @@ test('follows manifest constants, path helper chains and mocked modules', () => 
 test('only recognizes installed modules under an indexed package', () => {
   const scratch = mkdtempSync(join(tmpdir(), 'garcon-layout-modules-'));
   try {
-    const files = ['server/Cargo.toml', 'server/legacy/server/package.json'];
-    for (const path of [...files, 'server/node_modules/pkg/index.js', 'server/legacy/server/node_modules/pkg/index.js']) {
+    const files = ['server/Cargo.toml', 'contract/package.json'];
+    for (const path of [...files, 'server/node_modules/pkg/index.js', 'contract/node_modules/pkg/index.js']) {
       mkdirSync(dirname(join(scratch, path)), { recursive: true });
       writeFileSync(join(scratch, path), '');
     }
-    const inputExists = repositoryInputExists(scratch, files, nested);
+    const inputExists = repositoryInputExists(scratch, files, checkoutLayout(files));
     expect(inputExists({ line: 1, path: 'server/node_modules/pkg/index.js' })).toBe(false);
-    expect(inputExists({ line: 1, path: 'server/legacy/server/node_modules/pkg/index.js' })).toBe(true);
+    expect(inputExists({ line: 1, path: 'contract/node_modules/pkg/index.js' })).toBe(true);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

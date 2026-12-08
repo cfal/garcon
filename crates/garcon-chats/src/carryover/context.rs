@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/carryover/context.ts`.
-
 use std::{error::Error, future::Future, sync::Arc};
 
 use garcon_contract::chat_types::ChatMessage;

@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/git/untracked-patch.ts`.
+//! Ports `server/runtime/git/untracked-patch.ts` (TypeScript reference).
 
 use std::cell::RefCell;
 

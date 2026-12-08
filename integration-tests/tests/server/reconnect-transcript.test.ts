@@ -13,8 +13,7 @@ import {
   UserMessage,
   type ChatMessage,
 } from '../../../contract/chat-types.js';
-import type { LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.js';
-import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
+import { LedgerFixture, type LedgerRowDraft } from '../../support/ledger-fixture.js';
 import {
   assistantContents,
   countUserContent,
@@ -405,7 +404,7 @@ describe('reconnect and transcript stability', () => {
 
       await fixture.restartGarcon({
         beforeStart: async () => {
-          const store = new TranscriptLedgerStore(
+          const store = new LedgerFixture(
             join(fixture.dirs.workspace, 'transcript-ledgers'),
           );
           try {

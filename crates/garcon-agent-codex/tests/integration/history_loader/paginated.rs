@@ -11,7 +11,7 @@ use garcon_interface::{
     errors::AgentIntegrationError, native_message_source::get_native_message_revision_source,
 };
 use serde_json::{Value, json};
-use tokio::{fs, process::Command, task::LocalSet};
+use tokio::{fs, task::LocalSet};
 use tokio_util::sync::CancellationToken;
 
 const ORACLES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracles");
@@ -35,13 +35,7 @@ async fn pagination_and_rollout_evidence_match_bun_for_order_and_failures() {
         }))).collect::<String>();
         fs::write(&rollout, evidence).await.unwrap();
         for mode in ["valid", "ambiguous", "repeated-cursor"] {
-            let expected_trace = root.join(format!("{mode}.original.jsonl"));
             let actual_trace = root.join(format!("{mode}.rust.jsonl"));
-            let oracle = Command::new("bun")
-                .arg(format!("{ORACLES}/paginated-history.ts"))
-                .arg(&binary).arg(&expected_trace).arg(mode).arg(&rollout)
-                .output().await.unwrap();
-            assert!(oracle.status.success(), "{}", String::from_utf8_lossy(&oracle.stderr));
             let create_client = {
                 let binary = binary.to_str().unwrap().to_owned();
                 let trace = actual_trace.to_str().unwrap().to_owned();
@@ -77,15 +71,23 @@ async fn pagination_and_rollout_evidence_match_bun_for_order_and_failures() {
                     json!({"error":error.to_string(),"code":error.code.as_str(),"retryable":error.retryable,"details":error.details})
                 }
             };
-            let expected: Value = garcon_js::json::from_slice(&oracle.stdout).unwrap();
-            assert_eq!(actual, expected, "{mode}");
-            assert_eq!(serde_json::to_vec(&actual).unwrap(), oracle.stdout, "{mode}");
-            let trace = |trace: String| {
-                trace.lines().map(|line| garcon_js::json::from_str::<Value>(line).unwrap())
-                    .filter(|row| matches!(row["method"].as_str(), Some("thread/items/list" | "thread/turns/list")))
-                    .collect::<Vec<_>>()
+            let expected = if mode == "valid" {
+                include_str!("../../fixtures/paginated-history.json").trim_end()
+            } else {
+                r#"{"error":"Codex paginated history is unavailable","code":"TRANSCRIPT_UNAVAILABLE","retryable":true,"details":{"operation":"load-paginated-history","provider":"codex","reason":"provider-error"}}"#
             };
-            assert_eq!(trace(fs::read_to_string(actual_trace).await.unwrap()), trace(fs::read_to_string(expected_trace).await.unwrap()), "{mode}");
+            assert_eq!(serde_json::to_string(&actual).unwrap(), expected, "{mode}");
+            let trace = fs::read_to_string(actual_trace).await.unwrap();
+            let paged: Vec<_> = trace.lines().filter(|line| {
+                let row: Value = garcon_js::json::parse(line).unwrap();
+                matches!(row["method"].as_str(), Some("thread/items/list" | "thread/turns/list"))
+            }).collect();
+            let expected_trace = if mode == "repeated-cursor" {
+                include_str!("../../fixtures/paginated-history-repeated-cursor.jsonl")
+            } else {
+                include_str!("../../fixtures/paginated-history-requests.jsonl")
+            };
+            assert_eq!(paged, expected_trace.lines().collect::<Vec<_>>(), "{mode}");
         }
     }).await;
 }

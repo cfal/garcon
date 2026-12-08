@@ -141,6 +141,7 @@ export interface WorkspaceChatActions {
 	requestShare: (chat: ChatSessionRecord) => void;
 	requestProjectPath: (chat: ChatSessionRecord) => void;
 	requestParent: (chat: ChatSessionRecord) => void;
+	toggleArchive: (chat: ChatSessionRecord) => void;
 	configurePreambles: (chat: ChatSessionRecord, transcriptViewId: string) => void;
 	fork: (chat: ChatSessionRecord) => void;
 	reload: (chat: ChatSessionRecord) => void;

@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 
-const require = createRequire(new URL('../../../legacy/server/package.json', import.meta.url));
+const require = createRequire(import.meta.url);
 const mime = require('mime-types') as {
   types: Record<string, string>;
   lookup(path: string): string | false;

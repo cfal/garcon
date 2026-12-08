@@ -95,6 +95,10 @@ struct Shared<R, E> {
 impl<R, E> Drop for Shared<R, E> {
     fn drop(&mut self) {
         self.retired.cancel();
+        self.sender.get_mut().take();
+        if let Some(thread) = self.thread.get_mut().take() {
+            let _ = thread.join();
+        }
     }
 }
 
@@ -329,4 +333,31 @@ async fn cancelled(signal: Option<&CancellationToken>) {
     } else {
         pending::<()>().await
     }
+}
+
+#[cfg(test)]
+#[test]
+fn dropping_the_worker_joins_a_live_sqlite_connection() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::sync_channel,
+    };
+
+    let closed = Arc::new(AtomicBool::new(false));
+    let (opened, ready) = sync_channel(1);
+    let worker = SearchWorker::<(), ()>::spawn("held-search-worker", 0, "timeout", {
+        let closed = closed.clone();
+        move |mut commands, _| {
+            let db = rusqlite::Connection::open_in_memory().unwrap();
+            opened.send(()).unwrap();
+            assert!(commands.blocking_recv().is_none());
+            db.close().unwrap();
+            closed.store(true, Ordering::Release);
+        }
+    })
+    .unwrap();
+    ready.recv_timeout(Duration::from_secs(5)).unwrap();
+    drop(worker);
+    assert!(closed.load(Ordering::Acquire));
 }

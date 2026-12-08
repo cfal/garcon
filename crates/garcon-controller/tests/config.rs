@@ -1,7 +1,6 @@
 #![cfg(not(windows))]
 
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::process::Command;
 
 use garcon_cases::{CaseError, replay, round_tripped};
@@ -275,6 +274,80 @@ fn freezes_initialized_config_and_resolves_the_process_home_against_cwd() {
 }
 
 #[test]
+fn needs_an_explicit_config_root_when_home_is_missing() {
+    let parse = |args: &[&str], variables: &[(&str, &str)], process_home: &str| {
+        parse_server_config(
+            &owned_args(args),
+            &ConfigEnvironment {
+                variables: &variables
+                    .iter()
+                    .map(|(key, value)| ((*key).into(), (*value).into()))
+                    .collect(),
+                server_root: "/fixture/install",
+                process_home,
+            },
+        )
+    };
+    let process_home = "/fixture/process-home";
+    let unset = parse(&[], &[], process_home).unwrap();
+    let empty = parse(&[], &[("HOME", "")], process_home).unwrap();
+    assert_eq!(unset, empty);
+    assert_eq!(unset.config_dir, "/fixture/process-home/.garcon");
+
+    for (variables, home) in [
+        (&[][..], ""),
+        (&[("HOME", "")][..], ""),
+        (&[][..], " \t"),
+        (&[("HOME", "")][..], " \t"),
+        (
+            &[("HOME", " \t"), ("USERPROFILE", "/fixture/profile")][..],
+            "/fixture/process-home",
+        ),
+    ] {
+        let error = parse(&[], variables, home).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("set HOME or specify --config-dir")
+        );
+        let config = parse(&["--config-dir=/fixture/config"], variables, home).unwrap();
+        assert_eq!(config.workspace_dir, "/fixture/config/workspace-default");
+    }
+    let config = parse(
+        &[
+            "--config-dir=/fixture/config",
+            "--workspace-dir=/fixture/workspace",
+        ],
+        &[],
+        "",
+    )
+    .unwrap();
+    assert_eq!(config.config_dir, "/fixture/config");
+    assert_eq!(config.workspace_dir, "/fixture/workspace");
+    assert_eq!(config.home_directory_path, "/fixture/config");
+    assert_eq!(config.project_base_path, "/fixture/config");
+    let config = parse(&[], &[("GARCON_CONFIG_DIR", "/fixture/config")], "").unwrap();
+    assert_eq!(config.workspace_dir, "/fixture/config/workspace-default");
+}
+
+#[test]
+fn rejects_explicitly_blank_project_bases() {
+    for blank in ["", " \t"] {
+        for result in [
+            configure(&["--project-base-dir", blank], &[]),
+            configure(&[], &[("GARCON_PROJECT_BASE_DIR", blank)]),
+        ] {
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("--project-base-dir")
+            );
+        }
+    }
+}
+
+#[test]
 fn validates_websocket_client_limits_during_initialization() {
     for invalid in ["many", "-1", "NaN"] {
         let error = configure(&[], &[("GARCON_MAX_WS_CLIENTS", invalid)]).unwrap_err();
@@ -343,28 +416,17 @@ fn help_is_only_for_the_controller_and_names_the_native_binaries() {
         help_text(ServerBinary::ControllerOnly),
         format!("Garcon Server\n\nUsage:\n  garcon-controller [options]\n\n{HELP_OPTIONS}")
     );
-    // Native has no discovery URL override, and the bind option no longer names Bun.
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let original = Command::new("bun")
-        .args(["legacy/server/main.ts", "--help"])
-        .current_dir(root)
+    let output = Command::new(env!("CARGO_BIN_EXE_garcon-controller"))
+        .arg("--help")
         .output()
         .unwrap();
-    assert!(original.status.success());
-    assert!(original.stderr.is_empty());
-    let original = String::from_utf8(original.stdout).unwrap();
-    let (_, options) = original.split_once("\n\nOptions:\n").unwrap();
-    let original_options = format!("Options:\n{options}");
-    let original_bind = "  --bind-address <host-or-ip>    Bind hostname/address for Bun server.\n";
-    let native_bind = "  --bind-address <host-or-ip>    Bind hostname/address.\n";
-    let removed_origin = "  --runtime-origin <origin>      Origin published for CLI discovery when a front door owns the listener.\n";
-    assert_eq!(original_options.matches(original_bind).count(), 1);
-    assert_eq!(original_options.matches(removed_origin).count(), 1);
-    assert_eq!(HELP_OPTIONS.matches(native_bind).count(), 1);
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let output = String::from_utf8(output.stdout).unwrap();
     assert_eq!(
-        original_options
-            .replace(original_bind, native_bind)
-            .replace(removed_origin, ""),
-        HELP_OPTIONS
+        output.trim_end(),
+        help_text(ServerBinary::ControllerOnly).trim_end()
     );
+    assert!(output.contains("  --bind-address <host-or-ip>    Bind hostname/address."));
+    assert!(!output.contains("--runtime-origin"));
 }

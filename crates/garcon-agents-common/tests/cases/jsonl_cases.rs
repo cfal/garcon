@@ -1,4 +1,4 @@
-//! Replays the unit cases recorded from `legacy/server-agents/common/src/lib/jsonl.ts`.
+//! Replays the unit cases recorded from `server-agents/common/src/lib/jsonl.ts` (TypeScript reference).
 
 use garcon_agents_common::jsonl::{JsonlLineResult, parse_first_jsonl_value};
 use garcon_cases::{CaseError, replay, text};

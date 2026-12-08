@@ -5,7 +5,7 @@ import { parseHttpTicketMutationRequest, parseTicketMutationPayload, parseMarkup
 import { parseTicketCommentsQuery, parseTicketHistoryQuery, parseTicketListQuery, parseTicketReadQuery, ticketQueryParams } from '../ticket-query.js';
 import { ticketBody, ticketCommentBody, ticketId, ticketLabels, ticketProject, ticketRef, ticketTitle, ticketUuid,
   parseTicketAssigneeQuery } from '../ticket-validation.js';
-import { TICKET_ERROR_POLICY } from '../../legacy/server/common/ticket-error.js';
+import { parseTicketErrorCode } from '../garcon-ticket-result.js';
 import { parseTicket, parseTicketActivity, parseTicketComment, parseTicketWriteResult } from '../ticket-records.js';
 
 const REQUEST = '11111111-1111-4111-8111-111111111111';
@@ -13,7 +13,19 @@ const STORE = '33333333-3333-4333-8333-333333333333';
 
 describe('ticket contracts', () => {
   test('registers all wire codes centrally', () => {
-    for (const code of Object.keys(TICKET_ERROR_POLICY)) expect(ERROR_CODES).toContain(code);
+    const codes = ERROR_CODES.filter(code => code.startsWith('TICKET_'));
+    expect(codes.toSorted()).toEqual([
+      'TICKET_ALREADY_CLAIMED', 'TICKET_CHAT_NOT_FOUND', 'TICKET_COLLECTION_CHANGED',
+      'TICKET_COMMANDS_DISABLED', 'TICKET_COMMENT_NOT_FOUND', 'TICKET_COMMENT_REVISION_CONFLICT',
+      'TICKET_FORBIDDEN', 'TICKET_INTERNAL_ERROR', 'TICKET_INVALID_TRANSITION', 'TICKET_LIMIT_REACHED',
+      'TICKET_NOT_FOUND', 'TICKET_PROJECT_UNAVAILABLE', 'TICKET_RELATIONSHIP_CYCLE',
+      'TICKET_REQUEST_CONFLICT', 'TICKET_REQUEST_TOO_LARGE', 'TICKET_RESULT_TOO_LARGE',
+      'TICKET_REVISION_CONFLICT', 'TICKET_SOURCE_UNAVAILABLE', 'TICKET_STORAGE_UNAVAILABLE',
+      'TICKET_STORE_CHANGED', 'TICKET_UNAUTHORIZED', 'TICKET_VALIDATION_FAILED',
+    ]);
+    for (const code of codes) expect(parseTicketErrorCode(code)).toBe(code);
+    expect(() => parseTicketErrorCode('TICKET_UNKNOWN')).toThrow();
+    expect(() => parseTicketErrorCode(ERROR_CODES.find(code => !code.startsWith('TICKET_')))).toThrow();
   });
 
   test('separates transport envelopes and preserves omitted markup project', () => {

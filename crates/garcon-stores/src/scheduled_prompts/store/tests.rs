@@ -315,33 +315,11 @@ async fn both_implementations_read_each_others_writes() {
         store.init().await.unwrap();
         store.create(prompt("a", FIRST), 0).await.unwrap();
         store.create(prompt("b", SECOND), 1).await.unwrap();
-        let run_bun = |action| {
-            let mut command = tokio::process::Command::new("bun");
-            command
-                .arg(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/tests/oracles/scheduled-prompt-store.ts"
-                ))
-                .args([workspace_path(&workspace), action])
-                .env("GARCON_LOG_LEVEL", "silent")
-                .kill_on_drop(true);
-            async move {
-                let result = command.output().await.unwrap();
-                assert!(
-                    result.status.success(),
-                    "{}",
-                    String::from_utf8_lossy(&result.stderr)
-                );
-                String::from_utf8(result.stdout)
-                    .unwrap()
-                    .trim_end()
-                    .to_owned()
-            }
-        };
-        assert_eq!(run_bun("read").await, snapshot(&store).to_string());
-        let written_by_bun = run_bun("reorder").await;
+        assert_eq!(snapshot(&store).to_string(), r#"{"revision":2,"prompts":[{"id":"a","enabled":true,"schedule":{"type":"once","nextRunAt":"2030-01-01T23:59:00.000Z"},"target":{"type":"new-chat","agentId":"codex","projectPath":"/synthetic","model":"model","apiProviderId":"a","modelEndpointId":null,"modelProtocol":null,"permissionMode":"default","thinkingMode":"none","agentSettingsById":{},"tags":[],"preambleChoice":{"mode":"defaults"}},"prompt":"Synthetic prompt","createdAt":"2030-01-01T23:59:00.000Z","updatedAt":"2030-01-01T23:59:00.000Z"},{"id":"b","enabled":true,"schedule":{"type":"once","nextRunAt":"2030-01-02T00:00:00.000Z"},"target":{"type":"new-chat","agentId":"codex","projectPath":"/synthetic","model":"model","apiProviderId":"b","modelEndpointId":null,"modelProtocol":null,"permissionMode":"default","thinkingMode":"none","agentSettingsById":{},"tags":[],"preambleChoice":{"mode":"defaults"}},"prompt":"Synthetic prompt","createdAt":"2030-01-01T23:59:00.000Z","updatedAt":"2030-01-01T23:59:00.000Z"}]}"#);
+        store.reorder(&["b".into(), "a".into()], 2).await.unwrap();
+        assert_eq!(fs::read_to_string(&store.file_path).await.unwrap(), include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/scheduled-prompts-v3.json")));
         store.init().await.unwrap();
-        assert_eq!(written_by_bun, snapshot(&store).to_string());
+        assert_eq!(snapshot(&store).to_string(), r#"{"revision":3,"prompts":[{"id":"b","enabled":true,"schedule":{"type":"once","nextRunAt":"2030-01-02T00:00:00.000Z"},"target":{"type":"new-chat","agentId":"codex","projectPath":"/synthetic","model":"model","apiProviderId":"b","modelEndpointId":null,"modelProtocol":null,"permissionMode":"default","thinkingMode":"none","agentSettingsById":{},"tags":[],"preambleChoice":{"mode":"defaults"}},"prompt":"Synthetic prompt","createdAt":"2030-01-01T23:59:00.000Z","updatedAt":"2030-01-01T23:59:00.000Z"},{"id":"a","enabled":true,"schedule":{"type":"once","nextRunAt":"2030-01-01T23:59:00.000Z"},"target":{"type":"new-chat","agentId":"codex","projectPath":"/synthetic","model":"model","apiProviderId":"a","modelEndpointId":null,"modelProtocol":null,"permissionMode":"default","thinkingMode":"none","agentSettingsById":{},"tags":[],"preambleChoice":{"mode":"defaults"}},"prompt":"Synthetic prompt","createdAt":"2030-01-01T23:59:00.000Z","updatedAt":"2030-01-01T23:59:00.000Z"}]}"#);
         assert_eq!(store.revision(), 3);
         assert_eq!(
             store

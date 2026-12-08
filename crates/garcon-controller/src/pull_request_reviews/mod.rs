@@ -20,7 +20,7 @@ pub mod setup_worker;
 pub mod storage;
 
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 
 #[async_trait(?Send)]
 pub trait GhServiceSource {

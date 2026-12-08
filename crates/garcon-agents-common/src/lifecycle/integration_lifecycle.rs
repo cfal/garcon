@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/lifecycle/integration-lifecycle.ts`.
+//! Ports `server-agents/common/src/lifecycle/integration-lifecycle.ts` (TypeScript reference).
 
 use std::cell::Cell;
 

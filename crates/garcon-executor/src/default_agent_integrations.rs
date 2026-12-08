@@ -1,4 +1,4 @@
-//! The worker's provider roster. Ports `legacy/server/runtime/agents/default-agent-integrations.ts`.
+//! The worker's provider roster. Ports `server/runtime/agents/default-agent-integrations.ts` (TypeScript reference).
 
 use garcon_agent_claude::ClaudeAgentIntegration;
 use garcon_agent_direct_anthropic_compatible::DirectAnthropicCompatibleIntegration;
@@ -238,17 +238,6 @@ mod tests {
                             .await
                             .unwrap();
                         assert_eq!(native, expected, "{id}: {name}");
-                        let original = tokio::process::Command::new("bun")
-                            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracles/native-activity.ts"))
-                            .arg(id)
-                            .arg(&path)
-                            .output()
-                            .await
-                            .unwrap();
-                        assert!(original.status.success(), "{}", String::from_utf8_lossy(&original.stderr));
-                        let original: AgentNativeActivityResult =
-                            garcon_js::json::from_slice(&original.stdout).unwrap();
-                        assert_eq!(native, original, "{id}: {name}");
                     }
                 }
             })

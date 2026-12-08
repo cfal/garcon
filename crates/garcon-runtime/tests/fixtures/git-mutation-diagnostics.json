@@ -1,0 +1,1 @@
+[{"success":true,"output":"<truncated-output>","commitScope":"whole-index","indexSynchronized":true,"executorId":"local","instanceId":"serving-test","diagnostics":{"phases":[],"commands":[]},"outputTruncated":true},{"success":true,"executorId":"local","instanceId":"serving-test","diagnostics":{"phases":[],"commands":[]},"outputTruncated":true}]

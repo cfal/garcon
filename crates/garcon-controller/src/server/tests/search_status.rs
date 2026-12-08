@@ -2,8 +2,6 @@ use std::{
     future::Future,
     io::{Read, Write},
     net::{SocketAddr, TcpStream as BlockingSocket},
-    path::Path,
-    process::Command,
     task::Poll,
     time::Duration,
 };
@@ -291,31 +289,9 @@ async fn assert_startup_status_order(held_database: Option<HeldDatabase>) {
             });
             controller.shutdown().await.unwrap();
 
-            // The original orders the same attachments by holding its coalescing timer.
-            let original = Command::new("bun")
-                .arg(
-                    Path::new(env!("CARGO_MANIFEST_DIR"))
-                        .join("tests/oracles/startup-search-status.ts"),
-                )
-                .output()
-                .unwrap();
-            assert!(
-                original.status.success(),
-                "{}",
-                String::from_utf8_lossy(&original.stderr)
-            );
-            let stdout = String::from_utf8(original.stdout).unwrap();
-            let result = stdout
-                .trim_end()
-                .lines()
-                .next_back()
-                .unwrap()
-                .strip_prefix("RESULT ")
-                .unwrap();
             assert_eq!(
-                garcon_js::json::from_str::<Value>(result).unwrap(),
                 native,
-                "original and native disagree about the startup search status"
+                json!({"before":"disabled","beforeRepeats":false,"after":0,"lateSocketPong":true})
             );
         })
         .await;

@@ -1,10 +1,10 @@
-//! Ports `legacy/server/controller/chats/carryover/compaction.ts`.
-
-use std::{error::Error, rc::Rc, sync::Arc};
+use std::{borrow::Cow, error::Error, rc::Rc, sync::Arc};
 
 use async_trait::async_trait;
 use garcon_base::{
-    domain_error::DomainError,
+    domain_error::{DomainError, as_domain_error},
+    errors::{abort_error, is_abort_error, is_timeout_error},
+    executor_disconnect::as_agent_call_error,
     generation_limits::{GENERATION_PROVIDER_TIMEOUT_MS, create_generation_request_signal},
     log::{Logger, create_logger},
 };
@@ -19,6 +19,7 @@ use garcon_contract::{
     settings::{AgentSwitchCompactionUiSettings, GenerationSelectionUiSettings},
     transcript_seed::CARRYOVER_INJECTION_MAX_CHARS,
 };
+use garcon_interface::errors::AgentIntegrationError;
 use garcon_js::trim;
 use tokio_util::sync::CancellationToken;
 
@@ -167,7 +168,8 @@ impl CarryOverCompactionService {
             .deps
             .fitting
             .assess_carryover(Arc::clone(&input.messages), input.signal)
-            .await?
+            .await
+            .map_err(|error| compaction_work_failure(input, "assess-history", error))?
         {
             CarryoverAssessment::NoHistory => return Ok(CarryOverOutcome::NoHistory),
             CarryoverAssessment::Complete { context } => {
@@ -192,12 +194,13 @@ impl CarryOverCompactionService {
             }
             Err(error) => {
                 check_signal(input.signal)?;
-                return Err(compaction_unavailable(
-                    input.operation,
-                    &format!("the configured model could not be resolved ({error})"),
-                    DEFAULT_ADVICE,
-                )
-                .into());
+                log_failure(input, None, "model-selection", error.as_ref());
+                let reason = if is_timeout_error(error.as_ref()) {
+                    "the configured model could not be resolved (The operation timed out.)"
+                } else {
+                    "the configured model could not be resolved"
+                };
+                return Err(compaction_unavailable(input.operation, reason, DEFAULT_ADVICE).into());
             }
         };
         if self
@@ -225,7 +228,10 @@ impl CarryOverCompactionService {
                 input.signal,
             )
         };
-        let (first_prompt, first_budget) = match fit(None).await? {
+        let (first_prompt, first_budget) = match fit(None)
+            .await
+            .map_err(|error| compaction_work_failure(input, "fit-prompt", error))?
+        {
             CompactionPromptFit::Fitted {
                 prompt,
                 entry_budget_tokens,
@@ -235,27 +241,25 @@ impl CarryOverCompactionService {
             }
         };
         let mut first_prompt = Some(first_prompt);
-        let mut last_failure: Box<dyn Error> =
-            std::io::Error::other("Compaction did not run").into();
+        const QUERY_FAILURE: &str = "the compaction query could not be completed";
+        let mut last_failure = Cow::Borrowed(QUERY_FAILURE);
         for attempt in 0..COMPACTION_QUERY_ATTEMPTS {
             check_signal(input.signal)?;
-            let (prompt, entry_budget_tokens) = if let Some(prompt) = first_prompt.take() {
+            let prompt = if let Some(prompt) = first_prompt.take() {
                 if let Some(started) = input.on_compaction_started {
                     started()?;
                 } else if let Some(started) = &self.deps.on_compaction_started {
                     started(input.chat_id)?;
                 }
-                (prompt, first_budget)
+                prompt
             } else {
-                match fit(Some(reduced_compaction_entry_budget(first_budget))).await? {
-                    CompactionPromptFit::Fitted {
-                        prompt,
-                        entry_budget_tokens,
-                    } => (prompt, entry_budget_tokens.0),
+                match fit(Some(reduced_compaction_entry_budget(first_budget)))
+                    .await
+                    .map_err(|error| compaction_work_failure(input, "fit-reduced-prompt", error))?
+                {
+                    CompactionPromptFit::Fitted { prompt, .. } => prompt,
                     CompactionPromptFit::Unavailable { .. } => {
-                        last_failure =
-                            std::io::Error::other("the reduced compaction prompt does not fit")
-                                .into();
+                        last_failure = Cow::Borrowed("the reduced compaction prompt does not fit");
                         break;
                     }
                 }
@@ -270,11 +274,14 @@ impl CarryOverCompactionService {
                         CARRYOVER_COMPACTION_TIMEOUT_MS,
                         input.signal,
                     )
-                    .await?;
+                    .await
+                    .map_err(|error| ("provider-query", error))?;
                 let summary = tokio::task::spawn_blocking(move || {
                     validate_compaction_summary(&raw).map(str::to_owned)
                 })
-                .await??;
+                .await
+                .map_err(|error| ("summary-worker", Box::new(error) as Box<dyn Error>))?
+                .map_err(|error| ("summary-validation", Box::new(error) as Box<dyn Error>))?;
                 let context = self
                     .deps
                     .fitting
@@ -283,24 +290,89 @@ impl CarryOverCompactionService {
                         summary.clone(),
                         input.signal,
                     )
-                    .await?;
-                Ok::<_, Box<dyn Error>>(CarryOverOutcome::Compacted { context, summary })
+                    .await
+                    .map_err(|error| ("summary-projection", error))?;
+                Ok(CarryOverOutcome::Compacted { context, summary })
             }
             .await;
             match result {
                 Ok(outcome) => return Ok(outcome),
-                Err(error) => {
+                Err((stage, error)) => {
                     check_signal(input.signal)?;
-                    create_logger("chats:carryover-compaction").warn(&format!(
-                        "Compaction attempt failed: chatId={} attempt={} contextWindowTokens={context_window_tokens} entryBudgetTokens={entry_budget_tokens} reason={error}",
-                        input.chat_id, attempt + 1,
-                    ));
-                    last_failure = error;
+                    log_failure(
+                        input,
+                        Some((&selection, attempt + 1)),
+                        stage,
+                        error.as_ref(),
+                    );
+                    last_failure = error
+                        .downcast_ref::<CompactionSummaryError>()
+                        .map_or(Cow::Borrowed(QUERY_FAILURE), |summary| {
+                            Cow::Owned(summary.to_string())
+                        });
                 }
             }
         }
-        Err(compaction_failed(input.operation, last_failure).into())
+        Err(compaction_failed(input.operation, &last_failure).into())
     }
+}
+
+fn log_failure(
+    input: &CarryOverCompactionInput<'_>,
+    query: Option<(&CompactionSelection, usize)>,
+    stage: &str,
+    error: &(dyn Error + 'static),
+) {
+    let operation = match input.operation {
+        CarryOverCompactionOperation::AgentSwitch => "agent-switch",
+        CarryOverCompactionOperation::FreshStart => "fresh-start",
+    };
+    let (provider, attempt) = query.map_or(("-", 0), |(selection, attempt)| {
+        (selection.agent_id.as_str(), attempt)
+    });
+    let (class, code, status) = if let Some(error) = as_agent_call_error(error) {
+        ("executor-call", error.code.as_str(), 0)
+    } else if let Some(error) = error.downcast_ref::<AgentIntegrationError>() {
+        ("provider", error.code.as_str(), 0)
+    } else if let Some(error) = as_domain_error(error) {
+        ("domain", error.code.as_str(), error.status)
+    } else if let Some(error) = error.downcast_ref::<CompactionSummaryError>() {
+        ("invalid-summary", error.code(), 0)
+    } else if is_timeout_error(error) {
+        ("timeout", "TIMEOUT", 0)
+    } else {
+        ("unexpected", "UNKNOWN", 0)
+    };
+    create_logger("chats:carryover-compaction").warn(&format!(
+        "Compaction failed: operation={operation} stage={stage} provider={provider} chatId={} attempt={attempt} class={class} code={code} status={status}",
+        input.chat_id,
+    ));
+}
+
+fn compaction_work_failure(
+    input: &CarryOverCompactionInput<'_>,
+    stage: &str,
+    error: Box<dyn Error>,
+) -> Box<dyn Error> {
+    if is_abort_error(error.as_ref()) {
+        return abort_error();
+    }
+    log_failure(input, None, stage, error.as_ref());
+    if let Some(domain) = as_domain_error(error.as_ref()) {
+        let message = if domain.code == ErrorCode::TRANSCRIPT_WORK_BUSY {
+            "Transcript compaction capacity is full. Try again later."
+        } else {
+            "Transcript compaction could not prepare history."
+        };
+        return DomainError::new(domain.code, message, domain.status, domain.retryable).into();
+    }
+    DomainError::new(
+        ErrorCode::INTERNAL_ERROR,
+        "Internal server error",
+        500,
+        true,
+    )
+    .into()
 }
 
 #[async_trait(?Send)]
@@ -328,6 +400,17 @@ pub enum CompactionSummaryError {
         "Agent-switch compaction returned a summary larger than {CHAT_ROW_CONTENT_MAX_BYTES} UTF-8 bytes"
     )]
     TooLarge,
+}
+
+impl CompactionSummaryError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Framing => "SUMMARY_FRAMING",
+            Self::Empty => "SUMMARY_EMPTY",
+            Self::Multiple => "SUMMARY_MULTIPLE",
+            Self::TooLarge => "SUMMARY_TOO_LARGE",
+        }
+    }
 }
 
 fn validate_compaction_summary(raw: &str) -> Result<&str, CompactionSummaryError> {
@@ -429,16 +512,16 @@ fn compaction_unavailable(
     )
 }
 
-fn compaction_failed(
-    operation: CarryOverCompactionOperation,
-    failure: Box<dyn Error>,
-) -> DomainError {
+fn compaction_failed(operation: CarryOverCompactionOperation, reason: &str) -> DomainError {
     let outcome = did_not_start(operation);
     DomainError::new(
         ErrorCode::CARRYOVER_COMPACTION_FAILED,
-        format!("Agent-switch compaction failed after two attempts ({failure}). {outcome} Try again, reduce the configured context window, or choose a different compaction model in Settings."),
-        502, true,
-    ).with_cause(failure)
+        format!(
+            "Agent-switch compaction failed after two attempts ({reason}). {outcome} Try again, reduce the configured context window, or choose a different compaction model in Settings."
+        ),
+        502,
+        true,
+    )
 }
 
 #[cfg(test)]

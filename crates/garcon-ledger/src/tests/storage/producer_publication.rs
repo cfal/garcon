@@ -1,4 +1,4 @@
-use std::{cell::Cell, future::ready, path::Path, process::Command, rc::Rc, time::Instant};
+use std::{cell::Cell, future::ready, path::Path, rc::Rc, time::Instant};
 
 use crate::{
     codec::StoredLedgerRow,
@@ -96,33 +96,16 @@ async fn native(root: &Path, write: bool) -> String {
     serde_json::to_string(&ObservedPublication { stored, visible }).unwrap()
 }
 
-fn bun(root: &Path, mode: &str) -> String {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/producer-publication-oracle.ts"
-        ))
-        .arg(mode)
-        .arg(root)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    eprint!("{}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8(output.stdout).unwrap().trim_end().into()
-}
-
 #[tokio::test]
 async fn command_evidence_stays_private_on_ledgers_written_by_either_runtime() {
-    let original = tempfile::tempdir().unwrap();
-    let expected = bun(original.path(), "write");
-    assert_eq!(native(original.path(), false).await, expected);
-    let port = tempfile::tempdir().unwrap();
-    assert_eq!(native(port.path(), true).await, expected);
-    assert_eq!(bun(port.path(), "read"), expected);
+    let root = tempfile::tempdir().unwrap();
+    let expected = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/producer-publication-oracle-write.json"
+    ))
+    .trim_end();
+    assert_eq!(native(root.path(), true).await, expected);
+    assert_eq!(native(root.path(), false).await, expected);
 }
 
 struct CommandLedger {

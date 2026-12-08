@@ -11,7 +11,7 @@ use garcon_agent_pi::{
 };
 use garcon_interface::{host::AgentEnvironmentReader, resources::ExecutorResult};
 use serde_json::{Value, json};
-use tokio::{process::Command, task::LocalSet};
+use tokio::task::LocalSet;
 
 // The name is nowhere on the PATH of a test machine.
 const MISSING_NAME: &str = "garcon-pi-missing-7c2f4a";
@@ -26,25 +26,6 @@ impl AgentEnvironmentReader for Environment {
             _ => None,
         })
     }
-}
-
-async fn original(binary: &str, directory: &Path) -> Value {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/missing-binary.ts"
-        ))
-        .arg(binary)
-        .arg(directory)
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    garcon_js::json::from_slice(&output.stdout).unwrap()
 }
 
 async fn port(binary: &str, directory: &Path) -> Value {
@@ -76,21 +57,28 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
         .run_until(async {
             let directory = tempfile::tempdir().unwrap();
             let missing_path = directory.path().join("missing-pi");
-            for binary in [MISSING_NAME, missing_path.to_str().unwrap()] {
+            for (binary, expected) in [
+                (
+                    MISSING_NAME,
+                    format!("Executable not found in $PATH: \"{MISSING_NAME}\""),
+                ),
+                (
+                    missing_path.to_str().unwrap(),
+                    format!(
+                        "ENOENT: no such file or directory, posix_spawn '{}'",
+                        missing_path.display()
+                    ),
+                ),
+            ] {
                 assert_eq!(
                     port(binary, directory.path()).await,
-                    original(binary, directory.path()).await,
+                    json!({
+                        "status": { "authenticated": false, "canReauth": false, "label": expected },
+                        "failure": expected,
+                    }),
                     "{binary}"
                 );
             }
-            let missing = original(MISSING_NAME, directory.path()).await;
-            assert_eq!(
-                missing,
-                json!({
-                    "status": { "authenticated": false, "canReauth": false, "label": format!("Executable not found in $PATH: \"{MISSING_NAME}\"") },
-                    "failure": format!("Executable not found in $PATH: \"{MISSING_NAME}\""),
-                })
-            );
         })
         .await;
 }

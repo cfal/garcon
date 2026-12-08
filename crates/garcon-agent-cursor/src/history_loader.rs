@@ -182,24 +182,44 @@ pub fn cursor_store_db_path(
         .map_err(|error| error as Box<dyn Error>)
 }
 
+pub(crate) async fn cursor_store_db_path_async(
+    id: &str,
+    project_path: &str,
+    cursor_home: Option<&str>,
+) -> ExecutorResult<String> {
+    let acp = cursor_acp_store_db_path(id, cursor_home).map_err(|error| error as Box<dyn Error>)?;
+    if source_exists(tokio::fs::symlink_metadata(&acp).await)? {
+        return Ok(acp);
+    }
+    let stream = cursor_stream_json_store_db_path(id, project_path, cursor_home)
+        .map_err(|error| error as Box<dyn Error>)?;
+    Ok(
+        if source_exists(tokio::fs::symlink_metadata(&stream).await)? {
+            stream
+        } else {
+            acp
+        },
+    )
+}
+
 fn resolve_cursor_store_db_path(
     id: &str,
     project_path: &str,
     cursor_home: Option<&str>,
 ) -> HistoryResult<String> {
     let acp = cursor_acp_store_db_path(id, cursor_home)?;
-    if source_exists(&acp)? {
+    if source_exists(fs::symlink_metadata(&acp))? {
         return Ok(acp);
     }
     let stream = cursor_stream_json_store_db_path(id, project_path, cursor_home)?;
-    if source_exists(&stream)? {
+    if source_exists(fs::symlink_metadata(&stream))? {
         return Ok(stream);
     }
     Ok(acp)
 }
 
-fn source_exists(path: &str) -> std::io::Result<bool> {
-    match fs::symlink_metadata(path) {
+fn source_exists(metadata: std::io::Result<fs::Metadata>) -> std::io::Result<bool> {
+    match metadata {
         Ok(_) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),

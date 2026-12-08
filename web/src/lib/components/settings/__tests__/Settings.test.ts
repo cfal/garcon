@@ -15,6 +15,7 @@ import { NotificationsStore } from '$lib/stores/notifications.svelte';
 import { makeReviewsSnapshot } from '$lib/components/pr/__tests__/pull-request-reviews-fixture';
 import type { PullRequestReviewsSnapshot } from '$shared/pull-request-reviews';
 import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence';
+import { HOVER_CAPABLE_MEDIA_QUERY } from '$lib/layout/desktop-layout';
 
 vi.mock('$lib/api/settings.js', () => ({
 	beginTelegramRecipientLink: vi.fn(),
@@ -397,6 +398,106 @@ describe('Settings', () => {
 		}
 	});
 
+	function stubHoverCapability(canHover: boolean): void {
+		vi.stubGlobal(
+			'matchMedia',
+			vi.fn(
+				(media: string) =>
+					({
+						media,
+						matches: media === HOVER_CAPABLE_MEDIA_QUERY && canHover,
+						addEventListener: () => undefined,
+						removeEventListener: () => undefined,
+					}) satisfies Pick<
+						MediaQueryList,
+						'media' | 'matches' | 'addEventListener' | 'removeEventListener'
+					>,
+			),
+		);
+	}
+
+	it.each([true, false])(
+		'places chat sidebar auto-hide and docking under Appearance with hover %s',
+		async (canHover) => {
+			stubHoverCapability(canHover);
+			localStorage.removeItem(LOCAL_STORAGE_KEYS.localSettings);
+			const appShell = createAppShellStore();
+			appShell.openSettings('behavior');
+			const onLocalSet = vi.fn();
+			const onLocalToggle = vi.fn();
+			const rendered = render(SettingsTestHost, {
+				appShell,
+				remoteSettings: new RemoteSettingsStore(),
+				onLocalSet,
+				onLocalToggle,
+			});
+			try {
+				const search = screen.getByRole('searchbox', { name: 'Search settings' });
+				await fireEvent.input(search, { target: { value: 'chat sidebar' } });
+				expect(
+					screen.getByRole('button', { name: 'Dock chat sidebar on the right Appearance' }),
+				).toBeTruthy();
+				await fireEvent.click(
+					screen.getByRole('button', { name: 'Auto-hide chat sidebar Appearance' }),
+				);
+				const autohide = screen.getByRole('switch', { name: 'Auto-hide chat sidebar' });
+				const dock = screen.getByRole('switch', { name: 'Dock chat sidebar on the right' });
+				expect(autohide.getAttribute('aria-checked')).toBe('false');
+				expect(dock.getAttribute('aria-checked')).toBe('false');
+
+				await fireEvent.click(autohide);
+				expect(autohide.hasAttribute('disabled')).toBe(!canHover);
+				expect(screen.queryByText('Requires a pointer that can hover.') !== null).toBe(!canHover);
+				if (canHover) {
+					expect(onLocalToggle).toHaveBeenCalledExactlyOnceWith('chatListAutohide');
+					expect(autohide.getAttribute('aria-checked')).toBe('true');
+				} else {
+					expect(onLocalToggle).not.toHaveBeenCalled();
+				}
+
+				await fireEvent.click(dock);
+				expect(onLocalSet).toHaveBeenLastCalledWith('chatListDock', 'right');
+				expect(dock.getAttribute('aria-checked')).toBe('true');
+				await fireEvent.click(dock);
+				expect(onLocalSet).toHaveBeenLastCalledWith('chatListDock', 'left');
+				expect(dock.getAttribute('aria-checked')).toBe('false');
+			} finally {
+				rendered.unmount();
+				vi.unstubAllGlobals();
+			}
+		},
+	);
+
+	it('lets a client without hover turn off an enabled auto-hide', async () => {
+		stubHoverCapability(false);
+		localStorage.setItem(
+			LOCAL_STORAGE_KEYS.localSettings,
+			JSON.stringify({ chatListAutohide: true }),
+		);
+		const appShell = createAppShellStore();
+		appShell.openSettings('appearance');
+		const onLocalToggle = vi.fn();
+		const rendered = render(SettingsTestHost, {
+			appShell,
+			remoteSettings: new RemoteSettingsStore(),
+			onLocalToggle,
+		});
+		try {
+			const autohide = screen.getByRole('switch', { name: 'Auto-hide chat sidebar' });
+			expect(autohide.getAttribute('aria-checked')).toBe('true');
+			expect(screen.getByText('Requires a pointer that can hover.')).toBeTruthy();
+
+			await fireEvent.click(autohide);
+			expect(onLocalToggle).toHaveBeenCalledExactlyOnceWith('chatListAutohide');
+			expect(autohide.getAttribute('aria-checked')).toBe('false');
+			expect(autohide.hasAttribute('disabled')).toBe(true);
+		} finally {
+			rendered.unmount();
+			vi.unstubAllGlobals();
+			localStorage.removeItem(LOCAL_STORAGE_KEYS.localSettings);
+		}
+	});
+
 	it('combines app and server settings while preserving their controls', async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		const appShell = createAppShellStore();
@@ -598,13 +699,9 @@ describe('Settings', () => {
 			expect(onLocalToggle).toHaveBeenCalledWith('reduceMotion');
 			await fireEvent.click(screen.getByRole('tab', { name: 'Behavior' }));
 			expect(screen.getByText('Hide tool calls')).toBeTruthy();
-			expect(screen.getByRole('switch', { name: 'Bash' })).toBeTruthy();
-			expect(screen.getByRole('switch', { name: 'Exec' })).toBeTruthy();
-			expect(screen.getByText('File reads and searches')).toBeTruthy();
-			expect(screen.getByText('File changes')).toBeTruthy();
-			expect(screen.getByText('Web searches and fetches')).toBeTruthy();
-			expect(screen.getByText('Tasks and plans')).toBeTruthy();
-			expect(screen.getByText('Provider and MCP tools')).toBeTruthy();
+			expect(screen.getByRole('switch', { name: 'Hide all tool call types' })).toBeTruthy();
+			expect(screen.getByRole('button', { name: /^Choose hidden tool calls:/ })).toBeTruthy();
+			expect(screen.queryByRole('switch', { name: 'Bash' })).toBeNull();
 			await fireEvent.click(screen.getByRole('tab', { name: 'Appearance' }));
 			const overlayBackdropEffects = screen.getByRole('switch', {
 				name: 'Dim and blur behind overlays',

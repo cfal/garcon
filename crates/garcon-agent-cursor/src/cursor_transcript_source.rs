@@ -7,7 +7,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     cursor_native_path::get_cursor_agent_session_id_from_native_path,
-    history_loader::{cursor_store_db_path, load_importable_cursor_chat_messages_by_session_id},
+    history_loader::{
+        cursor_store_db_path_async, load_importable_cursor_chat_messages_by_session_id,
+    },
 };
 
 pub struct CursorTranscriptReference {
@@ -50,13 +52,15 @@ impl CursorTranscriptSource {
         .await
     }
 
-    pub(crate) fn source_path(
+    pub(crate) async fn source_path(
         &self,
         session: &CursorTranscriptReference,
     ) -> ExecutorResult<Option<String>> {
-        session
-            .session_id()
-            .map(|id| cursor_store_db_path(&id, &session.project_path, self.cursor_home.as_deref()))
-            .transpose()
+        let Some(id) = session.session_id() else {
+            return Ok(None);
+        };
+        cursor_store_db_path_async(&id, &session.project_path, self.cursor_home.as_deref())
+            .await
+            .map(Some)
     }
 }

@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/files/directory-creation.ts`.
+//! Ports `server/runtime/files/directory-creation.ts` (TypeScript reference).
 
 use garcon_base::domain_error::DomainError;
 use garcon_contract::error_codes::ErrorCode;

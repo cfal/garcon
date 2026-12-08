@@ -38,6 +38,11 @@ function recorded(golden: Golden, name: string): { status: number; request: { pa
 }
 
 describe('a scenario run against the stand-in controller', () => {
+  test('cannot merge recordings with different cases in the same position', () => {
+    expect(() => mergeRuns(scenario, [{ name: 'create', capture: null }], [{ name: 'rename', capture: null }]))
+      .toThrow('recordings disagree on case 1');
+  });
+
   test('cannot record an HTTP framing violation as an expected transport error', async () => {
     const badHead: Scenario = {
       name: 'invalid-head', description: '',

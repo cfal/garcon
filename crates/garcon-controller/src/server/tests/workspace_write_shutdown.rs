@@ -67,6 +67,28 @@ async fn every_workspace_route_has_an_admission_disposition() {
         .await;
 }
 
+#[tokio::test]
+async fn mounts_every_canonical_browser_route() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, _, controller) = start_with_http_chats(&[]).await;
+            let mounted: std::collections::BTreeSet<_> = controller
+                .resources
+                .workspace_route_inventory
+                .iter()
+                .map(|(route, _)| route.as_str())
+                .collect();
+            let missing: Vec<_> =
+                include_str!("../../../../garcon-http/tests/fixtures/http-route-inventory.txt")
+                    .lines()
+                    .filter(|route| !mounted.contains(route))
+                    .collect();
+            controller.shutdown().await.unwrap();
+            assert!(missing.is_empty(), "missing canonical routes: {missing:?}");
+        })
+        .await;
+}
+
 pub(super) async fn start_with_http_chats(
     chats: &[&str],
 ) -> (tempfile::TempDir, PathBuf, Controller) {

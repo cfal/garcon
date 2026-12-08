@@ -334,6 +334,13 @@ impl ControllerResources {
             .chats
             .as_ref()
             .map(|chats| chats.http_workspace_writes.clone());
+        let listener_result = match listener {
+            Some(mut listener) => {
+                listener.stop.cancel();
+                (&mut listener.task).await
+            }
+            None => Ok(()),
+        };
         let (chats_result, chat_resources) = match self.chats.take().zip(quiesced) {
             Some((chats, quiesced)) => {
                 let retained = (chats.boards.clone(), chats.settings.clone());
@@ -347,13 +354,6 @@ impl ControllerResources {
             None => (Ok(()), None),
         };
         close!(executor_sockets, |sockets| sockets.close());
-        let listener_result = match listener {
-            Some(mut listener) => {
-                listener.stop.cancel();
-                (&mut listener.task).await
-            }
-            None => Ok(()),
-        };
         let cli_result = match cli_listener {
             Some(mut listener) => {
                 closed!("cli listener drain");

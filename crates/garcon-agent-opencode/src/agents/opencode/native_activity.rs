@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/native-activity.ts`.
+//! Ports `server-agents/opencode/src/agents/opencode/native-activity.ts` (TypeScript reference).
 
 use std::rc::Rc;
 

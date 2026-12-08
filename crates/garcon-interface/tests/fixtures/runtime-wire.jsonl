@@ -1,0 +1,9 @@
+{"refresh":true}
+{"kind":"api-key","value":"synthetic-credential"}
+{"expectedVersion":0,"nextVersion":1,"set":{"fixture":{"n":1,"big":9007199254740992,"exp21":1e+21,"negativeZero":0}},"delete":["obsolete"]}
+{"reference":{"kind":"api-provider-endpoint","apiProviderId":"fixture-provider","endpointId":"main","revision":3}}
+{"cliLabel":"Fixture CLI","installMethod":"native","installPath":"/bin/fixture","currentVersion":"2.1.0","latestVersion":"2.2.0","advisory":"behind-latest","updateCommand":"fixture update","canUpdate":true,"message":null,"checkedAt":"2026-11-20T00:00:00.000Z","run":{"state":"running","startedAt":"2026-11-20T00:00:00.000Z","finishedAt":null,"message":"Updating","output":null}}
+{"sinceDay":"2026-10-26","untilDay":"2026-10-27","timeZone":"+05:45"}
+{"status":"missing","buckets":[],"scannedFiles":0,"unreadableFiles":0,"malformedRecords":0,"distinctSessions":0,"pricingAsOf":"2026-10-27"}
+{"success":false,"error":"Synthetic failure"}
+null

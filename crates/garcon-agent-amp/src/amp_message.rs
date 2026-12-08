@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/amp/src/agents/amp/amp-message.ts`.
+//! Ports `server-agents/amp/src/agents/amp/amp-message.ts` (TypeScript reference).
 
 use std::collections::HashSet;
 

@@ -1,7 +1,4 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { AsyncLocalStorage } from 'node:async_hooks';
-import { dirname } from 'node:path';
-import { aliasTraceFixture } from '../../../parity/src/trace-sink.js';
 import {
   codexAssistantMessage,
   codexExecCommandCall,
@@ -39,12 +36,10 @@ describe('Codex file attachments against a scripted model', () => {
     const sheetMarker = 'SHEET_ATTACHMENT_MARKER';
     const csvMarker = 'CSV_ATTACHMENT_MARKER';
     const reply = 'SCRIPTED_ATTACHMENTS_DONE';
-    const inTestContext = AsyncLocalStorage.snapshot();
     let paths: string[] = [];
     testEnvironment.model.scriptTurn((request) => {
       paths = [...request.lastUserText.matchAll(/^- (\S+\.(?:xlsx|csv))$/gm)].map((match) => match[1]!);
       if (paths.length !== 2) throw new Error(`Expected two attachment paths: ${request.lastUserText}`);
-      for (const path of paths) inTestContext(aliasTraceFixture, 'fixtureRoot', dirname(path));
       return [codexExecCommandCall('call_read_files', `cat ${paths.join(' ')}`)];
     });
     testEnvironment.model.scriptTurn([codexAssistantMessage(reply)]);

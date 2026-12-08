@@ -109,12 +109,19 @@ fn gh_on_command_path(cwd: &str, env: &BTreeMap<OsString, OsString>) -> bool {
         })
 }
 
-fn spawn_error(
-    cwd: &str,
-    env: &BTreeMap<OsString, OsString>,
+async fn spawn_error(
+    cwd: String,
+    env: BTreeMap<OsString, OsString>,
     error: io::Error,
 ) -> Box<dyn std::error::Error> {
-    if gh_on_command_path(cwd, env) {
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(libc::ENOEXEC) {
+        return error.into();
+    }
+    if !matches!(
+        tokio::task::spawn_blocking(move || gh_on_command_path(&cwd, &env)).await,
+        Ok(false)
+    ) {
         return error.into();
     }
     GhProcessError {
@@ -128,16 +135,11 @@ fn spawn_error(
     .into()
 }
 
-fn terminate(child: &mut Child) {
-    #[cfg(unix)]
-    if let Some(pid) = child
-        .id()
-        .and_then(|pid| rustix::process::Pid::from_raw(pid as i32))
-    {
-        let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+#[cfg(unix)]
+fn signal_group(pid: Option<rustix::process::Pid>, signal: rustix::process::Signal) {
+    if let Some(pid) = pid {
+        let _ = rustix::process::kill_process_group(pid, signal);
     }
-    #[cfg(windows)]
-    let _ = child.start_kill();
 }
 
 fn exit_code(status: ExitStatus) -> Option<i32> {
@@ -171,6 +173,10 @@ async fn read_and_wait(
         context_signal,
     } = scoped;
     let timeout = sleep_until(deadline);
+    #[cfg(unix)]
+    let pid = child
+        .id()
+        .and_then(|pid| rustix::process::Pid::from_raw(pid as i32));
     let stdout = child
         .stdout
         .take()
@@ -208,16 +214,16 @@ async fn read_and_wait(
     tokio::pin!(write_input, read_stdout, read_stderr, timeout, caller_abort);
     let (mut stdout, mut stderr, mut status, mut limit) = (None, None, None, None);
     let (mut written, mut timed_out, mut aborted) = (false, false, false);
+    let mut escalation = None;
+    let mut terminating = false;
     while stdout.is_none() || stderr.is_none() || status.is_none() {
         tokio::select! {
             biased;
             () = &mut timeout, if !timed_out => {
                 timed_out = true;
-                terminate(&mut child);
             }
             () = &mut caller_abort, if !aborted => {
                 aborted = true;
-                terminate(&mut child);
             }
             result = &mut read_stdout, if stdout.is_none() => {
                 stdout = Some(match result {
@@ -225,14 +231,33 @@ async fn read_and_wait(
                     Err(OutputError::Io(_)) => String::new(),
                     Err(OutputError::Limit(error)) => {
                         limit = Some(error);
-                        terminate(&mut child);
                         String::new()
                     }
                 });
             }
             result = &mut read_stderr, if stderr.is_none() => stderr = Some(result.unwrap_or_default()),
-            result = child.wait(), if status.is_none() => status = Some(result?),
+            result = child.wait(), if status.is_none() && stdout.is_some() && stderr.is_some() && escalation.is_none() => status = Some(result?),
             () = &mut write_input, if !written => written = true,
+            () = async {
+                match escalation {
+                    Some(deadline) => sleep_until(deadline).await,
+                    None => pending().await,
+                }
+            } => {
+                escalation = None;
+                #[cfg(unix)]
+                signal_group(pid, rustix::process::Signal::KILL);
+            }
+        }
+        if !terminating && (timed_out || aborted || limit.is_some()) {
+            terminating = true;
+            #[cfg(unix)]
+            {
+                signal_group(pid, rustix::process::Signal::TERM);
+                escalation = Some(Instant::now() + Duration::from_millis(250));
+            }
+            #[cfg(windows)]
+            let _ = child.start_kill();
         }
     }
     if let Some(error) = limit {
@@ -241,7 +266,7 @@ async fn read_and_wait(
     let stdout = stdout.unwrap_or_default();
     let stderr = stderr.unwrap_or_default();
     let code = status.and_then(exit_code);
-    if code == Some(0) {
+    if code == Some(0) && !timed_out && !aborted {
         return Ok(GhCommandResult { stdout, stderr });
     }
     let reason = if timed_out {
@@ -274,40 +299,55 @@ fn start_gh(
     args: Vec<String>,
     options: GhCommandOptions,
     dispatched: fn(),
-) -> ExecutorResult<impl Future<Output = ExecutorResult<GhCommandResult>> + use<>> {
-    let scoped = git_operation_options(GitCommandOptions {
-        timeout_ms: options.timeout_ms,
-        signal: options.signal,
-        max_stdout_bytes: options.max_stdout_bytes,
-        max_stderr_bytes: options.max_stderr_bytes,
-        disable_optional_locks: true,
-        base_environment: options.base_environment,
-        env: options.env,
-        ..Default::default()
-    })?;
-    check_cancelled(scoped.options.signal.as_ref())?;
-    check_cancelled(scoped.context_signal.as_ref())?;
-    let timeout = scoped.options.timeout_ms.unwrap_or(GH_DEFAULT_TIMEOUT_MS);
-    let deadline = Instant::now() + Duration::from_millis(timeout as u64);
-    let environment = environment(&scoped.options);
-    // Bun spawns before yielding and signals only the direct child.
-    let child = Command::new("gh")
-        .args(&args)
-        .current_dir(cwd)
-        .env_clear()
-        .envs(&environment)
-        .stdin(if options.stdin.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| spawn_error(cwd, &environment, error))?;
-    dispatched();
-    Ok(read_and_wait(child, args, scoped, options.stdin, deadline))
+) -> impl Future<Output = ExecutorResult<impl Future<Output = ExecutorResult<GhCommandResult>> + use<>>>
++ use<> {
+    let cwd = cwd.to_owned();
+    let stdin = options.stdin;
+    let started = (|| {
+        let scoped = git_operation_options(GitCommandOptions {
+            timeout_ms: options.timeout_ms,
+            signal: options.signal,
+            max_stdout_bytes: options.max_stdout_bytes,
+            max_stderr_bytes: options.max_stderr_bytes,
+            disable_optional_locks: true,
+            base_environment: options.base_environment,
+            env: options.env,
+            ..Default::default()
+        })?;
+        check_cancelled(scoped.options.signal.as_ref())?;
+        check_cancelled(scoped.context_signal.as_ref())?;
+        let timeout = scoped.options.timeout_ms.unwrap_or(GH_DEFAULT_TIMEOUT_MS);
+        let deadline = Instant::now() + Duration::from_millis(timeout as u64);
+        let environment = environment(&scoped.options);
+        // Mutations still dispatch before yielding.
+        let mut command = Command::new("gh");
+        command
+            .args(&args)
+            .current_dir(&cwd)
+            .stdin(if stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        #[cfg(unix)]
+        command.process_group(0);
+        let child = crate::command_spawn::spawn(&mut command, Some(&environment));
+        if child.is_ok() {
+            dispatched();
+        }
+        Ok::<_, Box<dyn std::error::Error>>((child, environment, scoped, deadline))
+    })();
+    async move {
+        let (child, environment, scoped, deadline) = started?;
+        let child = match child {
+            Ok(child) => child,
+            Err(error) => return Err(spawn_error(cwd, environment, error).await),
+        };
+        Ok(read_and_wait(child, args, scoped, stdin, deadline))
+    }
 }
 
 pub fn run_gh(
@@ -316,7 +356,7 @@ pub fn run_gh(
     options: GhCommandOptions,
 ) -> impl Future<Output = ExecutorResult<GhCommandResult>> + use<> {
     let command = start_gh(cwd, args, options, || {});
-    track_git_process(async move { command?.await })
+    track_git_process(async move { command.await?.await })
 }
 
 static HTTP_REJECTION: LazyLock<regress::Regex> = LazyLock::new(|| {
@@ -344,6 +384,7 @@ pub fn run_gh_mutation(
     let command = start_gh(cwd, args, options, mark_git_mutation_dispatched);
     track_git_process(async move {
         let command = command
+            .await
             .map_err(|error| GitServiceError::new(Code::GH_MUTATION_REJECTED, error.to_string()))?;
         command.await.map_err(|error| {
             if is_definite_http_rejection(error.as_ref()) {

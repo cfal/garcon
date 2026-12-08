@@ -133,12 +133,10 @@ fn shares_publish_and_upgrade_a_depth_limit_row_on_a_small_worker_stack() {
             r#"{},"messages":[{message}]}}"#,
             header.strip_suffix('}').unwrap(),
         );
-        let file = tempfile::NamedTempFile::new().unwrap();
-        std::fs::write(file.path(), legacy).unwrap();
         let upgraded = upgrade_share(
             "synthetic-share",
             ShareSnapshotFormat::Document,
-            file.path(),
+            legacy.as_bytes(),
             &stop,
         )
         .unwrap()

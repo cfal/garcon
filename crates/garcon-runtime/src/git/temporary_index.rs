@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/git/temporary-index.ts`.
+//! Ports `server/runtime/git/temporary-index.ts` (TypeScript reference).
 
 use std::io::{self, ErrorKind};
 use std::rc::Rc;

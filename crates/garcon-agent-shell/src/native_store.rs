@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/shell/src/native-store.ts`.
+//! Ports `server-agents/shell/src/native-store.ts` (TypeScript reference).
 
 use std::{cell::RefCell, collections::HashMap, io, rc::Rc, sync::Arc};
 

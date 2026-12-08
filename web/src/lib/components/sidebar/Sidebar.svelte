@@ -66,8 +66,6 @@
 		onOpenChatInNewWindow?: (chatId: string, edge?: WorkspaceWindowEdge) => void;
 		onTileWorkingChats?: (chatIds: readonly string[]) => Promise<number>;
 		actionsHidden?: boolean;
-		chatListAutohideAvailable?: boolean;
-		onChatListAutohideChange?: (enabled: boolean) => void;
 		onShowScheduledPrompts: () => void;
 		onShowPreambles: () => void;
 		onShowSnippets: () => void;
@@ -104,8 +102,6 @@
 		onOpenChatInNewWindow,
 		onTileWorkingChats,
 		actionsHidden = false,
-		chatListAutohideAvailable = false,
-		onChatListAutohideChange,
 		onShowScheduledPrompts,
 		onShowPreambles,
 		onShowSnippets,
@@ -378,17 +374,6 @@
 		localSettings.set('sidebarSortMode', sortMode);
 	}
 
-	function handleToggleChatListAutohide(): void {
-		if (!chatListAutohideAvailable) return;
-		const enabled = !localSettings.chatListAutohide;
-		localSettings.set('chatListAutohide', enabled);
-		onChatListAutohideChange?.(enabled);
-	}
-
-	function handleSetDockOnRight(enabled: boolean): void {
-		localSettings.set('chatListDock', enabled ? 'right' : 'left');
-	}
-
 	function handleApplySidebarMenuSearch(query: string) {
 		sidebarSearch.applyQuery(query);
 	}
@@ -419,9 +404,6 @@
 			visibleUnreadCount={visibleUnreadChatIds.length}
 			{onShowDisplay}
 			sortMode={displayOptions.sortMode}
-			chatListAutohide={localSettings.chatListAutohide}
-			{chatListAutohideAvailable}
-			dockOnRight={localSettings.chatListDock === 'right'}
 			sidebarMenuSearches={sidebarSearch.sidebarMenuSearches}
 			sidebarPillSearches={sidebarSearch.sidebarPillSearches}
 			activeQuery={sidebarSearch.activeQuery}
@@ -434,8 +416,6 @@
 				void handleMarkAllRead();
 			}}
 			onSetSortMode={handleSetSortMode}
-			onToggleChatListAutohide={handleToggleChatListAutohide}
-			onSetDockOnRight={handleSetDockOnRight}
 			onApplySidebarMenuSearch={handleApplySidebarMenuSearch}
 			onApplyPillSearch={handleApplySidebarPillSearch}
 			onClearActiveQuery={handleClearActiveQuery}

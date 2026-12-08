@@ -1,4 +1,4 @@
-use std::{collections::HashMap, process::Command, sync::OnceLock};
+use std::{collections::HashMap, sync::OnceLock};
 
 use garcon_contract::api_providers::ApiProviderModelDiscoveryResponse;
 use garcon_interface::{
@@ -20,19 +20,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 fn fixtures() -> &'static HashMap<String, String> {
     static FIXTURES: OnceLock<HashMap<String, String>> = OnceLock::new();
     FIXTURES.get_or_init(|| {
-        let output = Command::new("bun")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/producer-history-wire-fixtures.ts"
-            ))
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        from_slice(&output.stdout).unwrap()
+        from_slice(include_str!("../fixtures/producer-history-wire.json").as_bytes()).unwrap()
     })
 }
 

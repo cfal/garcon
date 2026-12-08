@@ -4,7 +4,7 @@ import { chmod, copyFile, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withChromiumFixture, type ChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction, collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
-import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
+import { FAKE_GH_CLI, initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
 import { DEFAULT_PULL_REQUEST_REVIEW_SETTINGS } from '../../../contract/pull-request-reviews.js';
 import type { PreambleSelectionPreviewResponse } from '../../../contract/chat-preamble-selection-contracts.js';
 
@@ -241,7 +241,7 @@ test('failed PR detail refresh waits for an explicit retry', async () => {
     prepareWorkspace: async dirs => {
       const bin = join(dirs.root, 'gh-bin');
       await mkdir(bin);
-      await copyFile(new URL('../../../legacy/server/remote/__tests__/fixtures/fake-gh.js', import.meta.url), join(bin, 'gh'));
+      await copyFile(FAKE_GH_CLI, join(bin, 'gh'));
       await chmod(join(bin, 'gh'), 0o755);
       await symlink(process.execPath, join(bin, 'bun'));
       await symlink(Bun.which('git')!, join(bin, 'git'));

@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/agent-command-rejections.ts`.
-
 use std::rc::Rc;
 
 use garcon_contract::{

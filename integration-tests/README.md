@@ -2,6 +2,14 @@
 
 Run `bun run setup:integration` from the repository root to install the exact Claude Code, Codex, OpenCode, and Pi versions in [package.json](./package.json). Normal Garcon setup skips these test dependencies. CI runs the real CLIs against scripted models: a PR that updates a pin and [lockfile](./bun.lock) tests the new version, while an upstream release alone does not. Antigravity has a [separately pinned installer](../scripts/install-antigravity-cli.ts).
 
+Integration fixtures default to Rust and fail if the binaries are missing. Build the server roles and CLI before running the suites:
+
+```sh
+cargo build --locked --release -p garcon-server -p garcon-controller -p garcon-executor -p garcon-cli
+cargo build --locked --release -p garcon-cli --example ipc-restart-probe
+export GARCON_TEST_RUST_CLI_PROBE="$PWD/target/release/examples/ipc-restart-probe"
+```
+
 This suite validates Garcon across real process and transport boundaries. It starts an isolated Garcon server, drives its HTTP and WebSocket contracts through a typed client, and uses deterministic OpenAI-compatible and Anthropic Messages fake providers. The E2E lane adds the production SPA and Lightpanda; the Chromium lane owns rendered layout and browser geometry.
 
 Integration coverage is required, not optional, when a change can fail only after multiple owners interact. Queueing, transcript stability, reconnect, restart recovery, command idempotency, concurrent chats, provider failures, forks, and deletion all belong here. A focused unit test should still cover the underlying component behavior.

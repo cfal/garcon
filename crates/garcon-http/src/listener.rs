@@ -231,7 +231,7 @@ impl Listener {
         Ok(Self {
             tcp: TcpListener::bind((address, port)).await?,
             body_limit,
-            idle_timeout: rounded_idle_timeout(idle_seconds),
+            idle_timeout: Duration::from_secs(u64::from(idle_seconds)),
         })
     }
 
@@ -271,11 +271,6 @@ impl Listener {
         }
         connections.shutdown().await;
     }
-}
-
-fn rounded_idle_timeout(seconds: u8) -> Duration {
-    // Bun sweeps idle sockets in four-second intervals after dispatch.
-    Duration::from_secs(u64::from(seconds).div_ceil(4) * 4)
 }
 
 struct ConnectionIdle {
@@ -422,7 +417,7 @@ pub(crate) async fn serve_private_cli<F, ResponseFuture>(
     ResponseFuture: Future<Output = HttpResponse>,
 {
     let idle = Arc::new(ConnectionIdle {
-        timeout: rounded_idle_timeout(idle_seconds),
+        timeout: Duration::from_secs(u64::from(idle_seconds)),
         start: Instant::now(),
         deadline_millis: AtomicU64::new(0),
     });
@@ -754,14 +749,10 @@ mod tests {
             .await;
     }
 
-    #[test]
-    fn rounds_the_idle_timeout_like_bun() {
-        for (configured, effective) in [(0, 0), (1, 4), (2, 4), (4, 4), (5, 8), (120, 120)] {
-            assert_eq!(
-                rounded_idle_timeout(configured),
-                Duration::from_secs(effective)
-            );
-        }
+    #[tokio::test]
+    async fn listener_uses_the_configured_idle_timeout() {
+        let listener = Listener::bind("0.0.0.0", 0, 1024, 5).await.unwrap();
+        assert_eq!(listener.idle_timeout, Duration::from_secs(5));
     }
 
     #[tokio::test(start_paused = true)]

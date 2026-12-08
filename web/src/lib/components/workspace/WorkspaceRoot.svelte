@@ -557,6 +557,8 @@
 				: undefined}
 			onProjectPath={() => chatActions.requestProjectPath(chat)}
 			onSetParent={() => chatActions.requestParent(chat)}
+			isArchiveMutationPending={sessions.isArchiveMutationPending(chat.id)}
+			onToggleArchive={() => chatActions.toggleArchive(chat)}
 			onFork={() => chatActions.fork(chat)}
 			onDelete={() => chatActions.requestDelete(chat)}
 		/>

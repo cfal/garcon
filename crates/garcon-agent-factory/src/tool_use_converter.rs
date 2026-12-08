@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/factory/src/agents/factory/tool-use-converter.ts`.
+//! Ports `server-agents/factory/src/agents/factory/tool-use-converter.ts` (TypeScript reference).
 
 use garcon_agents_common::shared::{
     normalize_util::{normalize_todo_items, normalize_tool_input},

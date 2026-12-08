@@ -15,7 +15,7 @@ import {
   ToolResultMessage,
   WebSearchToolUseMessage,
 } from "../../../contract/chat-types.js";
-import { TranscriptLedgerStore } from "../../../legacy/server/controller/ledger/store.js";
+import { LedgerFixture } from "../../support/ledger-fixture.js";
 
 test("typography readiness does not imply authenticated settings are mounted", async () => {
   await withChromiumFixture(
@@ -335,7 +335,7 @@ test("plain output preserves its proportional default and is independent of code
       await integration.client.waitForTurnTerminal(chatId, turn.turnId);
       await integration.restartGarcon({
         beforeStart: async () => {
-          const ledger = new TranscriptLedgerStore(
+          const ledger = new LedgerFixture(
             join(integration.dirs.workspace, "transcript-ledgers"),
           );
           try {

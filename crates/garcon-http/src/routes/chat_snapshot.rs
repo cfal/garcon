@@ -216,7 +216,7 @@ mod tests {
         StoredQueueEntry, StoredQueueEntryStatus, empty_stored_chat_execution_control,
     };
     use garcon_js::{Number, OptionalNullable};
-    use std::{cell::RefCell, path::Path, process::Command};
+    use std::cell::RefCell;
 
     struct PageReply(RefCell<Option<Result<TranscriptPage, Box<dyn Error>>>>);
 
@@ -328,16 +328,7 @@ mod tests {
 
     #[test]
     fn snapshot_bytes_match_bun_across_availability_and_optional_executor_id() {
-        let output = Command::new("bun")
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/oracles/chat-snapshot.ts"))
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let original = String::from_utf8(output.stdout).unwrap();
+        let original = include_str!("../../tests/fixtures/chat-snapshot.jsonl");
         const AT: &str = "2001-09-09T01:46:40.000Z";
         const INSTANCE: &str = "fixture-instance";
         let mut chat = ChatSnapshotChat {

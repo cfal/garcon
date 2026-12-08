@@ -44,6 +44,9 @@ pub(crate) async fn send(
         hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
     let driver = AbortOnDropHandle::new(tokio::spawn(connection));
     let head = sender.send_request(request).await?;
+    if head.status().is_informational() {
+        return Err(format!("Unexpected informational HTTP response: {}.", head.status()).into());
+    }
     // Match Fetch's redirect errors even when the response has no Location.
     if matches!(head.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
         return Err("The request was redirected.".into());
@@ -133,8 +136,11 @@ mod tests {
             b"HTTP/1.1 101 Switching Protocols\r\nConnection: upgrade\r\nUpgrade: example\r\n\r\n",
         )
         .await
-        .unwrap();
-        assert_eq!(switching.0, StatusCode::SWITCHING_PROTOCOLS);
+        .unwrap_err();
+        assert_eq!(
+            switching.to_string(),
+            "Unexpected informational HTTP response: 101 Switching Protocols."
+        );
 
         let hints = b"HTTP/1.1 103 Early Hints\r\n\r\n";
         let ok = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}";

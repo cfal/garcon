@@ -1,0 +1,145 @@
+{
+  "cases": [
+    {
+      "name": "test-without-token",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "details": "Telegram bot token is not configured",
+            "error": "Telegram token test failed",
+            "errorCode": "telegram_token_test_failed",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "test-with-blank-token",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "details": "Telegram bot token is not configured",
+            "error": "Telegram token test failed",
+            "errorCode": "telegram_token_test_failed",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "test-with-non-string-token",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "details": "Telegram bot token is not configured",
+            "error": "Telegram token test failed",
+            "errorCode": "telegram_token_test_failed",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "test-without-token~malformed-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Malformed JSON",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "test-without-token~non-ascii-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "details": "Telegram bot token is not configured",
+            "error": "Telegram token test failed",
+            "errorCode": "telegram_token_test_failed",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "test-with-blank-token~malformed-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Malformed JSON",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "test-with-blank-token~non-ascii-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "details": "Telegram bot token is not configured",
+            "error": "Telegram token test failed",
+            "errorCode": "telegram_token_test_failed",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "test-with-non-string-token~malformed-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Malformed JSON",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "test-with-non-string-token~non-ascii-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "details": "Telegram bot token is not configured",
+            "error": "Telegram token test failed",
+            "errorCode": "telegram_token_test_failed",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    }
+  ]
+}

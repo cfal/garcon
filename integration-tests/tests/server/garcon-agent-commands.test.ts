@@ -1,14 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ChatRegistrySnapshot } from '../../../legacy/server/controller/chats/registry-contracts.js';
-import type { AgentRunFailedMessage, AgentRunFinishedMessage, ChatMessagesMessage } from '../../../contract/ws-events.js';
+import type { ChatRegistrySnapshot } from '../../support/persisted-chat.js';
+import { isRecord } from '../../../contract/json.js';
+import type { AgentRunFailedMessage, AgentRunFinishedMessage, ChatMessagesMessage, ScheduledPromptsInvalidatedMessage } from '../../../contract/ws-events.js';
 import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../contract/preambles.js';
 import type { ApiProviderCatalogEntry } from '../../../contract/api-providers.js';
 import { garconCommandResultContent, parseGarconCommandResult, type AgentCommandOutcomeNoticeDetail } from '../../../contract/garcon-command-results.js';
-import { messagesOfType, userContents } from '../../support/chat-assertions.js';
+import { assistantContents, messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
+import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 import { INTEGRATION_OPENAI_API_KEY } from '../../support/openai-test-contract.js';
 
 async function waitForOutcome(
@@ -186,6 +188,119 @@ describe('assistant start and schedule commands', () => {
       }
     });
   }, 60_000);
+
+  test('does not dispatch schedules from malformed or nested assistant markup', async () => {
+    await withIntegrationFixture('agent-command-nested-schedules', async fixture => {
+      const { client, directAgents, executionDirs, fakeProviders } = fixture;
+      const requests = (chatId: string) => probeTranscriptLedger(transcriptLedgerPath(fixture.dirs.workspace, chatId))
+        .flatMap(({ kind, value }) => kind === 'notice' && isRecord(value.detail)
+          && typeof value.detail.type === 'string' && value.detail.type.endsWith('-request') ? [value.detail] : []);
+      const nested = '<garcon-schedule in="1m" />';
+      const leading = '<garcon-start-agent ref="task">Example.</garcon-start-agent>';
+      const invalid = [
+        `<garcon-start-agent\n${nested}\n<garcon-schedule in="5m" />`,
+        `Answer\n<garcon-schedule>\n~~~xml\n</garcon-schedule>\n${nested}`,
+        `${leading}\n${nested}\n<garcon-resume-agent ref="sibling" chat-id="2222222222222222">Unbalanced </garcon-start-agent></garcon-resume-agent>`,
+        `${leading}\n${nested}\n<garcon-ticket-create ref="example">Unmatched </garcon-start-agent> closer.</garcon-ticket-create>`,
+      ];
+      const respond = async (output: string) => {
+        const chatId = fixture.newChatId();
+        const prompt = `Synthetic schedule markup ${chatId}`;
+        const held = fakeProviders.openAi.holdNext({ lastUserText: prompt });
+        const cursor = client.markEvents();
+        const start = await client.startDirectChat({
+          chatId, agent: directAgents.openAi, projectPath: executionDirs.project, content: prompt,
+        });
+        await held.received;
+        expect(held.releaseText(output)).toBe(true);
+        expect(await client.waitForTurnTerminal(chatId, start.turnId, { afterIndex: cursor }))
+          .toMatchObject({ type: 'agent-run-finished' });
+        return { chatId, cursor };
+      };
+      for (const output of invalid) {
+        const { chatId } = await respond(output);
+        const transcript = await client.getMessages(chatId);
+        expect(assistantContents(transcript.messages)).toContain(output);
+        expect(requests(chatId)).toEqual([]);
+        expect((await client.getScheduledPrompts()).prompts).toEqual([]);
+      }
+
+      const literal = `<example broken="\n${nested}`;
+      const { chatId, cursor } = await respond(
+        `Answer\n<garcon-start-agent ref="literal" async="true">\n${literal}\n</garcon-start-agent>\n<garcon-schedule in="10m" />`,
+      );
+      expect(await waitForOutcome(fixture, chatId, 'agent-schedule-outcome', cursor))
+        .toMatchObject({ status: 'created' });
+      const transcript = await client.getMessages(chatId);
+      expect(assistantContents(transcript.messages)).toContain('Answer');
+      expect(requests(chatId)).toMatchObject([
+        { type: 'agent-start-request', command: { prompt: literal } },
+        { type: 'agent-schedule-request', command: { firstRun: { type: 'after', minutes: 10 } } },
+      ]);
+      expect((await client.getScheduledPrompts()).prompts).toHaveLength(1);
+    });
+  }, 45_000);
+
+  test('claims a minute recurrence while the source is busy and applies its queue or skip policy', async () => {
+    await withIntegrationFixture('agent-command-recurring-busy', async fixture => {
+      const { client, directAgents, executionDirs, fakeProviders } = fixture;
+      const model = fakeProviders.openAi;
+      const minute = 60_000;
+      const now = Date.now();
+      let due = Math.floor(now / minute) * minute + minute;
+      if (due - now < 20_000) due += minute;
+      const first = new Date(due).toISOString();
+      const next = new Date(due + 5 * minute).toISOString();
+      const cursor = client.markEvents();
+      const scenarios = [];
+      for (const busyBehavior of ['queue', 'skip'] as const) {
+        const chatId = fixture.newChatId();
+        const prompt = `Synthetic schedule ${busyBehavior}`;
+        const held = model.holdNext({ lastUserText: prompt });
+        const start = await client.startDirectChat({
+          chatId, agent: directAgents.openAi, projectPath: executionDirs.project, content: prompt,
+        });
+        await held.received;
+        const acknowledgment = model.holdNext({ matchesLastUserText: text =>
+          parseGarconCommandResult(text)?.type === 'agent-schedule-outcome',
+        });
+        held.releaseText(`<garcon-schedule at="${first}" every="5m" busy="${busyBehavior}">Inspect {{chat_id}} &amp; report.</garcon-schedule>`);
+        const outcome = await waitForOutcome(fixture, chatId, 'agent-schedule-outcome', cursor);
+        if (outcome.type !== 'agent-schedule-outcome' || outcome.status !== 'created') throw new Error('Schedule was not created');
+        await client.waitForTurnTerminal(chatId, start.turnId, { afterIndex: cursor });
+        await acknowledgment.received;
+        scenarios.push({ chatId, prompt, busyBehavior, id: outcome.scheduleId, acknowledgment,
+          scheduledInput: `<garcon-schedule-action>\nInspect ${chatId} &amp; report.\n</garcon-schedule-action>` });
+      }
+      const before = await client.getScheduledPrompts();
+      expect(before.prompts.map(({ schedule }) => schedule.nextRunAt)).toEqual([first, first]);
+      await client.waitForEventCount((event): event is ScheduledPromptsInvalidatedMessage =>
+        event.type === 'scheduled-prompts-invalidated' && event.reason === 'executed',
+      2, 'both recurring occurrences claimed', { afterIndex: cursor, timeoutMs: 95_000 });
+      const after = await client.getScheduledPrompts();
+      for (const scenario of scenarios) {
+        const { chatId, prompt, busyBehavior, id, scheduledInput } = scenario;
+        expect(after.prompts.find(schedule => schedule.id === id)).toMatchObject({
+          schedule: { nextRunAt: next, intervalMinutes: 5 }, target: { chatId, busyBehavior },
+        });
+        expect(after.runLog.filter(entry => entry.scheduledPromptId === id)).toMatchObject([
+          { chatId, outcome: busyBehavior === 'queue' ? 'queued' : 'skipped-busy' },
+        ]);
+        expect(userContents((await client.getMessages(chatId)).messages)).toEqual([prompt]);
+        expect((await client.getExecutionControl(chatId)).queue.entries.map(entry => entry.content))
+          .toEqual(busyBehavior === 'queue' ? [scheduledInput] : []);
+        expect((await client.getChatSnapshot(chatId)).chat).toMatchObject({
+          agentId: directAgents.openAi.agentId, model: directAgents.openAi.provider.model, permissionMode: 'default',
+        });
+      }
+      for (const scenario of scenarios) scenario.acknowledgment.releaseText('Synthetic confirmation.');
+      const queued = scenarios.find(({ busyBehavior }) => busyBehavior === 'queue')!;
+      const request = await model.waitForRequest({ lastUserText: queued.scheduledInput });
+      expect(request.lastUserText).toBe(queued.scheduledInput);
+      await waitForAssistantTerminal(fixture, queued.chatId, `echo:${queued.scheduledInput}`, cursor);
+      expect(userContents((await client.getMessages(queued.chatId)).messages)).toEqual([queued.prompt, queued.scheduledInput]);
+    });
+  }, 120_000);
 
   test('delivers an empty scheduled action through the actual UTC cron job as ordinary same-chat input', async () => {
     await withIntegrationFixture('agent-command-cron-delivery', async (fixture) => {

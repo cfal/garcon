@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/factory/src/agents/factory/factory-env.ts`.
+//! Ports `server-agents/factory/src/agents/factory/factory-env.ts` (TypeScript reference).
 
 use indexmap::IndexMap;
 

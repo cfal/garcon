@@ -821,26 +821,6 @@ async fn tlv5_adopt_08_discards_a_native_fork_when_its_selected_history_cannot_b
         .await;
 }
 
-fn bun(root: &Path, mode: &str, kind: &str) -> Value {
-    let out = Command::new("bun")
-        .env("GARCON_LOG_LEVEL", "silent")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/fork-chat.ts"
-        ))
-        .arg(mode)
-        .arg(root)
-        .arg(kind)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    garcon_js::json::from_slice(&out.stdout).unwrap()
-}
-
 async fn stored_target(store: &TranscriptLedgerStore) -> String {
     let view = store.current_view(TARGET).unwrap();
     let watermark = store.high_watermark(TARGET).unwrap();
@@ -862,19 +842,21 @@ async fn tlv5_fork_05_builds_the_target_ledger_before_registration_and_matches_b
  {
     LocalSet::new()
         .run_until(async {
-            for (kind, mode, consent) in [
-                ("native", ForkMode::Native, false),
-                ("handoff", ForkMode::Unmaterialized, true),
+            for (expected, mode, consent) in [
+                (
+                    include_str!("../../tests/fixtures/fork-native.json"),
+                    ForkMode::Native,
+                    false,
+                ),
+                (
+                    include_str!("../../tests/fixtures/fork-handoff.json"),
+                    ForkMode::Unmaterialized,
+                    true,
+                ),
             ] {
-                let original = tempfile::tempdir().unwrap();
-                let expected = serde_json::to_string(&bun(original.path(), "write", kind)).unwrap();
-                let (service, _, _) = fixture(original.path(), mode, false).await;
-                assert_eq!(stored_target(&service.ledger).await, expected);
-                service.ledger.close().unwrap();
-
-                let bun_source = tempfile::tempdir().unwrap();
-                bun(bun_source.path(), "seed", kind);
-                let (service, _, source) = fixture(bun_source.path(), mode, false).await;
+                let expected = expected.trim_end();
+                let root = tempfile::tempdir().unwrap();
+                let (service, _, source) = fixture(root.path(), mode, true).await;
                 let target = parse_chat_id(&json!(TARGET)).unwrap();
                 let store = service.ledger.clone();
                 let published = Rc::new(Cell::new(false));
@@ -923,19 +905,13 @@ async fn tlv5_fork_05_builds_the_target_ledger_before_registration_and_matches_b
                     Some("New Session (2)")
                 );
                 assert_eq!(stored_target(&service.ledger).await, expected);
+                service.registry.flush().await.unwrap();
                 service.ledger.close().unwrap();
-                assert_eq!(
-                    serde_json::to_string(&bun(bun_source.path(), "read", kind)).unwrap(),
-                    expected
-                );
+                drop(service);
 
-                let rust_source = tempfile::tempdir().unwrap();
-                let (service, _, _) = fixture(rust_source.path(), mode, true).await;
-                service.ledger.close().unwrap();
-                assert_eq!(
-                    serde_json::to_string(&bun(rust_source.path(), "fork", kind)).unwrap(),
-                    expected
-                );
+                let (reopened, _, _) = fixture(root.path(), mode, false).await;
+                assert!(reopened.registry.get_chat(TARGET).is_some());
+                assert_eq!(stored_target(&reopened.ledger).await, expected);
             }
         })
         .await;

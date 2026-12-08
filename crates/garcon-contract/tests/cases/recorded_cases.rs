@@ -1,15 +1,9 @@
-//! Replays the recordings of the `contract/` modules ported in this crate
-//! (ADR-020). `bun parity/cli.ts unit record <module> --tests <its
-//! tests> --inputs tests/inputs/common/<module>.jsonl --out tests/cases/common/<module>`
-//! writes each recording, and every case must match here. Arguments are read
-//! with the readers of `garcon_cases`.
+//! Edit tests/cases/<module>/cases.jsonl directly.
 
 use std::borrow::Cow;
 
 use garcon_cases::{
-    CaseError, NativeRetirements, ReplayOptions, ResultOrderException, Stats, bigint,
-    javascript_number, markers, replay, replay_with_native_retirements, replay_with_options,
-    round_tripped, text, unknown,
+    CaseError, Stats, bigint, javascript_number, markers, replay, round_tripped, text, unknown,
 };
 use garcon_contract::agent_integration::{
     is_agent_setting_label_key, is_agent_setting_option_description_key,
@@ -78,15 +72,11 @@ fn base_path_cases_match() {
 
 #[test]
 fn cli_runtime_paths_cases_match() {
-    let stats = replay_with_native_retirements(
+    let stats = replay(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/cli-runtime-paths"
         ),
-        NativeRetirements {
-            sha256: "9f7914852c17d20c6d987ce39ade084be33e920d7256681d555dbdad81899570",
-            cases: &[("cliGatewayRuntimeFile", 0..=0), ("cliRuntimeFile", 0..=3)],
-        },
         |function, args| {
             let path = required_text(function, args.first())?;
             if function != "executorDataDirectory" {
@@ -95,7 +85,7 @@ fn cli_runtime_paths_cases_match() {
             Ok(json!(cli_runtime_paths::executor_data_directory(path)))
         },
     );
-    assert_eq!((stats.total, stats.native_retired), (2, 5));
+    assert_eq!(stats.total, 2);
     assert_all_match("contract/cli-runtime-paths.ts", stats);
 }
 
@@ -173,22 +163,11 @@ fn client_chat_id_cases_match() {
 
 #[test]
 fn server_runtime_contract_cases_match() {
-    let stats = replay_with_native_retirements(
+    let stats = replay(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/server-runtime"
         ),
-        NativeRetirements {
-            sha256: "106ce80ccb390ea0621b27d87d943719d0ccfbeefefdd137f516403345bc6d7d",
-            cases: &[
-                ("parseServerRuntimeDescriptor", 0..=68),
-                ("parseCliRuntimeDescriptor", 0..=2),
-                ("isLocalCapability", 0..=49),
-                ("parseServerRuntimeProbe", 0..=66),
-                ("isRuntimeProbeChallenge", 0..=49),
-                ("runtimeProofPayload", 0..=0),
-            ],
-        },
         |function, args| {
             use server_runtime::*;
             if function == "new ServerRuntimeContractError" {
@@ -207,7 +186,7 @@ fn server_runtime_contract_cases_match() {
                 .map_err(|error| CaseError::new("ServerRuntimeContractError", error.to_string()))
         },
     );
-    assert_eq!((stats.total, stats.native_retired), (68, 240));
+    assert_eq!(stats.total, 68);
     assert_all_match("contract/server-runtime.ts", stats);
 }
 
@@ -502,29 +481,8 @@ fn dispatch_executors(function: &str, args: &[Value]) -> Result<Value, CaseError
 
 #[test]
 fn executors_cases_match() {
-    const CALLER_ORDER: &str = "pass-through of the request's object; key order is the caller's";
-    let stats = replay_with_options(
+    let stats = replay(
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/common/executors"),
-        ReplayOptions {
-            result_order_exceptions: &[
-                ResultOrderException {
-                    function: "parseUpdateExecutorRequest",
-                    path: "$.result.connection",
-                    reason: CALLER_ORDER,
-                },
-                ResultOrderException {
-                    function: "parseExecutorSnapshot",
-                    path: "$.result",
-                    reason: CALLER_ORDER,
-                },
-                ResultOrderException {
-                    function: "parseExecutors",
-                    path: "$.result[*]",
-                    reason: CALLER_ORDER,
-                },
-            ],
-            ..Default::default()
-        },
         dispatch_executors,
     );
     assert_all_match("contract/executors.ts", stats);

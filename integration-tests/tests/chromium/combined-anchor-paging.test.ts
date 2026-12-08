@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect as browserExpect } from 'playwright/test';
 import { AssistantMessage } from '../../../contract/chat-types.js';
-import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
+import { LedgerFixture } from '../../support/ledger-fixture.js';
 import { parseTranscriptAnchorResponse, isCompleteTranscriptAnchorResponse, type TranscriptAnchorRequest } from '../../../contract/transcript-anchor-page.js';
 import { COMBINED_PROMPT, COMBINED_RESPONSE, seedCombinedAnchorHistory } from '../../support/combined-anchor-history.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
@@ -351,7 +351,7 @@ test('reconnect replay and held combined coverage preserve both the historical p
       const marker = 'Synthetic combined reconnect suffix';
       phase('restarting with a missed commit while history transport is held');
       await integration.crashAndRestartGarcon({ reusePort: true, beforeStart: async () => {
-        const store = new TranscriptLedgerStore(join(integration.dirs.workspace, 'transcript-ledgers'));
+        const store = new LedgerFixture(join(integration.dirs.workspace, 'transcript-ledgers'));
         try {
           const view = store.currentView(chatId)!;
           const at = '2026-01-01T00:00:00.000Z';

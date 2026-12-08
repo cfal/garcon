@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { join } from 'node:path';
 import { ThinkingMessage } from '../../../contract/chat-types.js';
-import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
+import { LedgerFixture } from '../../support/ledger-fixture.js';
 import type { Page, Route } from 'playwright';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import {
@@ -281,7 +281,7 @@ test('search reports a hidden thinking row rather than claiming a visible jump',
       const marker = 'synthetichiddenthinking';
       await integration.restartGarcon({
         beforeStart: async () => {
-          const ledger = new TranscriptLedgerStore(
+          const ledger = new LedgerFixture(
             join(integration.dirs.workspace, 'transcript-ledgers'),
           );
           try {

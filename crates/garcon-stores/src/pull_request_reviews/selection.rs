@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/pull-request-reviews/selection.ts`.
-
 use super::store::ReviewSelectionHistory;
 use garcon_contract::{
     gh::{PullRequestAuthorAssociation, PullRequestSummary},

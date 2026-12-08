@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/git/run.ts`.
+//! Ports `server/runtime/git/run.ts` (TypeScript reference).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -97,14 +97,8 @@ pub fn read_only_git_options(mut options: GitCommandOptions) -> GitCommandOption
     options
 }
 
-fn apply_environment(command: &mut Command, options: &GitCommandOptions) {
-    if let Some(env) = git_command_env(options) {
-        command.env_clear().envs(env);
-    }
-}
-
-fn git_on_command_path(cwd: &str, options: &GitCommandOptions) -> bool {
-    let path = git_command_env(options).map_or_else(
+fn git_command_path(options: &GitCommandOptions) -> Option<OsString> {
+    git_command_env(options).map_or_else(
         || std::env::var_os("PATH"),
         |env| {
             env.into_iter().find_map(|(name, value)| {
@@ -117,7 +111,10 @@ fn git_on_command_path(cwd: &str, options: &GitCommandOptions) -> bool {
                 is_path.then_some(value)
             })
         },
-    );
+    )
+}
+
+fn git_on_command_path(cwd: &str, path: Option<OsString>) -> bool {
     #[cfg(unix)]
     let default_path = OsString::from("/usr/bin:/bin");
     #[cfg(windows)]
@@ -142,13 +139,22 @@ fn git_on_command_path(cwd: &str, options: &GitCommandOptions) -> bool {
         })
 }
 
-fn git_spawn_error(
+async fn git_spawn_error(
     cwd: &str,
     options: &GitCommandOptions,
     error: io::Error,
 ) -> Box<dyn std::error::Error> {
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(libc::ENOEXEC) {
+        return error.into();
+    }
+    let cwd = cwd.to_owned();
+    let path = git_command_path(options);
     // Bun resolves the executable before attempting to enter the working directory.
-    if !git_on_command_path(cwd, options) {
+    if matches!(
+        tokio::task::spawn_blocking(move || git_on_command_path(&cwd, path)).await,
+        Ok(false)
+    ) {
         return NamedError {
             name: "Error".into(),
             code: Some("ENOENT".into()),
@@ -411,7 +417,7 @@ fn start_git_attempt(
     options: &ScopedGitOptions,
     deadline: Instant,
     piped_stdin: bool,
-) -> ExecutorResult<Option<RunningAttempt>> {
+) -> ExecutorResult<Option<io::Result<RunningAttempt>>> {
     let now = Instant::now();
     let remaining = deadline.saturating_duration_since(now);
     if remaining.is_zero() {
@@ -435,19 +441,19 @@ fn start_git_attempt(
         .kill_on_drop(true);
     #[cfg(unix)]
     command.process_group(0);
-    apply_environment(&mut command, &options.options);
-    let child = match command.spawn() {
+    let environment = git_command_env(&options.options);
+    let child = match crate::command_spawn::spawn(&mut command, environment.as_ref()) {
         Ok(child) => child,
         Err(_) if signals_aborted(options) => return Err(aborted().into()),
-        Err(error) => return Err(git_spawn_error(cwd, &options.options, error)),
+        Err(error) => return Ok(Some(Err(error))),
     };
     if !options.options.disable_optional_locks {
         mark_git_mutation_dispatched();
     }
-    Ok(Some(RunningAttempt {
+    Ok(Some(Ok(RunningAttempt {
         child,
         deadline: now + timer_delay(remaining.as_secs_f64() * 1000.0),
-    }))
+    })))
 }
 
 fn run_git_process(
@@ -468,7 +474,7 @@ fn run_git_process(
         let mut next = first;
         let mut last_failure = None;
         for attempt in 0.. {
-            let Some(mut active) = next? else {
+            let Some(active) = next? else {
                 return Err(make_git_process_error(
                     &args,
                     last_failure.unwrap_or_default(),
@@ -476,6 +482,10 @@ fn run_git_process(
                     None,
                 )
                 .into());
+            };
+            let mut active = match active {
+                Ok(active) => active,
+                Err(error) => return Err(git_spawn_error(&cwd, &options.options, error).await),
             };
             let (result, timed_out) = output_attempt(
                 &mut active.child,
@@ -617,6 +627,7 @@ pub fn read_git_blob_prefix(
     object: &str,
     signal: Option<CancellationToken>,
 ) -> impl Future<Output = ExecutorResult<Vec<u8>>> + use<> {
+    let cwd = cwd.to_owned();
     let options = git_operation_options(read_only_git_options(GitCommandOptions {
         signal,
         ..Default::default()
@@ -628,7 +639,7 @@ pub fn read_git_blob_prefix(
         }
         let mut command = Command::new("git");
         command
-            .current_dir(cwd)
+            .current_dir(&cwd)
             .args(["show", object])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -636,17 +647,19 @@ pub fn read_git_blob_prefix(
             .kill_on_drop(true);
         #[cfg(unix)]
         command.process_group(0);
-        apply_environment(&mut command, &options.options);
+        let environment = git_command_env(&options.options);
         let default_deadline = Instant::now() + GIT_DEFAULT_TIMEOUT;
         let deadline =
             git_operation_deadline().map_or(default_deadline, |d| d.min(default_deadline));
-        let child = command
-            .spawn()
-            .map_err(|error| git_spawn_error(cwd, &options.options, error))?;
+        let child = crate::command_spawn::spawn(&mut command, environment.as_ref());
         Ok((options, child, deadline))
     })();
     track_git_process(async move {
-        let (options, mut child, deadline) = command?;
+        let (options, child, deadline) = command?;
+        let mut child = match child {
+            Ok(child) => child,
+            Err(error) => return Err(git_spawn_error(&cwd, &options.options, error).await),
+        };
         let pid = child.id();
         let stdout = child
             .stdout

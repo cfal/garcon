@@ -16,9 +16,8 @@
 //! - Lone UTF-16 surrogates reach a JSON reader as U+FFFD, the same boundary
 //!   conversion as the server's JSON parser.
 //! - NaN and an infinity have no JSON form, so no port that takes JSON can
-//!   receive them. A JSON reader fails such a case and names the two ways out.
-//!   The recorder makes those traps only for an argument that is a number and
-//!   is not declared with `--json`.
+//!   receive them. Use the numeric reader for a numeric argument, or give a
+//!   JSON-only dispatcher the value after JSON conversion.
 //! - Any other marker, such as a Date, a Map, or a Set, is a value JSON cannot
 //!   round-trip to. A reader reports such an argument as not handled, and the
 //!   dispatcher decodes it with [`crate::markers`].
@@ -152,11 +151,9 @@ fn object_json(value: &Value) -> Json<'_> {
     Json::Value(Cow::Owned(Value::Object(kept)))
 }
 
-// The failure for an argument that holds NaN or an infinity. The two ways out
-// are the reader for numbers and the recorder's `--json`.
 fn undeliverable(function: &str, number: &str) -> CaseError {
     CaseError::undeliverable(format!(
-        "`{function}` received {number}, which JSON cannot carry. Read the argument with `javascript_number` if the port takes a number there, or record the module again with `--json {function}:<argument index>`, which keeps the recorder from making that trap."
+        "`{function}` received {number}, which JSON cannot carry. Use `javascript_number` for a numeric parameter or pass the JSON boundary value in the case."
     ))
 }
 
@@ -270,7 +267,7 @@ mod tests {
     // How every JSON reader fails an argument that holds NaN or an infinity.
     fn not_delivered(number: &str) -> CaseError {
         CaseError::undeliverable(format!(
-            "`f` received {number}, which JSON cannot carry. Read the argument with `javascript_number` if the port takes a number there, or record the module again with `--json f:<argument index>`, which keeps the recorder from making that trap."
+            "`f` received {number}, which JSON cannot carry. Use `javascript_number` for a numeric parameter or pass the JSON boundary value in the case."
         ))
     }
 

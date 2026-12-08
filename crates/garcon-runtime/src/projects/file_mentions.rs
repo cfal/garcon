@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/projects/file-mentions.ts`.
+//! Ports `server/runtime/projects/file-mentions.ts` (TypeScript reference).
 
 use std::collections::HashSet;
 
