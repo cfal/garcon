@@ -160,7 +160,7 @@ describe('normalizeCapture', () => {
         value: {
           path: '{{projectDir}}/a.ts',
           at: '{{timestamp}}',
-          id: '{{uuid}}',
+          id: '{{uuid1}}',
           token: '{{jwt}}',
           echoed: '{{token}}',
         },

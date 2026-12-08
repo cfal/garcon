@@ -19,6 +19,13 @@ Use `--build <command>` to replay another native binary or
 `--reload-jsonl <path>` to retain raw correlated reload frames for diagnosis.
 The full run writes [replay-report-native.md](replay-report-native.md).
 
+Recordings replace values of the server start, clock-derived values and
+identifiers with placeholders. A UUID that no fixture, scenario or earlier
+response named becomes `{{uuid1}}`, `{{uuid2}}`, ... in the order the case
+first shows it, with object keys and table rows in recorded order, so replay
+still checks which identifiers are equal and which differ. Each response,
+socket exchange and disk snapshot is numbered separately.
+
 To update an intentional behavior change, run
 `bun parity/cli.ts record --scenario <name>` and review the golden diff, including
 any changed wildcards, before replaying. The native goldens include the
