@@ -10,6 +10,7 @@ mod execution_delivery;
 mod execution_helpers;
 mod executor_manager;
 mod executor_session_lifecycle;
+mod generation_config;
 mod generation_services;
 mod integration_chat_reference;
 mod ownership;

@@ -7,6 +7,7 @@ mod chat_mutations;
 mod chat_transient_feed;
 mod derived_chat_name;
 mod handoff_artifact;
+mod metadata;
 mod ownership_journal;
 mod registry;
 mod shares;
