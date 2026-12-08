@@ -153,6 +153,7 @@ impl Drop for ControllerResources {
             chats.http_workspace_writes.close();
             chats.execution.runtime.manager.quiesce();
             chats.execution.handoffs.shutdown();
+            chats.artifacts.close_without_draining();
         }
         if let Some(scheduled) = &self.scheduled {
             scheduled.stop();
@@ -296,16 +297,13 @@ impl ControllerResources {
             .chats
             .as_ref()
             .map(|chats| chats.http_workspace_writes.clone());
-        let listener_result = match listener {
-            Some(mut listener) => {
-                listener.stop.cancel();
-                (&mut listener.task).await
-            }
-            None => Ok(()),
-        };
         let (chats_result, chat_resources) = match self.chats.take().zip(quiesced) {
             Some((chats, quiesced)) => {
-                let retained = (chats.boards.clone(), chats.settings.clone());
+                let retained = (
+                    chats.boards.clone(),
+                    chats.settings.clone(),
+                    chats.artifacts.clone(),
+                );
                 persistence.extend(chats.persistence());
                 let result = chats
                     .dispose_with_flushes(quiesced, &mut flushes, timeout)
@@ -316,6 +314,16 @@ impl ControllerResources {
             None => (Ok(()), None),
         };
         close!(executor_sockets, |sockets| sockets.close());
+        // The sealed listener keeps answering 503 until the chat surface has disposed.
+        let listener_result = match listener {
+            Some(mut listener) => {
+                listener.stop.cancel();
+                let result = (&mut listener.task).await;
+                closed!("listener");
+                result
+            }
+            None => Ok(()),
+        };
         let cli_result = match cli_listener {
             Some(mut listener) => {
                 closed!("cli listener drain");
@@ -325,6 +333,11 @@ impl ControllerResources {
             }
             None => Ok(Ok(())),
         };
+        // Requests both listeners admitted can render until they drain.
+        if let Some((_, _, artifacts)) = &chat_resources {
+            artifacts.close_rendering().await;
+            closed!("transcript rendering");
+        }
         if let Some(scheduled) = self.scheduled.take() {
             drain_writes!(
                 "scheduled prompt drain",
@@ -344,7 +357,7 @@ impl ControllerResources {
                 [features.telegram_persistence()]
             );
         }
-        if let Some((_, settings)) = &chat_resources {
+        if let Some((_, settings, _)) = &chat_resources {
             drain_writes!(
                 "chat settings drain",
                 settings.drain_catalog_mutations(),
@@ -362,7 +375,7 @@ impl ControllerResources {
             catalogs.drain(),
             catalogs.persistence()
         ));
-        if let Some((boards, _)) = &chat_resources {
+        if let Some((boards, _, _)) = &chat_resources {
             drain_writes!("board drain", boards.drain(), [boards.persistence()]);
             closed!("boards");
         }

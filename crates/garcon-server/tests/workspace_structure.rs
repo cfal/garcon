@@ -1182,85 +1182,20 @@ fn a_test_support_feature_is_requested_only_by_a_dev_dependency() {
     assert!(violations.is_empty(), "{}", violations.join("\n"));
 }
 
-#[test]
-fn codex_groups_integration_tests_except_process_isolated_fixtures() {
-    let metadata = metadata();
-    let codex = metadata["packages"]
-        .as_array()
-        .expect("Cargo packages")
-        .iter()
-        .find(|package| package["name"] == "garcon-agent-codex")
-        .expect("Codex package");
-    let crate_root = crates_root().join("garcon-agent-codex");
-    let mut paths: Vec<_> = codex["targets"]
-        .as_array()
-        .expect("Cargo targets")
-        .iter()
-        .filter(|target| strings(&target["kind"]).contains(&"test"))
-        .map(|target| {
-            Path::new(target["src_path"].as_str().expect("target source"))
-                .strip_prefix(&crate_root)
-                .expect("Codex test source is in the crate")
-        })
-        .collect();
-    paths.sort_unstable();
-    assert_eq!(
-        paths,
-        [
-            Path::new("tests/app_server_protocol.rs"),
-            Path::new("tests/cases/main.rs"),
-            Path::new("tests/conformance.rs"),
-            Path::new("tests/integration/main.rs"),
-        ]
-    );
-}
+/// Crates allowed a third integration-test binary, each for a process of its
+/// own: `http_policy` replaces the libtest harness to serve its fixture modes,
+/// and `workspace_structure` stays a gate that builds without the large
+/// `remote_client` binary. An entry records the exact count it allows.
+const TEST_BINARY_EXCEPTIONS: [(&str, usize); 2] = [("garcon-cli", 3), ("garcon-server", 3)];
 
-/// Integration-test binaries in each workspace crate. Each links its crate and
-/// dev-dependencies once more, so a crate gains or loses one only on purpose,
-/// in the commit that updates this table.
-const TEST_BINARIES: [(&str, usize); 35] = [
-    ("garcon-agent-amp", 5),
-    ("garcon-agent-antigravity", 3),
-    ("garcon-agent-claude", 5),
-    ("garcon-agent-codex", 4),
-    ("garcon-agent-cursor", 3),
-    ("garcon-agent-direct-anthropic-compatible", 0),
-    ("garcon-agent-direct-openai-compatible", 0),
-    ("garcon-agent-direct-openai-responses-compatible", 0),
-    ("garcon-agent-factory", 6),
-    ("garcon-agent-opencode", 1),
-    ("garcon-agent-pi", 2),
-    ("garcon-agent-shell", 4),
-    ("garcon-agents-common", 4),
-    ("garcon-base", 3),
-    ("garcon-bench", 0),
-    ("garcon-cases", 2),
-    ("garcon-chats", 3),
-    ("garcon-cli", 4),
-    ("garcon-contract", 2),
-    ("garcon-controller", 3),
-    ("garcon-execution", 4),
-    ("garcon-executor", 2),
-    ("garcon-http", 4),
-    ("garcon-interface", 2),
-    ("garcon-ipc", 0),
-    ("garcon-js", 3),
-    ("garcon-ledger", 3),
-    ("garcon-link", 5),
-    ("garcon-outbound", 0),
-    ("garcon-remote-client", 1),
-    ("garcon-runtime", 3),
-    ("garcon-search", 2),
-    ("garcon-server", 4),
-    ("garcon-stores", 4),
-    ("garcon-tls", 0),
-];
-
+/// Each `tests/*.rs` file or `tests/<suite>/main.rs` links its crate and
+/// dev-dependencies once more, so a crate keeps its integration tests in at
+/// most two binaries with one module per subject.
 #[test]
-fn every_crate_records_its_integration_test_binaries_in_the_table() {
+fn every_crate_keeps_its_integration_tests_in_at_most_two_binaries() {
     let metadata = metadata();
     let members = strings(&metadata["workspace_members"]);
-    let actual: BTreeMap<&str, usize> = metadata["packages"]
+    let actual: BTreeMap<&str, Vec<&str>> = metadata["packages"]
         .as_array()
         .unwrap()
         .iter()
@@ -1271,41 +1206,41 @@ fn every_crate_records_its_integration_test_binaries_in_the_table() {
                 .unwrap()
                 .iter()
                 .filter(|target| strings(&target["kind"]).contains(&"test"))
-                .count();
+                .map(|target| target["name"].as_str().unwrap())
+                .collect();
             (package["name"].as_str().unwrap(), binaries)
         })
         .collect();
-    let recorded: BTreeMap<&str, usize> = TEST_BINARIES.into_iter().collect();
-    let count = |binaries: Option<&usize>| binaries.map_or("no entry".to_owned(), usize::to_string);
-    let differences: Vec<String> = actual
-        .keys()
-        .chain(recorded.keys())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .filter(|krate| actual.get(*krate) != recorded.get(*krate))
-        .map(|krate| {
-            format!(
-                "{krate}: recorded {}, found {}",
-                count(recorded.get(krate)),
-                count(actual.get(krate))
-            )
+    let exceptions: BTreeMap<&str, usize> = TEST_BINARY_EXCEPTIONS.into_iter().collect();
+    let mut violations: Vec<String> = actual
+        .iter()
+        .filter_map(|(krate, binaries)| {
+            let found = format!(
+                "{krate} has {} integration-test binaries ({})",
+                binaries.len(),
+                binaries.join(", ")
+            );
+            match exceptions.get(krate) {
+                Some(&allowed) if binaries.len() != allowed => Some(format!(
+                    "{found}, but TEST_BINARY_EXCEPTIONS records {allowed}"
+                )),
+                None if binaries.len() > 2 => Some(format!("{found}, more than 2")),
+                _ => None,
+            }
         })
         .collect();
-    let table: Vec<String> = actual
-        .iter()
-        .map(|(krate, binaries)| format!("    (\"{krate}\", {binaries}),"))
-        .collect();
+    violations.extend(
+        exceptions
+            .keys()
+            .filter(|krate| !actual.contains_key(*krate))
+            .map(|krate| format!("{krate} in TEST_BINARY_EXCEPTIONS is not a workspace crate")),
+    );
     assert!(
-        differences.is_empty(),
-        "The integration-test binary table does not match the workspace.\n\n{}\n\n\
-         A new test file joins an existing binary as a module unless it needs a \
-         process of its own; a new or removed binary is recorded by updating \
-         TEST_BINARIES in the same commit, where the reviewer sees it.\n\n\
-         The table for the current workspace:\n\n\
-         const TEST_BINARIES: [(&str, usize); {}] = [\n{}\n];",
-        differences.join("\n"),
-        actual.len(),
-        table.join("\n")
+        violations.is_empty(),
+        "{}\n\nA new test file joins an existing binary as a module of \
+         tests/<suite>/main.rs. A test that needs a process of its own reruns its \
+         binary with an exact selector rather than adding a binary.",
+        violations.join("\n")
     );
 }
 

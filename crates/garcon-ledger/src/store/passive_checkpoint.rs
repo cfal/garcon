@@ -355,7 +355,7 @@ impl TranscriptLedgerStore {
         self.passive_checkpoints.lag.borrow_mut().remove(chat_id);
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub fn configure_passive_checkpoints_for_test(
         &self,
         commits: u32,

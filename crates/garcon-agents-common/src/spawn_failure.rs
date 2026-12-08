@@ -1,7 +1,7 @@
 //! The failure reported for a provider executable that cannot be launched.
 //!
 //! The text of a failed launch reaches users through auth labels, discovery
-//! errors, and run failures. `tests/spawn_failure_oracle.rs` pins the rules
+//! errors, and run failures. `tests/integration/spawn_failure_oracle.rs` pins the rules
 //! below on synthetic Unix PATH layouts, run as an unprivileged user, with the
 //! expected codes and messages in `tests/cases/spawn-failure/matrix.jsonl`.
 //!

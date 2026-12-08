@@ -1246,6 +1246,7 @@ mod tests {
                         "executors",
                         "chats",
                         "executor_sockets",
+                        "transcript rendering",
                         "auth_routes",
                         "chat settings",
                         "providers",
