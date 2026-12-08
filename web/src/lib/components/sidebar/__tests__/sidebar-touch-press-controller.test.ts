@@ -116,6 +116,57 @@ describe('sidebar touch press', () => {
 		}
 	});
 
+	it('auto-scrolls an edge press only after it moves', () => {
+		vi.useFakeTimers();
+		const frames: FrameRequestCallback[] = [];
+		vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+			frames.push(callback);
+			return frames.length;
+		});
+		const runFrames = () => {
+			for (const frame of frames.splice(0)) frame(0);
+		};
+		const viewport = document.createElement('div');
+		vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 600));
+		const scrollBy = vi.fn();
+		const onSelect = vi.fn();
+		const row = document.createElement('div');
+		document.body.append(row);
+		const controller = new SidebarTouchPressController({
+			resolveSource: () => ({ chatId: 'one', reorder: reorderSource }),
+			canReorder: () => true,
+			canSelect: () => true,
+			viewport: () => viewport,
+			scrollBy,
+			onSelect,
+			onActivate: vi.fn(),
+			onMove: vi.fn(),
+			onFinish: vi.fn(),
+			onCancel: vi.fn(),
+		});
+		const detach = controller.attach(row);
+		try {
+			row.dispatchEvent(touch('touchstart', 590));
+			vi.advanceTimersByTime(360);
+			runFrames();
+			window.dispatchEvent(touch('touchmove', 586));
+			runFrames();
+			expect(scrollBy).not.toHaveBeenCalled();
+
+			window.dispatchEvent(touch('touchend', 586));
+			expect(onSelect).toHaveBeenCalledExactlyOnceWith('one');
+
+			row.dispatchEvent(touch('touchstart', 560));
+			vi.advanceTimersByTime(360);
+			window.dispatchEvent(touch('touchmove', 595));
+			runFrames();
+			expect(scrollBy).toHaveBeenCalled();
+		} finally {
+			detach();
+			row.remove();
+		}
+	});
+
 	it('drops a selectable row that moved after the long press', () => {
 		vi.useFakeTimers();
 		const { row, onSelect, onFinish, dispose } = setup({ selectable: true });

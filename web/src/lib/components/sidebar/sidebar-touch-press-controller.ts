@@ -160,7 +160,6 @@ export class SidebarTouchPressController {
 			window.addEventListener('touchmove', this.#move, { passive: false });
 			this.options.onActivate(source.reorder);
 			this.options.onMove(source.reorder, press.x, press.y);
-			this.#scheduleAutoScroll();
 		} else if (this.options.canSelect(source.chatId)) {
 			// Stays tracked until release so the trailing click does not toggle the row.
 			press.phase = { kind: 'selected' };
@@ -196,7 +195,7 @@ export class SidebarTouchPressController {
 		event.preventDefault();
 		window.getSelection()?.removeAllRanges();
 		this.options.onMove(phase.source, press.x, press.y);
-		this.#scheduleAutoScroll();
+		if (phase.moved) this.#scheduleAutoScroll();
 	};
 
 	#end = (event: TouchEvent): void => {
@@ -246,7 +245,9 @@ export class SidebarTouchPressController {
 		this.#frame = null;
 		const press = this.#press;
 		const viewport = this.options.viewport();
-		if (press?.phase.kind !== 'dragging' || !viewport) return;
+		// A press held still near an edge may still become a selection, so the list
+		// scrolls only once the finger has actually dragged the row.
+		if (press?.phase.kind !== 'dragging' || !press.phase.moved || !viewport) return;
 		const { source } = press.phase;
 		const { top, bottom } = viewport.getBoundingClientRect();
 		let delta = 0;
