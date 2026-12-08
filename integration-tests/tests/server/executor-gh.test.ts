@@ -3,7 +3,7 @@ import { chmod, copyFile, mkdir, rm, symlink, writeFile } from 'node:fs/promises
 import { join } from 'node:path';
 import type { ExecutionGhResults } from '../../../contract/git-execution.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
-import { initializeFixtureRepository } from '../../support/git-fixture.js';
+import { FAKE_GH_CLI, initializeFixtureRepository } from '../../support/git-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
 for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
@@ -66,7 +66,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       prepareWorkspace: async dirs => {
         const bin = join(dirs.root, 'gh-bin');
         await mkdir(bin);
-        await copyFile(new URL('../../fixtures/fake-gh.js', import.meta.url), join(bin, 'gh'));
+        await copyFile(FAKE_GH_CLI, join(bin, 'gh'));
         await chmod(join(bin, 'gh'), 0o755);
         await symlink(process.execPath, join(bin, 'bun'));
         await symlink(Bun.which('git')!, join(bin, 'git'));

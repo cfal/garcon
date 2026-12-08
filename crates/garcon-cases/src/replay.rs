@@ -6,6 +6,7 @@ use serde_json::{Map, Value, json};
 
 use crate::compare::{self, Difference};
 use crate::corpus::{self, Case, Corpus};
+use crate::ledger;
 use crate::markers;
 
 /// How many failing cases are listed before the grouped differences.
@@ -296,6 +297,7 @@ where
     F: FnMut(&str, &[Value]) -> Result<Value, CaseError>,
 {
     let recording = corpus::read(cases_dir.as_ref()).unwrap_or_else(|message| panic!("{message}"));
+    ledger::record_replay(cases_dir.as_ref());
     let mut count = 0;
     for (case, paths) in wildcard_cases(&recording) {
         println!("  WILDCARD {case} at {}", paths.join(", "));

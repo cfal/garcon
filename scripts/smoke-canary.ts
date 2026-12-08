@@ -131,7 +131,7 @@ async function smokeLocal(baseUrl: string, token: string, projectDir: string) {
     await waitForEvent(event => event.type === 'terminal-status' && event.attachmentId === attachmentId
       && event.terminal.processStatus === 'exited' && event.terminal.exitCode === 7, 'canary PTY exit');
     await requestJson(request, '/api/v1/terminals', 'DELETE', {
-      terminalId, executorId: 'local', requestId: crypto.randomUUID(),
+      terminalId, requestId: crypto.randomUUID(),
     } satisfies TerminalTerminateRequest);
     return page;
   } finally {

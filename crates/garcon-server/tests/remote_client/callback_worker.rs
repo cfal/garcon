@@ -15,17 +15,15 @@ use garcon_link::{
 };
 use tokio::{sync::oneshot, task::LocalSet, time::timeout};
 
-use crate::support::remote_faults::{AGENT, LIMIT, NativeProvider, Provider, Wire, assistant_row};
+use crate::support::remote_faults::{AGENT, LIMIT, Provider, Wire, assistant_row};
 
 mod held;
 
 const PROJECT: &str = "GARCON_CALLBACK_PEER_PROJECT";
 const SECRET: &str = "GARCON_CALLBACK_PEER_SECRET";
 const DIAL: &str = "GARCON_CALLBACK_PEER_DIAL";
-const OUTPUT: &str = "Synthetic row from the worker-only peer";
 const LISTENING: &str = "GARCON_CALLBACK_PEER_LISTENING ";
 const READY: &str = "GARCON_CALLBACK_PEER_READY";
-const ROW: &str = "GARCON_CALLBACK_PEER_BOUND_ROW ";
 const SHUTDOWN: Duration = Duration::from_secs(10);
 
 struct Peer {
@@ -126,69 +124,6 @@ fn read_input(
 #[ignore = "worker-only peer; launched by its exact selector"]
 fn serve_held_callbacks() {
     run_peer(held::run);
-}
-
-#[test]
-#[ignore = "worker-only peer; launched by its exact selector"]
-fn serve_fixed_bound_row() {
-    run_peer(async || {
-        let mut native = None;
-        let Peer {
-            id,
-            wire,
-            worker,
-            mut eof,
-        } = bootstrap(None, |host| {
-            let scope = host.scope.clone();
-            let mut integration = Rc::new(Provider::new(host)).integration();
-            native = Some(NativeProvider::install(scope, &mut integration));
-            integration
-        })
-        .await;
-        let mut started = wire.observe("producer", "started");
-        let mut rows = wire.observe("producer", "rows");
-        let mut ended = wire.observe("producer", "run-ended");
-        announce(READY);
-
-        let native = native.unwrap();
-        let scenario = async {
-            let launch = started.recv().await.unwrap().body["notification"].clone();
-            let binding = &launch["binding"];
-            assert_eq!(binding["executorId"], id);
-            assert_eq!(binding["integrationId"], AGENT);
-            assert_eq!(binding["kind"], "producer");
-            let run = launch["event"]["runId"].as_str().unwrap();
-            assert_eq!(native.publishers.borrow().len(), 1);
-            native.publish(
-                0,
-                AgentRuntimeEvent::Rows {
-                    rows: vec![assistant_row(OUTPUT)],
-                },
-            );
-            native.end(0, run.to_owned());
-
-            let row = rows.recv().await.unwrap().body["notification"].clone();
-            let end = ended.recv().await.unwrap().body["notification"].clone();
-            assert_eq!(&row["binding"], binding);
-            assert_eq!(&end["binding"], binding);
-            assert_eq!(row["event"]["rows"][0]["message"]["content"], OUTPUT);
-            assert_eq!(end["event"]["runId"], run);
-            format!("{ROW}{id} {} {run}", binding["id"].as_str().unwrap())
-        };
-        let report = tokio::select! {
-            biased;
-            report = scenario => {
-                eof.await.unwrap().unwrap();
-                Some(report)
-            }
-            result = &mut eof => {
-                result.unwrap().unwrap();
-                None
-            }
-        };
-        timeout(SHUTDOWN, worker.dispose()).await.unwrap();
-        announce(&report.expect("EOF before the fixed row was sent"));
-    });
 }
 
 fn run_peer(serve: impl AsyncFnOnce() + Send + 'static) {

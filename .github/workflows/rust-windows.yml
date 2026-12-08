@@ -159,7 +159,11 @@ jobs:
           grep -q '^test result: ok\. 25 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/blocking-store.log"
 
       - name: Test PTY thread start failures
-        run: cargo test --locked -p garcon-runtime --lib terminals::pty::thread_refusal_tests
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p garcon-runtime --lib terminals::pty::thread_refusal_tests | tee "$RUNNER_TEMP/pty-threads.log"
+          grep -q '^test result: ok\. 6 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/pty-threads.log"
 
       - name: Test native Windows project path boundaries
         shell: bash
@@ -176,9 +180,20 @@ jobs:
           grep -q '^test result: ok\. 1 passed' "$RUNNER_TEMP/win32-codes.log"
 
       - name: Test deep Code Mode programs on small stacks
+        shell: bash
         run: |
-          cargo test --locked -p garcon-agent-codex --lib code_mode_command_parser
-          cargo test --locked -p garcon-agent-codex --test cases code_mode_command_parser
+          set -o pipefail
+          cargo test --locked -p garcon-agent-codex --lib code_mode_command_parser | tee "$RUNNER_TEMP/code-mode-lib.log"
+          grep -q '^test result: ok\. 28 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/code-mode-lib.log"
+          cargo test --locked -p garcon-agent-codex --test cases code_mode_command_parser | tee "$RUNNER_TEMP/code-mode-cases.log"
+          grep -q '^test result: ok\. 8 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/code-mode-cases.log"
+
+      - name: Test Windows CLI config directory discovery
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p garcon-cli --lib config_directory_tests | tee "$RUNNER_TEMP/cli-config-directory.log"
+          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/cli-config-directory.log"
 
       - name: Build the controller, executor, and CLI
         run: |
@@ -199,8 +214,12 @@ jobs:
 
       - name: Test Windows CLI teardown descendant identification
         run: |
-          cargo test --locked -p garcon-cli --test integration ipc_teardown_descendants::
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $log = Join-Path $env:RUNNER_TEMP 'cli-teardown-descendants.log'
+          cargo test --locked -p garcon-cli --test integration ipc_teardown_descendants:: *> $log
+          $result = $LASTEXITCODE
+          Get-Content $log
+          if ($result -ne 0) { exit $result }
+          if (-not (Select-String -Quiet -Path $log -Pattern '^test result: ok\. 4 passed; 0 failed; 0 ignored;')) { throw 'Expected all four teardown descendant cases to execute and pass' }
           $env:GARCON_TEST_RUST_CLI_PROBE = Join-Path $pwd 'target/debug/examples/ipc-restart-probe.exe'
           bun test integration-tests/tests/windows/ipc-teardown-probe.test.ts
 

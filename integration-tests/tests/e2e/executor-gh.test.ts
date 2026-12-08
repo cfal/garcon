@@ -3,7 +3,7 @@ import { chmod, copyFile, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DEFAULT_PULL_REQUEST_REVIEW_SETTINGS } from '../../../contract/pull-request-reviews.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
-import { initializeFixtureRepository } from '../../support/git-fixture.js';
+import { FAKE_GH_CLI, initializeFixtureRepository } from '../../support/git-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 
 test('a connected remote repository lists its pull requests and loads a diff from its own executor', async () => {
@@ -46,7 +46,7 @@ test('a connected remote repository lists its pull requests and loads a diff fro
     prepareWorkspace: async dirs => {
       const bin = join(dirs.root, 'gh-bin');
       await mkdir(bin);
-      await copyFile(new URL('../../fixtures/fake-gh.js', import.meta.url), join(bin, 'gh'));
+      await copyFile(FAKE_GH_CLI, join(bin, 'gh'));
       await chmod(join(bin, 'gh'), 0o755);
       await symlink(process.execPath, join(bin, 'bun'));
       await symlink(Bun.which('git')!, join(bin, 'git'));

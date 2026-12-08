@@ -1,1 +1,0 @@
-[{"error":"Turn interrupted by the user","errorCode":"INTERNAL_ERROR"},{"error":"Turn interrupted because the server is shutting down","errorCode":"INTERNAL_ERROR"},{"error":"Turn interrupted because the chat was deleted","errorCode":"INTERNAL_ERROR"}]

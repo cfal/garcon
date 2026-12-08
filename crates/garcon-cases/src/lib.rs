@@ -36,6 +36,7 @@ mod compare;
 mod corpus;
 #[cfg(unix)]
 pub mod fixtures;
+mod ledger;
 pub mod markers;
 mod replay;
 #[cfg(unix)]

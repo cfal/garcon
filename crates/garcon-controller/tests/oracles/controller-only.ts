@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { mkdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { withTimeout } from '../../../integration-tests/support/deferred.ts';
-import { fixtureAuthToken, prepareFixtureAuth } from '../../../integration-tests/support/fixture-auth.ts';
-import { pumpLines } from '../../../integration-tests/support/garcon-process.ts';
+import { withTimeout } from '../../../../integration-tests/support/deferred.ts';
+import { fixtureAuthToken, prepareFixtureAuth } from '../../../../integration-tests/support/fixture-auth.ts';
+import { pumpLines } from '../../../../integration-tests/support/garcon-process.ts';
 
 const [binary, root] = Bun.argv.slice(2) as [string, string];
 const failShutdown = Bun.argv[4] === 'fail-shutdown';

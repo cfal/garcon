@@ -29,7 +29,7 @@ fn run_controller_fixture(args: &[&str]) {
     let output = Command::new("bun")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/tests/controller-only.ts"
+            "/tests/oracles/controller-only.ts"
         ))
         .arg(env!("CARGO_BIN_EXE_garcon-controller"))
         .arg(root.path())

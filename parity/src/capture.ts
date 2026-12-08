@@ -397,11 +397,11 @@ async function captureWebSocket(server: StartedServer, step: WebSocketStep, plac
         return;
       }
       frames.push(frame);
-      if (step.frames !== undefined && frames.length >= step.frames) {
-        finish('frame limit');
-      } else {
-        armQuietTimer();
-      }
+      if (step.frames === undefined || frames.length < step.frames) armQuietTimer();
+      // Terminal output streams past any limit; another correlated reply is a defect.
+      else if (attachmentIds.size > 0) finish('frame limit');
+      else if (frames.length > step.frames) finish('frame overflow');
+      else armQuietTimer();
     };
     socket.onclose = (event) => {
       finish('peer close', { code: event.code, reason: event.reason });
@@ -409,6 +409,10 @@ async function captureWebSocket(server: StartedServer, step: WebSocketStep, plac
   });
   const protocol = socket.protocol;
   if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) socket.close(1000);
+  if (step.frames !== undefined && frames.length > step.frames) {
+    throw new IncompleteWebSocketCapture(`correlated frame after the limit of ${step.frames}: `
+      + JSON.stringify(frames.slice(step.frames)));
+  }
   if (opened && reload) {
     witnessReload?.({ request: reload.request, frames: reload.raw, rawCount: reload.rawCount,
       retainedCount: reload.retained.length, elapsedMs: performance.now() - started, stop: stopped, close: observedClose });

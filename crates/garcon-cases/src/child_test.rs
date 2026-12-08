@@ -33,7 +33,9 @@ pub async fn run_passing_child_test(command: Command) -> Output {
     output
 }
 
-fn assert_one_passing_test(output: &Output) {
+/// Asserts that `output`, from an exact-name child test, reports exactly one
+/// passing test. A selector that matches no test exits successfully in libtest.
+pub fn assert_one_passing_test(output: &Output) {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let summary = stdout
         .lines()

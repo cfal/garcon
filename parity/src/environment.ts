@@ -184,7 +184,7 @@ async function seedProjectFixture(repoRoot: string, dirs: ParityDirectories, bin
   if (fixture === 'gh') {
     await runFixtureGit(project, 'remote', 'add', 'origin', 'https://git.example.invalid/parity/repository.git');
     await writeFile(join(project, 'gh-fixture.json'), JSON.stringify({ label: 'parity' }));
-    await copyFile(join(repoRoot, 'integration-tests/fixtures/fake-gh.js'), join(bin, 'gh'));
+    await copyFile(join(repoRoot, 'crates/garcon-runtime/tests/fixtures/fake-gh.js'), join(bin, 'gh'));
     await chmod(join(bin, 'gh'), 0o700);
     await symlink(process.execPath, join(bin, 'bun'));
   }

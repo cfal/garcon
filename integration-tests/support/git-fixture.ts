@@ -2,6 +2,9 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isolatedEnvironment } from './garcon-process.js';
 
+// The synthetic GitHub CLI shared with the Rust runtime and server tests.
+export const FAKE_GH_CLI = new URL('../../crates/garcon-runtime/tests/fixtures/fake-gh.js', import.meta.url);
+
 export async function runFixtureGit(project: string, ...args: string[]): Promise<string> {
   return runFixtureGitWith(project, {}, args);
 }
