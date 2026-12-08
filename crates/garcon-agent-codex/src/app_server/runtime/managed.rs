@@ -26,6 +26,7 @@ use garcon_js::{
 };
 use indexmap::IndexMap;
 use serde_json::{Value, json};
+use tokio_util::task::TaskTracker;
 
 use crate::{
     app_server::{
@@ -39,7 +40,7 @@ use crate::{
             CodexThreadSettingsTarget, TurnStartRequest, build_codex_env,
             build_thread_start_params, build_turn_start_params, codex_source_runtime_identity,
             codex_thread_settings_target, parse_leading_slash_command,
-            thread_settings_target_from_snapshot, write_attachments_to_temp_files,
+            thread_settings_target_from_snapshot, write_tracked_attachments_to_temp_files,
         },
         runtime_session_state::{CodexTurnRoutes, FinishSessionOptions, RunningStatus},
         runtime_support::{
@@ -128,6 +129,7 @@ struct ManagedRuntime {
     retained_source_idle_ms: i64,
     retained_source_purge_interval_ms: u64,
     closed: Cell<bool>,
+    attachment_directories: TaskTracker,
 }
 
 #[derive(Clone)]
@@ -175,6 +177,7 @@ impl CodexAppServerRuntime {
             retained_source_idle_ms: options.retained_source_idle_ms,
             retained_source_purge_interval_ms: options.retained_source_purge_interval_ms,
             closed: Cell::new(false),
+            attachment_directories: TaskTracker::new(),
         }))
     }
 
@@ -274,7 +277,22 @@ impl CodexAppServerRuntime {
         source: &CodexSessionSource,
         request: &CodexExecutionRequest,
     ) -> ExecutorResult<()> {
-        let attachments = write_attachments_to_temp_files(&request.images).await?;
+        if self.0.closed.get() {
+            return Err("Codex session ended before starting the turn".into());
+        }
+        let attachments = write_tracked_attachments_to_temp_files(
+            &request.images,
+            Some(&self.0.attachment_directories),
+        )
+        .await?;
+        let previous = source.cleanup_attachments.take();
+        if let Some(cleanup) = previous {
+            cleanup.await;
+        }
+        if self.0.closed.get() || !self.is_current(source) {
+            attachments.cleanup.await;
+            return Err("Codex session ended before starting the turn".into());
+        }
         source
             .cleanup_attachments
             .replace(Some(attachments.cleanup));
@@ -1061,6 +1079,8 @@ impl CodexAppServerRuntime {
         join_all(clients.iter().map(|client| self.shutdown_client(client))).await;
         self.0.skills.clear().await;
         self.0.utility.shutdown().await;
+        self.0.attachment_directories.close();
+        self.0.attachment_directories.wait().await;
     }
 
     fn shutdown_client(&self, client: &CodexAppServerClient) -> impl Future<Output = ()> + use<> {

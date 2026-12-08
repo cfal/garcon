@@ -16,7 +16,7 @@ use tokio::task::spawn_blocking;
 
 use super::{writes::require_segment_id, *};
 use crate::carryover::{
-    page_codec::{CarryOverPageIntegrityError, check_signal, decode_carry_over_page, integrity},
+    page_codec::{CarryOverPageIntegrityError, integrity},
     segment_types::parse_carry_over_segment_index,
     segments::{assert_segment_binding, carry_over_layout},
 };
@@ -241,10 +241,10 @@ impl CarryOverTranscriptStore {
         let mut count = 0;
         for page in &index.pages {
             check_signal(signal)?;
-            let messages =
-                decode_carry_over_page(&self.segment_dir(&index.id).join(&page.file), page, signal)
-                    .await
-                    .map_err(page_read_error)?;
+            let messages = self
+                .decode_page(&self.segment_dir(&index.id).join(&page.file), page, signal)
+                .await
+                .map_err(page_read_error)?;
             (digest, count) = spawn_blocking(move || {
                 for message in messages {
                     if count != 0 {
@@ -300,13 +300,10 @@ impl CarryOverTranscriptStore {
                 if last <= start || first >= end {
                     continue;
                 }
-                let decoded = decode_carry_over_page(
-                    &self.segment_dir(&index.id).join(&page.file),
-                    page,
-                    signal,
-                )
-                .await
-                .map_err(page_read_error)?;
+                let decoded = self
+                    .decode_page(&self.segment_dir(&index.id).join(&page.file), page, signal)
+                    .await
+                    .map_err(page_read_error)?;
                 let start = start.saturating_sub(first).min(decoded.len() as u64);
                 let end = end.saturating_sub(first).min(decoded.len() as u64);
                 messages.extend(

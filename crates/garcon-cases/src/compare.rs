@@ -237,88 +237,44 @@ pub fn wildcard_paths(value: &Value, path: &str) -> Vec<String> {
 /// The first position where `actual` departs from `expected`, walking object
 /// keys in sorted order so reports are stable.
 pub fn first_difference(expected: &Value, actual: &Value) -> Option<Difference> {
-    difference(expected, actual, "$", Comparison::RecordedResult)
-}
-
-pub fn first_difference_exact(expected: &Value, actual: &Value) -> Option<Difference> {
-    difference(expected, actual, "$", Comparison::Exact)
+    difference(expected, actual, "$")
 }
 
 /// Compares the serialized object order after structural comparison passed.
-pub(crate) fn first_key_order_difference(
-    expected: &Value,
-    actual: &Value,
-    mut except: impl FnMut(&str) -> bool,
-) -> Option<Difference> {
-    let mut first = None;
-    compare_key_order(expected, actual, "$", false, &mut except, &mut first);
-    first
+pub(crate) fn first_key_order_difference(expected: &Value, actual: &Value) -> Option<Difference> {
+    compare_key_order(expected, actual, "$")
 }
 
-fn compare_key_order(
-    expected: &Value,
-    actual: &Value,
-    path: &str,
-    excepted_ancestor: bool,
-    except: &mut impl FnMut(&str) -> bool,
-    first: &mut Option<Difference>,
-) {
+fn compare_key_order(expected: &Value, actual: &Value, path: &str) -> Option<Difference> {
     match (expected, actual) {
         (Value::Object(entries), Value::Object(others)) => {
-            let ignored = except(path) || excepted_ancestor;
             // A recorded undefined property can be absent at the JSON boundary.
             let keys = || entries.keys().filter(|key| others.contains_key(*key));
-            if !ignored && first.is_none() && keys().ne(others.keys()) {
+            if keys().ne(others.keys()) {
                 let expected = Value::Array(keys().cloned().map(Value::String).collect());
                 let actual = Value::Array(others.keys().cloned().map(Value::String).collect());
-                *first = Some(Difference::new(path, "key-order", &expected, &actual));
+                return Some(Difference::new(path, "key-order", &expected, &actual));
             }
-            for key in keys() {
-                compare_key_order(
-                    &entries[key],
-                    &others[key],
-                    &child_path(path, key),
-                    ignored,
-                    except,
-                    first,
-                );
-            }
+            keys().find_map(|key| {
+                compare_key_order(&entries[key], &others[key], &child_path(path, key))
+            })
         }
-        (Value::Array(items), Value::Array(others)) => {
-            let ignored = except(path) || excepted_ancestor;
-            for (index, (item, other)) in items.iter().zip(others).enumerate() {
-                compare_key_order(
-                    item,
-                    other,
-                    &array_path(path, index),
-                    ignored,
-                    except,
-                    first,
-                );
-            }
-        }
-        _ => {}
+        (Value::Array(items), Value::Array(others)) => items
+            .iter()
+            .zip(others)
+            .enumerate()
+            .find_map(|(index, (item, other))| {
+                compare_key_order(item, other, &array_path(path, index))
+            }),
+        _ => None,
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Comparison {
-    RecordedResult,
-    Exact,
-}
-
-fn difference(
-    expected: &Value,
-    actual: &Value,
-    path: &str,
-    comparison: Comparison,
-) -> Option<Difference> {
-    let recorded = comparison == Comparison::RecordedResult;
-    if recorded && expected.as_str() == Some(WILDCARD) {
+fn difference(expected: &Value, actual: &Value, path: &str) -> Option<Difference> {
+    if expected.as_str() == Some(WILDCARD) {
         return None;
     }
-    if recorded
-        && markers::kind(expected) == Some("number")
+    if markers::kind(expected) == Some("number")
         && expected["value"] == "-0"
         && matches!(actual, Value::Number(number) if number.as_i64() == Some(0))
     {
@@ -336,7 +292,7 @@ fn difference(
     }
     match (expected, actual) {
         (Value::String(pattern), Value::String(text)) => (!(pattern == text
-            || recorded && wildcard_matches(pattern, text)))
+            || wildcard_matches(pattern, text)))
         .then(|| Difference::new(path, "value", expected, actual)),
         (Value::Number(left), Value::Number(right)) => {
             (!numbers_equal(left, right)).then(|| Difference::new(path, "value", expected, actual))
@@ -355,16 +311,14 @@ fn difference(
                 .zip(others)
                 .enumerate()
                 .find_map(|(index, (item, other))| {
-                    if recorded && markers::is_undefined(item) && other.is_null() {
+                    if markers::is_undefined(item) && other.is_null() {
                         None
                     } else {
-                        difference(item, other, &array_path(path, index), comparison)
+                        difference(item, other, &array_path(path, index))
                     }
                 })
         }
-        (Value::Object(entries), Value::Object(others)) => {
-            object_difference(entries, others, path, comparison)
-        }
+        (Value::Object(entries), Value::Object(others)) => object_difference(entries, others, path),
         _ => (expected != actual).then(|| Difference::new(path, "value", expected, actual)),
     }
 }
@@ -373,21 +327,14 @@ fn object_difference(
     entries: &Map<String, Value>,
     others: &Map<String, Value>,
     path: &str,
-    comparison: Comparison,
 ) -> Option<Difference> {
     let mut keys: Vec<&String> = entries.keys().chain(others.keys()).collect();
     keys.sort();
     keys.dedup();
     keys.into_iter()
         .find_map(|key| match (entries.get(key), others.get(key)) {
-            (Some(expected), Some(actual)) => {
-                difference(expected, actual, &child_path(path, key), comparison)
-            }
-            (Some(expected), None)
-                if comparison == Comparison::RecordedResult && markers::is_undefined(expected) =>
-            {
-                None
-            }
+            (Some(expected), Some(actual)) => difference(expected, actual, &child_path(path, key)),
+            (Some(expected), None) if markers::is_undefined(expected) => None,
             (Some(expected), None) => Some(Difference {
                 path: child_path(path, key),
                 kind: "missing",
@@ -438,7 +385,7 @@ mod tests {
         let expected = json!({"rows":[{"1":1,"2":2,"z":0,"a":1}]});
         let actual = json!({"rows":[{"2":2,"1":1,"a":1,"z":0}]});
         assert!(first_difference(&expected, &actual).is_none());
-        let order = first_key_order_difference(&expected, &actual, |_| false).unwrap();
+        let order = first_key_order_difference(&expected, &actual).unwrap();
         assert_eq!(order.kind, "key-order");
         assert_eq!(order.path, "$.rows[0]");
         assert_eq!(order.expected, r#"["1","2","z","a"]"#);
@@ -451,7 +398,7 @@ mod tests {
             json!({"z": "[..]", "discarded": markers::undefined(), "a": [markers::undefined()]});
         let actual = json!({"z": {"any": 1, "order": 2}, "a": [null]});
         assert!(first_difference(&expected, &actual).is_none());
-        assert!(first_key_order_difference(&expected, &actual, |_| false).is_none());
+        assert!(first_key_order_difference(&expected, &actual).is_none());
     }
 
     #[test]
@@ -499,7 +446,6 @@ mod tests {
             found(expected.clone(), json!({"field": 0.0})).path,
             "$.field"
         );
-        assert!(first_difference_exact(&expected, &json!({"field": 0})).is_some());
     }
 
     #[test]
@@ -513,9 +459,6 @@ mod tests {
         assert!(first_difference(&base, &rounded).is_none());
         assert!(first_difference(&json!(u64::MAX), &json!(18_446_744_073_709_551_616.0)).is_some());
         assert!(first_difference(&json!(i64::MIN), &json!(-9_223_372_036_854_775_808.0)).is_none());
-        assert!(first_difference_exact(&json!(1), &json!(1.0)).is_none());
-        assert!(first_difference_exact(&json!(-1.0), &json!(-1)).is_none());
-        assert!(first_difference_exact(&json!(1), &json!(1.5)).is_some());
     }
 
     #[test]
@@ -524,7 +467,6 @@ mod tests {
         let object = json!({"forgotten": undefined, "still_here": [1, undefined]});
         let encoded = json!({"still_here": [1, null]});
         assert!(first_difference(&object, &encoded).is_none());
-        assert!(first_difference_exact(&object, &encoded).is_some());
         assert_eq!(found(json!({"field": null}), json!({})).kind, "missing");
         assert_eq!(found(json!({"field": 7}), json!({})).kind, "missing");
         assert_eq!(

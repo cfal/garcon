@@ -17,7 +17,6 @@ function trackedFiles(): string[] {
 
 function operationalFile(file: string, layout: ReturnType<typeof checkoutLayout>): boolean {
   if (/^docs\/rust\/(?:research\/.*|DECISIONS|GLOSSARY)\.md$/.test(file)) return false;
-  if (/^crates\/[^/]+\/tests\/cases\/.*\/manifest\.json$/.test(file)) return false;
   if (file.endsWith('.md')) {
     const evidence = layout.parityRoot + '/evidence/';
     return !(file.startsWith(evidence) && /^[0-9a-f]{40}\//.test(file.slice(evidence.length)));
@@ -176,11 +175,11 @@ test('retired trees cannot return and only historical records bypass the path sc
       expect(layout.retired(file), file).toBe(true);
     }
   }
-  for (const file of ['docs/rust/research/sqlite.md', 'docs/rust/DECISIONS.md', 'docs/rust/GLOSSARY.md',
-    'crates/garcon-test/tests/cases/wire/manifest.json']) {
+  for (const file of ['docs/rust/research/sqlite.md', 'docs/rust/DECISIONS.md', 'docs/rust/GLOSSARY.md']) {
     expect(operationalFile(file, returned), file).toBe(false);
   }
   expect(operationalFile('docs/rust/README.md', returned)).toBe(true);
+  expect(operationalFile('crates/garcon-test/tests/cases/wire/manifest.json', returned)).toBe(true);
   expect(operationalFile('crates/garcon-test/tests/fixtures/wire/manifest.json', returned)).toBe(true);
 });
 

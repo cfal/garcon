@@ -1,20 +1,31 @@
 use super::*;
 
-use std::path::Path;
 use std::process::Command;
 
 use serde::Deserialize;
 
 #[derive(Deserialize)]
-struct Oracle {
+struct Cases {
+    zones: Vec<(Vec<String>, ZoneCases)>,
+    instants: Vec<i64>,
+    intl: Vec<(String, IntlCase)>,
+}
+
+impl Cases {
+    fn load() -> Self {
+        crate::json::from_str(include_str!("../../tests/fixtures/date-semantics.json")).unwrap()
+    }
+}
+
+#[derive(Deserialize)]
+struct ZoneCases {
     dates: Vec<(String, Option<i64>)>,
     local: Vec<(i64, Option<[i64; 9]>)>,
-    intl: Vec<(String, IntlOracle)>,
 }
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum IntlOracle {
+enum IntlCase {
     Accepted { days: Vec<IntlDay> },
     Rejected { error: [String; 2] },
 }
@@ -27,26 +38,12 @@ enum IntlDay {
 }
 
 #[test]
-fn dates_and_time_zones_match_bun_in_separate_processes() {
+fn dates_and_time_zones_match_frozen_cases_in_separate_processes() {
     let binary = std::env::current_exe().unwrap();
-    for zone in [
-        "UTC",
-        "America/New_York",
-        "Asia/Kolkata",
-        "Pacific/Auckland",
-        "Africa/Monrovia",
-        ":America/New_York",
-        "america/new_york",
-        "PST",
-        "pst",
-        "pSt",
-        "IST",
-        "ist",
-        "iSt",
-        "est",
-        "cet",
-        "Unrecognized/Zone",
-    ] {
+    let cases = Cases::load();
+    let zones = cases.zones.iter().flat_map(|(names, _)| names);
+    assert_eq!(zones.clone().count(), 16);
+    for zone in zones {
         let output = Command::new(&binary)
             .args([
                 "--exact",
@@ -54,7 +51,7 @@ fn dates_and_time_zones_match_bun_in_separate_processes() {
                 "--nocapture",
             ])
             .env("TZ", zone)
-            .env("GARCON_DATE_ORACLE", "1")
+            .env("GARCON_DATE_CASE_TZ", zone)
             .output()
             .unwrap();
         assert!(
@@ -63,41 +60,25 @@ fn dates_and_time_zones_match_bun_in_separate_processes() {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr),
         );
-        eprintln!(
-            "TZ={zone}: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
     }
 }
 
 #[test]
 fn check_current_zone() {
     // This entry point runs once per TZ in a fresh process, not through set_var.
-    if std::env::var_os("GARCON_DATE_ORACLE").is_none() {
+    let Ok(zone) = std::env::var("GARCON_DATE_CASE_TZ") else {
         return;
-    }
-    let output = Command::new("bun")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/date_oracle.ts"))
-        .output()
+    };
+    let (_, cases) = Cases::load()
+        .zones
+        .into_iter()
+        .find(|(names, _)| names.contains(&zone))
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let oracle: Oracle = crate::json::from_slice(&output.stdout).unwrap();
-    let mut failures = Vec::new();
-    let mut pass = 0;
-    for (text, expected) in oracle.dates {
-        let actual = date_parse(&text);
-        if actual == expected {
-            pass += 1;
-        } else {
-            failures.push(format!("Date.parse({text:?}): {actual:?} != {expected:?}"));
-        }
+    for (text, expected) in cases.dates {
+        assert_eq!(date_parse(&text), expected, "Date.parse({text:?})");
     }
-    for (time, expected) in &oracle.local {
-        let actual = local_calendar_fields(*time).map(|fields| {
+    for (time, expected) in cases.local {
+        let actual = local_calendar_fields(time).map(|fields| {
             [
                 fields.year,
                 fields.month.into(),
@@ -110,61 +91,40 @@ fn check_current_zone() {
                 fields.timezone_offset.into(),
             ]
         });
-        if actual == *expected {
-            pass += 1;
-        } else {
-            failures.push(format!(
-                "Date({time}) local fields: {actual:?} != {expected:?}"
-            ));
-        }
+        assert_eq!(actual, expected, "Date({time}) local fields");
     }
-    for (name, oracle_zone) in oracle.intl {
-        match (IntlTimeZone::parse(&name), oracle_zone) {
-            (Ok(zone), IntlOracle::Accepted { days }) => {
-                pass += 1;
-                assert_eq!(days.len(), oracle.local.len());
-                for ((time, _), expected) in oracle.local.iter().zip(days) {
-                    let actual = zone.calendar_day(*time);
-                    match (actual, expected) {
-                        (Ok(actual), IntlDay::Day { day }) if actual.to_string() == day => {
-                            pass += 1
+}
+
+#[test]
+fn explicit_intl_zones_are_independent_of_local_time() {
+    let cases = Cases::load();
+    for (name, expected) in cases.intl {
+        match expected {
+            IntlCase::Accepted { days } => {
+                let zone = IntlTimeZone::parse(&name).unwrap();
+                assert_eq!(days.len(), cases.instants.len());
+                for (&time, expected) in cases.instants.iter().zip(days) {
+                    let actual = zone.calendar_day(time);
+                    match expected {
+                        IntlDay::Day { day } => {
+                            assert_eq!(actual.unwrap().to_string(), day, "{name}: {time}")
                         }
-                        (Err(actual), IntlDay::Rejected { error })
-                            if error == ["RangeError", actual.to_string().as_str()] =>
-                        {
-                            pass += 1
-                        }
-                        (actual, IntlDay::Day { day }) => {
-                            failures.push(format!(
-                                "Intl zone {name:?} at {time}: {actual:?} != {day:?}"
-                            ));
-                        }
-                        (actual, IntlDay::Rejected { error }) => {
-                            failures.push(format!(
-                                "Intl zone {name:?} at {time}: {actual:?} != {error:?}"
-                            ));
-                        }
+                        IntlDay::Rejected { error } => assert_eq!(
+                            ["RangeError", actual.unwrap_err().to_string().as_str()],
+                            error,
+                            "{name}: {time}"
+                        ),
                     }
                 }
             }
-            (Err(actual), IntlOracle::Rejected { error })
-                if error == ["RangeError", actual.to_string().as_str()] =>
-            {
-                pass += 1
-            }
-            (actual, IntlOracle::Accepted { .. }) => {
-                failures.push(format!("Intl zone {name:?}: {actual:?} != accepted"));
-            }
-            (actual, IntlOracle::Rejected { error }) => {
-                failures.push(format!("Intl zone {name:?}: {actual:?} != {error:?}"));
-            }
+            IntlCase::Rejected { error } => assert_eq!(
+                [
+                    "RangeError",
+                    IntlTimeZone::parse(&name).unwrap_err().to_string().as_str()
+                ],
+                error,
+                "{name}"
+            ),
         }
     }
-    assert!(
-        failures.is_empty(),
-        "matched {pass}/{}:\n{}",
-        pass + failures.len(),
-        failures.join("\n")
-    );
-    eprintln!("Date and Intl matched {pass}/{pass}");
 }

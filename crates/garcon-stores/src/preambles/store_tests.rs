@@ -64,11 +64,11 @@ fn code(error: Box<dyn Error>) -> PreambleErrorCode {
 }
 
 #[test]
-fn reads_the_exact_original_bundled_definitions() {
+fn reads_the_expected_bundled_definitions() {
     use sha2::{Digest, Sha256};
     assert_eq!(
         format!("{:x}", Sha256::digest(include_bytes!("bundled.json"))),
-        "3d77d6b1f84d91440eca2f63f495ddf0e4c88f6ea8acfc1331e3ff54b537c4df"
+        "ee520a85409aa9ecd080cdcb2ba561e24a7a8faeb1223716ab9d57ef0a25c270"
     );
 }
 

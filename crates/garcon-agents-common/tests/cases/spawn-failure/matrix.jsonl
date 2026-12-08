@@ -1,0 +1,27 @@
+{"label":"bare_missing","name":"nothing","cwd":"@ROOT@","expected":{"code":"ENOENT","message":"Executable not found in $PATH: \"nothing\""}}
+{"label":"bare_not_executable","name":"noexec","cwd":"@ROOT@","expected":{"code":"ENOENT","message":"Executable not found in $PATH: \"noexec\""}}
+{"label":"bare_directory","name":"sub","cwd":"@ROOT@","expected":{"code":"ENOENT","message":"Executable not found in $PATH: \"sub\""}}
+{"label":"bare_broken_symlink","name":"broken","cwd":"@ROOT@","expected":{"code":"ENOENT","message":"Executable not found in $PATH: \"broken\""}}
+{"label":"bare_missing_bad_cwd","name":"nothing","cwd":"@ROOT@/not-a-directory","expected":{"code":"ENOENT","message":"Executable not found in $PATH: \"nothing\""}}
+{"label":"bare_unicode","name":"\u00fcn\u00efc\u00f6d\u00e9 nothing","cwd":"@ROOT@","expected":{"code":"ENOENT","message":"Executable not found in $PATH: \"\u00fcn\u00efc\u00f6d\u00e9 nothing\""}}
+{"label":"bare_space","name":"with space nothing","cwd":"@ROOT@","expected":{"code":"ENOENT","message":"Executable not found in $PATH: \"with space nothing\""}}
+{"label":"bare_quote","name":"quote\"nothing","cwd":"@ROOT@","expected":{"code":"ENOENT","message":"Executable not found in $PATH: \"quote\"nothing\""}}
+{"label":"bare_backslash","name":"back\\slash","cwd":"@ROOT@","expected":{"code":"ENOENT","message":"Executable not found in $PATH: \"back\\slash\""}}
+{"label":"bare_newline","name":"line1\nline2","cwd":"@ROOT@","expected":{"code":"ENOENT","message":"Executable not found in $PATH: \"line1\nline2\""}}
+{"label":"bare_empty","name":"","cwd":"@ROOT@","expected":{"code":"ENOENT","message":"Executable not found in $PATH: \"\""}}
+{"label":"bare_present","name":"tool","cwd":"@ROOT@","expected":null}
+{"label":"absolute_missing","name":"@ROOT@/a/nothing","cwd":"@ROOT@","expected":{"code":"ENOENT","message":"ENOENT: no such file or directory, posix_spawn '@ROOT@/a/nothing'"}}
+{"label":"absolute_not_executable","name":"@ROOT@/a/noexec","cwd":"@ROOT@","expected":{"code":"EACCES","message":"EACCES: permission denied, posix_spawn '@ROOT@/a/noexec'"}}
+{"label":"absolute_broken_symlink","name":"@ROOT@/a/broken","cwd":"@ROOT@","expected":{"code":"ENOENT","message":"ENOENT: no such file or directory, posix_spawn '@ROOT@/a/broken'"}}
+{"label":"absolute_double_slash","name":"@ROOT@/a//nothing","cwd":"@ROOT@","expected":{"code":"ENOENT","message":"ENOENT: no such file or directory, posix_spawn '@ROOT@/a//nothing'"}}
+{"label":"absolute_dot_inside","name":"@ROOT@/a/./nothing","cwd":"@ROOT@","expected":{"code":"ENOENT","message":"ENOENT: no such file or directory, posix_spawn '@ROOT@/a/./nothing'"}}
+{"label":"absolute_dotdot_inside","name":"@ROOT@/b/../a/nothing","cwd":"@ROOT@","expected":{"code":"ENOENT","message":"ENOENT: no such file or directory, posix_spawn '@ROOT@/b/../a/nothing'"}}
+{"label":"absolute_quote","name":"@ROOT@/a/quote\"nothing","cwd":"@ROOT@","expected":{"code":"ENOENT","message":"ENOENT: no such file or directory, posix_spawn '@ROOT@/a/quote\"nothing'"}}
+{"label":"absolute_unicode","name":"@ROOT@/a/\u00fcn\u00efc\u00f6d\u00e9 nothing","cwd":"@ROOT@","expected":{"code":"ENOENT","message":"ENOENT: no such file or directory, posix_spawn '@ROOT@/a/\u00fcn\u00efc\u00f6d\u00e9 nothing'"}}
+{"label":"absolute_present","name":"@ROOT@/a/tool","cwd":"@ROOT@","expected":null}
+{"label":"absolute_symlink_to_executable","name":"@ROOT@/a/link","cwd":"@ROOT@","expected":null}
+{"label":"relative_dot_slash_missing","name":"./nothing","cwd":"@ROOT@/a","expected":{"code":"ENOENT","message":"ENOENT: no such file or directory, posix_spawn './nothing'"}}
+{"label":"relative_dot_slash_not_executable","name":"./noexec","cwd":"@ROOT@/a","expected":{"code":"EACCES","message":"EACCES: permission denied, posix_spawn './noexec'"}}
+{"label":"relative_directory_missing","name":"sub/nothing","cwd":"@ROOT@/a","expected":{"code":"ENOENT","message":"ENOENT: no such file or directory, posix_spawn 'sub/nothing'"}}
+{"label":"relative_dot_slash_present","name":"./tool","cwd":"@ROOT@/a","expected":null}
+{"label":"relative_directory_present","name":"a/tool","cwd":"@ROOT@","expected":null}

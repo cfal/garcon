@@ -1,7 +1,6 @@
 import { runInNewContext } from 'node:vm';
 import { matchSnippetTemplateTokens, normalizeSnippetDefinitionInput, normalizeSnippetsSnapshot } from '../../../../contract/snippets.ts';
 
-if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, got ${Bun.version}`);
 
 const templates = [
   '', '{{arguments}}', '{{chat_id}} {{current_date}} {{current_date_local}}',

@@ -17,6 +17,7 @@ use garcon_agents_common::{
 };
 use garcon_base::{event_loop::microtask_hop, panic_containment::contain_sync};
 use garcon_contract::{
+    agent_execution::AgentAttachment,
     chat_modes::{ClaudeThinkingMode, PermissionMode, ThinkingMode},
     chat_types::{AssistantMessage, ChatMessage, CompactionMessage, ErrorMessage},
 };
@@ -38,7 +39,7 @@ use garcon_js::{
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::time::Instant;
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::{
     active_turn::ClaudeActiveTurn,
@@ -103,6 +104,7 @@ pub struct ClaudeCli {
     pub shutting_down: Cell<bool>,
     sessions: RefCell<IndexMap<String, Rc<ClaudeRunningSession>>>,
     retirements: ClaudeProcessRetirementTracker,
+    attachment_directories: TaskTracker,
     idle_purger: IdleSessionPurger,
     pub pending_permissions: RefCell<Vec<PendingPermission>>,
     executable: Rc<dyn Fn() -> ExecutorResult<OsString>>,
@@ -156,6 +158,7 @@ impl ClaudeCli {
                 shutting_down: Cell::new(false),
                 sessions: RefCell::default(),
                 retirements: ClaudeProcessRetirementTracker::default(),
+                attachment_directories: TaskTracker::new(),
                 idle_purger: IdleSessionPurger::default(),
                 pending_permissions: RefCell::default(),
                 control: ClaudeControlBroker::new(Rc::new(move |session_id, frame| {
@@ -507,7 +510,8 @@ impl ClaudeCli {
                 .await?;
             assert_claude_execution_open(admission)?;
             let attachments = prepared.insert(
-                materialize_claude_disk_attachments(&execution.command, &execution.images).await?,
+                self.prepare_attachments(&execution.command, &execution.images)
+                    .await?,
             );
             if let Some(admission) = admission {
                 admission.mark_started().await?;
@@ -668,7 +672,8 @@ impl ClaudeCli {
             assert_claude_execution_open(admission)?;
             let turn = owned_turn.insert(self.begin_turn(&session, execution.operation)?);
             let attachments = prepared.insert(
-                materialize_claude_disk_attachments(&execution.command, &execution.images).await?,
+                self.prepare_attachments(&execution.command, &execution.images)
+                    .await?,
             );
             if let Some(admission) = admission {
                 admission.mark_started().await?;
@@ -693,6 +698,18 @@ impl ClaudeCli {
             prepared.cleanup().await;
         }
         result
+    }
+
+    async fn prepare_attachments<'a>(
+        &self,
+        command: &str,
+        images: &'a [AgentAttachment],
+    ) -> ExecutorResult<MaterializedClaudeDiskAttachments<'a>> {
+        if self.shutting_down.get() {
+            return Err("Claude runtime is shutting down".into());
+        }
+        materialize_claude_disk_attachments(command, images, Some(&self.attachment_directories))
+            .await
     }
 
     async fn send_user_message(
@@ -939,6 +956,8 @@ impl ClaudeCli {
         self.control.shutdown("Claude runtime shut down");
         let (version, processes) =
             tokio::join!(self.version_probe.shutdown(), self.drain_processes());
+        self.attachment_directories.close();
+        self.attachment_directories.wait().await;
         ClaudeExitUnconfirmed::combine(version, processes)
     }
 

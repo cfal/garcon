@@ -12,9 +12,7 @@ use garcon_base::executor_connection_url::{
 use garcon_base::panic_containment::install_panic_hook;
 use garcon_base::runtime_thread::{build_server_runtime, run_on_server_thread};
 use garcon_contract::cli_runtime_paths::executor_data_directory;
-use garcon_contract::config_dir::{
-    ConfigDirectoryEnvironment, resolve_config_directory, resolve_home_directory,
-};
+use garcon_contract::config_dir::{ConfigDirectoryEnvironment, resolve_config_directory};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{path::native, trim};
 use garcon_link::websocket_link::ExecutorListenerTls;
@@ -72,8 +70,8 @@ impl From<Vec<(OsString, OsString)>> for Environment {
 }
 
 impl Environment {
-    fn matches(name: &OsStr, key: &str) -> bool {
-        if cfg!(windows) {
+    fn matches(name: &OsStr, key: &str, windows: bool) -> bool {
+        if windows {
             name.eq_ignore_ascii_case(OsStr::new(key))
         } else {
             name == OsStr::new(key)
@@ -86,15 +84,28 @@ impl Environment {
 
     fn remove(&mut self, key: &str) -> Option<String> {
         let value = self.get(key);
-        self.0.retain(|(name, _)| !Self::matches(name, key));
+        self.0
+            .retain(|(name, _)| !Self::matches(name, key, cfg!(windows)));
         value
     }
 
-    fn config(&self) -> ConfigDirectoryEnvironment {
-        ConfigDirectoryEnvironment {
-            garcon_config_dir: self.get("GARCON_CONFIG_DIR"),
-            home: self.get("HOME"),
-        }
+    fn config_dir(&self, explicit: Option<&str>) -> ExecutorResult<String> {
+        let configured = self
+            .get("GARCON_CONFIG_DIR")
+            .filter(|path| !path.is_empty());
+        let default;
+        let path = if let Some(path) = explicit.or(configured.as_deref()) {
+            path
+        } else {
+            let home = environment_home(&self.0).ok_or(home_unavailable())?;
+            default = native::join(&[&home, ".garcon"]);
+            &default
+        };
+        Ok(resolve_config_directory(
+            Some(path),
+            &ConfigDirectoryEnvironment::default(),
+            None,
+        )?)
     }
 
     pub(crate) fn for_worker(mut self, config_dir: &str) -> Vec<(OsString, OsString)> {
@@ -112,11 +123,45 @@ impl Environment {
 }
 
 pub(crate) fn environment_value(environment: &[(OsString, OsString)], key: &str) -> Option<String> {
+    environment_value_for_platform(environment, key, cfg!(windows))
+}
+
+fn environment_value_for_platform(
+    environment: &[(OsString, OsString)],
+    key: &str,
+    windows: bool,
+) -> Option<String> {
     environment
         .iter()
         .rev()
-        .find(|(name, _)| Environment::matches(name, key))
+        .find(|(name, _)| Environment::matches(name, key, windows))
         .map(|(_, value)| value.to_string_lossy().into_owned())
+}
+
+pub(crate) fn environment_home(environment: &[(OsString, OsString)]) -> Option<String> {
+    environment_home_for_platform(environment, cfg!(windows), || {
+        std::env::home_dir().map(|home| home.to_string_lossy().into_owned())
+    })
+}
+
+fn environment_home_for_platform(
+    environment: &[(OsString, OsString)],
+    windows: bool,
+    os_home: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    let key = if windows { "USERPROFILE" } else { "HOME" };
+    environment_value_for_platform(environment, key, windows)
+        .filter(|path| !path.is_empty())
+        .or_else(os_home)
+        .filter(|path| !trim(path).is_empty())
+}
+
+fn home_unavailable() -> &'static str {
+    if cfg!(windows) {
+        "Could not determine the home directory; set USERPROFILE or specify the directory explicitly."
+    } else {
+        "Could not determine the home directory; set HOME or specify the directory explicitly."
+    }
 }
 
 type Flags<'a> = HashMap<&'a str, Option<&'a str>>;
@@ -202,13 +247,14 @@ fn read_worker_cli_options(
     if controller_url.is_some() == listen.is_some() {
         return Err("Choose exactly one of GARCON_CONTROLLER_URL or --listen".into());
     }
-    let config = environment.config();
-    let config_dir = resolve_config_directory(flag_value(&flags, "config-dir"), &config, None)?;
-    let project_base_path = if let Some(path) = flag_value(&flags, "project-base-dir") {
-        path.to_owned()
-    } else {
-        resolve_home_directory(config.home.as_deref(), None)?
-    };
+    let config_dir = environment.config_dir(flag_value(&flags, "config-dir"))?;
+    let project_base_path = flag_value(&flags, "project-base-dir")
+        .map(str::to_owned)
+        .or_else(|| environment_home(&environment.0))
+        .ok_or(home_unavailable())?;
+    if trim(&project_base_path).is_empty() {
+        return Err("Invalid --project-base-dir value: must be a non-empty directory path.".into());
+    }
     let cwd = std::env::current_dir()?;
     let project_base_path = native::resolve(&cwd.to_string_lossy(), &[&project_base_path]);
     let no_tls = flags.contains_key("no-tls");
@@ -345,11 +391,7 @@ async fn show_connection_url(args: &[String], environment: &Environment) -> Exec
         .filter(|value| !value.is_empty())
         .ok_or("connection-url requires --advertise-url or GARCON_EXECUTOR_ADVERTISE_URL")?;
     let url = socket_url(&address, flags.contains_key("no-tls"))?;
-    let config_dir = resolve_config_directory(
-        flag_value(&flags, "config-dir"),
-        &environment.config(),
-        None,
-    )?;
+    let config_dir = environment.config_dir(flag_value(&flags, "config-dir"))?;
     let secret = read_listener_secret(&executor_data_directory(&config_dir)).await?;
     println!("{}", executor_connection_url(&url, &secret)?);
     Ok(())
@@ -477,15 +519,9 @@ mod tests {
             ("USERPROFILE", home),
             ("GARCON_CONTROLLER_URL", &dial),
         ]);
-        // Windows uses the process profile, not the supplied worker HOME.
-        let default_home = if cfg!(windows) {
-            std::env::home_dir().unwrap()
-        } else {
-            root.path().to_path_buf()
-        };
         assert_eq!(
             read_worker_cli_options(&[], &mut env).unwrap().config_dir,
-            default_home.join(".garcon").to_str().unwrap()
+            root.path().join(".garcon").to_str().unwrap()
         );
         let explicit = root.path().join("explicit");
         let explicit = explicit.to_str().unwrap();
@@ -523,6 +559,92 @@ mod tests {
                 .err()
                 .unwrap();
             assert!(error.to_string().contains(message), "{error}");
+        }
+    }
+
+    #[test]
+    fn windows_home_uses_only_a_case_insensitive_userprofile() {
+        let worker = environment(&[("HOME", "shell-home"), ("UserProfile", "profile")]);
+        let os_home = || Some("os-profile".into());
+        assert_eq!(
+            environment_home_for_platform(&worker.0, true, os_home).as_deref(),
+            Some("profile")
+        );
+        assert_eq!(
+            environment_home_for_platform(&worker.0, false, os_home).as_deref(),
+            Some("shell-home")
+        );
+        let worker = environment(&[("HOME", "shell-home"), ("UserProfile", " \t")]);
+        assert_eq!(
+            environment_home_for_platform(&worker.0, true, os_home),
+            None
+        );
+        for worker in [
+            environment(&[("HOME", "shell-home"), ("UserProfile", "")]),
+            environment(&[("HOME", "shell-home")]),
+        ] {
+            assert_eq!(
+                environment_home_for_platform(&worker.0, true, os_home).as_deref(),
+                Some("os-profile")
+            );
+            assert_eq!(
+                environment_home_for_platform(&worker.0, true, || None),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn unix_home_uses_the_os_home_only_for_an_unset_or_empty_home() {
+        let os_home = || Some("os-home".into());
+        for worker in [environment(&[]), environment(&[("HOME", "")])] {
+            assert_eq!(
+                environment_home_for_platform(&worker.0, false, os_home).as_deref(),
+                Some("os-home")
+            );
+            assert_eq!(
+                environment_home_for_platform(&worker.0, false, || None),
+                None
+            );
+            assert_eq!(
+                environment_home_for_platform(&worker.0, false, || Some(" \t".into())),
+                None
+            );
+        }
+        let worker = environment(&[("HOME", " \t")]);
+        assert_eq!(
+            environment_home_for_platform(&worker.0, false, os_home),
+            None
+        );
+    }
+
+    #[test]
+    fn project_base_uses_the_flag_or_home_and_ignores_the_controller_setting() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().to_str().unwrap();
+        let explicit = root.path().join("projects");
+        let explicit = explicit.to_str().unwrap();
+        for inherited in ["controller-projects", "", " \t"] {
+            let mut configured = environment(&[
+                ("HOME", home),
+                ("USERPROFILE", home),
+                ("GARCON_PROJECT_BASE_DIR", inherited),
+            ]);
+            assert_eq!(
+                read_worker_cli_options(&args(&["--listen", "0", "--no-tls"]), &mut configured)
+                    .unwrap()
+                    .project_base_path,
+                home
+            );
+            assert_eq!(
+                read_worker_cli_options(
+                    &args(&["--listen", "0", "--no-tls", "--project-base-dir", explicit]),
+                    &mut configured,
+                )
+                .unwrap()
+                .project_base_path,
+                explicit
+            );
         }
     }
 
@@ -796,14 +918,22 @@ mod tests {
                 "--no-tls conflicts with a WSS controller URL",
             ),
         ] {
-            let mut env = environment(&[("GARCON_CONTROLLER_URL", &url)]);
+            let mut env = environment(&[
+                ("GARCON_CONTROLLER_URL", &url),
+                ("HOME", "fixture-home"),
+                ("USERPROFILE", "fixture-home"),
+            ]);
             let error = read_worker_cli_options(&args(flags), &mut env)
                 .err()
                 .unwrap();
             assert_eq!(error.to_string(), failure);
             assert!(env.get("GARCON_CONTROLLER_URL").is_none());
         }
-        let mut env = environment(&[("GARCON_CONTROLLER_URL", &url)]);
+        let mut env = environment(&[
+            ("GARCON_CONTROLLER_URL", &url),
+            ("HOME", "fixture-home"),
+            ("USERPROFILE", "fixture-home"),
+        ]);
         let options =
             read_worker_cli_options(&args(&["--allow-unverified-tls"]), &mut env).unwrap();
         assert!(options.allow_unverified_tls);
@@ -819,6 +949,8 @@ mod tests {
         let config = root.path().to_str().unwrap();
         let mut env = environment(&[
             ("GARCON_CONFIG_DIR", config),
+            ("HOME", config),
+            ("USERPROFILE", config),
             (
                 "GARCON_EXECUTOR_ADVERTISE_URL",
                 "wss://proxy.example/prefix?tag=x&tag=y",
@@ -830,6 +962,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(options.config_dir, config);
+        assert_eq!(options.project_base_path, config);
         assert_eq!(
             options.advertised_url.as_deref(),
             Some("wss://proxy.example/prefix?tag=x&tag=y")

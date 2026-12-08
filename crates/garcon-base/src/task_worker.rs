@@ -13,7 +13,7 @@ use std::{
     future::{Future, pending},
     io,
     rc::{Rc, Weak},
-    sync::{Arc, mpsc},
+    sync::{Arc, Mutex, mpsc},
     thread,
 };
 
@@ -68,6 +68,19 @@ pub type TaskWorkerResult<T> = Result<T, Box<dyn Error>>;
 type Handler<T, I, O> =
     dyn Fn(T, Vec<I>, &CancellationToken) -> Result<O, TaskFailure> + Send + Sync;
 type WorkerSlot<T, I, O> = RefCell<Option<mpsc::Sender<Job<T, I, O>>>>;
+type WorkerJoin = Arc<Mutex<Option<thread::JoinHandle<()>>>>;
+
+struct WorkerThread<T, I, O> {
+    sender: mpsc::Sender<Job<T, I, O>>,
+    join: WorkerJoin,
+}
+
+fn join_thread(join: &Mutex<Option<thread::JoinHandle<()>>>) {
+    let mut handle = join.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(thread) = handle.take() {
+        let _ = thread.join();
+    }
+}
 
 /// Runs one task at a time on a lazily started, reusable thread.
 pub struct TaskWorker<T, I, O> {
@@ -75,6 +88,7 @@ pub struct TaskWorker<T, I, O> {
     label: String,
     handler: Arc<Handler<T, I, O>>,
     thread: WorkerSlot<T, I, O>,
+    join: RefCell<Option<WorkerJoin>>,
     admitted: Arc<Semaphore>,
     waiting: RefCell<Vec<WaitingAdmission>>,
     running: Arc<Semaphore>,
@@ -95,6 +109,7 @@ impl<T: Send + 'static, I: Send + 'static, O: Send + 'static> TaskWorker<T, I, O
             label: label.into(),
             handler: Arc::new(handler),
             thread: RefCell::default(),
+            join: RefCell::default(),
             admitted: Arc::new(Semaphore::new(MAX_QUEUED_TASKS + 1)),
             waiting: RefCell::default(),
             running: Arc::new(Semaphore::new(1)),
@@ -150,6 +165,13 @@ impl<T: Send + 'static, I: Send + 'static, O: Send + 'static> TaskWorker<T, I, O
         let Some(admitted) = admitted.borrow_mut().take() else {
             return Err(abort_reason());
         };
+        self.join_retired().await;
+        if self.closed.is_cancelled() {
+            return Err(self.closed_error());
+        }
+        if signal.is_some_and(CancellationToken::is_cancelled) {
+            return Err(abort_reason());
+        }
         let (reply, result) = oneshot::channel();
         let mut result = RetireReply(result);
         let token = self.closed.child_token();
@@ -189,6 +211,23 @@ impl<T: Send + 'static, I: Send + 'static, O: Send + 'static> TaskWorker<T, I, O
         self.thread.borrow_mut().take();
     }
 
+    /// Seals admission and waits for the last thread to physically exit.
+    pub async fn close_and_join(&self) {
+        self.close();
+        self.join_retired().await;
+    }
+
+    async fn join_retired(&self) {
+        if self.thread.borrow().is_some() {
+            return;
+        }
+        let join = self.join.borrow().clone();
+        if let Some(join) = join {
+            let _ = tokio::task::spawn_blocking(move || join_thread(&join)).await;
+            self.join.borrow_mut().take();
+        }
+    }
+
     fn closed_error(&self) -> Box<dyn Error> {
         self.worker_error("is closed")
     }
@@ -225,7 +264,10 @@ impl<T: Send + 'static, I: Send + 'static, O: Send + 'static> TaskWorker<T, I, O
         let sender = match &mut *thread {
             Some(sender) => sender,
             slot @ None => match spawn_worker(self.thread_name.clone(), self.handler.clone()) {
-                Ok(worker) => slot.insert(worker),
+                Ok(worker) => {
+                    self.join.replace(Some(worker.join));
+                    slot.insert(worker.sender)
+                }
                 Err(error) => {
                     drop_off_core(job);
                     return Err(self.worker_error(&format!("worker failed: {error}")));
@@ -244,6 +286,10 @@ impl<T: Send + 'static, I: Send + 'static, O: Send + 'static> TaskWorker<T, I, O
 impl<T, I, O> Drop for TaskWorker<T, I, O> {
     fn drop(&mut self) {
         self.closed.cancel();
+        self.thread.get_mut().take();
+        if let Some(join) = self.join.get_mut().take() {
+            join_thread(&join);
+        }
     }
 }
 
@@ -328,12 +374,12 @@ struct Completion<O> {
 fn spawn_worker<T: Send + 'static, I: Send + 'static, O: Send + 'static>(
     name: String,
     handler: Arc<Handler<T, I, O>>,
-) -> io::Result<mpsc::Sender<Job<T, I, O>>> {
+) -> io::Result<WorkerThread<T, I, O>> {
     let (send, jobs) = mpsc::channel::<Job<T, I, O>>();
     let builder = thread::Builder::new()
         .name(name)
         .stack_size(SERVER_STACK_BYTES);
-    builder.spawn(move || {
+    let handle = builder.spawn(move || {
         for Job {
             task,
             items,
@@ -366,8 +412,38 @@ fn spawn_worker<T: Send + 'static, I: Send + 'static, O: Send + 'static>(
             }
         }
     })?;
-    Ok(send)
+    Ok(WorkerThread {
+        sender: send,
+        join: Arc::new(Mutex::new(Some(handle))),
+    })
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[tokio::test]
+async fn close_and_join_waits_for_a_retired_handler_to_exit() {
+    let (started, entered) = oneshot::channel();
+    let started = Mutex::new(Some(started));
+    let (release, held) = mpsc::channel();
+    let held = Mutex::new(held);
+    let worker = TaskWorker::new("held-test-job", "Test job", move |(), _: Vec<()>, _| {
+        started.lock().unwrap().take().unwrap().send(()).unwrap();
+        held.lock()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        Ok(())
+    });
+    let mut job = Box::pin(worker.run((), vec![], None));
+    tokio::select! {
+        result = &mut job => panic!("job settled before entering: {result:?}"),
+        reached = entered => reached.unwrap(),
+    }
+    drop(job);
+    let mut close = Box::pin(worker.close_and_join());
+    assert!(futures::poll!(&mut close).is_pending());
+    release.send(()).unwrap();
+    close.await;
+}

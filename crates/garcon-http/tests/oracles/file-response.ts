@@ -4,7 +4,6 @@ import { rename, writeFile } from 'node:fs/promises';
 import { request, type IncomingMessage } from 'node:http';
 import { join } from 'node:path';
 
-assert.equal(Bun.version, '1.4.3');
 const root = Bun.argv[2]!;
 const port = Number(Bun.argv[3]);
 const path = join(root, 'data.txt');

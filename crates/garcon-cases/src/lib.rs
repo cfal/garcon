@@ -2,8 +2,7 @@
 //!
 //! A crate's test hands the case directory to [`replay`] with a dispatcher
 //! that calls the function named by each case. Every dispatched case must match.
-//! The original ADR-020 recordings can be edited directly; `manifest.json`
-//! supplies optional module provenance, not an integrity check.
+//! Update the expected native behavior directly in `cases.jsonl`.
 //! Wildcard results require an explicit case count with
 //! [`replay_with_expected_wildcards`].
 //!
@@ -34,18 +33,13 @@
 mod arguments;
 pub mod child_test;
 mod compare;
+mod corpus;
 #[cfg(unix)]
 pub mod fixtures;
-mod manifest;
 pub mod markers;
 mod replay;
-mod result_order;
 #[cfg(unix)]
 pub mod shutdown_process;
 
 pub use arguments::{bigint, javascript_number, round_tripped, text, unknown};
-pub use replay::{
-    CaseError, NativeRetirements, ReplayOptions, Stats, replay, replay_with_expected_wildcards,
-    replay_with_native_retirements, replay_with_options,
-};
-pub use result_order::ResultOrderException;
+pub use replay::{CaseError, Stats, replay, replay_with_expected_wildcards};

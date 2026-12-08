@@ -1,15 +1,426 @@
-//! Compares the helpers with Bun, the runtime the original runs on. The
-//! inputs are fixed edge cases plus a deterministic pseudo-random sample, so
-//! every run checks the same cases without a recorded file.
+//! Readable JavaScript specification vectors and the full seeded oracle streams.
 
-use std::process::Command;
+use std::collections::BTreeMap;
 
+use garcon_js::{
+    Number, encode_uri_component,
+    json::{self, Opaque, contains_unpaired_surrogate_escape},
+    math_round, number_to_string, parse_int,
+    path::{posix, win32},
+    string_to_number, utf16,
+};
 use serde_json::{Value, json};
 
-use garcon_js::json::{self as js_json, Opaque, contains_unpaired_surrogate_escape, from_str};
-use garcon_js::{
-    Number, encode_uri_component, math_round, number_to_string, parse_int, string_to_number, utf16,
-};
+fn float(bits: &str) -> f64 {
+    f64::from_bits(u64::from_str_radix(bits, 16).unwrap())
+}
+
+fn bits(value: f64) -> String {
+    format!("{:016x}", value.to_bits())
+}
+
+fn numeric_result(value: f64) -> String {
+    if value.is_nan() {
+        "NaN".to_owned()
+    } else {
+        bits(value)
+    }
+}
+
+fn text(input: &Value) -> &str {
+    input.as_str().unwrap()
+}
+
+fn strings(input: &Value) -> Vec<&str> {
+    input.as_array().unwrap().iter().map(text).collect()
+}
+
+fn json_outcome(result: Result<String, serde_json::Error>) -> Value {
+    match result {
+        Ok(value) => json!({ "value": value }),
+        Err(error) => {
+            assert!(error.is_syntax() || error.is_eof(), "{error}");
+            json!({ "error": "SyntaxError" })
+        }
+    }
+}
+
+fn native_result(section: &str, input: &Value) -> Value {
+    match section {
+        "stringToNumber" => json!(numeric_result(string_to_number(text(input)))),
+        "numberToString" => json!(number_to_string(float(text(input)))),
+        "jsonStringify" => json!(serde_json::to_string(&Number(float(text(input)))).unwrap()),
+        "mathRound" => json!(numeric_result(math_round(float(text(input))))),
+        "numberClass" => {
+            let value = float(text(input));
+            json!([
+                garcon_js::is_integer(value),
+                garcon_js::is_safe_integer(value),
+                garcon_js::is_finite_number(value),
+            ])
+        }
+        "parseInt" => {
+            let radix = input[1].as_u64().unwrap().try_into().unwrap();
+            json!(parse_int(text(&input[0]), radix).map(bits))
+        }
+        "jsonUnpairedSurrogate" => {
+            json!(contains_unpaired_surrogate_escape(text(input).as_bytes()))
+        }
+        "jsonRoundTrip" => json_outcome(
+            json::from_str::<Opaque>(text(input)).and_then(|value| serde_json::to_string(&value)),
+        ),
+        "jsonReplaceUnpairedValues" => json_outcome(
+            json::parse_replacing_unpaired_surrogate_values(
+                text(&input[0]),
+                input[1].as_bool().unwrap(),
+            )
+            .map(|value| json::stable_stringify(&value)),
+        ),
+        "truthy" => json!({ "value": json::is_truthy(&json::parse(text(input)).unwrap()) }),
+        "iso" => match garcon_js::to_iso_string(text(input).parse().unwrap()) {
+            Ok(value) => json!({ "value": value }),
+            Err(error) => {
+                json!({ "error": { "name": "RangeError", "message": error.to_string() } })
+            }
+        },
+        "defaultSort" => {
+            let mut sorted = strings(input);
+            sorted.sort_by(|left, right| utf16::cmp(left, right));
+            json!(sorted)
+        }
+        "encodeURIComponent" => json!({ "value": encode_uri_component(text(input)) }),
+        "posixBasename" => json!(posix::basename(text(input))),
+        "posixDirname" => json!(posix::dirname(text(input))),
+        "posixNormalize" => json!(posix::normalize(text(input))),
+        "posixJoin" => json!(posix::join(&strings(input))),
+        "posixResolve" => json!(posix::resolve(text(&input[0]), &strings(&input[1]))),
+        "posixRelative" => json!(posix::relative(
+            text(&input[0]),
+            text(&input[1]),
+            text(&input[2])
+        )),
+        "win32Basename" => json!(win32::basename(text(input))),
+        "win32Dirname" => json!(win32::dirname(text(input))),
+        "win32Normalize" => json!(win32::normalize(text(input))),
+        "win32IsAbsolute" => json!(win32::is_absolute(text(input))),
+        "win32ParseRoot" => json!(win32::parse_root(text(input))),
+        "win32Join" => json!(win32::join(&strings(input))),
+        "win32Resolve" => json!(win32::resolve(text(&input[0]), &strings(&input[1]))),
+        "win32Relative" => json!(win32::relative(
+            text(&input[0]),
+            text(&input[1]),
+            text(&input[2])
+        )),
+        _ => panic!("unknown specification section {section}"),
+    }
+}
+
+fn expected_result(section: &str, expected: Value) -> Value {
+    match section {
+        "mathRound" => json!(numeric_result(float(text(&expected)))),
+        "parseInt" => expected.get("value").cloned().unwrap_or_else(|| {
+            assert_eq!(expected["nan"], true);
+            Value::Null
+        }),
+        "jsonRoundTrip" | "jsonReplaceUnpairedValues" if expected.get("error").is_some() => {
+            assert_eq!(expected["error"]["name"], "SyntaxError");
+            json!({ "error": "SyntaxError" })
+        }
+        "jsonReplaceUnpairedValues" => {
+            let value = json::parse(text(&expected["value"])).unwrap();
+            json!({ "value": json::stable_stringify(&value) })
+        }
+        _ => expected,
+    }
+}
+
+#[test]
+fn readable_spec_vectors() {
+    let sections: BTreeMap<String, Vec<(Value, Value)>> =
+        json::from_str(include_str!("fixtures/javascript-spec.json")).unwrap();
+    assert_eq!(sections.len(), SEEDED_DIGESTS.len());
+    let mut count = 0;
+    for (section, rows) in sections {
+        assert!(!rows.is_empty(), "{section}");
+        count += rows.len();
+        for (input, expected) in rows {
+            assert_eq!(
+                native_result(&section, &input),
+                expected_result(&section, expected),
+                "{section}({input})",
+            );
+        }
+    }
+    assert_eq!(count, 17_474);
+}
+
+#[test]
+fn recorded_number_rendering() {
+    let mut count = 0;
+    for line in include_str!("fixtures/number-to-string.jsonl").lines() {
+        let row = json::parse(line).unwrap();
+        let input = text(&row["bits"]);
+        assert_eq!(number_to_string(float(input)), row["output"], "{input}");
+        count += 1;
+    }
+    assert_eq!(count, 2_290);
+}
+
+#[test]
+fn full_seeded_oracle_streams() {
+    let mut streams = BTreeMap::<String, (usize, Vec<u8>)>::new();
+    for generate in GENERATORS {
+        let request = generate();
+        for (section, inputs) in request.as_object().unwrap() {
+            let (count, bytes) = streams.entry(section.to_owned()).or_default();
+            for input in inputs.as_array().unwrap() {
+                serde_json::to_writer(&mut *bytes, &native_result(section, input)).unwrap();
+                bytes.push(b'\n');
+                *count += 1;
+            }
+        }
+    }
+    assert_eq!(streams.len(), SEEDED_DIGESTS.len());
+    for &(section, rows, digest) in SEEDED_DIGESTS {
+        let (count, bytes) = &streams[section];
+        assert_eq!(*count, rows, "{section}: seeded row count");
+        assert_eq!(sha256(bytes), digest, "{section}: {rows} seeded results");
+    }
+}
+
+// FIPS 180-4, kept test-local to avoid a new crate dependency.
+fn sha256(data: &[u8]) -> String {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
+    ];
+    let mut state: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
+    ];
+    let mut padded = data.to_vec();
+    padded.push(0x80);
+    padded.resize((padded.len() + 8).next_multiple_of(64) - 8, 0);
+    padded.extend_from_slice(&(data.len() as u64 * 8).to_be_bytes());
+
+    for block in padded.as_chunks::<64>().0 {
+        let mut w = [0_u32; 64];
+        for (word, bytes) in w.iter_mut().zip(block.as_chunks::<4>().0) {
+            *word = u32::from_be_bytes(*bytes);
+        }
+        for i in 16..64 {
+            let x = w[i - 15];
+            let y = w[i - 2];
+            let s0 = x.rotate_right(7) ^ x.rotate_right(18) ^ (x >> 3);
+            let s1 = y.rotate_right(17) ^ y.rotate_right(19) ^ (y >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
+        for (constant, word) in K.into_iter().zip(w) {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let choice = (e & f) ^ (!e & g);
+            let t1 = h
+                .wrapping_add(s1)
+                .wrapping_add(choice)
+                .wrapping_add(constant)
+                .wrapping_add(word);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let majority = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(majority);
+            (a, b, c, d, e, f, g, h) = (t1.wrapping_add(t2), a, b, c, d.wrapping_add(t1), e, f, g);
+        }
+        for (word, sum) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
+            *word = word.wrapping_add(sum);
+        }
+    }
+    state.iter().map(|word| format!("{word:08x}")).collect()
+}
+
+#[test]
+fn sha256_matches_known_vectors() {
+    assert_eq!(
+        sha256(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    );
+    assert_eq!(
+        sha256(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+    );
+}
+
+// Bun 1.4.3, using the oracle from 8f4a6e48b4. Each section hashes one compact
+// JSON result per line, in generator order, after the same outcome projection
+// as the readable vectors.
+const SEEDED_DIGESTS: &[(&str, usize, &str)] = &[
+    (
+        "defaultSort",
+        2000,
+        "b770f64bc1705f8ad67ec10106c077a77e0c17aa9ce479a895e77bf2ab9bcb59",
+    ),
+    (
+        "encodeURIComponent",
+        4009,
+        "4f924c2050901fbb9f87e2d59fe5f2253aacb1df09524c756287b8fb921722e7",
+    ),
+    (
+        "iso",
+        30021,
+        "a6d952c702bef8483a4b477013dd2cacad17ff717dfe8650c211e42f334e0c2c",
+    ),
+    (
+        "jsonReplaceUnpairedValues",
+        92,
+        "2c9389ec7d42824ce097aba437319adc9615bbd0e88024178f7fbded0e036379",
+    ),
+    (
+        "jsonRoundTrip",
+        24036,
+        "fb2f233b093a7c420f33237f163e3b68e0781b5162dfd97772fc79a24181e668",
+    ),
+    (
+        "jsonStringify",
+        60045,
+        "1e114421fcb472da959a2c7cdee620c1916ed2df57ab144c222f06880993175b",
+    ),
+    (
+        "jsonUnpairedSurrogate",
+        675,
+        "365b74351574e823627738a4f7feb0e67852a6ff4cb9c32d5c9257bd14dfd086",
+    ),
+    (
+        "mathRound",
+        40044,
+        "4b97010fe0ea856bd8f8356a6bd7f529f7deff3b145db8dd180caaed8ff2ac8d",
+    ),
+    (
+        "numberClass",
+        40044,
+        "db8ec6501408ef1949780be51a1d1b1f56bbee87362ada5a9059542d3581ab2b",
+    ),
+    (
+        "numberToString",
+        60045,
+        "b18e9e7470acaffc612f8f852882e63c00ec30809a66f903e78134cca246b12a",
+    ),
+    (
+        "parseInt",
+        40012,
+        "49c4b0adf55310a62e9a8103eb40e6f17dfa5d589d737576340e1d0e5e8a9e46",
+    ),
+    (
+        "posixBasename",
+        40045,
+        "d947000587488d5fcf0dccb61e2d336318307b03396f5a752c80d7a28b54aacf",
+    ),
+    (
+        "posixDirname",
+        40045,
+        "6177294e34c313ccac7005987d13d42c221e4022b337c8118161b691a245ea44",
+    ),
+    (
+        "posixJoin",
+        13348,
+        "aafd97253b65fb5f1a70c4392f13a9b8d5976ddf52aa119d9a558badb7eb4050",
+    ),
+    (
+        "posixNormalize",
+        40045,
+        "8f848b62f18ee52907b28d14dd13da86289731473eb96d492bbd2852b57de052",
+    ),
+    (
+        "posixRelative",
+        20022,
+        "ed9294454a7c93449960fb5dc16d81bc4c8e14c2d8239a5d94bec1bb3f7ffab4",
+    ),
+    (
+        "posixResolve",
+        13348,
+        "d6382450a99b09b72a7d08d6b4210daa1546eb2a15526ff57c0d390a168b524c",
+    ),
+    (
+        "stringToNumber",
+        122,
+        "3790bff704e98540efed44d621c859ce521c9e50488ebc55322c305feed5d91c",
+    ),
+    (
+        "truthy",
+        8024,
+        "ec07552a9143695896605057cb2be7f8619ff7eb70b47b14bbe9cc8ee02495d6",
+    ),
+    (
+        "win32Basename",
+        25619,
+        "1d2c3fff62585b4ea0de3441e65605d8fed6279f3da23376962ada9c8cf5729f",
+    ),
+    (
+        "win32Dirname",
+        40045,
+        "efb6df963f11337e549f7ec7156c6f4f3b922d9b7316f2c566732433d8117932",
+    ),
+    (
+        "win32IsAbsolute",
+        40045,
+        "e609e7c11eee3907e4335f98bc1b4aa062264d637afddcc087799e2408a431e2",
+    ),
+    (
+        "win32Join",
+        13573,
+        "14ab8af96b5981bbedfbd55e454d2f0c52b94460f681232991442cd65ca58d1a",
+    ),
+    (
+        "win32Normalize",
+        40045,
+        "fd158b2eb4257d947d0be768d200498b40b97c606d7665ae36ef7ba173955297",
+    ),
+    (
+        "win32ParseRoot",
+        40045,
+        "e071cf520bfdfe9b3ea446c190f17454a38eab6d348421fd8e65c145c77d2e11",
+    ),
+    (
+        "win32Relative",
+        16710,
+        "55bebd7d0dbbc39d1e51f13d3f0f5e993a4ca7ab4a91b778d2cd0bc362b29702",
+    ),
+    (
+        "win32Resolve",
+        14358,
+        "db306c88a7775a1b59fa034b0bec17eae8f92d6ab68bfa4b5fb9334b40b0c6cf",
+    ),
+];
+
+// The former differential harness used the checkout as its cwd. A fixed,
+// nested Unix path keeps the same lexical coverage without baking in its location.
+const LEXICAL_CWD: &str = "/tmp/garcon-w4-bun-cwd/workspace/fixture/posix/generated/cases";
+
+const GENERATORS: [fn() -> Value; 15] = [
+    string_number_inputs,
+    surrogate_inputs,
+    surrogate_replacement_inputs,
+    number_inputs,
+    rounding_inputs,
+    parse_int_inputs,
+    posix_inputs,
+    win32_inputs,
+    json_inputs,
+    date_and_sort_inputs,
+    windows_storage_inputs,
+    windows_generated_inputs,
+    number_class_inputs,
+    truthy_inputs,
+    uri_inputs,
+];
 
 /// A deterministic xorshift64* generator, so a failing run can be repeated.
 struct Rng(u64);
@@ -30,211 +441,6 @@ impl Rng {
 
     fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
         &items[self.below(items.len())]
-    }
-}
-
-fn bits_of(value: f64) -> String {
-    format!("{:016x}", value.to_bits())
-}
-
-fn value_of(bits: &str) -> f64 {
-    f64::from_bits(u64::from_str_radix(bits, 16).unwrap())
-}
-
-fn ask(request: Value) -> Value {
-    let directory = tempfile::tempdir().unwrap();
-    let request_path = directory.path().join("request.json");
-    std::fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let output = Command::new("bun")
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracle.ts"))
-        .arg(&request_path)
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .output()
-        .expect("bun runs the oracle");
-    assert!(
-        output.status.success(),
-        "the oracle failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    garcon_js::json::parse(&String::from_utf8(output.stdout).unwrap()).unwrap()
-}
-
-/// Reports every mismatch up to a limit, so one run shows all of them.
-struct Mismatches {
-    shown: usize,
-    total: usize,
-}
-
-impl Mismatches {
-    fn new() -> Mismatches {
-        Mismatches { shown: 0, total: 0 }
-    }
-
-    fn add(
-        &mut self,
-        input: impl std::fmt::Display,
-        rust: impl std::fmt::Debug,
-        bun: impl std::fmt::Debug,
-    ) {
-        self.total += 1;
-        if self.shown < 25 {
-            self.shown += 1;
-            eprintln!("input {input}\n  rust {rust:?}\n  bun  {bun:?}");
-        }
-    }
-
-    fn finish(self, what: &str, checked: usize) {
-        assert_eq!(
-            self.total, 0,
-            "{what}: {} of {checked} inputs differ",
-            self.total
-        );
-    }
-}
-
-fn section<'a>(reply: &'a Value, name: &str) -> &'a [Value] {
-    reply[name].as_array().unwrap()
-}
-
-#[test]
-fn string_to_number_matches_bun() {
-    let mut inputs: Vec<String> =
-        from_str(include_str!("fixtures/string-to-number-inputs.json")).unwrap();
-    for character in [
-        '\t', '\n', '\u{b}', '\u{c}', '\r', ' ', '\u{a0}', '\u{1680}', '\u{2000}', '\u{200a}',
-        '\u{2028}', '\u{2029}', '\u{202f}', '\u{205f}', '\u{3000}', '\u{feff}', '\u{85}',
-        '\u{180e}', '\u{200b}',
-    ] {
-        inputs.push(character.to_string());
-        inputs.push(format!("{character}+1{character}"));
-    }
-    let reply = ask(json!({"stringToNumber": inputs}));
-    let expected = section(&reply, "stringToNumber");
-    assert_eq!(inputs.len(), expected.len());
-    let mut mismatches = Mismatches::new();
-    for (input, expected) in inputs.iter().zip(expected) {
-        let actual = string_to_number(input);
-        let bits = if actual.is_nan() {
-            "NaN".to_owned()
-        } else {
-            bits_of(actual)
-        };
-        if bits != string(expected) {
-            mismatches.add(format!("Number({input:?})"), bits, expected);
-        }
-    }
-    mismatches.finish("string_to_number", inputs.len());
-}
-
-fn string(item: &Value) -> &str {
-    item.as_str().unwrap()
-}
-
-#[test]
-fn unpaired_surrogate_escapes_match_bun_for_generated_json_documents() {
-    let fragments = [
-        "",
-        "plain",
-        r"\\",
-        r#"\""#,
-        r"\\uD800",
-        r"\uD800",
-        r"\udbff",
-        r"\udc00",
-        r"\uDFFF",
-        r"\uFFFD",
-        r"\u0041",
-        r"\n",
-        r"\uD83D\uDE80",
-        "\u{fffd}",
-        "\u{1f680}",
-    ];
-    let mut inputs = Vec::new();
-    for left in fragments {
-        for right in fragments {
-            inputs.push(format!(r#""{left}{right}""#));
-            inputs.push(format!(r#"{{"outer":[{{"{left}{right}":null}},3]}}"#));
-            inputs.push(format!(r#"[null,{{"first":"{left}","second":"{right}"}}]"#));
-        }
-    }
-    let reply = ask(json!({"jsonUnpairedSurrogate": inputs}));
-    let expected = section(&reply, "jsonUnpairedSurrogate");
-    assert_eq!(expected.len(), inputs.len());
-    let mut differences = Mismatches::new();
-    for (input, expected) in inputs.iter().zip(expected) {
-        let actual = contains_unpaired_surrogate_escape(input.as_bytes());
-        let expected = expected.as_bool().unwrap();
-        if actual != expected {
-            differences.add(input, actual, expected);
-        }
-    }
-    differences.finish("unpaired JSON surrogate escapes", inputs.len());
-}
-
-#[test]
-fn replacing_unpaired_surrogate_values_matches_bun() {
-    let literals = [
-        r#""\ud800""#,
-        r#""x\udc00\ud800y""#,
-        r#""\ufffd""#,
-        r#""\ud83d\ude80""#,
-        r#""\\ud800""#,
-        r#""\u0061\"b\n""#,
-    ];
-    let mut texts = vec![
-        r#"{"\ud800" : "\ud800", "__proto__":{"value":"\ud800"}}"#.to_owned(),
-        r#"{"z":[1.0,9007199254740993,"\ud800"],"2":null,"1":"\udc00"}"#.to_owned(),
-        r#""\ud800\q""#.to_owned(),
-        r#""\q\ud800""#.to_owned(),
-        r#""\ud800\u00ZZ""#.to_owned(),
-        r#""\ud800"#.to_owned(),
-        "[\"\\ud800\u{0000}\"]".to_owned(),
-        r#"["\ud800",]"#.to_owned(),
-        r#"{"\ud800":"\ud800""#.to_owned(),
-        r#"["\ud800"true]"#.to_owned(),
-    ];
-    for first in literals {
-        for last in literals {
-            texts.push(format!(
-                r#"{{"input":{first},"unchanged":"\ufffd","\u0069nput":{{"title":{first},"\u0074itle":{last},"labels":[{first},{{"assignee":{{"ownerKey":{last}}}}}]}},"patch":{{"x":{last}}},"patch":{first}}}"#
-            ));
-        }
-    }
-    let inputs: Vec<_> = texts
-        .iter()
-        .flat_map(|text| [(text, true), (text, false)])
-        .collect();
-    let reply = ask(json!({ "jsonReplaceUnpairedValues": inputs }));
-    let expected = section(&reply, "jsonReplaceUnpairedValues");
-    assert_eq!(expected.len(), inputs.len());
-    let mut differences = Mismatches::new();
-    for ((text, marker), expected) in inputs.iter().zip(expected) {
-        let expected = outcome(expected).map(|text| js_json::parse(text).unwrap());
-        let actual = js_json::parse_replacing_unpaired_surrogate_values(text, *marker);
-        let matches = match (&actual, &expected) {
-            (Ok(actual), Ok(expected)) => actual == expected,
-            (Err(_), Err((name, _))) => *name == "SyntaxError",
-            _ => false,
-        };
-        if !matches {
-            differences.add(
-                format_args!("{text:?} with marker {marker}"),
-                actual,
-                expected,
-            );
-        }
-    }
-    differences.finish("replacing unpaired surrogate values", inputs.len());
-}
-
-fn outcome(item: &Value) -> Result<&str, (&str, &str)> {
-    if let Some(value) = item.get("value") {
-        Ok(string(value))
-    } else {
-        let error = item
-            .get("error")
-            .expect("oracle outcome has a value or an error");
-        Err((string(&error["name"]), string(&error["message"])))
     }
 }
 
@@ -312,133 +518,6 @@ fn sample_doubles(rng: &mut Rng, count: usize) -> Vec<f64> {
         values.push(mantissa * 10f64.powi(exponent));
     }
     values
-}
-
-#[test]
-fn numbers_print_as_bun_prints_them() {
-    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-    let values = sample_doubles(&mut rng, 60_000);
-    let bits: Vec<String> = values.iter().map(|value| bits_of(*value)).collect();
-    let reply = ask(json!({ "numberToString": bits, "jsonStringify": bits }));
-    let mut mismatches = Mismatches::new();
-    let printed = section(&reply, "numberToString");
-    let serialized = section(&reply, "jsonStringify");
-    for ((index, value), expected) in values.iter().enumerate().zip(printed) {
-        let printed = number_to_string(*value);
-        if printed != string(expected) {
-            mismatches.add(
-                format!("{value:?} ({})", bits[index]),
-                printed,
-                string(expected),
-            );
-        }
-        let serialized_printed = serde_json::to_string(&Number(*value)).unwrap();
-        if serialized_printed != string(&serialized[index]) {
-            mismatches.add(
-                format!("stringify {value:?} ({})", bits[index]),
-                serialized_printed,
-                string(&serialized[index]),
-            );
-        }
-    }
-    mismatches.finish("number_to_string", values.len());
-}
-
-#[test]
-fn rounding_matches_bun() {
-    let mut rng = Rng(0xA076_1D64_78BD_642F);
-    let values = sample_doubles(&mut rng, 40_000);
-    let bits: Vec<String> = values.iter().map(|value| bits_of(*value)).collect();
-    let reply = ask(json!({ "mathRound": bits }));
-    let mut mismatches = Mismatches::new();
-    for (value, item) in values.iter().zip(section(&reply, "mathRound")) {
-        let expected = value_of(string(item));
-        let rounded = math_round(*value);
-        let same = rounded == expected
-            || rounded.is_nan() && expected.is_nan()
-            // Zero carries its sign.
-            || rounded == 0.0 && expected == 0.0 && rounded.is_sign_negative() == expected.is_sign_negative();
-        if !same {
-            mismatches.add(
-                format!("round {value:?}"),
-                bits_of(rounded),
-                bits_of(expected),
-            );
-        }
-    }
-    mismatches.finish("math_round", values.len());
-}
-
-#[test]
-fn parse_int_reads_what_bun_reads() {
-    let mut rng = Rng(0xE703_7ED1_A0B4_28DB);
-    let alphabet: Vec<char> =
-        "0123456789abcdefxABCDEFX+- .z\u{00a0}\u{feff}\u{3000}\u{2028}\u{0085}\u{200b}\u{0661}\u{00bd}"
-            .chars()
-            .collect();
-    let mut cases: Vec<(String, u32)> = vec![
-        ("  0x1f".into(), 0),
-        ("0x10".into(), 16),
-        ("-0x10".into(), 0),
-        ("0x".into(), 0),
-        ("-0".into(), 10),
-        ("+0x10".into(), 0),
-        ("0b101".into(), 0),
-        ("1".repeat(400), 10),
-        ("9".repeat(30), 10),
-        ("1".repeat(310), 10),
-        ("-99999999999999999999".into(), 10),
-        (
-            "77777777777777777777777777777777777777777777777770".into(),
-            8,
-        ),
-    ];
-    let radices = [0, 0, 2, 8, 10, 10, 16, 36, 1, 37];
-    for _ in 0..30_000 {
-        let length = rng.below(34);
-        let text: String = (0..length).map(|_| *rng.pick(&alphabet)).collect();
-        cases.push((text, *rng.pick(&radices)));
-    }
-    for _ in 0..10_000 {
-        // Long digit runs, which need rounding to a double.
-        let length = 1 + rng.below(330);
-        let radix = *rng.pick(&[2, 8, 10, 16, 36]);
-        let digits: &[char] = match radix {
-            2 => &['0', '1'],
-            8 => &['0', '1', '2', '3', '4', '5', '6', '7'],
-            16 => &['0', '1', '9', 'a', 'f', 'F'],
-            36 => &['0', '5', 'z', 'Z', 'a'],
-            _ => &['0', '1', '5', '9'],
-        };
-        let mut text: String = (0..length).map(|_| *rng.pick(digits)).collect();
-        if rng.below(2) == 0 {
-            text.insert(0, *rng.pick(&['+', '-']));
-        }
-        cases.push((text, radix));
-    }
-    let reply = ask(json!({ "parseInt": cases }));
-    let mut mismatches = Mismatches::new();
-    for ((text, radix), item) in cases.iter().zip(section(&reply, "parseInt")) {
-        let expected = match item {
-            Value::Object(result) if result.contains_key("value") => {
-                Some(value_of(string(&result["value"])))
-            }
-            _ => None,
-        };
-        let ours = parse_int(text, *radix);
-        let same = match (ours, expected) {
-            (None, None) => true,
-            (Some(ours), Some(expected)) => {
-                ours == expected
-                    && (ours != 0.0 || ours.is_sign_negative() == expected.is_sign_negative())
-            }
-            _ => false,
-        };
-        if !same {
-            mismatches.add(format!("parseInt({text:?}, {radix})"), ours, expected);
-        }
-    }
-    mismatches.finish("parse_int", cases.len());
 }
 
 /// Path strings over the characters that drive the lexical rules.
@@ -533,128 +612,6 @@ fn sample_paths(rng: &mut Rng, count: usize) -> Vec<String> {
     paths
 }
 
-#[test]
-fn posix_paths_match_bun() {
-    let mut rng = Rng(0x94D0_49BB_1331_11EB);
-    let paths = sample_paths(&mut rng, 40_000);
-    let joins: Vec<Vec<String>> = paths
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .map(|chunk| chunk.to_vec())
-        .collect();
-    let cwd = env!("CARGO_MANIFEST_DIR");
-    let resolves: Vec<(String, Vec<String>)> = joins
-        .iter()
-        .map(|parts| (cwd.to_owned(), parts.clone()))
-        .collect();
-    let relatives: Vec<(String, String, String)> = paths
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| (cwd.to_owned(), pair[0].clone(), pair[1].clone()))
-        .collect();
-    let reply = ask(json!({
-        "posixNormalize": paths, "posixDirname": paths, "posixBasename": paths,
-        "posixJoin": joins, "posixResolve": resolves, "posixRelative": relatives,
-    }));
-    let mut mismatches = Mismatches::new();
-    let normalized = section(&reply, "posixNormalize");
-    let dirnames = section(&reply, "posixDirname");
-    let basenames = section(&reply, "posixBasename");
-    for ((index, path), expected) in paths.iter().enumerate().zip(normalized) {
-        let ours = garcon_js::path::posix::normalize(path);
-        if ours != string(expected) {
-            mismatches.add(format!("normalize({path:?})"), ours, string(expected));
-        }
-        let expected = string(&dirnames[index]);
-        let ours = garcon_js::path::posix::dirname(path);
-        if ours != expected {
-            mismatches.add(format!("dirname({path:?})"), ours, expected);
-        }
-        let expected = string(&basenames[index]);
-        let ours = garcon_js::path::posix::basename(path);
-        if ours != expected {
-            mismatches.add(format!("basename({path:?})"), ours, expected);
-        }
-    }
-    for (parts, expected) in joins.iter().zip(section(&reply, "posixJoin")) {
-        let refs: Vec<&str> = parts.iter().map(String::as_str).collect();
-        let ours = garcon_js::path::posix::join(&refs);
-        if ours != string(expected) {
-            mismatches.add(format!("join({parts:?})"), ours, string(expected));
-        }
-    }
-    for ((cwd, parts), expected) in resolves.iter().zip(section(&reply, "posixResolve")) {
-        let refs: Vec<&str> = parts.iter().map(String::as_str).collect();
-        let ours = garcon_js::path::posix::resolve(cwd, &refs);
-        if ours != string(expected) {
-            mismatches.add(format!("resolve({parts:?})"), ours, string(expected));
-        }
-    }
-    for ((cwd, from, to), expected) in relatives.iter().zip(section(&reply, "posixRelative")) {
-        let ours = garcon_js::path::posix::relative(cwd, from, to);
-        if ours != string(expected) {
-            mismatches.add(
-                format!("relative({from:?}, {to:?})"),
-                ours,
-                string(expected),
-            );
-        }
-    }
-    mismatches.finish("path.posix", paths.len());
-}
-
-#[test]
-fn win32_paths_match_bun() {
-    let mut rng = Rng(0x5851_F42D_4C95_7F2D);
-    let paths = sample_paths(&mut rng, 40_000);
-    let reply = ask(json!({
-        "win32IsAbsolute": paths, "win32Normalize": paths,
-        "win32Dirname": paths, "win32ParseRoot": paths,
-    }));
-    let mut mismatches = Mismatches::new();
-    let absolutes = section(&reply, "win32IsAbsolute");
-    let normalized = section(&reply, "win32Normalize");
-    let dirnames = section(&reply, "win32Dirname");
-    let roots = section(&reply, "win32ParseRoot");
-    for (index, path) in paths.iter().enumerate() {
-        let ours = garcon_js::path::win32::is_absolute(path);
-        if Some(ours) != absolutes[index].as_bool() {
-            mismatches.add(
-                format!("win32.isAbsolute({path:?})"),
-                ours,
-                &absolutes[index],
-            );
-        }
-        let ours = garcon_js::path::win32::normalize(path);
-        if ours != string(&normalized[index]) {
-            mismatches.add(
-                format!("win32.normalize({path:?})"),
-                ours,
-                string(&normalized[index]),
-            );
-        }
-        let ours = garcon_js::path::win32::dirname(path);
-        if ours != string(&dirnames[index]) {
-            mismatches.add(
-                format!("win32.dirname({path:?})"),
-                ours,
-                string(&dirnames[index]),
-            );
-        }
-        let ours = garcon_js::path::win32::parse_root(path);
-        if ours != string(&roots[index]) {
-            mismatches.add(
-                format!("win32.parse({path:?}).root"),
-                ours,
-                string(&roots[index]),
-            );
-        }
-    }
-    mismatches.finish("path.win32", paths.len());
-}
-
 /// A JSON number text in one of the forms a producer may write.
 fn random_number_text(rng: &mut Rng) -> String {
     let digits = 1 + rng.below(24);
@@ -677,8 +634,291 @@ fn random_number_text(rng: &mut Rng) -> String {
     number
 }
 
-#[test]
-fn json_round_trips_as_bun_round_trips_it() {
+/// A JSON number text without a leading zero, in one of the forms a producer
+/// may write.
+fn random_json_number(rng: &mut Rng) -> String {
+    let digits = 1 + rng.below(24);
+    let mut number: String = std::iter::once(char::from(b'1' + rng.below(9) as u8))
+        .chain((1..digits).map(|_| char::from(b'0' + rng.below(10) as u8)))
+        .collect();
+    if rng.below(2) == 0 {
+        number.insert(0, '-');
+    }
+    if rng.below(3) != 0 {
+        number.push('.');
+        number.push(char::from(b'0' + rng.below(10) as u8));
+    }
+    if rng.below(3) != 0 {
+        let exponent = rng.below(420) as i64 - 210;
+        number.push('e');
+        number.push_str(&exponent.to_string());
+    }
+    number
+}
+
+fn string_number_inputs() -> Value {
+    let mut inputs = [
+        "",
+        "  ﻿ ",
+        "42",
+        " 4.5 ",
+        "+1.",
+        ".5",
+        "1e2",
+        "1E-2",
+        "0x10",
+        "0XfF",
+        "0b11",
+        "0O17",
+        "Infinity",
+        "-Infinity",
+        "1e400",
+        "-0",
+        "9007199254740993",
+        "abc",
+        "12px",
+        "0b12",
+        "1_000",
+        "1 2",
+        "1e",
+        "e5",
+        ".",
+        "-.",
+        "+0x1",
+        "-0b1",
+        "inf",
+        "Infinityx",
+        "൦",
+        "--1",
+        "++1",
+        "-+1",
+        "0x",
+        "NaN",
+        "nan",
+        "infinity",
+        "-5",
+        "+5",
+        "0B11",
+        "0o17",
+        "0b",
+        "0o",
+        "0o8",
+        "0x0_1",
+        "0o1_2",
+        "0b1_0",
+        "0x 1",
+        "0b-1",
+        " -0x1",
+        "+0o3",
+        "010",
+        "0.",
+        "+.5",
+        "-.5",
+        "0.0",
+        "-0.0e+1",
+        "+0",
+        " +Infinity ",
+        " -Infinity ",
+        "+",
+        "-",
+        "−1",
+        "٠",
+        "1,000",
+        "1 000",
+        "3\0",
+        "1e+02",
+        "1e-+2",
+        "1.e+2",
+        "2.2250738585072014e-308",
+        "1e-324",
+        "-1e-324",
+        "5e-324",
+        "-5e-324",
+        "1.7976931348623157e308",
+        "1.7976931348623159e308",
+        "0x20000000000001",
+        "0x20000000000003",
+        "0x20000000000009",
+        "0x10000000000000801",
+        "0o400000000000000003",
+        "0b100000000000000000000000000000000000000000000000000011",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    for character in [
+        '\t', '\n', '\u{b}', '\u{c}', '\r', ' ', '\u{a0}', '\u{1680}', '\u{2000}', '\u{200a}',
+        '\u{2028}', '\u{2029}', '\u{202f}', '\u{205f}', '\u{3000}', '\u{feff}', '\u{85}',
+        '\u{180e}', '\u{200b}',
+    ] {
+        inputs.push(character.to_string());
+        inputs.push(format!("{character}+1{character}"));
+    }
+    json!({"stringToNumber": inputs})
+}
+
+fn surrogate_inputs() -> Value {
+    let fragments = [
+        "",
+        "plain",
+        r"\\",
+        r#"\""#,
+        r"\\uD800",
+        r"\uD800",
+        r"\udbff",
+        r"\udc00",
+        r"\uDFFF",
+        r"\uFFFD",
+        r"\u0041",
+        r"\n",
+        r"\uD83D\uDE80",
+        "\u{fffd}",
+        "\u{1f680}",
+    ];
+    let mut inputs = Vec::new();
+    for left in fragments {
+        for right in fragments {
+            inputs.push(format!(r#""{left}{right}""#));
+            inputs.push(format!(r#"{{"outer":[{{"{left}{right}":null}},3]}}"#));
+            inputs.push(format!(r#"[null,{{"first":"{left}","second":"{right}"}}]"#));
+        }
+    }
+    json!({"jsonUnpairedSurrogate": inputs})
+}
+
+fn surrogate_replacement_inputs() -> Value {
+    let literals = [
+        r#""\ud800""#,
+        r#""x\udc00\ud800y""#,
+        r#""\ufffd""#,
+        r#""\ud83d\ude80""#,
+        r#""\\ud800""#,
+        r#""\u0061\"b\n""#,
+    ];
+    let mut texts = vec![
+        r#"{"\ud800" : "\ud800", "__proto__":{"value":"\ud800"}}"#.to_owned(),
+        r#"{"z":[1.0,9007199254740993,"\ud800"],"2":null,"1":"\udc00"}"#.to_owned(),
+        r#""\ud800\q""#.to_owned(),
+        r#""\q\ud800""#.to_owned(),
+        r#""\ud800\u00ZZ""#.to_owned(),
+        r#""\ud800"#.to_owned(),
+        "[\"\\ud800\u{0000}\"]".to_owned(),
+        r#"["\ud800",]"#.to_owned(),
+        r#"{"\ud800":"\ud800""#.to_owned(),
+        r#"["\ud800"true]"#.to_owned(),
+    ];
+    for first in literals {
+        for last in literals {
+            texts.push(format!(
+                r#"{{"input":{first},"unchanged":"\ufffd","\u0069nput":{{"title":{first},"\u0074itle":{last},"labels":[{first},{{"assignee":{{"ownerKey":{last}}}}}]}},"patch":{{"x":{last}}},"patch":{first}}}"#
+            ));
+        }
+    }
+    let inputs: Vec<_> = texts
+        .iter()
+        .flat_map(|text| [(text, true), (text, false)])
+        .collect();
+    json!({ "jsonReplaceUnpairedValues": inputs })
+}
+
+fn number_inputs() -> Value {
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let values = sample_doubles(&mut rng, 60_000);
+    let bits: Vec<String> = values.iter().map(|value| bits(*value)).collect();
+    json!({ "numberToString": bits, "jsonStringify": bits })
+}
+
+fn rounding_inputs() -> Value {
+    let mut rng = Rng(0xA076_1D64_78BD_642F);
+    let values = sample_doubles(&mut rng, 40_000);
+    let bits: Vec<String> = values.iter().map(|value| bits(*value)).collect();
+    json!({ "mathRound": bits })
+}
+
+fn parse_int_inputs() -> Value {
+    let mut rng = Rng(0xE703_7ED1_A0B4_28DB);
+    let alphabet: Vec<char> =
+        "0123456789abcdefxABCDEFX+- .z\u{00a0}\u{feff}\u{3000}\u{2028}\u{0085}\u{200b}\u{0661}\u{00bd}"
+            .chars()
+            .collect();
+    let mut cases: Vec<(String, u32)> = vec![
+        ("  0x1f".into(), 0),
+        ("0x10".into(), 16),
+        ("-0x10".into(), 0),
+        ("0x".into(), 0),
+        ("-0".into(), 10),
+        ("+0x10".into(), 0),
+        ("0b101".into(), 0),
+        ("1".repeat(400), 10),
+        ("9".repeat(30), 10),
+        ("1".repeat(310), 10),
+        ("-99999999999999999999".into(), 10),
+        (
+            "77777777777777777777777777777777777777777777777770".into(),
+            8,
+        ),
+    ];
+    let radices = [0, 0, 2, 8, 10, 10, 16, 36, 1, 37];
+    for _ in 0..30_000 {
+        let length = rng.below(34);
+        let text: String = (0..length).map(|_| *rng.pick(&alphabet)).collect();
+        cases.push((text, *rng.pick(&radices)));
+    }
+    for _ in 0..10_000 {
+        // Long digit runs, which need rounding to a double.
+        let length = 1 + rng.below(330);
+        let radix = *rng.pick(&[2, 8, 10, 16, 36]);
+        let digits: &[char] = match radix {
+            2 => &['0', '1'],
+            8 => &['0', '1', '2', '3', '4', '5', '6', '7'],
+            16 => &['0', '1', '9', 'a', 'f', 'F'],
+            36 => &['0', '5', 'z', 'Z', 'a'],
+            _ => &['0', '1', '5', '9'],
+        };
+        let mut text: String = (0..length).map(|_| *rng.pick(digits)).collect();
+        if rng.below(2) == 0 {
+            text.insert(0, *rng.pick(&['+', '-']));
+        }
+        cases.push((text, radix));
+    }
+    json!({ "parseInt": cases })
+}
+
+fn posix_inputs() -> Value {
+    let mut rng = Rng(0x94D0_49BB_1331_11EB);
+    let paths = sample_paths(&mut rng, 40_000);
+    let joins: Vec<Vec<String>> = paths
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|chunk| chunk.to_vec())
+        .collect();
+    let cwd = LEXICAL_CWD;
+    let resolves: Vec<(String, Vec<String>)> = joins
+        .iter()
+        .map(|parts| (cwd.to_owned(), parts.clone()))
+        .collect();
+    let relatives: Vec<(String, String, String)> = paths
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| (cwd.to_owned(), pair[0].clone(), pair[1].clone()))
+        .collect();
+    json!({
+        "posixNormalize": paths, "posixDirname": paths, "posixBasename": paths,
+        "posixJoin": joins, "posixResolve": resolves, "posixRelative": relatives,
+    })
+}
+
+fn win32_inputs() -> Value {
+    let mut rng = Rng(0x5851_F42D_4C95_7F2D);
+    let paths = sample_paths(&mut rng, 40_000);
+    json!({
+        "win32IsAbsolute": paths, "win32Normalize": paths,
+        "win32Dirname": paths, "win32ParseRoot": paths,
+    })
+}
+
+fn json_inputs() -> Value {
     let mut rng = Rng(0x1405_7B7E_F767_814F);
     let keys = [
         "1",
@@ -763,49 +1003,10 @@ fn json_round_trips_as_bun_round_trips_it() {
     ]);
     // Every sample is within the `f64` range: a number beyond it is a known
     // difference, where the original reads an infinity and prints `null`.
-    let reply = ask(json!({ "jsonRoundTrip": texts }));
-    let mut mismatches = Mismatches::new();
-    let mut checked = 0;
-    for (text, item) in texts.iter().zip(section(&reply, "jsonRoundTrip")) {
-        checked += 1;
-        let ours = from_str::<Opaque>(text).map(|opaque| serde_json::to_string(&opaque).unwrap());
-        let matches = match (&ours, outcome(item)) {
-            (Ok(actual), Ok(expected)) => actual == expected,
-            // The JSON helper returns serde diagnostics. The server translates
-            // them to its own errors rather than publishing Bun syntax text.
-            (Err(error), Err(("SyntaxError", _))) => error.is_syntax() || error.is_eof(),
-            _ => false,
-        };
-        if !matches {
-            mismatches.add(format!("JSON {text}"), ours, item);
-        }
-    }
-    mismatches.finish("JSON.parse then JSON.stringify", checked);
+    json!({ "jsonRoundTrip": texts })
 }
 
-/// Replays the recorded `String(x)` of the original for every bit pattern in
-/// `tests/fixtures/number-to-string.jsonl`.
-#[test]
-fn replays_the_recorded_number_output_of_the_original() {
-    let fixture = include_str!("fixtures/number-to-string.jsonl");
-    let mut checked = 0;
-    let mut mismatches = Mismatches::new();
-    for line in fixture.lines().filter(|line| !line.is_empty()) {
-        let recorded: Value = garcon_js::json::parse(line).unwrap();
-        let bits = u64::from_str_radix(recorded["bits"].as_str().unwrap(), 16).unwrap();
-        let ours = number_to_string(f64::from_bits(bits));
-        let theirs = recorded["output"].as_str().unwrap();
-        if ours != theirs {
-            mismatches.add(format!("{bits:016x}"), ours, theirs);
-        }
-        checked += 1;
-    }
-    assert_eq!(checked, 2290);
-    mismatches.finish("number_to_string against the fixture", checked);
-}
-
-#[test]
-fn iso_dates_and_default_sort_match_bun() {
+fn date_and_sort_inputs() -> Value {
     let mut rng = Rng(0x27BB_2EE6_87B9_B2D1);
     let mut milliseconds: Vec<i64> = vec![
         0,
@@ -852,34 +1053,10 @@ fn iso_dates_and_default_sort_match_bun() {
                 .collect(),
         );
     }
-    let reply = ask(json!({ "iso": encoded, "defaultSort": groups }));
-    let mut mismatches = Mismatches::new();
-    for (value, item) in milliseconds.iter().zip(section(&reply, "iso")) {
-        let ours =
-            garcon_js::to_iso_string(*value).map_err(|error| ("RangeError", error.to_string()));
-        let actual = ours
-            .as_ref()
-            .map(String::as_str)
-            .map_err(|(name, message)| (*name, message.as_str()));
-        if actual != outcome(item) {
-            mismatches.add(format!("toISOString({value})"), ours, item);
-        }
-    }
-    for (group, sorted) in groups.iter().zip(section(&reply, "defaultSort")) {
-        let mut ours = group.clone();
-        ours.sort_by(|left, right| utf16::cmp(left, right));
-        let theirs: Vec<&str> = sorted.as_array().unwrap().iter().map(string).collect();
-        if ours != theirs {
-            mismatches.add(format!("sort({group:?})"), ours, theirs);
-        }
-    }
-    mismatches.finish("toISOString and default sort", milliseconds.len());
+    json!({ "iso": encoded, "defaultSort": groups })
 }
 
-#[test]
-fn windows_lexical_storage_paths_match_bun() {
-    use garcon_js::path::win32;
-
+fn windows_storage_inputs() -> Value {
     let basenames = [
         r"C:\workspace\state.json",
         "c:",
@@ -901,7 +1078,7 @@ fn windows_lexical_storage_paths_match_bun() {
         (r"C:\workspace", &[r"c:inside\..\file"]),
         (r"C:\workspace", &[r"D:\root", r"\subfolder"]),
         (r"\\server\share\workspace", &[r"..\a"]),
-        (env!("CARGO_MANIFEST_DIR"), &[r"d:elsewhere"]),
+        (LEXICAL_CWD, &[r"d:elsewhere"]),
     ];
     let relative = [
         (r"C:\workspace", r"C:\workspace", r"c:\WORKSPACE\inside"),
@@ -915,32 +1092,13 @@ fn windows_lexical_storage_paths_match_bun() {
         (r"\\server\share", r"\\server\share\a", r"\\server\other\a"),
         (r"C:\workspace", r"C:\", r"C:\workspace"),
     ];
-    let reply = ask(json!({
+    json!({
         "win32Basename": basenames, "win32Join": joins,
         "win32Resolve": resolve, "win32Relative": relative
-    }));
-    for (input, expected) in basenames.into_iter().zip(section(&reply, "win32Basename")) {
-        assert_eq!(win32::basename(input), string(expected), "{input:?}");
-    }
-    for (input, expected) in joins.iter().zip(section(&reply, "win32Join")) {
-        assert_eq!(win32::join(input), string(expected), "{input:?}");
-    }
-    for ((cwd, input), expected) in resolve.iter().zip(section(&reply, "win32Resolve")) {
-        assert_eq!(win32::resolve(cwd, input), string(expected), "{input:?}");
-    }
-    for ((cwd, from, to), expected) in relative.into_iter().zip(section(&reply, "win32Relative")) {
-        assert_eq!(
-            win32::relative(cwd, from, to),
-            string(expected),
-            "{from:?} to {to:?}"
-        );
-    }
+    })
 }
 
-#[test]
-fn windows_generated_lexical_paths_match_bun() {
-    use garcon_js::path::win32;
-
+fn windows_generated_inputs() -> Value {
     let mut rng = Rng(0x08a3_75b1_4f87_fead);
     let mut basenames = sample_paths(&mut rng, 12_000);
     let letters = [
@@ -1016,97 +1174,20 @@ fn windows_generated_lexical_paths_match_bun() {
 
     let cwd = r"C:\synthetic\base";
     let relative: Vec<_> = relative.into_iter().map(|(a, b)| (cwd, a, b)).collect();
-    let reply = ask(json!({
+    json!({
         "win32Basename": basenames, "win32Join": joins,
         "win32Resolve": resolves, "win32Relative": relative,
-    }));
-    let mut differences = Mismatches::new();
-    for (input, answer) in basenames.iter().zip(section(&reply, "win32Basename")) {
-        let actual = win32::basename(input);
-        if actual != string(answer) {
-            differences.add(format!("win32.basename({input:?})"), actual, answer);
-        }
-    }
-    for (parts, answer) in joins.iter().zip(section(&reply, "win32Join")) {
-        let parts: Vec<_> = parts.iter().map(String::as_str).collect();
-        let actual = win32::join(&parts);
-        if actual != string(answer) {
-            differences.add(format!("win32.join({parts:?})"), actual, answer);
-        }
-    }
-    for ((cwd, parts), answer) in resolves.iter().zip(section(&reply, "win32Resolve")) {
-        let parts: Vec<_> = parts.iter().map(String::as_str).collect();
-        let actual = win32::resolve(cwd, &parts);
-        if actual != string(answer) {
-            differences.add(format!("win32.resolve({cwd:?}, {parts:?})"), actual, answer);
-        }
-    }
-    for ((cwd, from, to), answer) in relative.iter().zip(section(&reply, "win32Relative")) {
-        let actual = win32::relative(cwd, from, to);
-        if actual != string(answer) {
-            differences.add(format!("win32.relative({from:?}, {to:?})"), actual, answer);
-        }
-    }
-    let checked = basenames.len() + joins.len() + resolves.len() + relative.len();
-    assert_eq!(section(&reply, "win32Basename").len(), basenames.len());
-    assert_eq!(section(&reply, "win32Join").len(), joins.len());
-    assert_eq!(section(&reply, "win32Resolve").len(), resolves.len());
-    assert_eq!(section(&reply, "win32Relative").len(), relative.len());
-    eprintln!("win32 generated comparisons: {checked}");
-    differences.finish("path.win32 lexical", checked);
+    })
 }
 
-#[test]
-fn number_classes_match_bun() {
+fn number_class_inputs() -> Value {
     let mut rng = Rng(0x5DEE_CE66_D1CE_5E1D);
     let values = sample_doubles(&mut rng, 40_000);
-    let bits: Vec<String> = values.iter().map(|value| bits_of(*value)).collect();
-    let reply = ask(json!({ "numberClass": bits }));
-    let mut mismatches = Mismatches::new();
-    for (value, item) in values.iter().zip(section(&reply, "numberClass")) {
-        let ours = [
-            garcon_js::is_integer(*value),
-            garcon_js::is_safe_integer(*value),
-            garcon_js::is_finite_number(*value),
-        ];
-        let theirs: Vec<bool> = item
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(Value::as_bool)
-            .map(|flag| flag.unwrap())
-            .collect();
-        if ours != theirs[..] {
-            mismatches.add(format!("{value:?} ({})", bits_of(*value)), ours, theirs);
-        }
-    }
-    mismatches.finish("Number.isInteger, isSafeInteger, isFinite", values.len());
+    let bits: Vec<String> = values.iter().map(|value| bits(*value)).collect();
+    json!({ "numberClass": bits })
 }
 
-/// A JSON number text without a leading zero, in one of the forms a producer
-/// may write.
-fn random_json_number(rng: &mut Rng) -> String {
-    let digits = 1 + rng.below(24);
-    let mut number: String = std::iter::once(char::from(b'1' + rng.below(9) as u8))
-        .chain((1..digits).map(|_| char::from(b'0' + rng.below(10) as u8)))
-        .collect();
-    if rng.below(2) == 0 {
-        number.insert(0, '-');
-    }
-    if rng.below(3) != 0 {
-        number.push('.');
-        number.push(char::from(b'0' + rng.below(10) as u8));
-    }
-    if rng.below(3) != 0 {
-        let exponent = rng.below(420) as i64 - 210;
-        number.push('e');
-        number.push_str(&exponent.to_string());
-    }
-    number
-}
-
-#[test]
-fn conditions_read_json_values_as_bun_reads_them() {
+fn truthy_inputs() -> Value {
     let mut rng = Rng(0x25A1_9E3C_7D40_B6F8);
     let mut texts: Vec<String> = [
         "null",
@@ -1151,22 +1232,10 @@ fn conditions_read_json_values_as_bun_reads_them() {
             _ => format!("[{number},{}]", random_json_number(&mut rng)),
         });
     }
-    let reply = ask(json!({ "truthy": texts }));
-    let expected = section(&reply, "truthy");
-    assert_eq!(texts.len(), expected.len());
-    let mut mismatches = Mismatches::new();
-    for (text, expected) in texts.iter().zip(expected) {
-        // INFALLIBLE: every text is a JSON document.
-        let value = js_json::parse(text).unwrap();
-        if js_json::is_truthy(&value) != expected["value"].as_bool().unwrap() {
-            mismatches.add(text, js_json::is_truthy(&value), expected);
-        }
-    }
-    mismatches.finish("Boolean(JSON.parse(text))", texts.len());
+    json!({ "truthy": texts })
 }
 
-#[test]
-fn uri_components_encode_as_bun_encodes_them() {
+fn uri_inputs() -> Value {
     let mut rng = Rng(0x77C4_9B2E_1F0A_3D58);
     let mut texts: Vec<String> = [
         "",
@@ -1188,15 +1257,5 @@ fn uri_components_encode_as_bun_encodes_them() {
     for _ in 0..4_000 {
         texts.push((0..rng.below(12)).map(|_| *rng.pick(&alphabet)).collect());
     }
-    let reply = ask(json!({ "encodeURIComponent": texts }));
-    let expected = section(&reply, "encodeURIComponent");
-    assert_eq!(texts.len(), expected.len());
-    let mut mismatches = Mismatches::new();
-    for (text, expected) in texts.iter().zip(expected) {
-        let ours = encode_uri_component(text);
-        if ours != expected["value"].as_str().unwrap() {
-            mismatches.add(format!("{text:?}"), ours, expected);
-        }
-    }
-    mismatches.finish("encodeURIComponent", texts.len());
+    json!({ "encodeURIComponent": texts })
 }

@@ -1,8 +1,10 @@
 //! Paged ledger replay frames projected for historical search indexing.
 
 use super::*;
+use garcon_base::event_loop::EventLoopSteps;
 
 const LEDGER_PAGE_ROWS: u64 = 512;
+const LEDGER_PAGE_BYTES: usize = 4 * 1024 * 1024;
 
 pub(super) struct LedgerFrames {
     pub(super) owner: Weak<TranscriptSearchController>,
@@ -43,12 +45,13 @@ impl SearchFrameSource for LedgerFrames {
                 let page = owner
                     .deps
                     .store
-                    .replay_rows(
+                    .replay_rows_bounded(
                         &self.chat_id,
                         &self.view,
                         self.cursor,
                         self.through,
                         LEDGER_PAGE_ROWS,
+                        LEDGER_PAGE_BYTES,
                     )
                     .map_err(|error| {
                         if matches!(
@@ -60,9 +63,14 @@ impl SearchFrameSource for LedgerFrames {
                             error
                         }
                     })?;
-                self.cursor = page.last().ok_or("SEARCH_INDEX_GAP")?.ordinal;
+                let next = page.last().ok_or("SEARCH_INDEX_GAP")?.ordinal;
+                let mut rows = Vec::new();
+                EventLoopSteps::new("search-frame-projection")
+                    .for_each(page, |row| rows.extend(searchable_row(row)))
+                    .await;
+                self.cursor = next;
                 Ok::<_, Box<dyn Error>>(TranscriptSearchSyncFrame {
-                    rows: searchable_rows(page),
+                    rows,
                     advance_to: self.cursor.min(self.through),
                 })
             })
@@ -77,18 +85,19 @@ impl SearchFrameSource for LedgerFrames {
     }
 }
 
+fn searchable_row(row: LedgerRow) -> Option<HistoricalSearchMessageRow> {
+    let message = match row.data {
+        LedgerRowData::UserInput { detail } => ChatMessage::User(detail.message),
+        LedgerRowData::ProviderRow { message } => message,
+        _ => return None,
+    };
+    Some(HistoricalSearchMessageRow {
+        ordinal: row.ordinal,
+        row: project_search_message(&message)?,
+    })
+}
+
+#[cfg(test)]
 pub(super) fn searchable_rows(page: Vec<LedgerRow>) -> Vec<HistoricalSearchMessageRow> {
-    page.into_iter()
-        .filter_map(|row| {
-            let message = match row.data {
-                LedgerRowData::UserInput { detail } => ChatMessage::User(detail.message),
-                LedgerRowData::ProviderRow { message } => message,
-                _ => return None,
-            };
-            Some(HistoricalSearchMessageRow {
-                ordinal: row.ordinal,
-                row: project_search_message(&message)?,
-            })
-        })
-        .collect()
+    page.into_iter().filter_map(searchable_row).collect()
 }

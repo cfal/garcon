@@ -108,6 +108,10 @@ impl ResendCache {
         let end = window.rows.partition_point(|row| row.ordinal <= through);
         Some(&window.rows[..end])
     }
+
+    pub(crate) fn covers_tip(&self, view: &TranscriptViewId, tip: u64) -> bool {
+        self.candidates(view, tip).is_some()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

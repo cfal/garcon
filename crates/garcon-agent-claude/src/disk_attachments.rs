@@ -1,7 +1,7 @@
 use garcon_agents_common::shared::{
     attachment_files::{
         MaterializedAttachmentFiles, append_attachment_file_references,
-        materialize_attachment_files,
+        materialize_attachment_files_tracked,
     },
     attachments::{
         AttachmentInput, fits_inline_text_attachment, is_document_attachment, is_image_attachment,
@@ -9,6 +9,7 @@ use garcon_agents_common::shared::{
 };
 use garcon_contract::agent_execution::AgentAttachment;
 use garcon_interface::resources::ExecutorResult;
+use tokio_util::task::TaskTracker;
 
 pub struct MaterializedClaudeDiskAttachments<'a> {
     pub command: String,
@@ -30,6 +31,7 @@ impl MaterializedClaudeDiskAttachments<'_> {
 pub async fn materialize_claude_disk_attachments<'a>(
     command: &str,
     attachments: &'a [AgentAttachment],
+    directories: Option<&TaskTracker>,
 ) -> ExecutorResult<MaterializedClaudeDiskAttachments<'a>> {
     let (inline_attachments, disk_attachments): (Vec<_>, Vec<_>) = attachments
         .iter()
@@ -39,7 +41,9 @@ pub async fn materialize_claude_disk_attachments<'a>(
                 || is_document_attachment(*attachment)
                 || fits_inline_text_attachment(*attachment)
         });
-    let files = materialize_attachment_files("claude-attachments", &disk_attachments).await?;
+    let files =
+        materialize_attachment_files_tracked("claude-attachments", &disk_attachments, directories)
+            .await?;
     Ok(MaterializedClaudeDiskAttachments {
         command: append_attachment_file_references(command, &files.files).into_owned(),
         inline_attachments,
@@ -73,7 +77,7 @@ mod tests {
             attachment("clip.webm", "video/webm", "dmlkZW8tYnl0ZXM="),
             attachment("budget.xlsx", XLSX, "c2hlZXQtYnl0ZXM="),
         ];
-        let materialized = materialize_claude_disk_attachments("Inspect these", &attachments)
+        let materialized = materialize_claude_disk_attachments("Inspect these", &attachments, None)
             .await
             .unwrap();
         let paths: Vec<_> = materialized.file_paths().collect();
@@ -102,7 +106,7 @@ mod tests {
             attachment("spec.pdf", "application/pdf", "cGRm"),
             attachment("shot.png", "image/png", "cG5n"),
         ];
-        let materialized = materialize_claude_disk_attachments("Read this", &attachments)
+        let materialized = materialize_claude_disk_attachments("Read this", &attachments, None)
             .await
             .unwrap();
         assert_eq!(materialized.command, "Read this");
@@ -119,7 +123,7 @@ mod tests {
     #[tokio::test]
     async fn writes_text_too_long_to_inline_to_disk_instead_of_truncating_it() {
         let attachments = [attachment("large.csv", "text/csv", &"YSxi".repeat(53_334))];
-        let materialized = materialize_claude_disk_attachments("Analyze", &attachments)
+        let materialized = materialize_claude_disk_attachments("Analyze", &attachments, None)
             .await
             .unwrap();
         assert!(materialized.inline_attachments.is_empty());
@@ -140,7 +144,7 @@ mod tests {
             attachment("spec.pdf", "application/pdf", "cGRm"),
             attachment("skipped.bin", "application/octet-stream", ""),
         ];
-        let result = materialize_claude_disk_attachments(command, &attachments)
+        let result = materialize_claude_disk_attachments(command, &attachments, None)
             .await
             .unwrap();
         let mut command = result.command.clone();

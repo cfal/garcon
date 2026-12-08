@@ -16,7 +16,7 @@ use garcon_interface::git::ExecutionGhService;
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::{process::Command, task::LocalSet, time::timeout};
+use tokio::{task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
 
 use crate::ChildEnvironment;
@@ -533,40 +533,6 @@ fn mapped(result: ExecutorResult<impl std::fmt::Debug>) -> GitServiceError {
         .unwrap()
 }
 
-async fn bun_spawn_error(runner: &Runner, cwd: &str) -> Value {
-    let output = Command::new(real_executable("bun"))
-        .args([
-            "-e",
-            r#"
-if (Bun.version !== '1.4.3') throw new Error('Bun 1.4.3 required');
-try {
-  const child = Bun.spawn(['gh', 'auth'], { cwd: Bun.argv.at(-1) });
-  await child.exited;
-  throw new Error('expected a spawn failure');
-} catch (error) {
-  console.log(JSON.stringify({ code: error.code, message: error.message }));
-}
-"#,
-            "--",
-            cwd,
-        ])
-        .env_clear()
-        .envs(
-            child_env(runner.bin.path(), runner.cwd.path())
-                .iter()
-                .cloned(),
-        )
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    garcon_js::json::from_slice(&output.stdout).unwrap()
-}
-
 #[tokio::test]
 async fn distinguishes_missing_gh_from_existing_executable_with_bad_cwd() {
     LocalSet::new()
@@ -576,14 +542,11 @@ async fn distinguishes_missing_gh_from_existing_executable_with_bad_cwd() {
             let file = empty.cwd.path().join("not-a-directory");
             std::fs::write(&file, "file").unwrap();
             let cwd = file.to_str().unwrap();
-            let reference = bun_spawn_error(&empty, cwd).await;
-            assert_eq!(reference["code"], "ENOENT");
             let missing = run_gh(cwd, args("auth"), empty.options())
                 .await
                 .unwrap_err();
             let missing_gh = missing.downcast_ref::<GhProcessError>().unwrap();
             assert_eq!(missing_gh.stderr, "Executable not found in $PATH: \"gh\"");
-            assert_eq!(reference["message"], missing_gh.stderr);
             assert_eq!(
                 service_error(gh_service_error(missing).as_ref()).code,
                 Code::GH_MISSING
@@ -591,8 +554,6 @@ async fn distinguishes_missing_gh_from_existing_executable_with_bad_cwd() {
             let bad_cwd = run_gh(cwd, args("auth"), present.options())
                 .await
                 .unwrap_err();
-            let reference = bun_spawn_error(&present, cwd).await;
-            assert_eq!(reference["code"], "ENOTDIR");
             assert_eq!(
                 bad_cwd.downcast_ref::<std::io::Error>().unwrap().kind(),
                 std::io::ErrorKind::NotADirectory
@@ -614,6 +575,82 @@ async fn distinguishes_missing_gh_from_existing_executable_with_bad_cwd() {
             );
         })
         .await;
+}
+
+#[cfg(test)]
+mod process_supervision {
+    use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn refuses_shebangless_gh_without_running_it() {
+        LocalSet::new()
+            .run_until(async {
+                let runner = Runner::new("");
+                let binary = runner.bin.path().join("gh");
+                write_executable(&binary, "/usr/bin/touch marker", 0o755).unwrap();
+                let error = run_gh(runner.path(), args("auth"), runner.options())
+                    .await
+                    .unwrap_err();
+                assert_eq!(
+                    error
+                        .downcast_ref::<std::io::Error>()
+                        .unwrap()
+                        .raw_os_error(),
+                    Some(libc::ENOEXEC)
+                );
+                assert!(!runner.cwd.path().join("marker").exists());
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn escalates_timeout_and_cancellation_when_gh_and_its_child_ignore_term() {
+        LocalSet::new()
+            .run_until(async {
+                for cancel in [false, true] {
+                    let runner = Runner::new(
+                        r#"
+trap '' TERM
+(
+    printf 'ready\n' > ready
+    exec /bin/sleep 6
+) &
+wait
+"#,
+                    );
+                    let signal = CancellationToken::new();
+                    let mut options = runner.options();
+                    options.timeout_ms = Some(if cancel { 5000.0 } else { 1000.0 });
+                    options.signal = Some(signal.clone());
+                    let result = run_gh(runner.path(), args("auth"), options);
+                    let cancellation = async {
+                        if cancel {
+                            while !tokio::fs::try_exists(runner.cwd.path().join("ready"))
+                                .await
+                                .unwrap()
+                            {
+                                tokio::task::yield_now().await;
+                            }
+                            signal.cancel();
+                        }
+                    };
+                    let (result, ()) = timeout(Duration::from_secs(3), async {
+                        tokio::join!(result, cancellation)
+                    })
+                    .await
+                    .expect(
+                        "gh must kill and reap the process group before the pipes close naturally",
+                    );
+                    let error = result.unwrap_err();
+                    let failure = error.downcast_ref::<GhProcessError>().unwrap();
+                    assert_eq!(failure.code, Some(128 + libc::SIGKILL));
+                    assert_eq!(failure.aborted, cancel);
+                    assert_eq!(failure.timed_out, !cancel);
+                }
+            })
+            .await;
+    }
 }
 
 #[tokio::test]

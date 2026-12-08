@@ -1,4 +1,4 @@
-use garcon_cases::{CaseError, ReplayOptions, ResultOrderException, replay_with_options, unknown};
+use garcon_cases::{CaseError, replay, unknown};
 use garcon_cli::{
     automation_output::{
         CliAutomationContext, resume_async_json_envelope, resume_json_envelope,
@@ -25,16 +25,8 @@ use serde_json::{Value, json};
 
 #[test]
 fn lifecycle_envelopes_match_the_original() {
-    let exceptions = ["startJsonEnvelope", "resumeJsonEnvelope"].map(|function| ResultOrderException {
-        function, path: "$.result.turnReceipt",
-        reason: "The original passes through the fixture's receipt; the CLI prints the shared parser's order",
-    });
-    replay_with_options(
+    replay(
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/automation-output"),
-        ReplayOptions {
-            result_order_exceptions: &exceptions,
-            ..Default::default()
-        },
         |function, args| {
             let context = unknown(function, args.first())?;
             let context = CliAutomationContext {

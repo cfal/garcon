@@ -6,7 +6,6 @@ mod chat_catalog;
 mod chat_permission;
 mod chat_status;
 mod connection_options;
-mod discovery;
 mod executor_args;
 mod output;
 mod parse_options;

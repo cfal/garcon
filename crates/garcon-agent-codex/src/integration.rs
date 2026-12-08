@@ -195,6 +195,7 @@ fn create_integration(
         config: config.clone(),
         auth: auth_status.clone(),
         model_catalog: Default::default(),
+        model_catalog_closed: Default::default(),
     });
     let evidence = Rc::new(CodexNativeEvidence {
         runtime: runtime.clone(),
@@ -274,13 +275,17 @@ fn create_integration(
         stop: Some(Box::new({
             let runtime = runtime.clone();
             let login = login.clone();
+            let execution = execution.clone();
             move || {
                 let runtime = runtime.clone();
                 let login = login.clone();
+                let execution = execution.clone();
                 async move {
                     runtime.shutdown().await;
-                    login.stop().await?;
-                    Ok(())
+                    let login = login.stop().await;
+                    let catalog = execution.close_model_catalog().await;
+                    login?;
+                    catalog
                 }
                 .boxed_local()
             }

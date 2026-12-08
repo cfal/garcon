@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createConnection, type Socket } from 'node:net';
 
-assert.equal(Bun.version, '1.4.3');
 const expected = { success: false, error: 'Invalid token', errorCode: 'AUTH_SESSION_INVALID', retryable: false };
 const body = JSON.stringify({ padding: 'x'.repeat(512 * 1024) });
 const target = Bun.argv[2];

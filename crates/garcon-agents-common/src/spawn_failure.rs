@@ -42,6 +42,10 @@ pub fn spawn_failure_in(
     path: Option<&OsStr>,
     error: io::Error,
 ) -> io::Error {
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(libc::ENOEXEC) {
+        return error;
+    }
     let binary = binary.as_ref();
     let explicit = is_explicit(binary);
     let found = explicit || search_path(binary, path);
@@ -60,6 +64,10 @@ pub async fn spawn_failure_in_async(
     path: Option<&OsStr>,
     error: io::Error,
 ) -> io::Error {
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(libc::ENOEXEC) {
+        return error;
+    }
     let binary = binary.as_ref();
     let explicit = is_explicit(binary);
     let found = if explicit {

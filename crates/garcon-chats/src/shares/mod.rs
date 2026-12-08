@@ -3,8 +3,6 @@
 pub mod page;
 mod transcript;
 
-use std::path::Path;
-
 use garcon_base::{
     errors::DiagnosticError,
     stored_json::{MalformedStoredJsonError, parse_stored_json},
@@ -79,11 +77,10 @@ pub(super) fn render_stored_share(
 pub(super) fn upgrade_share(
     token: &str,
     format: ShareSnapshotFormat,
-    path: &Path,
+    bytes: &[u8],
     stop: &CancellationToken,
 ) -> Result<Option<RenderedShareSnapshot>, TaskFailure> {
-    let bytes = std::fs::read(path).map_err(failure)?;
-    let text = String::from_utf8_lossy(&bytes);
+    let text = String::from_utf8_lossy(bytes);
     let (header, messages) = match format {
         ShareSnapshotFormat::Document => {
             let data: garcon_js::json::Opaque =

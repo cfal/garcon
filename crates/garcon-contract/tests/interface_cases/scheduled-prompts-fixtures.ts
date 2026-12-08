@@ -1,6 +1,5 @@
 import { normalizeScheduledPromptTarget } from '../../../../contract/scheduled-prompts.ts';
 
-if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, got ${Bun.version}`);
 
 const settings = JSON.parse('{"codex":{"ownerId":"codex","schemaVersion":1.0,"values":{"n":1.0,"big":9007199254740993,"exp21":1e21,"zero":-0},"extra":true}}');
 const input = {

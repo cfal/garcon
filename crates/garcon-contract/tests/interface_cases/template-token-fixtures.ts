@@ -1,6 +1,5 @@
 import { matchTemplateTokens, runtimeTemplateValues, RUNTIME_TEMPLATE_VARIABLES, TEMPLATE_VALIDATION_VALUES } from '../../../../contract/template-tokens.ts';
 
-if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, got ${Bun.version}`);
 
 const chatId = '1000000000000001';
 const runtime = [

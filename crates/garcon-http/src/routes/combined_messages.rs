@@ -20,11 +20,14 @@ use crate::{
     compose_routes::RouteMap,
     http_route::response,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body},
+    json_route::read_json_body,
     listener::HttpRequest,
 };
 
-use super::transcript_history_error::{stale_transcript_view, transcript_history_error};
+use super::{
+    chat_messages::transcript_json_response,
+    transcript_history_error::{stale_transcript_view, transcript_history_error},
+};
 
 #[cfg(test)]
 mod tests;
@@ -108,22 +111,20 @@ async fn combined_messages(deps: &CombinedMessageRoutes, request: HttpRequest) -
         };
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
-        struct CombinedHistoryReply<'a> {
+        struct CombinedHistoryReply {
             #[serde(flatten)]
             page: TranscriptAnchorRead,
             history_state: ChatHistoryState,
-            chat_id: &'a str,
+            chat_id: String,
             resend_candidates: Vec<ResendCandidate>,
         }
-        Ok(json_response(
-            StatusCode::OK,
-            &CombinedHistoryReply {
-                page,
-                history_state: ChatHistoryState::Complete,
-                chat_id,
-                resend_candidates,
-            },
-        )?)
+        transcript_json_response(CombinedHistoryReply {
+            page,
+            history_state: ChatHistoryState::Complete,
+            chat_id: chat_id.clone(),
+            resend_candidates,
+        })
+        .await
     };
     let error = match work.await {
         Ok(reply) => return Ok(reply),

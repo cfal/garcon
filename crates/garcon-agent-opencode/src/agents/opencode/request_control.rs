@@ -4,12 +4,13 @@ use std::error::Error;
 use std::future::Future;
 use std::pin::Pin;
 use std::task::Poll;
+use std::time::Duration;
 
 use futures::future::pending;
 use garcon_base::errors::{DiagnosticError, ErrorMetadata, SharedDiagnosticError as SharedError};
 use garcon_base::event_loop::microtask_hop;
 use garcon_interface::abort_signal::AbortSignal;
-use garcon_js::{number_to_string, timer_delay};
+use garcon_js::number_to_string;
 use tokio::task::JoinError;
 
 use crate::errors::error;
@@ -89,7 +90,7 @@ where
     };
     let mut timer: Pin<Box<dyn Future<Output = f64>>> = match timeout_ms {
         Some(ms) => Box::pin(async move {
-            tokio::time::sleep(timer_delay(ms)).await;
+            tokio::time::sleep(deadline_delay(ms)).await;
             ms
         }),
         None => Box::pin(pending()),
@@ -118,6 +119,16 @@ where
     }
 }
 
+pub(super) fn deadline_delay(ms: f64) -> Duration {
+    let minimum = Duration::from_millis(1);
+    if !ms.is_finite() {
+        return minimum;
+    }
+    Duration::try_from_secs_f64((ms / 1000.0).clamp(0.0, 1e9))
+        .unwrap_or(minimum)
+        .max(minimum)
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -128,6 +139,14 @@ mod tests {
 
     use super::*;
     use crate::errors::shared_error;
+
+    #[test]
+    fn huge_finite_delays_are_bounded_without_changing_nonfinite_fallbacks() {
+        assert_eq!(deadline_delay(1e22), Duration::from_secs(1_000_000_000));
+        for ms in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            assert_eq!(deadline_delay(ms), Duration::from_millis(1));
+        }
+    }
 
     #[test]
     fn a_timeout_names_its_label_and_its_delay_as_javascript_writes_them() {

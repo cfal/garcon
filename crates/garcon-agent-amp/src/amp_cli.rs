@@ -131,8 +131,9 @@ async fn spawn_amp_command(
     } else {
         CommandStdin::Null
     };
-    spawn_command(&binary, None, stdin, |command| {
-        command.args(args);
+    let path = std::env::var_os("PATH");
+    spawn_command(&binary, path.as_deref(), stdin, |command| {
+        command.args(args).envs(std::env::vars_os());
         if let Some(cwd) = cwd.filter(|cwd| !cwd.is_empty()) {
             command.current_dir(cwd);
         }
@@ -215,7 +216,12 @@ pub async fn export_thread(
         &String::from_utf8_lossy(&output.stderr),
         "Amp command",
     )?;
-    js_json::parse(&stdout).map_err(|_| "Amp thread export is not valid JSON".into())
+    let parsed = tokio::task::spawn_blocking(move || {
+        js_json::parse(&String::from_utf8_lossy(&output.stdout))
+    })
+    .await?;
+    check_signal(signal)?;
+    parsed.map_err(|_| "Amp thread export is not valid JSON".into())
 }
 
 pub async fn run_single_query(
@@ -581,8 +587,9 @@ impl AmpCliRuntime {
                 ("arguments", json!(args)),
             ])),
         );
-        let mut child = spawn_command(&binary, None, CommandStdin::Piped, |command| {
-            command.args(args.as_slice());
+        let path = std::env::var_os("PATH");
+        let mut child = spawn_command(&binary, path.as_deref(), CommandStdin::Piped, |command| {
+            command.args(args.as_slice()).envs(std::env::vars_os());
             if !request.execution.project_path.is_empty() {
                 command.current_dir(&request.execution.project_path);
             }
