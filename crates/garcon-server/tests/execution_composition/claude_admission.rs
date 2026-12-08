@@ -254,9 +254,12 @@ async fn cancelled_receipt(cause: &str, undelivered_read: bool) -> Value {
 
 #[tokio::test]
 async fn claude_credential_wait_cancellation_receipts_match_bun_for_stop_shutdown_and_deletion() {
-    let expected: [Value; 3] =
-        garcon_js::json::from_str(include_str!("../fixtures/claude-admission-receipts.json"))
-            .unwrap();
+    // A cancelled credential wait settles with the ordinary cancelled-start receipts.
+    let expected: [Value; 3] = garcon_js::json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../garcon-execution/tests/fixtures/cancelled-start-receipts.json"
+    )))
+    .unwrap();
     LocalSet::new()
         .run_until(async {
             for (cause, expected) in ["stop", "shutdown", "deletion"].into_iter().zip(expected) {

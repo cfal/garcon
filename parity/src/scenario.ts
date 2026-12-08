@@ -35,7 +35,9 @@ export interface WebSocketStep {
   // Replies carry a `clientRequestId` or terminal `attachmentId` the step sent.
   // They are collected until `frames` arrive, the socket closes, or the
   // socket stays quiet for `quietMs`. Unsolicited broadcasts are not
-  // recorded, since their timing is not controlled by the step.
+  // recorded, since their timing is not controlled by the step. Without a
+  // terminal attachment, the step keeps listening for `quietMs` after `frames`
+  // arrive and fails if another correlated reply follows.
   frames?: number;
   quietMs?: number;
   // An opened socket must see the correlated reload result or request error before it settles.

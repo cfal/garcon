@@ -5,6 +5,7 @@
     "": {
       "name": "garcon",
       "devDependencies": {
+        "@types/bun": "^1.4.3",
         "@xyflow/system": "0.0.83",
         "emoji-regex": "11.0.0",
         "mime-types": "3.0.2",

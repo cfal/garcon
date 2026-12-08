@@ -50,7 +50,14 @@ jobs:
       - name: Run Rust unit tests
         env:
           GARCON_TEST_REQUIRE_ALL_SHELLS: "1"
+          GARCON_CASES_LEDGER: ${{ runner.temp }}/cases-ledger
         run: cargo test --locked --release
+
+      - name: Require every tracked case corpus to replay
+        run: bun scripts/check-cases-ledger.ts "$RUNNER_TEMP/cases-ledger"
+
+      - name: Run the isolated storage and residency fence tests
+        run: bun scripts/run-isolated-storage-tests.ts
 
       - name: Test local CLI IPC with two Linux accounts
         run: bash scripts/test-unix-ipc-accounts.sh --release

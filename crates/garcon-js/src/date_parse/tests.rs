@@ -54,10 +54,18 @@ fn dates_and_time_zones_match_frozen_cases_in_separate_processes() {
             .env("GARCON_DATE_CASE_TZ", zone)
             .output()
             .unwrap();
+        // A selector that matches no test also exits successfully.
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let summary = stdout
+            .lines()
+            .rev()
+            .find(|line| line.starts_with("test result: "));
         assert!(
-            output.status.success(),
-            "TZ={zone}:\n{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
+            output.status.success()
+                && summary.is_some_and(
+                    |line| line.starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;")
+                ),
+            "TZ={zone}:\n{stdout}\n{}",
             String::from_utf8_lossy(&output.stderr),
         );
     }

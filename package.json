@@ -58,7 +58,7 @@
     "parity:replay:native": "bun parity/cli.ts replay --build target/release/garcon-server --report parity/replay-report-native.md",
     "lint": "bun run --cwd web lint",
     "check": "bun run lint && bun run typecheck",
-    "typecheck:server": "bun run --cwd parity typecheck",
+    "typecheck:server": "bun run --cwd parity typecheck && tsc -p scripts/tsconfig.json",
     "typecheck": "bun run typecheck:server && bun run --cwd web check && bun run --cwd integration-tests typecheck"
   },
   "keywords": [
@@ -86,6 +86,7 @@
     "@codemirror/view@6.43.14": "patches/@codemirror%2Fview@6.43.14.patch"
   },
   "devDependencies": {
+    "@types/bun": "^1.4.3",
     "@xyflow/system": "0.0.83",
     "emoji-regex": "11.0.0",
     "mime-types": "3.0.2",

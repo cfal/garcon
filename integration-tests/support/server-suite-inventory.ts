@@ -1,8 +1,5 @@
 import type { ExecutionBackend } from './execution-backend.js';
 
-// Kept until the root inventory check no longer reads the old exclusion export.
-export const RUST_EXCLUDED_SERVER_SUITES: Readonly<Record<string, string>> = Object.freeze({});
-
 export const FIXTURE_ONLY_SUITES: Readonly<Record<string, string>> = Object.freeze({
   'tests/server/antigravity-probes.test.ts': 'ACP probe wrapper supervision.',
   'tests/server/antigravity-rejected-start-probe.test.ts': 'ACP probe behavior when startup is rejected.',
@@ -107,9 +104,7 @@ export function scanServerSuiteFiles(cwd: string): string[] {
   return [...new Bun.Glob('tests/server/*.test.{ts,js}').scanSync({ cwd })];
 }
 
-export function selectServerSuites(
-  files: readonly string[], backend: ExecutionBackend, _controller?: string,
-): string[] {
+export function selectServerSuites(files: readonly string[], backend: ExecutionBackend): string[] {
   return files.filter(file => {
     const name = serverSuiteName(file);
     return !Object.hasOwn(DISTRIBUTION_SERVER_SUITES, name)
