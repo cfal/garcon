@@ -1,3 +1,4 @@
+import { isSameAgentOwner, type AgentOwnerIdentity } from '$shared/agent-owner';
 import type { AgentHandoffRequest } from '$shared/chat-command-contracts';
 import type { ConversationExecutionSelection } from './conversation-execution-selection.js';
 
@@ -56,6 +57,11 @@ export class PendingAgentHandoffStore {
 		const next = new Map(this.#byChatId);
 		next.delete(chatId);
 		this.#byChatId = next;
+	}
+
+	discardMatchingOwner(chatId: string, owner: AgentOwnerIdentity): void {
+		const pending = this.get(chatId);
+		if (pending && isSameAgentOwner(pending.selection, owner)) this.discard(chatId, pending);
 	}
 
 	prune(isCurrent: (chatId: string, pending: PendingAgentHandoff) => boolean): void {

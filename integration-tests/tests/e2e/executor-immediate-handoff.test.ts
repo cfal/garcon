@@ -144,7 +144,9 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
       expect(await fixture.page.$('[data-file-tree-row] [title$="/local-only.txt"]')).not.toBeNull();
       expect(await textarea.evaluate(element => element.value)).toBe('Unsent editable prompt');
       expect((await client.getExecutionControl(chatId)).queue.pause).toEqual(paused.control.queue.pause);
-      await fixture.page.click('[data-pending-agent-switch] button');
+      await app.waitForButtonEnabled('Cancel agent switch');
+      await app.clickButton('Cancel agent switch');
+      await fixture.page.waitForSelector('[data-pending-agent-switch]', { hidden: true });
       await client.clearQueue(chatId);
       if (executionBackend === 'remote-executor-dials') {
         await fixture.page.evaluate(() => {

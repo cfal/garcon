@@ -18,10 +18,10 @@ import {
 	queuedTailOwner,
 	type AgentOwnerLocation,
 } from './effective-agent-owner.js';
-import {
+import type {
 	PendingAgentHandoffStore,
-	type PendingAgentHandoff,
-	type PendingAgentHandoffPatch,
+	PendingAgentHandoff,
+	PendingAgentHandoffPatch,
 } from './pending-agent-handoff-store.svelte.js';
 import { requiresQueuedSubmission } from './submission-classifier.js';
 
@@ -52,6 +52,7 @@ type ModelSelectionCatalog = Parameters<typeof resolveConversationModelSelection
 export interface ConversationAgentTargetDeps {
 	readonly sessions: { readonly byId: Readonly<Record<string, ChatSessionRecord>> };
 	readonly conversationUi: {
+		readonly pendingAgentHandoffs: PendingAgentHandoffStore;
 		getExecutionControl(chatId: string | null): ChatExecutionControlState | null;
 	};
 	modelCatalogForExecutor(executorId: string): ModelSelectionCatalog;
@@ -64,9 +65,9 @@ export interface ConversationAgentTargetDeps {
 // Resolves the owner a started chat's next composer message runs on: a pending pick, else
 // the owner of the last queued turn, else the durable owner.
 export class ConversationAgentTarget {
-	// Lives with the conversation runtime rather than a chat view so a pick survives chat
-	// switches; it is never persisted.
-	readonly pendingHandoffs = new PendingAgentHandoffStore();
+	get pendingHandoffs(): PendingAgentHandoffStore {
+		return this.deps.conversationUi.pendingAgentHandoffs;
+	}
 	#displayed: {
 		chatId: string;
 		inputs: DisplayInputs;
@@ -75,7 +76,7 @@ export class ConversationAgentTarget {
 
 	constructor(private readonly deps: ConversationAgentTargetDeps) {}
 
-	// Drops a pick whose target the queue already runs on. An ownership change in between, such
+	// Hides a pick whose target the queue already runs on. An ownership change in between, such
 	// as an earlier queued switch committing, keeps it: the user still sees and means it.
 	pending(chatId: string | null): PendingAgentHandoff | null {
 		if (!chatId) return null;
