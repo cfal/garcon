@@ -1,9 +1,10 @@
 // Runs the storage and residency correctness tests that are #[ignore]d because
 // they share process-global storage gate state (`garcon_ledger::storage_gate`):
 // the recorder, its armed holds, and the controller-loop marker. Each test runs
-// alone in a fresh process of its crate's release library test binary and must
-// report exactly one passing test, so a renamed or removed test fails the run.
-// The binaries come from the workspace test build: a single-package build would
+// alone in a fresh process of its crate's library test binary and must report
+// exactly one passing test, so a renamed or removed test fails the run. The
+// binaries come from the workspace test build on the CI test profile, which the
+// Rust Parity unit test step has already built: a single-package build would
 // leave out the `test-support` features its dependents enable, and the tests with
 // them.
 //
@@ -17,6 +18,7 @@ export interface IsolatedSuite {
 }
 
 const GATE = 'server::tests::agent_command_faults::storage_decision_gate';
+export const CI_TEST_PROFILE = 'ci-test';
 
 // Timing captures, collectors, the callback peer cell, and the warm writer
 // qualification, which bounds serving latency in wall-clock time, stay with the
@@ -142,7 +144,9 @@ if (import.meta.main) {
   const root = resolve(import.meta.dir, '..');
   const failures: string[] = [];
   let passed = 0;
-  const built = run(['cargo', 'test', '--locked', '--release', '--workspace', '--no-run', '--message-format=json'], root);
+  const built = run(
+    ['cargo', 'test', '--locked', '--profile', CI_TEST_PROFILE, '--workspace', '--no-run', '--message-format=json'], root,
+  );
   if (built.exitCode !== 0) throw new Error(`The workspace tests did not build:\n${built.stderr.slice(-8000)}`);
   for (const suite of ISOLATED_STORAGE_TESTS) {
     const executable = libraryTestExecutable(built.stdout, suite.package);

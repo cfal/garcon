@@ -51,7 +51,7 @@ jobs:
         env:
           GARCON_TEST_REQUIRE_ALL_SHELLS: "1"
           GARCON_CASES_LEDGER: ${{ runner.temp }}/cases-ledger
-        run: cargo test --locked --release
+        run: cargo test --locked --profile ci-test
 
       - name: Require every tracked case corpus to replay
         run: bun scripts/check-cases-ledger.ts "$RUNNER_TEMP/cases-ledger"
@@ -65,12 +65,23 @@ jobs:
       - name: Run the long transcript render comparisons
         shell: bash
         run: |
-          cargo test --locked --release -p garcon-chats --test integration \
+          cargo test --locked --profile ci-test -p garcon-chats --test integration \
             -- --include-ignored long_ | tee "$RUNNER_TEMP/long-renders.log"
           grep -q '^test result: ok\. 3 passed' "$RUNNER_TEMP/long-renders.log"
 
       - name: Build the Rust workspace
         run: cargo build --locked --release --workspace
+
+      # ci-test enables debug assertions, which select the Code Mode parser's
+      # debug stack budgets; the shipped binaries use the release budgets.
+      - name: Test deep Code Mode programs on the release stack budgets
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked --release -p garcon-agent-codex --lib code_mode_command_parser | tee "$RUNNER_TEMP/code-mode-lib.log"
+          grep -q '^test result: ok\. 28 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/code-mode-lib.log"
+          cargo test --locked --release -p garcon-agent-codex --test cases code_mode_command_parser | tee "$RUNNER_TEMP/code-mode-cases.log"
+          grep -q '^test result: ok\. 10 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/code-mode-cases.log"
 
       - name: Check orderly workspace-write shutdown in all three topologies
         run: |
@@ -110,7 +121,7 @@ jobs:
       - name: Exercise the native worker in both dial directions
         env:
           GARCON_TEST_RUST_EXECUTOR_BINARY: ${{ github.workspace }}/target/release/garcon-executor
-        run: cargo test --locked --release -p garcon-remote-client --test integration -- --include-ignored remote_client_interop
+        run: cargo test --locked --profile ci-test -p garcon-remote-client --test integration -- --include-ignored remote_client_interop
 
       - name: Exercise provider credential release on the standalone controller
         env:
