@@ -9,7 +9,7 @@ use std::{
 use async_trait::async_trait;
 use tokio::{sync::oneshot, time::Instant};
 
-use super::{NEXT_TRANSPORT, Reply, Result, Transport, Value};
+use super::{Reply, Result, ScriptedTransport, Transport, Value};
 
 type Held = (oneshot::Sender<()>, oneshot::Receiver<()>);
 
@@ -71,9 +71,9 @@ impl TelegramHold {
     }
 }
 
-/// Gives the next notifier this script, so a controller built afterwards answers to it.
-pub(crate) fn install(script: Rc<TelegramScript>) {
-    NEXT_TRANSPORT.with_borrow_mut(|next| *next = Some(script));
+/// Lets a controller's notifier answer from this script.
+pub(crate) fn scripted(script: Rc<TelegramScript>) -> ScriptedTransport {
+    ScriptedTransport(script)
 }
 
 fn method_of(url: &str) -> &'static str {

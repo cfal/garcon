@@ -206,7 +206,10 @@ impl CarryOverTranscriptStore {
                 ) {
                     self.0.degraded_segments.borrow_mut().insert(id.into());
                 }
-                archive_unavailable(error.into())
+                match error {
+                    CarryOverStoreError::Aborted(error) => error.into(),
+                    error => archive_unavailable(error.into()),
+                }
             })?;
         let index = Rc::new(index);
         let mut cache = self.0.index_cache.borrow_mut();
@@ -222,7 +225,10 @@ impl CarryOverTranscriptStore {
         dir: &Path,
         id: &str,
     ) -> Result<CarryOverSegmentIndex, CarryOverStoreError> {
-        let raw = fs::read(dir.join("segment.json")).await?;
+        let path = dir.join("segment.json");
+        let raw = self
+            .read_segment_file(move || std::fs::read(path))
+            .await??;
         let json = parse_stored_json(&String::from_utf8_lossy(&raw), "Carryover segment index")?;
         Ok(parse_carry_over_segment_index(&json, Some(id))?)
     }
@@ -339,7 +345,10 @@ impl CarryOverTranscriptStore {
     ) -> Result<(), Box<dyn Error>> {
         for page in &index.pages {
             check_signal(signal)?;
-            let stat = fs::metadata(self.segment_dir(&index.id).join(&page.file)).await?;
+            let path = self.segment_dir(&index.id).join(&page.file);
+            let stat = self
+                .read_segment_file(move || std::fs::metadata(path))
+                .await??;
             if !stat.is_file() || stat.len() != page.compressed_bytes {
                 self.0
                     .degraded_segments

@@ -16,14 +16,16 @@ use super::*;
 use crate::{
     anchor_page::{AnchorBatchStop, AnchorScanProgress},
     contracts::{LedgerRowData, LedgerRowDraft, RunOrigin, RunOutcome, transcript_view_id},
-    store::{InitializeViewInput, StageViewInput, TranscriptLedgerStoreOptions},
+    store::{
+        InitializeViewInput, LedgerAdmissionError, StageViewInput, TranscriptLedgerStoreOptions,
+    },
 };
 
 const AT: &str = "2026-11-28T09:00:00.000Z";
 
-fn open(root: &Path, rows: &[LedgerRowDraft]) -> Rc<TranscriptLedgerStore> {
+async fn open(root: &Path, rows: &[LedgerRowDraft]) -> Rc<TranscriptLedgerStore> {
     let store = Rc::new(
-        TranscriptLedgerStore::new(
+        TranscriptLedgerStore::new_managed(
             root.to_str().unwrap(),
             TranscriptLedgerStoreOptions {
                 connection_cache_size: Some(1),
@@ -32,6 +34,7 @@ fn open(root: &Path, rows: &[LedgerRowDraft]) -> Rc<TranscriptLedgerStore> {
         )
         .unwrap(),
     );
+    let _pin = store.pin_chat_for_test("ledger").await.unwrap();
     store
         .initialize_current_view(
             "ledger",
@@ -88,7 +91,6 @@ fn held_first_turn() -> (EventLoopSteps, Rc<Cell<bool>>) {
 #[derive(Clone, Copy, Debug)]
 enum Change {
     Append,
-    Evict,
     Replace,
     Delete,
     CloseChat,
@@ -101,10 +103,15 @@ enum Change {
 // TLV5-PAGE.05: A held old-view scan cannot enter a replacement or reopen deleted storage.
 #[tokio::test]
 async fn revalidates_ownership_and_data_after_a_held_anchor_batch() {
+    tokio::task::LocalSet::new()
+        .run_until(check_held_anchor_batch())
+        .await;
+}
+
+async fn check_held_anchor_batch() {
     use Change::*;
     for change in [
         Append,
-        Evict,
         Replace,
         Delete,
         CloseChat,
@@ -114,22 +121,27 @@ async fn revalidates_ownership_and_data_after_a_held_anchor_batch() {
         QueryFailure,
     ] {
         let root = tempfile::tempdir().unwrap();
-        let store = open(root.path(), &vec![hidden(); 650]);
+        let store = open(root.path(), &vec![hidden(); 650]).await;
         let initial = transcript_view_id("initial").unwrap();
-        let replacement = transcript_view_id("replacement").unwrap();
-        if matches!(change, Replace) {
-            store
-                .stage_view(
-                    "ledger",
-                    StageViewInput {
-                        view_id: replacement.clone(),
-                        content_start_ordinal: 1,
-                        rows: &[],
-                    },
-                )
-                .await
-                .unwrap();
-        }
+        let mut staged = if matches!(change, Replace) {
+            Some(
+                store
+                    .stage_view_for_test(
+                        "ledger",
+                        StageViewInput {
+                            view_id: transcript_view_id("replacement").unwrap(),
+                            content_start_ordinal: 1,
+                            rows: &[],
+                        },
+                    )
+                    .await
+                    .unwrap(),
+            )
+        } else {
+            None
+        };
+        let healthy = store.pin_chat_for_test("healthy").await.unwrap();
+        let pin = store.pin_chat_for_test("ledger").await.unwrap();
         let token = CancellationToken::new();
         let reason =
             || -> Box<dyn Error> { std::io::Error::other("synthetic cancellation").into() };
@@ -152,24 +164,20 @@ async fn revalidates_ownership_and_data_after_a_held_anchor_batch() {
                 .is_pending(),
             "{change:?}"
         );
+        let mut retirement: Option<std::pin::Pin<Box<dyn Future<Output = LedgerResult<()>>>>> =
+            None;
         match change {
             Append => {
                 store.append("ledger", &initial, &[assistant()]).unwrap();
             }
-            Evict => {
-                store.current_view("other").unwrap();
-            }
             Replace => {
                 store
-                    .replace_current_view("ledger", &initial, &replacement)
+                    .replace_managed_current_view(staged.as_mut().unwrap(), &pin)
                     .unwrap();
             }
-            Delete => {
-                store.close_chat("ledger").unwrap();
-                std::fs::rename(root.path().join("ledger"), root.path().join("retired")).unwrap();
-            }
-            CloseChat => store.close_chat("ledger").unwrap(),
-            CloseStore => store.close().unwrap(),
+            Delete => retirement = Some(Box::pin(store.delete_chat_for_test("ledger"))),
+            CloseChat => retirement = Some(Box::pin(store.close_chat_for_test("ledger"))),
+            CloseStore => retirement = Some(Box::pin(store.close_for_test())),
             Abort => token.cancel(),
             Corrupt | QueryFailure => {
                 let db = Connection::open(root.path().join("ledger/ledger.sqlite")).unwrap();
@@ -181,10 +189,16 @@ async fn revalidates_ownership_and_data_after_a_held_anchor_batch() {
                 .unwrap();
             }
         }
+        if let Some(retirement) = retirement.as_mut() {
+            assert!(
+                futures::poll!(retirement.as_mut()).is_pending(),
+                "{change:?}"
+            );
+        }
         hold.set(false);
         let result = scan.await;
         match change {
-            Append | Evict => {
+            Append => {
                 let result = result.unwrap();
                 assert!(result.rows.iter().map(|row| row.ordinal).eq(1..=650));
                 assert_eq!(result.page_status, TranscriptAnchorPageStatus::Exhausted);
@@ -194,10 +208,33 @@ async fn revalidates_ownership_and_data_after_a_held_anchor_batch() {
                 result.unwrap_err().downcast_ref::<LedgerError>(),
                 Some(LedgerError::StaleView { .. })
             )),
-            Delete | CloseChat | CloseStore => assert!(matches!(
-                result.unwrap_err().downcast_ref::<LedgerError>(),
-                Some(LedgerError::BulkOperationAbandoned { .. })
-            )),
+            Delete => assert!(
+                matches!(
+                    result
+                        .as_ref()
+                        .unwrap_err()
+                        .downcast_ref::<LedgerAdmissionError>(),
+                    Some(LedgerAdmissionError::Retired)
+                ),
+                "{change:?}: {result:?}"
+            ),
+            CloseStore => assert!(
+                matches!(
+                    result
+                        .as_ref()
+                        .unwrap_err()
+                        .downcast_ref::<LedgerAdmissionError>(),
+                    Some(LedgerAdmissionError::Sealed)
+                ),
+                "{change:?}: {result:?}"
+            ),
+            CloseChat => assert!(
+                matches!(
+                    result.as_ref().unwrap_err().downcast_ref::<LedgerError>(),
+                    Some(LedgerError::BulkOperationAbandoned { .. })
+                ),
+                "{change:?}: {result:?}"
+            ),
             Abort => {
                 assert_eq!(result.unwrap_err().to_string(), "synthetic cancellation");
                 assert!(store.current_view("ledger").unwrap().is_some());
@@ -211,19 +248,32 @@ async fn revalidates_ownership_and_data_after_a_held_anchor_batch() {
                 assert!(store.current_view("healthy").unwrap().is_none());
             }
         }
+        drop((pin, healthy));
+        if let Some(retirement) = retirement {
+            retirement.await.unwrap();
+        }
         if matches!(change, Delete) {
             assert!(!root.path().join("ledger").exists());
         }
-        store.close().unwrap();
+        if !matches!(change, CloseStore) {
+            store.close_for_test().await.unwrap();
+        }
     }
 }
 
 #[tokio::test]
 async fn revalidates_ownership_after_the_final_anchor_batch() {
+    tokio::task::LocalSet::new()
+        .run_until(check_final_anchor_batch())
+        .await;
+}
+
+async fn check_final_anchor_batch() {
     for (cursor_ordinal, anchors_remaining) in [(0, 0), (1, 1)] {
         let root = tempfile::tempdir().unwrap();
-        let store = open(root.path(), &[assistant()]);
+        let store = open(root.path(), &[assistant()]).await;
         let view = transcript_view_id("initial").unwrap();
+        let pin = store.pin_chat_for_test("ledger").await.unwrap();
         let (steps, hold) = held_first_turn();
         let mut scan = std::pin::pin!(store.anchor_page_in_steps(
             "ledger",
@@ -242,19 +292,28 @@ async fn revalidates_ownership_after_the_final_anchor_batch() {
                 .poll(&mut Context::from_waker(Waker::noop()))
                 .is_pending()
         );
-        store.close_chat("ledger").unwrap();
+        let mut close = Box::pin(store.close_chat_for_test("ledger"));
+        assert!(futures::poll!(close.as_mut()).is_pending());
         hold.set(false);
         assert!(matches!(
             scan.await.unwrap_err().downcast_ref::<LedgerError>(),
             Some(LedgerError::BulkOperationAbandoned { .. })
         ));
+        drop(pin);
+        close.await.unwrap();
     }
 }
 
 #[tokio::test]
 async fn an_anchor_read_does_not_create_a_ledger_for_a_missing_chat() {
+    tokio::task::LocalSet::new()
+        .run_until(check_missing_chat())
+        .await;
+}
+
+async fn check_missing_chat() {
     let root = tempfile::tempdir().unwrap();
-    let store = open(root.path(), &[]);
+    let store = open(root.path(), &[]).await;
     let result = store
         .anchor_page(
             "missing",
@@ -269,20 +328,26 @@ async fn an_anchor_read_does_not_create_a_ledger_for_a_missing_chat() {
         )
         .await;
     assert!(matches!(
-        result.unwrap_err().downcast_ref::<LedgerError>(),
-        Some(LedgerError::ViewNotInitialized { .. })
+        result.unwrap_err().downcast_ref::<LedgerAdmissionError>(),
+        Some(LedgerAdmissionError::UnknownChat)
     ));
     assert!(!root.path().join("missing").exists());
 }
 
-#[test]
-fn bounds_actual_iterator_work_and_finalizes_its_keyset_statement_at_the_batch_limit() {
+#[tokio::test]
+async fn bounds_actual_iterator_work_and_finalizes_its_keyset_statement_at_the_batch_limit() {
+    tokio::task::LocalSet::new()
+        .run_until(check_batch_limit())
+        .await;
+}
+
+async fn check_batch_limit() {
     use TranscriptAnchorDirection::{Backward, Forward};
     for (direction, cursor, poisoned, first, last) in
         [(Forward, 0, 201, 1, 200), (Backward, 206, 5, 205, 6)]
     {
         let root = tempfile::tempdir().unwrap();
-        let store = open(root.path(), &vec![hidden(); 205]);
+        let store = open(root.path(), &vec![hidden(); 205]).await;
         let db = Connection::open(root.path().join("ledger/ledger.sqlite")).unwrap();
         db.execute(
             "UPDATE transcript_rows SET payload_json = 'invalid' WHERE ordinal = ?",
@@ -318,17 +383,25 @@ fn bounds_actual_iterator_work_and_finalizes_its_keyset_statement_at_the_batch_l
         assert_eq!(batch.progress.cursor_ordinal, last);
         // SAFETY: the handle belongs to this live connection; null requests its first statement.
         assert!(unsafe { ffi::sqlite3_next_stmt(db.handle(), ptr::null_mut()) }.is_null());
-        store.close().unwrap();
+        store.close_for_test().await.unwrap();
     }
 }
 
 #[tokio::test]
 async fn rejects_a_missing_row_instead_of_reporting_exhaustion() {
+    tokio::task::LocalSet::new()
+        .run_until(check_missing_row())
+        .await;
+}
+
+async fn check_missing_row() {
     use TranscriptAnchorDirection::{Backward, Forward};
     for missing in [1, 250, 405] {
         for (direction, cursor) in [(Forward, 0), (Backward, 406)] {
             let root = tempfile::tempdir().unwrap();
-            let store = open(root.path(), &vec![hidden(); 405]);
+            let store = open(root.path(), &vec![hidden(); 405]).await;
+            let healthy = store.pin_chat_for_test("healthy").await.unwrap();
+            let pin = store.pin_chat_for_test("ledger").await.unwrap();
             let db = Connection::open(root.path().join("ledger/ledger.sqlite")).unwrap();
             assert_eq!(
                 db.execute("DELETE FROM transcript_rows WHERE ordinal = ?", [missing])
@@ -368,7 +441,8 @@ async fn rejects_a_missing_row_instead_of_reporting_exhaustion() {
                 "{direction:?}, missing {missing}"
             );
             assert!(store.current_view("healthy").unwrap().is_none());
-            store.close().unwrap();
+            drop((pin, healthy));
+            store.close_for_test().await.unwrap();
         }
     }
 }

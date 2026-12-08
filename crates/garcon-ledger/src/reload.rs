@@ -22,14 +22,14 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     adoption::{CarryoverQuarantine, RegisteredTranscriptChat},
-    contracts::{LedgerRowData, LedgerRowDraft, TranscriptView, TranscriptViewId},
+    contracts::{LedgerRowData, LedgerRowDraft, TranscriptView},
     errors::LedgerError,
     native_history_seed::{NativeHistorySeedInput, import_native_history_drafts},
     preamble_history::PreambleHistoryCollector,
     projection::frozen_conversation_drafts,
     service::TranscriptLedgerService,
     sqlite_operations::LedgerResult,
-    store::{LedgerKey, ManagedStagedView, StageViewInput, TranscriptReadSignal},
+    store::{LedgerKey, StageViewInput, TranscriptReadSignal},
     view_mutation::{ReopenProducer, TranscriptMutationExecution, settle_owned_mutation},
     view_reader::TranscriptViewAdoption,
 };
@@ -99,11 +99,6 @@ pub struct TranscriptReloadService<C> {
     tasks: tokio_util::task::TaskTracker,
 }
 
-enum ReloadStage<'a> {
-    Managed(&'a LedgerKey, ManagedStagedView),
-    Unmanaged(TranscriptViewId),
-}
-
 impl<C: 'static> TranscriptReloadService<C> {
     pub fn new(mut options: TranscriptReloadServiceOptions<C>) -> Self {
         let clock = options.clock.take().unwrap_or_else(|| Rc::new(SystemClock));
@@ -124,12 +119,10 @@ impl<C: 'static> TranscriptReloadService<C> {
         chat_id: &str,
         options: TranscriptReloadOptions,
     ) -> LedgerResult<TranscriptView> {
-        if self.options.ledger.has_managed_lifecycle()
-            && self.options.registry.get_chat(chat_id).is_none()
-        {
+        if self.options.registry.get_chat(chat_id).is_none() {
             return Err(session_not_found().into());
         }
-        let ledger_key = self.options.ledger.capture_chat_key_if_managed(chat_id)?;
+        let ledger_key = self.options.ledger.capture_chat_key(chat_id)?;
         let chat_id = chat_id.to_owned();
         let service = Rc::clone(self);
         settle_owned_mutation(
@@ -140,11 +133,11 @@ impl<C: 'static> TranscriptReloadService<C> {
                     on_cutover,
                 } = options;
                 let signal = TranscriptReadSignal::new(&signal);
-                let adoption = &service.options.adoption;
-                match &ledger_key {
-                    Some(key) => adoption.ensure(key, Some(signal)).await?,
-                    None => adoption.ensure_unmanaged(&chat_id, Some(signal)).await?,
-                };
+                service
+                    .options
+                    .adoption
+                    .ensure(&ledger_key, Some(signal))
+                    .await?;
                 let key = format!("chat:{chat_id}");
                 service
                     .options
@@ -154,7 +147,7 @@ impl<C: 'static> TranscriptReloadService<C> {
                         || {
                             service.reload_locked(
                                 &chat_id,
-                                ledger_key.as_ref(),
+                                &ledger_key,
                                 signal,
                                 on_progress.as_deref(),
                                 on_cutover,
@@ -173,7 +166,7 @@ impl<C: 'static> TranscriptReloadService<C> {
     async fn reload_locked(
         &self,
         chat_id: &str,
-        key: Option<&LedgerKey>,
+        key: &LedgerKey,
         signal: TranscriptReadSignal<'_>,
         on_progress: Option<&ReloadProgress>,
         on_cutover: Option<Box<ReloadCutover>>,
@@ -217,23 +210,18 @@ impl<C: 'static> TranscriptReloadService<C> {
     async fn reload_reserved(
         &self,
         chat_id: &str,
-        key: Option<&LedgerKey>,
+        key: &LedgerKey,
         signal: TranscriptReadSignal<'_>,
         on_progress: Option<&ReloadProgress>,
         on_cutover: Option<Box<ReloadCutover>>,
     ) -> LedgerResult<TranscriptView> {
         let ledger = &self.options.ledger;
         let store = ledger.store();
-        let pin = if let Some(key) = key {
-            let pin = ledger
-                .probe_existing_pinned(key)
-                .await?
-                .ok_or_else(session_not_found)?;
-            signal.check()?;
-            Some(pin)
-        } else {
-            None
-        };
+        let pin = ledger
+            .probe_existing_pinned(key)
+            .await?
+            .ok_or_else(session_not_found)?;
+        signal.check()?;
         let entry = self.options.registry.get_chat(chat_id);
         let current = store.current_view(chat_id)?;
         let session = store.current_session(chat_id)?;
@@ -349,35 +337,20 @@ impl<C: 'static> TranscriptReloadService<C> {
                 rows: &frozen,
             };
             let staged_view_id = input.view_id.clone();
-            let staged = staging.insert(match key {
-                Some(key) => ReloadStage::Managed(
-                    key,
-                    store
-                        .stage_view_for_key(key, &current.view_id, input, Some(signal))
-                        .await?,
-                ),
-                None => ReloadStage::Unmanaged(store.stage_view(chat_id, input).await?.view_id),
-            });
+            let staged = staging.insert(
+                store
+                    .stage_view_for_key(key, &current.view_id, input, Some(signal))
+                    .await?,
+            );
             garcon_base::panic_containment::test_fault::maybe_panic("ledger.reload.staged");
-            let (replacement, _pin) = match staged {
-                ReloadStage::Managed(key, staged) => {
-                    let pin = ledger
-                        .probe_existing_pinned(key)
-                        .await?
-                        .ok_or_else(session_not_found)?;
-                    signal.check()?;
-                    // Notification can unwind after the store has promoted this exact view.
-                    attempted_view = Some(staged_view_id);
-                    (
-                        ledger.replace_managed_current_view(staged, &pin)?,
-                        Some(pin),
-                    )
-                }
-                ReloadStage::Unmanaged(staged) => (
-                    ledger.replace_current_view(chat_id, &current.view_id, staged)?,
-                    None,
-                ),
-            };
+            let pin = ledger
+                .probe_existing_pinned(key)
+                .await?
+                .ok_or_else(session_not_found)?;
+            signal.check()?;
+            // Notification can unwind after the store has promoted this exact view.
+            attempted_view = Some(staged_view_id);
+            let replacement = ledger.replace_managed_current_view(staged, &pin)?;
             staging = None;
             if let Some(on_cutover) = on_cutover {
                 on_cutover(&replacement);
@@ -385,40 +358,31 @@ impl<C: 'static> TranscriptReloadService<C> {
             Ok(replacement)
         })
         .await;
-        match staging {
-            Some(ReloadStage::Managed(_, staged)) => {
-                store.discard_managed_staging_view(staged).await
-            }
-            Some(ReloadStage::Unmanaged(staged)) => {
-                store.discard_staging_view(chat_id, &staged).await;
-            }
-            None => {}
+        if let Some(staged) = staging {
+            store.discard_managed_staging_view(staged).await;
         }
         let restored = if restore_producer {
             async {
-                let _pin = if let Some(key) = key {
-                    let pin = ledger
-                        .probe_existing_pinned(key)
-                        .await?
-                        .ok_or_else(session_not_found)?;
-                    let actual = store
-                        .current_view_for_pin(key, &pin)?
-                        .ok_or_else(session_not_found)?;
-                    if actual.view_id != current.view_id
-                        && attempted_view.as_ref() != Some(&actual.view_id)
-                    {
-                        return Err(LedgerError::StaleView {
-                            chat_id: chat_id.to_owned(),
-                            requested_view_id: current.view_id.to_string(),
-                            current_view_id: actual.view_id.to_string(),
-                        }
-                        .into());
+                let pin = ledger
+                    .probe_existing_pinned(key)
+                    .await?
+                    .ok_or_else(session_not_found)?;
+                let actual = store
+                    .current_view_for_pin(key, &pin)?
+                    .ok_or_else(session_not_found)?;
+                if actual.view_id != current.view_id
+                    && attempted_view.as_ref() != Some(&actual.view_id)
+                {
+                    return Err(LedgerError::StaleView {
+                        chat_id: chat_id.to_owned(),
+                        requested_view_id: current.view_id.to_string(),
+                        current_view_id: actual.view_id.to_string(),
                     }
-                    Some(pin)
-                } else {
-                    None
-                };
-                (self.options.reopen_producer)(chat_id)
+                    .into());
+                }
+                let reopened = (self.options.reopen_producer)(chat_id);
+                drop(pin);
+                reopened
             }
             .await
         } else {

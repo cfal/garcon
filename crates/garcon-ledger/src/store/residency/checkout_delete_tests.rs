@@ -43,7 +43,7 @@ async fn assert_healthy_reset(store: &Rc<TranscriptLedgerStore>, a: &LedgerKey, 
     assert_retired(store, a);
     {
         let state = store.state.borrow();
-        let residency = state.connections.managed().unwrap();
+        let residency = &state.connections.residency;
         assert!(
             residency.slot(a).unwrap().deleting,
             "Reset must retain the original Delete tombstone"
@@ -106,7 +106,7 @@ async fn reset_readmits_b_after_a_failed_delete_writer_is_physically_closed() {
             let writer = store.take_entry(&eviction).unwrap().unwrap();
             let mut delete = Box::pin(store.delete_chat(&a));
             assert!(futures::poll!(&mut delete).is_pending());
-            let opener = store.opener().unwrap();
+            let opener = store.opener();
             let refused = opener.close_off_loop(a.clone(), writer).outcome().await;
             assert!(matches!(refused, CloseOutcome::CloseFailed { .. }));
             store.finish_close(&eviction, Some(refused)).unwrap_err();
@@ -158,7 +158,7 @@ async fn reset_localizes_a_known_lost_close_and_keeps_its_delete_tombstone() {
             let writer = store.take_entry(&closing).unwrap().unwrap();
             let mut delete = Box::pin(store.delete_chat(&a));
             assert!(futures::poll!(&mut delete).is_pending());
-            let opener = store.opener().unwrap();
+            let opener = store.opener();
             opener.panic_in_next_close();
             let lost = opener.close_off_loop(a.clone(), writer).outcome().await;
             assert!(matches!(lost, CloseOutcome::Lost(_)));

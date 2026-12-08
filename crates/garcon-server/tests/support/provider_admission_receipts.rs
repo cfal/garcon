@@ -91,7 +91,7 @@ async fn receipt(root: &Path, binary: &Path, provider: &str, cause: &'static str
     stores.chats.add_chat(chat).unwrap();
     stores
         .ledger_store
-        .initialize_current_view(
+        .seed_view_for_test(
             &chat_id,
             InitializeViewInput {
                 view_id: None,
@@ -99,6 +99,7 @@ async fn receipt(root: &Path, binary: &Path, provider: &str, cause: &'static str
                 rows: &[],
             },
         )
+        .await
         .unwrap();
     let mut handles = build_execution(root, &foundation, stores).await;
     let execution = handles.coordinator.clone();

@@ -292,8 +292,11 @@ async fn mounted_worker(controller_dials: bool) {
     worker.dispose().await;
 
     let ledger_root = workspace.join("transcript-ledgers");
-    let ledger =
-        TranscriptLedgerStore::new(ledger_root.to_str().unwrap(), Default::default()).unwrap();
+    let ledger = Rc::new(
+        TranscriptLedgerStore::new_managed(ledger_root.to_str().unwrap(), Default::default())
+            .unwrap(),
+    );
+    let pin = ledger.pin_chat_for_test(CHAT).await.unwrap();
     let view = ledger.existing_current_view(CHAT).unwrap().unwrap().view_id;
     let rows = ledger.rows_after(CHAT, &view, 0, None).unwrap();
     assert!(rows.iter().map(|row| row.ordinal).eq(1..=rows.len() as u64));
@@ -320,7 +323,8 @@ async fn mounted_worker(controller_dials: bool) {
             ..
         }
     ));
-    ledger.close().unwrap();
+    drop(pin);
+    ledger.close_for_test().await.unwrap();
     println!(
         "mounted remote: controller_dials={controller_dials} executor={} binding={} row={ordinal} terminal={}",
         remote.id, binding["id"], terminal.ordinal

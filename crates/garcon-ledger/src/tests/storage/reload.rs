@@ -9,7 +9,7 @@ use crate::{
     adoption::{RegisteredTranscriptChat, TranscriptSessionCache},
     contracts::{
         LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, LedgerUserInputDetail, RunOrigin,
-        RunOutcome, transcript_view_id,
+        RunOutcome, TranscriptView, transcript_view_id,
     },
     errors::TranscriptSinkClosedError,
     producer_lease::ProducerLease,
@@ -20,7 +20,7 @@ use crate::{
     },
     service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
     sqlite_operations::LedgerResult,
-    store::{InitializeViewInput, LedgerAdmissionError, TranscriptLedgerStore},
+    store::{InitializeViewInput, LedgerAdmissionError, LedgerPin, TranscriptLedgerStore},
 };
 use futures::{StreamExt, future::LocalBoxFuture, stream};
 use garcon_base::{
@@ -53,7 +53,7 @@ use serde_json::{Value, json};
 use tokio::{sync::oneshot, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
 
-use super::clear::{AdoptExisting, Execution, snapshot, store, store_with_mode};
+use super::clear::{AdoptExisting, Execution, snapshot, store};
 
 #[path = "reload_cases.rs"]
 mod reload_cases;
@@ -322,6 +322,7 @@ struct Fixture {
     execution: Rc<Execution>,
     reopened: Rc<Cell<usize>>,
     reopened_lease: Rc<RefCell<Option<Rc<ProducerLease>>>>,
+    pin: RefCell<Option<LedgerPin>>,
     mutation_lock: Rc<KeyedLock>,
 }
 
@@ -334,33 +335,35 @@ impl Fixture {
     }
 }
 
-fn fixture(path: &Path, replacement: &str) -> Fixture {
-    fixture_with_rows(store(path, replacement), &initial_rows(), 3)
+async fn fixture(path: &Path, replacement: &str) -> Fixture {
+    fixture_with_rows(store(path, replacement), &initial_rows(), 3).await
 }
 
 async fn managed_fixture(path: &Path, fail_reopen: bool) -> (Fixture, crate::store::LedgerKey) {
-    let store = store_with_mode(path, REPLACEMENT, true);
-    let key = store.register_chat_key(CHAT).unwrap();
-    let pin = store.ensure_open_pinned(&key).await.unwrap();
-    let f = fixture_with_restore_fault(store, &initial_rows(), 3, fail_reopen);
-    drop(pin);
+    let f =
+        fixture_with_restore_fault(store(path, REPLACEMENT), &initial_rows(), 3, fail_reopen).await;
+    f.pin.take();
+    let key = f.store.capture_chat_key(CHAT).unwrap();
     (f, key)
 }
 
-fn fixture_with_rows(
+async fn fixture_with_rows(
     store: Rc<TranscriptLedgerStore>,
     rows: &[LedgerRowDraft],
     content_start_ordinal: u64,
 ) -> Fixture {
-    fixture_with_restore_fault(store, rows, content_start_ordinal, false)
+    fixture_with_restore_fault(store, rows, content_start_ordinal, false).await
 }
 
-fn fixture_with_restore_fault(
+/// Holds a pin for the fixture's synchronous reads; `reload_with` releases it
+/// because staging waits for every other pin to drain.
+async fn fixture_with_restore_fault(
     store: Rc<TranscriptLedgerStore>,
     rows: &[LedgerRowDraft],
     content_start_ordinal: u64,
     fail_reopen: bool,
 ) -> Fixture {
+    let pin = store.pin_chat_for_test(CHAT).await.unwrap();
     store
         .initialize_current_view(
             CHAT,
@@ -423,7 +426,28 @@ fn fixture_with_restore_fault(
         execution,
         reopened,
         reopened_lease,
+        pin: RefCell::new(Some(pin)),
         mutation_lock,
+    }
+}
+
+impl Fixture {
+    async fn reload_with(&self, options: TranscriptReloadOptions) -> LedgerResult<TranscriptView> {
+        self.pin.take();
+        let result = self.reload.reload(CHAT, options).await;
+        self.pin
+            .replace(Some(self.store.pin_chat_for_test(CHAT).await.unwrap()));
+        result
+    }
+
+    async fn current_view_id(&self) -> String {
+        let _pin = self.store.pin_chat_for_test(CHAT).await.unwrap();
+        self.store
+            .current_view(CHAT)
+            .unwrap()
+            .unwrap()
+            .view_id
+            .to_string()
     }
 }
 
@@ -579,24 +603,6 @@ async fn managed_reload_never_restores_the_producer_on_a_same_id_successor() {
 }
 
 #[tokio::test]
-async fn reload_replaces_the_view_and_reopens_the_producer_on_an_unmanaged_store() {
-    LocalSet::new()
-        .run_until(async {
-            let root = tempfile::tempdir().unwrap();
-            let f = fixture(root.path(), REPLACEMENT);
-            assert!(!f.ledger.has_managed_lifecycle());
-            let old = f.ledger.open_producer(CHAT, "shell").unwrap();
-            let replacement = f.reload.reload(CHAT, Default::default()).await.unwrap();
-            assert_eq!(replacement.view_id.as_str(), REPLACEMENT);
-            assert_eq!(f.store.current_view(CHAT).unwrap(), Some(replacement));
-            assert!(old.closed());
-            assert_eq!(f.reopened.get(), 1);
-            assert!(!f.reopened_lease.borrow().as_ref().unwrap().closed());
-        })
-        .await;
-}
-
-#[tokio::test]
 async fn tlv5_l10_02_reload_preserves_the_frozen_prefix_and_matches_bun_bytes_in_both_directions() {
     LocalSet::new()
         .run_until(async {
@@ -611,21 +617,17 @@ async fn tlv5_l10_02_reload_preserves_the_frozen_prefix_and_matches_bun_bytes_in
             let replacement = expected["replacement"]["viewId"].as_str().unwrap();
             let expected_snapshot = serde_json::to_string(&expected["snapshot"]).unwrap();
             let dir = tempfile::tempdir().unwrap();
-            let f = fixture(dir.path(), replacement);
+            let f = fixture(dir.path(), replacement).await;
             let progress = Rc::new(RefCell::new(Vec::<ChatReloadProgress>::new()));
             let log = progress.clone();
             let result = f
-                .reload
-                .reload(
-                    CHAT,
-                    TranscriptReloadOptions {
-                        on_progress: Some(Rc::new(move |update| {
-                            log.borrow_mut().push(update);
-                            Ok(())
-                        })),
-                        ..Default::default()
-                    },
-                )
+                .reload_with(TranscriptReloadOptions {
+                    on_progress: Some(Rc::new(move |update| {
+                        log.borrow_mut().push(update);
+                        Ok(())
+                    })),
+                    ..Default::default()
+                })
                 .await
                 .unwrap();
             assert_eq!(
@@ -646,7 +648,8 @@ async fn tlv5_l10_02_reload_preserves_the_frozen_prefix_and_matches_bun_bytes_in
                 (1, 1, 1)
             );
             assert_eq!(snapshot(&f.store).await, expected_snapshot);
-            f.store.close().unwrap();
+            f.pin.take();
+            f.ledger.drain_managed_for_shutdown().await.unwrap();
             assert_eq!(
                 snapshot(&store(dir.path(), replacement)).await,
                 expected_snapshot
@@ -664,7 +667,7 @@ async fn reload_preserves_the_view_on_mismatched_envelopes_and_when_native_histo
     LocalSet::new()
         .run_until(async {
             let dir = tempfile::tempdir().unwrap();
-            let f = fixture(dir.path(), REPLACEMENT);
+            let f = fixture(dir.path(), REPLACEMENT).await;
             for (mode, code, status, retryable) in [
                 (
                     NativeFixture::MissingTurn,
@@ -687,8 +690,7 @@ async fn reload_preserves_the_view_on_mismatched_envelopes_and_when_native_histo
             ] {
                 f.history.mode.set(mode);
                 let error = f
-                    .reload
-                    .reload(CHAT, TranscriptReloadOptions::default())
+                    .reload_with(TranscriptReloadOptions::default())
                     .await
                     .unwrap_err();
                 let error = as_domain_error(error.as_ref()).unwrap();
@@ -701,8 +703,7 @@ async fn reload_preserves_the_view_on_mismatched_envelopes_and_when_native_histo
             }
             f.history.mode.set(NativeFixture::Complete);
             assert_eq!(
-                f.reload
-                    .reload(CHAT, TranscriptReloadOptions::default())
+                f.reload_with(TranscriptReloadOptions::default())
                     .await
                     .unwrap()
                     .view_id
@@ -719,7 +720,7 @@ async fn tlv5_l07_02_reload_fences_the_old_sink_before_loading_native_history() 
     LocalSet::new()
         .run_until(async {
             let dir = tempfile::tempdir().unwrap();
-            let f = fixture(dir.path(), REPLACEMENT);
+            let f = fixture(dir.path(), REPLACEMENT).await;
             let sink = f.ledger.open_producer(CHAT, "shell").unwrap().sink();
             let reject_stale = move || {
                 assert!(
@@ -732,8 +733,7 @@ async fn tlv5_l07_02_reload_fences_the_old_sink_before_loading_native_history() 
                 .before_load
                 .set(Some(Box::new(reject_stale.clone())));
             let result = f
-                .reload
-                .reload(CHAT, TranscriptReloadOptions::default())
+                .reload_with(TranscriptReloadOptions::default())
                 .await
                 .unwrap();
             assert_eq!(f.history.loads.get(), 1);
@@ -748,12 +748,11 @@ async fn rejects_queued_work_before_closing_the_current_producer() {
     LocalSet::new()
         .run_until(async {
             let dir = tempfile::tempdir().unwrap();
-            let f = fixture(dir.path(), REPLACEMENT);
+            let f = fixture(dir.path(), REPLACEMENT).await;
             let producer = f.ledger.open_producer(CHAT, "shell").unwrap();
             f.execution.pending.set(true);
             let error = f
-                .reload
-                .reload(CHAT, TranscriptReloadOptions::default())
+                .reload_with(TranscriptReloadOptions::default())
                 .await
                 .unwrap_err();
             assert_eq!(
@@ -761,15 +760,7 @@ async fn rejects_queued_work_before_closing_the_current_producer() {
                 ErrorCode::CHAT_RUNNING
             );
             assert!(!producer.closed());
-            assert_eq!(
-                f.store
-                    .current_view(CHAT)
-                    .unwrap()
-                    .unwrap()
-                    .view_id
-                    .as_str(),
-                SOURCE
-            );
+            assert_eq!(f.current_view_id().await.as_str(), SOURCE);
             assert_eq!(
                 (
                     f.history.loads.get(),
@@ -787,28 +778,24 @@ async fn stops_reading_native_history_when_cancelled_and_keeps_the_current_view(
     LocalSet::new()
         .run_until(async {
             let dir = tempfile::tempdir().unwrap();
-            let f = fixture(dir.path(), REPLACEMENT);
+            let f = fixture(dir.path(), REPLACEMENT).await;
             let signal = CancellationToken::new();
             let progress = Rc::new(RefCell::new(Vec::new()));
             let error = f
-                .reload
-                .reload(
-                    CHAT,
-                    TranscriptReloadOptions {
-                        signal: signal.clone(),
-                        on_progress: Some(Rc::new({
-                            let progress = progress.clone();
-                            move |update| {
-                                if update.phase == ChatReloadPhase::Reading && update.rows == 1 {
-                                    signal.cancel();
-                                }
-                                progress.borrow_mut().push((update.phase, update.rows));
-                                Ok(())
+                .reload_with(TranscriptReloadOptions {
+                    signal: signal.clone(),
+                    on_progress: Some(Rc::new({
+                        let progress = progress.clone();
+                        move |update| {
+                            if update.phase == ChatReloadPhase::Reading && update.rows == 1 {
+                                signal.cancel();
                             }
-                        })),
-                        on_cutover: Some(Box::new(|_| panic!("cancelled reload reached cutover"))),
-                    },
-                )
+                            progress.borrow_mut().push((update.phase, update.rows));
+                            Ok(())
+                        }
+                    })),
+                    on_cutover: Some(Box::new(|_| panic!("cancelled reload reached cutover"))),
+                })
                 .await
                 .unwrap_err();
             assert!(error.is::<LockAborted>(), "{error}");
@@ -828,9 +815,10 @@ async fn flushes_an_already_cleared_boundary_state_before_native_cutover() {
     LocalSet::new()
         .run_until(async {
             let dir = tempfile::tempdir().unwrap();
-            let f = fixture(dir.path(), REPLACEMENT);
+            let f = fixture(dir.path(), REPLACEMENT).await;
             f.registry.pending.take();
             let (flushing, release) = f.hold_next_flush();
+            f.pin.take();
             let reloading = tokio::task::spawn_local({
                 let reload = f.reload.clone();
                 async move {
@@ -844,15 +832,7 @@ async fn flushes_an_already_cleared_boundary_state_before_native_cutover() {
                 .unwrap()
                 .unwrap();
             assert_eq!(f.history.loads.get(), 0);
-            assert_eq!(
-                f.store
-                    .current_view(CHAT)
-                    .unwrap()
-                    .unwrap()
-                    .view_id
-                    .as_str(),
-                SOURCE
-            );
+            assert_eq!(f.current_view_id().await.as_str(), SOURCE);
             release.send(()).unwrap();
             assert_eq!(
                 reloading.await.unwrap().unwrap().view_id.as_str(),
@@ -869,7 +849,7 @@ async fn tlv5_chat_row_04_reload_interleaving_core_unit_01_holds_the_shared_muta
     LocalSet::new()
         .run_until(async {
             let dir = tempfile::tempdir().unwrap();
-            let f = fixture(dir.path(), REPLACEMENT);
+            let f = fixture(dir.path(), REPLACEMENT).await;
             let (flushing, allow_flush) = f.hold_next_flush();
             let (entered, releasing) = oneshot::channel();
             let (allow_release, hold) = oneshot::channel();
@@ -880,6 +860,7 @@ async fn tlv5_chat_row_04_reload_interleaving_core_unit_01_holds_the_shared_muta
                     Ok(())
                 })
             })));
+            f.pin.take();
             let reloading = tokio::task::spawn_local({
                 let reload = f.reload.clone();
                 async move {
@@ -902,15 +883,7 @@ async fn tlv5_chat_row_04_reload_interleaving_core_unit_01_holds_the_shared_muta
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!(
-                f.store
-                    .current_view(CHAT)
-                    .unwrap()
-                    .unwrap()
-                    .view_id
-                    .as_str(),
-                REPLACEMENT
-            );
+            assert_eq!(f.current_view_id().await.as_str(), REPLACEMENT);
             assert!(futures::poll!(&mut competing).is_pending());
             allow_release.send(()).unwrap();
 

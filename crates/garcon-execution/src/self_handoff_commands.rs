@@ -115,10 +115,7 @@ impl SelfHandoffCommands {
             session.support.throw_recorded_execution_failure(record)?;
         }
         let target_exists = session.support.chats.has_chat(chat);
-        if !target_exists
-            && session.transcripts.uses_managed_residency()
-            && self.ownership.has_pending(chat)
-        {
+        if !target_exists && self.ownership.has_pending(chat) {
             return Err(DomainError::new_ownership_transfer_pending().into());
         }
         if target_exists && (prior.is_none() || retrying_failure) {
@@ -129,7 +126,7 @@ impl SelfHandoffCommands {
             )
             .into());
         }
-        let source = if target_exists {
+        let seed = if target_exists {
             None
         } else {
             let source = source_chat(session, &input.source_chat_id)?;
@@ -152,14 +149,14 @@ impl SelfHandoffCommands {
                     input.images.as_deref().unwrap_or_default(),
                 ),
             )?;
-            Some(source)
-        };
-        let ledgers = if source.is_some() {
-            self.handoffs
+            let ledgers = self
+                .handoffs
                 .reserve_continuation_ledgers(&input.source_chat_id, chat)
-                .await?
-        } else {
-            None
+                .await?;
+            Some(ContinuationSeed {
+                entry: source,
+                ledgers,
+            })
         };
         let preparation = Rc::new(ContinuationPreparation {
             handoffs: self.handoffs.clone(),
@@ -168,11 +165,10 @@ impl SelfHandoffCommands {
             settings: self.settings.clone(),
             metadata: self.metadata.clone(),
             directory: session.directory.clone(),
-            source,
+            seed,
             source_chat: input.source_chat_id.clone(),
             chat: chat.clone(),
             transcripts: session.transcripts.clone(),
-            ledgers,
             new_ownership_epoch: self.new_ownership_epoch.clone(),
             registered: Cell::new(false),
         });
@@ -222,6 +218,12 @@ impl SelfHandoffCommands {
     }
 }
 
+/// The source chat and the ledgers reserved for a continuation that is not a replay.
+struct ContinuationSeed {
+    entry: ChatRegistryEntry,
+    ledgers: ContinuationLedgers,
+}
+
 struct ContinuationPreparation {
     handoffs: Rc<AgentHandoffService>,
     ownership: Rc<AgentOwnershipJournal>,
@@ -229,11 +231,10 @@ struct ContinuationPreparation {
     settings: Rc<SettingsStore>,
     metadata: Rc<MetadataIndex>,
     directory: Rc<AgentDirectory>,
-    source: Option<ChatRegistryEntry>,
+    seed: Option<ContinuationSeed>,
     source_chat: ChatId,
     chat: ChatId,
     transcripts: Rc<TranscriptLedgerStore>,
-    ledgers: Option<ContinuationLedgers>,
     new_ownership_epoch: Option<Rc<dyn Fn() -> String>>,
     registered: Cell<bool>,
 }
@@ -248,51 +249,40 @@ impl DirectInputPreparation for ContinuationPreparation {
         &self,
         context: DirectInputPreparationContext<'_>,
     ) -> ExecutionOperationResult<()> {
-        let Some(mut entry) = self.source.clone() else {
+        let Some(seed) = &self.seed else {
             return Ok(());
         };
+        let mut entry = seed.entry.clone();
         let signal = TranscriptReadSignal::new(context.signal);
         signal.check()?;
         let (watermark, seeded_view) = self
             .handoffs
-            .seed_continuation_ledger(
-                &self.source_chat,
-                &self.chat,
-                self.ledgers.as_ref(),
-                self.ledgers.as_ref().map(|_| signal),
-            )
+            .seed_continuation_ledger(&self.source_chat, &self.chat, &seed.ledgers, Some(signal))
             .await?;
         let result = async {
-            let target_pin = match &self.ledgers {
-                Some(ledgers) => Some(
-                    self.transcripts
-                        .probe_existing_pinned(ledgers.target.key())
-                        .await?
-                        .ok_or("Seeded continuation target is no longer available")?,
-                ),
-                None => None,
-            };
+            let key = seed.ledgers.target.key();
+            let target_pin = self
+                .transcripts
+                .probe_existing_pinned(key)
+                .await?
+                .ok_or("Seeded continuation target is no longer available")?;
             signal.check()?;
             let epoch = self
                 .new_ownership_epoch
                 .as_ref()
                 .map_or_else(|| Uuid::new_v4().to_string(), |new| new());
             normalize_source_thinking(&self.directory, &mut entry)?;
-            if let (Some(ledgers), Some(pin)) = (&self.ledgers, target_pin) {
-                let key = ledgers.target.key();
-                if self
-                    .transcripts
-                    .current_view_for_pin(key, &pin)?
-                    .is_none_or(|view| view.view_id != seeded_view)
-                {
-                    return Err("Seeded continuation target changed before registration".into());
-                }
-                if self.transcripts.register_chat_key(&self.chat)? != *key {
-                    return Err(
-                        "Continuation registration did not promote the seeded ledger".into(),
-                    );
-                }
+            if self
+                .transcripts
+                .current_view_for_pin(key, &target_pin)?
+                .is_none_or(|view| view.view_id != seeded_view)
+            {
+                return Err("Seeded continuation target changed before registration".into());
             }
+            if self.transcripts.register_chat_key(&self.chat)? != *key {
+                return Err("Continuation registration did not promote the seeded ledger".into());
+            }
+            drop(target_pin);
             let added = self.registry.add_chat(NewChatRegistryEntry {
                 id: self.chat.clone(),
                 entry: continuation_entry(entry, epoch, self.source_chat.clone(), watermark),
@@ -326,7 +316,7 @@ impl DirectInputPreparation for ContinuationPreparation {
         .await;
         if result.is_err() && !self.registered.get() {
             self.handoffs
-                .discard_continuation_ledger(&self.chat, self.ledgers.as_ref())
+                .discard_continuation_ledger(&self.chat, &seed.ledgers)
                 .await;
         }
         result

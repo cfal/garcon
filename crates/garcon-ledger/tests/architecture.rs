@@ -268,11 +268,16 @@ fn tlv5_adopt_09_server_static_01_wires_genesis_adoption_to_the_lossless_frozen_
 #[test]
 fn tlv5_l11_02_only_an_absent_view_can_enter_genesis_import() {
     let adoption = include_str!("../src/adoption.rs");
-    let (_, ensure) = adoption.split_once("pub async fn ensure(").unwrap();
-    let (ensure, locked) = ensure.split_once("async fn ensure_locked(").unwrap();
-    let (locked, _) = locked.split_once("let integration =").unwrap();
-    for check in [ensure, locked] {
-        assert!(check.contains("if let Some(view) = self.options.store.current_view(chat_id)?"));
+    let (_, ensure) = adoption
+        .split_once("async fn ensure_existing_key(")
+        .unwrap();
+    let (ensure, _) = ensure.split_once("async fn repair_existing_key(").unwrap();
+    let (unlocked, locked) = ensure.split_once(".run_exclusive(").unwrap();
+    let (locked, _) = locked.split_once(".import_seed(").unwrap();
+    for check in [unlocked, locked] {
+        assert!(check.contains(
+            "if let Some(view) = self.repair_existing_key(key, &ownership, signal).await?"
+        ));
         assert!(check.contains("return Ok(view);"));
     }
     let reader = include_str!("../src/view_reader.rs");

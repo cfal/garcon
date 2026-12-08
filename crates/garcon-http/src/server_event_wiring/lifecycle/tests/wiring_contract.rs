@@ -255,7 +255,7 @@ async fn direct_input_fanout_keeps_its_processing_gate_after_pre_run_failure() {
                 |coordinator, _| Rc::new(CoordinatorReservations(coordinator.clone())),
             )
             .await;
-            let view = fixture.initialize_empty_view();
+            let view = fixture.initialize_empty_view().await;
             let chat = chat_id(CHAT).unwrap();
             let turn = TurnIdentity {
                 turn_id: Some(TURN.into()),
@@ -361,7 +361,7 @@ async fn failed_start_compensation_runs_after_terminal_rows_before_terminal_acti
         .run_until(async {
             let workspace = tempfile::tempdir().unwrap();
             let fixture = Fixture::open(workspace.path()).await;
-            fixture.initialize_empty_view();
+            fixture.initialize_empty_view().await;
             fixture.processing.0.set(true);
             let _producer = fixture.ledger.open_producer(CHAT, "shell").unwrap();
             let run = fixture.ledger.begin_run(CHAT, Some(TURN)).unwrap();
@@ -417,7 +417,7 @@ async fn committed_launch_rejection_projects_error_after_direct_reservation_rele
                 |coordinator, _| Rc::new(CoordinatorReservations(coordinator.clone())),
             )
             .await;
-            let view = fixture.initialize_empty_view();
+            let view = fixture.initialize_empty_view().await;
             let lease = fixture.ledger.open_producer(CHAT, "shell").unwrap();
             let _terminal = fixture
                 .coordinator
@@ -549,7 +549,7 @@ async fn queued_user_row_uses_its_resend_frontier_before_provider_activation() {
         .run_until(async {
             let workspace = tempfile::tempdir().unwrap();
             let fixture = Fixture::open(workspace.path()).await;
-            let view = fixture.initialize_empty_view();
+            let view = fixture.initialize_empty_view().await;
             let (release, hold) = oneshot::channel::<()>();
             drop(
                 fixture
@@ -805,7 +805,7 @@ async fn shows_a_startup_failure_without_validated_metadata_or_a_ledger_terminal
         for agent in [false, true] {
             let workspace = tempfile::tempdir().unwrap();
             let fixture = Fixture::open(workspace.path()).await;
-            let view = fixture.initialize_empty_view();
+            let view = fixture.initialize_empty_view().await;
             let chat = chat_id(CHAT).unwrap();
             assert!(fixture.wiring.deps.metadata.get_chat_metadata(&chat).is_none());
             report_failure(&fixture, agent, TURN, "Synthetic startup failure").await;
@@ -828,7 +828,7 @@ async fn clears_the_previous_failure_when_input_is_accepted_while_processing_sta
         .run_until(async {
             let workspace = tempfile::tempdir().unwrap();
             let fixture = Fixture::open(workspace.path()).await;
-            fixture.initialize_empty_view();
+            fixture.initialize_empty_view().await;
             let chat = chat_id(CHAT).unwrap();
             fixture.wiring.queue_failure(
                 chat.clone(),
@@ -862,7 +862,14 @@ async fn retains_pre_adoption_run_authority_when_an_existing_chat_settles() {
         .run_until(async {
             let workspace = tempfile::tempdir().unwrap();
             let fixture = Fixture::open(workspace.path()).await;
-            assert!(fixture.store.current_view(CHAT).unwrap().is_none());
+            assert!(
+                fixture
+                    .store
+                    .probe_current_view_for_test(CHAT)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
             let reservation = fixture
                 .coordinator
                 .reserve_direct_turn(
@@ -878,7 +885,7 @@ async fn retains_pre_adoption_run_authority_when_an_existing_chat_settles() {
                 .release_direct_turn(&reservation)
                 .await
                 .unwrap();
-            fixture.initialize_empty_view();
+            fixture.initialize_empty_view().await;
             let chat = chat_id(CHAT).unwrap();
             let metadata = &fixture.wiring.deps.metadata;
             assert!(
@@ -917,6 +924,9 @@ async fn forgets_activity_for_failed_starts_that_never_registered_a_chat() {
                     .await
                     .unwrap();
                 assert!(!fixture.coordinator.owns_execution(missing));
+                fixture.pin.replace(Some(
+                    fixture.store.pin_chat_for_test(missing).await.unwrap(),
+                ));
                 fixture
                     .store
                     .initialize_current_view(
@@ -967,7 +977,7 @@ async fn records_a_failure_for_a_run_that_executed_while_later_input_was_queued(
             for from_agent in [false, true] {
                 let workspace = tempfile::tempdir().unwrap();
                 let fixture = Fixture::open(workspace.path()).await;
-                fixture.initialize_empty_view();
+                fixture.initialize_empty_view().await;
                 settle_reserved_attempt(&fixture, TURN).await;
                 fixture
                     .coordinator
@@ -994,7 +1004,7 @@ async fn rejects_a_failure_for_a_run_superseded_by_a_later_start() {
             for from_agent in [false, true] {
                 let workspace = tempfile::tempdir().unwrap();
                 let fixture = Fixture::open(workspace.path()).await;
-                fixture.initialize_empty_view();
+                fixture.initialize_empty_view().await;
                 settle_reserved_attempt(&fixture, TURN).await;
                 settle_reserved_attempt(&fixture, "later-turn").await;
                 report_failure(&fixture, from_agent, TURN, "Synthetic stale failure").await;

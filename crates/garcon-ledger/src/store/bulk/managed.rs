@@ -1,14 +1,13 @@
 use std::collections::HashSet;
 
-use garcon_base::{event_loop::yield_to_event_loop, log::Logger, panic_containment::contain_sync};
+use garcon_base::{event_loop::yield_to_event_loop, panic_containment::contain_sync};
 
 use crate::{
     blocking_store::OpenFailure,
     connection_setup::{rehydrate_checked_out_connection, restore_checked_out_writer},
-    errors::transcript_failure_metadata,
     failure_fences::{ReadFence, StagedWriteError, staged_write_error},
     sqlite_operations::{run_transaction, with_warm_writer_io},
-    staging_views::{Batch, delete_staging_batch},
+    staging_views::{Batch, delete_staging_batch, warn_staging_cleanup_deferred},
 };
 
 use super::{
@@ -128,12 +127,12 @@ impl Stage {
                     Some(LedgerError::BulkOperationAbandoned { .. })
                 )
             {
-                let metadata = transcript_failure_metadata(error.as_ref());
-                LOGGER.warn(&format!(
-                    "Transcript staging cleanup deferred until reopen: chatId={} viewId={} class={} code={}",
-                    self.key.chat_id(), self.view.view_id.as_str(), metadata.name,
-                    metadata.code.unwrap_or("UNKNOWN"),
-                ));
+                warn_staging_cleanup_deferred(
+                    &*LOGGER,
+                    self.key.chat_id(),
+                    &self.view.view_id,
+                    error.as_ref(),
+                );
             }
         })
     }

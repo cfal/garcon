@@ -22,10 +22,7 @@ impl AgentHandoffService {
         &self,
         source: &str,
         target: &str,
-    ) -> ExecutionOperationResult<Option<ContinuationLedgers>> {
-        if !self.deps.ledger.has_managed_lifecycle() {
-            return Ok(None);
-        }
+    ) -> ExecutionOperationResult<ContinuationLedgers> {
         let source = self.deps.store.capture_chat_key(source)?;
         let target = self
             .deps
@@ -49,31 +46,23 @@ impl AgentHandoffService {
         {
             return Err(continuation_collision(target.key().chat_id()));
         }
-        Ok(Some(ContinuationLedgers { source, target }))
+        Ok(ContinuationLedgers { source, target })
     }
 
     pub(crate) async fn seed_continuation_ledger(
         &self,
         source: &str,
         target: &str,
-        ledgers: Option<&ContinuationLedgers>,
+        ledgers: &ContinuationLedgers,
         signal: Option<TranscriptReadSignal<'_>>,
     ) -> ExecutionOperationResult<(TranscriptWatermark, TranscriptViewId)> {
         let store = &self.deps.store;
-        if ledgers.is_none() && store.current_view(target)?.is_some() {
-            return Err(continuation_collision(target));
-        }
-        let source_pin = match ledgers {
-            Some(ledgers) => Some(
-                store
-                    .probe_existing_pinned(&ledgers.source)
-                    .await?
-                    .ok_or_else(|| LedgerError::ViewNotInitialized {
-                        chat_id: source.into(),
-                    })?,
-            ),
-            None => None,
-        };
+        let source_pin = store
+            .probe_existing_pinned(&ledgers.source)
+            .await?
+            .ok_or_else(|| LedgerError::ViewNotInitialized {
+                chat_id: source.into(),
+            })?;
         let watermark = store.high_watermark(source)?;
         let rows = store.rows_through(source, &watermark).await?;
         let mut drafts = Vec::new();
@@ -94,16 +83,10 @@ impl AgentHandoffService {
             content_start_ordinal: drafts.len() as u64 + 1,
             rows: &drafts,
         };
-        let result = match ledgers {
-            Some(ledgers) => store.seed_current_view(ledgers.target.key(), seed).await,
-            None => store.seed_current_view_unmanaged(target, seed).await,
-        };
-        let view = match result {
+        let view = match store.seed_current_view(ledgers.target.key(), seed).await {
             Ok(view) => view,
             Err(error) => {
-                if ledgers.is_some() || !self.deps.registry.has_chat(target) {
-                    self.discard_continuation_ledger(target, ledgers).await;
-                }
+                self.discard_continuation_ledger(target, ledgers).await;
                 return Err(error);
             }
         };
@@ -113,9 +96,9 @@ impl AgentHandoffService {
     pub(crate) async fn discard_continuation_ledger(
         &self,
         chat_id: &str,
-        ledgers: Option<&ContinuationLedgers>,
+        ledgers: &ContinuationLedgers,
     ) {
-        if let Err(cleanup) = self.delete_continuation_ledger(chat_id, ledgers).await {
+        if let Err(cleanup) = self.deps.store.delete_chat(ledgers.target.key()).await {
             warn_handoff_failure(
                 chat_id,
                 "discard-continuation-ledger",
@@ -123,17 +106,5 @@ impl AgentHandoffService {
                 cleanup.as_ref(),
             );
         }
-    }
-
-    async fn delete_continuation_ledger(
-        &self,
-        chat_id: &str,
-        ledgers: Option<&ContinuationLedgers>,
-    ) -> ExecutionOperationResult<()> {
-        if let Some(ledgers) = ledgers {
-            return self.deps.store.delete_chat(ledgers.target.key()).await;
-        }
-        self.deps.ledger.close_chat(chat_id)?;
-        self.deps.store.delete_chat_unmanaged(chat_id)
     }
 }

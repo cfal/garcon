@@ -422,15 +422,7 @@ impl StartCommands {
         if self.ownership.has_pending(chat_id) {
             return Err(DomainError::new_ownership_transfer_pending().into());
         }
-        let managed = self.transcript_store.uses_managed_residency();
-        if self.support.chats.has_chat(chat_id)
-            || (!managed
-                && start.snapshot.is_some()
-                && self
-                    .transcript_store
-                    .existing_current_view(chat_id)?
-                    .is_some())
-        {
+        if self.support.chats.has_chat(chat_id) {
             return Err(validation(
                 ErrorCode::CHAT_ID_COLLISION,
                 format!("Session already exists: {chat_id}"),
@@ -438,20 +430,15 @@ impl StartCommands {
             )
             .into());
         }
-        let target = if managed {
-            let target = self
-                .transcript_store
-                .reserve_prospective_chat(chat_id)
-                .await?;
-            if start.snapshot.is_some() {
-                assert_snapshot_target_empty(&self.transcript_store, target.key()).await?;
-            } else {
-                assert_plain_target_absent(&self.transcript_store, target.key()).await?;
-            }
-            Some(target)
+        let target = self
+            .transcript_store
+            .reserve_prospective_chat(chat_id)
+            .await?;
+        if start.snapshot.is_some() {
+            assert_snapshot_target_empty(&self.transcript_store, target.key()).await?;
         } else {
-            None
-        };
+            assert_plain_target_absent(&self.transcript_store, target.key()).await?;
+        }
         let turn_id = (self.new_id)();
         let (record, duplicate) = accepted_record(
             self.ledger
@@ -702,7 +689,7 @@ struct StartPreparation {
     origin: ChatStartOrigin,
     command: String,
     snapshot: Option<delegated::StartSnapshot>,
-    target: Option<ProspectiveLedger>,
+    target: ProspectiveLedger,
     signal: Option<CancellationToken>,
     registered: Cell<bool>,
     ledger_custody: Cell<StartLedgerCustody>,
@@ -746,10 +733,7 @@ impl StartPreparation {
         rows: &[garcon_ledger::contracts::LedgerRowDraft],
         context: &DirectInputPreparationContext<'_>,
     ) -> ExecutionOperationResult<()> {
-        let target = self
-            .target
-            .as_ref()
-            .ok_or("Snapshot target is not reserved")?;
+        let target = &self.target;
         self.ledger_custody.set(StartLedgerCustody::Seed);
         let seeded = self
             .transcript_store
@@ -807,10 +791,7 @@ impl DirectInputPreparation for StartPreparation {
         let id = &self.entry.id;
         delegated::check_signal(self.signal.as_ref())?;
         if let Some(snapshot) = &self.snapshot {
-            let target = self.target.as_ref();
-            if self.chats.has_chat(id)
-                || (target.is_none() && self.transcript_store.existing_current_view(id)?.is_some())
-            {
+            if self.chats.has_chat(id) {
                 return Err(validation(
                     ErrorCode::CHAT_ID_COLLISION,
                     "Snapshot target already exists",
@@ -818,55 +799,35 @@ impl DirectInputPreparation for StartPreparation {
                 )
                 .into());
             }
-            if let Some(target) = target {
-                assert_snapshot_target_empty(&self.transcript_store, target.key()).await?;
-            }
+            assert_snapshot_target_empty(&self.transcript_store, self.target.key()).await?;
             let rows = snapshot
                 .frozen_rows(&self.transcript_store, context.signal)
                 .await?;
-            if target.is_some() {
-                delegated::check_signal(self.signal.as_ref())?;
-                (context.assert_admission_active)()?;
-                if self.chats.has_chat(id) {
-                    return Err(validation(
-                        ErrorCode::CHAT_ID_COLLISION,
-                        "Snapshot target already exists",
-                        409,
-                    )
-                    .into());
-                }
-                self.seed_and_register(&rows, &context).await?;
-            } else {
-                self.ledger_custody.set(StartLedgerCustody::Seed);
-                self.transcript_store
-                    .seed_current_view_unmanaged(
-                        id,
-                        garcon_ledger::store::InitializeViewInput {
-                            view_id: None,
-                            content_start_ordinal: rows.len() as u64 + 1,
-                            rows: &rows,
-                        },
-                    )
-                    .await?;
-                self.registered
-                    .set(self.chats.add_chat(self.entry_with_boundary())?);
+            delegated::check_signal(self.signal.as_ref())?;
+            (context.assert_admission_active)()?;
+            if self.chats.has_chat(id) {
+                return Err(validation(
+                    ErrorCode::CHAT_ID_COLLISION,
+                    "Snapshot target already exists",
+                    409,
+                )
+                .into());
             }
+            self.seed_and_register(&rows, &context).await?;
         } else {
-            if let Some(target) = &self.target {
-                assert_plain_target_absent(&self.transcript_store, target.key()).await?;
-                delegated::check_signal(self.signal.as_ref())?;
-                delegated::check_signal(Some(context.signal))?;
-                (context.assert_admission_active)()?;
-                if self.chats.has_chat(id) {
-                    return Err(validation(
-                        ErrorCode::CHAT_ID_COLLISION,
-                        "Start target already exists",
-                        409,
-                    )
-                    .into());
-                }
-                self.promote_target(target)?;
+            assert_plain_target_absent(&self.transcript_store, self.target.key()).await?;
+            delegated::check_signal(self.signal.as_ref())?;
+            delegated::check_signal(Some(context.signal))?;
+            (context.assert_admission_active)()?;
+            if self.chats.has_chat(id) {
+                return Err(validation(
+                    ErrorCode::CHAT_ID_COLLISION,
+                    "Start target already exists",
+                    409,
+                )
+                .into());
             }
+            self.promote_target(&self.target)?;
             self.registered
                 .set(self.chats.add_chat(self.entry_with_boundary())?);
         }
@@ -901,26 +862,14 @@ impl DirectInputPreparation for StartPreparation {
             self.chats.flush().await?;
         }
         match self.ledger_custody.get() {
-            StartLedgerCustody::Unowned if self.registered.get() => {
-                self.transcript_service.close_producer(id)?;
-                self.transcript_store.delete_chat_unmanaged(id)?;
-            }
             StartLedgerCustody::Unowned => {}
             StartLedgerCustody::Seed => {
-                if let Some(target) = &self.target {
-                    self.transcript_store.delete_chat(target.key()).await?;
-                } else {
-                    self.transcript_store.delete_chat_unmanaged(id)?;
-                }
+                self.transcript_store.delete_chat(self.target.key()).await?;
             }
             StartLedgerCustody::Promoted => {
-                let target = self
-                    .target
-                    .as_ref()
-                    .ok_or("Promoted start has no ledger key")?;
                 // A failed launch can leave its producer holding the writer after registry removal.
                 self.transcript_service
-                    .delete_managed_chat(target.key())
+                    .delete_managed_chat(self.target.key())
                     .await?;
             }
         }

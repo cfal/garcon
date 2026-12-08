@@ -86,20 +86,15 @@ impl HandoffCommands {
             let source = self.session.support.chats.get_chat(chat).ok_or_else(|| {
                 validation(ErrorCode::SESSION_NOT_FOUND, "Session not found", 404)
             })?;
-            let ledger_key = self
-                .session
-                .transcripts
-                .uses_managed_residency()
-                .then(|| self.session.transcripts.capture_chat_key(chat))
-                .transpose()?;
+            let ledger_key = self.session.transcripts.capture_chat_key(chat)?;
             reservation = Some(queue.reserve_transcript_snapshot(chat)?);
             assert_agent_handoff_idle(&queue.read_chat_execution_control(chat).await?, false)?;
-            let adoption = &self.session.support.adoption;
             let read_signal = Some(TranscriptReadSignal::new(&signal));
-            match &ledger_key {
-                Some(key) => adoption.ensure(key, read_signal).await?,
-                None => adoption.ensure_unmanaged(chat, read_signal).await?,
-            };
+            self.session
+                .support
+                .adoption
+                .ensure(&ledger_key, read_signal)
+                .await?;
             let target = self
                 .service
                 .resolve_target(ResolveHandoffTarget {

@@ -118,6 +118,7 @@ struct Agents {
     replies: RefCell<VecDeque<String>>,
     stalled_lookup: Option<Rc<RefCell<Option<CancellationToken>>>>,
     echo_prompt_on_failure: bool,
+    time_out_queries: bool,
 }
 
 #[async_trait(?Send)]
@@ -163,6 +164,9 @@ impl CarryOverCompactionAgents for Agents {
         self.calls
             .borrow_mut()
             .push(json!(["query", prompt, timeout_ms]));
+        if self.time_out_queries {
+            return Err(garcon_base::errors::timeout_error());
+        }
         if self.echo_prompt_on_failure {
             return Err(DomainError::new(
                 ErrorCode::INTERNAL_ERROR,
@@ -215,6 +219,7 @@ async fn check_compaction_trace() {
                 uses_tools: name == "unsafe",
                 stalled_lookup: None,
                 echo_prompt_on_failure: false,
+                time_out_queries: false,
                 replies: RefCell::new(replies.iter().map(|reply| (*reply).to_owned()).collect()),
             }),
             fitting: Rc::new(Fitting {
@@ -322,6 +327,7 @@ async fn tlv5_compaction_failure_keeps_provider_prompt_and_cause_out_of_http_and
             uses_tools: false,
             stalled_lookup: None,
             echo_prompt_on_failure: true,
+            time_out_queries: false,
             replies: RefCell::default(),
         }),
         fitting: Rc::new(Fitting {
@@ -369,6 +375,66 @@ async fn tlv5_compaction_failure_keeps_provider_prompt_and_cause_out_of_http_and
         .await;
 }
 
+#[tokio::test]
+async fn a_timed_out_compaction_query_reports_only_the_fixed_timeout_reason() {
+    let calls = Calls::default();
+    let service = CarryOverCompactionService::new(CarryOverCompactionDeps {
+        agents: Rc::new(Agents {
+            calls: calls.clone(),
+            uses_tools: false,
+            stalled_lookup: None,
+            echo_prompt_on_failure: false,
+            time_out_queries: true,
+            replies: RefCell::default(),
+        }),
+        fitting: Rc::new(Fitting {
+            calls: calls.clone(),
+            has_history: true,
+            can_reduce: true,
+        }),
+        get_compaction_settings: Rc::new(|| {
+            Ok(normalize_agent_switch_compaction_ui_settings(&json!({
+                "enabled": true, "agentId": "claude", "model": "haiku",
+            })))
+        }),
+        on_compaction_started: None,
+    });
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let error = service
+                .plan_for(CarryOverCompactionInput {
+                    on_compaction_started: None,
+                    operation: CarryOverCompactionOperation::AgentSwitch,
+                    chat_id: "synthetic",
+                    messages: Arc::default(),
+                    destination: CompactionDestination {
+                        agent_id: "codex".into(),
+                        model: "next".into(),
+                        prompt: None,
+                    },
+                    signal: None,
+                })
+                .await
+                .unwrap_err();
+            let domain = as_domain_error(error.as_ref()).unwrap();
+            assert_eq!(domain.code, ErrorCode::CARRYOVER_COMPACTION_FAILED);
+            assert!(
+                domain.message.starts_with(
+                    "Agent-switch compaction failed after two attempts (The operation timed out.). "
+                ),
+                "{}",
+                domain.message
+            );
+        })
+        .await;
+    let queries = calls
+        .borrow()
+        .iter()
+        .filter(|call| call[0] == "query")
+        .count();
+    assert_eq!(queries, 2);
+}
+
 fn stalled_service(seen: Rc<RefCell<Option<CancellationToken>>>) -> CarryOverCompactionService {
     let calls = Calls::default();
     CarryOverCompactionService::new(CarryOverCompactionDeps {
@@ -378,6 +444,7 @@ fn stalled_service(seen: Rc<RefCell<Option<CancellationToken>>>) -> CarryOverCom
             replies: RefCell::default(),
             stalled_lookup: Some(seen),
             echo_prompt_on_failure: false,
+            time_out_queries: false,
         }),
         fitting: Rc::new(Fitting {
             calls,

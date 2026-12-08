@@ -535,35 +535,26 @@ async fn discards_the_attempted_defaults_when_agent_startup_fails() {
             .await
             .unwrap();
         assert_eq!(record.status, CommandLedgerStatus::Failed);
-        if f.store.uses_managed_residency() {
-            let database = f
-                ._root
-                .path()
-                .join("workspace/transcript-ledgers")
-                .join(CHILD)
-                .join("ledger.sqlite");
-            if database.try_exists().unwrap() {
-                let connection = rusqlite::Connection::open_with_flags(
-                    database,
-                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        let database = f
+            ._root
+            .path()
+            .join("workspace/transcript-ledgers")
+            .join(CHILD)
+            .join("ledger.sqlite");
+        if database.try_exists().unwrap() {
+            let connection = rusqlite::Connection::open_with_flags(
+                database,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .unwrap();
+            let sessions: i64 = connection
+                .query_row(
+                    "SELECT count(*) FROM transcript_rows WHERE kind = 'session'",
+                    [],
+                    |row| row.get(0),
                 )
                 .unwrap();
-                let sessions: i64 = connection
-                    .query_row(
-                        "SELECT count(*) FROM transcript_rows WHERE kind = 'session'",
-                        [],
-                        |row| row.get(0),
-                    )
-                    .unwrap();
-                assert_eq!(sessions, 0);
-            }
-        } else {
-            assert!(
-                f.rows(CHILD)
-                    .unwrap()
-                    .iter()
-                    .all(|row| { !matches!(row.data, LedgerRowData::Session { .. }) })
-            );
+            assert_eq!(sessions, 0);
         }
     })
     .await;
@@ -594,10 +585,7 @@ async fn managed_definite_start_rejection_retires_the_writer_before_same_id_reus
     LocalSet::new().run_until(async {
         let recorder = Recorder::shared();
         let _loop_marker = recorder.mark_controller_loop();
-        let mut resources = ControllerResources::default();
-        resources.startup_observer.store_constructor = Some(Box::new(|root, options| {
-            TranscriptLedgerStore::new_managed(root, options)
-        }));
+        let resources = ControllerResources::default();
         let f = Fixture::open_with_resources(tempfile::tempdir().unwrap(), false,
             Rc::new(Provider::default()), None, None, resources).await;
         let surface = f.controller.chats();

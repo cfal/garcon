@@ -1016,7 +1016,7 @@ name = "garcon-agent-codex"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "base64 0.22.1",
+ "base64 0.23.1",
  "encoding_rs",
  "futures",
  "garcon-agents-common",
@@ -1112,7 +1112,7 @@ name = "garcon-agent-factory"
 version = "0.0.0"
 dependencies = [
  "async-trait",
- "base64 0.22.1",
+ "base64 0.23.1",
  "futures",
  "garcon-agents-common",
  "garcon-base",

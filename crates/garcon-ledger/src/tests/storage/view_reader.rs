@@ -48,25 +48,23 @@ impl TranscriptViewAdoption for ExistingView {
         key: &'a crate::store::LedgerKey,
         signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
-        self.ensure_unmanaged(key.chat_id(), signal)
-    }
-
-    fn ensure_unmanaged<'a>(
-        &'a self,
-        chat_id: &'a str,
-        signal: Option<TranscriptReadSignal<'a>>,
-    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
-        Box::pin(ready((|| {
+        Box::pin(async move {
             if let Some(signal) = signal {
                 signal.check()?;
             }
-            self.0.existing_current_view(chat_id)?.ok_or_else(|| {
-                LedgerError::ViewNotInitialized {
-                    chat_id: chat_id.into(),
-                }
-                .into()
-            })
-        })()))
+            let missing = || LedgerError::ViewNotInitialized {
+                chat_id: key.chat_id().into(),
+            };
+            let pin = self
+                .0
+                .probe_existing_pinned(key)
+                .await?
+                .ok_or_else(missing)?;
+            Ok(self
+                .0
+                .current_view_for_pin(key, &pin)?
+                .ok_or_else(missing)?)
+        })
     }
 }
 
@@ -89,7 +87,7 @@ async fn stored_snapshot_uses_the_advanced_content_boundary_after_eviction() {
             let key = store.register_chat_key(CHAT_ID).unwrap();
             {
                 let _pin = store.ensure_open_pinned(&key).await.unwrap();
-                initialize(&store, CHAT_ID, VIEW, &[notice("old"), notice("new")]);
+                drop(initialize(&store, CHAT_ID, VIEW, &[notice("old"), notice("new")]).await);
                 let view = transcript_view_id(VIEW).unwrap();
                 store.advance_content_start(CHAT_ID, &view, 2).unwrap();
             }
@@ -116,164 +114,188 @@ async fn stored_snapshot_uses_the_advanced_content_boundary_after_eviction() {
 
 #[tokio::test]
 async fn caught_up_replay_returns_an_empty_append_at_the_same_cursor() {
-    let root = tempfile::tempdir().unwrap();
-    let store = store(root.path());
-    initialize(&store, CHAT_ID, VIEW, &[notice("first"), notice("second")]);
-    let reader = reader(&store);
-    let view = transcript_view_id(VIEW).unwrap();
-    for (cursor, watermark) in [(1.0, Some(Number(1.0))), (2.0, None)] {
-        let result = reader
-            .replay(CHAT_ID, &view, Number(cursor), watermark, None)
-            .await
-            .unwrap();
-        assert_eq!(result.append.transcript_view_id, VIEW);
-        assert_eq!(result.append.first_ordinal, Number(cursor + 1.0));
-        assert_eq!(result.append.last_ordinal, Number(cursor));
-        assert!(result.append.messages.is_empty());
-        assert_eq!(result.next_after_ordinal, Number(cursor));
-        assert_eq!(result.through_ordinal, Number(cursor));
-        assert!(!result.has_more);
-    }
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            let _pin =
+                initialize(&store, CHAT_ID, VIEW, &[notice("first"), notice("second")]).await;
+            let reader = reader(&store);
+            let view = transcript_view_id(VIEW).unwrap();
+            for (cursor, watermark) in [(1.0, Some(Number(1.0))), (2.0, None)] {
+                let result = reader
+                    .replay(CHAT_ID, &view, Number(cursor), watermark, None)
+                    .await
+                    .unwrap();
+                assert_eq!(result.append.transcript_view_id, VIEW);
+                assert_eq!(result.append.first_ordinal, Number(cursor + 1.0));
+                assert_eq!(result.append.last_ordinal, Number(cursor));
+                assert!(result.append.messages.is_empty());
+                assert_eq!(result.next_after_ordinal, Number(cursor));
+                assert_eq!(result.through_ordinal, Number(cursor));
+                assert!(!result.has_more);
+            }
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn replay_rejects_a_missing_page_below_the_committed_watermark() {
-    let root = tempfile::tempdir().unwrap();
-    let store = store(root.path());
-    initialize(&store, CHAT_ID, VIEW, &[notice("first"), notice("second")]);
-    let view = transcript_view_id(VIEW).unwrap();
-    let db = Connection::open(root.path().join(CHAT_ID).join("ledger.sqlite")).unwrap();
-    assert_eq!(
-        db.execute(
-            "DELETE FROM transcript_rows WHERE view_id = ? AND ordinal = 2",
-            [VIEW],
-        )
-        .unwrap(),
-        1,
-    );
-    assert_eq!(store.high_watermark(CHAT_ID).unwrap().ordinal, 2);
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            let _pin =
+                initialize(&store, CHAT_ID, VIEW, &[notice("first"), notice("second")]).await;
+            let view = transcript_view_id(VIEW).unwrap();
+            let db = Connection::open(root.path().join(CHAT_ID).join("ledger.sqlite")).unwrap();
+            assert_eq!(
+                db.execute(
+                    "DELETE FROM transcript_rows WHERE view_id = ? AND ordinal = 2",
+                    [VIEW],
+                )
+                .unwrap(),
+                1,
+            );
+            assert_eq!(store.high_watermark(CHAT_ID).unwrap().ordinal, 2);
 
-    let error = reader(&store)
-        .replay(CHAT_ID, &view, Number(1.0), Some(Number(2.0)), None)
-        .await
-        .unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "Transcript replay page did not advance its cursor"
-    );
+            let error = reader(&store)
+                .replay(CHAT_ID, &view, Number(1.0), Some(Number(2.0)), None)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "Transcript replay page did not advance its cursor"
+            );
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn replay_rejects_invalid_cursors_and_watermarks_before_reading_rows() {
-    let root = tempfile::tempdir().unwrap();
-    let store = store(root.path());
-    initialize(&store, CHAT_ID, VIEW, &[notice("first"), notice("second")]);
-    let reader = reader(&store);
-    let view = transcript_view_id(VIEW).unwrap();
-    for (after, through, message) in [
-        (
-            0.5,
-            2.0,
-            "Transcript replay cursor must be a non-negative safe integer",
-        ),
-        (
-            -1.0,
-            2.0,
-            "Transcript replay cursor must be a non-negative safe integer",
-        ),
-        (
-            0.0,
-            0.5,
-            "Transcript replay watermark must not precede its cursor",
-        ),
-        (
-            2.0,
-            1.0,
-            "Transcript replay watermark must not precede its cursor",
-        ),
-    ] {
-        let error = reader
-            .replay(CHAT_ID, &view, Number(after), Some(Number(through)), None)
-            .await
-            .unwrap_err();
-        assert!(matches!(
-            error.downcast_ref::<LedgerError>(),
-            Some(LedgerError::InvalidReplayRequest(_))
-        ));
-        assert_eq!(error.to_string(), message);
-    }
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            let _pin =
+                initialize(&store, CHAT_ID, VIEW, &[notice("first"), notice("second")]).await;
+            let reader = reader(&store);
+            let view = transcript_view_id(VIEW).unwrap();
+            for (after, through, message) in [
+                (
+                    0.5,
+                    2.0,
+                    "Transcript replay cursor must be a non-negative safe integer",
+                ),
+                (
+                    -1.0,
+                    2.0,
+                    "Transcript replay cursor must be a non-negative safe integer",
+                ),
+                (
+                    0.0,
+                    0.5,
+                    "Transcript replay watermark must not precede its cursor",
+                ),
+                (
+                    2.0,
+                    1.0,
+                    "Transcript replay watermark must not precede its cursor",
+                ),
+            ] {
+                let error = reader
+                    .replay(CHAT_ID, &view, Number(after), Some(Number(through)), None)
+                    .await
+                    .unwrap_err();
+                assert!(matches!(
+                    error.downcast_ref::<LedgerError>(),
+                    Some(LedgerError::InvalidReplayRequest(_))
+                ));
+                assert_eq!(error.to_string(), message);
+            }
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn page_rejects_out_of_range_limits_and_fractional_cursors_before_adoption() {
-    let root = tempfile::tempdir().unwrap();
-    let store = store(root.path());
-    let reader = reader(&store);
-    for (limit, before, message) in [
-        (
-            0.0,
-            None,
-            "Transcript page limit must be between 1 and 1000",
-        ),
-        (
-            1001.0,
-            None,
-            "Transcript page limit must be between 1 and 1000",
-        ),
-        (
-            42.5,
-            None,
-            "Transcript page limit must be between 1 and 1000",
-        ),
-        (
-            1.0,
-            Some(Number(-1.0)),
-            "Transcript page cursor must be a positive integer",
-        ),
-        (
-            1.0,
-            Some(Number(1.5)),
-            "Transcript page cursor must be a positive integer",
-        ),
-    ] {
-        let error = reader
-            .page(CHAT_ID, Number(limit), before, None, None)
-            .await
-            .unwrap_err();
-        assert_eq!(error.to_string(), message);
-    }
-    assert!(!root.path().join(CHAT_ID).exists());
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            let reader = reader(&store);
+            for (limit, before, message) in [
+                (
+                    0.0,
+                    None,
+                    "Transcript page limit must be between 1 and 1000",
+                ),
+                (
+                    1001.0,
+                    None,
+                    "Transcript page limit must be between 1 and 1000",
+                ),
+                (
+                    42.5,
+                    None,
+                    "Transcript page limit must be between 1 and 1000",
+                ),
+                (
+                    1.0,
+                    Some(Number(-1.0)),
+                    "Transcript page cursor must be a positive integer",
+                ),
+                (
+                    1.0,
+                    Some(Number(1.5)),
+                    "Transcript page cursor must be a positive integer",
+                ),
+            ] {
+                let error = reader
+                    .page(CHAT_ID, Number(limit), before, None, None)
+                    .await
+                    .unwrap_err();
+                assert_eq!(error.to_string(), message);
+            }
+            assert!(!root.path().join(CHAT_ID).exists());
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn anchor_rejects_either_a_cursor_or_watermark_ahead_of_the_view() {
-    let root = tempfile::tempdir().unwrap();
-    let store = store(root.path());
-    initialize(&store, CHAT_ID, VIEW, &[notice("first"), notice("second")]);
-    let reader = reader(&store);
-    let request = |cursor, watermark| {
-        let mut request = anchor_request();
-        request["transcriptViewId"] = json!(VIEW);
-        request["cursorOrdinal"] = json!(cursor);
-        if let Some(watermark) = watermark {
-            request["watermarkOrdinal"] = json!(watermark);
-        }
-        request
-    };
-    for input in [request(4, None), request(1, Some(3))] {
-        let error = reader.anchor_page(&input, None).await.unwrap_err();
-        let domain = as_domain_error(error.as_ref()).unwrap();
-        assert_eq!(
-            (domain.code, domain.status, domain.retryable),
-            (ErrorCode::TRANSCRIPT_CURSOR_AHEAD, 409, false)
-        );
-    }
-    let page = reader
-        .anchor_page(&request(3, Some(2)), None)
-        .await
-        .unwrap();
-    assert_eq!(page.watermark_ordinal, 2);
-    assert_eq!(page.last_ordinal, 2);
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            let _pin =
+                initialize(&store, CHAT_ID, VIEW, &[notice("first"), notice("second")]).await;
+            let reader = reader(&store);
+            let request = |cursor, watermark| {
+                let mut request = anchor_request();
+                request["transcriptViewId"] = json!(VIEW);
+                request["cursorOrdinal"] = json!(cursor);
+                if let Some(watermark) = watermark {
+                    request["watermarkOrdinal"] = json!(watermark);
+                }
+                request
+            };
+            for input in [request(4, None), request(1, Some(3))] {
+                let error = reader.anchor_page(&input, None).await.unwrap_err();
+                let domain = as_domain_error(error.as_ref()).unwrap();
+                assert_eq!(
+                    (domain.code, domain.status, domain.retryable),
+                    (ErrorCode::TRANSCRIPT_CURSOR_AHEAD, 409, false)
+                );
+            }
+            let page = reader
+                .anchor_page(&request(3, Some(2)), None)
+                .await
+                .unwrap();
+            assert_eq!(page.watermark_ordinal, 2);
+            assert_eq!(page.last_ordinal, 2);
+        })
+        .await;
 }
 
 fn terminal() -> LedgerRowDraft {
@@ -290,6 +312,7 @@ fn terminal() -> LedgerRowDraft {
 
 async fn native_read(root: &Path) -> String {
     let store = store(root);
+    store.register_chat_key(CHAT_ID).unwrap();
     let reader = reader(&store);
     let view = transcript_view_id(VIEW).unwrap();
     let newest = reader
@@ -347,7 +370,7 @@ async fn native_read(root: &Path) -> String {
         .await
         .unwrap();
     assert_eq!(snapshot.rows.len(), 204);
-    store.close().unwrap();
+    store.close_for_test().await.unwrap();
     serde_json::to_string(&serde_json::json!({
         "newest": newest, "hidden": hidden, "empty": empty,
         "replay": replay, "continued": continued, "anchor": anchor, "snapshot": snapshot
@@ -362,296 +385,278 @@ fn anchor_request() -> serde_json::Value {
 // TLV5-PAGE.08, TLV5-PAGE.09 and TLV5-REPLAY.04 use raw, not visible, coverage.
 #[tokio::test]
 async fn public_page_and_replay_match_bun_on_ledgers_from_both_writers() {
-    let expected = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/view-reader-oracle-write.json"
-    ))
-    .trim_end();
-    let native = tempfile::tempdir().unwrap();
-    let writer = store(native.path());
-    let mut rows = vec![notice("First")];
-    rows.extend(std::iter::repeat_with(terminal).take(202));
-    rows.push(notice("Last"));
-    initialize(&writer, CHAT_ID, VIEW, &rows);
-    writer.close().unwrap();
-    assert_eq!(native_read(native.path()).await, expected);
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let expected = include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/view-reader-oracle-write.json"
+            ))
+            .trim_end();
+            let native = tempfile::tempdir().unwrap();
+            let writer = store(native.path());
+            let mut rows = vec![notice("First")];
+            rows.extend(std::iter::repeat_with(terminal).take(202));
+            rows.push(notice("Last"));
+            drop(initialize(&writer, CHAT_ID, VIEW, &rows).await);
+            writer.close_for_test().await.unwrap();
+            assert_eq!(native_read(native.path()).await, expected);
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn tlv5_l11_01_view_reader_unit_01_presents_fenced_reads_as_non_retryable_degraded_history() {
-    let root = tempfile::tempdir().unwrap();
-    let store = store(root.path());
-    initialize(&store, CHAT_ID, VIEW, &[notice("synthetic")]);
-    let reader = reader(&store);
-    let db = Connection::open(root.path().join(CHAT_ID).join("ledger.sqlite")).unwrap();
-    db.execute("UPDATE transcript_rows SET payload_json = '{}'", [])
-        .unwrap();
-    let error = reader
-        .page(CHAT_ID, Number(1.0), None, Some("replaced"), None)
-        .await
-        .unwrap_err();
-    assert!(matches!(
-        error.downcast_ref(),
-        Some(LedgerError::StaleView { .. })
-    ));
-    let view = transcript_view_id(VIEW).unwrap();
-    let error = reader
-        .replay(CHAT_ID, &view, Number(0.0), Some(Number(2.0)), None)
-        .await
-        .unwrap_err();
-    assert!(matches!(
-        error.downcast_ref(),
-        Some(LedgerError::InvalidReplayRequest(_))
-    ));
-    let error = reader
-        .page(CHAT_ID, Number(1.0), None, Some(VIEW), None)
-        .await
-        .unwrap_err();
-    let response =
-        json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None).unwrap();
-    assert_eq!(response.status().as_u16(), 422);
-    assert_eq!(
-        garcon_js::json::from_slice::<serde_json::Value>(response.body()).unwrap(),
-        json!({
-            "success": false,
-            "error": "The transcript ledger is unavailable",
-            "errorCode": "TRANSCRIPT_UNAVAILABLE",
-            "retryable": false,
-        }),
-    );
-    let domain = as_domain_error(error.as_ref()).expect("erased transcript error is a DomainError");
-    assert_eq!(domain.code, ErrorCode::TRANSCRIPT_UNAVAILABLE);
-    assert_eq!(domain.status, 422);
-    assert!(!domain.retryable);
-    let error = error
-        .downcast::<TranscriptHistoryUnavailableError>()
-        .unwrap();
-    assert_eq!(error.diagnostic_metadata().name, "DomainError");
-    assert_eq!(error.domain_error().code, ErrorCode::TRANSCRIPT_UNAVAILABLE);
-    assert_eq!(error.domain_error().status, 422);
-    assert!(matches!(
-        error.source().and_then(|source| source.downcast_ref()),
-        Some(LedgerError::Fenced { .. })
-    ));
-    assert_eq!(
-        error.history_state,
-        ChatHistoryState::Degraded {
-            error_code: "LEDGER_FENCED".into(),
-            retryable: false
-        }
-    );
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            let _pin = initialize(&store, CHAT_ID, VIEW, &[notice("synthetic")]).await;
+            let reader = reader(&store);
+            let db = Connection::open(root.path().join(CHAT_ID).join("ledger.sqlite")).unwrap();
+            db.execute("UPDATE transcript_rows SET payload_json = '{}'", [])
+                .unwrap();
+            let error = reader
+                .page(CHAT_ID, Number(1.0), None, Some("replaced"), None)
+                .await
+                .unwrap_err();
+            assert!(matches!(
+                error.downcast_ref(),
+                Some(LedgerError::StaleView { .. })
+            ));
+            let view = transcript_view_id(VIEW).unwrap();
+            let error = reader
+                .replay(CHAT_ID, &view, Number(0.0), Some(Number(2.0)), None)
+                .await
+                .unwrap_err();
+            assert!(matches!(
+                error.downcast_ref(),
+                Some(LedgerError::InvalidReplayRequest(_))
+            ));
+            let error = reader
+                .page(CHAT_ID, Number(1.0), None, Some(VIEW), None)
+                .await
+                .unwrap_err();
+            let response =
+                json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None)
+                    .unwrap();
+            assert_eq!(response.status().as_u16(), 422);
+            assert_eq!(
+                garcon_js::json::from_slice::<serde_json::Value>(response.body()).unwrap(),
+                json!({
+                    "success": false,
+                    "error": "The transcript ledger is unavailable",
+                    "errorCode": "TRANSCRIPT_UNAVAILABLE",
+                    "retryable": false,
+                }),
+            );
+            let domain =
+                as_domain_error(error.as_ref()).expect("erased transcript error is a DomainError");
+            assert_eq!(domain.code, ErrorCode::TRANSCRIPT_UNAVAILABLE);
+            assert_eq!(domain.status, 422);
+            assert!(!domain.retryable);
+            let error = error
+                .downcast::<TranscriptHistoryUnavailableError>()
+                .unwrap();
+            assert_eq!(error.diagnostic_metadata().name, "DomainError");
+            assert_eq!(error.domain_error().code, ErrorCode::TRANSCRIPT_UNAVAILABLE);
+            assert_eq!(error.domain_error().status, 422);
+            assert!(matches!(
+                error.source().and_then(|source| source.downcast_ref()),
+                Some(LedgerError::Fenced { .. })
+            ));
+            assert_eq!(
+                error.history_state,
+                ChatHistoryState::Degraded {
+                    error_code: "LEDGER_FENCED".into(),
+                    retryable: false
+                }
+            );
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn rejects_excess_captures_before_adoption_and_releases_admission_when_a_consumer_drops() {
-    let root = tempfile::tempdir().unwrap();
-    let store = store(root.path());
-    initialize(&store, CHAT_ID, VIEW, &[notice("synthetic")]);
-    let reader = reader(&store);
-    let mut captures = (0..4)
-        .map(|_| {
-            Box::pin(reader.with_stored_snapshot(CHAT_ID, |_| pending::<LedgerResult<()>>(), None))
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            let _pin = initialize(&store, CHAT_ID, VIEW, &[notice("synthetic")]).await;
+            let reader = reader(&store);
+            let mut captures = (0..4)
+                .map(|_| {
+                    Box::pin(reader.with_stored_snapshot(
+                        CHAT_ID,
+                        |_| pending::<LedgerResult<()>>(),
+                        None,
+                    ))
+                })
+                .collect::<Vec<_>>();
+            for capture in &mut captures {
+                assert!(poll!(capture.as_mut()).is_pending());
+            }
+            let error = reader
+                .with_stored_snapshot("unregistered", |_| ready(Ok(())), None)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                as_domain_error(error.as_ref()).unwrap().code,
+                ErrorCode::TRANSCRIPT_WORK_BUSY
+            );
+            drop(captures.pop());
+            let count = reader
+                .with_stored_snapshot(CHAT_ID, |snapshot| ready(Ok(snapshot.rows.len())), None)
+                .await
+                .unwrap();
+            assert_eq!(count, 1);
         })
-        .collect::<Vec<_>>();
-    for capture in &mut captures {
-        assert!(poll!(capture.as_mut()).is_pending());
-    }
-    let error = reader
-        .with_stored_snapshot("unregistered", |_| ready(Ok(())), None)
-        .await
-        .unwrap_err();
-    assert_eq!(
-        as_domain_error(error.as_ref()).unwrap().code,
-        ErrorCode::TRANSCRIPT_WORK_BUSY
-    );
-    drop(captures.pop());
-    let count = reader
-        .with_stored_snapshot(CHAT_ID, |snapshot| ready(Ok(snapshot.rows.len())), None)
-        .await
-        .unwrap();
-    assert_eq!(count, 1);
+        .await;
 }
 
 #[tokio::test]
 async fn a_warm_snapshot_reserves_its_slot_before_capture_runs() {
-    let root = tempfile::tempdir().unwrap();
-    let store = store(root.path());
-    initialize(&store, CHAT_ID, VIEW, &[notice("synthetic")]);
-    let reader = reader(&store);
-    let consumed = Cell::new(false);
-    let mut capture = std::pin::pin!(reader.with_stored_snapshot(
-        CHAT_ID,
-        |snapshot| {
-            consumed.set(true);
-            ready(Ok(snapshot.rows.len()))
-        },
-        None,
-    ));
-    assert!(poll!(capture.as_mut()).is_pending());
-    assert!(
-        !consumed.get(),
-        "ready adoption must not capture rows inline"
-    );
-    assert_eq!(capture.await.unwrap(), 1);
-    assert!(consumed.get());
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            let _pin = initialize(&store, CHAT_ID, VIEW, &[notice("synthetic")]).await;
+            let reader = reader(&store);
+            let consumed = Cell::new(false);
+            let mut capture = std::pin::pin!(reader.with_stored_snapshot(
+                CHAT_ID,
+                |snapshot| {
+                    consumed.set(true);
+                    ready(Ok(snapshot.rows.len()))
+                },
+                None,
+            ));
+            assert!(poll!(capture.as_mut()).is_pending());
+            assert!(
+                !consumed.get(),
+                "ready adoption must not capture rows inline"
+            );
+            assert_eq!(capture.await.unwrap(), 1);
+            assert!(consumed.get());
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn anchor_validation_and_shutdown_do_not_adopt_a_view() {
-    let root = tempfile::tempdir().unwrap();
-    let store = store(root.path());
-    let reader = reader(&store);
-    reader.close();
-    let error = reader.anchor_page(&json!({}), None).await.unwrap_err();
-    assert_eq!(
-        as_domain_error(error.as_ref()).unwrap().code,
-        ErrorCode::VALIDATION_FAILED
-    );
-    let error = reader
-        .anchor_page(&anchor_request(), None)
-        .await
-        .unwrap_err();
-    assert_eq!(
-        as_domain_error(error.as_ref()).unwrap().code,
-        ErrorCode::SERVER_SHUTTING_DOWN
-    );
-    let caller = CancellationToken::new();
-    caller.cancel();
-    let abort = || std::io::Error::other("synthetic abort").into();
-    let error = reader
-        .anchor_page(
-            &anchor_request(),
-            Some(TranscriptReadSignal::with_reason(&caller, &abort)),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(error.to_string(), "synthetic abort");
-    assert!(!root.path().join(CHAT_ID).exists());
-}
-
-#[test]
-fn absent_ledgers_are_not_created_cancellation_propagates_corruption_is_not_missing() {
-    let root = tempfile::tempdir().unwrap();
-    let store = store(root.path());
-    let reader = reader(&store);
-    let source = TicketSource {
-        chat_id: CHAT_ID.into(),
-        transcript_view_id: VIEW.into(),
-        ordinal: 1,
-    };
-    assert_eq!(
-        reader.resolve_ticket_source(&source, None).unwrap(),
-        TicketSourceResolution::OutcomeUnavailable {
-            chat_id: CHAT_ID.into()
-        }
-    );
-    assert!(!root.path().join(CHAT_ID).exists());
-    let cancelled = CancellationToken::new();
-    cancelled.cancel();
-    let reason = || std::io::Error::other("Synthetic ticket lookup cancellation").into();
-    let signal = TranscriptReadSignal::with_reason(&cancelled, &reason);
-    assert_eq!(
-        reader
-            .resolve_ticket_source(&source, Some(signal))
-            .unwrap_err()
-            .to_string(),
-        "Synthetic ticket lookup cancellation"
-    );
-    assert!(!root.path().join(CHAT_ID).exists());
-
-    initialize(&store, CHAT_ID, VIEW, &[]);
-    store.close_chat(CHAT_ID).unwrap();
-    let db = Connection::open(root.path().join(CHAT_ID).join("ledger.sqlite")).unwrap();
-    db.execute_batch("PRAGMA user_version = 999").unwrap();
-    db.close().unwrap();
-    assert_eq!(
-        reader
-            .resolve_ticket_source(&source, Some(signal))
-            .unwrap_err()
-            .to_string(),
-        "Synthetic ticket lookup cancellation"
-    );
-    let error = reader.resolve_ticket_source(&source, None).unwrap_err();
-    assert!(error.is::<TranscriptHistoryUnavailableError>());
-    let domain = as_domain_error(error.as_ref()).unwrap();
-    assert_eq!(
-        (domain.code, domain.status, domain.retryable),
-        (ErrorCode::TRANSCRIPT_UNAVAILABLE, 422, false)
-    );
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            let reader = reader(&store);
+            reader.close();
+            let error = reader.anchor_page(&json!({}), None).await.unwrap_err();
+            assert_eq!(
+                as_domain_error(error.as_ref()).unwrap().code,
+                ErrorCode::VALIDATION_FAILED
+            );
+            let error = reader
+                .anchor_page(&anchor_request(), None)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                as_domain_error(error.as_ref()).unwrap().code,
+                ErrorCode::SERVER_SHUTTING_DOWN
+            );
+            let caller = CancellationToken::new();
+            caller.cancel();
+            let abort = || std::io::Error::other("synthetic abort").into();
+            let error = reader
+                .anchor_page(
+                    &anchor_request(),
+                    Some(TranscriptReadSignal::with_reason(&caller, &abort)),
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), "synthetic abort");
+            assert!(!root.path().join(CHAT_ID).exists());
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn never_recovers_old_correlation_from_an_imported_replacement_view() {
-    let root = tempfile::tempdir().unwrap();
-    let store = store(root.path());
-    initialize(
-        &store,
-        CHAT_ID,
-        VIEW,
-        &[notice("Synthetic private request"), ticket_outcome(VIEW, 1)],
-    );
-    let reader = reader(&store);
-    let source = TicketSource {
-        chat_id: CHAT_ID.into(),
-        transcript_view_id: VIEW.into(),
-        ordinal: 1,
-    };
-    assert_eq!(
-        reader.resolve_ticket_source(&source, None).unwrap(),
-        TicketSourceResolution::Found {
-            target: TicketSource {
-                ordinal: 2,
-                ..source.clone()
-            },
-        }
-    );
-
-    let previous = transcript_view_id(VIEW).unwrap();
-    let replacement = transcript_view_id("replacement").unwrap();
-    store
-        .stage_view(
-            CHAT_ID,
-            StageViewInput {
-                view_id: replacement.clone(),
-                content_start_ordinal: 1,
-                rows: &[
-                    notice("Synthetic imported request"),
-                    ticket_outcome(VIEW, 1),
-                ],
-            },
-        )
-        .await
-        .unwrap();
-    store
-        .replace_current_view(CHAT_ID, &previous, &replacement)
-        .unwrap();
-    assert_eq!(
-        reader.resolve_ticket_source(&source, None).unwrap(),
-        TicketSourceResolution::TranscriptReloaded {
-            chat_id: CHAT_ID.into()
-        }
-    );
-    let old = store
-        .ticket_outcome_ordinal(CHAT_ID, &previous, 1)
-        .unwrap_err();
-    assert!(matches!(
-        old.downcast_ref::<LedgerError>(),
-        Some(LedgerError::StaleView { .. })
-    ));
-    assert_eq!(
-        reader
-            .resolve_ticket_source(
-                &TicketSource {
-                    transcript_view_id: replacement.as_str().into(),
-                    ..source
-                },
-                None
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            let _pin = initialize(
+                &store,
+                CHAT_ID,
+                VIEW,
+                &[notice("Synthetic private request"), ticket_outcome(VIEW, 1)],
             )
-            .unwrap(),
-        TicketSourceResolution::OutcomeUnavailable {
-            chat_id: CHAT_ID.into()
-        }
-    );
+            .await;
+            let reader = reader(&store);
+            let source = TicketSource {
+                chat_id: CHAT_ID.into(),
+                transcript_view_id: VIEW.into(),
+                ordinal: 1,
+            };
+            assert_eq!(
+                reader.resolve_ticket_source(&source, None).unwrap(),
+                TicketSourceResolution::Found {
+                    target: TicketSource {
+                        ordinal: 2,
+                        ..source.clone()
+                    },
+                }
+            );
+
+            let previous = transcript_view_id(VIEW).unwrap();
+            let replacement = transcript_view_id("replacement").unwrap();
+            drop(_pin);
+            let mut staged = store
+                .stage_view_for_test(
+                    CHAT_ID,
+                    StageViewInput {
+                        view_id: replacement.clone(),
+                        content_start_ordinal: 1,
+                        rows: &[
+                            notice("Synthetic imported request"),
+                            ticket_outcome(VIEW, 1),
+                        ],
+                    },
+                )
+                .await
+                .unwrap();
+            let pin = store.pin_chat_for_test(CHAT_ID).await.unwrap();
+            store
+                .replace_managed_current_view(&mut staged, &pin)
+                .unwrap();
+            assert_eq!(
+                reader.resolve_ticket_source(&source, None).unwrap(),
+                TicketSourceResolution::TranscriptReloaded {
+                    chat_id: CHAT_ID.into()
+                }
+            );
+            let old = store
+                .ticket_outcome_ordinal(CHAT_ID, &previous, 1)
+                .unwrap_err();
+            assert!(matches!(
+                old.downcast_ref::<LedgerError>(),
+                Some(LedgerError::StaleView { .. })
+            ));
+            assert_eq!(
+                reader
+                    .resolve_ticket_source(
+                        &TicketSource {
+                            transcript_view_id: replacement.as_str().into(),
+                            ..source
+                        },
+                        None
+                    )
+                    .unwrap(),
+                TicketSourceResolution::OutcomeUnavailable {
+                    chat_id: CHAT_ID.into()
+                }
+            );
+        })
+        .await;
 }
 
 fn ticket_outcome(view: &str, ordinal: u64) -> LedgerRowDraft {
@@ -668,14 +673,17 @@ fn ticket_outcome(view: &str, ordinal: u64) -> LedgerRowDraft {
     }
 }
 
-#[test]
-fn migrates_schema_v1_transactionally_on_lazy_open_without_rewriting_row_addresses() {
+#[tokio::test]
+async fn migrates_schema_v1_transactionally_on_lazy_open_without_rewriting_row_addresses() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
     let root = tempfile::tempdir().unwrap();
     let store = store(root.path());
-    initialize(&store, CHAT_ID, VIEW, &[ticket_outcome(VIEW, 1)]);
+    let _pin = initialize(&store, CHAT_ID, VIEW, &[ticket_outcome(VIEW, 1)]).await;
     let original = store.current_rows(CHAT_ID).unwrap();
     let database = root.path().join(CHAT_ID).join("ledger.sqlite");
-    store.close_chat(CHAT_ID).unwrap();
+    drop(_pin);
+    store.close_chat_for_test(CHAT_ID).await.unwrap();
     let db = Connection::open(&database).unwrap();
     db.execute_batch(
         "DROP INDEX transcript_ticket_outcome_correlation; DROP INDEX transcript_session_rows; PRAGMA user_version = 1",
@@ -689,6 +697,7 @@ fn migrates_schema_v1_transactionally_on_lazy_open_without_rewriting_row_address
     };
     let reader = reader(&store);
     for _ in 0..2 {
+        let pin = store.pin_chat_for_test(CHAT_ID).await.unwrap();
         assert_eq!(
             reader.resolve_ticket_source(&source, None).unwrap(),
             TicketSourceResolution::Found {
@@ -696,83 +705,90 @@ fn migrates_schema_v1_transactionally_on_lazy_open_without_rewriting_row_address
             }
         );
         assert_eq!(store.current_rows(CHAT_ID).unwrap(), original);
-        store.close_chat(CHAT_ID).unwrap();
+        drop(pin);
+        store.close_chat_for_test(CHAT_ID).await.unwrap();
         let migrated = Connection::open(&database).unwrap();
         let version: i64 = migrated
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
         assert_eq!(version, 3);
     }
+})
+        .await;
 }
 
-#[test]
-fn finds_only_exact_correlation_deterministically_without_scanning_or_changing_source_facts() {
-    let root = tempfile::tempdir().unwrap();
-    let store = store(root.path());
-    initialize(
-        &store,
-        CHAT_ID,
-        VIEW,
-        &[
-            notice("Synthetic private request"),
-            ticket_outcome("wrong-view", 1),
-            ticket_outcome(VIEW, 2),
-            ticket_outcome(VIEW, 1),
-            ticket_outcome(VIEW, 1),
-        ],
-    );
-    let reader = reader(&store);
-    let source = TicketSource {
-        chat_id: CHAT_ID.into(),
-        transcript_view_id: VIEW.into(),
-        ordinal: 1,
-    };
-    let before = store.current_rows(CHAT_ID).unwrap();
-    assert_eq!(
-        reader.resolve_ticket_source(&source, None).unwrap(),
-        TicketSourceResolution::Found {
-            target: TicketSource {
-                ordinal: 4,
-                ..source.clone()
-            },
-        }
-    );
-    assert_eq!(source.ordinal, 1);
-    assert_eq!(
-        reader
-            .resolve_ticket_source(
-                &TicketSource {
-                    ordinal: 99,
-                    ..source
-                },
-                None
+#[tokio::test]
+async fn finds_only_exact_correlation_deterministically_without_scanning_or_changing_source_facts()
+{
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            let _pin = initialize(
+                &store,
+                CHAT_ID,
+                VIEW,
+                &[
+                    notice("Synthetic private request"),
+                    ticket_outcome("wrong-view", 1),
+                    ticket_outcome(VIEW, 2),
+                    ticket_outcome(VIEW, 1),
+                    ticket_outcome(VIEW, 1),
+                ],
             )
-            .unwrap(),
-        TicketSourceResolution::OutcomeUnavailable {
-            chat_id: CHAT_ID.into()
-        }
-    );
-    assert_eq!(store.current_rows(CHAT_ID).unwrap(), before);
+            .await;
+            let reader = reader(&store);
+            let source = TicketSource {
+                chat_id: CHAT_ID.into(),
+                transcript_view_id: VIEW.into(),
+                ordinal: 1,
+            };
+            let before = store.current_rows(CHAT_ID).unwrap();
+            assert_eq!(
+                reader.resolve_ticket_source(&source, None).unwrap(),
+                TicketSourceResolution::Found {
+                    target: TicketSource {
+                        ordinal: 4,
+                        ..source.clone()
+                    },
+                }
+            );
+            assert_eq!(source.ordinal, 1);
+            assert_eq!(
+                reader
+                    .resolve_ticket_source(
+                        &TicketSource {
+                            ordinal: 99,
+                            ..source
+                        },
+                        None
+                    )
+                    .unwrap(),
+                TicketSourceResolution::OutcomeUnavailable {
+                    chat_id: CHAT_ID.into()
+                }
+            );
+            assert_eq!(store.current_rows(CHAT_ID).unwrap(), before);
 
-    let db = Connection::open(root.path().join(CHAT_ID).join("ledger.sqlite")).unwrap();
-    let mut explain = db
-        .prepare(&format!("EXPLAIN QUERY PLAN {TICKET_OUTCOME_QUERY_SQL}"))
-        .unwrap();
-    let plan: Vec<String> = explain
-        .query_map(rusqlite::params![VIEW, VIEW, 1], |row| row.get(3))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    assert!(
-        plan.iter().any(|detail| detail.starts_with(
-            "SEARCH transcript_rows USING INDEX transcript_ticket_outcome_correlation"
-        ))
-    );
-    assert!(
-        !plan
-            .iter()
-            .any(|detail| detail.starts_with("SCAN transcript_rows"))
-    );
+            let db = Connection::open(root.path().join(CHAT_ID).join("ledger.sqlite")).unwrap();
+            let mut explain = db
+                .prepare(&format!("EXPLAIN QUERY PLAN {TICKET_OUTCOME_QUERY_SQL}"))
+                .unwrap();
+            let plan: Vec<String> = explain
+                .query_map(rusqlite::params![VIEW, VIEW, 1], |row| row.get(3))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert!(plan.iter().any(|detail| detail.starts_with(
+                "SEARCH transcript_rows USING INDEX transcript_ticket_outcome_correlation"
+            )));
+            assert!(
+                !plan
+                    .iter()
+                    .any(|detail| detail.starts_with("SCAN transcript_rows"))
+            );
+        })
+        .await;
 }
 
 #[path = "view_reader/model.rs"]

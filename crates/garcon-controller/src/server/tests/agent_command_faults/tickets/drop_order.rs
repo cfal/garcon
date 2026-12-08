@@ -93,9 +93,17 @@ async fn controller_drop_joins_held_ticket_worker_before_releasing_lease() {
             let mut options = config(root.path());
             options.auth_disabled = true;
             let workspace = PathBuf::from(&options.workspace_dir);
-            let (store, hold) = held_commit();
-            let _store = use_store_options_for_next_open(store);
-            let controller = Controller::start_without_local(options).await.unwrap();
+            let (ticket_store, hold) = held_commit();
+            let controller = Controller::start_with_test_hooks(
+                options,
+                None,
+                ControllerTestHooks {
+                    ticket_store,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
             let address = controller.address;
             let boot = ticket_exchange(address, "GET", "/tickets/bootstrap", "").await;
             let boot = garcon_js::json::parse(boot.split_once("\r\n\r\n").unwrap().1).unwrap();
@@ -142,9 +150,9 @@ async fn assert_startup_drop_order(unwind: bool) {
                 .await
                 .unwrap();
             let (store, hold) = held_commit();
-            let _store = use_store_options_for_next_open(store);
-            let (runtime, owner) = initialize_tickets(
-                &workspace,
+            let (runtime, owner) = prepare_tickets_with_options(&workspace, store)
+                .await
+                .bind(
                 TicketServiceOptions {
                     chat_exists: Rc::new(|_| false),
                     commands_enabled: Rc::new(|| true),
@@ -152,7 +160,6 @@ async fn assert_startup_drop_order(unwind: bool) {
                     clock: Rc::new(garcon_js::SystemClock),
                 },
             )
-            .await
             .into_owned();
             let sealed = owner.seal_observer_for_test();
             let mut resources = ControllerResources::default();

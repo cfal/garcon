@@ -7,31 +7,38 @@ use super::bulk_views::{initialize, notice, store};
 
 #[tokio::test(start_paused = true)]
 async fn an_anchor_page_covers_all_transparent_rows_across_raw_batches() {
-    let root = tempfile::tempdir().unwrap();
-    let store = store(root.path());
-    initialize(&store, "ledger", "current", &vec![notice("synthetic"); 401]);
-    let result = store
-        .anchor_page(
-            "ledger",
-            &transcript_view_id("current").unwrap(),
-            AnchorScanInput {
-                direction: TranscriptAnchorDirection::Backward,
-                cursor_ordinal: 402,
-                watermark_ordinal: 401,
-                anchors_remaining: 1,
-            },
-            None,
-        )
-        .await
-        .unwrap();
-    assert_eq!(result.page_status, TranscriptAnchorPageStatus::Exhausted);
-    assert_eq!(result.anchors_remaining, 1);
-    assert_eq!((result.start_ordinal, result.end_ordinal), (1, 402));
-    assert!(result.rows.iter().map(|row| row.ordinal).eq(1..=401));
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            let _pin =
+                initialize(&store, "ledger", "current", &vec![notice("synthetic"); 401]).await;
+            let result = store
+                .anchor_page(
+                    "ledger",
+                    &transcript_view_id("current").unwrap(),
+                    AnchorScanInput {
+                        direction: TranscriptAnchorDirection::Backward,
+                        cursor_ordinal: 402,
+                        watermark_ordinal: 401,
+                        anchors_remaining: 1,
+                    },
+                    None,
+                )
+                .await
+                .unwrap();
+            assert_eq!(result.page_status, TranscriptAnchorPageStatus::Exhausted);
+            assert_eq!(result.anchors_remaining, 1);
+            assert_eq!((result.start_ordinal, result.end_ordinal), (1, 402));
+            assert!(result.rows.iter().map(|row| row.ordinal).eq(1..=401));
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn anchor_pages_include_oversized_rows_and_the_rest_of_the_interval() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
     let root = tempfile::tempdir().unwrap();
     let store = store(root.path());
     let view = transcript_view_id("large-payload").unwrap();
@@ -39,7 +46,7 @@ async fn anchor_pages_include_oversized_rows_and_the_rest_of_the_interval() {
     let oversized = "x".repeat(1024 * 1024 + 1);
     rows[0] = notice(&oversized);
     rows[204] = notice(&oversized);
-    initialize(&store, "ledger", view.as_str(), &rows);
+    let _pin = initialize(&store, "ledger", view.as_str(), &rows).await;
     let page = store
         .anchor_page(
             "ledger",
@@ -63,4 +70,6 @@ async fn anchor_pages_include_oversized_rows_and_the_rest_of_the_interval() {
             if message == &oversized)
         );
     }
+})
+        .await;
 }

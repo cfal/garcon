@@ -570,16 +570,9 @@ impl TranscriptViewAdoption for Setup {
     fn ensure<'a>(
         &'a self,
         key: &'a garcon_ledger::store::LedgerKey,
-        signal: Option<TranscriptReadSignal<'a>>,
-    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
-        self.ensure_unmanaged(key.chat_id(), signal)
-    }
-
-    fn ensure_unmanaged<'a>(
-        &'a self,
-        chat: &'a str,
         _: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+        let chat = key.chat_id();
         Box::pin(async move {
             self.peer.effects.borrow_mut().push(json!(["adopt", chat]));
             if self.peer.scenario.starts_with("adoption-unknown") {
@@ -683,9 +676,9 @@ impl LaunchContext for Setup {
                     self.admission_signal.cancel();
                 }
                 if self.peer.scenario == "seed-stale-view" {
-                    let staged = self
+                    let replaced = self
                         .store
-                        .stage_view(
+                        .replace_view_for_test(
                             input.chat_id,
                             StageViewInput {
                                 view_id: transcript_view_id("view-2")?,
@@ -694,11 +687,7 @@ impl LaunchContext for Setup {
                             },
                         )
                         .await?;
-                    self.store.replace_current_view(
-                        input.chat_id,
-                        &transcript_view_id(input.transcript_view_id)?,
-                        &staged.view_id,
-                    )?;
+                    assert_ne!(replaced.view_id.as_str(), input.transcript_view_id);
                 }
                 return Ok(CarryOverOutcome::Complete {
                     context: CarriedContext {
@@ -872,8 +861,10 @@ async fn trace(scenario: &str) -> Value {
     chats.add_chat(entry).unwrap();
     let ledger_root = root.path().join("ledger");
     let store = Rc::new(
-        TranscriptLedgerStore::new(ledger_root.to_str().unwrap(), Default::default()).unwrap(),
+        TranscriptLedgerStore::new_managed(ledger_root.to_str().unwrap(), Default::default())
+            .unwrap(),
     );
+    let mut fixture_pins = vec![store.pin_chat_for_test(CHAT).await.unwrap()];
     store
         .initialize_current_view(
             CHAT,
@@ -920,6 +911,7 @@ async fn trace(scenario: &str) -> Value {
                 entry.entry.executor_id = OptionalNullable::some(peer.executor.into());
             }
             chats.add_chat(entry).unwrap();
+            fixture_pins.push(store.pin_chat_for_test(chat).await.unwrap());
             store
                 .initialize_current_view(
                     chat,
@@ -2003,7 +1995,8 @@ async fn trace(scenario: &str) -> Value {
         assert_eq!(admission.started.get(), 0);
         assert_eq!(ledger.active_run_id(CHAT).as_deref(), Some("successor"));
     }
-    ledger.close().unwrap();
+    drop(fixture_pins);
+    ledger.drain_managed_for_shutdown().await.unwrap();
     chats.flush().await.unwrap();
     result
 }
@@ -2380,7 +2373,8 @@ async fn does_not_begin_or_track_a_run_after_stop_during_preparatory_adoption() 
         .run_until(trace("seed-stop-during-adoption"))
         .await;
     assert_eq!(result["error"]["message"], "Synthetic stop");
-    assert_eq!(operations(&result), ["adopt", "files"]);
+    // Launch checks admission as soon as the adopted writer is pinned.
+    assert_eq!(operations(&result), ["adopt"]);
     assert_eq!(result["rows"], json!([]));
     assert_eq!(result["tracked"], false);
 }

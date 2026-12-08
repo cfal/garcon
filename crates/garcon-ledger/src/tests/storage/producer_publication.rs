@@ -1,4 +1,10 @@
-use std::{cell::Cell, future::ready, path::Path, rc::Rc, time::Instant};
+use std::{
+    cell::{Cell, RefCell},
+    future::ready,
+    path::Path,
+    rc::Rc,
+    time::Instant,
+};
 
 use crate::{
     codec::StoredLedgerRow,
@@ -7,7 +13,7 @@ use crate::{
     imported_drafts::{ImportedRow, frozen_drafts, imported_drafts},
     presentation::ledger_rows_to_transcript_messages,
     service::{TranscriptLedgerService, TranscriptLedgerServiceOptions, TranscriptNoticeInput},
-    store::{StageViewInput, TranscriptLedgerStore},
+    store::{LedgerPin, StageViewInput, TranscriptLedgerStore},
 };
 use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::{
@@ -35,8 +41,8 @@ const STOP: &str = "<garcon-stop-agent chat-id=\"2000000000000000\" remove=\"tru
 
 async fn native(root: &Path, write: bool) -> String {
     let store = store(root);
-    if write {
-        initialize(&store, CHAT, PUBLICATION_VIEW, &[]);
+    let pin = if write {
+        let pin = initialize(&store, CHAT, PUBLICATION_VIEW, &[]).await;
         let message = |content: &str| {
             ChatMessage::Assistant(AssistantMessage {
                 timestamp: AT.into(),
@@ -72,7 +78,10 @@ async fn native(root: &Path, write: bool) -> String {
             "Rust command canonicalization (2,000 rows): {:.2} ms",
             elapsed.as_secs_f64() * 1000.0
         );
-    }
+        pin
+    } else {
+        store.pin_chat_for_test(CHAT).await.unwrap()
+    };
     let head = store.high_watermark(CHAT).unwrap();
     let stored = store
         .with_stored_rows_through(CHAT, &head, |rows| ready(Ok(rows)), None)
@@ -87,7 +96,8 @@ async fn native(root: &Path, write: bool) -> String {
             .collect::<Vec<_>>(),
         [1.0, 4.0, 5.0]
     );
-    store.close().unwrap();
+    drop(pin);
+    store.close_for_test().await.unwrap();
     #[derive(Serialize)]
     struct ObservedPublication {
         stored: Vec<StoredLedgerRow>,
@@ -98,28 +108,33 @@ async fn native(root: &Path, write: bool) -> String {
 
 #[tokio::test]
 async fn command_evidence_stays_private_on_ledgers_written_by_either_runtime() {
-    let root = tempfile::tempdir().unwrap();
-    let expected = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/producer-publication-oracle-write.json"
-    ))
-    .trim_end();
-    assert_eq!(native(root.path(), true).await, expected);
-    assert_eq!(native(root.path(), false).await, expected);
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let expected = include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/producer-publication-oracle-write.json"
+            ))
+            .trim_end();
+            assert_eq!(native(root.path(), true).await, expected);
+            assert_eq!(native(root.path(), false).await, expected);
+        })
+        .await;
 }
 
 struct CommandLedger {
     store: Rc<TranscriptLedgerStore>,
     service: Rc<TranscriptLedgerService>,
     dispatched: Rc<Cell<usize>>,
+    pin: RefCell<Option<LedgerPin>>,
     _root: tempfile::TempDir,
 }
 
 impl CommandLedger {
-    fn new(rows: &[LedgerRowDraft]) -> Self {
+    async fn new(rows: &[LedgerRowDraft]) -> Self {
         let root = tempfile::tempdir().unwrap();
         let store = store(root.path());
-        initialize(&store, CHAT, VIEW, rows);
+        let pin = initialize(&store, CHAT, VIEW, rows).await;
         let dispatched = Rc::new(Cell::new(0));
         let observe = dispatched.clone();
         let committed = store.clone();
@@ -150,6 +165,7 @@ impl CommandLedger {
             store,
             service,
             dispatched,
+            pin: RefCell::new(Some(pin)),
             _root: root,
         }
     }
@@ -193,8 +209,11 @@ impl CommandLedger {
 
     async fn replace_with_imported(&self, rows: &[LedgerRowDraft]) {
         let replacement = transcript_view_id("imported-view").unwrap();
-        self.store
-            .stage_view(
+        self.service.close_producer(CHAT).unwrap();
+        self.pin.take();
+        let mut staged = self
+            .store
+            .stage_view_for_test(
                 CHAT,
                 StageViewInput {
                     view_id: replacement.clone(),
@@ -204,13 +223,24 @@ impl CommandLedger {
             )
             .await
             .unwrap();
-        self.service
-            .replace_current_view(CHAT, &transcript_view_id(VIEW).unwrap(), &replacement)
+        let pin = self.store.pin_chat_for_test(CHAT).await.unwrap();
+        let view = self
+            .service
+            .replace_managed_current_view(&mut staged, &pin)
             .unwrap();
+        assert_eq!(view.view_id, replacement);
+        self.pin.replace(Some(pin));
     }
 
-    fn project_after_reopen(&self) -> Vec<TranscriptMessage> {
-        self.store.close_chat(CHAT).unwrap();
+    async fn reopen(&self) {
+        self.pin.take();
+        self.service.close_managed_chat(CHAT).await.unwrap();
+        self.pin
+            .replace(Some(self.store.pin_chat_for_test(CHAT).await.unwrap()));
+    }
+
+    async fn project_after_reopen(&self) -> Vec<TranscriptMessage> {
+        self.reopen().await;
         ledger_rows_to_transcript_messages(CHAT, &self.store.current_rows(CHAT).unwrap())
     }
 }
@@ -319,7 +349,7 @@ async fn preserves_omitted_start_selections_through_commit_and_native_import() {
             (r#"model="example""#, json!("example"), Value::Null),
             (r#"provider="example" model="example""#, json!("example"), json!("example")),
         ] {
-            let ledger = CommandLedger::new(&[]);
+            let ledger = CommandLedger::new(&[]).await;
             let message = command_assistant(&format!("<garcon-start-agent ref=\"inherited\" {attrs}>Synthetic child task.</garcon-start-agent>"));
             ledger.publish(message.clone());
             let committed = ledger.store.current_rows(CHAT).unwrap();
@@ -334,7 +364,7 @@ async fn preserves_omitted_start_selections_through_commit_and_native_import() {
 
             let drafts = import_commands([message]).await;
             ledger.replace_with_imported(&drafts).await;
-            assert!(ledger.project_after_reopen().is_empty());
+            assert!(ledger.project_after_reopen().await.is_empty());
             let imported = ledger.store.current_rows(CHAT).unwrap();
             assert_eq!(imported.len(), 1);
             assert_eq!(notice_detail(&imported[0].data), detail);
@@ -348,7 +378,7 @@ async fn commits_private_stop_evidence_before_dispatch_and_imports_it_without_di
  {
     LocalSet::new()
         .run_until(async {
-            let ledger = CommandLedger::new(&[]);
+            let ledger = CommandLedger::new(&[]).await;
             ledger.publish(command_assistant(&format!("Retained\n{STOP}")));
             let committed = ledger.store.current_rows(CHAT).unwrap();
             assert_eq!(committed.len(), 2);
@@ -374,7 +404,7 @@ async fn commits_private_stop_evidence_before_dispatch_and_imports_it_without_di
             ledger
                 .replace_with_imported(&import_commands([imported]).await)
                 .await;
-            assert!(ledger.project_after_reopen().is_empty());
+            assert!(ledger.project_after_reopen().await.is_empty());
             let rows = ledger.store.current_rows(CHAT).unwrap();
             assert_eq!(rows.len(), 1);
             assert_eq!(notice_detail(&rows[0].data)["type"], "agent-stop-request");
@@ -395,10 +425,10 @@ async fn preserves_the_heading_through_native_import_and_reopen() {
     LocalSet::new()
         .run_until(async {
             for (title, detail) in outcome_cases() {
-                let ledger = CommandLedger::new(&[]);
+                let ledger = CommandLedger::new(&[]).await;
                 ledger.append_outcome(title, &detail);
                 ledger.append_imported(&import_commands([result_input(&detail)]).await);
-                let public = ledger.project_after_reopen();
+                let public = ledger.project_after_reopen().await;
                 assert_eq!(public.len(), 2);
                 assert_notice(&public[0], title, &detail, AT);
                 assert_notice(&public[1], title, &detail, LATER);
@@ -410,19 +440,23 @@ async fn preserves_the_heading_through_native_import_and_reopen() {
 
 #[tokio::test]
 async fn preserves_trailing_carriage_returns_in_imported_output() {
-    let exact = "\nSynthetic answer.\r";
-    for (kind, title) in [
-        ("agent-start-outcome", "Start agent"),
-        ("agent-resume-outcome", "Resume agent"),
-    ] {
-        let ledger = CommandLedger::new(&[]);
-        let outcome = completed(kind, exact, "exact-output", 1);
-        ledger.append_imported(&import_commands([result_input(&outcome)]).await);
-        let public = ledger.project_after_reopen();
-        assert_eq!(public.len(), 1);
-        let content = assert_notice(&public[0], title, &outcome, LATER);
-        assert!(content.ends_with(exact));
-    }
+    LocalSet::new()
+        .run_until(async {
+            let exact = "\nSynthetic answer.\r";
+            for (kind, title) in [
+                ("agent-start-outcome", "Start agent"),
+                ("agent-resume-outcome", "Resume agent"),
+            ] {
+                let ledger = CommandLedger::new(&[]).await;
+                let outcome = completed(kind, exact, "exact-output", 1);
+                ledger.append_imported(&import_commands([result_input(&outcome)]).await);
+                let public = ledger.project_after_reopen().await;
+                assert_eq!(public.len(), 1);
+                let content = assert_notice(&public[0], title, &outcome, LATER);
+                assert!(content.ends_with(exact));
+            }
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -430,11 +464,11 @@ async fn appends_a_48_kib_decoded_completion_notice_and_imports_paired_resume_re
  {
     LocalSet::new()
         .run_until(async {
-            let ledger = CommandLedger::new(&[]);
+            let ledger = CommandLedger::new(&[]).await;
             let exact = "x".repeat(48 * 1024);
             let detail = completed("agent-resume-outcome", &exact, "followup", 3);
             ledger.append_outcome("Resume agent", &detail);
-            let before = ledger.project_after_reopen();
+            let before = ledger.project_after_reopen().await;
             assert!(assert_notice(&before[0], "Resume agent", &detail, AT).ends_with(&exact));
 
             let drafts = import_commands([command_assistant(RESUME), result_input(&detail)]).await;
@@ -448,7 +482,7 @@ async fn appends_a_48_kib_decoded_completion_notice_and_imports_paired_resume_re
             };
             assert_eq!(request["type"], "agent-resume-request");
             ledger.replace_with_imported(&drafts).await;
-            let after = ledger.project_after_reopen();
+            let after = ledger.project_after_reopen().await;
             assert_eq!(after.len(), 1);
             assert_eq!(after[0].ordinal.0, 2.0);
             assert_eq!(
@@ -476,7 +510,7 @@ async fn imports_requests_without_actions_and_preserves_historical_correlation_w
             data: LedgerRowData::Notice {
                 message: "Synthetic local-only notice".into(), detail: LedgerNoticeDetail::Other(json!({}).into()),
             },
-        }]);
+        }]).await;
         let requests = command_assistant("<garcon-start-agent ref=\"task\" async=\"true\">Synthetic task.</garcon-start-agent>\n<garcon-schedule every=\"5m\" />");
         ledger.publish(requests.clone());
         assert_eq!(ledger.dispatched.get(), 2);
@@ -495,7 +529,7 @@ async fn imports_requests_without_actions_and_preserves_historical_correlation_w
             assert_eq!(persisted[index].ordinal, index as u64 + 1);
             assert_eq!(notice_detail(&persisted[index].data)["type"], kind);
         }
-        let public = ledger.project_after_reopen();
+        let public = ledger.project_after_reopen().await;
         assert_eq!(public.len(), 3);
         assert_notice(&public[0], "Start agent", &start, LATER);
         assert_notice(&public[1], "Schedule prompt", &schedule, LATER);
@@ -509,50 +543,55 @@ async fn imports_requests_without_actions_and_preserves_historical_correlation_w
 
 #[tokio::test]
 async fn counts_only_imported_results_as_native_evidence() {
-    for (_, detail) in outcome_cases() {
-        let ledger = CommandLedger::new(&[LedgerRowDraft {
-            at: AT.into(),
-            data: LedgerRowData::ProviderRow {
-                message: command_assistant("Response"),
-            },
-            provider_meta: None,
-        }]);
-        let assert_mark = |ordinal, at| {
-            let mark = ledger
-                .service
-                .native_activity_state(CHAT)
-                .unwrap()
-                .provider_watermark
-                .unwrap();
-            assert_eq!((mark.ordinal, mark.at.as_str()), (ordinal, at));
-        };
-        let local_notice = |flag: Option<Value>, at: &str| {
-            let mut detail = detail.clone();
-            if let Some(flag) = flag {
-                detail["nativeResultInput"] = flag;
+    LocalSet::new()
+        .run_until(async {
+            for (_, detail) in outcome_cases() {
+                let ledger = CommandLedger::new(&[LedgerRowDraft {
+                    at: AT.into(),
+                    data: LedgerRowData::ProviderRow {
+                        message: command_assistant("Response"),
+                    },
+                    provider_meta: None,
+                }])
+                .await;
+                let assert_mark = |ordinal, at| {
+                    let mark = ledger
+                        .service
+                        .native_activity_state(CHAT)
+                        .unwrap()
+                        .provider_watermark
+                        .unwrap();
+                    assert_eq!((mark.ordinal, mark.at.as_str()), (ordinal, at));
+                };
+                let local_notice = |flag: Option<Value>, at: &str| {
+                    let mut detail = detail.clone();
+                    if let Some(flag) = flag {
+                        detail["nativeResultInput"] = flag;
+                    }
+                    LedgerRowDraft {
+                        at: at.into(),
+                        provider_meta: None,
+                        data: LedgerRowData::Notice {
+                            message: "Ordinary local outcome".into(),
+                            detail: LedgerNoticeDetail::Other(detail.into()),
+                        },
+                    }
+                };
+                for flag in [
+                    None,
+                    Some(json!(false)),
+                    Some(json!("true")),
+                    Some(json!(1)),
+                ] {
+                    ledger.append_imported(&[local_notice(flag, LATER)]);
+                    assert_mark(1, AT);
+                }
+                ledger.append_imported(&import_commands([result_input(&detail)]).await);
+                assert_mark(6, LATER);
+                ledger.append_imported(&[local_notice(None, "2026-11-28T11:00:00.000Z")]);
+                ledger.reopen().await;
+                assert_mark(6, LATER);
             }
-            LedgerRowDraft {
-                at: at.into(),
-                provider_meta: None,
-                data: LedgerRowData::Notice {
-                    message: "Ordinary local outcome".into(),
-                    detail: LedgerNoticeDetail::Other(detail.into()),
-                },
-            }
-        };
-        for flag in [
-            None,
-            Some(json!(false)),
-            Some(json!("true")),
-            Some(json!(1)),
-        ] {
-            ledger.append_imported(&[local_notice(flag, LATER)]);
-            assert_mark(1, AT);
-        }
-        ledger.append_imported(&import_commands([result_input(&detail)]).await);
-        assert_mark(6, LATER);
-        ledger.append_imported(&[local_notice(None, "2026-11-28T11:00:00.000Z")]);
-        ledger.store.close_chat(CHAT).unwrap();
-        assert_mark(6, LATER);
-    }
+        })
+        .await;
 }

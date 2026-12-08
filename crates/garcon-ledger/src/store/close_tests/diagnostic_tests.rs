@@ -1,4 +1,4 @@
-use std::{path::Path, process::Command};
+use std::{path::Path, process::Command, rc::Rc};
 
 use garcon_base::log::LOG_LEVEL_VARIABLE;
 
@@ -53,53 +53,97 @@ fn tlv5_test_09_probes_permanent_storage_warnings_on_both_stacks() {
 fn native_probe(root: &Path) {
     std::fs::create_dir(root).unwrap();
     crate::store::cleanup::probe_removal_warning(root);
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(tokio::task::LocalSet::new().run_until(managed_probes(root)));
+}
 
-    for (chat, hold_close) in [("evicted", true), ("checkpointed", false)] {
-        let store = TranscriptLedgerStore::new(
+async fn managed_probes(root: &Path) {
+    let store = Rc::new(
+        TranscriptLedgerStore::new_managed(
             root.to_str().unwrap(),
             TranscriptLedgerStoreOptions {
                 connection_cache_size: Some(1),
                 ..Default::default()
             },
         )
-        .unwrap();
-        let view = initialize(&store, chat);
-        store
-            .append(chat, &view.view_id, &[notice_draft(ROW)])
-            .unwrap();
-        if hold_close {
-            let statement = hold_statement(&store, chat);
-            initialize(&store, "healthy");
-            let error = store.current_view(chat).unwrap_err();
-            assert_eq!(
-                safe_fence_diagnostic(error.as_ref()).cause_code,
-                "SQLITE_BUSY"
-            );
-            drop(statement);
-        } else {
-            let attempts = deny_passive_checkpoint(&store, chat);
-            store.close_chat(chat).unwrap();
-            assert_eq!(attempts.load(Ordering::Relaxed), 1);
-        }
-        store.close().unwrap();
-    }
+        .unwrap(),
+    );
+    let trim = tokio::task::spawn_local({
+        let store = store.clone();
+        async move { store.trim_idle_writers().await }
+    });
 
-    let store = TranscriptLedgerStore::new(root.to_str().unwrap(), Default::default()).unwrap();
-    initialize(&store, "discard");
-    let staging = transcript_view_id("discard-staging").unwrap();
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-        .block_on(async {
-            store.stage_view("discard", StageViewInput {
-                view_id: staging.clone(), content_start_ordinal: 1, rows: &[notice_draft(ROW)],
-            }).await.unwrap();
-            let db = Connection::open(root.join("discard/ledger.sqlite")).unwrap();
-            db.execute_batch(&format!("CREATE TRIGGER refuse_discard BEFORE DELETE ON transcript_rows BEGIN SELECT RAISE(ABORT, '{STAGING_CAUSE}'); END;")).unwrap();
-            store.discard_staging_view("discard", &staging).await;
-            let rows: i64 = db.query_row("SELECT count(*) FROM transcript_rows WHERE view_id = 'discard-staging'", [], |row| row.get(0)).unwrap();
-            assert_eq!(rows, 1);
-        });
-    store.close().unwrap();
+    // An idle writer whose close is refused while a statement stays open.
+    let pin = store.pin_chat_for_test("evicted").await.unwrap();
+    let view = initialize(&store, "evicted");
+    store
+        .append("evicted", &view.view_id, &[notice_draft(ROW)])
+        .unwrap();
+    let statement = hold_statement(&store, "evicted");
+    drop(pin);
+    let healthy = store.pin_chat_for_test("healthy").await.unwrap();
+    initialize(&store, "healthy");
+    drop(healthy);
+    settle_lifecycle(&store).await;
+    drop(statement);
+
+    let pin = store.pin_chat_for_test("checkpointed").await.unwrap();
+    let view = initialize(&store, "checkpointed");
+    store
+        .append("checkpointed", &view.view_id, &[notice_draft(ROW)])
+        .unwrap();
+    let attempts = deny_passive_checkpoint(&store, "checkpointed");
+    drop(pin);
+    let key = store.capture_chat_key("checkpointed").unwrap();
+    store.close_managed_chat(&key).await.unwrap();
+    assert_eq!(attempts.load(Ordering::Relaxed), 1);
+
+    let pin = store.pin_chat_for_test("discard").await.unwrap();
+    let current = initialize(&store, "discard");
+    drop(pin);
+    let key = store.capture_chat_key("discard").unwrap();
+    let staged = store
+        .stage_view_for_key(
+            &key,
+            &current.view_id,
+            StageViewInput {
+                view_id: transcript_view_id("discard-staging").unwrap(),
+                content_start_ordinal: 1,
+                rows: &[notice_draft(ROW)],
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    let db = Connection::open(root.join("discard/ledger.sqlite")).unwrap();
+    db.execute_batch(&format!("CREATE TRIGGER refuse_discard BEFORE DELETE ON transcript_rows BEGIN SELECT RAISE(ABORT, '{STAGING_CAUSE}'); END;")).unwrap();
+    drop(staged);
+    settle_lifecycle(&store).await;
+    let rows: i64 = db
+        .query_row(
+            "SELECT count(*) FROM transcript_rows WHERE view_id = 'discard-staging'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(rows, 1);
+    db.execute_batch("DROP TRIGGER refuse_discard").unwrap();
+    drop(db);
+
+    trim.abort();
+    store.close_for_test().await.unwrap();
+}
+
+async fn settle_lifecycle(store: &TranscriptLedgerStore) {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::task::yield_now().await;
+        while !store.lifecycle_tasks().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("ledger lifecycle work did not settle");
 }

@@ -79,7 +79,8 @@ async fn tlv5_perm_11_core_transient_01_keeps_a_late_permission_fact_durable_but
  {
     tokio::task::LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
-        let store = Rc::new(TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default()).unwrap());
+        let store = Rc::new(TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default()).unwrap());
+        let pin = store.pin_chat_for_test(CHAT).await.unwrap();
         store.initialize_current_view(CHAT, InitializeViewInput {
             view_id: Some(transcript_view_id(VIEW).unwrap()),
             rows: &[], content_start_ordinal: 1,
@@ -117,17 +118,20 @@ async fn tlv5_perm_11_core_transient_01_keeps_a_late_permission_fact_durable_but
         assert_eq!(durable.iter().map(|row| (row.ordinal, row.data.kind())).collect::<Vec<_>>(), [(1, "run-ended"), (2, "permission-requested")]);
         assert!(matches!(&durable[0].data, LedgerRowData::RunEnded { outcome: RunOutcome::Finished, .. }));
         assert!(matches!(&durable[1].data, LedgerRowData::PermissionRequested { lifecycle: LedgerPermissionLifecycle::Requested { permission_occurrence_id, .. } } if permission_occurrence_id == OCCURRENCE));
-        let received = received.borrow();
-        let [(ended, Ok(None)), (request, Ok(None))] = received.as_slice() else {
-            panic!("expected two inert feed commits, got {received:?}");
-        };
-        assert!(matches!(ended.as_ref(), TranscriptCommitEvent::RunEnded { run_id, .. } if run_id == "run-1"));
-        assert!(matches!(request.as_ref(), TranscriptCommitEvent::Permission { run_id: None, row, .. } if row.as_ref() == &durable[1]));
+        {
+            let received = received.borrow();
+            let [(ended, Ok(None)), (request, Ok(None))] = received.as_slice() else {
+                panic!("expected two inert feed commits, got {received:?}");
+            };
+            assert!(matches!(ended.as_ref(), TranscriptCommitEvent::RunEnded { run_id, .. } if run_id == "run-1"));
+            assert!(matches!(request.as_ref(), TranscriptCommitEvent::Permission { run_id: None, row, .. } if row.as_ref() == &durable[1]));
+        }
 
         assert!(matches!(ledger.claim_permission_resolution(&action(OCCURRENCE)).unwrap_err().downcast_ref(), Some(LedgerError::PermissionNotActionable)));
         assert!(feed.current_snapshot(CHAT).unwrap().rows.is_empty());
         assert_eq!(feed.validate_action(&action(OCCURRENCE)).unwrap_err(), TransientControlActionError::Stale);
-        ledger.close().unwrap();
+        drop(pin);
+        ledger.drain_managed_for_shutdown().await.unwrap();
     }).await;
 }
 

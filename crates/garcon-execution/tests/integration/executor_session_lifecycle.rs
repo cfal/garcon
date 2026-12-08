@@ -129,11 +129,12 @@ impl ProducerBindingEvents for Fixture {
 async fn trace(scenario: &str) -> Value {
     let root = tempfile::tempdir().unwrap();
     let store = Rc::new(
-        TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default()).unwrap(),
+        TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default())
+            .unwrap(),
     );
     for chat in [TARGET, SAFE] {
         store
-            .initialize_current_view(
+            .seed_view_for_test(
                 chat,
                 InitializeViewInput {
                     view_id: Some(transcript_view_id(chat).unwrap()),
@@ -141,6 +142,7 @@ async fn trace(scenario: &str) -> Value {
                     rows: &[],
                 },
             )
+            .await
             .unwrap();
     }
     let ledger = Rc::new(TranscriptLedgerService::new(
@@ -179,6 +181,7 @@ async fn trace(scenario: &str) -> Value {
     };
     registry.execution_session_lost(executor);
     registry.execution_session_lost(executor);
+    let reader = store.pin_chat_for_test(TARGET).await.unwrap();
     let watermark = store.high_watermark(TARGET).unwrap();
     let terminals: Vec<_> = store
         .rows_through(TARGET, &watermark)
@@ -201,7 +204,8 @@ async fn trace(scenario: &str) -> Value {
         let reopened = sessions.producer(TARGET).unwrap();
         result["reopened"] = Value::Bool(!Rc::ptr_eq(&target, &reopened) && !reopened.closed());
     }
-    ledger.close().unwrap();
+    drop(reader);
+    ledger.drain_managed_for_shutdown().await.unwrap();
     result
 }
 
@@ -238,8 +242,11 @@ async fn executor_loss_closes_every_producer_even_when_one_chat_cannot_commit_it
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let store = Rc::new(
-                TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default())
-                    .unwrap(),
+                TranscriptLedgerStore::new_managed(
+                    root.path().to_str().unwrap(),
+                    Default::default(),
+                )
+                .unwrap(),
             );
             let ledger = Rc::new(TranscriptLedgerService::new(
                 store.clone(),
@@ -256,7 +263,7 @@ async fn executor_loss_closes_every_producer_even_when_one_chat_cannot_commit_it
             let mut leases = Vec::new();
             for chat in [FAILED, TARGET, SAFE] {
                 store
-                    .initialize_current_view(
+                    .seed_view_for_test(
                         chat,
                         InitializeViewInput {
                             view_id: Some(transcript_view_id(chat).unwrap()),
@@ -264,6 +271,7 @@ async fn executor_loss_closes_every_producer_even_when_one_chat_cannot_commit_it
                             rows: &[],
                         },
                     )
+                    .await
                     .unwrap();
                 leases.push(sessions.producer(chat).unwrap());
                 let bindings =
@@ -304,15 +312,17 @@ async fn executor_loss_closes_every_producer_even_when_one_chat_cannot_commit_it
                     .unwrap_err();
                 assert!(error.to_string().contains("closed"));
             }
-            assert!(store.current_rows(FAILED).unwrap().is_empty());
+            assert!(store.with_pin_for_test(FAILED, |pinned| pinned.current_rows(FAILED))
+.await.unwrap().is_empty());
             assert!(
-                matches!(&store.current_rows(TARGET).unwrap()[..], [row] if matches!(
+                matches!(&store.with_pin_for_test(TARGET, |pinned| pinned.current_rows(TARGET))
+.await.unwrap()[..], [row] if matches!(
                     &row.data, LedgerRowData::RunEnded {
                         origin: RunOrigin::Core, outcome: RunOutcome::Failed, error: Some(error),
                     } if error.code == "OUTCOME_UNKNOWN"
                 ))
             );
-            ledger.close().unwrap();
+            ledger.drain_managed_for_shutdown().await.unwrap();
         })
         .await;
 }
@@ -349,11 +359,14 @@ async fn resumption_retries_an_interrupted_runs_captured_executor_and_handle() {
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let store = Rc::new(
-                TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default())
-                    .unwrap(),
+                TranscriptLedgerStore::new_managed(
+                    root.path().to_str().unwrap(),
+                    Default::default(),
+                )
+                .unwrap(),
             );
             store
-                .initialize_current_view(
+                .seed_view_for_test(
                     TARGET,
                     InitializeViewInput {
                         view_id: Some(transcript_view_id("view").unwrap()),
@@ -361,6 +374,7 @@ async fn resumption_retries_an_interrupted_runs_captured_executor_and_handle() {
                         rows: &[],
                     },
                 )
+                .await
                 .unwrap();
             let ledger = Rc::new(TranscriptLedgerService::new(store, Default::default()));
             let port = Rc::new(CapturedAborts::default());
@@ -399,7 +413,7 @@ async fn resumption_retries_an_interrupted_runs_captured_executor_and_handle() {
                 *port.attempts.borrow(),
                 [("test".into(), handle.clone()), ("test".into(), handle)]
             );
-            ledger.close().unwrap();
+            ledger.drain_managed_for_shutdown().await.unwrap();
         })
         .await;
 }

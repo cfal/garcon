@@ -11,16 +11,22 @@ const STOP: &str = "/api/v1/chats/stop";
 
 #[tokio::test]
 async fn uncommitted_row_is_invisible_until_commit() {
-    timeout(LIMIT, check_publication("before-commit", false))
-        .await
-        .expect("publication witness at before-commit");
+    timeout(
+        LIMIT,
+        tokio::task::LocalSet::new().run_until(check_publication("before-commit", false)),
+    )
+    .await
+    .expect("publication witness at before-commit");
 }
 
 #[tokio::test]
 async fn committed_row_cannot_be_overtaken_before_publication() {
-    timeout(LIMIT, check_publication("after-commit", true))
-        .await
-        .expect("publication witness at after-commit");
+    timeout(
+        LIMIT,
+        tokio::task::LocalSet::new().run_until(check_publication("after-commit", true)),
+    )
+    .await
+    .expect("publication witness at after-commit");
 }
 
 async fn check_publication(phase: &'static str, committed: bool) {
@@ -36,6 +42,7 @@ async fn check_publication(phase: &'static str, committed: bool) {
     let target = controller.get(&format!("{ROWS}?chatId={CHAT}")).await;
     let view_id = &target["transcriptViewId"];
     let ledger = workspace.ledger_store();
+    let _pin = ledger.pin_chat_for_test(CHAT).await.unwrap();
     let view = ledger.current_view(CHAT).unwrap().unwrap().view_id;
     assert_eq!(view_id, view.as_str());
     let read = || ledger.rows_after(CHAT, &view, 0, None).unwrap();

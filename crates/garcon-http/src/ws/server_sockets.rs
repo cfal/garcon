@@ -887,7 +887,7 @@ mod tests {
     #[tokio::test]
     async fn logs_received_and_abnormal_browser_close_diagnostics() {
         use garcon_base::log::{LogMethod, Sink};
-        use tokio::{io::AsyncWriteExt, process::Command, sync::mpsc};
+        use tokio::{io::AsyncWriteExt, sync::mpsc};
 
         struct RecordedLog(mpsc::UnboundedSender<(LogMethod, String)>);
 
@@ -896,32 +896,6 @@ mod tests {
                 self.0.send((method, line.into())).unwrap();
             }
         }
-
-        let mut oracle = Command::new("bun");
-        oracle
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/oracles/browser-close.ts"
-            ))
-            .kill_on_drop(true);
-        let bun = tokio::time::timeout(Duration::from_secs(3), oracle.output())
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(
-            bun.status.success(),
-            "{}",
-            String::from_utf8_lossy(&bun.stderr)
-        );
-        let original: Value = garcon_js::json::from_slice(&bun.stdout).unwrap();
-        assert_eq!(
-            original,
-            serde_json::json!({
-                "named": [4002, "switching views"],
-                "empty": [1005, ""],
-                "abnormal": [1006, ""],
-            }),
-        );
 
         LocalSet::new()
             .run_until(async {

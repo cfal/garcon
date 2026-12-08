@@ -26,14 +26,6 @@ use crate::{
     workspace_features::WorkspaceFeatures, workspace_lease::ControllerLease,
 };
 
-#[cfg(test)]
-pub(super) type ObserveStores = Box<
-    dyn FnOnce(
-        Rc<garcon_stores::tickets::setup::TicketRuntime>,
-        Rc<crate::pull_request_reviews::setup_worker::PullRequestReviewsRuntime>,
-    ),
->;
-
 pub(super) struct RunningListener<T = ()> {
     pub task: JoinHandle<T>,
     pub stop: CancellationToken,
@@ -66,32 +58,27 @@ pub(super) struct ControllerResources {
     pub shutting_down: Rc<Cell<bool>>,
     pub(super) ledger_retirement: Option<LedgerRetirement>,
     #[cfg(test)]
-    pub closed: Rc<std::cell::RefCell<Vec<&'static str>>>,
-    #[cfg(test)]
-    pub workspace_route_inventory: Vec<(String, bool)>,
-    #[cfg(test)]
-    pub clock: Option<Rc<dyn garcon_js::Clock>>,
-    #[cfg(test)]
-    pub startup_observer: crate::chat_surface::StartupObserver,
-    #[cfg(test)]
-    pub shutdown_timeout: Option<Duration>,
-    #[cfg(test)]
-    pub _last_drop_probe: Option<Subscription>,
-    #[cfg(test)]
-    pub before_listener_bind: Option<ObserveStores>,
+    pub test: super::ControllerTestHooks,
     pub(super) timer_resolution: Option<Rc<HighResolutionTimerGuard>>,
 }
 
+#[cfg(test)]
+impl ControllerResources {
+    pub(super) fn with_test_hooks(test: super::ControllerTestHooks) -> Self {
+        let mut resources = Self::default();
+        resources.test = test;
+        resources
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
-#[error("{lifecycle} ledger is not physically drained: {source}")]
+#[error("Managed ledger is not physically drained: {source}")]
 struct LedgerNotDrained {
-    lifecycle: &'static str,
     #[source]
     source: Box<dyn Error>,
 }
 
 pub(super) struct LedgerRetirement {
-    lifecycle: &'static str,
     request: oneshot::Sender<()>,
     task: JoinHandle<Result<(), Box<dyn Error>>>,
 }
@@ -99,7 +86,6 @@ pub(super) struct LedgerRetirement {
 struct LedgerCustody {
     ledger: Rc<TranscriptLedgerService>,
     lease: Rc<ControllerLease>,
-    lifecycle: &'static str,
     drained: bool,
     // A cancelled startup or a dropped controller can leave retirement running.
     _timer_resolution: Option<Rc<HighResolutionTimerGuard>>,
@@ -120,15 +106,9 @@ impl LedgerRetirement {
         lease: Rc<ControllerLease>,
         timer_resolution: Option<Rc<HighResolutionTimerGuard>>,
     ) -> Self {
-        let lifecycle = if ledger.has_managed_lifecycle() {
-            "Managed"
-        } else {
-            "Unmanaged"
-        };
         let mut custody = LedgerCustody {
             ledger,
             lease,
-            lifecycle,
             drained: false,
             _timer_resolution: timer_resolution,
         };
@@ -136,32 +116,19 @@ impl LedgerRetirement {
         let task = tokio::task::spawn_local(async move {
             // A failed or cancelled startup drops the sender. The drain already owns
             // the store and lease; starting it does not depend on spawning from Drop.
-            let managed = custody.ledger.has_managed_lifecycle();
             tokio::select! {
                 biased;
                 _ = start => {}
-                // An unmanaged store never trims writers; polling it would spin.
-                () = async {
-                    if managed {
-                        custody.ledger.trim_idle_writers().await;
-                    } else {
-                        std::future::pending::<()>().await;
-                    }
-                } => {}
+                () = custody.ledger.trim_idle_writers() => {}
             }
             custody.drain().await
         });
-        Self {
-            lifecycle,
-            request,
-            task,
-        }
+        Self { request, task }
     }
 
     async fn finish(self) -> Result<(), Box<dyn Error>> {
         let _ = self.request.send(());
         self.task.await.map_err(|error| LedgerNotDrained {
-            lifecycle: self.lifecycle,
             source: error.into(),
         })?
     }
@@ -169,16 +136,10 @@ impl LedgerRetirement {
 
 impl LedgerCustody {
     async fn drain(&mut self) -> Result<(), Box<dyn Error>> {
-        let ledger = &self.ledger;
-        let drained = if ledger.has_managed_lifecycle() {
-            ledger.drain_managed_for_shutdown().await
-        } else {
-            ledger.drain_unmanaged_for_shutdown().await
-        };
-        drained.map_err(|source| LedgerNotDrained {
-            lifecycle: self.lifecycle,
-            source,
-        })?;
+        self.ledger
+            .drain_managed_for_shutdown()
+            .await
+            .map_err(|source| LedgerNotDrained { source })?;
         self.drained = true;
         Ok(())
     }
@@ -237,7 +198,8 @@ impl ControllerResources {
         #[cfg(test)]
         let timeout = if listener.is_some() {
             // Ordinary fixture teardown does not measure filesystem latency.
-            self.shutdown_timeout
+            self.test
+                .shutdown_timeout
                 .unwrap_or(super::TEST_SHUTDOWN_TIMEOUT)
         } else {
             timeout
@@ -246,7 +208,7 @@ impl ControllerResources {
         macro_rules! closed {
             ($name:expr) => {
                 #[cfg(test)]
-                self.closed.borrow_mut().push($name);
+                self.test.closed.borrow_mut().push($name);
             };
         }
         macro_rules! close {

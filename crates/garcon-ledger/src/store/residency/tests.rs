@@ -8,7 +8,7 @@ use super::*;
 use crate::{
     contracts::{LedgerRowData, LedgerRowDraft, transcript_view_id},
     errors::LedgerError,
-    store::InitializeViewInput,
+    store::{InitializeViewInput, TranscriptLedgerStoreOptions},
 };
 
 mod review;
@@ -40,7 +40,6 @@ async fn take_and_close(store: &TranscriptLedgerStore, key: &LedgerKey, ticket: 
         Some(entry) => Some(
             store
                 .opener()
-                .unwrap()
                 .close_off_loop(key.clone(), entry)
                 .outcome()
                 .await,
@@ -59,7 +58,7 @@ async fn drain(store: &TranscriptLedgerStore, mode: DrainMode) {
     }
     if mode == DrainMode::Shutdown {
         assert!(matches!(
-            store.opener().unwrap().drain().await,
+            store.opener().drain().await,
             crate::blocking_store::DrainOutcome::Clean
         ));
     }
@@ -350,7 +349,6 @@ async fn failed_physical_close_retains_the_writer_through_delete_retry() {
         let entry = store.take_entry(&ticket).unwrap().unwrap();
         let outcome = store
             .opener()
-            .unwrap()
             .close_off_loop(key.clone(), entry)
             .outcome()
             .await;
@@ -374,7 +372,6 @@ async fn failed_physical_close_retains_the_writer_through_delete_retry() {
             .expect("must retry the same detached writer");
         let outcome = store
             .opener()
-            .unwrap()
             .close_off_loop(key.clone(), entry)
             .outcome()
             .await;
@@ -492,8 +489,7 @@ async fn held_open_transfers_to_retirement_and_never_serves_cancelled_or_late_wa
             let state = store.state.borrow();
             state
                 .connections
-                .managed()
-                .unwrap()
+                .residency
                 .slot(&key)
                 .unwrap()
                 .opening

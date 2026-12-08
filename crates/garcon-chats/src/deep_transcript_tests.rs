@@ -179,46 +179,56 @@ fn handoff_artifact_fits_a_depth_limit_tool_call_on_a_small_worker_stack() {
 #[test]
 fn cold_preview_decodes_a_depth_limit_row_on_a_small_stack() {
     on_small_stack(|| {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Rc::new(
-            TranscriptLedgerStore::new(directory.path().to_str().unwrap(), Default::default())
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(tokio::task::LocalSet::new().run_until(async {
+            let directory = tempfile::tempdir().unwrap();
+            let store = Rc::new(
+                TranscriptLedgerStore::new_managed(
+                    directory.path().to_str().unwrap(),
+                    Default::default(),
+                )
                 .unwrap(),
-        );
-        let row = decode_stored_ledger_row(&deep_row(false)).unwrap();
-        store
-            .initialize_current_view(
-                CHAT,
-                InitializeViewInput {
-                    view_id: Some(row.view_id),
-                    content_start_ordinal: 1,
-                    rows: &[LedgerRowDraft {
-                        at: row.at,
-                        data: row.data,
-                        provider_meta: row.provider_meta,
-                    }],
+            );
+            let row = decode_stored_ledger_row(&deep_row(false)).unwrap();
+            let _pin = store.pin_chat_for_test(CHAT).await.unwrap();
+            store
+                .initialize_current_view(
+                    CHAT,
+                    InitializeViewInput {
+                        view_id: Some(row.view_id),
+                        content_start_ordinal: 1,
+                        rows: &[LedgerRowDraft {
+                            at: row.at,
+                            data: row.data,
+                            provider_meta: row.provider_meta,
+                        }],
+                    },
+                )
+                .unwrap();
+            let chat = ChatId::parse_str(CHAT).unwrap();
+            let entry = NewChatRegistryEntry::new(
+                chat.clone(),
+                "test".into(),
+                "synthetic-model".into(),
+                "/repo".into(),
+                ChatPreambleSelection {
+                    revision: 0,
+                    ordered_preamble_ids: vec![],
                 },
             )
-            .unwrap();
-        let chat = ChatId::parse_str(CHAT).unwrap();
-        let entry = NewChatRegistryEntry::new(
-            chat.clone(),
-            "test".into(),
-            "synthetic-model".into(),
-            "/repo".into(),
-            ChatPreambleSelection {
-                revision: 0,
-                ordered_preamble_ids: vec![],
-            },
-        )
-        .entry;
-        let source = LedgerMetadataSource::new(store);
-        let preview = source
-            .existing_preview(&entry, &chat)
-            .unwrap()
-            .unwrap()
-            .preview
-            .unwrap();
-        assert_eq!(preview.last_message.as_deref(), Some("tool-result"));
+            .entry;
+            let source = LedgerMetadataSource::new(store.clone());
+            let preview = source
+                .existing_preview(&entry, &chat)
+                .unwrap()
+                .unwrap()
+                .preview
+                .unwrap();
+            assert_eq!(preview.last_message.as_deref(), Some("tool-result"));
+        }));
     });
 }
 

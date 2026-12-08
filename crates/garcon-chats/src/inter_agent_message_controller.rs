@@ -83,11 +83,17 @@ impl<C> InterAgentMessageAdoption for TranscriptAdoptionService<C> {
         signal: &CancellationToken,
     ) -> LedgerResult<TranscriptViewId> {
         let signal = Some(TranscriptReadSignal::new(signal));
-        Ok(match key {
-            Some(key) => TranscriptViewAdoption::ensure(self, key, signal).await?,
-            None => TranscriptAdoptionService::ensure(self, chat_id, signal).await?,
-        }
-        .view_id)
+        let captured;
+        let key = match key {
+            Some(key) => key,
+            None => {
+                captured = self.capture_chat_key(chat_id)?;
+                &captured
+            }
+        };
+        Ok(TranscriptViewAdoption::ensure(self, key, signal)
+            .await?
+            .view_id)
     }
 }
 

@@ -61,10 +61,10 @@ fn current_drafts() -> [LedgerRowDraft; 3] {
     ]
 }
 
-fn plain(root: &Path, frozen_extra: Vec<LedgerRowDraft>) -> Fixture {
+async fn plain(root: &Path, frozen_extra: Vec<LedgerRowDraft>) -> Fixture {
     let counter = Cell::new(0);
     let store = Rc::new(
-        TranscriptLedgerStore::new(
+        TranscriptLedgerStore::new_managed(
             root.to_str().unwrap(),
             TranscriptLedgerStoreOptions {
                 now: Some(Rc::new(|| Ok(AT.into()))),
@@ -85,7 +85,7 @@ fn plain(root: &Path, frozen_extra: Vec<LedgerRowDraft>) -> Fixture {
     frozen.extend(frozen_extra);
     let boundary = frozen.len() as u64 + 1;
     frozen.extend(current_drafts());
-    let f = fixture_with_rows(store, &frozen, boundary);
+    let f = fixture_with_rows(store, &frozen, boundary).await;
     f.registry.pending.take();
     f
 }
@@ -113,9 +113,7 @@ impl Fixture {
     }
 
     async fn cutover(&self) -> LedgerResult<TranscriptView> {
-        self.reload
-            .reload(CHAT, TranscriptReloadOptions::default())
-            .await
+        self.reload_with(TranscriptReloadOptions::default()).await
     }
 
     fn append(&self, rows: &[LedgerRowDraft]) -> Vec<LedgerRow> {
@@ -138,9 +136,10 @@ impl Fixture {
     }
 
     async fn finish(&self) {
+        self.pin.take();
         self.reload.drain().await;
         self.ledger.drain_commit_notifications().await;
-        self.ledger.close().unwrap();
+        self.ledger.drain_managed_for_shutdown().await.unwrap();
     }
 }
 
@@ -149,7 +148,7 @@ async fn atomically_repeats_replacement_while_preserving_one_frozen_conversation
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let f = plain(root.path(), vec![]);
+            let f = plain(root.path(), vec![]).await;
             let mut previous = transcript_view_id(SOURCE).unwrap();
             let mut lease = f.ledger.open_producer(CHAT, "shell").unwrap();
             for _ in 0..2 {
@@ -212,28 +211,24 @@ async fn reports_progress_per_native_batch_before_saving() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let f = plain(root.path(), vec![]);
+            let f = plain(root.path(), vec![]).await;
             f.native(vec![
                 batch(vec![ChatMessage::User(user(NATIVE.into()))]),
                 batch(vec![assistant(ANSWER), assistant("Synthetic follow-up")]),
             ]);
             let progress = Rc::new(RefCell::new(Vec::new()));
-            f.reload
-                .reload(
-                    CHAT,
-                    TranscriptReloadOptions {
-                        on_progress: Some(Rc::new({
-                            let progress = progress.clone();
-                            move |update| {
-                                progress.borrow_mut().push((update.phase, update.rows));
-                                Ok(())
-                            }
-                        })),
-                        ..Default::default()
-                    },
-                )
-                .await
-                .unwrap();
+            f.reload_with(TranscriptReloadOptions {
+                on_progress: Some(Rc::new({
+                    let progress = progress.clone();
+                    move |update| {
+                        progress.borrow_mut().push((update.phase, update.rows));
+                        Ok(())
+                    }
+                })),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
             use ChatReloadPhase::{Reading, Saving};
             assert_eq!(
                 *progress.borrow(),
@@ -249,7 +244,7 @@ async fn leaves_the_old_view_current_and_reopens_its_producer_on_native_iteratio
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let f = plain(root.path(), vec![]);
+            let f = plain(root.path(), vec![]).await;
             let old_lease = f.ledger.open_producer(CHAT, "shell").unwrap();
             let before = f.store.current_rows(CHAT).unwrap();
             f.native(vec![
@@ -295,7 +290,7 @@ async fn leaves_the_old_view_current_and_reopens_its_producer_on_native_iteratio
 async fn retries_only_the_selected_history_and_keeps_a_native_unanswered_tail() {
     LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
-        let f = plain(root.path(), vec![]);
+        let f = plain(root.path(), vec![]).await;
         let missing = std::fs::File::open(root.path().join("missing-native.jsonl")).unwrap_err();
         f.native(vec![Err(missing.into())]);
         let error = f.cutover().await.unwrap_err();
@@ -335,7 +330,7 @@ async fn cuts_over_validly_empty_history_and_uses_the_late_session_fact() {
         .run_until(async {
             for late_session in [false, true] {
                 let root = tempfile::tempdir().unwrap();
-                let f = plain(root.path(), vec![]);
+                let f = plain(root.path(), vec![]).await;
                 let mut established = AgentEstablishedSession {
                     native_seed_receipt: None,
                     ..session()
@@ -404,7 +399,7 @@ async fn reopens_the_old_view_producer_when_reload_cutover_rolls_back() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let f = plain(root.path(), vec![]);
+            let f = plain(root.path(), vec![]).await;
             let lease = f.ledger.open_producer(CHAT, "shell").unwrap();
             let before = f.store.current_rows(CHAT).unwrap();
             let db = Connection::open(root.path().join(CHAT).join("ledger.sqlite")).unwrap();
@@ -473,8 +468,9 @@ async fn copies_publication_gap_and_command_evidence_through_a_fork_seed_and_rep
         let frozen = frozen_drafts(messages.clone(), &|| Ok(AT.into()), &mut EventLoopSteps::new("test-frozen-evidence"), None)
             .await.unwrap();
         let root = tempfile::tempdir().unwrap();
-        let f = plain(root.path(), frozen);
+        let f = plain(root.path(), frozen).await;
         let drafts = frozen_conversation_drafts(&f.store.current_rows(CHAT).unwrap());
+        let fork = f.store.pin_chat_for_test("fork-1").await.unwrap();
         f.store.initialize_current_view("fork-1", InitializeViewInput {
             view_id: Some(transcript_view_id("fork-view").unwrap()),
             content_start_ordinal: drafts.len() as u64 + 1, rows: &drafts,
@@ -488,6 +484,7 @@ async fn copies_publication_gap_and_command_evidence_through_a_fork_seed_and_rep
             f.cutover().await.unwrap();
             assert_eq!(evidence(CHAT), messages);
         }
+        drop(fork);
         f.finish().await;
     }).await;
 }
@@ -525,7 +522,7 @@ async fn retains_quarantine_but_drops_ordinary_notices_cli_rows_and_provider_err
         frozen.push(notice("Synthetic frozen ordinary notice", json!({"type": "ordinary-notice"})));
         frozen.push(notice("Synthetic quarantine", quarantine.clone()));
         let root = tempfile::tempdir().unwrap();
-        let f = plain(root.path(), frozen);
+        let f = plain(root.path(), frozen).await;
         f.append(&dropped_rows("current"));
         f.regular_native();
         let replacement = f.cutover().await.unwrap();
@@ -597,7 +594,7 @@ async fn preserves_completed_preamble_evidence_until_native_history_catches_up_a
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let f = plain(root.path(), vec![]);
+            let f = plain(root.path(), vec![]).await;
             let mut drafts = boundary_drafts(BOUNDARY);
             drafts.push(output("Synthetic completed live answer"));
             drafts.push(draft(LedgerRowData::RunEnded {
@@ -639,7 +636,7 @@ async fn preserves_receipts_across_repeated_reload_of_control_shaped_boundary_in
             "<garcon-message from=\"1787974832309199\">\nSynthetic message body\n</garcon-message>",
         ] {
             let root = tempfile::tempdir().unwrap();
-            let f = plain(root.path(), vec![]);
+            let f = plain(root.path(), vec![]).await;
             f.append(&boundary_drafts(prompt));
             for _ in 0..2 {
                 f.native(vec![batch(vec![prefixed(prompt)])]);
@@ -658,7 +655,7 @@ async fn accepts_history_without_an_unlaunched_boundary_and_clears_a_zero_match_
         .run_until(async {
             for zero_match in [false, true] {
                 let root = tempfile::tempdir().unwrap();
-                let f = plain(root.path(), vec![]);
+                let f = plain(root.path(), vec![]).await;
                 if zero_match {
                     let boundary = PendingPreambleBoundary::Fork {
                         ownership_epoch: "owner-1".into(),
@@ -676,24 +673,20 @@ async fn accepts_history_without_an_unlaunched_boundary_and_clears_a_zero_match_
                 f.regular_native();
                 let registry = f.registry.clone();
                 let history = f.history.clone();
-                f.reload
-                    .reload(
-                        CHAT,
-                        TranscriptReloadOptions {
-                            on_progress: Some(Rc::new(move |update| {
-                                if update.phase == ChatReloadPhase::Reading && update.rows == 0 {
-                                    assert!(registry.pending.borrow().is_none());
-                                    assert_eq!(registry.clears.get(), usize::from(zero_match));
-                                    assert_eq!(registry.flushes.get(), 1);
-                                    assert_eq!(history.loads.get(), 0);
-                                }
-                                Ok(())
-                            })),
-                            ..Default::default()
-                        },
-                    )
-                    .await
-                    .unwrap();
+                f.reload_with(TranscriptReloadOptions {
+                    on_progress: Some(Rc::new(move |update| {
+                        if update.phase == ChatReloadPhase::Reading && update.rows == 0 {
+                            assert!(registry.pending.borrow().is_none());
+                            assert_eq!(registry.clears.get(), usize::from(zero_match));
+                            assert_eq!(registry.flushes.get(), 1);
+                            assert_eq!(history.loads.get(), 0);
+                        }
+                        Ok(())
+                    })),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
                 assert_eq!(
                     f.contents(),
                     [

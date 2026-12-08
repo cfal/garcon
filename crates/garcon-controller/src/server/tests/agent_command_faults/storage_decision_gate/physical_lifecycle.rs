@@ -170,7 +170,7 @@ pub(super) async fn start_managed_with_provider(
     let local = configure(Local::new(config.project_base_path.clone(), provider))
         .with_agent(&Rc::new(Provider::default()), "codex");
     let mut resources = ControllerResources::default();
-    resources.startup_observer.store_constructor = Some(Box::new(move |root, mut options| {
+    resources.test.chat_surface.store_constructor = Some(Box::new(move |root, mut options| {
         options.connection_cache_size = Some(cache_size);
         TranscriptLedgerStore::new_managed(root, options)
     }));
@@ -696,9 +696,7 @@ async fn register_startup_chat(workspace: &Path, cwd: &Path) {
 async fn start_managed_without_binding(
     config: ServerConfig,
 ) -> Result<Controller, Box<dyn std::error::Error>> {
-    let mut resources = ControllerResources::default();
-    resources.startup_observer.store_constructor =
-        Some(Box::new(TranscriptLedgerStore::new_managed));
+    let resources = ControllerResources::default();
     Controller::start_with_resources(
         config,
         async |_| Ok(None),
@@ -722,19 +720,24 @@ pub(super) async fn startup_unwind_evidence() -> ShutdownEvidence {
     let workspace = PathBuf::from(&config.workspace_dir);
     register_startup_chat(&workspace, root.path()).await;
     let ledger_root = workspace.join("transcript-ledgers");
-    let store =
-        TranscriptLedgerStore::new(&ledger_root.to_string_lossy(), Default::default()).unwrap();
+    let store = Rc::new(
+        TranscriptLedgerStore::new_managed(&ledger_root.to_string_lossy(), Default::default())
+            .unwrap(),
+    );
     store
-        .initialize_current_view(
-            HEALTHY_CHAT,
-            InitializeViewInput {
-                view_id: None,
-                content_start_ordinal: 1,
-                rows: &[],
-            },
-        )
+        .with_pin_for_test(HEALTHY_CHAT, |pinned| {
+            pinned.initialize_current_view(
+                HEALTHY_CHAT,
+                InitializeViewInput {
+                    view_id: None,
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            )
+        })
+        .await
         .unwrap();
-    store.close().unwrap();
+    store.close_for_test().await.unwrap();
     let hold = store
         .hold_next_physical_close_for_test(HEALTHY_CHAT)
         .unwrap();
@@ -1082,9 +1085,11 @@ async fn cancelled_startup_holds_the_workspace_lease_through_orphan_rename() {
             let workspace = PathBuf::from(&config.workspace_dir);
             register_startup_chat(&workspace, root.path()).await;
             let ledger_root = workspace.join("transcript-ledgers");
-            let store =
-                TranscriptLedgerStore::new(&ledger_root.to_string_lossy(), Default::default())
-                    .unwrap();
+            let store = TranscriptLedgerStore::new_managed(
+                &ledger_root.to_string_lossy(),
+                Default::default(),
+            )
+            .unwrap();
             let orphan = ledger_root.join(CHAT);
             std::fs::create_dir(&orphan).unwrap();
             let mut hold = store.hold_next_trash_rename_for_test(CHAT).unwrap();

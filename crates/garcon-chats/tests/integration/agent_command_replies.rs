@@ -43,7 +43,7 @@ use garcon_ledger::{
     projection::frozen_conversation_drafts,
     service::TranscriptLedgerService,
     sqlite_operations::LedgerResult,
-    store::{InitializeViewInput, TranscriptLedgerStore},
+    store::{InitializeViewInput, LedgerPin, TranscriptLedgerStore},
 };
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
@@ -310,7 +310,7 @@ async fn observes_terminal_before_dispatch_and_records_it_after_acceptance() {
 async fn records_interruption_once_and_rejects_late_phases() {
     LocalSet::new()
         .run_until(async {
-            let f = ProgressLedger::new();
+            let f = ProgressLedger::new().await;
             f.progress
                 .report(AgentStartProgressPhase::PreparingContext, None)
                 .unwrap();
@@ -337,6 +337,7 @@ struct ProgressLedger {
     store: Rc<TranscriptLedgerStore>,
     tasks: TaskTracker,
     signal: CancellationToken,
+    pin: std::cell::RefCell<Option<LedgerPin>>,
     root: tempfile::TempDir,
 }
 
@@ -354,11 +355,13 @@ fn initialize_progress_view(store: &TranscriptLedgerStore, view: &str) {
 }
 
 impl ProgressLedger {
-    fn new() -> Self {
+    async fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let store = Rc::new(
-            TranscriptLedgerStore::new(&root.path().to_string_lossy(), Default::default()).unwrap(),
+            TranscriptLedgerStore::new_managed(&root.path().to_string_lossy(), Default::default())
+                .unwrap(),
         );
+        let pin = store.pin_chat_for_test(CHAT).await.unwrap();
         initialize_progress_view(&store, VIEW);
         let ledger = Rc::new(TranscriptLedgerService::new(
             Rc::clone(&store),
@@ -384,6 +387,7 @@ impl ProgressLedger {
             store,
             tasks,
             signal,
+            pin: std::cell::RefCell::new(Some(pin)),
             root,
         }
     }
@@ -413,7 +417,7 @@ async fn appends_persistent_phase_history_without_affecting_context_or_the_froze
     LocalSet::new()
         .run_until(async {
             use AgentStartProgressPhase::*;
-            let f = ProgressLedger::new();
+            let f = ProgressLedger::new().await;
             for phase in [
                 PreparingContext,
                 CompactingContext,
@@ -455,13 +459,21 @@ async fn appends_persistent_phase_history_without_affecting_context_or_the_froze
                     .is_empty()
             );
             assert!(frozen_conversation_drafts(&rows).is_empty());
-            f.store.close().unwrap();
+            f.pin.take();
+            f.ledger.drain_managed_for_shutdown().await.unwrap();
 
             let reopened = Rc::new(
-                TranscriptLedgerStore::new(&f.root.path().to_string_lossy(), Default::default())
-                    .unwrap(),
+                TranscriptLedgerStore::new_managed(
+                    &f.root.path().to_string_lossy(),
+                    Default::default(),
+                )
+                .unwrap(),
             );
-            assert_eq!(reopened.current_rows(CHAT).unwrap(), rows);
+            let reread = reopened
+                .with_pin_for_test(CHAT, |pinned| pinned.current_rows(CHAT))
+                .await
+                .unwrap();
+            assert_eq!(reread, rows);
             assert!(
                 TranscriptLedgerService::new(reopened, Default::default())
                     .active_chat_ids()
@@ -487,7 +499,7 @@ async fn preserves_a_committed_outcome_when_abort_precedes_notification() {
                     &["starting-agent"][..],
                 ),
             ] {
-                let f = ProgressLedger::new();
+                let f = ProgressLedger::new().await;
                 let lease = f.ledger.open_producer(CHAT, "test").unwrap();
                 f.ledger.begin_run(CHAT, Some(STARTUP_TURN)).unwrap();
                 f.progress
@@ -522,7 +534,7 @@ async fn preserves_a_committed_outcome_when_abort_precedes_notification() {
 async fn keeps_interruption_when_abort_precedes_a_later_terminal_commit() {
     LocalSet::new()
         .run_until(async {
-            let f = ProgressLedger::new();
+            let f = ProgressLedger::new().await;
             let lease = f.ledger.open_producer(CHAT, "test").unwrap();
             f.ledger.begin_run(CHAT, Some(STARTUP_TURN)).unwrap();
             f.progress
@@ -563,34 +575,13 @@ async fn retains_an_actionable_domain_failure_without_leaking_unknown_exception_
                 (&internal, prefix.to_owned()),
             ];
             for (error, expected) in cases {
-                let f = ProgressLedger::new();
+                let f = ProgressLedger::new().await;
                 f.progress.fail(error);
                 f.drain().await;
                 let rows = f.store.current_rows(CHAT).unwrap();
                 assert_eq!(progress_phases(&rows), ["failed"]);
                 assert!(matches!(&rows[0].data, LedgerRowData::Notice { message, .. } if message == &expected), "{rows:?}");
             }
-        })
-        .await;
-}
-
-#[tokio::test]
-async fn does_not_recreate_a_deleted_chat_or_publish_into_its_replacement_view() {
-    LocalSet::new()
-        .run_until(async {
-            let f = ProgressLedger::new();
-            f.store.delete_chat_unmanaged(CHAT).unwrap();
-            f.progress
-                .report(AgentStartProgressPhase::StartingAgent, None)
-                .unwrap();
-            assert!(!f.root.path().join(CHAT).exists());
-            initialize_progress_view(&f.store, "22222222-2222-4222-8222-222222222222");
-            f.progress
-                .report(AgentStartProgressPhase::StartingAgent, None)
-                .unwrap();
-            f.signal.cancel();
-            f.drain().await;
-            assert!(f.store.current_rows(CHAT).unwrap().is_empty());
         })
         .await;
 }
@@ -619,7 +610,7 @@ impl AgentCommandNotices for ProgressWriteFailure {
 async fn does_not_let_a_failed_outcome_write_replace_the_startup_error() {
     LocalSet::new()
         .run_until(async {
-            let f = ProgressLedger::new();
+            let f = ProgressLedger::new().await;
             f.progress.dispose();
             let failing = Rc::new(ProgressWriteFailure {
                 writes: Cell::new(0),

@@ -16,7 +16,7 @@ use crate::{
         PermissionActionability, TranscriptCommitEvent, TranscriptCommitWork,
         TranscriptLedgerService, TranscriptLedgerServiceOptions,
     },
-    store::{StageViewInput, TranscriptLedgerStore},
+    store::{LedgerPin, StageViewInput, TranscriptLedgerStore},
 };
 use garcon_contract::{chat_command_contracts::PermissionDecisionPayload, chat_types::ChatMessage};
 use garcon_interface::producer::{
@@ -42,20 +42,21 @@ struct Fixture {
     service: Rc<TranscriptLedgerService>,
     sink: Rc<ProducerLease>,
     store: Rc<TranscriptLedgerStore>,
+    pin: RefCell<Option<LedgerPin>>,
     root: tempfile::TempDir,
 }
 
 impl Fixture {
-    fn new() -> Self {
-        Self::with_options(|_, _| {})
+    async fn new() -> Self {
+        Self::with_options(|_, _| {}).await
     }
 
-    fn with_options(
+    async fn with_options(
         configure: impl FnOnce(&Rc<TranscriptLedgerStore>, &mut TranscriptLedgerServiceOptions),
     ) -> Self {
         let root = tempfile::tempdir().unwrap();
         let store = store(root.path());
-        initialize(&store, CHAT, VIEW, &[]);
+        let pin = initialize(&store, CHAT, VIEW, &[]).await;
         let mut options = TranscriptLedgerServiceOptions {
             server_instance_id: Some(INSTANCE.into()),
             clock: Some(Rc::new(ManualClock::new(date_parse(AT).unwrap()))),
@@ -68,8 +69,53 @@ impl Fixture {
             service,
             sink,
             store,
+            pin: RefCell::new(Some(pin)),
             root,
         }
+    }
+
+    async fn close_chat(&self) {
+        self.pin.take();
+        self.service.close_managed_chat(CHAT).await.unwrap();
+    }
+
+    async fn reopen_chat(&self) {
+        self.close_chat().await;
+        self.pin
+            .replace(Some(self.store.pin_chat_for_test(CHAT).await.unwrap()));
+    }
+
+    async fn shutdown(&self) {
+        self.pin.take();
+        self.service.drain_managed_for_shutdown().await.unwrap();
+    }
+
+    async fn delete_chat(&self) {
+        self.pin.take();
+        let key = self.store.capture_chat_key(CHAT).unwrap();
+        self.service.delete_managed_chat(&key).await.unwrap();
+    }
+
+    async fn replace_view(&self, replacement: &str) {
+        self.service.close_producer(CHAT).unwrap();
+        self.pin.take();
+        let mut staged = self
+            .store
+            .stage_view_for_test(
+                CHAT,
+                StageViewInput {
+                    view_id: transcript_view_id(replacement).unwrap(),
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            )
+            .await
+            .unwrap();
+        let pin = self.store.pin_chat_for_test(CHAT).await.unwrap();
+        self.service
+            .replace_managed_current_view(&mut staged, &pin)
+            .unwrap();
+        self.pin.replace(Some(pin));
     }
 
     fn begin(&self, run: &str) {
@@ -126,7 +172,7 @@ impl Fixture {
 async fn tlv5_l05_03_core_unit_01_commits_named_late_output_after_an_accepted_run_terminal() {
     LocalSet::new()
         .run_until(async {
-            let fixture = Fixture::new();
+            let fixture = Fixture::new().await;
             fixture.begin(RUN);
             fixture.sink.publish(rows("before terminal")).unwrap();
             fixture.terminal(
@@ -170,7 +216,7 @@ async fn reports_a_cache_listener_failure_without_rejecting_an_accepted_session(
         let errors = reported.clone();
         let f = Fixture::with_options(|_, options| {
             options.on_listener_error = Some(Rc::new(move |error| errors.borrow_mut().push(error.to_string())));
-        });
+        }).await;
         let _failed = f.service.subscribe_session_committed(Rc::new(|_| Err("synthetic cache unavailable".into())));
         let session = Rc::new(RefCell::new(None));
         let observed = session.clone();
@@ -203,7 +249,7 @@ async fn reports_a_cache_listener_failure_without_rejecting_an_accepted_session(
 #[tokio::test]
 async fn rejects_invalid_session_authority_before_committing_it() {
     LocalSet::new().run_until(async {
-        let f = Fixture::new();
+        let f = Fixture::new().await;
         for (data, message) in [
             (json!({"agentSessionId":"session-one", "nativeSession":{"ownerId":"other", "schemaVersion":1,"value":{}}, "nativeSeedReceipt":null}), format!("Native session owner mismatch for {CHAT}")),
             (json!({"agentSessionId":"session-one", "nativeSession":null, "nativeSeedReceipt":{
@@ -225,7 +271,7 @@ async fn rejects_invalid_session_authority_before_committing_it() {
 async fn rejects_malformed_producer_rows_before_they_reach_sqlite() {
     LocalSet::new()
         .run_until(async {
-            let f = Fixture::new();
+            let f = Fixture::new().await;
             let AgentProducerEvent::Rows { rows: mut invalid } = rows("invalid") else {
                 unreachable!()
             };
@@ -251,11 +297,10 @@ async fn rejects_malformed_producer_rows_before_they_reach_sqlite() {
 #[tokio::test]
 async fn keeps_a_deleted_chat_sink_fenced_when_the_same_chat_id_is_recreated() {
     LocalSet::new().run_until(async {
-        let f = Fixture::new();
+        let f = Fixture::new().await;
         f.sink.publish(rows("deleted output")).unwrap();
-        f.service.close_chat(CHAT).unwrap();
-        f.store.delete_chat_unmanaged(CHAT).unwrap();
-        initialize(&f.store, CHAT, VIEW, &[]);
+        f.delete_chat().await;
+        let _pin = initialize(&f.store, CHAT, VIEW, &[]).await;
         let replacement = f.service.open_producer(CHAT, OWNER).unwrap().sink();
 
         assert!(f.sink.publish(rows("stale output")).unwrap_err().is::<TranscriptSinkClosedError>());
@@ -270,7 +315,7 @@ async fn tlv5_l05_04_core_unit_01_ignores_stale_terminals_while_retaining_late_c
  {
     LocalSet::new()
         .run_until(async {
-            let fixture = Fixture::new();
+            let fixture = Fixture::new().await;
             assert!(fixture.service.interrupt_run(CHAT).unwrap().is_none());
             fixture.begin(RUN);
             let terminal = fixture.service.interrupt_run(CHAT).unwrap().unwrap();
@@ -305,7 +350,7 @@ async fn tlv5_l05_04_core_unit_01_ignores_stale_terminals_while_retaining_late_c
 async fn records_a_core_failure_once_and_ignores_the_later_provider_end() {
     LocalSet::new()
         .run_until(async {
-            let fixture = Fixture::new();
+            let fixture = Fixture::new().await;
             fixture.begin(RUN);
             let cause = AgentRunFailureDetail {
                 code: "PROVIDER_FAILURE".into(),
@@ -330,7 +375,7 @@ async fn tlv5_l06_07_core_unit_01_accepts_only_active_run_nonblank_notices_as_du
  {
     LocalSet::new()
         .run_until(async {
-            let fixture = Fixture::new();
+            let fixture = Fixture::new().await;
             fixture.begin(NEXT_RUN);
             let commits = Rc::new(RefCell::new(Vec::new()));
             let observer = commits.clone();
@@ -380,7 +425,7 @@ async fn tlv5_l06_07_core_unit_01_accepts_only_active_run_nonblank_notices_as_du
 async fn tlv5_perm_04_core_unit_01_keeps_distinct_permission_occurrences_separately_actionable() {
     LocalSet::new()
         .run_until(async {
-            let fixture = Fixture::new();
+            let fixture = Fixture::new().await;
             fixture.begin(RUN);
             for (occurrence, response) in [
                 (OCCURRENCE, "first-response"),
@@ -445,7 +490,7 @@ async fn tlv5_perm_05_core_unit_01_applies_a_delayed_cancellation_only_to_its_ex
  {
     LocalSet::new()
         .run_until(async {
-            let fixture = Fixture::new();
+            let fixture = Fixture::new().await;
             fixture.begin(RUN);
             fixture
                 .sink
@@ -501,7 +546,7 @@ async fn tlv5_perm_10_restores_a_claimed_permission_after_a_failed_forward_only_
  {
     LocalSet::new()
         .run_until(async {
-            let fixture = Fixture::new();
+            let fixture = Fixture::new().await;
             let restored = Rc::new(RefCell::new(Vec::new()));
             let seen = restored.clone();
             let _subscription =
@@ -597,7 +642,7 @@ async fn tlv5_perm_10_restores_a_claimed_permission_after_a_failed_forward_only_
 async fn commits_late_permission_facts_without_making_them_actionable() {
     LocalSet::new()
         .run_until(async {
-            let fixture = Fixture::new();
+            let fixture = Fixture::new().await;
             fixture.begin(RUN);
             fixture.terminal(
                 RUN,
@@ -665,7 +710,8 @@ async fn commits_a_hidden_row_before_dispatching_a_marker_only_request() {
                     record.borrow_mut().push(head.ordinal);
                     Ok(())
                 }));
-            });
+            })
+            .await;
             fixture
                 .sink
                 .publish(rows("<garcon-get-chat-id />\n\n"))
@@ -709,7 +755,7 @@ async fn commits_mixed_visible_private_drafts_before_dispatch_with_each_actual_r
                     observed.borrow_mut().push((row.ordinal, command["type"].as_str().unwrap().to_owned()));
                     Ok(())
                 }));
-            });
+            }).await;
             fixture.begin(RUN);
             let AgentProducerEvent::Rows { rows: mut batch } = rows(&format!("{START}\nRetained\n{SCHEDULE}")) else {
                 unreachable!();
@@ -726,7 +772,7 @@ async fn commits_mixed_visible_private_drafts_before_dispatch_with_each_actual_r
             assert_eq!(visible.len(), 1);
             assert_eq!(visible[0].ordinal.0, 1.0);
             assert!(matches!(&visible[0].message, ChatMessage::Assistant(message) if message.content == "Retained"));
-            fixture.store.close_chat(CHAT).unwrap();
+            fixture.reopen_chat().await;
             assert_eq!(fixture.store.current_rows(CHAT).unwrap(), committed);
         })
         .await;
@@ -743,7 +789,8 @@ async fn reports_registered_rows_even_when_their_command_dispatch_fails() {
                     assert!(observed.get());
                     Err("synthetic command dispatch failure".into())
                 }));
-            });
+            })
+            .await;
             let published = Rc::new(RefCell::new(Vec::new()));
             let observed = published.clone();
             let _subscription = fixture.service.subscribe(Rc::new(move |event| {
@@ -779,7 +826,7 @@ async fn does_not_invoke_either_action_when_the_atomic_append_fails() {
                     observed.set(observed.get() + 1);
                     Ok(())
                 }));
-            });
+            }).await;
             let db = rusqlite::Connection::open(fixture.root.path().join(CHAT).join("ledger.sqlite")).unwrap();
             db.execute_batch("CREATE TRIGGER fail_command_write BEFORE INSERT ON transcript_rows
                 WHEN NEW.ordinal = 2 BEGIN SELECT RAISE(FAIL, 'synthetic command append failure'); END").unwrap();
@@ -793,22 +840,25 @@ async fn does_not_invoke_either_action_when_the_atomic_append_fails() {
         .await;
 }
 
-fn reopen_without_in_memory_state(
+async fn reopen_without_in_memory_state(
     fixture: Fixture,
 ) -> (
+    LedgerPin,
     tempfile::TempDir,
     Rc<TranscriptLedgerStore>,
     TranscriptLedgerService,
 ) {
+    fixture.shutdown().await;
     let Fixture {
         service,
         sink,
         store: first_store,
         root,
+        ..
     } = fixture;
-    first_store.close().unwrap();
     drop((service, sink, first_store));
     let store = store(root.path());
+    let pin = store.pin_chat_for_test(CHAT).await.unwrap();
     let service = TranscriptLedgerService::new(
         store.clone(),
         TranscriptLedgerServiceOptions {
@@ -816,14 +866,14 @@ fn reopen_without_in_memory_state(
             ..Default::default()
         },
     );
-    (root, store, service)
+    (pin, root, store, service)
 }
 
 #[tokio::test]
 async fn tlv5_test_07_repeated_lease_retirement_releases_permission_claims_and_keeps_history() {
     LocalSet::new()
         .run_until(async {
-            let fixture = Fixture::new();
+            let fixture = Fixture::new().await;
             fixture.service.close_producer(CHAT).unwrap();
             let mut previous = None;
             for generation in 0..32 {
@@ -882,7 +932,7 @@ async fn tlv5_l07_02_and_perm_07_closing_chat_or_service_fences_sinks_and_permis
     LocalSet::new()
         .run_until(async {
             for shutdown in [false, true] {
-                let fixture = Fixture::new();
+                let fixture = Fixture::new().await;
                 fixture.begin(RUN);
                 fixture
                     .sink
@@ -899,9 +949,9 @@ async fn tlv5_l07_02_and_perm_07_closing_chat_or_service_fences_sinks_and_permis
                     .abandon_permission_resolution(&claim)
                     .unwrap();
                 if shutdown {
-                    fixture.service.close().unwrap();
+                    fixture.shutdown().await;
                 } else {
-                    fixture.service.close_chat(CHAT).unwrap();
+                    fixture.close_chat().await;
                 }
                 assert!(
                     fixture
@@ -918,7 +968,7 @@ async fn tlv5_l07_02_and_perm_07_closing_chat_or_service_fences_sinks_and_permis
                         .downcast_ref(),
                     Some(LedgerError::PermissionNotActionable)
                 ));
-                let (_root, reopened, _) = reopen_without_in_memory_state(fixture);
+                let (_pin, _root, reopened, _) = reopen_without_in_memory_state(fixture).await;
                 assert_eq!(reopened.current_rows(CHAT).unwrap(), durable);
             }
         })
@@ -930,7 +980,7 @@ async fn tlv5_perm_07_core_restart_01_keeps_permission_history_but_restores_no_a
  {
     LocalSet::new()
         .run_until(async {
-            let fixture = Fixture::new();
+            let fixture = Fixture::new().await;
             fixture.begin(RUN);
             fixture
                 .sink
@@ -943,9 +993,9 @@ async fn tlv5_perm_07_core_restart_01_keeps_permission_history_but_restores_no_a
                     .claim_permission_resolution(&control(OCCURRENCE))
                     .is_ok()
             );
-            fixture.service.close().unwrap();
+            fixture.shutdown().await;
 
-            let (_root, reopened, service) = reopen_without_in_memory_state(fixture);
+            let (_pin, _root, reopened, service) = reopen_without_in_memory_state(fixture).await;
             assert!(service.active_run_id(CHAT).is_none());
             assert!(matches!(
                 service
@@ -990,7 +1040,7 @@ async fn tlv5_perm_07_rejects_held_permission_completions_after_every_lifecycle_
 }
 
 async fn assert_permission_fenced(fence: PermissionFence) {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     fixture.begin(RUN);
     fixture
         .sink
@@ -1010,28 +1060,11 @@ async fn assert_permission_fenced(fence: PermissionFence) {
             &["permission-requested"]
         }
         PermissionFence::ViewReplacement => {
-            let replacement = transcript_view_id("replacement").unwrap();
-            fixture
-                .store
-                .stage_view(
-                    CHAT,
-                    StageViewInput {
-                        view_id: replacement.clone(),
-                        content_start_ordinal: 1,
-                        rows: &[],
-                    },
-                )
-                .await
-                .unwrap();
-            fixture
-                .service
-                .replace_current_view(CHAT, &transcript_view_id(VIEW).unwrap(), &replacement)
-                .unwrap();
+            fixture.replace_view("replacement").await;
             &[]
         }
         PermissionFence::ChatDeletion => {
-            fixture.service.close_chat(CHAT).unwrap();
-            fixture.store.delete_chat_unmanaged(CHAT).unwrap();
+            fixture.delete_chat().await;
             &[]
         }
         PermissionFence::RunEnded => {
@@ -1070,7 +1103,7 @@ async fn assert_permission_fenced(fence: PermissionFence) {
             expected
         }
         PermissionFence::LedgerClose => {
-            fixture.service.close().unwrap();
+            fixture.shutdown().await;
             &["permission-requested"]
         }
     };
@@ -1079,37 +1112,48 @@ async fn assert_permission_fenced(fence: PermissionFence) {
         always_allow: None,
         response: None,
     };
+    // Deletion and shutdown retire the ledger itself, so the completion cannot address the chat.
+    let fenced = |error: &(dyn std::error::Error + 'static)| match fence {
+        PermissionFence::ChatDeletion
+            if error.downcast_ref() == Some(&crate::store::LedgerAdmissionError::UnknownChat) =>
+        {
+            true
+        }
+        PermissionFence::LedgerClose
+            if error.to_string() == "Transcript ledger store is closed" =>
+        {
+            true
+        }
+        _ => matches!(
+            error.downcast_ref(),
+            Some(LedgerError::PermissionNotActionable)
+        ),
+    };
     let rejected = fixture
         .service
         .complete_permission_resolution(&claim, decision)
         .unwrap_err();
-    assert!(
-        matches!(
-            rejected.downcast_ref(),
-            Some(LedgerError::PermissionNotActionable)
-        ),
-        "{fence:?}: {rejected}"
-    );
+    assert!(fenced(rejected.as_ref()), "{fence:?}: {rejected}");
     fixture
         .service
         .abandon_permission_resolution(&claim)
         .unwrap();
-    assert!(
-        matches!(
-            fixture
-                .service
-                .claim_permission_resolution(&action)
-                .unwrap_err()
-                .downcast_ref(),
-            Some(LedgerError::PermissionNotActionable)
-        ),
-        "{fence:?}"
-    );
+    let reclaimed = fixture
+        .service
+        .claim_permission_resolution(&action)
+        .unwrap_err();
+    assert!(fenced(reclaimed.as_ref()), "{fence:?}: {reclaimed}");
 
     if matches!(fence, PermissionFence::ChatDeletion) {
-        assert!(fixture.store.existing_current_view(CHAT).unwrap().is_none());
+        assert!(!fixture.root.path().join(CHAT).exists());
     } else {
-        let rows = fixture.store.current_rows(CHAT).unwrap();
+        let reader = if matches!(fence, PermissionFence::LedgerClose) {
+            store(fixture.root.path())
+        } else {
+            fixture.store.clone()
+        };
+        let pin = reader.pin_chat_for_test(CHAT).await.unwrap();
+        let rows = reader.current_rows(CHAT).unwrap();
         assert_eq!(
             rows.iter().map(|row| row.data.kind()).collect::<Vec<_>>(),
             expected,
@@ -1118,9 +1162,13 @@ async fn assert_permission_fenced(fence: PermissionFence) {
         if !expected.is_empty() {
             assert_eq!(rows[0], durable[0], "{fence:?}");
         }
+        drop(pin);
+        if matches!(fence, PermissionFence::LedgerClose) {
+            reader.close_for_test().await.unwrap();
+        }
     }
     fixture.service.drain_commit_notifications().await;
-    fixture.service.close().unwrap();
+    fixture.shutdown().await;
 }
 
 #[tokio::test]
@@ -1133,7 +1181,7 @@ async fn tlv5_l05_05_core_restart_01_does_not_synthesize_a_run_ended_row_for_a_r
 
     LocalSet::new()
         .run_until(async {
-            let fixture = Fixture::new();
+            let fixture = Fixture::new().await;
             let detail = input_detail(
                 UserMessage {
                     timestamp: AT.into(),
@@ -1163,7 +1211,7 @@ async fn tlv5_l05_05_core_restart_01_does_not_synthesize_a_run_ended_row_for_a_r
             fixture.begin(RUN);
             assert!(fixture.service.is_run_active(CHAT, Some(RUN)));
 
-            let (_root, store, restarted) = reopen_without_in_memory_state(fixture);
+            let (_pin, _root, store, restarted) = reopen_without_in_memory_state(fixture).await;
             assert_eq!(restarted.active_run_id(CHAT), None);
             assert!(
                 restarted
@@ -1181,7 +1229,7 @@ async fn tlv5_l05_05_core_restart_01_does_not_synthesize_a_run_ended_row_for_a_r
 async fn restores_a_failed_run_detail_exactly_without_restoring_an_active_run() {
     LocalSet::new()
         .run_until(async {
-            let fixture = Fixture::new();
+            let fixture = Fixture::new().await;
             fixture.begin(RUN);
             let error = AgentRunFailureDetail {
                 code: "PROVIDER_FAILURE".into(),
@@ -1193,8 +1241,8 @@ async fn restores_a_failed_run_detail_exactly_without_restoring_an_active_run() 
                     error: Some(error.clone()),
                 },
             );
-            fixture.service.close().unwrap();
-            let (_root, store, restarted) = reopen_without_in_memory_state(fixture);
+            fixture.shutdown().await;
+            let (_pin, _root, store, restarted) = reopen_without_in_memory_state(fixture).await;
 
             assert_eq!(restarted.active_run_id(CHAT), None);
             let committed = store.current_rows(CHAT).unwrap();
@@ -1235,8 +1283,8 @@ async fn assert_abandons_only_the_affected_run_after_a_write_failure(operation: 
             const HEALTHY_RUN: &str = "healthy-run";
             let root = tempfile::tempdir().unwrap();
             let store = store(root.path());
-            initialize(&store, FAILED, "failed-view", &[]);
-            initialize(&store, HEALTHY, "healthy-view", &[]);
+            let _failed_pin = initialize(&store, FAILED, "failed-view", &[]).await;
+            let _healthy_pin = initialize(&store, HEALTHY, "healthy-view", &[]).await;
             let service = Rc::new(TranscriptLedgerService::new(
                 store.clone(),
                 Default::default(),

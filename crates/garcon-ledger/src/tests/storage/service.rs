@@ -66,7 +66,7 @@ async fn selection_change_notices_fan_out_in_commit_order_once() {
             let store = store(root.path());
             let chat = "selection";
             let view = transcript_view_id(ROW_VIEW).unwrap();
-            initialize(&store, chat, ROW_VIEW, &[]);
+            let _pin = initialize(&store, chat, ROW_VIEW, &[]).await;
             let service = TranscriptLedgerService::new(store, Default::default());
             let events = Rc::new(RefCell::new(Vec::new()));
             let observed = events.clone();
@@ -145,10 +145,10 @@ async fn native_fixture(root: &Path, write: bool) -> Value {
                 let first_view = transcript_view_id(ROW_VIEW).unwrap();
                 let old = transcript_view_id(OLD_VIEW).unwrap();
                 let next = transcript_view_id(NEW_VIEW).unwrap();
-                initialize(&store, "rows", ROW_VIEW, &[]);
-                initialize(&store, "replace", OLD_VIEW, &[]);
-                store
-                    .stage_view(
+                let rows_pin = initialize(&store, "rows", ROW_VIEW, &[]).await;
+                drop(initialize(&store, "replace", OLD_VIEW, &[]).await);
+                let mut staged = store
+                    .stage_view_for_test(
                         "replace",
                         StageViewInput {
                             view_id: next.clone(),
@@ -158,6 +158,7 @@ async fn native_fixture(root: &Path, write: bool) -> Value {
                     )
                     .await
                     .unwrap();
+                let replace_pin = store.pin_chat_for_test("replace").await.unwrap();
                 let clock = Rc::new(ManualClock::new(date_parse(AT).unwrap()));
                 let service = TranscriptLedgerService::new(
                     store.clone(),
@@ -211,7 +212,7 @@ async fn native_fixture(root: &Path, write: bool) -> Value {
                         "chat:replace",
                         || async {
                             let replaced = service
-                                .replace_current_view("replace", &old, &next)
+                                .replace_managed_current_view(&mut staged, &replace_pin)
                                 .unwrap();
                             assert_eq!(replaced.view_id, next);
                             let stale = service
@@ -240,14 +241,20 @@ async fn native_fixture(root: &Path, write: bool) -> Value {
                     receive.try_recv().is_err(),
                     "a retry or rejection incorrectly notified"
                 );
+                drop((rows_pin, replace_pin));
             }
+            let pins = (
+                store.pin_chat_for_test("rows").await.unwrap(),
+                store.pin_chat_for_test("replace").await.unwrap(),
+            );
             let head = store.high_watermark("rows").unwrap();
             let rows = store
                 .with_stored_rows_through("rows", &head, |rows| ready(Ok(rows)), None)
                 .await
                 .unwrap();
             let replacement = store.current_view("replace").unwrap().unwrap();
-            store.close().unwrap();
+            drop(pins);
+            store.close_for_test().await.unwrap();
             #[derive(Serialize)]
             struct Durable {
                 head: TranscriptWatermark,
@@ -296,7 +303,7 @@ async fn native_notices(root: &Path, write: bool) -> Value {
                 at: FLOOR.into(), provider_meta: None, data: LedgerRowData::ProviderRow { message },
             }];
             initial.resize(68, notice("Unrelated"));
-            initialize(&store, chat, view.as_str(), &initial);
+            let _write_pin = initialize(&store, chat, view.as_str(), &initial).await;
             let service = TranscriptLedgerService::new(store.clone(), TranscriptLedgerServiceOptions {
                 clock: Some(Rc::new(ManualClock::new(date_parse(AT).unwrap()))),
                 ..Default::default()
@@ -340,9 +347,11 @@ async fn native_notices(root: &Path, write: bool) -> Value {
             let expected = [disclosure.ordinal, first.ordinal, changed.ordinal, next.ordinal];
             assert_eq!(events.borrow().as_slice(), expected);
         }
+        let pin = store.pin_chat_for_test(chat).await.unwrap();
         let head = store.high_watermark(chat).unwrap();
         let rows = store.with_stored_rows_through(chat, &head, |rows| ready(Ok(rows)), None).await.unwrap();
-        store.close().unwrap();
+        drop(pin);
+        store.close_for_test().await.unwrap();
         json!({ "durable": serde_json::to_string(&rows).unwrap(), "events": events.borrow().as_slice() })
     }).await
 }
@@ -368,7 +377,7 @@ async fn a_failing_listener_does_not_block_commit_delivery_or_pending_work() {
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let store = store(root.path());
-            initialize(&store, "rows", ROW_VIEW, &[]);
+            let pin = initialize(&store, "rows", ROW_VIEW, &[]).await;
             let (errors, mut received_errors) = mpsc::unbounded_channel();
             let service = TranscriptLedgerService::new(
                 store.clone(),
@@ -419,7 +428,8 @@ async fn a_failing_listener_does_not_block_commit_delivery_or_pending_work() {
                 .unwrap();
             assert_eq!(pending, "pending listener failure");
             assert_eq!(store.high_watermark("rows").unwrap().ordinal, 1);
-            store.close().unwrap();
+            drop(pin);
+            store.close_for_test().await.unwrap();
         })
         .await;
 }

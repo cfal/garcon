@@ -30,7 +30,7 @@ async fn every_workspace_route_has_an_admission_disposition() {
             let (root, _, mut controller) = start_with_http_chats(&[]).await;
             // Both listeners use the inventoried application routes. The private listener's
             // own read-only context is not a workspace route and refuses requests at quiesce.
-            let inventory = std::mem::take(&mut controller.resources.workspace_route_inventory);
+            let inventory = std::mem::take(&mut controller.resources.test.workspace_route_inventory);
             let observed: std::collections::BTreeSet<_> = inventory
                 .iter()
                 .filter(|(_, writing)| !writing)
@@ -74,6 +74,7 @@ async fn mounts_every_canonical_browser_route() {
             let (_root, _, controller) = start_with_http_chats(&[]).await;
             let mounted: std::collections::BTreeSet<_> = controller
                 .resources
+                .test
                 .workspace_route_inventory
                 .iter()
                 .map(|(route, _)| route.as_str())
@@ -256,7 +257,7 @@ async fn assert_parked_write_keeps_lease(
                 .unwrap();
             wait_for_held_rename(&mut client, &mut rename).await;
             let lock = workspace.join(WORKSPACE_LOCK_NAME);
-            let closed = controller.resources.closed.clone();
+            let closed = controller.resources.test.closed.clone();
             let controller = controller.with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
             let mut shutdown = Box::pin(controller.shutdown());
             tokio::time::pause();

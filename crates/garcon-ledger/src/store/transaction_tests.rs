@@ -14,7 +14,8 @@ use rusqlite::{
 use tokio::task::LocalSet;
 
 use super::{
-    InitializeViewInput, StageViewInput, TranscriptLedgerStore, TranscriptLedgerStoreOptions,
+    InitializeViewInput, LedgerPin, ManagedStagedView, StageViewInput, TranscriptLedgerStore,
+    TranscriptLedgerStoreOptions,
 };
 use crate::{
     contracts::{LedgerRowData, LedgerRowDraft, TranscriptViewId, transcript_view_id},
@@ -35,7 +36,8 @@ async fn check_full_database_rollback() {
     let root = tempfile::tempdir().unwrap();
     let open = || {
         let store = Rc::new(
-            TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default()).unwrap(),
+            TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default())
+                .unwrap(),
         );
         Rc::new(TranscriptLedgerService::new(store, Default::default()))
     };
@@ -54,7 +56,9 @@ async fn check_full_database_rollback() {
     };
     let ledger = open();
     let store = ledger.store();
+    let mut pins = Vec::new();
     for chat in ["limited", "other"] {
+        pins.push(store.pin_chat_for_test(chat).await.unwrap());
         store
             .initialize_current_view(
                 chat,
@@ -123,9 +127,11 @@ async fn check_full_database_rollback() {
         matches!(&events.borrow()[..], [event] if matches!(event.as_ref(),
             TranscriptCommitEvent::Rows { chat_id, rows, .. } if chat_id == "other" && *rows == store.current_rows("other").unwrap()))
     );
-    ledger.close().unwrap();
+    drop(pins);
+    ledger.drain_managed_for_shutdown().await.unwrap();
 
     let reopened = open();
+    let pin = reopened.store().pin_chat_for_test("limited").await.unwrap();
     assert_eq!(reopened.store().current_rows("limited").unwrap(), old);
     reopened
         .open_producer("limited", "test")
@@ -139,7 +145,8 @@ async fn check_full_database_rollback() {
             LedgerRowData::ProviderRow { message: ChatMessage::Assistant(message) } if message.content == "after reopen"))
     );
     reopened.drain_commit_notifications().await;
-    reopened.close().unwrap();
+    drop(pin);
+    reopened.drain_managed_for_shutdown().await.unwrap();
 }
 
 async fn staged_replacement(
@@ -147,10 +154,11 @@ async fn staged_replacement(
 ) -> (
     Rc<TranscriptLedgerService>,
     TranscriptViewId,
-    TranscriptViewId,
+    ManagedStagedView,
+    LedgerPin,
 ) {
     let store = Rc::new(
-        TranscriptLedgerStore::new(
+        TranscriptLedgerStore::new_managed(
             root.to_str().unwrap(),
             TranscriptLedgerStoreOptions::default(),
         )
@@ -158,6 +166,7 @@ async fn staged_replacement(
     );
     let old = transcript_view_id("current").unwrap();
     let replacement = transcript_view_id("replacement").unwrap();
+    let pin = store.pin_chat_for_test("chat").await.unwrap();
     store
         .initialize_current_view(
             "chat",
@@ -168,11 +177,12 @@ async fn staged_replacement(
             },
         )
         .unwrap();
-    store
-        .stage_view(
+    drop(pin);
+    let staged = store
+        .stage_view_for_test(
             "chat",
             StageViewInput {
-                view_id: replacement.clone(),
+                view_id: replacement,
                 content_start_ordinal: 1,
                 rows: &[LedgerRowDraft {
                     at: AT.into(),
@@ -189,10 +199,12 @@ async fn staged_replacement(
         )
         .await
         .unwrap();
+    let pin = store.pin_chat_for_test("chat").await.unwrap();
     (
         Rc::new(TranscriptLedgerService::new(store, Default::default())),
         old,
-        replacement,
+        staged,
+        pin,
     )
 }
 
@@ -202,7 +214,8 @@ async fn reconciles_an_ambiguously_committed_cutover_without_reopening_writes() 
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let commits = Cell::new(0usize);
-            let (ledger, old, replacement) = staged_replacement(root.path()).await;
+            let (ledger, old, mut staged, pin) = staged_replacement(root.path()).await;
+            let replacement = transcript_view_id("replacement").unwrap();
             let previous_lease = ledger.open_producer("chat", "test").unwrap();
             let events = Rc::new(RefCell::new(Vec::new()));
             let _subscription = ledger.subscribe(Rc::new({
@@ -227,7 +240,7 @@ async fn reconciles_an_ambiguously_committed_cutover_without_reopening_writes() 
                 })
                 .unwrap();
             let current = ledger
-                .replace_current_view("chat", &old, &replacement)
+                .replace_managed_current_view(&mut staged, &pin)
                 .unwrap();
             assert_eq!(commits.get(), 1);
             assert_eq!(current.view_id, replacement);
@@ -256,11 +269,13 @@ async fn reconciles_an_ambiguously_committed_cutover_without_reopening_writes() 
                 Some(LedgerError::Fenced { .. })
             ));
             ledger.drain_commit_notifications().await;
-            let events = events.borrow();
-            assert!(matches!(events.as_slice(), [event] if matches!(&**event,
+            assert!(
+                matches!(events.borrow().as_slice(), [event] if matches!(&**event,
             TranscriptCommitEvent::ViewReplaced { chat_id, previous_view_id, view }
-            if chat_id == "chat" && previous_view_id == &old && view == &current)));
-            ledger.close().unwrap();
+            if chat_id == "chat" && previous_view_id == &old && view == &current))
+            );
+            drop((replacement_lease, pin));
+            ledger.drain_managed_for_shutdown().await.unwrap();
         })
         .await;
 }
@@ -269,7 +284,7 @@ async fn reconciles_an_ambiguously_committed_cutover_without_reopening_writes() 
 async fn a_staging_ordinal_query_failure_keeps_the_durable_view_and_publishes_no_cutover() {
     LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
-        let (ledger, old, replacement) = staged_replacement(root.path()).await;
+        let (ledger, old, mut staged, pin) = staged_replacement(root.path()).await;
         let effects = Rc::new(Cell::new(0));
         let _subscription = ledger.subscribe(Rc::new({
             let effects = effects.clone();
@@ -290,7 +305,7 @@ async fn a_staging_ordinal_query_failure_keeps_the_durable_view_and_publishes_no
             }))?;
             Ok(())
         }).unwrap();
-        let failure = ledger.replace_current_view("chat", &old, &replacement).unwrap_err();
+        let failure = ledger.replace_managed_current_view(&mut staged, &pin).unwrap_err();
         assert!(matches!(failure.downcast_ref::<LedgerError>(), Some(LedgerError::Fenced { .. })));
         let read = ledger.store().current_view("chat").unwrap_err();
         assert!(matches!(read.downcast_ref::<LedgerError>(), Some(LedgerError::Fenced { .. })));
@@ -301,7 +316,8 @@ async fn a_staging_ordinal_query_failure_keeps_the_durable_view_and_publishes_no
             "SELECT view_id FROM transcript_views WHERE status = 'current'", [], |row| row.get(0)
         ).unwrap();
         assert_eq!(current, old.as_str());
-        ledger.close().unwrap();
+        drop(pin);
+        ledger.drain_managed_for_shutdown().await.unwrap();
     }).await;
 }
 
@@ -327,8 +343,10 @@ async fn fences_writes_after_an_ambiguous_commit_without_hiding_durable_rows_or_
     LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
         let calls = Cell::new(0usize);
-        let store = Rc::new(TranscriptLedgerStore::new(root.path().to_str().unwrap(), TranscriptLedgerStoreOptions::default()).unwrap());
+        let store = Rc::new(TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), TranscriptLedgerStoreOptions::default()).unwrap());
+        let mut pins = Vec::new();
         for (chat, view) in [("failed", "failed-view"), ("healthy", "healthy-view")] {
+            pins.push(store.pin_chat_for_test(chat).await.unwrap());
             store.initialize_current_view(chat, InitializeViewInput {
                 view_id: Some(transcript_view_id(view).unwrap()), content_start_ordinal: 1, rows: &[],
             }).unwrap();
@@ -366,9 +384,12 @@ async fn fences_writes_after_an_ambiguous_commit_without_hiding_durable_rows_or_
 
         healthy.publish(rows("healthy answer")).unwrap();
         service.drain_commit_notifications().await;
-        let events = notifications.borrow();
-        assert_eq!(events.len(), 1);
-        assert!(matches!(events[0].as_ref(), TranscriptCommitEvent::Rows { chat_id, rows, .. } if chat_id == "healthy" && *rows == store.current_rows("healthy").unwrap()));
-        service.close().unwrap();
+        {
+            let events = notifications.borrow();
+            assert_eq!(events.len(), 1);
+            assert!(matches!(events[0].as_ref(), TranscriptCommitEvent::Rows { chat_id, rows, .. } if chat_id == "healthy" && *rows == store.current_rows("healthy").unwrap()));
+        }
+        drop(pins);
+        service.drain_managed_for_shutdown().await.unwrap();
     }).await;
 }

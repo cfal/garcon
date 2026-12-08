@@ -55,16 +55,9 @@ impl TranscriptViewAdoption for Adoption {
     fn ensure<'a>(
         &'a self,
         key: &'a garcon_ledger::store::LedgerKey,
-        signal: Option<TranscriptReadSignal<'a>>,
-    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
-        self.ensure_unmanaged(key.chat_id(), signal)
-    }
-
-    fn ensure_unmanaged<'a>(
-        &'a self,
-        chat_id: &'a str,
         _: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+        let chat_id = key.chat_id();
         Box::pin(async move {
             assert_eq!(chat_id, CHAT);
             self.calls.set(self.calls.get() + 1);
@@ -91,6 +84,7 @@ struct Fixture {
     adoption: Rc<Adoption>,
     clock: Rc<ManualClock>,
     routes: RouteMap<Route>,
+    pin: std::cell::RefCell<Option<garcon_ledger::store::LedgerPin>>,
 }
 
 impl Fixture {
@@ -120,12 +114,13 @@ impl Fixture {
                 .unwrap()
         );
         let store = Rc::new(
-            TranscriptLedgerStore::new(
+            TranscriptLedgerStore::new_managed(
                 root.path().join("ledgers").to_str().unwrap(),
                 Default::default(),
             )
             .unwrap(),
         );
+        let pin = store.pin_chat_for_test(CHAT).await.unwrap();
         store
             .initialize_current_view(
                 CHAT,
@@ -182,6 +177,7 @@ impl Fixture {
             adoption,
             clock,
             routes,
+            pin: std::cell::RefCell::new(Some(pin)),
         }
     }
 
@@ -230,7 +226,8 @@ impl Fixture {
         self.deps.writes.close();
         self.deps.writes.wait().await;
         self.deps.registry.drain().await;
-        self.store.close().unwrap();
+        self.pin.take();
+        self.store.close_for_test().await.unwrap();
     }
 }
 

@@ -11,10 +11,8 @@ pub(crate) struct RecordingTelegram {
 }
 
 impl RecordingTelegram {
-    pub(crate) fn install() -> Rc<Self> {
-        let transport = Rc::new(Self::default());
-        NEXT_TRANSPORT.with_borrow_mut(|next| *next = Some(transport.clone()));
-        transport
+    pub(crate) fn transport(self: &Rc<Self>) -> ScriptedTransport {
+        ScriptedTransport(self.clone())
     }
 
     pub(crate) fn answer_updates(&self, updates: Value) {

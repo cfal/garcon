@@ -75,11 +75,9 @@ impl Gate<'_> {
     }
 
     async fn seed(&self, chat: &str) -> TranscriptViewId {
-        let _setup_pin = if self.store.uses_managed_residency() {
+        let _setup_pin = {
             let key = self.store.register_chat_key(chat).unwrap();
-            Some(self.store.ensure_open_pinned(&key).await.unwrap())
-        } else {
-            None
+            self.store.ensure_open_pinned(&key).await.unwrap()
         };
         let mut entry = NewChatRegistryEntry::new(
             ChatId::parse_str(chat).unwrap(),
@@ -122,27 +120,19 @@ impl Gate<'_> {
     }
 
     async fn fixture_ordinal(&self, chat: &str) -> u64 {
-        let _pin = if self.store.uses_managed_residency() {
+        let _pin = {
             let key = self.store.capture_chat_key(chat).unwrap();
-            Some(
-                self.store
-                    .probe_existing_pinned(&key)
-                    .await
-                    .unwrap()
-                    .unwrap(),
-            )
-        } else {
-            None
+            self.store
+                .probe_existing_pinned(&key)
+                .await
+                .unwrap()
+                .unwrap()
         };
         self.store.high_watermark(chat).unwrap().ordinal
     }
 
     async fn close_fixture_writer(&self, chat: &str) {
-        if self.store.uses_managed_residency() {
-            self.ledger.close_managed_chat(chat).await.unwrap();
-        } else {
-            self.store.close_chat(chat).unwrap();
-        }
+        self.ledger.close_managed_chat(chat).await.unwrap();
     }
 }
 

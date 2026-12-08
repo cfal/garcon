@@ -5,6 +5,7 @@ use crate::{
     errors::{LedgerError, safe_fence_diagnostic},
     input_submission::input_detail,
     service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
+    store::LedgerAdmissionError,
 };
 use garcon_contract::{
     chat_activity::ChatRunOutcome,
@@ -56,34 +57,32 @@ fn provider(message: ChatMessage) -> LedgerRowDraft {
     }
 }
 
-#[tokio::test]
-async fn deleting_a_chat_without_a_ledger_directory_is_idempotent() {
-    let root = tempfile::tempdir().unwrap();
-    let store = store(root.path());
-    store.delete_chat_unmanaged("not-created").unwrap();
-    store.delete_chat_unmanaged("not-created").unwrap();
-}
-
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn deletion_reports_a_rename_failure_without_losing_the_ledger() {
-    let root = tempfile::tempdir().unwrap();
-    let store = store(root.path());
-    // The ledger name fits, but the trash suffix makes the rename target exceed NAME_MAX.
-    let chat = "a".repeat(255);
-    initialize(&store, &chat, VIEW, &[terminal(RunOutcome::Finished)]);
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            // The ledger name fits, but the trash suffix makes the rename target exceed NAME_MAX.
+            let chat = "a".repeat(255);
+            drop(initialize(&store, &chat, VIEW, &[terminal(RunOutcome::Finished)]).await);
 
-    let failure = store.delete_chat_unmanaged(&chat).unwrap_err();
-    let io = failure.downcast_ref::<std::io::Error>().unwrap();
-    assert_ne!(io.kind(), std::io::ErrorKind::NotFound);
-    assert!(root.path().join(&chat).join("ledger.sqlite").is_file());
-    assert_eq!(store.high_watermark(&chat).unwrap().ordinal, 1);
+            let failure = store.delete_chat_for_test(&chat).await.unwrap_err();
+            let io = std::iter::successors(Some(failure.as_ref()), |error| error.source())
+                .find_map(|error| error.downcast_ref::<std::io::Error>())
+                .unwrap();
+            assert_ne!(io.kind(), std::io::ErrorKind::NotFound);
+            assert!(root.path().join(&chat).join("ledger.sqlite").is_file());
+        })
+        .await;
 }
 
 async fn native(root: &Path, write: bool) -> Value {
     let store = store(root);
     let ledger =
         TranscriptLedgerService::new(store.clone(), TranscriptLedgerServiceOptions::default());
+    let mut pins = Vec::new();
     if write {
         for &id in CHATS {
             let mut rows = match id {
@@ -111,9 +110,9 @@ async fn native(root: &Path, write: bool) -> Value {
             if id != "empty" {
                 rows.push(provider(message("assistant-message", "Synthetic suffix")));
             }
-            initialize(&store, id, VIEW, &rows);
+            pins.push(initialize(&store, id, VIEW, &rows).await);
         }
-        initialize(&store, "broken", VIEW, &[terminal(RunOutcome::Failed)]);
+        pins.push(initialize(&store, "broken", VIEW, &[terminal(RunOutcome::Failed)]).await);
         let db = Connection::open(root.join("broken/ledger.sqlite")).unwrap();
         db.execute(
             "UPDATE transcript_rows SET payload_json = ?",
@@ -121,7 +120,8 @@ async fn native(root: &Path, write: bool) -> Value {
         )
         .unwrap();
     }
-    initialize(&store, "orphan", VIEW, &[]);
+    drop(initialize(&store, "orphan", VIEW, &[]).await);
+    store.close_chat_for_test("orphan").await.unwrap();
     fs::write(root.join("orphan-file"), "unrelated").unwrap();
     fs::create_dir_all(root.join(".trash/interrupted-delete")).unwrap();
     let registered = CHATS
@@ -137,11 +137,14 @@ async fn native(root: &Path, write: bool) -> Value {
     assert!(!root.join("orphan").exists());
     let mut outcomes = Vec::new();
     for id in CHATS {
+        pins.push(store.pin_chat_for_test(id).await.unwrap());
         outcomes.push(ledger.last_run_outcome(id, VIEW).await.unwrap());
     }
+    pins.push(store.pin_chat_for_test("broken").await.unwrap());
     let failure = ledger.last_run_outcome("broken", VIEW).await.unwrap_err();
     let fence = safe_fence_diagnostic(failure.as_ref());
-    store.close().unwrap();
+    drop(pins);
+    store.close_for_test().await.unwrap();
     json!({"removed": removed, "remaining": root.join("orphan-file").exists(), "outcomes": outcomes, "fence": fence})
 }
 
@@ -151,8 +154,12 @@ async fn startup_cleanup_and_outcomes_match_bun_ledgers_in_both_directions() {
         "outcomes": ["finished", "failed", "interrupted", null, null, null],
         "fence": {"causeName": "Error", "causeCode": "UNDECODABLE_LEDGER_ROW"}});
     let port = tempfile::tempdir().unwrap();
-    assert_eq!(native(port.path(), true).await, expected);
-    assert_eq!(native(port.path(), false).await, expected);
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            assert_eq!(native(port.path(), true).await, expected);
+            assert_eq!(native(port.path(), false).await, expected);
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -193,7 +200,12 @@ async fn orphan_and_trash_symlinks_never_delete_their_targets() {
     let store = store(temp.path());
     std::os::unix::fs::symlink(outside.path(), temp.path().join("orphan-link")).unwrap();
     std::os::unix::fs::symlink(outside.path(), temp.path().join(".trash")).unwrap();
-    initialize(&store, "orphan-dir", VIEW, &[]);
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            drop(initialize(&store, "orphan-dir", VIEW, &[]).await);
+            store.close_chat_for_test("orphan-dir").await.unwrap();
+        })
+        .await;
     let mut removed = store
         .remove_unregistered_chat_directories(Some(&HashSet::new()))
         .await
@@ -207,6 +219,12 @@ async fn orphan_and_trash_symlinks_never_delete_their_targets() {
 
 #[tokio::test]
 async fn deep_activity_payloads_and_recursive_parse_failures_preserve_fence_policy() {
+    tokio::task::LocalSet::new()
+        .run_until(check_deep_activity_payloads())
+        .await;
+}
+
+async fn check_deep_activity_payloads() {
     let temp = tempfile::tempdir().unwrap();
     let store = store(temp.path());
     let view = transcript_view_id(VIEW).unwrap();
@@ -219,6 +237,7 @@ async fn deep_activity_payloads_and_recursive_parse_failures_preserve_fence_poli
         .unwrap();
     };
     let deep = format!("{}\"leaf\"{}", "[".repeat(1100), "]".repeat(1100));
+    let mut pins = Vec::new();
     for (id, row, value, expected) in [
         (
             "deep-tool",
@@ -239,7 +258,7 @@ async fn deep_activity_payloads_and_recursive_parse_failures_preserve_fence_poli
             Some(ChatRunOutcome::Finished),
         ),
     ] {
-        initialize(&store, id, VIEW, &[terminal(RunOutcome::Failed), row]);
+        pins.push(initialize(&store, id, VIEW, &[terminal(RunOutcome::Failed), row]).await);
         set_payload(id, &format!(r#"{{"providerMeta":{deep},"value":{value}}}"#));
         assert_eq!(
             store.last_run_outcome(id, &view).await.unwrap(),
@@ -247,11 +266,14 @@ async fn deep_activity_payloads_and_recursive_parse_failures_preserve_fence_poli
             "{id}"
         );
     }
-    initialize(
-        &store,
-        "broken",
-        VIEW,
-        &[terminal(RunOutcome::Finished), provider(synthetic_user())],
+    pins.push(
+        initialize(
+            &store,
+            "broken",
+            VIEW,
+            &[terminal(RunOutcome::Finished), provider(synthetic_user())],
+        )
+        .await,
     );
     set_payload(
         "broken",
@@ -282,16 +304,22 @@ async fn deep_activity_payloads_and_recursive_parse_failures_preserve_fence_poli
 
 #[tokio::test]
 async fn secondary_schema_failure_does_not_fence_the_primary_or_materialize_a_missing_chat() {
+    tokio::task::LocalSet::new()
+        .run_until(check_secondary_schema_failure())
+        .await;
+}
+
+async fn check_secondary_schema_failure() {
     let temp = tempfile::tempdir().unwrap();
     let store = store(temp.path());
     let view = transcript_view_id(VIEW).unwrap();
     let missing = store.last_run_outcome("missing", &view).await.unwrap_err();
     assert!(matches!(
         missing.downcast_ref(),
-        Some(LedgerError::ViewNotInitialized { .. })
+        Some(LedgerAdmissionError::UnknownChat)
     ));
     assert!(!temp.path().join("missing").exists());
-    initialize(&store, "chat", VIEW, &[terminal(RunOutcome::Finished)]);
+    let _pin = initialize(&store, "chat", VIEW, &[terminal(RunOutcome::Finished)]).await;
     let db = Connection::open(temp.path().join("chat/ledger.sqlite")).unwrap();
     db.execute(
         "ALTER TABLE transcript_rows RENAME TO renamed_rows",

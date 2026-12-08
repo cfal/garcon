@@ -1,11 +1,9 @@
-//! `Bun.which`: the path of an executable on the PATH the process started with.
+//! The path of an executable on the PATH the process started with.
 //!
-//! No TypeScript file is ported here. The original calls the Bun API directly
-//! to learn whether a provider CLI is installed and where (`Bun.which
-//! ('opencode')`, and the same for every other CLI), so the lookup lives once
-//! here for every integration. The behavior is the one Bun 1.4.3 showed on
-//! generated PATH layouts on Linux as an unprivileged user;
-//! `tests/integration/which_oracle.rs` replays those layouts against this module.
+//! Provider integrations use this lookup to learn whether their CLI is
+//! installed and where. `tests/integration/which_oracle.rs` pins the rules
+//! below on synthetic Unix PATH layouts, run as an unprivileged user, with the
+//! expected answers in `tests/cases/which/matrix.jsonl`.
 //!
 //! - A name without a separator is searched on PATH, split at `:`, in order.
 //!   An empty segment is skipped; it does not stand for the working directory.
@@ -17,16 +15,14 @@
 //! - A candidate matches when it is a regular file whose owner execute bit is
 //!   set; no other permission bit is consulted. Directories, FIFOs, device
 //!   nodes, and files without that bit are skipped, and the search goes on.
-//! - `Bun.which` reads PATH from the environment the process started with and
-//!   ignores a PATH changed later through `process.env`. A worker never
-//!   changes its environment, so the live PATH is that one.
-//! - Windows is compile-checked only: Bun.which was not probed there.
+//! - The lookup reads the live PATH. A worker never changes its environment,
+//!   so that is the PATH the process started with.
+//! - Windows is compile-checked only; the case matrix runs on Unix.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-/// `Bun.which(name)`: the path of the first executable `name` on the live
-/// PATH, or `None`.
+/// The path of the first executable `name` on the live PATH, or `None`.
 pub fn which(name: &OsStr) -> Option<PathBuf> {
     let path = std::env::var_os("PATH");
     // A deleted working directory leaves nothing to join a relative entry to.
@@ -34,8 +30,8 @@ pub fn which(name: &OsStr) -> Option<PathBuf> {
     which_in(name, path.as_deref(), &cwd)
 }
 
-/// `Bun.which(name)` on the given PATH and working directory, for callers and
-/// tests that supply them.
+/// `which` on the given PATH and working directory, for callers and tests that
+/// supply them.
 pub fn which_in(name: &OsStr, path: Option<&OsStr>, cwd: &Path) -> Option<PathBuf> {
     platform::which_in(name, path, cwd)
 }
@@ -134,8 +130,8 @@ mod platform {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::path::{Path, PathBuf};
 
-    // Bun.which was not probed on Windows. This follows the lookup Windows
-    // commands get: PATH is split at `;`, a name without an extension is
+    // The Unix case matrix does not cover Windows. This follows the lookup
+    // Windows commands get: PATH is split at `;`, a name without an extension is
     // tried with each of PATHEXT, and any regular file is a match.
     const DEFAULT_PATH_EXT: &[&str] = &[".com", ".exe", ".bat", ".cmd"];
 

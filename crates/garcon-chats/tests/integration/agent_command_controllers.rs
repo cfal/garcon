@@ -346,13 +346,15 @@ async fn ready_message_commit_ordinals(
 ) -> Vec<u64> {
     let root = tempfile::tempdir().unwrap();
     let store = Rc::new(
-        TranscriptLedgerStore::new(
+        TranscriptLedgerStore::new_managed(
             root.path().to_str().unwrap(),
             TranscriptLedgerStoreOptions::default(),
         )
         .unwrap(),
     );
+    let mut pins = Vec::new();
     for chat in [SOURCE, TARGET] {
+        pins.push(store.pin_chat_for_test(chat).await.unwrap());
         store
             .initialize_current_view(
                 chat,

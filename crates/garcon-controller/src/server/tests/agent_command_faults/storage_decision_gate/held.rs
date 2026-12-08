@@ -103,7 +103,10 @@ pub(super) async fn run(
         let mut fillers = Vec::new();
         let trigger_view = if kind == IoKind::EvictionClose {
             let trigger = gate.seed(EVICTION_TRIGGER).await;
-            gate.store.close_chat(EVICTION_TRIGGER).unwrap();
+            gate.store
+                .close_chat_for_test(EVICTION_TRIGGER)
+                .await
+                .unwrap();
             Some(trigger)
         } else {
             None
@@ -122,9 +125,9 @@ pub(super) async fn run(
             }
             let b_ordinal = gate.store.high_watermark(HEALTHY_CHAT).unwrap().ordinal;
             match kind {
-                IoKind::ColdOpen => gate.store.close_chat(&chat).unwrap(),
+                IoKind::ColdOpen => gate.store.close_chat_for_test(&chat).await.unwrap(),
                 IoKind::FullCheckpoint => {
-                    gate.store.checkpoint_for_handoff(&chat).unwrap();
+                    gate.store.checkpoint_for_test(&chat).await.unwrap();
                 }
                 _ => {}
             }
@@ -267,7 +270,7 @@ pub(super) async fn run(
                     assert_last_close(&a_db, a_view.as_str());
                 }
                 IoKind::ExplicitClose => {
-                    gate.store.close_chat(&chat).unwrap();
+                    gate.store.close_chat_for_test(&chat).await.unwrap();
                     assert_last_close(&a_db, a_view.as_str());
                 }
                 IoKind::WarmWriter => {
@@ -378,11 +381,14 @@ pub(super) async fn run(
                 "counts": {"auth": counts(&auth), "ping": counts(&ping), "append": counts(&append)},
                 "probes": {"auth": auth, "ping": ping, "append": append},
             }));
-            gate.store.close_chat(&chat).unwrap();
+            gate.store.close_chat_for_test(&chat).await.unwrap();
             if kind == IoKind::EvictionClose {
-                gate.store.close_chat(EVICTION_TRIGGER).unwrap();
+                gate.store
+                    .close_chat_for_test(EVICTION_TRIGGER)
+                    .await
+                    .unwrap();
                 for filler in &fillers {
-                    gate.store.close_chat(filler).unwrap();
+                    gate.store.close_chat_for_test(filler).await.unwrap();
                 }
             }
         }
@@ -487,9 +493,9 @@ async fn stage(gate: &Gate<'_>, chat: &str, current: &TranscriptViewId) {
             data: LedgerRowData::Session { detail: session() },
         })
         .collect();
-    let result = gate
+    let staging = gate
         .store
-        .stage_view(
+        .stage_view_for_test(
             chat,
             StageViewInput {
                 view_id: view_id.clone(),
@@ -499,8 +505,12 @@ async fn stage(gate: &Gate<'_>, chat: &str, current: &TranscriptViewId) {
         )
         .await
         .unwrap();
-    assert_eq!(result.view_id, view_id);
-    assert_eq!(gate.store.high_watermark(chat).unwrap().view_id, *current);
+    let head = gate
+        .store
+        .with_pin_for_test(chat, |pinned| pinned.high_watermark(chat))
+        .await
+        .unwrap();
+    assert_eq!(head.view_id, *current);
     let database =
         Connection::open_with_flags(gate.database(chat), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     let staged: i64 = database
@@ -511,8 +521,7 @@ async fn stage(gate: &Gate<'_>, chat: &str, current: &TranscriptViewId) {
         )
         .unwrap();
     assert_eq!(staged, 4);
-    drop(database);
-    gate.store.discard_staging_view(chat, &view_id).await;
+    drop((database, staging));
 }
 
 type Answer = (Probe, Option<(u64, String)>);

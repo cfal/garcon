@@ -1,6 +1,6 @@
 [
   "Deleted transcript ledger removal failed",
-  "Ledger connection eviction failed; chat is fenced",
+  "Failed to retire idle ledger writer for evicted",
   "Passive checkpoint failed on ledger close",
-  "Transcript staging view cleanup failed"
+  "Transcript staging cleanup deferred until reopen"
 ]

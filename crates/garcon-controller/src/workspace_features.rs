@@ -49,11 +49,6 @@ use crate::{
 mod settings_broadcast;
 use settings_broadcast::SettingsBroadcast;
 
-#[cfg(test)]
-thread_local! {
-    pub(crate) static CLOSE_REVIEWS_ON_START: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
 pub struct WorkspaceFeaturesOptions<'a> {
     pub prepared_reviews: PreparedPullRequestReviews,
     pub execution: &'a ExecutionHandles,
@@ -69,6 +64,8 @@ pub struct WorkspaceFeaturesOptions<'a> {
     pub clock: Rc<dyn Clock>,
     pub project_base_path: String,
     pub search_settings: Rc<TranscriptSearchSettingsCoordinator>,
+    #[cfg(test)]
+    pub telegram_transport: Option<crate::telegram::ScriptedTransport>,
 }
 
 pub struct WorkspaceFeatures {
@@ -102,6 +99,8 @@ pub fn compose_workspace_features(
         clock,
         project_base_path,
         search_settings,
+        #[cfg(test)]
+        telegram_transport,
     } = options;
     let reviews = Rc::new(PullRequestReviewsRuntime::bind(
         prepared_reviews,
@@ -147,7 +146,16 @@ pub fn compose_workspace_features(
                 ListenerWork::Synchronous(Ok(()))
             }
         }));
-    let notifier = Rc::new(TelegramNotifier::new(telegram.bot_token()));
+    #[cfg(not(test))]
+    let notifier = TelegramNotifier::new(telegram.bot_token());
+    #[cfg(test)]
+    let notifier = match telegram_transport {
+        Some(transport) => {
+            TelegramNotifier::with_scripted_transport(telegram.bot_token(), transport)
+        }
+        None => TelegramNotifier::new(telegram.bot_token()),
+    };
+    let notifier = Rc::new(notifier);
     let tracker = AttentionTracker::attach(
         WorkspaceAttentionHost {
             settings: settings.clone(),
@@ -273,10 +281,6 @@ fn invalidated(sockets: &Rc<BrowserSockets>) -> Rc<dyn Fn(u64) -> ExecutorResult
 impl WorkspaceFeatures {
     // Review chats start only after the controller's terminal consumers are installed.
     pub fn start(&self) -> ExecutorResult<()> {
-        #[cfg(test)]
-        if CLOSE_REVIEWS_ON_START.replace(false) {
-            self.reviews.close_blocking();
-        }
         self.reviews.start()
     }
 

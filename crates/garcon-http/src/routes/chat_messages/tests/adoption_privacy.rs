@@ -23,6 +23,7 @@ use garcon_ledger::{
     },
     sqlite_operations::LedgerResult,
     store::{TranscriptLedgerStore, TranscriptReadSignal},
+    view_reader::TranscriptViewAdoption,
 };
 use indexmap::IndexMap;
 use serde_json::{Value, json};
@@ -142,9 +143,11 @@ impl Sink for Logs {
 
 #[tokio::test]
 async fn keeps_adoption_source_failures_content_free_through_route_logging_and_response() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
     let root = tempfile::tempdir().unwrap();
     let store = Rc::new(
-        TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default()).unwrap(),
+        TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default()).unwrap(),
     );
     let warnings = Rc::new(Warnings::default());
     let ports = Rc::new(SourcePorts);
@@ -157,6 +160,8 @@ async fn keeps_adoption_source_failures_content_free_through_route_logging_and_r
         logger: Some(warnings.clone()),
         clock: None,
     });
+    let key = store.register_chat_key(CHAT).unwrap();
+    let adopted_key = key.clone();
     let logs = Logs::default();
     let route_logger = Rc::new(ScopedLogger::with_sink(
         "routes:chats",
@@ -166,10 +171,13 @@ async fn keeps_adoption_source_failures_content_free_through_route_logging_and_r
     let fixture = Fixture::with_logger(
         false,
         async move |_, signal| {
-            let error = adoption
-                .ensure(CHAT, Some(TranscriptReadSignal::new(signal)))
-                .await
-                .unwrap_err();
+            let error = TranscriptViewAdoption::ensure(
+                &adoption,
+                &adopted_key,
+                Some(TranscriptReadSignal::new(signal)),
+            )
+            .await
+            .unwrap_err();
             let failure = error
                 .downcast_ref::<AgentIntegrationError>()
                 .expect("typed adoption failure");
@@ -208,10 +216,12 @@ async fn keeps_adoption_source_failures_content_free_through_route_logging_and_r
         [(
             LogMethod::Error,
             format!(
-                "[routes:chats] sessions: error reading messages for {CHAT}: Transcript adoption source failed"
+                "[routes:chats] sessions: error reading messages for {CHAT}: class=AgentIntegrationError code=TRANSCRIPT_UNAVAILABLE"
             )
         )]
     );
-    assert!(store.current_view(CHAT).unwrap().is_none());
-    store.close().unwrap();
+    assert!(store.probe_existing_pinned(&key).await.unwrap().is_none());
+    store.close_for_test().await.unwrap();
+})
+        .await;
 }

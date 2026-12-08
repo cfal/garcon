@@ -49,9 +49,6 @@ impl LedgerMetadataSource {
 
 impl MetadataTranscriptSource for LedgerMetadataSource {
     fn pin_preview(&self, chat_id: &ChatId) -> Option<super::PreviewAdmission> {
-        if !self.store.uses_managed_residency() {
-            return None;
-        }
         let key = self.store.capture_chat_key(chat_id);
         let store = self.store.clone();
         Some(Box::pin(
@@ -153,7 +150,7 @@ mod tests {
     use garcon_interface::producer::AgentEstablishedSession;
     use garcon_ledger::{
         contracts::{LedgerRowData, LedgerRowDraft, TranscriptView},
-        store::InitializeViewInput,
+        store::{InitializeViewInput, LedgerPin},
     };
     use serde_json::json;
 
@@ -168,6 +165,7 @@ mod tests {
         source: LedgerMetadataSource,
         entry: ChatRegistryEntry,
         id: ChatId,
+        pin: std::cell::RefCell<Option<LedgerPin>>,
     }
 
     impl Fixture {
@@ -180,15 +178,18 @@ mod tests {
             });
             Self {
                 source: LedgerMetadataSource::new(Rc::new(
-                    TranscriptLedgerStore::new(&root.to_string_lossy(), Default::default())
+                    TranscriptLedgerStore::new_managed(&root.to_string_lossy(), Default::default())
                         .unwrap(),
                 )),
                 entry: normalize_chat_registry_entry(entry.as_object().unwrap(), CHAT).unwrap(),
                 id: parse_chat_id(&json!(CHAT)).unwrap(),
+                pin: Default::default(),
             }
         }
 
-        fn initialize(&self) -> TranscriptView {
+        async fn initialize(&self) -> TranscriptView {
+            let pin = self.source.store.pin_chat_for_test(&self.id).await.unwrap();
+            self.pin.replace(Some(pin));
             self.source
                 .store
                 .initialize_current_view(
@@ -225,106 +226,119 @@ mod tests {
         }
     }
 
-    #[test]
-    fn does_not_materialize_an_unadopted_ledger_to_resolve_its_preview() {
-        let root = tempfile::tempdir().unwrap();
-        let fixture = Fixture::new(root.path());
-        assert!(
-            fixture
-                .source
-                .existing_view_id(&fixture.id)
-                .unwrap()
-                .is_none()
-        );
-        assert!(fixture.preview().is_none());
-        assert!(!root.path().join(CHAT).exists());
+    #[tokio::test]
+    async fn does_not_materialize_an_unadopted_ledger_to_resolve_its_preview() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let fixture = Fixture::new(root.path());
+                fixture.source.store.register_chat_key(&fixture.id).unwrap();
+                let admission = fixture.source.pin_preview(&fixture.id).unwrap();
+                assert!(admission.await.unwrap().is_none());
+                assert!(
+                    fixture
+                        .source
+                        .existing_view_id(&fixture.id)
+                        .unwrap()
+                        .is_none()
+                );
+                assert!(fixture.preview().is_none());
+                assert!(!root.path().join(CHAT).exists());
+            })
+            .await;
     }
 
-    #[test]
-    fn distinguishes_empty_and_session_only_from_an_omitted_oversized_preview() {
-        let root = tempfile::tempdir().unwrap();
-        let fixture = Fixture::new(root.path());
-        let view = fixture.initialize();
-        let assert_empty = || {
-            let preview = fixture.preview().unwrap();
-            assert_eq!(preview.first_message, "");
-            assert_eq!(preview.last_message.as_deref(), Some(""));
-            assert_eq!(preview.created_at, None);
-            assert_eq!(preview.last_activity, None);
-        };
-        assert_empty();
-        fixture.append(
-            &view,
-            LedgerRowData::Session {
-                detail: AgentEstablishedSession {
-                    agent_session_id: "synthetic-session".into(),
-                    native_session: None,
-                    native_seed_receipt: None,
-                },
-            },
-        );
-        assert_empty();
-        fixture.append(
-            &view,
-            LedgerRowData::ProviderRow {
-                message: ChatMessage::User(UserMessage {
-                    timestamp: AT.into(),
-                    content: "x".repeat(80 * 1024),
-                    images: None,
-                    metadata: None,
-                    presentation: None,
-                }),
-            },
-        );
-        assert!(fixture.preview().is_none());
-        assert_eq!(
-            fixture
-                .source
-                .existing_view_id(&fixture.id)
-                .unwrap()
-                .as_deref(),
-            Some(view.view_id.as_str())
-        );
+    #[tokio::test]
+    async fn distinguishes_empty_and_session_only_from_an_omitted_oversized_preview() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let fixture = Fixture::new(root.path());
+                let view = fixture.initialize().await;
+                let assert_empty = || {
+                    let preview = fixture.preview().unwrap();
+                    assert_eq!(preview.first_message, "");
+                    assert_eq!(preview.last_message.as_deref(), Some(""));
+                    assert_eq!(preview.created_at, None);
+                    assert_eq!(preview.last_activity, None);
+                };
+                assert_empty();
+                fixture.append(
+                    &view,
+                    LedgerRowData::Session {
+                        detail: AgentEstablishedSession {
+                            agent_session_id: "synthetic-session".into(),
+                            native_session: None,
+                            native_seed_receipt: None,
+                        },
+                    },
+                );
+                assert_empty();
+                fixture.append(
+                    &view,
+                    LedgerRowData::ProviderRow {
+                        message: ChatMessage::User(UserMessage {
+                            timestamp: AT.into(),
+                            content: "x".repeat(80 * 1024),
+                            images: None,
+                            metadata: None,
+                            presentation: None,
+                        }),
+                    },
+                );
+                assert!(fixture.preview().is_none());
+                assert_eq!(
+                    fixture
+                        .source
+                        .existing_view_id(&fixture.id)
+                        .unwrap()
+                        .as_deref(),
+                    Some(view.view_id.as_str())
+                );
+            })
+            .await;
     }
 
-    #[test]
-    fn preserves_assistant_only_title_and_uses_the_last_conversation_rows_content_or_type() {
-        let root = tempfile::tempdir().unwrap();
-        let fixture = Fixture::new(root.path());
-        let view = fixture.initialize();
-        fixture.append(
-            &view,
-            LedgerRowData::ProviderRow {
-                message: ChatMessage::Assistant(AssistantMessage {
-                    timestamp: AT.into(),
-                    content: "Stored conversation".into(),
-                    questions: None,
-                }),
-            },
-        );
-        let first = fixture.preview().unwrap();
-        fixture.append(
-            &view,
-            LedgerRowData::ProviderRow {
-                message: ChatMessage::Thinking(ThinkingMessage {
-                    timestamp: OTHER_AT.into(),
-                    content: "Synthetic reasoning".into(),
-                }),
-            },
-        );
-        let reasoning = fixture.preview().unwrap();
-        fixture.append(
-            &view,
-            LedgerRowData::ProviderRow {
-                message: ChatMessage::ToolUse(ToolUseChatMessage::Bash {
-                    timestamp: OTHER_AT.into(),
-                    tool_id: "tool".into(),
-                    command: "pwd".into(),
-                    description: None,
-                }),
-            },
-        );
-        let wire = [first, reasoning, fixture.preview().unwrap()].map(|preview| {
+    #[tokio::test]
+    async fn preserves_assistant_only_title_and_uses_the_last_conversation_rows_content_or_type() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let fixture = Fixture::new(root.path());
+                let view = fixture.initialize().await;
+                fixture.append(
+                    &view,
+                    LedgerRowData::ProviderRow {
+                        message: ChatMessage::Assistant(AssistantMessage {
+                            timestamp: AT.into(),
+                            content: "Stored conversation".into(),
+                            questions: None,
+                        }),
+                    },
+                );
+                let first = fixture.preview().unwrap();
+                fixture.append(
+                    &view,
+                    LedgerRowData::ProviderRow {
+                        message: ChatMessage::Thinking(ThinkingMessage {
+                            timestamp: OTHER_AT.into(),
+                            content: "Synthetic reasoning".into(),
+                        }),
+                    },
+                );
+                let reasoning = fixture.preview().unwrap();
+                fixture.append(
+                    &view,
+                    LedgerRowData::ProviderRow {
+                        message: ChatMessage::ToolUse(ToolUseChatMessage::Bash {
+                            timestamp: OTHER_AT.into(),
+                            tool_id: "tool".into(),
+                            command: "pwd".into(),
+                            description: None,
+                        }),
+                    },
+                );
+                let wire = [first, reasoning, fixture.preview().unwrap()].map(|preview| {
             json!({
                 "preview":{
                     "firstMessage": preview.first_message, "lastMessage": preview.last_message,
@@ -332,76 +346,83 @@ mod tests {
                 }
             })
         });
-        assert_eq!(
-            serde_json::to_string(&wire).unwrap(),
-            include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/fixtures/ledger-metadata-preview.json"
-            ))
-            .trim_end()
-        );
+                assert_eq!(
+                    serde_json::to_string(&wire).unwrap(),
+                    include_str!(concat!(
+                        env!("CARGO_MANIFEST_DIR"),
+                        "/tests/fixtures/ledger-metadata-preview.json"
+                    ))
+                    .trim_end()
+                );
+            })
+            .await;
     }
 
     #[tokio::test]
     async fn replacement_metadata_folds_the_whole_view_and_keeps_the_view_identity() {
-        let root = tempfile::tempdir().unwrap();
-        let fixture = Fixture::new(root.path());
-        std::fs::write(
-            root.path().join("chats.json"),
-            json!({"version":6,"sessions":{CHAT:&fixture.entry}}).to_string(),
-        )
-        .unwrap();
-        let registry = ChatRegistry::open(root.path()).await.unwrap();
-        let source = Rc::new(fixture.source);
-        let index = MetadataIndex::open(registry, source.clone(), Default::default()).await;
-        let mut drafts: Vec<_> = (0..450)
-            .map(|number| LedgerRowDraft {
-                at: AT.into(),
-                provider_meta: None,
-                data: LedgerRowData::ProviderRow {
-                    message: ChatMessage::Assistant(AssistantMessage {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let fixture = Fixture::new(root.path());
+                std::fs::write(
+                    root.path().join("chats.json"),
+                    json!({"version":6,"sessions":{CHAT:&fixture.entry}}).to_string(),
+                )
+                .unwrap();
+                let registry = ChatRegistry::open(root.path()).await.unwrap();
+                let source = Rc::new(fixture.source);
+                let index = MetadataIndex::open(registry, source.clone(), Default::default()).await;
+                let mut drafts: Vec<_> = (0..450)
+                    .map(|number| LedgerRowDraft {
+                        at: AT.into(),
+                        provider_meta: None,
+                        data: LedgerRowData::ProviderRow {
+                            message: ChatMessage::Assistant(AssistantMessage {
+                                timestamp: AT.into(),
+                                content: format!("Synthetic reply {number}"),
+                                questions: None,
+                            }),
+                        },
+                    })
+                    .collect();
+                drafts[1].data = LedgerRowData::ProviderRow {
+                    message: ChatMessage::User(UserMessage {
                         timestamp: AT.into(),
-                        content: format!("Synthetic reply {number}"),
-                        questions: None,
+                        content: "Synthetic first input".into(),
+                        images: None,
+                        metadata: None,
+                        presentation: None,
                     }),
-                },
+                };
+                let _pin = source.store.pin_chat_for_test(&fixture.id).await.unwrap();
+                let view = source
+                    .store
+                    .initialize_current_view(
+                        &fixture.id,
+                        InitializeViewInput {
+                            view_id: None,
+                            content_start_ordinal: 1,
+                            rows: &drafts,
+                        },
+                    )
+                    .unwrap();
+                source
+                    .replace_metadata(&index, &fixture.id, "stale-view")
+                    .await
+                    .unwrap();
+                assert!(index.get_chat_metadata(&fixture.id).is_none());
+                source
+                    .replace_metadata(&index, &fixture.id, view.view_id.as_str())
+                    .await
+                    .unwrap();
+                let entry = index.get_chat_metadata(&fixture.id).unwrap();
+                assert_eq!(
+                    entry.transcript_view_id.as_deref(),
+                    Some(view.view_id.as_str())
+                );
+                assert_eq!(entry.first_message, "Synthetic first input");
+                assert_eq!(entry.last_message, "Synthetic reply 449");
             })
-            .collect();
-        drafts[1].data = LedgerRowData::ProviderRow {
-            message: ChatMessage::User(UserMessage {
-                timestamp: AT.into(),
-                content: "Synthetic first input".into(),
-                images: None,
-                metadata: None,
-                presentation: None,
-            }),
-        };
-        let view = source
-            .store
-            .initialize_current_view(
-                &fixture.id,
-                InitializeViewInput {
-                    view_id: None,
-                    content_start_ordinal: 1,
-                    rows: &drafts,
-                },
-            )
-            .unwrap();
-        source
-            .replace_metadata(&index, &fixture.id, "stale-view")
-            .await
-            .unwrap();
-        assert!(index.get_chat_metadata(&fixture.id).is_none());
-        source
-            .replace_metadata(&index, &fixture.id, view.view_id.as_str())
-            .await
-            .unwrap();
-        let entry = index.get_chat_metadata(&fixture.id).unwrap();
-        assert_eq!(
-            entry.transcript_view_id.as_deref(),
-            Some(view.view_id.as_str())
-        );
-        assert_eq!(entry.first_message, "Synthetic first input");
-        assert_eq!(entry.last_message, "Synthetic reply 449");
+            .await;
     }
 }

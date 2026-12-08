@@ -70,8 +70,7 @@ use query::{elapsed_ms, fenced, is_abort, safe_code};
 pub trait TranscriptSearchAdoption {
     async fn ensure(
         &self,
-        chat_id: &str,
-        key: Option<&LedgerKey>,
+        key: &LedgerKey,
         signal: &CancellationToken,
     ) -> ExecutorResult<TranscriptView>;
 }
@@ -80,17 +79,11 @@ pub trait TranscriptSearchAdoption {
 impl<C> TranscriptSearchAdoption for TranscriptAdoptionService<C> {
     async fn ensure(
         &self,
-        chat_id: &str,
-        key: Option<&LedgerKey>,
+        key: &LedgerKey,
         signal: &CancellationToken,
     ) -> ExecutorResult<TranscriptView> {
         let signal = Some(TranscriptReadSignal::new(signal));
-        match key {
-            Some(key) => {
-                garcon_ledger::view_reader::TranscriptViewAdoption::ensure(self, key, signal).await
-            }
-            None => TranscriptAdoptionService::ensure(self, chat_id, signal).await,
-        }
+        garcon_ledger::view_reader::TranscriptViewAdoption::ensure(self, key, signal).await
     }
 }
 
@@ -163,7 +156,7 @@ pub struct TranscriptSearchController {
     resync_tail: RefCell<Option<Tail>>,
     chat_tails: RefCell<HashMap<String, Tail>>,
     dirty: RefCell<HashSet<String>>,
-    commit_jobs: RefCell<HashMap<String, Option<LedgerKey>>>,
+    commit_jobs: RefCell<HashMap<String, LedgerKey>>,
     ingest_pacer: IngestPacer,
     tasks: TaskTracker,
 }

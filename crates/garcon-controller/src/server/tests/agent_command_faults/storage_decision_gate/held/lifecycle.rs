@@ -99,17 +99,13 @@ pub(in super::super) fn wait_for_sqlite_hold(
 }
 
 async fn healthy_high_watermark(store: &Rc<TranscriptLedgerStore>) -> u64 {
-    let _pin = if store.uses_managed_residency() {
+    let _pin = {
         let key = store.capture_chat_key(HEALTHY_CHAT).unwrap();
-        Some(
-            store
-                .probe_existing_pinned(&key)
-                .await
-                .unwrap()
-                .expect("healthy ledger disappeared"),
-        )
-    } else {
-        None
+        store
+            .probe_existing_pinned(&key)
+            .await
+            .unwrap()
+            .expect("healthy ledger disappeared")
     };
     store.high_watermark(HEALTHY_CHAT).unwrap().ordinal
 }
@@ -192,48 +188,34 @@ async fn drain_managed_fixture(store: Rc<TranscriptLedgerStore>, root: &Path, ch
 async fn healthy_watermark_releases_the_managed_pin_before_the_trial() {
     LocalSet::new()
         .run_until(async {
-            for managed in [false, true] {
-                let dir = tempfile::tempdir().unwrap();
-                let root = dir.path().to_str().unwrap();
-                let store = Rc::new(if managed {
-                    TranscriptLedgerStore::new_managed(root, Default::default()).unwrap()
-                } else {
-                    TranscriptLedgerStore::new(root, Default::default()).unwrap()
-                });
-                let pin = if managed {
-                    let key = store.register_chat_key(HEALTHY_CHAT).unwrap();
-                    Some(store.ensure_open_pinned(&key).await.unwrap())
-                } else {
-                    None
-                };
-                store
-                    .initialize_current_view(
-                        HEALTHY_CHAT,
-                        InitializeViewInput {
-                            view_id: None,
-                            content_start_ordinal: 1,
-                            rows: &[LedgerRowDraft {
-                                at: AT.into(),
-                                provider_meta: None,
-                                data: LedgerRowData::Session { detail: session() },
-                            }],
-                        },
-                    )
-                    .unwrap();
-                drop(pin);
-                assert_eq!(store.high_watermark(HEALTHY_CHAT).is_err(), managed);
-                assert_eq!(healthy_high_watermark(&store).await, 1);
-                assert_eq!(
-                    store.high_watermark(HEALTHY_CHAT).is_err(),
-                    managed,
-                    "driver leaked a managed pin"
-                );
-                if managed {
-                    drain_managed_fixture(store, dir.path(), HEALTHY_CHAT).await;
-                } else {
-                    store.close().unwrap();
-                }
-            }
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().to_str().unwrap();
+            let store =
+                Rc::new(TranscriptLedgerStore::new_managed(root, Default::default()).unwrap());
+            let key = store.register_chat_key(HEALTHY_CHAT).unwrap();
+            let pin = store.ensure_open_pinned(&key).await.unwrap();
+            store
+                .initialize_current_view(
+                    HEALTHY_CHAT,
+                    InitializeViewInput {
+                        view_id: None,
+                        content_start_ordinal: 1,
+                        rows: &[LedgerRowDraft {
+                            at: AT.into(),
+                            provider_meta: None,
+                            data: LedgerRowData::Session { detail: session() },
+                        }],
+                    },
+                )
+                .unwrap();
+            drop(pin);
+            assert!(store.high_watermark(HEALTHY_CHAT).is_err());
+            assert_eq!(healthy_high_watermark(&store).await, 1);
+            assert!(
+                store.high_watermark(HEALTHY_CHAT).is_err(),
+                "driver leaked a managed pin"
+            );
+            drain_managed_fixture(store, dir.path(), HEALTHY_CHAT).await;
         })
         .await;
 }

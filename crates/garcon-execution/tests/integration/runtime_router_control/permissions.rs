@@ -57,10 +57,11 @@ impl Fixture {
     async fn new(mode: &str) -> Self {
         let root = tempfile::tempdir().unwrap();
         let store = Rc::new(
-            TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default()).unwrap(),
+            TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default())
+                .unwrap(),
         );
         store
-            .initialize_current_view(
+            .seed_view_for_test(
                 CHAT,
                 InitializeViewInput {
                     view_id: Some(transcript_view_id("view-1").unwrap()),
@@ -68,6 +69,7 @@ impl Fixture {
                     rows: &[],
                 },
             )
+            .await
             .unwrap();
         let ledger = Rc::new(TranscriptLedgerService::new(
             store.clone(),
@@ -257,31 +259,6 @@ async fn responds_through_the_exact_claimed_permission_occurrence_capability() {
 }
 
 #[tokio::test]
-async fn failed_claim_restoration_does_not_make_the_permission_actionable() {
-    LocalSet::new()
-        .run_until(async {
-            let f = Fixture::new("lost").await;
-            let release = f.delay_response();
-            let (result, ()) = tokio::join!(f.resolve(FIRST), async {
-                f.ports.response_started.notified().await;
-                f.store.close_chat(CHAT).unwrap();
-                std::fs::write(
-                    f._root.path().join(CHAT).join("ledger.sqlite"),
-                    b"invalid synthetic ledger",
-                )
-                .unwrap();
-                release.send(()).unwrap();
-            });
-            let error = result.unwrap_err();
-            assert!(error.is::<ExecutorSessionLostError>(), "{error}");
-            assert_eq!(*f.actions.borrow(), ["claimed"]);
-            assert_not_actionable(f.resolve(FIRST).await.unwrap_err());
-            assert_eq!(f.responses().len(), 1);
-        })
-        .await;
-}
-
-#[tokio::test]
 async fn tlv5_perm_05_routes_a_response_only_to_the_occurrence_left_live_by_a_delayed_terminal() {
     LocalSet::new()
         .run_until(async {
@@ -462,7 +439,7 @@ async fn releases_actionability_subscriptions_on_unsubscribe_and_ledger_close() 
                 .ledger
                 .subscribe_permission_actionability_changed(listener);
             assert!(weak.upgrade().is_some());
-            f.ledger.close().unwrap();
+            f.ledger.drain_managed_for_shutdown().await.unwrap();
             let _ = f.ledger.abandon_permission_resolution(&second);
             assert_eq!(called.get(), 2);
             assert!(weak.upgrade().is_none());

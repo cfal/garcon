@@ -1133,7 +1133,7 @@ async fn native_routes_cover_the_original_inventory() {
             Rc::new(
                 garcon_chats::metadata_store::ledger_transcript_source::LedgerMetadataSource::new(
                     Rc::new(
-                        garcon_ledger::store::TranscriptLedgerStore::new(
+                        garcon_ledger::store::TranscriptLedgerStore::new_managed(
                             directory,
                             Default::default(),
                         )

@@ -22,8 +22,42 @@ pub type SessionError = Rc<dyn Error>;
 pub type DeliverMessage = Rc<dyn Fn(String) -> Result<(), SessionError>>;
 pub type SessionFailed = Rc<dyn Fn(SessionError)>;
 pub type AvailabilityChanged = Rc<dyn Fn(bool)>;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub type TestSendHook = Rc<dyn Fn(&str) -> bool>;
+
+/// Faults a test installs on one session; production sessions never set them.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Default)]
+struct TestHooks {
+    absorb_send: RefCell<Option<TestSendHook>>,
+    refuse_offer: RefCell<Option<TestSendHook>>,
+    refuse_admission_once: RefCell<Option<TestSendHook>>,
+    attach_failure: RefCell<Option<SessionError>>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl TestHooks {
+    fn refuses_admission_once(&self, body: &str) -> bool {
+        let hook = self.refuse_admission_once.borrow().clone();
+        let refused = hook.is_some_and(|hook| hook(body));
+        if refused {
+            self.refuse_admission_once.take();
+        }
+        refused
+    }
+
+    fn refuses_offer(&self, body: &str) -> bool {
+        self.refuse_offer
+            .borrow()
+            .as_ref()
+            .is_some_and(|refuse| refuse(body))
+    }
+
+    fn absorbs_send(&self, body: &str) -> bool {
+        let hook = self.absorb_send.borrow().clone();
+        hook.is_some_and(|hook| hook(body))
+    }
+}
 
 pub trait SessionSocket {
     fn send(&self, encoded: String) -> Result<(), SessionError>;
@@ -94,14 +128,8 @@ pub struct MessageSession {
     options: MessageSessionOptions,
     limits: Limits,
     state: RefCell<State>,
-    #[cfg(feature = "test-support")]
-    test_send_hook: RefCell<Option<TestSendHook>>,
-    #[cfg(feature = "test-support")]
-    test_offer_hook: RefCell<Option<TestSendHook>>,
-    #[cfg(feature = "test-support")]
-    test_refuse_hook: RefCell<Option<TestSendHook>>,
     #[cfg(any(test, feature = "test-support"))]
-    test_attach_failure: RefCell<Option<SessionError>>,
+    test_hooks: TestHooks,
 }
 
 impl MessageSession {
@@ -121,14 +149,8 @@ impl MessageSession {
             options,
             limits,
             state: RefCell::default(),
-            #[cfg(feature = "test-support")]
-            test_send_hook: RefCell::default(),
-            #[cfg(feature = "test-support")]
-            test_offer_hook: RefCell::default(),
-            #[cfg(feature = "test-support")]
-            test_refuse_hook: RefCell::default(),
             #[cfg(any(test, feature = "test-support"))]
-            test_attach_failure: RefCell::default(),
+            test_hooks: TestHooks::default(),
         }))
     }
 
@@ -167,13 +189,9 @@ impl MessageSession {
     }
 
     pub fn can_admit(&self, body: &str) -> bool {
-        #[cfg(feature = "test-support")]
-        {
-            let hook = self.test_refuse_hook.borrow().clone();
-            if hook.is_some_and(|hook| hook(body)) {
-                self.test_refuse_hook.take();
-                return false;
-            }
+        #[cfg(any(test, feature = "test-support"))]
+        if self.test_hooks.refuses_admission_once(body) {
+            return false;
         }
         let bytes = body.len();
         let state = self.state.borrow();
@@ -230,13 +248,8 @@ impl MessageSession {
     }
 
     pub fn offer(self: &Rc<Self>, body: String) -> bool {
-        #[cfg(feature = "test-support")]
-        if self
-            .test_offer_hook
-            .borrow()
-            .as_ref()
-            .is_some_and(|refuse| refuse(&body))
-        {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.test_hooks.refuses_offer(&body) {
             return false;
         }
         if !self.can_admit(&body) {
@@ -267,39 +280,36 @@ impl MessageSession {
     }
 
     pub fn send(self: &Rc<Self>, body: String) -> Result<(), SessionError> {
-        #[cfg(feature = "test-support")]
-        if self.failure().is_none() {
-            let hook = self.test_send_hook.borrow().clone();
-            if hook.is_some_and(|hook| hook(&body)) {
-                return Ok(());
-            }
+        #[cfg(any(test, feature = "test-support"))]
+        if self.failure().is_none() && self.test_hooks.absorbs_send(&body) {
+            return Ok(());
         }
         self.send_frame(body)
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_test_send_hook(&self, hook: TestSendHook) {
-        self.test_send_hook.replace(Some(hook));
+        self.test_hooks.absorb_send.replace(Some(hook));
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_test_offer_hook(&self, refuse: TestSendHook) {
-        self.test_offer_hook.replace(Some(refuse));
+        self.test_hooks.refuse_offer.replace(Some(refuse));
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn refuse_test_admission_once(&self, hook: TestSendHook) {
-        self.test_refuse_hook.replace(Some(hook));
+        self.test_hooks.refuse_admission_once.replace(Some(hook));
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn send_test_held(self: &Rc<Self>, body: String) -> Result<(), SessionError> {
         self.send_frame(body)
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn fail_test_attachment(&self, error: SessionError) {
-        self.test_attach_failure.replace(Some(error));
+        self.test_hooks.attach_failure.replace(Some(error));
     }
 
     fn send_frame(self: &Rc<Self>, body: String) -> Result<(), SessionError> {
@@ -351,7 +361,7 @@ impl MessageSession {
             state.socket = Some(Rc::clone(&socket));
         }
         #[cfg(any(test, feature = "test-support"))]
-        if let Some(error) = self.test_attach_failure.take() {
+        if let Some(error) = self.test_hooks.attach_failure.take() {
             return Err(error);
         }
         if let Some(changed) = &self.options.availability_changed {

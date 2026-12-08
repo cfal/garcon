@@ -321,8 +321,7 @@ impl ServerEventWiring {
         };
         let chat_id = ChatId::parse_str(chat_id)?;
         let registered = self.deps.registry.has_chat(&chat_id);
-        let managed = self.deps.ledger.has_managed_lifecycle();
-        let ledger_key = (registered && managed)
+        let ledger_key = registered
             .then(|| self.deps.ledger.capture_chat_key(&chat_id))
             .transpose()?;
         if let TranscriptCommitEvent::Rows { rows, .. } = event.as_ref()
@@ -392,7 +391,7 @@ impl ServerEventWiring {
                 drop(
                     self.queue
                         .schedule(&chat_id, "chat activity publication", async move {
-                            if managed && !wiring.is_current(&chat, ledger_key.as_ref()) {
+                            if !wiring.is_current(&chat, ledger_key.as_ref()) {
                                 return Ok(());
                             }
                             if wiring.deps.registry.has_chat(&chat)
@@ -421,7 +420,7 @@ impl ServerEventWiring {
                             if let Some(reply) = reply {
                                 let _ = reply.await;
                             }
-                            if managed && !wiring.is_current(&chat, key.as_ref()) {
+                            if !wiring.is_current(&chat, key.as_ref()) {
                                 return Ok(());
                             }
                             wiring.publish_activity(&chat)
@@ -430,7 +429,7 @@ impl ServerEventWiring {
                 let wiring = Rc::clone(self);
                 let chat = chat_id.clone();
                 drop(self.queue.track("chat activity recovery", async move {
-                    if managed && !wiring.is_current(&chat, ledger_key.as_ref()) {
+                    if !wiring.is_current(&chat, ledger_key.as_ref()) {
                         return Ok(());
                     }
                     if let Some(apply) =
@@ -614,16 +613,12 @@ impl ServerEventWiring {
 
     fn is_current(&self, chat_id: &ChatId, key: Option<&LedgerKey>) -> bool {
         self.deps.registry.has_chat(chat_id)
-            && if self.deps.ledger.has_managed_lifecycle() {
-                key.is_some_and(|key| {
-                    self.deps
-                        .ledger
-                        .capture_chat_key(chat_id)
-                        .is_ok_and(|current| current == *key)
-                })
-            } else {
-                true
-            }
+            && key.is_some_and(|key| {
+                self.deps
+                    .ledger
+                    .capture_chat_key(chat_id)
+                    .is_ok_and(|current| current == *key)
+            })
     }
 
     async fn pin_fanout(

@@ -8,7 +8,6 @@ async fn close_ticket(store: &TranscriptLedgerStore, ticket: &CheckoutTicket) ->
     let entry = store.take_entry(ticket).unwrap().unwrap();
     let outcome = store
         .opener()
-        .unwrap()
         .close_off_loop(ticket.key.clone(), entry)
         .outcome()
         .await;
@@ -129,7 +128,7 @@ async fn localized_reset_reopens_healthy_slots_without_reusing_an_unknown_close(
             let b_ticket = store.begin_drain_checkout(&reset, &b).unwrap();
             close_ticket(&store, &b_ticket).await.unwrap();
             let a_ticket = store.begin_drain_checkout(&reset, &a).unwrap();
-            store.opener().unwrap().panic_in_next_close();
+            store.opener().panic_in_next_close();
             let failure = close_ticket(&store, &a_ticket).await.unwrap_err();
             let cause = failure.to_string();
             let result = store.finish_ledger_reset_after_close_failures(reset, failure);
@@ -173,8 +172,7 @@ async fn only_an_explicit_physical_close_clears_a_close_failure() {
             .state
             .borrow_mut()
             .connections
-            .managed_mut()
-            .unwrap()
+            .residency
             .slot_mut(&key)
             .unwrap()
             .close_failure = Some(SharedLedgerFailure::new("synthetic close refusal".into()));
@@ -267,8 +265,7 @@ async fn shutdown_joins_a_prospect_releasing_after_partial_reset() {
                 .state
                 .borrow()
                 .connections
-                .managed()
-                .unwrap()
+                .residency
                 .slots
                 .contains_key("a")
         );

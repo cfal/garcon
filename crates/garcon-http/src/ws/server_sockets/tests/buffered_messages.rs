@@ -166,14 +166,7 @@ impl TranscriptViewAdoption for ReadyView {
         key: &'a garcon_ledger::store::LedgerKey,
         signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
-        self.ensure_unmanaged(key.chat_id(), signal)
-    }
-
-    fn ensure_unmanaged<'a>(
-        &'a self,
-        chat_id: &'a str,
-        signal: Option<TranscriptReadSignal<'a>>,
-    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+        let chat_id = key.chat_id();
         Box::pin(async move {
             if signal.is_some() && !self.reloadable {
                 let hold = self.reload_hold.borrow_mut().take();
@@ -284,7 +277,7 @@ impl ChatFixture {
     async fn stop(self) {
         self.browser.stop().await;
         self.metadata.close().await;
-        self.store.close().unwrap();
+        self.ledger.drain_managed_for_shutdown().await.unwrap();
     }
 }
 
@@ -304,7 +297,7 @@ async fn chat_fixture(reloadable: bool, reload_hold: Option<ReloadHold>) -> Chat
     .unwrap();
     let registry = ChatRegistry::open(root.path()).await.unwrap();
     let store = Rc::new(
-        TranscriptLedgerStore::new(
+        TranscriptLedgerStore::new_managed(
             &root.path().join("ledger").to_string_lossy(),
             Default::default(),
         )
@@ -325,7 +318,7 @@ async fn chat_fixture(reloadable: bool, reload_hold: Option<ReloadHold>) -> Chat
         .into_iter()
         .collect();
     store
-        .initialize_current_view(
+        .seed_view_for_test(
             CHAT,
             InitializeViewInput {
                 view_id: Some(transcript_view_id(VIEW).unwrap()),
@@ -333,6 +326,7 @@ async fn chat_fixture(reloadable: bool, reload_hold: Option<ReloadHold>) -> Chat
                 rows: &rows,
             },
         )
+        .await
         .unwrap();
     let ledger = Rc::new(TranscriptLedgerService::new(
         store.clone(),
@@ -517,7 +511,8 @@ async fn reload_survives_fault(site: &'static str, cutover_committed: bool) {
         drop(armed);
         let ledger = &fixture.ledger;
         let store = &fixture.store;
-        let view = store.current_view(CHAT).unwrap().unwrap().view_id;
+        let view = store.with_pin_for_test(CHAT, |pinned| pinned.current_view(CHAT))
+.await.unwrap().unwrap().view_id;
         assert_eq!(view.as_str() != VIEW, cutover_committed);
         if !cutover_committed {
             assert_eq!(store.retained_staging_count_for_test(CHAT), 0, "staging view retained");
@@ -535,7 +530,8 @@ async fn reload_survives_fault(site: &'static str, cutover_committed: bool) {
                 }),
                 provider_meta: None,
             }] }).unwrap();
-            let stored = store.page(CHAT, &view, 10, None).unwrap();
+            let stored = store.with_pin_for_test(CHAT, |pinned| pinned.page(CHAT, &view, 10, None))
+.await.unwrap();
             assert!(stored.rows.iter().any(|row| matches!(&row.data,
                 LedgerRowData::ProviderRow { message: ChatMessage::Assistant(message) }
                     if message.content == "Synthetic row after failure")));

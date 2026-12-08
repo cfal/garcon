@@ -91,6 +91,9 @@ async fn publishes_working_directory_notice_and_idle_phase_before_reporting_fail
             )
             .await;
             assert!(queue.set(fixture.wiring.queue.clone()).is_ok());
+            fixture
+                .pin
+                .replace(Some(fixture.store.pin_chat_for_test(CHAT).await.unwrap()));
             fixture.store.initialize_current_view(CHAT, InitializeViewInput {
                 view_id: Some(view),
                 content_start_ordinal: 1,
@@ -164,7 +167,7 @@ async fn queues_a_dispatch_failure_behind_a_notice_that_has_not_dispatched_yet()
         .run_until(async {
             let workspace = tempfile::tempdir().unwrap();
             let fixture = Fixture::open(workspace.path()).await;
-            let view = fixture.initialize_empty_view();
+            let view = fixture.initialize_empty_view().await;
             append_failure_notice(&fixture.ledger, &view);
             fixture.wiring.queue_failure(
                 chat_id(CHAT).unwrap(),
@@ -208,7 +211,7 @@ async fn queued_launch_refusal_enqueues_the_committed_failure_before_drain_clean
                 |coordinator, _| Rc::new(CoordinatorReservations(coordinator.clone())),
             )
             .await;
-            fixture.initialize_empty_view();
+            fixture.initialize_empty_view().await;
             let _producer = fixture.ledger.open_producer(CHAT, "shell").unwrap();
             let _terminal_commit = fixture.coordinator.subscribe_run_ended_committed(fixture.ledger.as_ref());
             let (entered, dispatched) = oneshot::channel();
@@ -264,7 +267,7 @@ async fn queues_a_settlement_failure_behind_a_notice_that_has_not_dispatched_yet
         .run_until(async {
             let workspace = tempfile::tempdir().unwrap();
             let fixture = Fixture::open(workspace.path()).await;
-            let view = fixture.initialize_empty_view();
+            let view = fixture.initialize_empty_view().await;
             let chat = chat_id(CHAT).unwrap();
             append_failure_notice(&fixture.ledger, &view);
             fixture.wiring.schedule_processing(&chat);
@@ -297,7 +300,7 @@ async fn stop_outcome_precedes_the_terminal_but_its_final_phase_waits_for_termin
         .run_until(async {
             let workspace = tempfile::tempdir().unwrap();
             let fixture = Fixture::open_with_ledger_interrupts(workspace.path()).await;
-            fixture.initialize_empty_view();
+            fixture.initialize_empty_view().await;
             fixture.accept_run().await;
             let initial_turn = TurnIdentity {
                 turn_id: Some(TURN.into()),
@@ -429,7 +432,7 @@ async fn interrupted_terminal_keeps_its_phase_when_a_successor_activates_before_
         .run_until(async {
             let workspace = tempfile::tempdir().unwrap();
             let fixture = Fixture::open(workspace.path()).await;
-            fixture.initialize_empty_view();
+            fixture.initialize_empty_view().await;
             fixture.agents.events().track_turn(CHAT, &TurnEventMetadata {
                 turn_id: Some(TURN.into()),
                 ..Default::default()
@@ -498,7 +501,7 @@ async fn assert_interrupted_terminal_clears_processing(stop_requested: bool) {
                 |coordinator, _| Rc::new(CoordinatorReservations(coordinator.clone())),
             )
             .await;
-            fixture.initialize_empty_view();
+            fixture.initialize_empty_view().await;
             fixture
                 .coordinator
                 .reserve_direct_turn(
@@ -784,7 +787,7 @@ async fn queues_processing_and_stop_after_the_committed_prefix_but_before_later_
                 let workspace = tempfile::tempdir().unwrap();
                 let fixture = Fixture::open(workspace.path()).await;
                 let chat = chat_id(CHAT).unwrap();
-                let view = fixture.initialize_empty_view();
+                let view = fixture.initialize_empty_view().await;
                 let append = |client_message_id| {
                     fixture
                         .ledger
@@ -928,20 +931,22 @@ async fn broadcasts_a_view_replacement_before_rows_from_the_replacement_producer
                 ..Default::default()
             })
             .await;
-            let old = fixture
-                .store
-                .initialize_current_view(
+            fixture
+                .pin
+                .replace(Some(fixture.store.pin_chat_for_test(CHAT).await.unwrap()));
+            let old = fixture.store.initialize_current_view(
                     CHAT,
                     InitializeViewInput {
                         view_id: Some(transcript_view_id("original").unwrap()),
                         content_start_ordinal: 1,
                         rows: &[],
                     },
-                )
-                .unwrap();
-            let replacement = fixture
+                ).unwrap();
+            fixture.pin.take();
+            fixture.ledger.close_producer(CHAT).unwrap();
+            let mut replacement = fixture
                 .store
-                .stage_view(
+                .stage_view_for_test(
                     CHAT,
                     StageViewInput {
                         view_id: transcript_view_id("replacement").unwrap(),
@@ -951,10 +956,12 @@ async fn broadcasts_a_view_replacement_before_rows_from_the_replacement_producer
                 )
                 .await
                 .unwrap();
-            fixture
+            let replaced = fixture
                 .ledger
-                .replace_current_view(CHAT, &old.view_id, &replacement.view_id)
+                .replace_managed_current_view(&mut replacement, &fixture.store.pin_chat_for_test(CHAT).await.unwrap())
                 .unwrap();
+            fixture.pin.replace(Some(fixture.store.pin_chat_for_test(CHAT).await.unwrap()));
+            assert_ne!(replaced.view_id, old.view_id);
             timeout(WAIT, entered).await.unwrap().unwrap();
             fixture
                 .ledger
@@ -1003,10 +1010,12 @@ async fn reload_captures_its_replacement_without_waiting_for_rows_behind_its_rep
         .run_until(async {
             let workspace = tempfile::tempdir().unwrap();
             let fixture = Fixture::open(workspace.path()).await;
-            let old = fixture.initialize_empty_view();
-            let replacement = fixture
+            let old = fixture.initialize_empty_view().await;
+            fixture.pin.take();
+            fixture.ledger.close_producer(CHAT).unwrap();
+            let mut replacement = fixture
                 .store
-                .stage_view(
+                .stage_view_for_test(
                     CHAT,
                     StageViewInput {
                         view_id: transcript_view_id("replacement").unwrap(),
@@ -1016,10 +1025,17 @@ async fn reload_captures_its_replacement_without_waiting_for_rows_behind_its_rep
                 )
                 .await
                 .unwrap();
-            fixture
+            let replacement = fixture
                 .ledger
-                .replace_current_view(CHAT, &old, &replacement.view_id)
+                .replace_managed_current_view(
+                    &mut replacement,
+                    &fixture.store.pin_chat_for_test(CHAT).await.unwrap(),
+                )
                 .unwrap();
+            fixture
+                .pin
+                .replace(Some(fixture.store.pin_chat_for_test(CHAT).await.unwrap()));
+            assert_ne!(replacement.view_id, old);
             let (replied, reply) = oneshot::channel();
             let fanout =
                 fixture

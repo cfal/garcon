@@ -85,11 +85,13 @@ impl TelegramSettingsStore {
     }
 
     pub async fn open(config_dir: &str, clock: Rc<dyn Clock>) -> Result<Self, BoxError> {
-        let writer: Rc<dyn AtomicJsonWriter<NotificationSecretsSnapshot>> =
-            Rc::new(JsonFileStore::default());
-        #[cfg(feature = "test-support")]
-        let writer = testing::next_writer().unwrap_or(writer);
-        Self::open_with(config_dir, clock, random_link_code, writer).await
+        Self::open_with(
+            config_dir,
+            clock,
+            random_link_code,
+            Rc::new(JsonFileStore::default()),
+        )
+        .await
     }
 
     async fn open_with(
@@ -375,24 +377,23 @@ async fn read(path: &str) -> Result<NotificationSecretsSnapshot, BoxError> {
 pub mod testing {
     use std::{cell::RefCell, rc::Rc};
 
+    use garcon_js::Clock;
     use tokio::sync::oneshot;
 
     use garcon_base::json_file_store::AtomicWriteFailure;
 
-    use super::{AtomicJsonWriter, JsonFileStore, NotificationSecretsSnapshot};
+    use super::{
+        AtomicJsonWriter, BoxError, JsonFileStore, NotificationSecretsSnapshot,
+        TelegramSettingsStore, random_link_code,
+    };
 
-    thread_local! {
-        static NEXT_WRITER: RefCell<Option<Rc<dyn AtomicJsonWriter<NotificationSecretsSnapshot>>>> =
-            const { RefCell::new(None) };
-    }
-
-    pub(super) fn next_writer() -> Option<Rc<dyn AtomicJsonWriter<NotificationSecretsSnapshot>>> {
-        NEXT_WRITER.with_borrow_mut(Option::take)
-    }
-
-    /// Makes the next store `open` creates write through `gate`.
-    pub fn gate_next_store(gate: Rc<WriteGate>) {
-        NEXT_WRITER.with_borrow_mut(|next| *next = Some(gate));
+    /// Opens a store as `open` does, writing through `gate`.
+    pub async fn open_gated(
+        config_dir: &str,
+        clock: Rc<dyn Clock>,
+        gate: Rc<WriteGate>,
+    ) -> Result<TelegramSettingsStore, BoxError> {
+        TelegramSettingsStore::open_with(config_dir, clock, random_link_code, gate).await
     }
 
     pub struct WriteGate {
