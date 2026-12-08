@@ -5,8 +5,9 @@ use rusqlite::{Connection, params};
 use crate::{
     codec::{EncodedLedgerDraft, materialize_staged_row},
     connection_setup::view_record,
-    contracts::{LedgerRowDraft, TranscriptViewId},
+    contracts::{LedgerRow, LedgerRowDraft, TranscriptViewId},
     errors::LedgerError,
+    input_composition::ResendCache,
     sqlite_operations::{LedgerResult, as_error, run_transaction},
 };
 
@@ -18,6 +19,7 @@ use super::{
 pub(crate) struct Batch {
     first_ordinal: u64,
     rows: Vec<OwnedDraft>,
+    materialized: Vec<LedgerRow>,
 }
 
 struct OwnedDraft {
@@ -35,11 +37,12 @@ impl Batch {
     ) -> LedgerResult<Self> {
         let first_ordinal = *cursor as u64 + 1;
         let mut rows = Vec::new();
+        let mut materialized = Vec::new();
         let mut units = 0;
         while *cursor < drafts.len() && rows.len() < BULK_WRITE_ROWS && units < BULK_WRITE_BYTES {
             let draft = &drafts[*cursor];
             let row = encode_draft(draft, client_ids)?;
-            materialize_staged_row(
+            let materialized_row = materialize_staged_row(
                 view,
                 *cursor as u64 + 1,
                 draft,
@@ -47,6 +50,7 @@ impl Batch {
                 row.user_input.as_ref(),
             )
             .map_err(as_error)?;
+            materialized.push(materialized_row);
             units += garcon_js::utf16::len(&row.encoded.payload_json);
             rows.push(OwnedDraft {
                 kind: draft.data.kind(),
@@ -58,6 +62,7 @@ impl Batch {
         Ok(Self {
             first_ordinal,
             rows,
+            materialized,
         })
     }
 
@@ -65,7 +70,8 @@ impl Batch {
         self,
         db: &Connection,
         view: &TranscriptViewId,
-    ) -> LedgerResult<((), Option<usize>)> {
+        mut resend: ResendCache,
+    ) -> LedgerResult<(ResendCache, Option<usize>)> {
         if view_record(db, view, "staging")?.is_none() {
             return Err(LedgerError::Schema("Transcript staging view was discarded".into()).into());
         }
@@ -79,8 +85,9 @@ impl Batch {
                 self.first_ordinal,
             )
         })?;
+        resend.record(view, &self.materialized);
         Ok((
-            (),
+            resend,
             Some(
                 self.rows
                     .iter()

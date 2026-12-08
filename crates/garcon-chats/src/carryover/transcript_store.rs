@@ -4,6 +4,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::Arc,
 };
 
 use garcon_base::{
@@ -15,15 +16,21 @@ use garcon_base::{
 use garcon_contract::chat_types::ChatMessage;
 use garcon_js::{Clock, SystemClock};
 use indexmap::{IndexMap, IndexSet};
-use tokio::{fs, sync::Mutex};
-use tokio_util::sync::CancellationToken;
+use tokio::{
+    fs,
+    sync::{Mutex, RwLock},
+};
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use uuid::Uuid;
 
 use crate::registry_contracts::{CarryOverMigrationQuarantine, CarryOverSegmentRef};
 
 use super::{
-    page_codec::CarryOverPageCodecError,
-    segment_types::{CarryOverSegmentIndex, CarryOverSegmentIndexError, SeedSanitationOutcome},
+    page_codec::{CarryOverPageCodecError, check_signal, decode_page_job},
+    segment_types::{
+        CarryOverPageDescriptor, CarryOverSegmentIndex, CarryOverSegmentIndexError,
+        SeedSanitationOutcome,
+    },
     segments::{archived_logical_count, carry_over_revision},
 };
 
@@ -84,6 +91,22 @@ impl From<CarryOverPageCodecError> for CarryOverStoreError {
     }
 }
 
+impl CarryOverStoreError {
+    pub(super) fn diagnostic_class(&self) -> &'static str {
+        match self {
+            Self::Aborted(_) => "aborted",
+            Self::Io(_) => "io",
+            Self::Collision(_) => "segment-collision",
+            Self::InvalidIndex(_) => "invalid-index",
+            Self::InvalidJson(_) => "invalid-json",
+            Self::Write(_) => "write",
+            Self::Page(_) => "page-codec",
+            Self::InvalidSegmentId => "invalid-segment-id",
+            Self::EmptySegment => "empty-segment",
+        }
+    }
+}
+
 pub struct PrepareCarryOverSegmentRequest<'a> {
     pub operation_id: &'a str,
     pub id: &'a str,
@@ -140,6 +163,8 @@ struct Store {
     writer_root_counts: RefCell<IndexMap<String, usize>>,
     root_state_lock: Mutex<()>,
     pending_releases: RefCell<Vec<String>>,
+    page_reads: TaskTracker,
+    page_handles: Arc<RwLock<()>>,
 }
 
 impl CarryOverTranscriptStore {
@@ -156,6 +181,8 @@ impl CarryOverTranscriptStore {
             writer_root_counts: RefCell::default(),
             root_state_lock: Mutex::new(()),
             pending_releases: RefCell::default(),
+            page_reads: TaskTracker::new(),
+            page_handles: Arc::default(),
         }))
     }
 
@@ -199,6 +226,31 @@ impl CarryOverTranscriptStore {
 
     pub fn writer_roots(&self) -> IndexSet<String> {
         self.0.writer_root_counts.borrow().keys().cloned().collect()
+    }
+
+    pub async fn drain_page_reads(&self) {
+        self.0.page_reads.close();
+        self.0.page_reads.wait().await;
+    }
+
+    pub(super) async fn decode_page(
+        &self,
+        path: &Path,
+        page: &CarryOverPageDescriptor,
+        signal: Option<&CancellationToken>,
+    ) -> Result<Vec<ChatMessage>, CarryOverPageCodecError> {
+        check_signal(signal)?;
+        let handle_guard = self.0.page_handles.clone().read_owned().await;
+        if self.0.page_reads.is_closed() {
+            return Err(LockAborted.into());
+        }
+        decode_page_job(
+            path,
+            page,
+            signal,
+            (self.0.page_reads.token(), handle_guard),
+        )
+        .await
     }
 
     fn segment_dir(&self, id: &str) -> PathBuf {

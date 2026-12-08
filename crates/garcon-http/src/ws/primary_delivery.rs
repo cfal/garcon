@@ -141,10 +141,14 @@ impl PrimarySocketDelivery {
     pub(crate) fn publish(&self, topic: BroadcastTopic, payload: &Bytes) -> isize {
         let mut sent = 0_isize;
         let mut queued = false;
-        for peer in self.peers.borrow().values() {
-            if !peer.topics.borrow().contains(&topic) {
-                continue;
-            }
+        let peers: Vec<_> = self
+            .peers
+            .borrow()
+            .values()
+            .filter(|peer| peer.topics.borrow().contains(&topic))
+            .cloned()
+            .collect();
+        for peer in peers {
             match peer.send(payload.clone()) {
                 SendResult::Sent(bytes) => {
                     sent = sent.saturating_add(isize::try_from(bytes).unwrap_or(isize::MAX))
@@ -180,10 +184,15 @@ mod tests {
         deliveries: RefCell<Vec<Bytes>>,
         close: Cell<Option<BrowserClose>>,
         on_close: RefCell<Option<Box<dyn FnOnce()>>>,
+        on_send: RefCell<Option<Box<dyn FnOnce()>>>,
     }
 
     impl PrimaryTransport for FixtureWire {
         fn send(&self, payload: Bytes) -> SendResult {
+            let on_send = self.on_send.borrow_mut().take();
+            if let Some(on_send) = on_send {
+                on_send();
+            }
             self.deliveries.borrow_mut().push(payload.clone());
             if self.immediate.get() {
                 return SendResult::Sent(payload.len());
@@ -235,6 +244,27 @@ mod tests {
             username: "synthetic-owner".into(),
             expires_at_ms: 60_000,
         })
+    }
+
+    #[test]
+    fn publishing_allows_transport_to_remove_a_peer_reentrantly() {
+        let admission = WebSocketAdmissionController::new(2).unwrap();
+        let delivery = Rc::new(PrimarySocketDelivery::new(1024));
+        let (first, first_wire) = attach(&delivery, &admission, 1);
+        let (second, second_wire) = attach(&delivery, &admission, 2);
+        assert!(first.subscribe(CHAT_TOPIC));
+        assert!(second.subscribe(CHAT_TOPIC));
+        let owner = delivery.clone();
+        *first_wire.on_send.borrow_mut() = Some(Box::new(move || {
+            assert!(owner.remove(Uuid::from_u128(2)).is_some());
+        }));
+
+        assert_eq!(
+            delivery.publish(CHAT_TOPIC, &Bytes::from_static(b"event")),
+            -1
+        );
+        assert!(!second.is_open());
+        assert!(second_wire.deliveries.borrow().is_empty());
     }
 
     #[test]

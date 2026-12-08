@@ -61,8 +61,10 @@ impl CarryOverGarbageCollector {
             }
             collector.scheduled.borrow_mut().take();
             if let Err(error) = collector.sweep().await {
-                create_logger("chats:carryover-gc")
-                    .warn(&format!("scheduled sweep failed: {error}"));
+                create_logger("chats:carryover-gc").warn(&format!(
+                    "Carryover sweep failed: stage=scheduled class={}",
+                    error.diagnostic_class(),
+                ));
             }
         });
     }
@@ -76,6 +78,7 @@ impl CarryOverGarbageCollector {
     pub async fn drain(&self) {
         self.tasks.close();
         self.tasks.wait().await;
+        self.deps.store.drain_page_reads().await;
     }
 
     pub async fn sweep(&self) -> Result<(), CarryOverStoreError> {

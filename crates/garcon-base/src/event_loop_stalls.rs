@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use garcon_js::{math_round, performance_now_ms, timer_delay};
+use garcon_js::{math_round, performance_now_ms};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -217,7 +217,11 @@ impl ActivityTracker {
     ) -> impl Fn() + 'static {
         let interval_ms = options.interval_ms.unwrap_or(SAMPLE_INTERVAL_MS);
         let threshold_ms = options.threshold_ms.unwrap_or(STALL_REPORT_THRESHOLD_MS);
-        let interval = timer_delay(interval_ms);
+        let interval = Duration::try_from_secs_f64(interval_ms / 1000.0)
+            .ok()
+            .filter(|interval| !interval.is_zero())
+            .unwrap_or(Duration::from_millis(1));
+        let interval_ms = interval.as_secs_f64() * 1000.0;
         let tracker = Rc::clone(self);
         let expected = Rc::new(Cell::new((self.now_ms)() + interval_ms));
         let on_stall = Rc::new(on_stall);

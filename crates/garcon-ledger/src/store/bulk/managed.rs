@@ -4,7 +4,8 @@ use garcon_base::{event_loop::yield_to_event_loop, log::Logger, panic_containmen
 
 use crate::{
     blocking_store::OpenFailure,
-    connection_setup::{rehydrate_connection, restore_checked_out_writer},
+    connection_setup::{rehydrate_checked_out_connection, restore_checked_out_writer},
+    errors::transcript_failure_metadata,
     failure_fences::{ReadFence, StagedWriteError, staged_write_error},
     sqlite_operations::{run_transaction, with_warm_writer_io},
     staging_views::{Batch, delete_staging_batch},
@@ -18,6 +19,7 @@ use super::{
 #[must_use = "dropping an unpromoted staging receipt schedules keyed rollback"]
 pub struct ManagedStagedView {
     stage: Option<Stage>,
+    resend: Option<Box<ResendCache>>,
 }
 
 struct Stage {
@@ -126,9 +128,11 @@ impl Stage {
                     Some(LedgerError::BulkOperationAbandoned { .. })
                 )
             {
+                let metadata = transcript_failure_metadata(error.as_ref());
                 LOGGER.warn(&format!(
-                    "Transcript staging cleanup deferred until reopen for {}: {error}",
-                    self.key.chat_id()
+                    "Transcript staging cleanup deferred until reopen: chatId={} viewId={} class={} code={}",
+                    self.key.chat_id(), self.view.view_id.as_str(), metadata.name,
+                    metadata.code.unwrap_or("UNKNOWN"),
                 ));
             }
         })
@@ -151,21 +155,21 @@ impl Stage {
         rows: &[LedgerRowDraft],
         signal: Option<TranscriptReadSignal<'_>>,
         check: &impl Fn() -> LedgerResult<()>,
-    ) -> LedgerResult<()> {
+    ) -> LedgerResult<ResendCache> {
         let mut client_ids = HashSet::new();
         let mut cursor = 0;
+        let mut resend = ResendCache::new_view(&self.view.view_id);
         while cursor < rows.len() {
             check_work(signal, check)?;
             let batch = Batch::encode(&self.view.view_id, rows, &mut cursor, &mut client_ids)?;
-            if self
-                .run_batch(signal, check, move |db, view| batch.insert(db, view))
+            resend = self
+                .run_batch(signal, check, move |db, view| {
+                    batch.insert(db, view, resend)
+                })
                 .await?
-                .is_none()
-            {
-                return Err(self.abandoned());
-            }
+                .ok_or_else(|| self.abandoned())?;
         }
-        Ok(())
+        Ok(resend)
     }
 
     async fn run_batch<T: Send + 'static>(
@@ -225,8 +229,9 @@ impl Stage {
         let job = tokio::task::spawn_blocking(move || {
             let mut entry = entry;
             let result = match contain_sync("ledger.staging.batch", || sql(&entry.db, &view)) {
-                Ok(result) => result
-                    .map_err(|error| staged_write_error(&mut entry, error, rehydrate_connection)),
+                Ok(result) => result.map_err(|error| {
+                    staged_write_error(&mut entry, error, rehydrate_checked_out_connection)
+                }),
                 Err(report) => {
                     report.log(&*LOGGER, "Ledger staging batch panicked");
                     Err(StagedWriteError::Storage {
@@ -299,6 +304,7 @@ impl TranscriptLedgerStore {
             &created_at,
         )?;
         Ok(ManagedStagedView {
+            resend: None,
             stage: Some(Stage {
                 store: self.clone(),
                 key: key.clone(),
@@ -364,7 +370,7 @@ impl TranscriptLedgerStore {
         let mut receipt =
             self.begin_managed_stage(key, None, requested_view, input.content_start_ordinal)?;
         drop(pin);
-        receipt.stage()?.insert(input.rows, signal, &check).await?;
+        let resend = receipt.stage()?.insert(input.rows, signal, &check).await?;
         let stage = receipt.stage()?;
         let pin = until_cancelled(signal, self.probe_existing_pinned(key))
             .await?
@@ -385,7 +391,7 @@ impl TranscriptLedgerStore {
             })?;
             entry.current = Some(promoted.clone());
             entry.next_ordinal = input.rows.len() as u64 + 1;
-            *entry.memory.resend.get_mut() = Default::default();
+            *entry.memory.resend.get_mut() = resend;
             Self::record_checkpoint_commit(entry, || 0);
             Ok(())
         })?;
@@ -412,17 +418,18 @@ impl TranscriptLedgerStore {
         self.read(key.chat_id(), |entry| {
             assert_current(entry, expected_source).map(|_| ())
         })?;
-        let receipt = self.begin_managed_stage(
+        let mut receipt = self.begin_managed_stage(
             key,
             Some(expected_source.clone()),
             input.view_id,
             input.content_start_ordinal,
         )?;
         drop(pin);
-        receipt
+        let resend = receipt
             .stage()?
             .insert(input.rows, signal, &|| Ok(()))
             .await?;
+        receipt.resend = Some(Box::new(resend));
         receipt.stage()?.check()?;
         check_work(signal, &|| Ok(()))?;
         Ok(receipt)
@@ -433,17 +440,24 @@ impl TranscriptLedgerStore {
         staged: &mut ManagedStagedView,
         pin: &LedgerPin,
     ) -> LedgerResult<TranscriptView> {
-        let stage = staged.stage()?;
-        let (_, source) = staged.replacement_source(self, pin)?;
-        let current =
-            match self.promote_replacement(stage.key.chat_id(), source, &stage.view.view_id) {
-                Ok(current) => current,
-                Err(failure) => match self.current_view_for_pin(&stage.key, pin)? {
-                    Some(current) if current.view_id == stage.view.view_id => current,
-                    _ => return Err(failure),
-                },
-            };
-        self.staging.retain(stage.key.chat_id(), source);
+        let source = staged.replacement_source(self, pin)?.1.clone();
+        let ManagedStagedView { stage, resend } = staged;
+        let stage = stage.as_ref().ok_or_else(|| {
+            LedgerError::Schema("Transcript staging receipt was already settled".into())
+        })?;
+        let current = match self.promote_replacement(
+            stage.key.chat_id(),
+            &source,
+            &stage.view.view_id,
+            resend,
+        ) {
+            Ok(current) => current,
+            Err(failure) => match self.current_view_for_pin(&stage.key, pin)? {
+                Some(current) if current.view_id == stage.view.view_id => current,
+                _ => return Err(failure),
+            },
+        };
+        self.staging.retain(stage.key.chat_id(), &source);
         let obsolete = Stage {
             store: self.clone(),
             key: stage.key.clone(),

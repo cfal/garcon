@@ -115,6 +115,7 @@ struct Runtime {
     reopened: RefCell<Vec<String>>,
     reopen_started: Notify,
     committed: Notify,
+    fail_committed: Cell<bool>,
     journal_writer: Rc<JournalWriter>,
     managed_ledger: Option<Rc<TranscriptLedgerService>>,
     producer: RefCell<Option<Rc<ProducerLease>>>,
@@ -213,12 +214,55 @@ impl HandoffRuntimePorts for Runtime {
     }
     async fn on_committed(&self, _: &str) -> ExecutionOperationResult<()> {
         self.committed.notify_one();
+        if self.fail_committed.get() {
+            return Err(DomainError::new_validation("synthetic-private-handoff")
+                .with_cause(std::io::Error::other("synthetic-private-notification-cause").into())
+                .into());
+        }
         Ok(())
     }
 }
 
 async fn service(root: &Path) -> (Rc<AgentHandoffService>, Rc<Runtime>) {
     service_with_residency(root, false).await
+}
+
+#[tokio::test]
+async fn handoff_notification_warning_excludes_error_chain_details() {
+    const CHILD: &str = "GARCON_TEST_REDACTED_HANDOFF_NOTIFICATION";
+    if std::env::var_os(CHILD).is_none() {
+        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                concat!(
+                    module_path!(),
+                    "::handoff_notification_warning_excludes_error_chain_details"
+                )
+                .strip_prefix(concat!(env!("CARGO_CRATE_NAME"), "::"))
+                .unwrap(),
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env(garcon_base::log::LOG_LEVEL_VARIABLE, "warn");
+        let output = garcon_cases::child_test::run_passing_child_test(child).await;
+        let logs = String::from_utf8_lossy(&output.stderr);
+        assert!(logs.contains("stage=notify-committed"), "{logs}");
+        assert!(
+            logs.contains("class=ValidationDomainError code=VALIDATION_FAILED"),
+            "{logs}"
+        );
+        assert!(!logs.contains("synthetic-private"), "{logs}");
+        return;
+    }
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(root.path()).await;
+            runtime.fail_committed.set(true);
+            service.notify_committed(CHAT).await;
+        })
+        .await;
 }
 
 async fn service_with_residency(
@@ -296,6 +340,7 @@ async fn service_with_residency(
         reopened: RefCell::default(),
         reopen_started: Notify::new(),
         committed: Notify::new(),
+        fail_committed: Cell::new(false),
         journal_writer,
         managed_ledger: managed.then(|| ledger.clone()),
         producer: RefCell::default(),

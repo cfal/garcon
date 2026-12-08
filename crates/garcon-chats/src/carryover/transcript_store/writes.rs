@@ -157,7 +157,10 @@ impl CarryOverTranscriptStore {
                 .0
                 .trash_dir
                 .join(format!("{id}-{}", (self.0.options.uuid)()));
-            match fs::rename(self.segment_dir(id), &trash_path).await {
+            let handles = self.0.page_handles.write().await;
+            let renamed = fs::rename(self.segment_dir(id), &trash_path).await;
+            drop(handles);
+            match renamed {
                 Ok(()) => (),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(error.into()),

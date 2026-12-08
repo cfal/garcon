@@ -178,6 +178,32 @@ impl TranscriptLedgerStore {
         through: u64,
         limit: u64,
     ) -> LedgerResult<Vec<LedgerRow>> {
+        self.replay_page(chat_id, view_id, after, through, limit, None)
+    }
+
+    /// Caps stored payload bytes as well as rows, admitting one oversized row
+    /// so callers can advance the ordinal cursor.
+    pub fn replay_rows_bounded(
+        &self,
+        chat_id: &str,
+        view_id: &TranscriptViewId,
+        after: u64,
+        through: u64,
+        limit: u64,
+        payload_bytes: usize,
+    ) -> LedgerResult<Vec<LedgerRow>> {
+        self.replay_page(chat_id, view_id, after, through, limit, Some(payload_bytes))
+    }
+
+    fn replay_page(
+        &self,
+        chat_id: &str,
+        view_id: &TranscriptViewId,
+        after: u64,
+        through: u64,
+        limit: u64,
+        payload_bytes: Option<usize>,
+    ) -> LedgerResult<Vec<LedgerRow>> {
         validate_replay_cursor(after)?;
         if !is_safe_integer(through as f64) || through < after {
             return Err(type_error(
@@ -196,7 +222,7 @@ impl TranscriptLedgerStore {
                 "SELECT {STORED_COLUMNS} FROM transcript_rows
                 WHERE view_id = ? AND ordinal > ? AND ordinal <= ? ORDER BY ordinal LIMIT ?"
             );
-            read_rows(
+            read_rows_with_budget(
                 &entry.db,
                 &sql,
                 params![
@@ -205,6 +231,7 @@ impl TranscriptLedgerStore {
                     bind_ordinal(through),
                     bind_ordinal(limit)
                 ],
+                payload_bytes,
             )
         })?;
         #[cfg(feature = "test-support")]
@@ -368,15 +395,78 @@ fn read_rows(
     sql: &str,
     args: impl rusqlite::Params,
 ) -> LedgerResult<Vec<LedgerRow>> {
+    read_rows_with_budget(db, sql, args, None)
+}
+
+fn read_rows_with_budget(
+    db: &Connection,
+    sql: &str,
+    args: impl rusqlite::Params,
+    payload_bytes: Option<usize>,
+) -> LedgerResult<Vec<LedgerRow>> {
     let mut statement = db.prepare_cached(sql).map_err(as_error)?;
-    let stored = statement
+    let mut result = Vec::new();
+    let mut bytes = 0_usize;
+    for row in statement
         .query_map(args, read_stored_row)
         .map_err(as_error)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(as_error)?;
-    stored
-        .iter()
-        .map(decode_stored_ledger_row)
-        .collect::<Result<_, _>>()
-        .map_err(as_error)
+    {
+        let row = row.map_err(as_error)?;
+        bytes = bytes.saturating_add(row.payload_json.len());
+        if !result.is_empty() && payload_bytes.is_some_and(|limit| bytes > limit) {
+            break;
+        }
+        result.push(decode_stored_ledger_row(&row)?);
+        if payload_bytes.is_some_and(|limit| bytes >= limit) {
+            break;
+        }
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft},
+        store::InitializeViewInput,
+    };
+
+    #[test]
+    fn bounded_replay_counts_utf8_payload_bytes_and_advances_past_oversized_rows() {
+        let root = tempfile::tempdir().unwrap();
+        let store =
+            TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default()).unwrap();
+        let draft = |content: String| LedgerRowDraft {
+            at: "2026-01-01T00:00:00.000Z".into(),
+            provider_meta: None,
+            data: LedgerRowData::Notice {
+                message: content,
+                detail: LedgerNoticeDetail::Other(serde_json::json!({}).into()),
+            },
+        };
+        let rows = [
+            draft("first".into()),
+            draft("\u{1f642}".repeat(128)),
+            draft("third".into()),
+        ];
+        let view = store
+            .initialize_current_view(
+                "chat",
+                InitializeViewInput {
+                    view_id: None,
+                    content_start_ordinal: 1,
+                    rows: &rows,
+                },
+            )
+            .unwrap()
+            .view_id;
+        for after in 0..3 {
+            let page = store
+                .replay_rows_bounded("chat", &view, after, 3, 512, 400)
+                .unwrap();
+            assert_eq!(page.len(), 1);
+            assert_eq!(page[0].ordinal, after + 1);
+        }
+    }
 }

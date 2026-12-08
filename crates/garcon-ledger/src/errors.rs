@@ -1,13 +1,16 @@
 use std::error::Error;
 
 use garcon_base::{
+    domain_error::as_domain_error,
     errors::{DiagnosticError, ErrorMetadata, error_metadata},
+    executor_disconnect::as_agent_call_error,
     stored_json::MalformedStoredJsonError,
 };
 use garcon_contract::{
     async_user_questions::InvalidAsyncQuestionReply, preamble_prefix::PreamblePrefixTooLong,
     template_tokens::TemplateExpansionError,
 };
+use garcon_interface::errors::AgentIntegrationError;
 use serde::Serialize;
 
 use crate::{
@@ -157,6 +160,32 @@ pub fn safe_fence_diagnostic(error: &(dyn Error + 'static)) -> SafeFenceDiagnost
             b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_'
         }),
     }
+}
+
+/// Uses typed identifiers only; erased errors can carry arbitrary content.
+pub fn transcript_failure_metadata<'a>(error: &'a (dyn Error + 'static)) -> ErrorMetadata<'a> {
+    if let Some(error) = as_domain_error(error) {
+        return ErrorMetadata::coded(error.kind.name(), error.code.as_str());
+    }
+    if let Some(error) = as_agent_call_error(error) {
+        return ErrorMetadata::coded("AgentCallError", error.code.as_str());
+    }
+    if let Some(error) = error.downcast_ref::<AgentIntegrationError>() {
+        return ErrorMetadata::coded("AgentIntegrationError", error.code.as_str());
+    }
+    if let Some(error) = error.downcast_ref::<LedgerError>() {
+        return error.diagnostic_metadata();
+    }
+    if let Some(error) = error.downcast_ref::<SqliteError>() {
+        return error.diagnostic_metadata();
+    }
+    if let Some(error) = error.downcast_ref::<QueryFailure>() {
+        return transcript_failure_metadata(error.0.as_ref());
+    }
+    if error.is::<std::io::Error>() {
+        return error_metadata(error);
+    }
+    ErrorMetadata::named("UnknownError")
 }
 
 fn cause_metadata<'a>(cause: &'a (dyn Error + 'static)) -> ErrorMetadata<'a> {
