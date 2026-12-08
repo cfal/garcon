@@ -577,9 +577,7 @@ async fn held_remote_callbacks_keep_the_two_bound_terminals_in_both_directions()
             let recorder = Recorder::install();
             let _marker = recorder.mark_controller_loop();
             let logs = Logs::default();
-            let mut resources = ControllerResources::default();
-            resources.startup_observer.store_constructor =
-                Some(Box::new(TranscriptLedgerStore::new_managed));
+            let resources = ControllerResources::default();
             let controller = Controller::start_with_resources(
                 config(root.path()),
                 async move |_| Ok(None),

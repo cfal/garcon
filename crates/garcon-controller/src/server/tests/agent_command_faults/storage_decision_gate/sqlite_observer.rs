@@ -1,10 +1,8 @@
 use std::{cell::RefCell, ffi::c_int, ptr};
 
-use garcon_ledger::{sqlite_operations::LedgerResult, storage_gate::Recorder};
 use rusqlite::Connection;
 use rusqlite::ffi::{self, sqlite3_file, sqlite3_io_methods};
 use serde::Serialize;
-use serde_json::{Value, json};
 
 use super::{Duration, Instant, thread};
 
@@ -132,57 +130,6 @@ pub(super) fn observe<T>(
 ) -> (T, Vec<FileSync>, Vec<CheckpointSpan>) {
     let (output, state) = observe_file(db, delay, work);
     (output, state.observations, state.checkpoints)
-}
-
-pub(super) fn checkpoints<T>(
-    db: &Connection,
-    work: impl FnOnce() -> T,
-) -> (T, Vec<CheckpointSpan>) {
-    let (output, state) = observe_file(db, None, work);
-    assert!(
-        state.checkpoint_started.is_none(),
-        "checkpoint lock was not released within the append"
-    );
-    (output, state.checkpoints)
-}
-
-pub(super) fn append_receipt(
-    db: &Connection,
-    recorder: &Recorder,
-    work: &mut dyn FnMut() -> LedgerResult<()>,
-) -> (LedgerResult<()>, Value) {
-    let number = |pragma| {
-        db.query_row(pragma, [], |row| row.get::<_, i64>(0))
-            .unwrap()
-    };
-    let journal: String = db
-        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
-        .unwrap();
-    let settings = json!({"journalMode": journal, "synchronous": number("PRAGMA synchronous"),
-        "autoCheckpointPages": number("PRAGMA wal_autocheckpoint"), "busyTimeoutMs": number("PRAGMA busy_timeout")});
-    let frames = || {
-        db.query_row("PRAGMA wal_checkpoint(NOOP)", [], |row| {
-            Ok([row.get::<_, i64>(0)?, row.get(1)?, row.get(2)?])
-        })
-        .unwrap()
-    };
-    let before = frames();
-    let started = Instant::now();
-    let (result, checkpoints) = checkpoints(db, work);
-    let completed = Instant::now();
-    let after = frames();
-    let spans: Vec<_> = checkpoints
-        .iter()
-        .map(|span| {
-            json!({"enteredUs": recorder.micros(span.started),
-        "exitedUs": recorder.micros(span.finished)})
-        })
-        .collect();
-    (
-        result,
-        json!({"appendStartedUs": recorder.micros(started), "appendCompletedUs": recorder.micros(completed),
-        "onLoop": recorder.on_loop(), "writerSettings": settings, "walBefore": before, "walAfter": after, "checkpointLocks": spans}),
-    )
 }
 
 fn observe_file<T>(

@@ -141,22 +141,12 @@ fn recorded_failure_reason_cases_match() {
             "/tests/cases/transport/failure-reason"
         ),
         |function, args| {
-            if function != "reasonWithStack" {
+            if function != "failureReason" {
                 return Err(CaseError::unhandled(function));
             }
             let kind = required_text(function, args.first())?;
             let message = required_text(function, args.get(1))?;
-            let stack = text(function, args.get(2))?;
-            let header = if message.is_empty() {
-                "SyntaxError".to_owned()
-            } else {
-                format!("SyntaxError: {message}")
-            };
             let reason = match kind {
-                "syntax" => failure_reason(Failure::SyntaxError {
-                    header: &header,
-                    stack,
-                }),
                 "error" => {
                     let error = std::io::Error::other(message.to_owned());
                     failure_reason(Failure::Error(&error))

@@ -5,7 +5,7 @@ use garcon_ledger::{
         LedgerCliRowNoticeDetail, LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, RunOrigin,
         RunOutcome,
     },
-    store::InitializeViewInput,
+    store::{InitializeViewInput, TranscriptLedgerStore},
 };
 use tokio::process::ChildStdout;
 use url::Url;
@@ -285,8 +285,7 @@ fn assert_same_earlier_page(expected: &Value, actual: &Value) {
     }
 }
 
-fn seed_replay_prefix(workspace: &Workspace) {
-    let store = workspace.ledger_store();
+async fn seed_replay_prefix(workspace: &Workspace) {
     let rows: Vec<_> = (1..=205)
         .map(|ordinal| LedgerRowDraft {
             at: "2026-01-01T00:00:00.000Z".into(),
@@ -303,16 +302,21 @@ fn seed_replay_prefix(workspace: &Workspace) {
             },
         })
         .collect();
-    store
-        .initialize_current_view(
-            CHAT,
-            InitializeViewInput {
-                view_id: None,
-                content_start_ordinal: 1,
-                rows: &rows,
-            },
-        )
-        .unwrap();
+    TranscriptLedgerStore::seed_on_disk_for_test(
+        workspace
+            .path("workspace/transcript-ledgers")
+            .to_str()
+            .unwrap(),
+        Default::default(),
+        CHAT,
+        InitializeViewInput {
+            view_id: None,
+            content_start_ordinal: 1,
+            rows: &rows,
+        },
+    )
+    .await
+    .unwrap();
 }
 
 // Extends the worker-crash case from executor-restart.test.ts with a live replay continuation.
@@ -323,7 +327,7 @@ async fn tlv5_replay_02_continues_the_captured_view_across_a_release_worker_rest
             let workspace = Workspace::new().await;
             let mut model = model::Model::start().await;
             model.configure(&workspace, CHAT, REMOTE).await;
-            seed_replay_prefix(&workspace);
+            seed_replay_prefix(&workspace).await;
             let (mut controller, mut worker, restart) =
                 start_remote(&workspace, controller_dials).await;
             let original_worker = worker.frame("executor-connected").await;
@@ -392,7 +396,7 @@ async fn tlv5_replay_02_continues_the_captured_view_across_a_release_worker_rest
                 failed["error"],
                 garcon_base::executor_disconnect::EXECUTOR_DISCONNECTED_MID_TURN
             );
-            let rows = workspace.ledger_store().current_rows(CHAT).unwrap();
+            let rows = workspace.ledger_rows(CHAT).await;
             let terminals: Vec<_> = rows
                 .iter()
                 .filter_map(|row| match &row.data {
@@ -471,7 +475,7 @@ async fn controller_crash_leaves_remote_turn_alive_but_fences_its_old_controller
     for controller_dials in [true, false] {
         timeout(LIMIT, async {
             let workspace = Workspace::new().await;
-            seed_replay_prefix(&workspace);
+            seed_replay_prefix(&workspace).await;
             let mut model = model::Model::start().await;
             model.configure(&workspace, CHAT, REMOTE).await;
             let (mut original, mut worker, _) = start_remote(&workspace, controller_dials).await;
@@ -533,7 +537,7 @@ async fn controller_crash_leaves_remote_turn_alive_but_fences_its_old_controller
             let before = original.get(&history_path).await;
             assert!(before["lastOrdinal"].as_u64().unwrap() > second_ordinal);
             assert_same_earlier_page(&earlier, &original.get(&earlier_path).await);
-            let before_rows = workspace.ledger_store().current_rows(CHAT).unwrap();
+            let before_rows = workspace.ledger_rows(CHAT).await;
             assert_eq!(before_rows.last().unwrap().ordinal, before["lastOrdinal"]);
             assert!(
                 !before_rows
@@ -576,10 +580,7 @@ async fn controller_crash_leaves_remote_turn_alive_but_fences_its_old_controller
             assert_eq!(history["transcriptViewId"], before["transcriptViewId"]);
             assert_eq!(history["messages"], before["messages"]);
             assert_eq!(history["lastOrdinal"], before["lastOrdinal"]);
-            assert_eq!(
-                workspace.ledger_store().current_rows(CHAT).unwrap(),
-                before_rows
-            );
+            assert_eq!(workspace.ledger_rows(CHAT).await, before_rows);
             assert_same_earlier_page(&earlier, &restarted.get(&earlier_path).await);
 
             await_remote_status(&restarted, |entry| entry["bulk"]["availability"] == "ready").await;
@@ -621,14 +622,11 @@ async fn controller_crash_leaves_remote_turn_alive_but_fences_its_old_controller
             assert_eq!(continued["messages"].as_array().unwrap(), &tail);
             model.assert_idle();
             let before_release = restarted.get(&history_path).await;
-            let before_release_rows = workspace.ledger_store().current_rows(CHAT).unwrap();
+            let before_release_rows = workspace.ledger_rows(CHAT).await;
             held.finish(DETACHED_ANSWER);
             await_native_answer(&native_session).await;
             assert_eq!(restarted.get(&history_path).await, before_release);
-            assert_eq!(
-                workspace.ledger_store().current_rows(CHAT).unwrap(),
-                before_release_rows
-            );
+            assert_eq!(workspace.ledger_rows(CHAT).await, before_release_rows);
 
             let reloaded = loop {
                 let result = browser.reload("reload-detached-answer").await;

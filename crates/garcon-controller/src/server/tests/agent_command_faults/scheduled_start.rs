@@ -47,13 +47,15 @@ async fn installs_terminal_consumers_before_scheduled_producers_start() {
             config.auth_disabled = true;
             let base = root.path().to_str().unwrap().to_owned();
             config.project_base_path = base.clone();
-            let store = TranscriptLedgerStore::new(
-                &PathBuf::from(&config.workspace_dir)
-                    .join("transcript-ledgers")
-                    .to_string_lossy(),
-                Default::default(),
-            )
-            .unwrap();
+            let store = Rc::new(
+                TranscriptLedgerStore::new_managed(
+                    &PathBuf::from(&config.workspace_dir)
+                        .join("transcript-ledgers")
+                        .to_string_lossy(),
+                    Default::default(),
+                )
+                .unwrap(),
+            );
             let local = Rc::new(Local::new(base, &provider));
             let clock = Rc::new(ManualClock::new(fire_at - 1));
             let (resumed, launch) = oneshot::channel();
@@ -64,7 +66,7 @@ async fn installs_terminal_consumers_before_scheduled_producers_start() {
             let turn = Rc::new(RefCell::new(None));
             let observed = turn.clone();
             let mut resources = ControllerResources::default();
-            resources.clock.replace(clock.clone());
+            resources.test.clock.replace(clock.clone());
             let controller = Controller::start_with_resources(
                 config,
                 async move |_| {
@@ -80,7 +82,11 @@ async fn installs_terminal_consumers_before_scheduled_producers_start() {
                     let run = timeout(WAIT, launch).await??;
                     timeout(WAIT, async {
                         loop {
-                            if fixture_rows(&store, CHAT).unwrap().iter().any(|row| {
+                            let rows = store
+                                .with_pin_for_test(CHAT, |pinned| pinned.current_rows(CHAT))
+                                .await
+                                .unwrap();
+                            if rows.iter().any(|row| {
                                 matches!(
                                     &row.data,
                                     LedgerRowData::RunEnded {
@@ -95,7 +101,7 @@ async fn installs_terminal_consumers_before_scheduled_producers_start() {
                         }
                     })
                     .await?;
-                    store.close()?;
+                    store.close_for_test().await?;
                     observed.replace(Some(run));
                     bind_listener(config).await
                 },

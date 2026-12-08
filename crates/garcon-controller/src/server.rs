@@ -9,6 +9,8 @@ mod reverse_cli_startup_test;
 #[cfg(test)]
 mod rollback_fixture;
 mod runtime_environment;
+#[cfg(test)]
+mod test_hooks;
 
 use std::cell::Cell;
 use std::error::Error;
@@ -75,7 +77,7 @@ use garcon_stores::auth::token::AuthTokens;
 use garcon_stores::chat_canvas::store::CanvasStore;
 use garcon_stores::executors::config_store::ExecutorConfigStore;
 use garcon_stores::telegram_settings_store::TelegramSettingsStore;
-use garcon_stores::tickets::{service::TicketServiceOptions, setup::prepare_tickets};
+use garcon_stores::tickets::service::TicketServiceOptions;
 use tokio_util::sync::CancellationToken;
 
 use self::catalog_configuration::CatalogConfiguration;
@@ -83,7 +85,7 @@ use self::cleanup::{ControllerResources, LedgerRetirement, RunningListener};
 use super::chat_surface::{ChatSurfaceOptions, start_chat_surface};
 use super::config::{ServerBinary, ServerConfig, help_text};
 use super::provider_configuration::{ProviderConfiguration, ProviderProfiles};
-use super::pull_request_reviews::setup_worker::{PullRequestReviewsRuntime, prepare_reviews};
+use super::pull_request_reviews::setup_worker::PullRequestReviewsRuntime;
 use super::scheduled_prompts::{ScheduledPromptDeps, ScheduledPrompts};
 use super::workspace_features::{WorkspaceFeaturesOptions, compose_workspace_features};
 use super::workspace_lease::{ControllerLease, acquire_controller_lease};
@@ -93,6 +95,8 @@ pub use super::provider_configuration::LocalCredentials;
 pub use garcon_base::panic_containment::install_panic_hook;
 pub use garcon_base::runtime_thread::run_on_server_thread;
 pub use runtime_environment::{ControllerStartup, install as install_runtime_environment};
+#[cfg(test)]
+pub(crate) use test_hooks::ControllerTestHooks;
 
 pub struct LocalExecutorContext<'a> {
     pub config: &'a ServerConfig,
@@ -387,7 +391,7 @@ impl Controller {
         if let Some(chats) = &startup.resources.chats {
             chats.repair_metadata(
                 #[cfg(test)]
-                startup.resources.startup_observer.repair.take(),
+                startup.resources.test.metadata_repair_gate.take(),
             );
         }
         Ok(Self {
@@ -432,8 +436,24 @@ impl Controller {
     }
 
     #[cfg(test)]
+    pub(crate) async fn start_with_test_hooks(
+        config: ServerConfig,
+        local: Option<Rc<dyn ExecutionRuntimeApi>>,
+        hooks: ControllerTestHooks,
+    ) -> Result<Self, Box<dyn Error>> {
+        Self::start_with_resources(
+            config,
+            async move |_| Ok(local),
+            ControllerResources::with_test_hooks(hooks),
+            Rc::new(create_logger("server")),
+            bind_listener,
+        )
+        .await
+    }
+
+    #[cfg(test)]
     fn with_test_shutdown_timeout(mut self, timeout: std::time::Duration) -> Self {
-        self.resources.shutdown_timeout = Some(timeout);
+        self.resources.test.shutdown_timeout = Some(timeout);
         self
     }
 
@@ -502,7 +522,7 @@ async fn bind_controller(
     open_workspace(lease.workspace_dir()).await?;
     let clock: Rc<dyn garcon_js::Clock> = Rc::new(SystemClock);
     #[cfg(test)]
-    let clock = resources.clock.take().unwrap_or(clock);
+    let clock = resources.test.clock.take().unwrap_or(clock);
     let store = AuthAccountStore::open(&config.config_dir, clock.clone()).await?;
     let auth = Rc::new(AuthService::new(
         store,
@@ -522,7 +542,21 @@ async fn bind_controller(
     let providers = resources
         .providers
         .insert(ProviderConfiguration::open(profiles, lease.workspace_dir(), executors).await?);
-    let telegram = Rc::new(TelegramSettingsStore::open(&config.config_dir, clock.clone()).await?);
+    #[cfg(not(test))]
+    let telegram = TelegramSettingsStore::open(&config.config_dir, clock.clone()).await?;
+    #[cfg(test)]
+    let telegram = match resources.test.telegram_settings_writes.take() {
+        Some(gate) => {
+            garcon_stores::telegram_settings_store::testing::open_gated(
+                &config.config_dir,
+                clock.clone(),
+                gate,
+            )
+            .await?
+        }
+        None => TelegramSettingsStore::open(&config.config_dir, clock.clone()).await?,
+    };
+    let telegram = Rc::new(telegram);
     let canvases = resources.canvases.insert(CanvasStore::new(
         &lease.workspace_dir().to_string_lossy(),
         clock.clone(),
@@ -535,7 +569,7 @@ async fn bind_controller(
         return Err("WebSocket maximum must be a positive integer".into());
     }
     if config.http_idle_timeout_seconds.0 > f64::from(u8::MAX) {
-        return Err("Bun.serve expects idleTimeout to be 255 or less".into());
+        return Err("HTTP idle timeout must be at most 255 seconds".into());
     }
     let socket_options = BrowserSocketOptions {
         max_clients: config.max_ws_clients.0 as usize,
@@ -558,8 +592,29 @@ async fn bind_controller(
         credentials.bind(local);
     }
     // A slow database open must not consume the chat surface's startup search publication window.
-    let prepared_tickets = prepare_tickets(lease.workspace_dir()).await;
-    let prepared_reviews = prepare_reviews(lease.workspace_dir(), clock.now_ms()).await;
+    #[cfg(not(test))]
+    let prepared_tickets =
+        garcon_stores::tickets::setup::prepare_tickets(lease.workspace_dir()).await;
+    #[cfg(test)]
+    let prepared_tickets = garcon_stores::tickets::setup::prepare_tickets_with_options(
+        lease.workspace_dir(),
+        std::mem::take(&mut resources.test.ticket_store),
+    )
+    .await;
+    #[cfg(not(test))]
+    let prepared_reviews = super::pull_request_reviews::setup_worker::prepare_reviews(
+        lease.workspace_dir(),
+        clock.now_ms(),
+    )
+    .await;
+    #[cfg(test)]
+    let prepared_reviews =
+        super::pull_request_reviews::setup_worker::prepare_reviews_with_test_options(
+            lease.workspace_dir(),
+            clock.now_ms(),
+            std::mem::take(&mut resources.test.review_store),
+        )
+        .await;
     let chats = resources.chats.insert(
         start_chat_surface(ChatSurfaceOptions {
             workspace: lease.workspace_dir(),
@@ -590,9 +645,7 @@ async fn bind_controller(
                 }
             }),
             #[cfg(test)]
-            metadata_close_gate: resources.startup_observer.metadata_close.take(),
-            #[cfg(test)]
-            store_constructor: resources.startup_observer.store_constructor.take(),
+            test: std::mem::take(&mut resources.test.chat_surface),
             bind_browser: Box::new({
                 let instance_id = instance_id.clone();
                 let activities = activities.clone();
@@ -658,6 +711,8 @@ async fn bind_controller(
                         str::to_owned,
                     ),
                 search_settings: chats.search_settings(),
+                #[cfg(test)]
+                telegram_transport: resources.test.telegram_transport.take(),
             })?);
     let executor_sockets = resources
         .executor_sockets
@@ -808,7 +863,7 @@ async fn bind_controller(
     ])?;
     #[cfg(test)]
     {
-        resources.workspace_route_inventory = routes
+        resources.test.workspace_route_inventory = routes
             .iter()
             .flat_map(|(path, methods)| {
                 methods.iter().map(move |(method, route)| {
@@ -855,9 +910,13 @@ async fn bind_controller(
             }),
             activities.clone(),
         )));
+    #[cfg(test)]
+    if resources.test.close_reviews_on_start {
+        features.reviews().close_blocking();
+    }
     features.start()?;
     #[cfg(test)]
-    if let Some(observe) = resources.before_listener_bind.take() {
+    if let Some(observe) = resources.test.before_listener_bind.take() {
         observe(tickets.clone(), features.reviews());
     }
     let (listener, address) = bind(config).await?;
@@ -1110,7 +1169,6 @@ mod tests {
     #[tokio::test]
     async fn review_dispatcher_failure_aborts_startup_before_binding() {
         use super::rollback_fixture::DisposeProbe;
-        use crate::workspace_features::CLOSE_REVIEWS_ON_START;
         use garcon_base::domain_error::as_domain_error;
         use garcon_contract::error_codes::ErrorCode;
 
@@ -1126,9 +1184,15 @@ mod tests {
                 config.port = occupied.local_addr().unwrap().port();
                 let local = Rc::new(DisposeProbe::default());
 
-                CLOSE_REVIEWS_ON_START.set(true);
-                let result = Controller::start(config, local.clone()).await;
-                CLOSE_REVIEWS_ON_START.set(false);
+                let result = Controller::start_with_test_hooks(
+                    config,
+                    Some(local.clone() as Rc<dyn ExecutionRuntimeApi>),
+                    ControllerTestHooks {
+                        close_reviews_on_start: true,
+                        ..Default::default()
+                    },
+                )
+                .await;
                 let error = result.err().unwrap();
                 assert_eq!(
                     as_domain_error(error.as_ref()).map(|error| error.code),
@@ -1156,7 +1220,7 @@ mod tests {
                 config.port = occupied.local_addr().unwrap().port();
                 let workspace_lock = Path::new(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
                 let resources = ControllerResources::default();
-                let closed = resources.closed.clone();
+                let closed = resources.test.closed.clone();
                 let local = Rc::new(DisposeProbe::default());
                 let error = Controller::start_with_resources(
                     config,
@@ -1208,7 +1272,7 @@ mod tests {
                 let root = tempfile::tempdir().unwrap();
                 let config = config(root.path());
                 let resources = ControllerResources::default();
-                let closed = resources.closed.clone();
+                let closed = resources.test.closed.clone();
                 let local = Rc::new(DisposeProbe::default());
                 let controller = Controller::start_with_resources(
                     config,
@@ -1359,9 +1423,7 @@ mod tests {
     fn add_controller_chat(controller: &Controller, chat: &str) {
         let chats = controller.chats();
         let store = &chats.execution.start_commands.transcript_store;
-        if store.uses_managed_residency() {
-            store.register_chat_key(chat).unwrap();
-        }
+        store.register_chat_key(chat).unwrap();
         add_chat(&chats.registry(), chat);
     }
 
@@ -1652,7 +1714,7 @@ mod tests {
                     .with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
                 add_chat(&controller.chats().registry(), CHAT);
                 let settings = controller.chats().settings.clone();
-                let closed = controller.resources.closed.clone();
+                let closed = controller.resources.test.closed.clone();
                 let lock = controller
                     .chats()
                     .execution
@@ -2331,10 +2393,6 @@ mod tests {
             seed_ticket_chat(workspace).await;
             let chat = "1000000000000001";
             let view = "11111111-1111-4111-8111-111111111111";
-            let store = TranscriptLedgerStore::new(
-                &workspace.join("transcript-ledgers").to_string_lossy(),
-                Default::default(),
-            ).unwrap();
             let notice = |message: &str, detail| LedgerRowDraft {
                 at: "2026-01-01T00:00:00.000Z".into(),
                 provider_meta: None,
@@ -2343,18 +2401,22 @@ mod tests {
                     detail: LedgerNoticeDetail::Other(detail),
                 },
             };
-            store.initialize_current_view(chat, InitializeViewInput {
-                view_id: Some(transcript_view_id(view).unwrap()),
-                content_start_ordinal: 1,
-                rows: &[
-                    notice("Synthetic request", garcon_js::json::Opaque::parse(r#"{"type":"other"}"#).unwrap()),
-                    notice("Synthetic outcome", garcon_js::json::Opaque::from_value(serde_json::json!({
-                        "type":"ticket-command-outcome", "command":"create", "ticketId":"G-1",
-                        "requestViewId":view, "requestOrdinal":1, "status":"ok", "revision":1,
-                    }))),
-                ],
-            }).unwrap();
-            store.close().unwrap();
+            TranscriptLedgerStore::seed_on_disk_for_test(
+                &workspace.join("transcript-ledgers").to_string_lossy(),
+                Default::default(),
+                chat,
+                InitializeViewInput {
+                    view_id: Some(transcript_view_id(view).unwrap()),
+                    content_start_ordinal: 1,
+                    rows: &[
+                        notice("Synthetic request", garcon_js::json::Opaque::parse(r#"{"type":"other"}"#).unwrap()),
+                        notice("Synthetic outcome", garcon_js::json::Opaque::from_value(serde_json::json!({
+                            "type":"ticket-command-outcome", "command":"create", "ticketId":"G-1",
+                            "requestViewId":view, "requestOrdinal":1, "status":"ok", "revision":1,
+                        }))),
+                    ],
+                },
+            ).await.unwrap();
 
             let controller = Controller::start_without_local(config).await.unwrap();
             let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
@@ -2420,7 +2482,7 @@ mod tests {
                 let error = Controller::start_without_local(config).await.err().unwrap();
                 assert_eq!(
                     error.to_string(),
-                    "Bun.serve expects idleTimeout to be 255 or less"
+                    "HTTP idle timeout must be at most 255 seconds"
                 );
             })
             .await;

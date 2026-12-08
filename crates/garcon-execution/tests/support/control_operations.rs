@@ -1050,9 +1050,11 @@ async fn dequeue_composes_and_removes_the_entry_in_one_poll() {
     let control = &harness.operations;
     let root = tempfile::tempdir().unwrap();
     let store = Rc::new(
-        TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default()).unwrap(),
+        TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default())
+            .unwrap(),
     );
     let view = transcript_view_id("dequeue-view").unwrap();
+    let _pin = store.pin_chat_for_test("chat").await.unwrap();
     store
         .initialize_current_view(
             "chat",

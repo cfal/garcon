@@ -47,14 +47,6 @@ pub trait TranscriptViewAdoption {
         signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>>;
 
-    fn ensure_unmanaged<'a>(
-        &'a self,
-        _chat_id: &'a str,
-        _signal: Option<TranscriptReadSignal<'a>>,
-    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
-        Box::pin(async { Err("Unmanaged transcript adoption is unavailable".into()) })
-    }
-
     fn repair_pinned_existing(
         &self,
         _key: &LedgerKey,
@@ -109,23 +101,8 @@ impl TranscriptViewReader {
         self.shutdown.close();
     }
 
-    pub fn capture_chat_key(&self, chat_id: &str) -> LedgerResult<Option<LedgerKey>> {
-        self.store
-            .uses_managed_residency()
-            .then(|| self.store.capture_chat_key(chat_id))
-            .transpose()
-    }
-
-    async fn ensure_view(
-        &self,
-        chat_id: &str,
-        key: Option<&LedgerKey>,
-        signal: Option<TranscriptReadSignal<'_>>,
-    ) -> LedgerResult<TranscriptView> {
-        match key {
-            Some(key) => self.adoption.ensure(key, signal).await,
-            None => self.adoption.ensure_unmanaged(chat_id, signal).await,
-        }
+    pub fn capture_chat_key(&self, chat_id: &str) -> LedgerResult<LedgerKey> {
+        self.store.capture_chat_key(chat_id)
     }
 
     pub async fn probe_existing_pinned(&self, key: &LedgerKey) -> LedgerResult<Option<LedgerPin>> {
@@ -137,19 +114,18 @@ impl TranscriptViewReader {
 
     pub async fn pin_current_view(
         &self,
-        key: Option<&LedgerKey>,
-        chat_id: &str,
+        key: &LedgerKey,
         view: &TranscriptViewId,
         signal: Option<TranscriptReadSignal<'_>>,
-    ) -> LedgerResult<Option<LedgerPin>> {
-        let Some(key) = key else { return Ok(None) };
+    ) -> LedgerResult<LedgerPin> {
+        let chat_id = key.chat_id();
         let pin = self.probe_existing_pinned(key).await?;
         check_signal(signal)?;
         let current = self.store.existing_current_view(chat_id)?;
         match (pin, current) {
             (Some(pin), Some(current)) => {
                 assert_expected_view(chat_id, view.as_str(), &current.view_id)?;
-                Ok(Some(pin))
+                Ok(pin)
             }
             _ => Err(LedgerError::ViewNotInitialized {
                 chat_id: chat_id.into(),
@@ -180,13 +156,11 @@ impl TranscriptViewReader {
         }
         let result = async {
             let key = self.capture_chat_key(chat_id)?;
-            let view = self.ensure_view(chat_id, key.as_ref(), signal).await?;
+            let view = self.adoption.ensure(&key, signal).await?;
             if let Some(expected) = expected_view_id.filter(|expected| !expected.is_empty()) {
                 assert_expected_view(chat_id, expected, &view.view_id)?;
             }
-            let _pin = self
-                .pin_current_view(key.as_ref(), chat_id, &view.view_id, signal)
-                .await?;
+            let _pin = self.pin_current_view(&key, &view.view_id, signal).await?;
             let high = self.store.high_watermark(chat_id)?.ordinal;
             let before = before.map_or(high + 1, |ordinal| (ordinal as u64).min(high + 1));
             check_signal(signal)?;
@@ -219,7 +193,7 @@ impl TranscriptViewReader {
         let result = async {
             check_signal(signal)?;
             let key = self.capture_chat_key(chat_id)?;
-            let view = self.ensure_view(chat_id, key.as_ref(), signal).await?;
+            let view = self.adoption.ensure(&key, signal).await?;
             assert_expected_view(chat_id, view_id.as_str(), &view.view_id)?;
             let after = after_ordinal.0;
             if !is_safe_integer(after) || after < 0.0 {
@@ -227,9 +201,7 @@ impl TranscriptViewReader {
                     "Transcript replay cursor must be a non-negative safe integer",
                 ));
             }
-            let _pin = self
-                .pin_current_view(key.as_ref(), chat_id, view_id, signal)
-                .await?;
+            let _pin = self.pin_current_view(&key, view_id, signal).await?;
             let high = self.store.high_watermark(chat_id)?.ordinal;
             let through = through_ordinal.map_or(high as f64, |ordinal| ordinal.0);
             if !is_safe_integer(through) || through < after {
@@ -288,11 +260,9 @@ impl TranscriptViewReader {
             let chat_id = &request.chat_id;
             signal.check()?;
             let key = self.capture_chat_key(chat_id)?;
-            let view = self
-                .ensure_view(chat_id, key.as_ref(), Some(signal))
-                .await?;
+            let view = self.adoption.ensure(&key, Some(signal)).await?;
             let _pin = self
-                .pin_current_view(key.as_ref(), chat_id, &view.view_id, Some(signal))
+                .pin_current_view(&key, &view.view_id, Some(signal))
                 .await?;
             let assert_current = || -> LedgerResult<()> {
                 signal.check()?;
@@ -401,20 +371,16 @@ impl TranscriptViewReader {
         let _slot = SnapshotSlot(&self.stored_snapshots);
         let result = async {
             let key = self.capture_chat_key(chat_id)?;
-            let view = self.ensure_view(chat_id, key.as_ref(), Some(signal)).await;
+            let view = self.adoption.ensure(&key, Some(signal)).await;
             // An existing view is ready in Rust; Bun still awaits it before capturing rows.
             microtask_hop().await;
             let view = view?;
             signal.check()?;
-            let _pin = if let Some(key) = key.as_ref() {
-                let pin = self.probe_existing_pinned(key).await?;
-                signal.check()?;
-                Some(pin.ok_or_else(|| LedgerError::ViewNotInitialized {
-                    chat_id: chat_id.into(),
-                })?)
-            } else {
-                None
-            };
+            let pin = self.probe_existing_pinned(&key).await?;
+            signal.check()?;
+            let _pin = pin.ok_or_else(|| LedgerError::ViewNotInitialized {
+                chat_id: chat_id.into(),
+            })?;
             let head = self.store.high_watermark(chat_id)?;
             let current = self.store.existing_current_view(chat_id)?;
             let Some(current) = current

@@ -140,10 +140,8 @@ impl ChatPreambleSelectionService {
         chat_id: &ChatId,
         signal: TranscriptReadSignal<'_>,
     ) -> ExecutionOperationResult<ChatPreambleSelectionTargetResponse> {
-        if self.deps.ledger.has_managed_lifecycle() {
-            self.require_chat(chat_id)?;
-        }
-        let key = self.deps.ledger.capture_chat_key_if_managed(chat_id)?;
+        self.require_chat(chat_id)?;
+        let key = self.deps.ledger.capture_chat_key(chat_id)?;
         let reconciliation = self
             .deps
             .registry
@@ -162,7 +160,7 @@ impl ChatPreambleSelectionService {
             ReconciledDurability::Unavailable => return Err(not_found().into()),
             ReconciledDurability::Confirmed => {}
         }
-        let view = self.view(chat_id, key.as_ref(), Some(signal)).await?;
+        let view = self.view(&key, Some(signal)).await?;
         let session = self.require_chat(chat_id)?;
         let selection = session.preamble_selection;
         let projection = project_preamble_selection(
@@ -220,26 +218,17 @@ impl ChatPreambleSelectionService {
     ) -> ExecutionOperationResult<ChatPreambleSelectionUpdateOutcome> {
         use PreambleSelectionUpdateStatus::{Duplicate, Unchanged, Updated};
         let chat_id = &input.chat_id;
+        self.require_chat(chat_id)?;
+        let key = self.deps.ledger.capture_chat_key(chat_id)?;
+        let adopted = self.view(&key, None).await?;
+        let _pin = self.deps.ledger.ensure_open_pinned(&key).await?;
         let session = self.require_chat(chat_id)?;
-        let key = self.deps.ledger.capture_chat_key_if_managed(chat_id)?;
-        let adopted = self.view(chat_id, key.as_ref(), None).await?;
-        let pin = self
+        let view = self
             .deps
-            .ledger
-            .ensure_open_pinned_if_managed(key.as_ref())
-            .await?;
-        let (session, view) = if pin.is_some() {
-            let session = self.require_chat(chat_id)?;
-            let view = self
-                .deps
-                .transcripts
-                .existing_current_view(chat_id)?
-                .filter(|view| view.view_id == adopted.view_id)
-                .ok_or_else(stale_view)?;
-            (session, view)
-        } else {
-            (session, adopted)
-        };
+            .transcripts
+            .existing_current_view(chat_id)?
+            .filter(|view| view.view_id == adopted.view_id)
+            .ok_or_else(stale_view)?;
         if view.view_id.as_str() != input.transcript_view_id {
             return Err(stale_view().into());
         }
@@ -414,25 +403,23 @@ impl ChatPreambleSelectionService {
 
     async fn view(
         &self,
-        chat_id: &ChatId,
-        key: Option<&LedgerKey>,
+        key: &LedgerKey,
         signal: Option<TranscriptReadSignal<'_>>,
     ) -> ExecutionOperationResult<TranscriptView> {
-        let adoption = &self.deps.adoption;
-        match key {
-            Some(key) => adoption.ensure(key, signal).await,
-            None => adoption.ensure_unmanaged(chat_id, signal).await,
-        }
-        .map_err(|error| match error.downcast_ref::<LedgerError>() {
-            Some(LedgerError::StaleView { .. }) => Box::new(stale_view()),
-            Some(LedgerError::Fenced { .. }) => Box::new(DomainError::new(
-                ErrorCode::TRANSCRIPT_UNAVAILABLE,
-                "The transcript is unavailable.",
-                422,
-                false,
-            )),
-            _ => error,
-        })
+        self.deps
+            .adoption
+            .ensure(key, signal)
+            .await
+            .map_err(|error| match error.downcast_ref::<LedgerError>() {
+                Some(LedgerError::StaleView { .. }) => Box::new(stale_view()),
+                Some(LedgerError::Fenced { .. }) => Box::new(DomainError::new(
+                    ErrorCode::TRANSCRIPT_UNAVAILABLE,
+                    "The transcript is unavailable.",
+                    422,
+                    false,
+                )),
+                _ => error,
+            })
     }
 }
 

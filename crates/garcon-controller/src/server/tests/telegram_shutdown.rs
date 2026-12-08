@@ -5,7 +5,7 @@ use std::{net::SocketAddr, path::Path, path::PathBuf, rc::Rc, time::Duration};
 
 use garcon_base::workspace_lease::WORKSPACE_LOCK_NAME;
 use garcon_js::json::parse;
-use garcon_stores::telegram_settings_store::testing::{WriteGate, gate_next_store};
+use garcon_stores::telegram_settings_store::testing::WriteGate;
 use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -14,8 +14,8 @@ use tokio::{
     time::Instant,
 };
 
-use super::{Controller, SHUTDOWN_TIMEOUT, config};
-use crate::telegram::testing::{TelegramScript, install};
+use super::{Controller, ControllerTestHooks, SHUTDOWN_TIMEOUT, config};
+use crate::telegram::testing::{TelegramScript, scripted};
 
 const TOKEN: &str = r#"{"botToken":"123:token"}"#;
 const LINK: &str = "/app/telegram/recipient/link";
@@ -29,15 +29,25 @@ struct Running {
 }
 
 // The controller answers Telegram through `script`, which stays its transport.
-async fn start(root: &Path, script: Rc<TelegramScript>) -> Running {
-    install(Rc::clone(&script));
+async fn start(
+    root: &Path,
+    script: Rc<TelegramScript>,
+    settings_writes: Option<Rc<WriteGate>>,
+) -> Running {
     script.answer(
         "getMe",
         json!({"id": 123, "username": "Garcon_bot", "first_name": "Garcon"}),
     );
     let mut server = config(root);
     server.auth_disabled = true;
-    let controller = Controller::start_without_local(server).await.unwrap();
+    let hooks = ControllerTestHooks {
+        telegram_transport: Some(scripted(script)),
+        telegram_settings_writes: settings_writes,
+        ..Default::default()
+    };
+    let controller = Controller::start_with_test_hooks(server, None, hooks)
+        .await
+        .unwrap();
     Running {
         address: SocketAddr::from(([127, 0, 0, 1], controller.address.port())),
         notifications: root.join("config").join("notifications.json"),
@@ -109,7 +119,7 @@ async fn shutdown_ends_a_parked_link_poll_inside_the_bound_and_writes_nothing_af
                 address,
                 notifications,
                 lock,
-            } = start(root.path(), Rc::clone(&script)).await;
+            } = start(root.path(), Rc::clone(&script), None).await;
             let code = begin_link(address).await;
             let before = tokio::fs::read(&notifications).await.unwrap();
 
@@ -155,13 +165,12 @@ async fn shutdown_drains_an_admitted_telegram_write_before_releasing_the_lease()
             let root = tempfile::tempdir().unwrap();
             let script = Rc::new(TelegramScript::default());
             let gate = Rc::new(WriteGate::default());
-            gate_next_store(Rc::clone(&gate));
             let Running {
                 controller,
                 address,
                 notifications,
                 lock,
-            } = start(root.path(), Rc::clone(&script)).await;
+            } = start(root.path(), Rc::clone(&script), Some(Rc::clone(&gate))).await;
             let code = begin_link(address).await;
             script.answer("getUpdates", start_update(&code));
 

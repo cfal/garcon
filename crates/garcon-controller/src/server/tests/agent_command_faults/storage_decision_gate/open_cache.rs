@@ -113,7 +113,6 @@ fn admission(error: &(dyn std::error::Error + 'static), expected: LedgerAdmissio
 }
 
 async fn cold_open_trials(gate: &Gate<'_>, healthy: &TranscriptViewId, save: impl FnMut(Value)) {
-    assert!(gate.store.uses_managed_residency());
     // B is the warm probe control; a pin on B does not protect the victim.
     let healthy_key = gate.store.capture_chat_key(HEALTHY_CHAT).unwrap();
     let _healthy = gate
@@ -436,7 +435,6 @@ async fn evict_under_pressure(gate: &Gate<'_>, victim: &LedgerKey, pressure: &Le
 }
 
 async fn checkout_trials(gate: &Gate<'_>, healthy: &TranscriptViewId, save: impl FnMut(Value)) {
-    assert!(gate.store.uses_managed_residency());
     assert_eq!(gate.store.cache_size_for_storage_gate(), 1);
     let healthy_key = gate.store.capture_chat_key(HEALTHY_CHAT).unwrap();
     let _healthy = gate

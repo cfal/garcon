@@ -182,11 +182,6 @@ async fn live_managed_pragmas_survive_stage_full_and_eviction() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let unmanaged =
-                TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default())
-                    .unwrap();
-            assert_eq!(pragmas(&unmanaged, "ordinary"), (5_000, 1_000));
-            unmanaged.close().unwrap();
             let store = managed(root.path());
             let key = store.register_chat_key("a").unwrap();
             let pin = store.ensure_open_pinned(&key).await.unwrap();

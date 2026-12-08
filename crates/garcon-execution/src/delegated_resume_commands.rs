@@ -95,15 +95,8 @@ async fn prepare_resume(
         .into());
     }
     let read_signal = Some(TranscriptReadSignal::new(signal));
-    let adopted = if transcripts.uses_managed_residency() {
-        let key = transcripts.capture_chat_key(input.chat_id)?;
-        support.adoption.ensure(&key, read_signal).await
-    } else {
-        support
-            .adoption
-            .ensure_unmanaged(input.chat_id, read_signal)
-            .await
-    };
+    let key = transcripts.capture_chat_key(input.chat_id)?;
+    let adopted = support.adoption.ensure(&key, read_signal).await;
     let view = match adopted {
         Ok(view) => view,
         Err(cause) if signal.is_cancelled() => return Err(cause),

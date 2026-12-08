@@ -39,6 +39,7 @@ test('a moved file is unchanged unless its content changed', () => {
   expect(requiresProtocolReview('crates/garcon-link/src/rpc.rs')).toBe(true);
   expect(requiresProtocolReview('legacy/server/remote/transport/rpc.ts')).toBe(true);
   expect(requiresProtocolReview('crates/garcon-link/src/lib.rs')).toBe(false);
+  expect(requiresProtocolReview('crates/garcon-contract/src/git/review.rs')).toBe(true);
 });
 
 test('reports any change but a pure move among paths sharing one identity', () => {

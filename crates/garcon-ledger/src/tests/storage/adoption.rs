@@ -12,7 +12,7 @@ use crate::{
         TranscriptAdoptionIntegrations, TranscriptAdoptionOptions, TranscriptAdoptionRegistry,
         TranscriptAdoptionService, TranscriptFrozenHistory, TranscriptSessionCache,
     },
-    contracts::{LedgerNoticeDetail, LedgerRowData, transcript_view_id},
+    contracts::{LedgerNoticeDetail, LedgerRow, LedgerRowData, TranscriptView, transcript_view_id},
     errors::{LedgerError, safe_fence_diagnostic},
     imported_drafts::{ImportedRow, imported_drafts},
     sqlite_operations::LedgerResult,
@@ -46,7 +46,7 @@ use garcon_interface::{
 use garcon_js::{clock::ManualClock, json::Opaque};
 use indexmap::IndexMap;
 use serde_json::{Value, json};
-use tokio::sync::oneshot;
+use tokio::{sync::oneshot, task::LocalSet};
 use tokio_util::sync::CancellationToken;
 
 const CHAT: &str = "1795856400000000";
@@ -55,6 +55,8 @@ const AT: &str = "2026-11-28T09:00:00.000Z";
 
 #[tokio::test]
 async fn converts_a_long_history_in_bounded_steps_and_still_parses_its_garcon_elements() {
+    LocalSet::new()
+        .run_until(async {
     const HISTORY_ROWS: usize = 4_096;
     let consumed = Rc::new(Cell::new(0));
     let clock = consumed.clone();
@@ -109,6 +111,8 @@ async fn converts_a_long_history_in_bounded_steps_and_still_parses_its_garcon_el
     }
     assert!(matches!(&drafts[HISTORY_ROWS].data,
         LedgerRowData::Notice { detail: LedgerNoticeDetail::Other(detail), .. } if detail["type"] == "chat-id-request"));
+})
+        .await;
 }
 
 #[derive(Default)]
@@ -317,6 +321,34 @@ struct Fixture {
     adopted: Rc<Cell<u32>>,
 }
 
+impl Fixture {
+    async fn ensure(
+        &self,
+        chat_id: &str,
+        signal: Option<TranscriptReadSignal<'_>>,
+    ) -> LedgerResult<TranscriptView> {
+        let key = self.store.register_chat_key(chat_id)?;
+        let adoption: &dyn TranscriptViewAdoption = &self.adoption;
+        adoption.ensure(&key, signal).await
+    }
+
+    async fn has_view(&self, chat_id: &str) -> bool {
+        let key = self.store.register_chat_key(chat_id).unwrap();
+        let Some(pin) = self.store.probe_existing_pinned(&key).await.unwrap() else {
+            return false;
+        };
+        self.store
+            .current_view_for_pin(&key, &pin)
+            .unwrap()
+            .is_some()
+    }
+
+    async fn rows(&self, chat_id: &str) -> Vec<LedgerRow> {
+        let _pin = self.store.pin_chat_for_test(chat_id).await.unwrap();
+        self.store.current_rows(chat_id).unwrap()
+    }
+}
+
 fn fixture(root: &Path, read: bool) -> Fixture {
     fixture_with(root, read, |_, _| {})
 }
@@ -327,7 +359,7 @@ fn fixture_with(
     configure: impl FnOnce(&Rc<Registry>, &mut TranscriptAdoptionOptions<()>),
 ) -> Fixture {
     let store = Rc::new(
-        TranscriptLedgerStore::new(
+        TranscriptLedgerStore::new_managed(
             root.to_str().unwrap(),
             TranscriptLedgerStoreOptions {
                 create_view_id: Some(Rc::new(|| transcript_view_id(VIEW).unwrap())),
@@ -394,7 +426,7 @@ fn fixture_with(
 
 #[tokio::test]
 async fn managed_adoption_notifies_then_repairs_even_when_the_request_is_cancelled_at_promotion() {
-    tokio::task::LocalSet::new()
+    LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let cancellation = CancellationToken::new();
@@ -454,7 +486,7 @@ async fn managed_adoption_notifies_then_repairs_even_when_the_request_is_cancell
 
 #[tokio::test]
 async fn managed_adoption_held_in_import_cannot_seed_notify_or_repair_a_same_id_successor() {
-    tokio::task::LocalSet::new()
+    LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let f = fixture_with(root.path(), false, |_, options| {
@@ -512,8 +544,7 @@ async fn managed_adoption_held_in_import_cannot_seed_notify_or_repair_a_same_id_
 
 async fn native(root: &Path, read: bool) -> String {
     let f = fixture(root, read);
-    let (first, second) =
-        tokio::join!(f.adoption.ensure(CHAT, None), f.adoption.ensure(CHAT, None));
+    let (first, second) = tokio::join!(f.ensure(CHAT, None), f.ensure(CHAT, None));
     let view = first.unwrap();
     assert_eq!(view, second.unwrap());
     assert_eq!(view.content_start_ordinal, 3);
@@ -521,6 +552,7 @@ async fn native(root: &Path, read: bool) -> String {
     assert_eq!(f.integrations.history.calls.get(), u32::from(!read));
     assert_eq!(f.adopted.get(), u32::from(!read));
     assert_eq!(f.registry.repairs.get(), u32::from(read));
+    let pin = f.store.pin_chat_for_test(CHAT).await.unwrap();
     let head = f.store.high_watermark(CHAT).unwrap();
     let stored = f
         .store
@@ -528,7 +560,8 @@ async fn native(root: &Path, read: bool) -> String {
         .await
         .unwrap();
     assert_eq!(stored.len(), 7);
-    f.store.close().unwrap();
+    drop(pin);
+    f.store.close_for_test().await.unwrap();
     let session = f.registry.entry.borrow().session.agent_session_id.clone();
     serde_json::to_string(&json!({ "view": view, "stored": stored, "session": session })).unwrap()
 }
@@ -536,26 +569,32 @@ async fn native(root: &Path, read: bool) -> String {
 // TLV5-ADOPT.03, TLV5-ADOPT.09, TLV5-CHAT-ID-DISCOVERY.03
 #[tokio::test]
 async fn tlv5_adopt_03_genesis_order_and_existing_cache_repair_match_between_runtimes() {
-    let root = tempfile::tempdir().unwrap();
-    let expected = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/adoption-oracle-write.json"
-    ))
-    .trim_end();
-    assert_eq!(native(root.path(), false).await, expected);
-    assert_eq!(native(root.path(), true).await, expected);
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let expected = include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/adoption-oracle-write.json"
+            ))
+            .trim_end();
+            assert_eq!(native(root.path(), false).await, expected);
+            assert_eq!(native(root.path(), true).await, expected);
+        })
+        .await;
 }
 
 // TLV5-ADOPT.01, TLV5-ADOPT.02, TLV5-ADOPT.04, TLV5-ADOPT.10
 #[tokio::test]
 async fn tlv5_adopt_02_04_10_a_failed_source_is_retryable_and_quarantine_skips_the_prefix() {
+    LocalSet::new()
+        .run_until(async {
     let root = tempfile::tempdir().unwrap();
     let warnings = Rc::new(AdoptionWarnings::default());
     let f = fixture_with(root.path(), false, |_, options| {
         options.logger = Some(warnings.clone());
     });
     f.integrations.history.unavailable.set(true);
-    let error = f.adoption.ensure(CHAT, None).await.unwrap_err();
+    let error = f.ensure(CHAT, None).await.unwrap_err();
     assert!(error.source().is_none());
     let error = error.downcast::<AgentIntegrationError>().unwrap();
     assert_eq!(
@@ -574,12 +613,11 @@ async fn tlv5_adopt_02_04_10_a_failed_source_is_retryable_and_quarantine_skips_t
             {"chatId": CHAT, "provider":"synthetic", "phase":"legacy-history-import", "reason":"EIO"}
         ])]
     );
-    assert!(f.store.existing_current_view(CHAT).unwrap().is_none());
+    assert!(!f.has_view(CHAT).await);
     assert_eq!(f.adopted.get(), 0);
     f.integrations.null_import.set(true);
     assert_eq!(
-        f.adoption
-            .ensure("unrelated", None)
+        f.ensure("unrelated", None)
             .await
             .unwrap()
             .content_start_ordinal,
@@ -591,307 +629,351 @@ async fn tlv5_adopt_02_04_10_a_failed_source_is_retryable_and_quarantine_skips_t
         artifact_id: "artifact-1".into(),
         error_code: "CARRYOVER_PARSE_FAILED".into(),
     });
-    let view = f.adoption.ensure(CHAT, None).await.unwrap();
+    let view = f.ensure(CHAT, None).await.unwrap();
     assert_eq!(view.content_start_ordinal, 2);
     assert_eq!(f.frozen.calls.get(), 2);
     assert_eq!(f.integrations.history.calls.get(), 2);
-    let rows = f.store.current_rows(CHAT).unwrap();
+    let rows = f.rows(CHAT).await;
     assert_eq!(rows[0].data.kind(), "notice");
     assert_eq!(rows[1].data.kind(), "session");
     assert_eq!(rows[2].data.kind(), "user-input");
+})
+        .await;
 }
 
 #[tokio::test]
 async fn tlv5_adopt_01_empty_sources_and_unbound_chats_do_not_need_native_history() {
-    let root = tempfile::tempdir().unwrap();
-    let f = fixture(root.path(), false);
-    f.frozen.unavailable.set(true);
-    let error = f.adoption.ensure(CHAT, None).await.unwrap_err();
-    let error = error.downcast::<AgentIntegrationError>().unwrap();
-    assert_eq!(error.to_string(), "Transcript adoption source failed");
-    assert!(error.details.as_ref().is_some_and(
-        |detail| **detail == json!({"provider": "synthetic", "phase": "frozen-prefix"})
-    ));
-    assert!(f.store.existing_current_view(CHAT).unwrap().is_none());
-    assert_eq!(f.integrations.history.calls.get(), 0);
-    f.frozen.unavailable.set(false);
-    f.integrations.history.empty.set(true);
-    assert_eq!(
-        f.adoption
-            .ensure(CHAT, None)
-            .await
-            .unwrap()
-            .content_start_ordinal,
-        3
-    );
-    assert_eq!(f.store.current_rows(CHAT).unwrap().len(), 3);
-    assert_eq!(f.integrations.history.calls.get(), 1);
-    f.registry.entry.borrow_mut().session = TranscriptSessionCache::default();
-    assert_eq!(
-        f.adoption
-            .ensure("unrelated", None)
-            .await
-            .unwrap()
-            .content_start_ordinal,
-        3
-    );
-    assert_eq!(f.store.current_rows("unrelated").unwrap().len(), 2);
-    assert_eq!(f.integrations.history.calls.get(), 1);
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let f = fixture(root.path(), false);
+            f.frozen.unavailable.set(true);
+            let error = f.ensure(CHAT, None).await.unwrap_err();
+            let error = error.downcast::<AgentIntegrationError>().unwrap();
+            assert_eq!(error.to_string(), "Transcript adoption source failed");
+            assert!(error.details.as_ref().is_some_and(
+                |detail| **detail == json!({"provider": "synthetic", "phase": "frozen-prefix"})
+            ));
+            assert!(!f.has_view(CHAT).await);
+            assert_eq!(f.integrations.history.calls.get(), 0);
+            f.frozen.unavailable.set(false);
+            f.integrations.history.empty.set(true);
+            assert_eq!(f.ensure(CHAT, None).await.unwrap().content_start_ordinal, 3);
+            assert_eq!(f.rows(CHAT).await.len(), 3);
+            assert_eq!(f.integrations.history.calls.get(), 1);
+            f.registry.entry.borrow_mut().session = TranscriptSessionCache::default();
+            assert_eq!(
+                f.ensure("unrelated", None)
+                    .await
+                    .unwrap()
+                    .content_start_ordinal,
+                3
+            );
+            assert_eq!(f.rows("unrelated").await.len(), 2);
+            assert_eq!(f.integrations.history.calls.get(), 1);
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn a_source_abort_keeps_its_named_error_when_the_caller_is_not_aborted() {
-    let root = tempfile::tempdir().unwrap();
-    let f = fixture(root.path(), false);
-    f.integrations.history.aborted.set(true);
-    let caller = CancellationToken::new();
-    let error = f
-        .adoption
-        .ensure(CHAT, Some(crate::store::TranscriptReadSignal::new(&caller)))
-        .await
-        .unwrap_err()
-        .downcast::<NamedError>()
-        .unwrap();
-    assert_eq!(error.name, "AbortError");
-    assert_eq!(error.message, "The operation was aborted.");
-    assert_eq!(error.code, None);
-    assert!(!caller.is_cancelled());
-    assert!(f.store.existing_current_view(CHAT).unwrap().is_none());
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let f = fixture(root.path(), false);
+            f.integrations.history.aborted.set(true);
+            let caller = CancellationToken::new();
+            let error = f
+                .ensure(CHAT, Some(crate::store::TranscriptReadSignal::new(&caller)))
+                .await
+                .unwrap_err()
+                .downcast::<NamedError>()
+                .unwrap();
+            assert_eq!(error.name, "AbortError");
+            assert_eq!(error.message, "The operation was aborted.");
+            assert_eq!(error.code, None);
+            assert!(!caller.is_cancelled());
+            assert!(!f.has_view(CHAT).await);
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn genesis_rechecks_ownership_before_creating_a_view() {
-    let root = tempfile::tempdir().unwrap();
-    let f = fixture(root.path(), false);
-    f.frozen.replacement.replace(Some(f.registry.clone()));
-    let error = f.adoption.ensure(CHAT, None).await.unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        format!("Chat ownership changed while adopting {CHAT}")
-    );
-    assert!(f.store.existing_current_view(CHAT).unwrap().is_none());
-    assert_eq!(f.adopted.get(), 0);
-    assert!(f.adoption.ensure(CHAT, None).await.is_ok());
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let f = fixture(root.path(), false);
+            f.frozen.replacement.replace(Some(f.registry.clone()));
+            let error = f.ensure(CHAT, None).await.unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!("Chat ownership changed while adopting {CHAT}")
+            );
+            assert!(!f.has_view(CHAT).await);
+            assert_eq!(f.adopted.get(), 0);
+            assert!(f.ensure(CHAT, None).await.is_ok());
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn runs_lazy_adoption_only_once_under_concurrent_first_opens() {
-    let root = tempfile::tempdir().unwrap();
-    let f = fixture(root.path(), false);
-    let (release, gate) = oneshot::channel();
-    f.frozen.hold_next.replace(Some(gate));
-    let mut first = std::pin::pin!(f.adoption.ensure(CHAT, None));
-    assert!(futures::poll!(first.as_mut()).is_pending());
-    assert_eq!(f.frozen.calls.get(), 1);
-    let mut second = std::pin::pin!(f.adoption.ensure(CHAT, None));
-    assert!(futures::poll!(second.as_mut()).is_pending());
-    assert_eq!(f.frozen.calls.get(), 1);
-    assert_eq!(f.integrations.history.calls.get(), 0);
-    assert!(f.store.current_view(CHAT).unwrap().is_none());
-    release.send(()).unwrap();
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let f = fixture(root.path(), false);
+            let (release, gate) = oneshot::channel();
+            f.frozen.hold_next.replace(Some(gate));
+            let mut first = std::pin::pin!(f.ensure(CHAT, None));
+            while f.frozen.calls.get() == 0 {
+                assert!(futures::poll!(first.as_mut()).is_pending());
+                tokio::task::yield_now().await;
+            }
+            let mut second = std::pin::pin!(f.ensure(CHAT, None));
+            assert!(futures::poll!(second.as_mut()).is_pending());
+            assert_eq!(f.frozen.calls.get(), 1);
+            assert_eq!(f.integrations.history.calls.get(), 0);
+            assert!(f.store.existing_current_view(CHAT).unwrap().is_none());
+            release.send(()).unwrap();
 
-    let adopted = first.await.unwrap();
-    assert_eq!(second.await.unwrap(), adopted);
-    assert_eq!(f.adoption.ensure(CHAT, None).await.unwrap(), adopted);
-    assert_eq!(f.frozen.calls.get(), 1);
-    assert_eq!(f.integrations.history.calls.get(), 1);
-    assert_eq!(f.adopted.get(), 1);
+            let adopted = first.await.unwrap();
+            assert_eq!(second.await.unwrap(), adopted);
+            assert_eq!(f.ensure(CHAT, None).await.unwrap(), adopted);
+            assert_eq!(f.frozen.calls.get(), 1);
+            assert_eq!(f.integrations.history.calls.get(), 1);
+            assert_eq!(f.adopted.get(), 1);
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn does_not_recreate_a_deleted_ledger_when_a_queued_adoption_acquires_the_lock() {
-    let root = tempfile::tempdir().unwrap();
-    let f = fixture(root.path(), false);
-    let (release, gate) = oneshot::channel();
-    f.frozen.hold_next.replace(Some(gate));
-    let mut first = std::pin::pin!(f.adoption.ensure(CHAT, None));
-    assert!(futures::poll!(first.as_mut()).is_pending());
-    let mut queued = std::pin::pin!(f.adoption.ensure(CHAT, None));
-    assert!(futures::poll!(queued.as_mut()).is_pending());
-    assert_eq!(f.frozen.calls.get(), 1);
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let f = fixture(root.path(), false);
+            let (release, gate) = oneshot::channel();
+            f.frozen.hold_next.replace(Some(gate));
+            let mut first = std::pin::pin!(f.ensure(CHAT, None));
+            while f.frozen.calls.get() == 0 {
+                assert!(futures::poll!(first.as_mut()).is_pending());
+                tokio::task::yield_now().await;
+            }
+            let mut queued = std::pin::pin!(f.ensure(CHAT, None));
+            assert!(futures::poll!(queued.as_mut()).is_pending());
+            assert_eq!(f.frozen.calls.get(), 1);
 
-    f.registry.removed.set(true);
-    f.store.delete_chat_unmanaged(CHAT).unwrap();
-    release.send(()).unwrap();
-    assert_eq!(
-        first.await.unwrap_err().to_string(),
-        format!("Chat ownership changed while adopting {CHAT}")
-    );
-    assert_eq!(
-        queued.await.unwrap_err().to_string(),
-        format!("Cannot adopt transcript for unknown chat {CHAT}")
-    );
-    assert_eq!(f.frozen.calls.get(), 1);
-    assert_eq!(f.adopted.get(), 0);
-    assert!(!root.path().join(CHAT).exists());
+            f.registry.removed.set(true);
+            f.store.delete_chat_for_test(CHAT).await.unwrap();
+            release.send(()).unwrap();
+            assert_eq!(
+                first.await.unwrap_err().to_string(),
+                format!("Chat ownership changed while adopting {CHAT}")
+            );
+            assert_eq!(
+                queued.await.unwrap_err().to_string(),
+                format!("Chat ownership changed while adopting {CHAT}")
+            );
+            assert_eq!(f.frozen.calls.get(), 1);
+            assert_eq!(f.adopted.get(), 0);
+            assert!(!root.path().join(CHAT).exists());
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn does_not_recreate_a_ledger_deleted_just_after_the_final_ownership_check() {
+    LocalSet::new()
+        .run_until(async {
     let root = tempfile::tempdir().unwrap();
     let f = fixture(root.path(), false);
     f.frozen.extra_rows.set(501);
-    let mut adoption = std::pin::pin!(f.adoption.ensure(CHAT, None));
+    let mut adoption = std::pin::pin!(f.ensure(CHAT, None));
     poll_fn(|context| {
         assert!(adoption.as_mut().poll(context).is_pending());
-        if f.registry.lookups.get() < 3 {
+        let path = root.path().join(CHAT).join("ledger.sqlite");
+        if !path.exists() {
+            return Poll::Pending;
+        }
+        let db = rusqlite::Connection::open(path).unwrap();
+        let staged: i64 = db.query_row("SELECT count(*) FROM transcript_rows r INNER JOIN transcript_views v USING(view_id) WHERE v.status = 'staging'", [], |row| row.get(0)).unwrap();
+        if staged == 0 {
             return Poll::Pending;
         }
         // The final ownership check has returned and the first bounded seed batch is durable.
-        assert_eq!(f.registry.lookups.get(), 3);
-        let db = rusqlite::Connection::open(root.path().join(CHAT).join("ledger.sqlite")).unwrap();
-        let staged: i64 = db.query_row("SELECT count(*) FROM transcript_rows r INNER JOIN transcript_views v USING(view_id) WHERE v.status = 'staging'", [], |row| row.get(0)).unwrap();
+        assert!(f.registry.lookups.get() >= 3);
         assert_eq!(staged, 500);
         assert!(f.store.existing_current_view(CHAT).unwrap().is_none());
         Poll::Ready(())
     }).await;
 
     f.registry.removed.set(true);
-    f.store.delete_chat_unmanaged(CHAT).unwrap();
-    let error = adoption.await.unwrap_err();
+    let (deleted, error) = tokio::join!(f.store.delete_chat_for_test(CHAT), adoption);
+    deleted.unwrap();
+    let error = error.unwrap_err();
     assert!(!root.path().join(CHAT).exists());
-    assert!(
-        matches!(error.downcast_ref::<LedgerError>(), Some(LedgerError::BulkOperationAbandoned { chat_id }) if chat_id == CHAT)
+    assert_eq!(
+        error.to_string(),
+        format!("Chat ownership changed while adopting {CHAT}")
     );
     assert_eq!(f.adopted.get(), 0);
+})
+        .await;
 }
 
 #[tokio::test]
 async fn rejects_an_unregistered_chat_without_materializing_its_ledger() {
-    let root = tempfile::tempdir().unwrap();
-    let f = fixture(root.path(), false);
-    assert_eq!(
-        f.adoption
-            .ensure("missing", None)
-            .await
-            .unwrap_err()
-            .to_string(),
-        "Cannot adopt transcript for unknown chat missing"
-    );
-    assert!(!root.path().join("missing").exists());
-    assert_eq!(f.frozen.calls.get(), 0);
-    assert_eq!(f.adopted.get(), 0);
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let f = fixture(root.path(), false);
+            assert_eq!(
+                f.ensure("missing", None).await.unwrap_err().to_string(),
+                "Cannot adopt transcript for unknown chat missing"
+            );
+            assert!(!root.path().join("missing").exists());
+            assert_eq!(f.frozen.calls.get(), 0);
+            assert_eq!(f.adopted.get(), 0);
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn tlv5_l11_02_corrupt_open_never_imports_available_history_or_rewrites_the_file() {
-    let root = tempfile::tempdir().unwrap();
-    let f = fixture(root.path(), false);
-    let directory = root.path().join(CHAT);
-    std::fs::create_dir(&directory).unwrap();
-    let path = directory.join("ledger.sqlite");
-    let corrupt = b"not a SQLite database";
-    std::fs::write(&path, corrupt).unwrap();
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let f = fixture(root.path(), false);
+            let directory = root.path().join(CHAT);
+            std::fs::create_dir(&directory).unwrap();
+            let path = directory.join("ledger.sqlite");
+            let corrupt = b"not a SQLite database";
+            std::fs::write(&path, corrupt).unwrap();
 
-    let error = f.adoption.ensure(CHAT, None).await.unwrap_err();
-    assert!(error.is::<LedgerError>());
-    assert_eq!(
-        safe_fence_diagnostic(error.as_ref()).cause_code,
-        "SQLITE_NOTADB"
-    );
-    let reader = TranscriptViewReader::new(f.store.clone(), Rc::new(f.adoption));
-    let error = reader
-        .page(CHAT, garcon_js::Number(1.0), None, None, None)
-        .await
-        .unwrap_err();
-    assert!(error.is::<TranscriptHistoryUnavailableError>());
-    assert_eq!(f.frozen.calls.get(), 0);
-    assert_eq!(f.integrations.history.calls.get(), 0);
-    assert_eq!(f.adopted.get(), 0);
-    assert_eq!(std::fs::read(path).unwrap(), corrupt);
+            let error = f.ensure(CHAT, None).await.unwrap_err();
+            assert!(error.is::<LedgerError>());
+            assert_eq!(
+                safe_fence_diagnostic(error.as_ref()).cause_code,
+                "SQLITE_NOTADB"
+            );
+            let reader = TranscriptViewReader::new(f.store.clone(), Rc::new(f.adoption));
+            let error = reader
+                .page(CHAT, garcon_js::Number(1.0), None, None, None)
+                .await
+                .unwrap_err();
+            assert!(error.is::<TranscriptHistoryUnavailableError>());
+            assert_eq!(f.frozen.calls.get(), 0);
+            assert_eq!(f.integrations.history.calls.get(), 0);
+            assert_eq!(f.adopted.get(), 0);
+            assert_eq!(std::fs::read(path).unwrap(), corrupt);
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn does_not_announce_failed_or_aborted_adoption() {
-    for aborted in [false, true] {
-        let root = tempfile::tempdir().unwrap();
-        let f = fixture(root.path(), false);
-        let signal = CancellationToken::new();
-        if aborted {
-            signal.cancel();
-        } else {
-            f.integrations.history.unavailable.set(true);
-        }
-        let error = f
-            .adoption
-            .ensure(CHAT, Some(crate::store::TranscriptReadSignal::new(&signal)))
-            .await
-            .unwrap_err();
-        let metadata = error_metadata(error.as_ref());
-        if aborted {
-            assert_eq!(metadata.name, "AbortError");
-            assert_eq!(f.frozen.calls.get(), 0);
-        } else {
-            assert_eq!(metadata.code, Some("TRANSCRIPT_UNAVAILABLE"));
-        }
-        assert_eq!(f.adopted.get(), 0);
-        assert!(f.store.existing_current_view(CHAT).unwrap().is_none());
-    }
+    LocalSet::new()
+        .run_until(async {
+            for aborted in [false, true] {
+                let root = tempfile::tempdir().unwrap();
+                let f = fixture(root.path(), false);
+                let signal = CancellationToken::new();
+                if aborted {
+                    signal.cancel();
+                } else {
+                    f.integrations.history.unavailable.set(true);
+                }
+                let error = f
+                    .ensure(CHAT, Some(crate::store::TranscriptReadSignal::new(&signal)))
+                    .await
+                    .unwrap_err();
+                let metadata = error_metadata(error.as_ref());
+                if aborted {
+                    assert_eq!(metadata.name, "AbortError");
+                    assert_eq!(f.frozen.calls.get(), 0);
+                } else {
+                    assert_eq!(metadata.code, Some("TRANSCRIPT_UNAVAILABLE"));
+                }
+                assert_eq!(f.adopted.get(), 0);
+                assert!(!f.has_view(CHAT).await);
+            }
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn contains_adoption_notification_failures_after_the_view_is_durable() {
-    let root = tempfile::tempdir().unwrap();
-    let warnings = Rc::new(AdoptionWarnings::default());
-    let f = fixture_with(root.path(), false, |_, options| {
-        let store = options.store.clone();
-        let original = options.on_adopted.take().unwrap();
-        options.on_adopted = Some(Rc::new(move |id| {
-            assert_eq!(
-                store.existing_current_view(id)?.unwrap().view_id.as_str(),
-                VIEW
-            );
-            original(id)?;
-            Err("synthetic private callback error".into())
-        }));
-        options.logger = Some(warnings.clone());
-    });
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let warnings = Rc::new(AdoptionWarnings::default());
+            let f = fixture_with(root.path(), false, |_, options| {
+                let store = options.store.clone();
+                let original = options.on_adopted.take().unwrap();
+                options.on_adopted = Some(Rc::new(move |id| {
+                    assert_eq!(
+                        store.existing_current_view(id)?.unwrap().view_id.as_str(),
+                        VIEW
+                    );
+                    original(id)?;
+                    Err("synthetic private callback error".into())
+                }));
+                options.logger = Some(warnings.clone());
+            });
 
-    let adopted = f.adoption.ensure(CHAT, None).await.unwrap();
-    assert_eq!(
-        f.store.existing_current_view(CHAT).unwrap(),
-        Some(adopted.clone())
-    );
-    assert_eq!(f.adopted.get(), 1);
-    assert_eq!(f.adoption.ensure(CHAT, None).await.unwrap(), adopted);
-    assert_eq!(f.adopted.get(), 1);
-    assert_eq!(
-        &*warnings.0.borrow(),
-        &[json!([
-            "Transcript adoption notification failed.",
-            {"code":"TRANSCRIPT_ADOPTION_NOTIFICATION_FAILED"}
-        ])]
-    );
+            let adopted = f.ensure(CHAT, None).await.unwrap();
+            assert_eq!(
+                f.store.existing_current_view(CHAT).unwrap(),
+                Some(adopted.clone())
+            );
+            assert_eq!(f.adopted.get(), 1);
+            assert_eq!(f.ensure(CHAT, None).await.unwrap(), adopted);
+            assert_eq!(f.adopted.get(), 1);
+            assert_eq!(
+                &*warnings.0.borrow(),
+                &[json!([
+                    "Transcript adoption notification failed.",
+                    {"code":"TRANSCRIPT_ADOPTION_NOTIFICATION_FAILED"}
+                ])]
+            );
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn announces_a_durable_view_before_session_cache_repair() {
-    let root = tempfile::tempdir().unwrap();
-    let f = fixture_with(root.path(), false, |registry, options| {
-        let registry = registry.clone();
-        let store = options.store.clone();
-        let original = options.on_adopted.take().unwrap();
-        options.on_adopted = Some(Rc::new(move |id| {
-            assert_eq!(
-                store.existing_current_view(id)?.unwrap().view_id.as_str(),
-                VIEW
-            );
-            assert_eq!(registry.repairs.get(), 0);
-            original(id)?;
-            registry.entry.borrow_mut().session.agent_session_id = Some("stale-session".into());
-            registry.fail_repair.set(true);
-            Ok(())
-        }));
-    });
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let f = fixture_with(root.path(), false, |registry, options| {
+                let registry = registry.clone();
+                let store = options.store.clone();
+                let original = options.on_adopted.take().unwrap();
+                options.on_adopted = Some(Rc::new(move |id| {
+                    assert_eq!(
+                        store.existing_current_view(id)?.unwrap().view_id.as_str(),
+                        VIEW
+                    );
+                    assert_eq!(registry.repairs.get(), 0);
+                    original(id)?;
+                    registry.entry.borrow_mut().session.agent_session_id =
+                        Some("stale-session".into());
+                    registry.fail_repair.set(true);
+                    Ok(())
+                }));
+            });
 
-    assert_eq!(
-        f.adoption.ensure(CHAT, None).await.unwrap_err().to_string(),
-        "synthetic cache failure"
-    );
-    let durable = f.store.existing_current_view(CHAT).unwrap().unwrap();
-    f.registry.fail_repair.set(false);
-    assert_eq!(f.adoption.ensure(CHAT, None).await.unwrap(), durable);
-    assert_eq!(f.registry.repairs.get(), 1);
-    assert_eq!(f.adopted.get(), 1);
-    assert_eq!(f.integrations.history.calls.get(), 1);
+            assert_eq!(
+                f.ensure(CHAT, None).await.unwrap_err().to_string(),
+                "synthetic cache failure"
+            );
+            let durable = f.store.existing_current_view(CHAT).unwrap().unwrap();
+            f.registry.fail_repair.set(false);
+            assert_eq!(f.ensure(CHAT, None).await.unwrap(), durable);
+            assert_eq!(f.registry.repairs.get(), 1);
+            assert_eq!(f.adopted.get(), 1);
+            assert_eq!(f.integrations.history.calls.get(), 1);
+        })
+        .await;
 }

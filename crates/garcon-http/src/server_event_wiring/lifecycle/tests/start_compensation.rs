@@ -63,7 +63,7 @@ async fn compensation_during_terminal_settlement_publishes_deletion_before_idle_
                     |coordinator, _| Rc::new(CoordinatorReservations(coordinator.clone())),
                 )
                 .await;
-                fixture.initialize_empty_view();
+                fixture.initialize_empty_view().await;
                 let _reservation = fixture
                     .coordinator
                     .reserve_direct_turn(
@@ -132,7 +132,7 @@ async fn compensation_during_settlement_leaves_the_replacement_reservation_to_pu
                     |coordinator, _| Rc::new(CoordinatorReservations(coordinator.clone())),
                 )
                 .await;
-                fixture.initialize_empty_view();
+                fixture.initialize_empty_view().await;
                 let _committed = fixture
                     .coordinator
                     .subscribe_run_ended_committed(fixture.ledger.as_ref());
@@ -232,7 +232,7 @@ async fn a_compensated_terminal_leaves_same_id_replacement_processing_alone() {
             timeout(WAIT, async {
                 let workspace = tempfile::tempdir().unwrap();
                 let fixture = Fixture::open(workspace.path()).await;
-                fixture.initialize_empty_view();
+                fixture.initialize_empty_view().await;
                 let (entered, dispatched) = oneshot::channel();
                 let (release, held) = oneshot::channel();
                 let gate = Cell::new(Some((entered, held)));

@@ -19,7 +19,6 @@ impl StartedChatSurface {
 
     #[cfg(test)]
     pub(crate) async fn dispose(self, quiesced: QuiescedChatSurface) -> ExecutorResult<()> {
-        let ledger = self.ledger.clone();
         let persistence = self.persistence();
         let mut flushes = Vec::new();
         let mut result = self
@@ -31,13 +30,7 @@ impl StartedChatSurface {
                 result = flushed;
             }
         }
-        // LedgerRetirement owns managed retirement, including sealing and joining trash removals.
-        if !ledger.has_managed_lifecycle()
-            && let Err(error) = ledger.drain_unmanaged_for_shutdown().await
-            && result.is_ok()
-        {
-            result = Err(error);
-        }
+        // LedgerRetirement owns ledger retirement, including sealing and joining trash removals.
         for owner in persistence {
             owner.wait().await;
         }
@@ -75,25 +68,23 @@ impl StartedChatSurface {
             drained.map_err(|_| "server: shutdown background phases timed out".into()),
             self.logger.as_ref(),
         );
-        if self.ledger.has_managed_lifecycle() {
-            if background_drained {
-                self.ledger.drain_commit_notifications().await;
-                record_error(
-                    &mut error,
-                    self.wiring.wait_for_idle().await,
-                    self.logger.as_ref(),
-                );
-            } else {
-                let writes = self.http_workspace_writes.clone();
-                let ledger = self.ledger.clone();
-                let wiring = self.wiring.clone();
-                // The listener may need to stop before admitted requests can settle.
-                flushes.push(tokio::task::spawn_local(async move {
-                    writes.wait().await;
-                    ledger.drain_commit_notifications().await;
-                    wiring.wait_for_idle().await
-                }));
-            }
+        if background_drained {
+            self.ledger.drain_commit_notifications().await;
+            record_error(
+                &mut error,
+                self.wiring.wait_for_idle().await,
+                self.logger.as_ref(),
+            );
+        } else {
+            let writes = self.http_workspace_writes.clone();
+            let ledger = self.ledger.clone();
+            let wiring = self.wiring.clone();
+            // The listener may need to stop before admitted requests can settle.
+            flushes.push(tokio::task::spawn_local(async move {
+                writes.wait().await;
+                ledger.drain_commit_notifications().await;
+                wiring.wait_for_idle().await
+            }));
         }
         drop(self.surface_observers);
         drop(self.event_subscriptions);

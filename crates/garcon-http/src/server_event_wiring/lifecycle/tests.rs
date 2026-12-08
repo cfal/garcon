@@ -461,6 +461,8 @@ struct Fixture {
     processing: Rc<Processing>,
     clock: Rc<ManualClock>,
     subscriptions: [Subscription; 3],
+    /// Holds the chat's writer for the fixture's synchronous ledger calls.
+    pin: RefCell<Option<garcon_ledger::store::LedgerPin>>,
 }
 
 #[derive(Default)]
@@ -530,12 +532,17 @@ impl Fixture {
         }).to_string()).unwrap();
         let registry = ChatRegistry::open(workspace).await.unwrap();
         let store = Rc::new(
-            TranscriptLedgerStore::new(
+            TranscriptLedgerStore::new_managed(
                 &workspace.join("ledgers").to_string_lossy(),
                 Default::default(),
             )
             .unwrap(),
         );
+        // Startup registers and probes every persisted chat before serving it.
+        for chat in registry.list_chat_ids() {
+            let key = store.register_chat_key(&chat).unwrap();
+            drop(store.probe_existing_pinned(&key).await.unwrap());
+        }
         let clock = Rc::new(ManualClock::new(1_000_000_000_000));
         let ledger = Rc::new(TranscriptLedgerService::new(
             store.clone(),
@@ -669,11 +676,14 @@ impl Fixture {
             processing,
             clock,
             subscriptions,
+            pin: RefCell::default(),
         }
     }
 
-    fn initialize_empty_view(&self) -> garcon_ledger::contracts::TranscriptViewId {
-        self.store
+    async fn initialize_empty_view(&self) -> garcon_ledger::contracts::TranscriptViewId {
+        let pin = self.store.pin_chat_for_test(CHAT).await.unwrap();
+        let view = self
+            .store
             .initialize_current_view(
                 CHAT,
                 InitializeViewInput {
@@ -683,7 +693,9 @@ impl Fixture {
                 },
             )
             .unwrap()
-            .view_id
+            .view_id;
+        self.pin.replace(Some(pin));
+        view
     }
 
     async fn commit_row(&self) -> oneshot::Sender<()> {
@@ -706,7 +718,7 @@ impl Fixture {
             }
             TranscriptCommitWork::Complete(Ok(()))
         }));
-        let view_id = self.initialize_empty_view();
+        let view_id = self.initialize_empty_view().await;
         self.ledger
             .append_chat_row(
                 CHAT,
@@ -750,6 +762,9 @@ async fn releasing_event_subscriptions_stops_fanout_while_the_sources_stay_live(
         .run_until(async {
             let workspace = tempfile::tempdir().unwrap();
             let fixture = Fixture::open(workspace.path()).await;
+            fixture
+                .pin
+                .replace(Some(fixture.store.pin_chat_for_test(CHAT).await.unwrap()));
             let view = fixture
                 .store
                 .initialize_current_view(
@@ -814,6 +829,9 @@ async fn command_projection_waits_for_prior_commit_fanout_but_not_later_commits(
         .run_until(async {
             let workspace = tempfile::tempdir().unwrap();
             let fixture = Fixture::open(workspace.path()).await;
+            fixture
+                .pin
+                .replace(Some(fixture.store.pin_chat_for_test(CHAT).await.unwrap()));
             let view = fixture
                 .store
                 .initialize_current_view(

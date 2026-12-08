@@ -1,4 +1,4 @@
-use std::{error::Error, mem, rc::Rc};
+use std::{error::Error, rc::Rc};
 
 use futures::future::{FutureExt, LocalBoxFuture, Shared};
 use garcon_base::log::Logger;
@@ -50,18 +50,8 @@ impl TranscriptLedgerStore {
         }
     }
 
-    pub(crate) fn require_unmanaged_lifecycle(&self) -> LedgerResult<()> {
-        if self.uses_managed_residency() {
-            return Err("Managed transcript ledger retirement requires an owned drain".into());
-        }
-        Ok(())
-    }
-
     pub async fn evict_if_idle(self: &Rc<Self>, key: &LedgerKey) -> LedgerResult<()> {
-        if !self.uses_managed_residency() {
-            return Ok(());
-        }
-        let opener = self.opener()?;
+        let opener = self.opener();
         let Some(ticket) = self.try_begin_idle_checkout(key)? else {
             return Ok(());
         };
@@ -70,7 +60,7 @@ impl TranscriptLedgerStore {
     }
 
     pub(crate) async fn close_managed_chat(self: &Rc<Self>, key: &LedgerKey) -> LedgerResult<()> {
-        let opener = self.opener()?;
+        let opener = self.opener();
         let ticket = self.begin_checkout(key, CheckoutReason::Close)?;
         let staging = CloseStaging::for_retained(self.staging.abandon_retained_chat(key.chat_id()));
         self.retire_writer(opener, key.clone(), ticket, staging)
@@ -146,11 +136,11 @@ impl TranscriptLedgerStore {
     }
 
     pub(crate) async fn close_managed_for_shutdown(self: &Rc<Self>) -> LedgerResult<()> {
-        let existing = self.state.borrow().connections.managed()?.shutdown.clone();
+        let existing = self.state.borrow().connections.residency.shutdown.clone();
         let shutdown = match existing {
             Some(shutdown) => shutdown,
             None => {
-                let opener = self.opener()?;
+                let opener = self.opener();
                 let drain = self.begin_ledger_drain(DrainMode::Shutdown)?;
                 let store = self.clone();
                 // The task drains lifecycle_tasks, so it cannot belong to that tracker.
@@ -164,8 +154,7 @@ impl TranscriptLedgerStore {
                 }
                 .boxed_local()
                 .shared();
-                self.state.borrow_mut().connections.managed_mut()?.shutdown =
-                    Some(shutdown.clone());
+                self.state.borrow_mut().connections.residency.shutdown = Some(shutdown.clone());
                 shutdown
             }
         };
@@ -203,7 +192,7 @@ impl TranscriptLedgerStore {
     }
 
     pub(crate) async fn reset_managed(self: &Rc<Self>) -> LedgerResult<()> {
-        let opener = self.opener()?;
+        let opener = self.opener();
         let drain = self.begin_ledger_drain(DrainMode::Reset)?;
         self.anchor_read_epoch.set(self.anchor_read_epoch.get() + 1);
         self.activity_reads.close();
@@ -281,49 +270,6 @@ impl TranscriptLedgerStore {
             }
         }
         result
-    }
-
-    pub fn close_chat(&self, chat_id: &str) -> LedgerResult<()> {
-        self.require_unmanaged_lifecycle()?;
-        self.activity_reads.retire(chat_id);
-        self.staging.abandon(chat_id);
-        let mut state = self.state.borrow_mut();
-        let cache = &mut state.connections;
-        let entry = cache
-            .entries
-            .shift_remove(chat_id)
-            .or_else(|| cache.failed_close.shift_remove(chat_id));
-        if let Some(entry) = entry {
-            #[cfg(feature = "test-support")]
-            cache.close_entry_observed(entry, crate::storage_gate::IoKind::ExplicitClose)?;
-            #[cfg(not(feature = "test-support"))]
-            cache.close_entry(entry)?;
-        }
-        Ok(())
-    }
-
-    pub fn close(&self) -> LedgerResult<()> {
-        self.require_unmanaged_lifecycle()?;
-        self.anchor_read_epoch.set(self.anchor_read_epoch.get() + 1);
-        self.activity_reads.close();
-        self.staging.abandon_all();
-        let mut state = self.state.borrow_mut();
-        let cache = &mut state.connections;
-        let mut entries = mem::take(&mut cache.failed_close);
-        entries.extend(mem::take(&mut cache.entries));
-        let mut first_failure = None;
-        for (_, entry) in entries {
-            if let Err(error) = cache.close_entry(entry)
-                && first_failure.is_none()
-            {
-                first_failure = Some(error);
-            }
-        }
-        if cache.failed_close.is_empty() {
-            cache.open_failures.clear();
-            state.fences.clear();
-        }
-        first_failure.map_or(Ok(()), Err)
     }
 }
 
@@ -444,7 +390,7 @@ mod tests {
                     .failed_close
                     .shift_remove(key.chat_id())
                     .unwrap();
-                let opener = store.opener().unwrap();
+                let opener = store.opener();
                 assert!(matches!(
                     opener.close_off_loop(key, entry).outcome().await,
                     CloseOutcome::Closed | CloseOutcome::ClosedCheckpointFailed(_)

@@ -66,7 +66,7 @@ export function requiresProtocolReview(path: string, rust = true): boolean {
     || /^server\/remote\/transport\/(?:.*-protocol|rpc|rpc-routing|rpc-lane|link-handshake|websocket-link|message-session|session-socket)\.ts$/.test(file)
     || (rust && (rustWireFiles.has(file)
       || /^rust\/garcon-link\/src\/(?:rpc|websocket_link)\/(?!tests(?:\/|\.rs$)).*\.rs$/.test(file)
-      || /^rust\/garcon-contract\/src\/(?:chat_command_contracts|chat_types|transcript_seed)\/.*\.rs$/.test(file)));
+      || /^rust\/garcon-contract\/src\/(?:chat_command_contracts|chat_types|git|transcript_seed)\/.*\.rs$/.test(file)));
 }
 
 export interface TreeChange { path: string; before: string | null; after: string | null }

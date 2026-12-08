@@ -5,8 +5,7 @@ fn open_flight(store: &TranscriptLedgerStore, key: &LedgerKey) -> OpenFlight {
         .state
         .borrow()
         .connections
-        .managed()
-        .unwrap()
+        .residency
         .slot(key)
         .unwrap()
         .opening
@@ -26,8 +25,7 @@ async fn a_matching_duplicate_open_closes_stale_writer_without_stranding_the_slo
             let writer = state.connections.entries.shift_remove("target").unwrap();
             let pins = state
                 .connections
-                .managed_mut()
-                .unwrap()
+                .residency
                 .slot_mut(&key)
                 .unwrap()
                 .pins
@@ -42,18 +40,12 @@ async fn a_matching_duplicate_open_closes_stale_writer_without_stranding_the_slo
             // Simulate a writer already published when this ticket completes.
             let mut state = store.state.borrow_mut();
             state.connections.entries.insert("target".into(), writer);
-            state
-                .connections
-                .managed_mut()
-                .unwrap()
-                .slot_mut(&key)
-                .unwrap()
-                .pins = Some(pins);
+            state.connections.residency.slot_mut(&key).unwrap().pins = Some(pins);
         }
         assert!(matches!(rejected.settled().await, FlightResult::Stale));
         {
             let state = store.state.borrow();
-            let slot = state.connections.managed().unwrap().slot(&key).unwrap();
+            let slot = state.connections.residency.slot(&key).unwrap();
             assert!(
                 slot.opening.is_none(),
                 "a settled duplicate must not leave a logical open"
@@ -150,8 +142,7 @@ async fn reset_reclaims_a_prospect_after_a_failed_release_is_physically_closed()
             let cache = &state.connections;
             assert!(cache.failed_close.contains_key("target"));
             assert!(
-                cache.managed().unwrap().slot(&key).unwrap().registration
-                    == Registration::ReleaseFailed
+                cache.residency.slot(&key).unwrap().registration == Registration::ReleaseFailed
             );
         }
         drop(statement);

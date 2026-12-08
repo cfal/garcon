@@ -36,6 +36,22 @@ struct Publication {
 }
 
 impl Publication {
+    fn new() -> Rc<Self> {
+        Rc::new(Self {
+            references: RefCell::new(ProviderReferences::Unavailable),
+            invalidated: OnceCell::new(),
+            repository_changed: OnceCell::new(),
+            committed_revision: Cell::new(0),
+            projection_epoch: Cell::new(0),
+            last_served: Cell::new(0),
+        })
+    }
+
+    fn publisher(publication: &Rc<Self>) -> impl FnMut(ReviewCommit) + 'static {
+        let publication = publication.clone();
+        move |commit| publication.publish(commit)
+    }
+
     fn install(&self, delta: ReferenceDelta) {
         let fence = defer(|| {
             self.references.replace(ProviderReferences::Unavailable);
@@ -115,19 +131,33 @@ pub struct ReviewStorage {
 
 impl ReviewStorage {
     pub async fn open(workspace: &Path, now: i64) -> ExecutorResult<Rc<Self>> {
-        let publication = Rc::new(Publication {
-            references: RefCell::new(ProviderReferences::Unavailable),
-            invalidated: OnceCell::new(),
-            repository_changed: OnceCell::new(),
-            committed_revision: Cell::new(0),
-            projection_epoch: Cell::new(0),
-            last_served: Cell::new(0),
-        });
-        let (db, opened) = ReviewDb::open(workspace, now, {
-            let publication = publication.clone();
-            move |commit| publication.publish(commit)
-        })
-        .await?;
+        let publication = Publication::new();
+        let opened = ReviewDb::open(workspace, now, Publication::publisher(&publication)).await;
+        Self::from_opened(publication, opened).await
+    }
+
+    #[cfg(test)]
+    pub async fn open_with_test_options(
+        workspace: &Path,
+        now: i64,
+        options: garcon_stores::pull_request_reviews::store::ReviewStoreTestOptions,
+    ) -> ExecutorResult<Rc<Self>> {
+        let publication = Publication::new();
+        let opened = ReviewDb::open_with_test_options(
+            workspace,
+            now,
+            Publication::publisher(&publication),
+            options,
+        )
+        .await;
+        Self::from_opened(publication, opened).await
+    }
+
+    async fn from_opened(
+        publication: Rc<Publication>,
+        opened: Result<(ReviewDb, Option<OpenedReviews>), Box<dyn std::error::Error>>,
+    ) -> ExecutorResult<Rc<Self>> {
+        let (db, opened) = opened?;
         let Some(OpenedReviews {
             references,
             revision,

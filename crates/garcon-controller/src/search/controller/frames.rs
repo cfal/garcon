@@ -9,7 +9,7 @@ const LEDGER_PAGE_BYTES: usize = 4 * 1024 * 1024;
 pub(super) struct LedgerFrames {
     pub(super) owner: Weak<TranscriptSearchController>,
     pub(super) chat_id: String,
-    pub(super) key: Option<LedgerKey>,
+    pub(super) key: LedgerKey,
     pub(super) view: TranscriptViewId,
     pub(super) through: u64,
     pub(super) cursor: u64,
@@ -19,7 +19,7 @@ pub(super) struct LedgerFrames {
 impl SearchFrameSource for LedgerFrames {
     async fn next(&mut self) -> ExecutorResult<Option<TranscriptSearchSyncFrame>> {
         let owner = self.owner.upgrade().ok_or("SEARCH_VIEW_MISMATCH")?;
-        if self.key.is_some() && !owner.key_is_current(&self.chat_id, self.key.as_ref()) {
+        if !owner.key_is_current(&self.chat_id, &self.key) {
             return Err("SEARCH_VIEW_MISMATCH".into());
         }
         if self.cursor >= self.through {
@@ -27,19 +27,13 @@ impl SearchFrameSource for LedgerFrames {
         }
         let frame = owner
             .pace("ledger page", async {
-                let _pin = if let Some(key) = self.key.as_ref() {
-                    Some(
-                        owner
-                            .deps
-                            .store
-                            .probe_existing_pinned(key)
-                            .await?
-                            .ok_or("SEARCH_VIEW_MISMATCH")?,
-                    )
-                } else {
-                    None
-                };
-                if !owner.key_is_current(&self.chat_id, self.key.as_ref()) {
+                let _pin = owner
+                    .deps
+                    .store
+                    .probe_existing_pinned(&self.key)
+                    .await?
+                    .ok_or("SEARCH_VIEW_MISMATCH")?;
+                if !owner.key_is_current(&self.chat_id, &self.key) {
                     return Err("SEARCH_VIEW_MISMATCH".into());
                 }
                 let page = owner
@@ -75,9 +69,8 @@ impl SearchFrameSource for LedgerFrames {
                 })
             })
             .await?;
-        if self.key.is_some()
-            && (!owner.key_is_current(&self.chat_id, self.key.as_ref())
-                || !owner.validate_result_view(&self.chat_id, self.view.as_str())?)
+        if !owner.key_is_current(&self.chat_id, &self.key)
+            || !owner.validate_result_view(&self.chat_id, self.view.as_str())?
         {
             return Err("SEARCH_VIEW_MISMATCH".into());
         }

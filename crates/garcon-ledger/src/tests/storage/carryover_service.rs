@@ -26,7 +26,7 @@ const CHAT: &str = "synthetic-chat";
 async fn native(root: &Path, write: bool) -> Value {
     let view = transcript_view_id("carryover-view").unwrap();
     let store = Rc::new(
-        TranscriptLedgerStore::new(
+        TranscriptLedgerStore::new_managed(
             root.to_str().unwrap(),
             TranscriptLedgerStoreOptions {
                 now: Some(Rc::new(|| Ok(AT.into()))),
@@ -42,6 +42,7 @@ async fn native(root: &Path, write: bool) -> Value {
             ..Default::default()
         },
     );
+    let pin = store.pin_chat_for_test(CHAT).await.unwrap();
     if write {
         let draft = |data| LedgerRowDraft {
             at: AT.into(),
@@ -160,7 +161,8 @@ async fn native(root: &Path, write: bool) -> Value {
         )
         .await
         .unwrap();
-    service.close().unwrap();
+    drop(pin);
+    service.drain_managed_for_shutdown().await.unwrap();
     json!({"ordinals":ordinals, "commits":commits, "messages":messages, "stored":stored})
 }
 

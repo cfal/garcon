@@ -468,13 +468,12 @@ impl AgentHandoffService {
                         intent,
                     )
                 };
-                let managed = self.deps.store.uses_managed_residency();
-                let writer = if managed && !matches_target() {
-                    None
+                let writer = if matches_target() {
+                    Some(self.pin_handoff_writer(&intent.chat_id).await?)
                 } else {
-                    self.pin_handoff_writer(&intent.chat_id).await?
+                    None
                 };
-                if managed && (writer.is_none() || !matches_target()) {
+                if writer.is_none() || !matches_target() {
                     if recovering {
                         return Ok(Some(RecoveryStep::Fenced));
                     }
@@ -583,13 +582,10 @@ impl AgentHandoffService {
     async fn pin_handoff_writer(
         &self,
         chat: &str,
-    ) -> ExecutionOperationResult<Option<(LedgerKey, LedgerPin)>> {
-        if !self.deps.ledger.has_managed_lifecycle() {
-            return Ok(None);
-        }
+    ) -> ExecutionOperationResult<(LedgerKey, LedgerPin)> {
         let key = self.deps.store.capture_chat_key(chat)?;
         let pin = self.probe_handoff_writer(&key).await?;
-        Ok(Some((key, pin)))
+        Ok((key, pin))
     }
 
     async fn probe_handoff_writer(&self, key: &LedgerKey) -> ExecutionOperationResult<LedgerPin> {

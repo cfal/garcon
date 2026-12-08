@@ -149,18 +149,22 @@ async fn assert_page(
 
 #[tokio::test]
 async fn tlv5_test_06_seeded_ledger_model_matches_append_page_replay_snapshot_and_view_rotation() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
     const CHATS: [&str; 2] = ["model-a", "model-b"];
     for seed in [0xc7c7, 0x8a82] {
         let root = tempfile::tempdir().unwrap();
         let store = store(root.path());
         let reader = reader(&store);
         let mut random = seed;
-        let mut models = CHATS.map(|chat| {
+        let mut seeded = Vec::new();
+        for chat in CHATS {
             let view = transcript_view_id(&format!("{chat}-start")).unwrap();
             let rows = samples(&mut random, CHAT_MESSAGES_MAX_LIMIT as usize + 25);
-            initialize(&store, chat, view.as_str(), &drafts(&rows));
-            ViewModel { view, rows }
-        });
+            drop(initialize(&store, chat, view.as_str(), &drafts(&rows)).await);
+            seeded.push(ViewModel { view, rows });
+        }
+        let mut models: [ViewModel; 2] = seeded.try_into().ok().unwrap();
 
         for step in 0..72 {
             let selected = (next(&mut random) as usize) % CHATS.len();
@@ -172,6 +176,7 @@ async fn tlv5_test_06_seeded_ledger_model_matches_append_page_replay_snapshot_an
                 0 | 1 => {
                     let count = (next(&mut random) % 8 + 1) as usize;
                     let rows = samples(&mut random, count);
+                    let _pin = store.pin_chat_for_test(chat).await.unwrap();
                     store.append(chat, &model.view, &drafts(&rows)).unwrap();
                     model.rows.extend(rows);
                 }
@@ -183,7 +188,9 @@ async fn tlv5_test_06_seeded_ledger_model_matches_append_page_replay_snapshot_an
                         .unwrap();
                     assert_eq!(first.through_ordinal.0 as usize, through, "{case}");
                     let late = [Sample::Visible("late"), Sample::Hidden];
+                    let pin = store.pin_chat_for_test(chat).await.unwrap();
                     store.append(chat, &model.view, &drafts(&late)).unwrap();
+                    drop(pin);
                     model.rows.extend(late);
                     let mut after = 0;
                     let mut page = first;
@@ -230,8 +237,8 @@ async fn tlv5_test_06_seeded_ledger_model_matches_append_page_replay_snapshot_an
                     let rows = samples(&mut random, (step % 23) + 1);
                     let prior = model.view.clone();
                     let view = transcript_view_id(&format!("{chat}-{step}")).unwrap();
-                    store
-                        .stage_view(
+                    let mut staged = store
+                        .stage_view_for_test(
                             chat,
                             StageViewInput {
                                 view_id: view.clone(),
@@ -242,7 +249,9 @@ async fn tlv5_test_06_seeded_ledger_model_matches_append_page_replay_snapshot_an
                         .await
                         .unwrap();
                     assert_snapshot(&reader, chat, model, &case).await;
-                    store.replace_current_view(chat, &prior, &view).unwrap();
+                    let pin = store.pin_chat_for_test(chat).await.unwrap();
+                    store.replace_managed_current_view(&mut staged, &pin).unwrap();
+                    drop(pin);
                     let stale = reader
                         .replay(
                             chat,
@@ -259,7 +268,11 @@ async fn tlv5_test_06_seeded_ledger_model_matches_append_page_replay_snapshot_an
                     );
                     *model = ViewModel { view, rows };
                 }
-                4 => store.close().unwrap(),
+                4 => {
+                    for chat in CHATS {
+                        store.close_chat_for_test(chat).await.unwrap();
+                    }
+                }
                 _ => {}
             }
             for (chat, model) in CHATS.iter().zip(&models) {
@@ -270,4 +283,6 @@ async fn tlv5_test_06_seeded_ledger_model_matches_append_page_replay_snapshot_an
             }
         }
     }
+})
+        .await;
 }

@@ -98,15 +98,13 @@ async fn overflow_behind_held_permission_state(removed: bool) {
     };
     use garcon_execution::command_ledger::InterruptionReason;
     use garcon_ledger::contracts::{LedgerPermissionLifecycle, LedgerPermissionTool};
-    use garcon_stores::pull_request_reviews::store::{
-        ReviewStoreTestOptions, use_store_options_for_next_open,
-    };
+    use garcon_stores::pull_request_reviews::store::ReviewStoreTestOptions;
 
     let root = tempfile::tempdir().unwrap();
     let (entry, entered) = tokio::sync::oneshot::channel();
     let entry = Cell::new(Some(entry));
     let (release, held) = std::sync::mpsc::sync_channel(1);
-    let _hook = use_store_options_for_next_open(ReviewStoreTestOptions {
+    let options = ReviewStoreTestOptions {
         before_commit: Some(Box::new(move |tx| {
             if tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM review_runs WHERE state = 'needs-input')",
@@ -120,8 +118,10 @@ async fn overflow_behind_held_permission_state(removed: bool) {
             Ok(())
         })),
         ..Default::default()
-    });
-    let storage = ReviewStorage::open(root.path(), NOW).await.unwrap();
+    };
+    let storage = ReviewStorage::open_with_test_options(root.path(), NOW, options)
+        .await
+        .unwrap();
     let db = storage.db();
     let clock = Rc::new(ManualClock::new(NOW));
     let turns = ledger(clock.clone());

@@ -76,18 +76,25 @@ impl ReviewDb {
         now_ms: i64,
         publish: impl FnMut(ReviewCommit) + 'static,
     ) -> Result<(Self, Option<OpenedReviews>)> {
-        #[cfg(all(feature = "test-support", not(test)))]
-        let options = super::store::take_store_test_options();
-        #[cfg(test)]
-        let options = Default::default();
         Self::open_with_options(
             workspace,
             now_ms,
             publish,
             #[cfg(any(test, feature = "test-support"))]
-            options,
+            Default::default(),
         )
         .await
+    }
+
+    /// Opens through the production path with hooks around the database open and commits.
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn open_with_test_options(
+        workspace: &Path,
+        now_ms: i64,
+        publish: impl FnMut(ReviewCommit) + 'static,
+        options: super::store::ReviewStoreTestOptions,
+    ) -> Result<(Self, Option<OpenedReviews>)> {
+        Self::open_with_options(workspace, now_ms, publish, options).await
     }
 
     async fn open_with_options(

@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::{future::ready, path::Path, time::Duration};
 
 use garcon_chats::{
@@ -15,16 +16,17 @@ const CHAT: &str = "1795856400000000";
 const VIEW: &str = "handoff-view";
 const AT: &str = "2026-11-28T09:00:00.000Z";
 
-fn ledger(path: &Path) -> TranscriptLedgerStore {
-    TranscriptLedgerStore::new(path.to_str().unwrap(), Default::default()).unwrap()
+fn ledger(path: &Path) -> Rc<TranscriptLedgerStore> {
+    Rc::new(TranscriptLedgerStore::new_managed(path.to_str().unwrap(), Default::default()).unwrap())
 }
 
-fn write(path: &Path) {
-    write_rows(path, 6);
+async fn write(path: &Path) {
+    write_rows(path, 6).await;
 }
 
-fn write_rows(path: &Path, count: usize) {
+async fn write_rows(path: &Path, count: usize) {
     let store = ledger(path);
+    let store_pin = store.pin_chat_for_test(CHAT).await.unwrap();
     let messages = [
         json!({"type":"user-message","content":"literal `prompt`","metadata":{"contentMode":"literal"}}),
         json!({"type":"bash-tool-use","toolId":"tool","command":"echo synthetic"}),
@@ -53,7 +55,8 @@ fn write_rows(path: &Path, count: usize) {
             },
         )
         .unwrap();
-    store.close().unwrap();
+    drop(store_pin);
+    store.close_for_test().await.unwrap();
 }
 
 async fn render(root: &Path) -> Vec<Vec<u8>> {
@@ -64,6 +67,7 @@ async fn render(root: &Path) -> Vec<Vec<u8>> {
 
 async fn render_in_local_set(root: &Path) -> Vec<Vec<u8>> {
     let store = ledger(root);
+    let store_pin = store.pin_chat_for_test(CHAT).await.unwrap();
     let head = store.high_watermark(CHAT).unwrap();
     let worker = TokenFittingWorker::new();
     let mut outputs = Vec::new();
@@ -116,7 +120,8 @@ async fn render_in_local_set(root: &Path) -> Vec<Vec<u8>> {
         assert!(artifact.estimated_tokens <= artifact.usable_token_budget);
         outputs.push(serde_json::to_vec(&artifact).unwrap());
     }
-    store.close().unwrap();
+    drop(store_pin);
+    store.close_for_test().await.unwrap();
     outputs
 }
 
@@ -145,40 +150,48 @@ fn equal(expected: &[Vec<u8>], actual: &[Vec<u8>]) {
 
 #[tokio::test]
 async fn handoff_artifacts_match_bun_on_ledgers_from_both_writers() {
-    let original = tempfile::tempdir().unwrap();
-    let dir = original.path().join(CHAT);
-    std::fs::create_dir(&dir).unwrap();
-    std::fs::write(
-        dir.join("ledger.sqlite"),
-        include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/handoff-artifact-ledger.sqlite"
-        )),
-    )
-    .unwrap();
-    let expected: Vec<_> = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/handoff-artifact-write.jsonl"
-    ))
-    .lines()
-    .map(|line| line.as_bytes().to_vec())
-    .collect();
-    equal(&expected, &render(original.path()).await);
-    let native = tempfile::tempdir().unwrap();
-    write(native.path());
-    equal(&expected, &render(native.path()).await);
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let original = tempfile::tempdir().unwrap();
+            let dir = original.path().join(CHAT);
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(
+                dir.join("ledger.sqlite"),
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/handoff-artifact-ledger.sqlite"
+                )),
+            )
+            .unwrap();
+            let expected: Vec<_> = include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/handoff-artifact-write.jsonl"
+            ))
+            .lines()
+            .map(|line| line.as_bytes().to_vec())
+            .collect();
+            equal(&expected, &render(original.path()).await);
+            let native = tempfile::tempdir().unwrap();
+            write(native.path()).await;
+            equal(&expected, &render(native.path()).await);
+        })
+        .await;
 }
 
 #[tokio::test]
 #[ignore = "release-only 30,000-row render; run with --include-ignored"]
 async fn long_handoff_matches_bun() {
-    let root = tempfile::tempdir().unwrap();
-    write_rows(root.path(), 30_000);
-    let [artifact]: [Vec<u8>; 1] = render(root.path()).await.try_into().unwrap();
-    let mut digest = Sha256::new_with_prefix(artifact);
-    digest.update(b"\n");
-    assert_eq!(
-        format!("{:x}", digest.finalize()),
-        "aa0613b3aa3916182f7cf476837ba19234bf28921d75ca3b8e8a17efb85350c7"
-    );
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            write_rows(root.path(), 30_000).await;
+            let [artifact]: [Vec<u8>; 1] = render(root.path()).await.try_into().unwrap();
+            let mut digest = Sha256::new_with_prefix(artifact);
+            digest.update(b"\n");
+            assert_eq!(
+                format!("{:x}", digest.finalize()),
+                "aa0613b3aa3916182f7cf476837ba19234bf28921d75ca3b8e8a17efb85350c7"
+            );
+        })
+        .await;
 }

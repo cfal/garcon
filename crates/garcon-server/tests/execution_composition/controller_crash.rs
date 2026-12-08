@@ -3,6 +3,7 @@ use std::{
     os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     process::Stdio,
+    rc::Rc,
     time::{Duration, SystemTime},
 };
 
@@ -88,12 +89,29 @@ impl Workspace {
         self.root.join(relative)
     }
 
-    fn ledger_store(&self) -> garcon_ledger::store::TranscriptLedgerStore {
-        garcon_ledger::store::TranscriptLedgerStore::new(
-            self.path("workspace/transcript-ledgers").to_str().unwrap(),
-            Default::default(),
+    fn ledger_store(&self) -> Rc<garcon_ledger::store::TranscriptLedgerStore> {
+        Rc::new(
+            garcon_ledger::store::TranscriptLedgerStore::new_managed(
+                self.path("workspace/transcript-ledgers").to_str().unwrap(),
+                Default::default(),
+            )
+            .unwrap(),
         )
-        .unwrap()
+    }
+
+    /// Reads the chat's current rows through a short-lived side store.
+    async fn ledger_rows(&self, chat: &str) -> Vec<garcon_ledger::contracts::LedgerRow> {
+        let store = self.ledger_store();
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let rows = store
+                    .with_pin_for_test(chat, |pinned| pinned.current_rows(chat))
+                    .await
+                    .unwrap();
+                store.close_for_test().await.unwrap();
+                rows
+            })
+            .await
     }
 
     async fn seed(&self, relative: &str, value: Value) {

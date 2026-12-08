@@ -64,7 +64,7 @@ external reader can grow a chat's WAL.
 
 ## Choosing The Primitive
 
-`TranscriptLedgerStore::new_managed` is the production constructor, so the table
+`TranscriptLedgerStore::new_managed` is the store constructor, so the table
 assumes managed residency.
 
 | Work | Owner | Where it runs |
@@ -166,23 +166,26 @@ No transcript scan may walk the whole history on the serving loop.
   `ConnectionEntry.memory.resend`: the window since the last stopping row and
   the eight most recent closed windows. A hit returns the exact candidates with
   no SQL. A managed open fills it off the loop; every committed append records
-  into it.
+  into it. Seeding and view replacement install a cache built from the rows they
+  commit, and a rehydration keeps the cache when the view and next ordinal are
+  unchanged.
 - A stopping row is a provider row that is not presentation-only, a
   `PermissionRequested` row, or a `RunEnded` row other than `Interrupted`. The
   candidates are the non-literal user inputs since that row, in ascending
   ordinal order.
 
 An uncached read keeps the exact scan instead of truncating. After a failed or
-skipped hydration, a rehydration or a view replacement, or for a watermark older
-than the retained windows, the backwards SQL scan decodes every row it visits up
-to the stopping row and fails closed on a corrupt row, installing the same read
-or write fence as before. A corrupt row never fails an open; the next resend or
-compose read that reaches it fails inside that fence.
+skipped hydration, a rehydration that finds a different view or next ordinal, or
+for a watermark older than the retained windows, the backwards SQL scan decodes
+every row it visits up to the stopping row and fails closed on a corrupt row,
+installing the same read or write fence as before. A corrupt row never fails an
+open; the next resend or compose read that reaches it fails inside that fence.
 
 One difference is disclosed: while a connection stays warm, external on-disk
 corruption of a row the cache already skipped is not decoded again on a cache
-hit. It is detected after a cold reopen, on a page or replay read, on an
-uncached watermark read, or on rehydration.
+hit. It is detected after a cold reopen, on a page or replay read, or on an
+uncached watermark read. Rehydration is not a detection point, because it keeps
+an unchanged view's cache.
 
 ### External Locks And WAL Growth
 
@@ -212,8 +215,9 @@ in this order:
 
 1. Seal admission: workspace writes close, executors quiesce, handoffs stop,
    scheduled prompts and workspace features stop, and browser sockets drain.
-2. Drain executor configuration and mutations, dispose the chat surface with its
-   flushes, close executor sockets, and stop the web and CLI listeners.
+2. Drain executor configuration and mutations, stop the web listener, dispose
+   the chat surface with its flushes, close executor sockets, and stop the CLI
+   listener.
 3. Drain and seal each store owner, wait for admitted HTTP workspace writes,
    close workspace features and tickets, and wait for every persistence owner
    and flush. The ticket worker joins its thread here.

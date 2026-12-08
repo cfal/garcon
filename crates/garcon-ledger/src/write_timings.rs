@@ -19,9 +19,6 @@ static LOGGER: LazyLock<ScopedLogger> = LazyLock::new(|| create_logger("ledger:w
 #[serde(rename_all = "lowercase")]
 pub enum WritePhase {
     Prepare,
-    Encode,
-    Validate,
-    Write,
     Begin,
     Statements,
     Commit,
@@ -226,11 +223,12 @@ mod tests {
         let cpu = Cell::new(0);
         let wall_ms = || wall.get();
         let cpu_us = || cpu.get();
-        let mut timings = LedgerWriteTimings::new("ledger staging batch", None, &wall_ms, &cpu_us);
-        timings.phase(WritePhase::Encode);
+        let mut timings =
+            LedgerWriteTimings::new("ledger replacement promotion", None, &wall_ms, &cpu_us);
+        timings.phase(WritePhase::Begin);
         wall.set(8.0);
         cpu.set(1300);
-        timings.phase(WritePhase::Validate);
+        timings.phase(WritePhase::Statements);
         wall.set(10.0);
         cpu.set(2000);
         timings.phase(WritePhase::Commit);
@@ -251,12 +249,12 @@ mod tests {
         assert_eq!(
             report,
             json!({
-                    "operation":"ledger staging batch", "chatId":"synthetic", "firstOrdinal":501,
+                    "operation":"ledger replacement promotion", "chatId":"synthetic", "firstOrdinal":501,
                     "rows":5, "wallMs":58,
                     "phases":{
                         "prepare":{"wallMs":0,"processCpuMs":0},
-                        "encode":{"wallMs":8,"processCpuMs":1.3},
-                        "validate":{"wallMs":2,"processCpuMs":0.7},
+                        "begin":{"wallMs":8,"processCpuMs":1.3},
+                        "statements":{"wallMs":2,"processCpuMs":0.7},
                         "commit":{"wallMs":45,"processCpuMs":0.1},
                         "rollback":{"wallMs":3,"processCpuMs":0.4},
                         "complete":{"wallMs":0,"processCpuMs":0},

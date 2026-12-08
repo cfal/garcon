@@ -353,15 +353,11 @@ async fn drains_registered_cli_row_on_both_sockets_before_closing_the_ledger() {
                 assert_eq!(observed.get(), 1);
             }).await.unwrap();
             f.controller.shutdown().await.unwrap();
-            if f.store.uses_managed_residency() {
-                let error = f.store.capture_chat_key(CHAT).unwrap_err();
-                assert_eq!(
-                    error.downcast_ref(),
-                    Some(&garcon_ledger::store::LedgerAdmissionError::Sealed)
-                );
-            } else {
-                assert!(f.store.high_watermark(CHAT).is_err());
-            }
+            let error = f.store.capture_chat_key(CHAT).unwrap_err();
+            assert_eq!(
+                error.downcast_ref(),
+                Some(&garcon_ledger::store::LedgerAdmissionError::Sealed)
+            );
         })
         .await;
 }

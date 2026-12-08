@@ -376,12 +376,16 @@ impl ClearPreviewFixture {
     async fn new(root: &Path) -> Self {
         let registry = registry(root).await;
         let ledger = Rc::new(
-            TranscriptLedgerStore::new(root.join("ledger").to_str().unwrap(), Default::default())
-                .unwrap(),
+            TranscriptLedgerStore::new_managed(
+                root.join("ledger").to_str().unwrap(),
+                Default::default(),
+            )
+            .unwrap(),
         );
+        ledger.register_chat_key(REMOTE).unwrap();
         let previous = transcript_view_id(&view(LOCAL)).unwrap();
         ledger
-            .initialize_current_view(
+            .seed_view_for_test(
                 LOCAL,
                 InitializeViewInput {
                     view_id: Some(previous.clone()),
@@ -389,6 +393,7 @@ impl ClearPreviewFixture {
                     rows: &[],
                 },
             )
+            .await
             .unwrap();
         let source = Rc::new(LedgerMetadataSource::new(ledger.clone()));
         Self {
@@ -415,8 +420,9 @@ impl ClearPreviewFixture {
 
     async fn replace_with_empty_view(&self) -> TranscriptViewId {
         let target = transcript_view_id("cleared-preview").unwrap();
-        self.ledger
-            .stage_view(
+        let view = self
+            .ledger
+            .replace_view_for_test(
                 LOCAL,
                 StageViewInput {
                     view_id: target.clone(),
@@ -426,28 +432,29 @@ impl ClearPreviewFixture {
             )
             .await
             .unwrap();
-        self.ledger
-            .replace_current_view(LOCAL, &self.previous, &target)
-            .unwrap()
-            .view_id
+        assert_ne!(view.view_id, self.previous);
+        view.view_id
     }
 
-    fn append_to_ledger(&self, view: &TranscriptViewId, message: ChatMessage) {
+    async fn append_to_ledger(&self, view: &TranscriptViewId, message: ChatMessage) {
+        let draft = LedgerRowDraft {
+            at: LATE.into(),
+            provider_meta: None,
+            data: LedgerRowData::ProviderRow { message },
+        };
         self.ledger
-            .append(
-                LOCAL,
-                view,
-                &[LedgerRowDraft {
-                    at: LATE.into(),
-                    provider_meta: None,
-                    data: LedgerRowData::ProviderRow { message },
-                }],
-            )
+            .with_pin_for_test(LOCAL, |pinned| pinned.append(LOCAL, view, &[draft]))
+            .await
             .unwrap();
     }
 
-    fn append(&self, index: &Rc<MetadataIndex>, view: &TranscriptViewId, message: ChatMessage) {
-        self.append_to_ledger(view, message.clone());
+    async fn append(
+        &self,
+        index: &Rc<MetadataIndex>,
+        view: &TranscriptViewId,
+        message: ChatMessage,
+    ) {
+        self.append_to_ledger(view, message.clone()).await;
         index
             .update_from_appended_messages(&id(LOCAL), view.as_str(), &[message], None)
             .unwrap();
@@ -468,10 +475,13 @@ async fn derives_post_clear_previews_from_the_first_new_input_across_restart() {
                     .unwrap();
                 let replacement = f.replace_with_empty_view().await;
                 before.invalidate_transcript_view(&chat);
-                f.source
-                    .replace_metadata(&before, &chat, replacement.as_str())
-                    .await
-                    .unwrap();
+                {
+                    let _pin = f.ledger.pin_chat_for_test(LOCAL).await.unwrap();
+                    f.source
+                        .replace_metadata(&before, &chat, replacement.as_str())
+                        .await
+                        .unwrap();
+                }
                 let cleared = before.get_chat_metadata(&chat).unwrap();
                 assert_eq!(
                     resolve_chat_title(None, Some(&cleared.first_message)),
@@ -487,9 +497,11 @@ async fn derives_post_clear_previews_from_the_first_new_input_across_restart() {
                     &after,
                     &replacement,
                     assistant("Synthetic continuation", LATE),
-                );
-                f.append(&after, &replacement, user(content, LATE));
-                f.append(&after, &replacement, user("Synthetic later input", LATE));
+                )
+                .await;
+                f.append(&after, &replacement, user(content, LATE)).await;
+                f.append(&after, &replacement, user("Synthetic later input", LATE))
+                    .await;
                 let updated = after.get_chat_metadata(&chat).unwrap();
                 assert_eq!(updated.first_message, content);
                 assert_eq!(
@@ -524,15 +536,18 @@ async fn reconstructs_the_first_post_clear_input_with_a_live_append_before_or_af
                 let chat = id(LOCAL);
                 let before = f.open_index().await;
                 let replacement = f.replace_with_empty_view().await;
-                f.source
-                    .replace_metadata(&before, &chat, replacement.as_str())
-                    .await
-                    .unwrap();
+                {
+                    let _pin = f.ledger.pin_chat_for_test(LOCAL).await.unwrap();
+                    f.source
+                        .replace_metadata(&before, &chat, replacement.as_str())
+                        .await
+                        .unwrap();
+                }
                 before.flush().await.unwrap();
                 before.close().await;
 
                 let content = "Synthetic first input";
-                f.append_to_ledger(&replacement, user(content, LATE));
+                f.append_to_ledger(&replacement, user(content, LATE)).await;
                 let restarted = f.open_index().await;
                 if repair_first {
                     restarted.repair().await;
@@ -541,12 +556,14 @@ async fn reconstructs_the_first_post_clear_input_with_a_live_append_before_or_af
                     &restarted,
                     &replacement,
                     assistant("Synthetic continuation", LATE),
-                );
+                )
+                .await;
                 f.append(
                     &restarted,
                     &replacement,
                     user("Synthetic later input", LATE),
-                );
+                )
+                .await;
                 restarted.repair().await;
                 let live = restarted.get_chat_metadata(&chat).unwrap();
                 assert_eq!(live.first_message, content);
@@ -601,7 +618,8 @@ async fn rejects_persisted_previews_from_a_cleared_view_before_startup_repair_or
                 )
                 .unwrap();
             assert_eq!(restarted.get_chat_metadata(&chat).unwrap(), cleared);
-            f.append(&restarted, &replacement, user("Synthetic new prompt", LATE));
+            f.append(&restarted, &replacement, user("Synthetic new prompt", LATE))
+                .await;
             let live = restarted.get_chat_metadata(&chat).unwrap();
             assert_eq!(live.first_message, "Synthetic new prompt");
             assert_eq!(live.last_message, "Synthetic new prompt");
@@ -753,6 +771,10 @@ impl MetadataOutcomeReader for LedgerOutcomeReader {
         chat: &ChatId,
         view: &str,
     ) -> Result<Option<ChatRunOutcome>, BoxError> {
+        let key = self.0.capture_chat_key(chat)?;
+        let Some(_pin) = self.0.probe_existing_pinned(&key).await? else {
+            return Ok(None);
+        };
         self.0
             .last_run_outcome(chat, &transcript_view_id(view)?)
             .await
@@ -768,26 +790,28 @@ async fn reconstructs_run_outcomes_from_the_ledger_not_the_persisted_preview() {
                 let fixture = ClearPreviewFixture::new(root.path()).await;
                 let chat = id(LOCAL);
                 let index = fixture.open_index().await;
-                fixture.append(
-                    &index,
-                    &fixture.previous,
-                    user("Synthetic accepted input", EARLY),
-                );
+                fixture
+                    .append(
+                        &index,
+                        &fixture.previous,
+                        user("Synthetic accepted input", EARLY),
+                    )
+                    .await;
+                let terminal = LedgerRowDraft {
+                    at: LATE.into(),
+                    provider_meta: None,
+                    data: LedgerRowData::RunEnded {
+                        outcome: RunOutcome::Finished,
+                        origin: RunOrigin::Provider,
+                        error: None,
+                    },
+                };
                 fixture
                     .ledger
-                    .append(
-                        &chat,
-                        &fixture.previous,
-                        &[LedgerRowDraft {
-                            at: LATE.into(),
-                            provider_meta: None,
-                            data: LedgerRowData::RunEnded {
-                                outcome: RunOutcome::Finished,
-                                origin: RunOrigin::Provider,
-                                error: None,
-                            },
-                        }],
-                    )
+                    .with_pin_for_test(&chat, |pinned| {
+                        pinned.append(&chat, &fixture.previous, &[terminal])
+                    })
+                    .await
                     .unwrap();
                 commit_run_outcome(&index, &chat, "committed-run", ChatRunOutcome::Finished);
                 assert!(

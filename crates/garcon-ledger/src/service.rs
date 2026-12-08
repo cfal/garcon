@@ -203,28 +203,6 @@ impl TranscriptLedgerService {
         Ok(result)
     }
 
-    pub fn replace_current_view(
-        &self,
-        chat_id: &str,
-        expected_view_id: &TranscriptViewId,
-        staging_view_id: &TranscriptViewId,
-    ) -> LedgerResult<TranscriptView> {
-        self.store.require_unmanaged_lifecycle()?;
-        self.close_producer(chat_id)?;
-        let view = match self
-            .store
-            .replace_current_view(chat_id, expected_view_id, staging_view_id)
-        {
-            Ok(view) => view,
-            Err(failure) => match self.store.current_view(chat_id)? {
-                Some(current) if &current.view_id == staging_view_id => current,
-                _ => return Err(failure),
-            },
-        };
-        self.publish_replaced_view(chat_id, expected_view_id, &view);
-        Ok(view)
-    }
-
     pub fn replace_managed_current_view(
         &self,
         staged: &mut ManagedStagedView,
@@ -280,12 +258,6 @@ impl TranscriptLedgerService {
         Ok(row)
     }
 
-    pub fn close_chat(&self, chat_id: &str) -> LedgerResult<()> {
-        self.store.require_unmanaged_lifecycle()?;
-        self.retire_chat_producer(chat_id)?;
-        self.store.close_chat(chat_id)
-    }
-
     pub async fn close_managed_chat(&self, chat_id: &str) -> LedgerResult<()> {
         let key = self.store.capture_chat_key(chat_id)?;
         self.retire_chat_producer(chat_id)?;
@@ -311,12 +283,6 @@ impl TranscriptLedgerService {
         Ok(())
     }
 
-    pub fn close(&self) -> LedgerResult<()> {
-        self.store.require_unmanaged_lifecycle()?;
-        self.retire_all_producers()?;
-        self.store.close()
-    }
-
     pub async fn trim_idle_writers(&self) {
         self.store.trim_idle_writers().await;
     }
@@ -325,17 +291,6 @@ impl TranscriptLedgerService {
     pub async fn drain_managed_for_shutdown(&self) -> LedgerResult<()> {
         self.retire_all_producers()?;
         self.store.close_managed_for_shutdown().await
-    }
-
-    /// Joins the activity readers, the unmanaged store's only off-loop
-    /// handles, before the synchronous writer close, then settles trash removal.
-    pub async fn drain_unmanaged_for_shutdown(&self) -> LedgerResult<()> {
-        self.store.require_unmanaged_lifecycle()?;
-        self.store.seal_activity_readers().await;
-        let result = self.close_for_shutdown();
-        self.wait_for_trash_removals().await;
-        self.store.remove_empty_trash_after_shutdown().await;
-        result
     }
 
     pub async fn reset_managed(&self) -> LedgerResult<()> {
@@ -358,17 +313,6 @@ impl TranscriptLedgerService {
         self.producers.retired.clear();
         self.producers.actionability.clear();
         Ok(())
-    }
-
-    pub fn has_managed_lifecycle(&self) -> bool {
-        self.store.uses_managed_residency()
-    }
-
-    pub fn close_for_shutdown(&self) -> LedgerResult<()> {
-        self.store.require_unmanaged_lifecycle()?;
-        let result = self.close();
-        self.store.seal();
-        result
     }
 
     pub async fn wait_for_trash_removals(&self) {

@@ -191,7 +191,7 @@ struct LedgerPort(Rc<TranscriptLedgerStore>);
 #[async_trait(?Send)]
 impl OwnershipLedger for LedgerPort {
     async fn delete_chat(&self, chat_id: &str) -> ExecutionOperationResult<()> {
-        self.0.delete_chat_unmanaged(chat_id)
+        self.0.delete_chat_for_test(chat_id).await
     }
 }
 
@@ -343,11 +343,14 @@ impl Fixture {
         chats.add_chat(source).unwrap();
         chats.flush().await.unwrap();
         let store = Rc::new(
-            TranscriptLedgerStore::new(root.join("ledger").to_str().unwrap(), Default::default())
-                .unwrap(),
+            TranscriptLedgerStore::new_managed(
+                root.join("ledger").to_str().unwrap(),
+                Default::default(),
+            )
+            .unwrap(),
         );
         store
-            .initialize_current_view(
+            .seed_view_for_test(
                 CHAT,
                 InitializeViewInput {
                     view_id: Some(transcript_view_id(VIEW).unwrap()),
@@ -365,6 +368,7 @@ impl Fixture {
                     }],
                 },
             )
+            .await
             .unwrap();
         let ledger = Rc::new(TranscriptLedgerService::new(
             store.clone(),
@@ -587,7 +591,13 @@ impl Fixture {
         assert_eq!(source.agent_ownership_epoch, "source");
         assert_eq!(source.agent_session_id.as_deref(), Some("old-session"));
         assert!(self.ownership.pending_handoffs().is_empty());
-        assert_eq!(self.store.current_rows(CHAT).unwrap().len(), 1);
+        assert_eq!(
+            self.store
+                .with_installed_pin_for_test(CHAT, |pinned| pinned.current_rows(CHAT))
+                .unwrap()
+                .len(),
+            1
+        );
     }
 }
 
@@ -773,7 +783,10 @@ async fn recovers_durable_handoffs_even_when_the_destination_now_requires_litera
             assert_eq!(current.agent_ownership_epoch, "target");
             assert_eq!(*f.runtime.effects.borrow(), ["reopen", "commit"]);
             assert!(matches!(
-                f.store.current_rows(CHAT).unwrap()[1].data,
+                f.store
+                    .with_installed_pin_for_test(CHAT, |pinned| pinned.current_rows(CHAT))
+                    .unwrap()[1]
+                    .data,
                 LedgerRowData::AgentSwitch { .. }
             ));
         })
@@ -849,7 +862,7 @@ async fn closes_checkpoints_decides_and_rolls_ownership_forward_in_order() {
                         assert_eq!(intent.watermark.ordinal, 1);
                         assert_eq!(ownership.pending_handoffs()[0].operation_id, intent.operation_id);
                         assert_eq!(registry.get_chat(CHAT).unwrap().agent_ownership_epoch, "source");
-                        assert_eq!(store.current_rows(CHAT).unwrap().len(), 1);
+                        assert_eq!(store.with_installed_pin_for_test(CHAT, |pinned| pinned.current_rows(CHAT)).unwrap().len(), 1);
                         events.borrow_mut().push("decided");
                     }
                 }),
@@ -860,8 +873,8 @@ async fn closes_checkpoints_decides_and_rolls_ownership_forward_in_order() {
                 );
                 move || {
                     assert!(ownership.has_pending(CHAT));
-                    assert!(matches!(store.current_rows(CHAT).unwrap()[1].data, LedgerRowData::AgentSwitch { .. }));
-                    assert_eq!(store.current_view(CHAT).unwrap().unwrap().content_start_ordinal, 3);
+                    assert!(matches!(store.with_installed_pin_for_test(CHAT, |pinned| pinned.current_rows(CHAT)).unwrap()[1].data, LedgerRowData::AgentSwitch { .. }));
+                    assert_eq!(store.with_installed_pin_for_test(CHAT, |pinned| pinned.current_view(CHAT)).unwrap().unwrap().content_start_ordinal, 3);
                     events.borrow_mut().push("registry");
                 }
             })));
@@ -876,8 +889,8 @@ async fn closes_checkpoints_decides_and_rolls_ownership_forward_in_order() {
                     assert!(current.agent_session_id.is_none());
                     assert!(matches!(current.pending_preamble_boundary, Some(PendingPreambleBoundary::AgentSwitch { ownership_epoch, .. }) if ownership_epoch == *epoch));
                     assert!(!ownership.has_pending(CHAT));
-                    assert!(matches!(store.current_rows(CHAT).unwrap()[1].data, LedgerRowData::AgentSwitch { .. }));
-                    assert_eq!(store.current_view(CHAT).unwrap().unwrap().content_start_ordinal, 3);
+                    assert!(matches!(store.with_installed_pin_for_test(CHAT, |pinned| pinned.current_rows(CHAT)).unwrap()[1].data, LedgerRowData::AgentSwitch { .. }));
+                    assert_eq!(store.with_installed_pin_for_test(CHAT, |pinned| pinned.current_view(CHAT)).unwrap().unwrap().content_start_ordinal, 3);
                     let prepared = prepared.take(TakePreparedCarryover {
                         chat_id: CHAT,
                         transcript_view_id: VIEW,
@@ -909,7 +922,8 @@ async fn closes_checkpoints_decides_and_rolls_ownership_forward_in_order() {
                     .unwrap_err()
                     .is::<TranscriptSinkClosedError>()
             );
-            assert_eq!(*events.borrow(), ["check-admission", "plan", "before-decision", "check-admission", "decided", "registry"]);
+            // Admission is rechecked before and after pinning the source and after its checkpoint.
+            assert_eq!(*events.borrow(), ["check-admission", "check-admission", "check-admission", "plan", "before-decision", "check-admission", "decided", "registry"]);
             assert_eq!(*f.runtime.effects.borrow(), ["reopen", "commit"]);
         })
         .await;
@@ -922,8 +936,8 @@ async fn tlv5_handoff_01_a_blocked_checkpoint_cannot_reach_the_decision_and_retr
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let f = Fixture::new(root.path(), "compacted").await;
+            let first_checkpoint = f.store.checkpoint_for_test(CHAT).await.unwrap();
             let producer = f.ledger.open_producer(CHAT, "test").unwrap();
-            let first_checkpoint = f.store.checkpoint_for_handoff(CHAT).unwrap();
             let database = root.path().join("ledger").join(CHAT).join("ledger.sqlite");
             let reader = rusqlite::Connection::open(&database).unwrap();
             reader.execute_batch("BEGIN").unwrap();
@@ -949,7 +963,10 @@ async fn tlv5_handoff_01_a_blocked_checkpoint_cannot_reach_the_decision_and_retr
                     }],
                 })
                 .unwrap();
-            let held_rows = f.store.current_rows(CHAT).unwrap();
+            let held_rows = f
+                .store
+                .with_installed_pin_for_test(CHAT, |pinned| pinned.current_rows(CHAT))
+                .unwrap();
             let expected_ordinal = first_checkpoint.ordinal + 1;
             assert_eq!(held_rows.len() as u64, expected_ordinal);
             assert_eq!(read_count(), first_checkpoint.ordinal);
@@ -988,7 +1005,7 @@ async fn tlv5_handoff_01_a_blocked_checkpoint_cannot_reach_the_decision_and_retr
                 "{blocked}"
             );
             assert!(producer.closed());
-            assert_eq!(admission_checks.get(), 1);
+            assert_eq!(admission_checks.get(), 2);
             assert_eq!(decision_checks.get(), 0);
             assert!(f.planner.calls.borrow().is_empty());
             assert!(f.ownership.pending_handoffs().is_empty());
@@ -996,19 +1013,29 @@ async fn tlv5_handoff_01_a_blocked_checkpoint_cannot_reach_the_decision_and_retr
                 f.chats.get_chat(CHAT).unwrap().agent_ownership_epoch,
                 "source"
             );
-            assert_eq!(f.store.current_rows(CHAT).unwrap(), held_rows);
+            assert_eq!(
+                f.store
+                    .with_installed_pin_for_test(CHAT, |pinned| pinned.current_rows(CHAT))
+                    .unwrap(),
+                held_rows
+            );
             assert_eq!(f.runtime.effects.borrow().as_slice(), ["reopen"]);
 
             reader.execute_batch("ROLLBACK").unwrap();
             let retry_producer = f.ledger.open_producer(CHAT, "test").unwrap();
+            let retry_start = admission_checks.get();
             f.prepare_with_guard(REMOTE, "checkpoint", Some("continue"), Some(guard), &|| {
-                assert_eq!(retry_producer.closed(), admission_checks.get() > 1);
+                // The source producer closes after the two checks that precede the checkpoint.
+                assert_eq!(
+                    retry_producer.closed(),
+                    admission_checks.get() - retry_start >= 2
+                );
                 admission_checks.set(admission_checks.get() + 1);
                 Ok(())
             })
             .await
             .unwrap();
-            assert_eq!(admission_checks.get(), 3);
+            assert_eq!(admission_checks.get(), retry_start + 4);
             assert_eq!(decision_checks.get(), 1);
             assert_eq!(f.planner.calls.borrow().len(), 1);
             assert!(f.ownership.pending_handoffs().is_empty());
@@ -1016,7 +1043,10 @@ async fn tlv5_handoff_01_a_blocked_checkpoint_cannot_reach_the_decision_and_retr
                 f.chats.get_chat(CHAT).unwrap().agent_ownership_epoch,
                 "source"
             );
-            let rows = f.store.current_rows(CHAT).unwrap();
+            let rows = f
+                .store
+                .with_installed_pin_for_test(CHAT, |pinned| pinned.current_rows(CHAT))
+                .unwrap();
             assert_eq!(&rows[..held_rows.len()], &held_rows);
             assert!(matches!(
                 rows[held_rows.len()].data,
@@ -1046,7 +1076,7 @@ async fn does_not_persist_an_ownership_decision_when_the_ledger_is_write_fenced(
             }];
             let err = f.store.append(CHAT, &transcript_view_id(VIEW).unwrap(), &rows).unwrap_err();
             assert!(matches!(err.downcast_ref::<LedgerError>(), Some(LedgerError::Fenced { .. })));
-            assert_eq!(f.store.high_watermark(CHAT).unwrap().ordinal, 1);
+            assert_eq!(f.store.with_installed_pin_for_test(CHAT, |pinned| pinned.high_watermark(CHAT)).unwrap().ordinal, 1);
 
             let err = f.prepare(REMOTE, "fixture", Some("continue")).await.unwrap_err();
             assert!(matches!(err.downcast_ref::<LedgerError>(), Some(LedgerError::Fenced { .. })));
@@ -1262,7 +1292,13 @@ async fn commits_promptless_switches_and_a_switch_back_without_planning_or_cachi
                 *f.runtime.effects.borrow(),
                 ["reopen", "commit", "reopen", "commit"]
             );
-            assert_eq!(f.store.current_rows(CHAT).unwrap().len(), 3);
+            assert_eq!(
+                f.store
+                    .with_installed_pin_for_test(CHAT, |pinned| pinned.current_rows(CHAT))
+                    .unwrap()
+                    .len(),
+                3
+            );
         })
         .await;
 }

@@ -34,12 +34,14 @@ struct Server {
     _root: TempDir,
 }
 
+type Seed = for<'a> fn(&'a Path) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + 'a>>;
+
 impl Server {
     async fn start(fault: &str) -> Self {
         Self::start_seeded(fault, None).await
     }
 
-    async fn start_seeded(fault: &str, seed: Option<fn(&Path)>) -> Self {
+    async fn start_seeded(fault: &str, seed: Option<Seed>) -> Self {
         let root = tempfile::tempdir().unwrap();
         for directory in ["config", "workspace", "project", "home"] {
             std::fs::create_dir_all(root.path().join(directory)).unwrap();
@@ -48,7 +50,7 @@ impl Server {
             garcon_controller::workspace_version::open_workspace(&root.path().join("workspace"))
                 .await
                 .unwrap();
-            seed(root.path());
+            seed(root.path()).await;
         }
         let mut child = Command::new(env!("CARGO_BIN_EXE_garcon-server"))
             .env_clear()
@@ -123,42 +125,42 @@ impl Server {
 
 const RELOAD_CHAT: &str = "1000000000000001";
 
-fn seed_reload(root: &Path) {
-    const SESSION: &str = "11111111-1111-4111-8111-111111111111";
-    const AT: &str = "2026-01-01T00:00:00.000Z";
-    let source = root.join(format!("home/.claude/projects/fixture/{SESSION}.jsonl"));
-    std::fs::create_dir_all(source.parent().unwrap()).unwrap();
-    std::fs::write(
-        &source,
-        json!({
-            "type": "user", "uuid": "fixture-input", "parentUuid": null,
-            "sessionId": SESSION, "timestamp": AT,
-            "message": {"role": "user", "content": "Synthetic prompt"},
-        })
-        .to_string()
-            + "\n",
-    )
-    .unwrap();
-    let workspace = root.join("workspace");
-    std::fs::write(
-        workspace.join("chats.json"),
-        json!({
-            "version": 6, "sessions": {(RELOAD_CHAT): {
-                "agentId": "claude", "agentOwnershipEpoch": "fixture", "agentSettingsById": {},
-                "model": "sonnet", "projectPath": root.join("project"), "carryOverSegments": [],
-                "parentChatId": null, "lineage": null, "nativeSeedReceipt": null,
-                "carryOverMigrationQuarantine": null,
-            }},
-        })
-        .to_string(),
-    )
-    .unwrap();
-    let store = TranscriptLedgerStore::new(
-        &workspace.join("transcript-ledgers").to_string_lossy(),
-        Default::default(),
-    )
-    .unwrap();
-    store.initialize_current_view(RELOAD_CHAT, InitializeViewInput {
+fn seed_reload(root: &Path) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + '_>> {
+    Box::pin(async move {
+        const SESSION: &str = "11111111-1111-4111-8111-111111111111";
+        const AT: &str = "2026-01-01T00:00:00.000Z";
+        let source = root.join(format!("home/.claude/projects/fixture/{SESSION}.jsonl"));
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        std::fs::write(
+            &source,
+            json!({
+                "type": "user", "uuid": "fixture-input", "parentUuid": null,
+                "sessionId": SESSION, "timestamp": AT,
+                "message": {"role": "user", "content": "Synthetic prompt"},
+            })
+            .to_string()
+                + "\n",
+        )
+        .unwrap();
+        let workspace = root.join("workspace");
+        std::fs::write(
+            workspace.join("chats.json"),
+            json!({
+                "version": 6, "sessions": {(RELOAD_CHAT): {
+                    "agentId": "claude", "agentOwnershipEpoch": "fixture", "agentSettingsById": {},
+                    "model": "sonnet", "projectPath": root.join("project"), "carryOverSegments": [],
+                    "parentChatId": null, "lineage": null, "nativeSeedReceipt": null,
+                    "carryOverMigrationQuarantine": null,
+                }},
+            })
+            .to_string(),
+        )
+        .unwrap();
+        TranscriptLedgerStore::seed_on_disk_for_test(
+            &workspace.join("transcript-ledgers").to_string_lossy(),
+            Default::default(),
+            RELOAD_CHAT,
+            InitializeViewInput {
         view_id: None, content_start_ordinal: 1, rows: &[LedgerRowDraft {
             at: AT.into(), provider_meta: None,
             data: LedgerRowData::Session { detail: AgentEstablishedSession {
@@ -169,8 +171,11 @@ fn seed_reload(root: &Path) {
                 }),
             } },
         }],
-    }).unwrap();
-    store.close().unwrap();
+    },
+        )
+        .await
+        .unwrap();
+    })
 }
 
 #[tokio::test]

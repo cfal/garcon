@@ -1,4 +1,3 @@
-use garcon_js::json::Opaque;
 use rusqlite::{
     Connection,
     hooks::{AuthAction, AuthContext, Authorization, TransactionOperation},
@@ -6,109 +5,10 @@ use rusqlite::{
 
 use super::*;
 use crate::{
-    contracts::{LedgerNoticeDetail, LedgerRowData, transcript_view_id},
+    contracts::{LedgerRowData, transcript_view_id},
     errors::safe_fence_diagnostic,
     sqlite_operations::get_transaction_rollback_failure,
-    store::TranscriptLedgerStoreOptions,
 };
-
-#[tokio::test]
-async fn unmanaged_seed_port_refuses_managed_before_creating_a_ledger() {
-    let root = tempfile::tempdir().unwrap();
-    let store = Rc::new(
-        TranscriptLedgerStore::new_managed(
-            root.path().to_str().unwrap(),
-            TranscriptLedgerStoreOptions::default(),
-        )
-        .unwrap(),
-    );
-    store.register_chat_key("ledger").unwrap();
-    let input = || InitializeViewInput {
-        view_id: None,
-        content_start_ordinal: 1,
-        rows: &[],
-    };
-
-    let unmanaged = store
-        .seed_current_view_unmanaged("ledger", input())
-        .await
-        .unwrap_err();
-    assert_eq!(
-        unmanaged.downcast_ref(),
-        Some(&LedgerAdmissionError::SeedUnavailable)
-    );
-    assert!(!root.path().join("ledger").exists());
-}
-
-#[tokio::test]
-async fn unmanaged_bulk_ports_do_not_mutate_a_managed_view_or_producer() {
-    use crate::service::TranscriptLedgerService;
-
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            let root = tempfile::tempdir().unwrap();
-            let store = Rc::new(
-                TranscriptLedgerStore::new_managed(
-                    root.path().to_str().unwrap(),
-                    Default::default(),
-                )
-                .unwrap(),
-            );
-            let key = store.register_chat_key("ledger").unwrap();
-            let source = seed_empty(&store, &key, "source").await;
-            let staging = stage_input("replacement", &[]);
-            let staging_id = staging.view_id.clone();
-            let mut staged = store
-                .stage_view_for_key(&key, &source.view_id, staging, None)
-                .await
-                .unwrap();
-            let pin = store.pin_installed(&key).unwrap();
-            let ledger = Rc::new(TranscriptLedgerService::new(
-                store.clone(),
-                Default::default(),
-            ));
-            let producer = ledger.open_producer(key.chat_id(), "synthetic").unwrap();
-            let refused = store.require_unmanaged_lifecycle().unwrap_err().to_string();
-
-            assert_eq!(
-                store
-                    .stage_view(key.chat_id(), stage_input("accidental", &[]))
-                    .await
-                    .unwrap_err()
-                    .to_string(),
-                refused
-            );
-            store.discard_staging_view(key.chat_id(), &staging_id).await;
-            assert_eq!(
-                store
-                    .replace_current_view(key.chat_id(), &source.view_id, &staging_id)
-                    .unwrap_err()
-                    .to_string(),
-                refused
-            );
-            assert_eq!(
-                ledger
-                    .replace_current_view(key.chat_id(), &source.view_id, &staging_id)
-                    .unwrap_err()
-                    .to_string(),
-                refused
-            );
-            assert!(!producer.closed());
-            assert_eq!(
-                store.current_view_for_pin(&key, &pin).unwrap(),
-                Some(source)
-            );
-
-            let replacement = ledger
-                .replace_managed_current_view(&mut staged, &pin)
-                .unwrap();
-            assert_eq!(replacement.view_id, staging_id);
-            assert!(producer.closed());
-            drop(pin);
-            ledger.drain_managed_for_shutdown().await.unwrap();
-        })
-        .await;
-}
 
 fn managed_row(id: usize) -> LedgerRowDraft {
     let at = "2026-01-01T00:00:00.000Z";
@@ -506,139 +406,157 @@ async fn managed_stage_sql_failure_keeps_its_typed_cause_and_the_old_view() {
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn staging_and_seed_commit_failures_preserve_visibility_with_or_without_a_rollback() {
-    for seed in [false, true] {
-        for fail_rollback in [false, true] {
-            let root = tempfile::tempdir().unwrap();
-            let store = TranscriptLedgerStore::new(
-                root.path().to_str().unwrap(),
-                TranscriptLedgerStoreOptions::default(),
-            )
-            .unwrap();
-            let view = if seed {
-                store.current_view("ledger").unwrap()
-            } else {
-                Some(
-                    store
-                        .initialize_current_view(
-                            "ledger",
-                            InitializeViewInput {
-                                view_id: Some(transcript_view_id("authoritative").unwrap()),
-                                content_start_ordinal: 1,
-                                rows: &[],
-                            },
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            // Commits 1 to 3 are the staging batches of 500, 500 and 200 rows,
+            // and commit 4 is the seed's promotion on the warm writer.
+            for (seed, fail_at) in [(false, 2), (true, 2), (true, 4)] {
+                for fail_rollback in [false, true] {
+                    let case =
+                        format!("seed={seed} fail_at={fail_at} fail_rollback={fail_rollback}");
+                    let root = tempfile::tempdir().unwrap();
+                    let store = Rc::new(
+                        TranscriptLedgerStore::new_managed(
+                            root.path().to_str().unwrap(),
+                            Default::default(),
                         )
                         .unwrap(),
-                )
-            };
-            let fail_at = if seed { 4 } else { 2 };
-            store
-                .read("ledger", |entry| {
-                    let mut commits = 0;
-                    entry.db.authorizer(Some(move |context: AuthContext<'_>| {
-                        let AuthAction::Transaction { operation } = context.action else {
-                            return Authorization::Allow;
-                        };
-                        match operation {
-                            TransactionOperation::Begin => Authorization::Allow,
-                            TransactionOperation::Rollback if fail_rollback => Authorization::Deny,
-                            TransactionOperation::Rollback => Authorization::Allow,
-                            // The TRANSACTION action has only BEGIN, ROLLBACK, and COMMIT;
-                            // rusqlite does not expose COMMIT as a named operation.
-                            _ => {
-                                commits += 1;
-                                if commits == fail_at {
-                                    Authorization::Deny
-                                } else {
-                                    Authorization::Allow
+                    );
+                    let key = store.register_chat_key("ledger").unwrap();
+                    let pin = store.ensure_open_pinned(&key).await.unwrap();
+                    let view = (!seed).then(|| {
+                        store
+                            .initialize_current_view(
+                                "ledger",
+                                InitializeViewInput {
+                                    view_id: Some(transcript_view_id("authoritative").unwrap()),
+                                    content_start_ordinal: 1,
+                                    rows: &[],
+                                },
+                            )
+                            .unwrap()
+                    });
+                    store
+                        .read("ledger", |entry| {
+                            let mut commits = 0;
+                            entry.db.authorizer(Some(move |context: AuthContext<'_>| {
+                                let AuthAction::Transaction { operation } = context.action else {
+                                    return Authorization::Allow;
+                                };
+                                match operation {
+                                    TransactionOperation::Begin => Authorization::Allow,
+                                    TransactionOperation::Rollback if fail_rollback => {
+                                        Authorization::Deny
+                                    }
+                                    TransactionOperation::Rollback => Authorization::Allow,
+                                    // The TRANSACTION action has only BEGIN, ROLLBACK, and COMMIT;
+                                    // rusqlite does not expose COMMIT as a named operation.
+                                    _ => {
+                                        commits += 1;
+                                        if commits == fail_at {
+                                            Authorization::Deny
+                                        } else {
+                                            Authorization::Allow
+                                        }
+                                    }
                                 }
-                            }
-                        }
-                    }))?;
-                    Ok(())
-                })
-                .unwrap();
+                            }))?;
+                            Ok(())
+                        })
+                        .unwrap();
+                    drop(pin);
 
-            let work = transcript_view_id("failed-stage").unwrap();
-            let rows = vec![
-                LedgerRowDraft {
-                    at: "2026-11-28T09:00:00.000Z".into(),
-                    provider_meta: None,
-                    data: LedgerRowData::Notice {
-                        message: "synthetic".into(),
-                        detail: LedgerNoticeDetail::Other(Opaque::from(serde_json::json!({}))),
-                    },
-                };
-                1200
-            ];
-            let failure = if seed {
-                store
-                    .seed_current_view_unmanaged(
-                        "ledger",
-                        InitializeViewInput {
-                            view_id: Some(work),
-                            content_start_ordinal: 1,
-                            rows: &rows,
-                        },
-                    )
-                    .await
-                    .unwrap_err()
-            } else {
-                store
-                    .stage_view(
-                        "ledger",
-                        StageViewInput {
-                            view_id: work,
-                            content_start_ordinal: 1,
-                            rows: &rows,
-                        },
-                    )
-                    .await
-                    .unwrap_err()
-            };
-            assert_eq!(
-                safe_fence_diagnostic(failure.as_ref()).cause_code,
-                "SQLITE_AUTH"
-            );
-            let cause = failure.source().unwrap().source().unwrap();
-            assert_eq!(
-                get_transaction_rollback_failure(cause).is_some(),
-                fail_rollback
-            );
-            let db = Connection::open(root.path().join("ledger/ledger.sqlite")).unwrap();
-            let mut statement = db
-                .prepare("SELECT view_id FROM transcript_views WHERE status = 'current'")
-                .unwrap();
-            let current = statement
-                .query_map([], |row| row.get::<_, String>(0))
-                .unwrap()
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .unwrap();
-            assert_eq!(
-                current,
-                view.iter()
-                    .map(|view| view.view_id.to_string())
-                    .collect::<Vec<_>>()
-            );
-            if fail_rollback {
-                assert!(store.current_view("ledger").is_err());
-            } else {
-                assert_eq!(store.current_view("ledger").unwrap(), view);
+                    let work = transcript_view_id("failed-stage").unwrap();
+                    let rows = (0..1200).map(managed_row).collect::<Vec<_>>();
+                    let failure = if seed {
+                        store
+                            .seed_current_view(
+                                &key,
+                                InitializeViewInput {
+                                    view_id: Some(work),
+                                    content_start_ordinal: 1,
+                                    rows: &rows,
+                                },
+                            )
+                            .await
+                            .err()
+                    } else {
+                        store
+                            .stage_view_for_key(
+                                &key,
+                                &view.as_ref().unwrap().view_id,
+                                stage_input(work.as_str(), &rows),
+                                None,
+                            )
+                            .await
+                            .err()
+                    }
+                    .unwrap_or_else(|| panic!("{case}: the commit failure must surface"));
+                    assert_eq!(
+                        safe_fence_diagnostic(failure.as_ref()).cause_code,
+                        "SQLITE_AUTH",
+                        "{case}"
+                    );
+                    let rollback_failed =
+                        std::iter::successors(Some(failure.as_ref()), |error| error.source())
+                            .any(|error| get_transaction_rollback_failure(error).is_some());
+                    assert_eq!(rollback_failed, fail_rollback, "{case}");
+                    let db = Connection::open(root.path().join("ledger/ledger.sqlite")).unwrap();
+                    let durable = db
+                        .prepare("SELECT view_id FROM transcript_views WHERE status = 'current'")
+                        .unwrap()
+                        .query_map([], |row| row.get::<_, String>(0))
+                        .unwrap()
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                        .unwrap();
+                    assert_eq!(
+                        durable,
+                        view.iter()
+                            .map(|view| view.view_id.to_string())
+                            .collect::<Vec<_>>(),
+                        "{case}"
+                    );
+                    drop(db);
+                    if fail_rollback {
+                        // The writer may still hold the failed transaction, so
+                        // reads fence on the same cause as writes.
+                        let fenced = store
+                            .probe_existing_pinned(&key)
+                            .await
+                            .err()
+                            .unwrap_or_else(|| panic!("{case}: reads must be fenced"));
+                        assert_eq!(
+                            safe_fence_diagnostic(fenced.as_ref()).cause_code,
+                            "SQLITE_AUTH",
+                            "{case}"
+                        );
+                    } else {
+                        let pin = store.probe_existing_pinned(&key).await.unwrap().unwrap();
+                        assert_eq!(
+                            store.current_view_for_pin(&key, &pin).unwrap(),
+                            view,
+                            "{case}"
+                        );
+                        assert!(
+                            store
+                                .initialize_current_view(
+                                    "ledger",
+                                    InitializeViewInput {
+                                        view_id: None,
+                                        content_start_ordinal: 1,
+                                        rows: &[],
+                                    },
+                                )
+                                .is_err(),
+                            "{case}"
+                        );
+                        drop(pin);
+                    }
+                    store.close_managed_for_shutdown().await.unwrap();
+                }
             }
-            assert!(
-                store
-                    .initialize_current_view(
-                        "ledger",
-                        InitializeViewInput {
-                            view_id: None,
-                            content_start_ordinal: 1,
-                            rows: &[],
-                        }
-                    )
-                    .is_err()
-            );
-            store.close().unwrap();
-        }
-    }
+        })
+        .await;
 }

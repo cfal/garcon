@@ -158,12 +158,10 @@ fn input_cases_match_bun() {
 
 #[tokio::test]
 async fn tlv5_preamble_02_commits_one_boundary_batch_and_rolls_back_a_refused_input() {
-    LocalSet::new()
-        .run_until(async { preamble_boundary_batches() })
-        .await;
+    LocalSet::new().run_until(preamble_boundary_batches()).await;
 }
 
-fn preamble_boundary_batches() {
+async fn preamble_boundary_batches() {
     const CHAT: &str = "1783725900000000";
     const AT: &str = "2026-01-01T00:00:00.000Z";
     const VIEW: &str = "boundary-view";
@@ -209,7 +207,7 @@ fn preamble_boundary_batches() {
     ] {
         let root = tempfile::tempdir().unwrap();
         let store = store(root.path());
-        initialize(&store, CHAT, VIEW, &[]);
+        let _pin = initialize(&store, CHAT, VIEW, &[]).await;
         let service = TranscriptLedgerService::new(store.clone(), Default::default());
         let db = Connection::open(root.path().join(CHAT).join("ledger.sqlite")).unwrap();
         if refuse {

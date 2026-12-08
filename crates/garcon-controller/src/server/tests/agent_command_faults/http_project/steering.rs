@@ -212,18 +212,6 @@ impl TranscriptViewAdoption for Adoption {
         self.delegate
             .repair_pinned_existing(key, pin, expected_view_id)
     }
-
-    fn ensure_unmanaged<'a>(
-        &'a self,
-        chat_id: &'a str,
-        signal: Option<TranscriptReadSignal<'a>>,
-    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
-        Box::pin(async move {
-            self.calls.set(self.calls.get() + 1);
-            self.pause.wait().await;
-            self.delegate.ensure_unmanaged(chat_id, signal).await
-        })
-    }
 }
 
 struct ProjectSteering<'a> {

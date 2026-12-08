@@ -19,21 +19,6 @@ use super::{
 };
 
 impl TranscriptLedgerStore {
-    pub fn checkpoint_for_handoff(&self, chat_id: &str) -> LedgerResult<LedgerCheckpoint> {
-        self.require_unmanaged_lifecycle()?;
-        self.write(chat_id, |entry| {
-            let current = require_current(entry)?;
-            let (log_frames, checkpointed_frames) =
-                verify_checkpoint(run_query(|| checkpoint_frames(entry))?)?;
-            Ok(LedgerCheckpoint {
-                view_id: current.view_id.clone(),
-                ordinal: entry.next_ordinal - 1,
-                log_frames,
-                checkpointed_frames,
-            })
-        })
-    }
-
     pub async fn checkpoint_managed_for_handoff(
         self: &Rc<Self>,
         key: &LedgerKey,
@@ -317,7 +302,9 @@ mod tests {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let path = root.path().to_str().unwrap();
-                let original = TranscriptLedgerStore::new(path, Default::default()).unwrap();
+                let original =
+                    Rc::new(TranscriptLedgerStore::new_managed(path, Default::default()).unwrap());
+                let pin = original.pin_chat_for_test("handoff").await.unwrap();
                 original
                     .initialize_current_view(
                         "handoff",
@@ -328,7 +315,8 @@ mod tests {
                         },
                     )
                     .unwrap();
-                original.close().unwrap();
+                drop(pin);
+                original.close_for_test().await.unwrap();
                 let store =
                     Rc::new(TranscriptLedgerStore::new_managed(path, Default::default()).unwrap());
                 let key = store.register_chat_key("handoff").unwrap();

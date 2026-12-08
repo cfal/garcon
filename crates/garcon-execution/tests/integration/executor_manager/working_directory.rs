@@ -61,10 +61,10 @@ async fn working_directory_adapter_persists_confirmed_paths_and_reports_to_the_b
         chat.entry.agent_ownership_epoch = "owner".into();
         chats.add_chat(chat).unwrap();
         let ledger_root = root.path().join("ledger");
-        let ledger = Rc::new(TranscriptLedgerStore::new(ledger_root.to_str().unwrap(), Default::default()).unwrap());
-        let view = ledger.initialize_current_view(CHAT, InitializeViewInput {
+        let ledger = Rc::new(TranscriptLedgerStore::new_managed(ledger_root.to_str().unwrap(), Default::default()).unwrap());
+        let view = ledger.seed_view_for_test(CHAT, InitializeViewInput {
             view_id: Some(transcript_view_id("working-directory-view").unwrap()), content_start_ordinal: 1, rows: &[],
-        }).unwrap();
+        }).await.unwrap();
         let notices = Rc::new(Notices::default());
         let ports = Rc::new(RegisteredWorkingDirectory { chats: chats.clone(), executors: manager.clone(), ledger: ledger.clone(), notices: notices.clone() });
         assert!(ports.update_observed_path(CHAT, ChatProjectPathUpdatedPayload {
@@ -84,7 +84,7 @@ async fn working_directory_adapter_persists_confirmed_paths_and_reports_to_the_b
         assert_eq!(*notices.0.borrow(), [json!([CHAT, "working-directory-view", "Working directory not saved", message, null])]);
         assert_eq!(chats.get_chat(CHAT).unwrap().project_path, "/confirmed");
         chats.flush().await.unwrap();
-        ledger.close().unwrap();
+        ledger.close_for_test().await.unwrap();
         manager.dispose().await.unwrap();
     }).await;
 }

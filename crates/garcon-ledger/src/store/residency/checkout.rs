@@ -182,8 +182,8 @@ impl Residency {
 }
 
 impl TranscriptLedgerStore {
-    pub(in crate::store) fn opener(&self) -> LedgerResult<Rc<LedgerOpener>> {
-        Ok(self.state.borrow().connections.managed()?.opener.clone())
+    pub(in crate::store) fn opener(&self) -> Rc<LedgerOpener> {
+        self.state.borrow().connections.residency.opener.clone()
     }
 
     pub(in crate::store) fn lifecycle_tasks(&self) -> &TaskTracker {
@@ -193,7 +193,7 @@ impl TranscriptLedgerStore {
     pub(in crate::store) fn idle_eviction_candidate(&self) -> Option<LedgerKey> {
         let state = self.state.borrow();
         let cache = &state.connections;
-        let residency = cache.residency.as_ref()?;
+        let residency = &cache.residency;
         residency.require_admitting().ok()?;
         let mut idle = cache
             .entries
@@ -206,16 +206,8 @@ impl TranscriptLedgerStore {
     }
 
     pub(in crate::store) async fn wait_for_idle_trim(&self) {
-        let trim = self
-            .state
-            .borrow()
-            .connections
-            .residency
-            .as_ref()
-            .map(|r| r.trim.clone());
-        if let Some(trim) = trim {
-            trim.notified().await;
-        }
+        let trim = self.state.borrow().connections.residency.trim.clone();
+        trim.notified().await;
     }
 
     pub(in crate::store) fn try_begin_idle_checkout(
@@ -224,14 +216,14 @@ impl TranscriptLedgerStore {
     ) -> LedgerResult<Option<CheckoutTicket>> {
         let mut state = self.state.borrow_mut();
         let cache = &mut state.connections;
-        let residency = cache.managed()?;
+        let residency = &cache.residency;
         if residency.require_admitting().is_err()
             || !residency.slot(key).is_ok_and(|slot| cache.is_idle(slot))
         {
             return Ok(None);
         }
         cache
-            .managed_mut()?
+            .residency
             .start_checkout(key, CheckoutReason::EvictIdle)
             .map(Some)
     }
@@ -243,7 +235,7 @@ impl TranscriptLedgerStore {
     ) -> LedgerResult<CheckoutTicket> {
         let mut state = self.state.borrow_mut();
         let cache = &mut state.connections;
-        let residency = cache.managed()?;
+        let residency = &cache.residency;
         residency.require_admitting()?;
         if reason != CheckoutReason::Delete {
             residency.slot(key)?.require_live()?;
@@ -256,7 +248,7 @@ impl TranscriptLedgerStore {
         {
             return Err(failure);
         }
-        state.connections.managed_mut()?.start_checkout(key, reason)
+        state.connections.residency.start_checkout(key, reason)
     }
 
     pub(in crate::store) fn reserve_staging_checkout(
@@ -266,7 +258,7 @@ impl TranscriptLedgerStore {
     ) -> LedgerResult<Result<CheckoutTicket, Rc<Notify>>> {
         let mut state = self.state.borrow_mut();
         let cache = &state.connections;
-        let residency = cache.managed()?;
+        let residency = &cache.residency;
         residency.require_admitting()?;
         let slot = residency.slot(key)?;
         slot.require_live()?;
@@ -286,7 +278,7 @@ impl TranscriptLedgerStore {
         }
         let ticket = state
             .connections
-            .managed_mut()?
+            .residency
             .start_checkout(key, CheckoutReason::StageBatch)?;
         Ok(Ok(ticket))
     }
@@ -294,7 +286,7 @@ impl TranscriptLedgerStore {
     pub(in crate::store) fn require_staging_authority(&self, key: &LedgerKey) -> LedgerResult<()> {
         self.require_open()?;
         let state = self.state.borrow();
-        let residency = state.connections.managed()?;
+        let residency = &state.connections.residency;
         residency.require_admitting()?;
         residency.slot(key)?.require_live()?;
         Ok(())
@@ -307,7 +299,7 @@ impl TranscriptLedgerStore {
         loop {
             let (changed, rejected) = {
                 let state = self.state.borrow();
-                let residency = state.connections.managed()?;
+                let residency = &state.connections.residency;
                 let slot = residency.slot(&ticket.key)?;
                 if !slot
                     .checkout
@@ -340,7 +332,7 @@ impl TranscriptLedgerStore {
 
     pub(in crate::store) fn cancel_checkout(&self, ticket: CheckoutTicket) -> LedgerResult<()> {
         let mut state = self.state.borrow_mut();
-        let residency = state.connections.managed_mut()?;
+        let residency = &mut state.connections.residency;
         let slot = residency.slot_mut(&ticket.key)?;
         let checkout = slot.checkout(&ticket)?;
         if checkout.phase != CheckoutPhase::Reserved
@@ -374,7 +366,7 @@ impl TranscriptLedgerStore {
             connections: cache,
             fences,
         } = &mut *state;
-        let residency = cache.residency.as_mut().ok_or(Admission::Retired)?;
+        let residency = &mut cache.residency;
         let held = residency.opener.holds_failed_close(&ticket.key);
         let slot = residency.slot_mut(&ticket.key)?;
         let checkout = slot.checkout(ticket)?;
@@ -451,7 +443,7 @@ impl TranscriptLedgerStore {
     ) -> LedgerResult<T> {
         let mut state = self.state.borrow_mut();
         let cache = &mut state.connections;
-        let residency = cache.residency.as_mut().ok_or(Admission::Retired)?;
+        let residency = &mut cache.residency;
         if !residency
             .slot(&ticket.key)
             .and_then(|slot| slot.checkout(&ticket))
@@ -480,7 +472,7 @@ impl TranscriptLedgerStore {
     ) -> LedgerResult<()> {
         let mut state = self.state.borrow_mut();
         let cache = &mut state.connections;
-        let residency = cache.residency.as_mut().ok_or(Admission::Retired)?;
+        let residency = &mut cache.residency;
         let slot = residency.slot_mut(&ticket.key)?;
         let checkout = slot.checkout(&ticket)?;
         if !checkout.reason.returns_writer()
@@ -521,7 +513,7 @@ impl TranscriptLedgerStore {
             connections: cache,
             fences,
         } = &mut *state;
-        let residency = cache.residency.as_mut().ok_or(Admission::Retired)?;
+        let residency = &mut cache.residency;
         let chat_id = ticket.key.chat_id.as_ref();
         let matched = residency
             .slot(&ticket.key)
@@ -620,7 +612,7 @@ impl TranscriptLedgerStore {
             connections: cache,
             fences,
         } = &mut *state;
-        let residency = cache.residency.as_mut().ok_or(Admission::Retired)?;
+        let residency = &mut cache.residency;
         let slot = residency.slot_mut(&ticket.key)?;
         if slot.checkout(&ticket)?.phase != CheckoutPhase::Closed {
             return Err(Admission::CheckoutBusy.into());
@@ -643,7 +635,7 @@ impl TranscriptLedgerStore {
         mut mode: DrainMode,
     ) -> LedgerResult<DrainTicket> {
         let mut state = self.state.borrow_mut();
-        let residency = state.connections.managed_mut()?;
+        let residency = &mut state.connections.residency;
         match residency.drain {
             Drain::Running { .. } => return Err(Admission::CheckoutBusy.into()),
             Drain::Sealed | Drain::Failed(DrainMode::Shutdown) => mode = DrainMode::Shutdown,
@@ -671,7 +663,7 @@ impl TranscriptLedgerStore {
         loop {
             let (changed, rejected) = {
                 let state = self.state.borrow();
-                let residency = state.connections.managed()?;
+                let residency = &state.connections.residency;
                 residency.check_drain(drain)?;
                 if !residency.slots.values().any(Slot::transfers_pending) {
                     return Ok(());
@@ -699,7 +691,7 @@ impl TranscriptLedgerStore {
     ) -> LedgerResult<Vec<LedgerKey>> {
         let state = self.state.borrow();
         let cache = &state.connections;
-        let residency = cache.managed()?;
+        let residency = &cache.residency;
         residency.check_drain(drain)?;
         if residency.slots.values().any(Slot::transfers_pending) {
             return Err(Admission::CheckoutBusy.into());
@@ -724,7 +716,7 @@ impl TranscriptLedgerStore {
         key: &LedgerKey,
     ) -> LedgerResult<CheckoutTicket> {
         let mut state = self.state.borrow_mut();
-        let residency = state.connections.managed_mut()?;
+        let residency = &mut state.connections.residency;
         residency.check_drain(drain)?;
         residency.start_checkout(key, CheckoutReason::Close)
     }
@@ -744,7 +736,7 @@ impl TranscriptLedgerStore {
             connections: cache,
             fences,
         } = &mut *state;
-        let residency = cache.residency.as_mut().ok_or(Admission::Retired)?;
+        let residency = &mut cache.residency;
         residency.check_drain(&drain)?;
         let opener = &residency.opener;
         let failed_close = &cache.failed_close;
@@ -796,7 +788,7 @@ impl TranscriptLedgerStore {
             connections: cache,
             fences,
         } = &mut *state;
-        let residency = cache.residency.as_mut().ok_or(Admission::Retired)?;
+        let residency = &mut cache.residency;
         residency.check_drain(&drain)?;
         let result = outcome.and_then(|()| {
             if !cache.entries.is_empty()

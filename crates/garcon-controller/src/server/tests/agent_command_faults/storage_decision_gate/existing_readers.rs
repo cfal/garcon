@@ -277,9 +277,7 @@ async fn start_managed_test_controller(root: &Path, provider: &Rc<Provider>) -> 
     config.auth_disabled = true;
     config.project_base_path = root.to_str().unwrap().into();
     let local = Rc::new(Local::new(config.project_base_path.clone(), provider));
-    let mut resources = ControllerResources::default();
-    resources.startup_observer.store_constructor =
-        Some(Box::new(TranscriptLedgerStore::new_managed));
+    let resources = ControllerResources::default();
     Controller::start_with_resources(
         config,
         async move |_| Ok(Some(local as Rc<dyn ExecutionRuntimeApi>)),

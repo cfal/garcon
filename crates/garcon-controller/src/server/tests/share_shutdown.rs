@@ -82,7 +82,7 @@ async fn shutdown_keeps_the_lease_for_a_revoke_held_past_chat_disposal() {
             // DELETE ignores the body; the real revoke is already parked in its write.
             wait_for_held_rename(&mut client, &mut rename).await;
             let lock = workspace.join(WORKSPACE_LOCK_NAME);
-            let closed = controller.resources.closed.clone();
+            let closed = controller.resources.test.closed.clone();
             let order = controller.chats().order_tasks().clone();
             let mut shutdown = Box::pin(controller.shutdown());
             tokio::time::pause();
@@ -169,7 +169,7 @@ async fn shutdown_keeps_the_lease_for_a_registry_triggered_share_revoke() {
                 } => panic!("registry revocation finished before entering its held rename"),
             }
 
-            let closed = controller.resources.closed.clone();
+            let closed = controller.resources.test.closed.clone();
             let controller = controller.with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
             let mut shutdown = Box::pin(controller.shutdown());
             tokio::time::pause();
@@ -214,11 +214,9 @@ async fn park_share_creation(
 ) {
     let surface = controller.chats();
     let store = &surface.execution.start_commands.transcript_store;
-    let pin = if store.uses_managed_residency() {
+    let pin = {
         let key = store.register_chat_key(CHAT).unwrap();
-        Some(store.ensure_open_pinned(&key).await.unwrap())
-    } else {
-        None
+        store.ensure_open_pinned(&key).await.unwrap()
     };
     store
         .initialize_current_view(
@@ -312,13 +310,7 @@ async fn shutdown_bounds_a_parked_share_creation() {
         .run_until(async {
             let (_root, workspace, _, controller) = start_with_chats(&[CHAT]).await;
             let controller = controller.with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
-            let closed = controller.resources.closed.clone();
-            let managed = controller
-                .chats()
-                .execution
-                .start_commands
-                .transcript_store
-                .uses_managed_residency();
+            let closed = controller.resources.test.closed.clone();
             let (shares, writes) = controller.chats().share_test_handles()();
             let (release, creation) = park_share_creation(&controller).await;
 
@@ -337,31 +329,25 @@ async fn shutdown_bounds_a_parked_share_creation() {
             tokio::time::pause();
             tokio::time::advance(SHUTDOWN_TIMEOUT).await;
             tokio::time::resume();
-            let error = if managed {
-                tokio::time::timeout(TEST_SHUTDOWN_TIMEOUT, async {
-                    tokio::select! {
-                        biased;
-                        _ = &mut shutdown => panic!("shutdown retired a pinned share snapshot"),
-                        () = async {
-                            while !closed.borrow().contains(&"chats") {
-                                tokio::task::yield_now().await;
-                            }
-                        } => {}
-                    }
-                })
+            tokio::time::timeout(TEST_SHUTDOWN_TIMEOUT, async {
+                tokio::select! {
+                    biased;
+                    _ = &mut shutdown => panic!("shutdown retired a pinned share snapshot"),
+                    () = async {
+                        while !closed.borrow().contains(&"chats") {
+                            tokio::task::yield_now().await;
+                        }
+                    } => {}
+                }
+            })
+            .await
+            .expect("the snapshot pin blocked chat disposal rather than ledger retirement");
+            assert!(workspace.join(WORKSPACE_LOCK_NAME).exists());
+            release.send(()).unwrap();
+            let error = tokio::time::timeout(TEST_SHUTDOWN_TIMEOUT, shutdown)
                 .await
-                .expect("the snapshot pin blocked chat disposal rather than ledger retirement");
-                assert!(workspace.join(WORKSPACE_LOCK_NAME).exists());
-                release.send(()).unwrap();
-                tokio::time::timeout(TEST_SHUTDOWN_TIMEOUT, shutdown)
-                    .await
-                    .expect("shutdown did not retire the released share snapshot")
-                    .unwrap_err()
-            } else {
-                let error = shutdown.await.unwrap_err();
-                release.send(()).unwrap();
-                error
-            };
+                .expect("shutdown did not retire the released share snapshot")
+                .unwrap_err();
             assert_eq!(
                 error.to_string(),
                 "server: shutdown background phases timed out"

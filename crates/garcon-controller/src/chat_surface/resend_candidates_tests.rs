@@ -56,14 +56,15 @@ async fn chats_without_a_non_literal_integration_read_no_resend_candidates() {
                 .unwrap();
             let directory = AgentDirectory::new(Rc::new(NoIntegrations));
             let store = Rc::new(
-                TranscriptLedgerStore::new(
+                TranscriptLedgerStore::new_managed(
                     &workspace.path().join("ledgers").to_string_lossy(),
                     Default::default(),
                 )
                 .unwrap(),
             );
             TranscriptLedgerService::new(store.clone(), Default::default())
-                .close_for_shutdown()
+                .drain_managed_for_shutdown()
+                .await
                 .unwrap();
             let watermark = TranscriptWatermark {
                 view_id: transcript_view_id("synthetic-view").unwrap(),

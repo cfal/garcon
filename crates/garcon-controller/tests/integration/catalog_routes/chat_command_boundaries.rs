@@ -14,22 +14,18 @@ async fn live(check: impl AsyncFnOnce(SocketAddr, &str)) {
             let root = tempfile::tempdir().unwrap();
             let workspace = root.path().join("workspace");
             super::chat_deletion::seed(&workspace, None).await;
-            let store = TranscriptLedgerStore::new(
+            TranscriptLedgerStore::seed_on_disk_for_test(
                 workspace.join("transcript-ledgers").to_str().unwrap(),
                 Default::default(),
+                CHAT,
+                InitializeViewInput {
+                    view_id: Some(transcript_view_id(VIEW).unwrap()),
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
             )
+            .await
             .unwrap();
-            store
-                .initialize_current_view(
-                    CHAT,
-                    InitializeViewInput {
-                        view_id: Some(transcript_view_id(VIEW).unwrap()),
-                        content_start_ordinal: 1,
-                        rows: &[],
-                    },
-                )
-                .unwrap();
-            store.close().unwrap();
             let controller = controller(root.path()).await;
             timeout(
                 Duration::from_secs(10),

@@ -23,11 +23,6 @@ pub(super) struct HandoffPreparation {
     pub(super) input: HandoffPreparationInput,
 }
 
-pub(super) enum ClosedProducer {
-    Managed(LedgerKey),
-    Unmanaged,
-}
-
 #[async_trait(?Send)]
 impl DirectInputPreparation for HandoffPreparation {
     fn operation(&self) -> DirectInputPreparationOperation {
@@ -70,7 +65,7 @@ impl DirectInputPreparation for HandoffPreparation {
 impl HandoffPreparation {
     pub(super) async fn rollback_closed_producer(
         &self,
-        closed: ClosedProducer,
+        closed: LedgerKey,
         primary: Box<dyn Error>,
     ) -> Box<dyn Error> {
         if let Err(reopen) = self.restore_source_producer(closed).await {
@@ -84,18 +79,9 @@ impl HandoffPreparation {
         primary
     }
 
-    async fn restore_source_producer(
-        &self,
-        closed: ClosedProducer,
-    ) -> ExecutionOperationResult<()> {
-        let _pin = match closed {
-            ClosedProducer::Managed(key) => {
-                let pin = self.service.probe_handoff_writer(&key).await?;
-                self.require_source()?;
-                Some(pin)
-            }
-            ClosedProducer::Unmanaged => None,
-        };
+    async fn restore_source_producer(&self, closed: LedgerKey) -> ExecutionOperationResult<()> {
+        let _pin = self.service.probe_handoff_writer(&closed).await?;
+        self.require_source()?;
         self.service
             .deps
             .runtime
@@ -129,7 +115,7 @@ impl HandoffPreparation {
         &self,
         context: &DirectInputPreparationContext<'_>,
         decision_attempted: &Cell<bool>,
-        closed_producer: &mut Option<ClosedProducer>,
+        closed_producer: &mut Option<LedgerKey>,
     ) -> ExecutionOperationResult<()> {
         let deps = &self.service.deps;
         let input = &self.input;
@@ -148,41 +134,27 @@ impl HandoffPreparation {
             assert_handoff_destination(&integration)
         };
         check()?;
-        let writer = self.service.pin_handoff_writer(chat).await?;
-        if writer.is_some() {
-            self.require_source()?;
-            check()?;
-        }
+        let (key, pin) = self.service.pin_handoff_writer(chat).await?;
+        self.require_source()?;
+        check()?;
         deps.ledger.close_producer(chat)?;
-        *closed_producer = Some(
-            writer
-                .as_ref()
-                .map_or(ClosedProducer::Unmanaged, |(key, _)| {
-                    ClosedProducer::Managed(key.clone())
-                }),
-        );
+        *closed_producer = Some(key.clone());
         let watermark = deps.store.high_watermark(chat)?;
-        let (checkpoint, verified_writer) = match writer {
-            Some((key, pin)) => {
-                // Drop the workflow pin immediately before the FULL reserves the slot.
-                drop(pin);
-                let checkpoint = deps
-                    .store
-                    .checkpoint_managed_for_handoff(&key, watermark.clone())
-                    .await?;
-                self.require_source()?;
-                check()?;
-                let pin = deps
-                    .store
-                    .probe_existing_pinned(&key)
-                    .await?
-                    .ok_or_else(|| LedgerError::ViewNotInitialized {
-                        chat_id: chat.clone(),
-                    })?;
-                (checkpoint, Some(pin))
-            }
-            None => (deps.store.checkpoint_for_handoff(chat)?, None),
-        };
+        // Drop the workflow pin immediately before the FULL reserves the slot.
+        drop(pin);
+        let checkpoint = deps
+            .store
+            .checkpoint_managed_for_handoff(&key, watermark.clone())
+            .await?;
+        self.require_source()?;
+        check()?;
+        let verified_writer = deps
+            .store
+            .probe_existing_pinned(&key)
+            .await?
+            .ok_or_else(|| LedgerError::ViewNotInitialized {
+                chat_id: chat.clone(),
+            })?;
         if checkpoint.view_id != watermark.view_id || checkpoint.ordinal != watermark.ordinal {
             return Err("Transcript changed while the handoff checkpoint was captured".into());
         }
@@ -237,7 +209,7 @@ impl HandoffPreparation {
         let decide = || async {
             self.require_source()?;
             check()?;
-            if verified_writer.is_some() && deps.store.high_watermark(chat)? != watermark {
+            if deps.store.high_watermark(chat)? != watermark {
                 return Err("Transcript changed after the handoff checkpoint".into());
             }
             deps.resolver

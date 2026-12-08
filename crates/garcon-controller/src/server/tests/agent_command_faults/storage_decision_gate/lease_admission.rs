@@ -42,9 +42,7 @@ async fn reports_a_definitely_undelivered_permission_when_pinned_claim_restorati
 
     LocalSet::new()
         .run_until(async {
-            let mut resources = ControllerResources::default();
-            resources.startup_observer.store_constructor =
-                Some(Box::new(TranscriptLedgerStore::new_managed));
+            let resources = ControllerResources::default();
             let f = Fixture::open_with_resources(
                 tempfile::tempdir().unwrap(),
                 true,
@@ -54,7 +52,6 @@ async fn reports_a_definitely_undelivered_permission_when_pinned_claim_restorati
                 resources,
             )
             .await;
-            assert!(f.store.uses_managed_residency());
             f.provider.request_permission.set(true);
             let (turn, finish_run) = http_queue::start_held_run(&f).await;
             let occurrence = "synthetic-permission";
@@ -300,9 +297,7 @@ async fn held_cold_open_preserves_local_source_child_permission_and_terminal() {
             config.project_base_path = root.path().to_str().unwrap().into();
             let provider = Rc::new(Provider::default());
             let local = Local::new(config.project_base_path.clone(), &provider);
-            let mut resources = ControllerResources::default();
-            resources.startup_observer.store_constructor =
-                Some(Box::new(TranscriptLedgerStore::new_managed));
+            let resources = ControllerResources::default();
             let controller = Controller::start_with_resources(
                 config,
                 async move |_| Ok(Some(Rc::new(local) as Rc<dyn ExecutionRuntimeApi>)),

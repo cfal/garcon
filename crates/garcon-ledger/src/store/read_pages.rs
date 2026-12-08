@@ -16,13 +16,14 @@ use crate::{
 use super::{
     TranscriptLedgerStore,
     anchors::{TranscriptReadSignal, TranscriptWatermark},
-    assert_current, require_current, type_error,
+    assert_current, type_error,
 };
 
 #[cfg(feature = "test-support")]
 use crate::storage_gate::{TailScanObservation, TailScanObserver, TailScanPage};
 
-const STORED_COLUMNS: &str = "view_id, ordinal, kind, at, client_message_id, payload_json";
+pub(super) const STORED_COLUMNS: &str =
+    "view_id, ordinal, kind, at, client_message_id, payload_json";
 
 pub(super) fn validate_page_limit(limit: u64) -> LedgerResult<()> {
     if !(1..=1000).contains(&limit) {
@@ -263,16 +264,6 @@ impl TranscriptLedgerStore {
         })
     }
 
-    pub fn current_rows(&self, chat_id: &str) -> LedgerResult<Vec<LedgerRow>> {
-        self.read(chat_id, |entry| {
-            let view = require_current(entry)?;
-            let sql = format!(
-                "SELECT {STORED_COLUMNS} FROM transcript_rows WHERE view_id = ? ORDER BY ordinal"
-            );
-            read_rows(&entry.db, &sql, [view.view_id.as_str()])
-        })
-    }
-
     pub fn row_pages_through<'a>(
         &'a self,
         chat_id: &'a str,
@@ -390,7 +381,7 @@ fn validate_replay_cursor(after: u64) -> LedgerResult<()> {
     Ok(())
 }
 
-fn read_rows(
+pub(super) fn read_rows(
     db: &Connection,
     sql: &str,
     args: impl rusqlite::Params,
@@ -426,47 +417,59 @@ fn read_rows_with_budget(
 
 #[cfg(test)]
 mod tests {
+    use std::rc::Rc;
+
     use super::*;
     use crate::{
         contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft},
         store::InitializeViewInput,
     };
 
-    #[test]
-    fn bounded_replay_counts_utf8_payload_bytes_and_advances_past_oversized_rows() {
-        let root = tempfile::tempdir().unwrap();
-        let store =
-            TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default()).unwrap();
-        let draft = |content: String| LedgerRowDraft {
-            at: "2026-01-01T00:00:00.000Z".into(),
-            provider_meta: None,
-            data: LedgerRowData::Notice {
-                message: content,
-                detail: LedgerNoticeDetail::Other(serde_json::json!({}).into()),
-            },
-        };
-        let rows = [
-            draft("first".into()),
-            draft("\u{1f642}".repeat(128)),
-            draft("third".into()),
-        ];
-        let view = store
-            .initialize_current_view(
-                "chat",
-                InitializeViewInput {
-                    view_id: None,
-                    content_start_ordinal: 1,
-                    rows: &rows,
-                },
-            )
-            .unwrap()
-            .view_id;
-        for after in 0..3 {
-            let page = store
-                .replay_rows_bounded("chat", &view, after, 3, 512, 400)
-                .unwrap();
-            assert_eq!(page.len(), 1);
-            assert_eq!(page[0].ordinal, after + 1);
-        }
+    #[tokio::test]
+    async fn bounded_replay_counts_utf8_payload_bytes_and_advances_past_oversized_rows() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let store = Rc::new(
+                    TranscriptLedgerStore::new_managed(
+                        root.path().to_str().unwrap(),
+                        Default::default(),
+                    )
+                    .unwrap(),
+                );
+                let _pin = store.pin_chat_for_test("chat").await.unwrap();
+                let draft = |content: String| LedgerRowDraft {
+                    at: "2026-01-01T00:00:00.000Z".into(),
+                    provider_meta: None,
+                    data: LedgerRowData::Notice {
+                        message: content,
+                        detail: LedgerNoticeDetail::Other(serde_json::json!({}).into()),
+                    },
+                };
+                let rows = [
+                    draft("first".into()),
+                    draft("\u{1f642}".repeat(128)),
+                    draft("third".into()),
+                ];
+                let view = store
+                    .initialize_current_view(
+                        "chat",
+                        InitializeViewInput {
+                            view_id: None,
+                            content_start_ordinal: 1,
+                            rows: &rows,
+                        },
+                    )
+                    .unwrap()
+                    .view_id;
+                for after in 0..3 {
+                    let page = store
+                        .replay_rows_bounded("chat", &view, after, 3, 512, 400)
+                        .unwrap();
+                    assert_eq!(page.len(), 1);
+                    assert_eq!(page[0].ordinal, after + 1);
+                }
+            })
+            .await;
     }
 }

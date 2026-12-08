@@ -34,10 +34,7 @@ use garcon_js::{clock::ManualClock, json::Opaque};
 use garcon_ledger::contracts::{
     LedgerPermissionLifecycle, LedgerPermissionTool, LedgerRow, LedgerRowData, transcript_view_id,
 };
-use garcon_stores::pull_request_reviews::{
-    database::NormalPayload,
-    store::{ReviewStoreTestOptions, use_store_options_for_next_open},
-};
+use garcon_stores::pull_request_reviews::{database::NormalPayload, store::ReviewStoreTestOptions};
 use serde::Deserialize;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -334,10 +331,13 @@ fn complete_review(store: &PullRequestReviewStore) {
         .unwrap();
 }
 
-async fn worker_with_completed_review(root: &Path) -> (WorkerReviews, Rc<Gh>) {
+async fn worker_with_completed_review(
+    root: &Path,
+    options: ReviewStoreTestOptions,
+) -> (WorkerReviews, Rc<Gh>) {
     let (deps, _, gh) = fixture_deps(root, true);
     complete_review(&PullRequestReviewStore::open(root).unwrap());
-    let prepared = prepare_reviews(root, deps.clock.now_ms()).await;
+    let prepared = prepare_reviews_with_test_options(root, deps.clock.now_ms(), options).await;
     (WorkerReviews::bind(prepared, deps), gh)
 }
 
@@ -349,7 +349,7 @@ async fn shutdown_drains_a_detached_post_before_closing_review_storage() {
             let (commit_entered, committed) = tokio::sync::oneshot::channel();
             let (commit_release, held) = std::sync::mpsc::sync_channel(1);
             let commit_entered = Cell::new(Some(commit_entered));
-            let _hook = use_store_options_for_next_open(ReviewStoreTestOptions {
+            let options = ReviewStoreTestOptions {
                 before_commit: Some(Box::new(move |tx| {
                     let status: String = tx.query_row(
                         "SELECT json_extract(payload_json, '$.post.status') FROM review_runs WHERE id = 'run-1'",
@@ -362,8 +362,8 @@ async fn shutdown_drains_a_detached_post_before_closing_review_storage() {
                     Ok(())
                 })),
                 ..Default::default()
-            });
-            let (reviews, gh) = worker_with_completed_review(root.path()).await;
+            };
+            let (reviews, gh) = worker_with_completed_review(root.path(), options).await;
             let reviews = Rc::new(reviews);
             let (release, gate) = tokio::sync::oneshot::channel();
             gh.create_gate.replace(Some(gate));
@@ -421,7 +421,7 @@ async fn forced_shutdown_keeps_an_unconfirmed_post_recoverable() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let (reviews, gh) = worker_with_completed_review(root.path()).await;
+            let (reviews, gh) = worker_with_completed_review(root.path(), Default::default()).await;
             let reviews = Rc::new(reviews);
             let (release, gate) = tokio::sync::oneshot::channel();
             gh.create_gate.replace(Some(gate));
@@ -533,7 +533,7 @@ async fn retains_unknown_delivery_and_reconciles_the_same_comment_without_postin
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let (reviews, gh) = worker_with_completed_review(root.path()).await;
+            let (reviews, gh) = worker_with_completed_review(root.path(), Default::default()).await;
             let caller = ReviewRequest::testing();
             gh.deliveries
                 .borrow_mut()

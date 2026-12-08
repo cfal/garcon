@@ -121,7 +121,13 @@ async fn fork_run_retry_defers_cleanup_to_the_recorded_native_instance_without_r
             assert_eq!(sessions.calls.borrow().len(), 2);
             retry.compensate().await.unwrap();
             assert!(!fork.registry.has_chat(TARGET));
-            assert!(fork.ledger.existing_current_view(TARGET).unwrap().is_none());
+            assert!(
+                fork.ledger
+                    .probe_current_view_for_test(TARGET)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
             assert_eq!(
                 sessions.calls.borrow()[2],
                 json!({"discard":"forked-session","instance":"fork-fixture"})

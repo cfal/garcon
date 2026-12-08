@@ -22,9 +22,13 @@ async fn delegated_failure_notice_waits_for_the_terminal_behind_starting_progres
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let store = Rc::new(
-                TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default())
-                    .unwrap(),
+                TranscriptLedgerStore::new_managed(
+                    root.path().to_str().unwrap(),
+                    Default::default(),
+                )
+                .unwrap(),
             );
+            let pin = store.pin_chat_for_test(CHAT).await.unwrap();
             store
                 .initialize_current_view(
                     CHAT,
@@ -110,7 +114,8 @@ async fn delegated_failure_notice_waits_for_the_terminal_behind_starting_progres
                 panic!("expected startup failure notice after the terminal");
             };
             assert_eq!(message, GENERIC);
-            ledger.close().unwrap();
+            drop(pin);
+            ledger.drain_managed_for_shutdown().await.unwrap();
         })
         .await;
 }

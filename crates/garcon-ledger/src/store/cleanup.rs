@@ -45,8 +45,6 @@ impl TranscriptLedgerStore {
             }
             return Ok(Vec::new());
         };
-        let managed = self.uses_managed_residency();
-
         let result = async {
             let mut removed = Vec::new();
             let mut steps = EventLoopSteps::new("ledger orphan cleanup");
@@ -62,30 +60,16 @@ impl TranscriptLedgerStore {
                 steps.next().await;
             }
             for name in candidates {
-                if managed {
-                    // The blocking rename retains its drain token if startup is dropped.
-                    let pending = self.trash_removals.token();
-                    let (root, chat) = (root.clone(), name.clone());
-                    if tokio::task::spawn_blocking(move || {
-                        let _pending = pending;
-                        move_orphan_to_trash(&root, &chat)
-                    })
-                    .await??
-                    {
-                        removed.push(name);
-                    }
-                    steps.next().await;
-                    continue;
-                }
-                let path = root.join(&name);
-                if let Some(kind) = entry_type(&path)? {
-                    if kind.is_dir() {
-                        self.move_chat_to_trash(&root, &name)?;
-                        removed.push(name);
-                    } else if kind.is_symlink() {
-                        ignore_missing(unlink_non_directory(&path, kind))?;
-                        removed.push(name);
-                    }
+                // The blocking rename retains its drain token if startup is dropped.
+                let pending = self.trash_removals.token();
+                let (root, chat) = (root.clone(), name.clone());
+                if tokio::task::spawn_blocking(move || {
+                    let _pending = pending;
+                    move_orphan_to_trash(&root, &chat)
+                })
+                .await??
+                {
+                    removed.push(name);
                 }
                 steps.next().await;
             }
@@ -103,22 +87,8 @@ impl TranscriptLedgerStore {
         result
     }
 
-    pub fn delete_chat_unmanaged(&self, chat_id: &str) -> LedgerResult<()> {
-        self.require_unmanaged_lifecycle()?;
-        self.require_open()?;
-        validate_chat_directory_name(chat_id)?;
-        let root = PathBuf::from(&self.state.borrow().connections.root_directory);
-        if let Some(target) = self.move_chat_to_trash(&root, chat_id)? {
-            self.remove_trash_in_background(target);
-        }
-        Ok(())
-    }
-
     pub async fn delete_chat(self: &Rc<Self>, key: &LedgerKey) -> LedgerResult<()> {
-        if !self.uses_managed_residency() {
-            return self.delete_chat_unmanaged(key.chat_id());
-        }
-        let opener = self.opener()?;
+        let opener = self.opener();
         let chat = key.chat_id().to_owned();
         validate_chat_directory_name(&chat)?;
         let root = PathBuf::from(&self.state.borrow().connections.root_directory);
@@ -204,16 +174,6 @@ impl TranscriptLedgerStore {
             let _pending = pending;
             remove_deleted(&target);
         });
-    }
-
-    fn move_chat_to_trash(&self, root: &Path, chat_id: &str) -> LedgerResult<Option<PathBuf>> {
-        self.close_chat(chat_id)?;
-        {
-            let mut state = self.state.borrow_mut();
-            state.connections.open_failures.shift_remove(chat_id);
-            state.fences.delete(chat_id);
-        }
-        Ok(rename_chat_to_trash(root, chat_id)?)
     }
 }
 
@@ -384,7 +344,7 @@ mod tests {
     async fn missing_cleanup_root_is_empty_but_an_unreadable_root_is_an_error() {
         let workspace = tempfile::tempdir().unwrap();
         let root = workspace.path().join("ledgers");
-        let store = TranscriptLedgerStore::new(
+        let store = TranscriptLedgerStore::new_managed(
             root.to_str().unwrap(),
             TranscriptLedgerStoreOptions::default(),
         )

@@ -20,7 +20,7 @@ pub struct RuntimeTranscriptLedger(pub Rc<TranscriptLedgerService>);
 struct PermissionClaim {
     ledger: Rc<TranscriptLedgerService>,
     claim: Rc<PermissionResolutionClaim>,
-    _pin: Option<Rc<LedgerPin>>,
+    _pin: Rc<LedgerPin>,
 }
 
 impl RouterPermissionClaim for PermissionClaim {

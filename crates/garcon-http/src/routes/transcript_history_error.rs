@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/routes/transcript-history-error.ts`.
+//! Maps transcript history read failures to route responses and redacted logs.
 
 use std::error::Error;
 
@@ -12,7 +12,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
 };
 use garcon_ledger::{
-    errors::{LedgerError, safe_fence_diagnostic},
+    errors::{LedgerError, safe_fence_diagnostic, transcript_failure_metadata},
     view_reader::TranscriptHistoryUnavailableError,
 };
 use http::StatusCode;
@@ -77,8 +77,11 @@ fn describe_history_error(
         }
         return history_unavailable(chat_id, unavailable.history_state.clone());
     }
+    let metadata = transcript_failure_metadata(error);
     logger.error(&format!(
-        "sessions: error reading messages for {chat_id}: {error}"
+        "sessions: error reading messages for {chat_id}: class={} code={}",
+        metadata.name,
+        metadata.code.unwrap_or("UNKNOWN"),
     ));
     if matches!(
         error.downcast_ref::<LedgerError>(),
@@ -172,7 +175,7 @@ mod tests {
     }
 
     #[test]
-    fn tlv5_test_09_probes_generic_history_error_forwarding() {
+    fn tlv5_test_09_logs_only_typed_identifiers_for_a_generic_history_error() {
         const PRIVATE: &str = "synthetic-private-generic-history-error";
         let logs = Logs::default();
         let logger = ScopedLogger::with_sink("routes:chats", LogLevel::Debug, &logs);
@@ -183,16 +186,22 @@ mod tests {
         let body: Value = garcon_js::json::from_slice(reply.body().as_deref().unwrap()).unwrap();
         assert_eq!(body["errorCode"], "INTERNAL_ERROR");
         assert!(!body.to_string().contains(PRIVATE));
+
+        let typed = DomainError::new_validation(format!("cannot read {PRIVATE}"));
+        describe_history_error(&typed, "diagnostic-chat", &logger).unwrap();
         let records = logs.0.borrow();
-        let [(level, line)] = records.as_slice() else {
+        let [(generic_level, generic), (typed_level, typed)] = records.as_slice() else {
             panic!("unexpected log events: {records:?}");
         };
-        assert_eq!(*level, LogMethod::Error);
-        assert!(
-            line.starts_with(
-                "[routes:chats] sessions: error reading messages for diagnostic-chat:"
-            )
+        assert_eq!(*generic_level, LogMethod::Error);
+        assert_eq!(*typed_level, LogMethod::Error);
+        assert_eq!(
+            generic,
+            "[routes:chats] sessions: error reading messages for diagnostic-chat: class=Error code=UNKNOWN"
         );
-        eprintln!("Native generic history diagnostic: {line}");
+        assert_eq!(
+            typed,
+            "[routes:chats] sessions: error reading messages for diagnostic-chat: class=ValidationDomainError code=VALIDATION_FAILED"
+        );
     }
 }

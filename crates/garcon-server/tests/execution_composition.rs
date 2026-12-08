@@ -303,7 +303,7 @@ async fn bind_stores(
     )
     .await?;
     let ledger_dir = workspace.join("ledger");
-    let ledger_store = Rc::new(TranscriptLedgerStore::new(
+    let ledger_store = Rc::new(TranscriptLedgerStore::new_managed(
         ledger_dir.to_str().unwrap(),
         Default::default(),
     )?);
@@ -417,7 +417,7 @@ async fn startup_brings_up_the_manager_before_the_stores_and_uses_process_local_
                 ))
                 .unwrap();
             store
-                .initialize_current_view(
+                .seed_view_for_test(
                     &session_chat,
                     InitializeViewInput {
                         view_id: None,
@@ -425,6 +425,7 @@ async fn startup_brings_up_the_manager_before_the_stores_and_uses_process_local_
                         rows: &[],
                     },
                 )
+                .await
                 .unwrap();
             let producer = ledger.open_producer(&session_chat, "synthetic").unwrap();
             producer

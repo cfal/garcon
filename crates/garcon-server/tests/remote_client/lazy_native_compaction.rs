@@ -303,8 +303,9 @@ async fn check_sources(
         stored_chats.flush().await.unwrap();
         drop(stored_chats);
         if !legacy {
-            let seed = TranscriptLedgerStore::new(ledger_path, Default::default()).unwrap();
-            seed.initialize_current_view(
+            TranscriptLedgerStore::seed_on_disk_for_test(
+                ledger_path,
+                Default::default(),
                 CHAT,
                 InitializeViewInput {
                     view_id: None,
@@ -318,15 +319,26 @@ async fn check_sources(
                     }],
                 },
             )
+            .await
             .unwrap();
         }
         let chats = ChatRegistry::open(root).await.unwrap();
-        let store = Rc::new(TranscriptLedgerStore::new(ledger_path, Default::default()).unwrap());
+        let store =
+            Rc::new(TranscriptLedgerStore::new_managed(ledger_path, Default::default()).unwrap());
         let ledger = Rc::new(TranscriptLedgerService::new(
             store.clone(),
             Default::default(),
         ));
-        assert_eq!(store.existing_current_view(CHAT).unwrap().is_none(), legacy);
+        // Startup registers every persisted chat before serving it.
+        store.register_chat_key(CHAT).unwrap();
+        assert_eq!(
+            store
+                .probe_current_view_for_test(CHAT)
+                .await
+                .unwrap()
+                .is_none(),
+            legacy
+        );
         assert_eq!(
             chats.get_chat(CHAT).unwrap().agent_session_id.as_deref(),
             legacy.then_some(SESSION)
@@ -435,9 +447,14 @@ async fn check_sources(
             remote.round_trip().await;
         }
         assert!(ledger.active_run_id(CHAT).is_none());
-        let reopened = TranscriptLedgerStore::new(ledger_path, Default::default()).unwrap();
+        let reopened =
+            Rc::new(TranscriptLedgerStore::new_managed(ledger_path, Default::default()).unwrap());
+        let reread = reopened
+            .with_pin_for_test(CHAT, |pinned| pinned.current_rows(CHAT))
+            .await
+            .unwrap();
         assert!(matches!(
-            reopened.current_rows(CHAT).unwrap().last().unwrap().data,
+            reread.last().unwrap().data,
             LedgerRowData::RunEnded {
                 outcome: RunOutcome::Finished,
                 origin: RunOrigin::Provider,

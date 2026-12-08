@@ -31,6 +31,10 @@ impl MetadataOutcomeReader for ActivityReader {
         chat_id: &ChatId,
         view_id: &str,
     ) -> ExecutorResult<Option<ChatRunOutcome>> {
+        let key = self.0.capture_chat_key(chat_id)?;
+        let Some(_pin) = self.0.probe_existing_pinned(&key).await? else {
+            return Ok(None);
+        };
         self.0
             .last_run_outcome(chat_id, &transcript_view_id(view_id)?)
             .await
@@ -135,19 +139,8 @@ async fn open(workspace: &Path) -> Fixture {
     .await
 }
 
-fn initialize(fixture: &Fixture) -> TranscriptViewId {
-    fixture
-        .store
-        .initialize_current_view(
-            CHAT,
-            InitializeViewInput {
-                view_id: None,
-                content_start_ordinal: 1,
-                rows: &[],
-            },
-        )
-        .unwrap()
-        .view_id
+async fn initialize(fixture: &Fixture) -> TranscriptViewId {
+    fixture.initialize_empty_view().await
 }
 
 fn activity(fixture: &Fixture) -> Option<ChatActivityStatus> {
@@ -298,7 +291,7 @@ async fn fail(fixture: &Fixture, producer: &Rc<ProducerLease>, turn: &str) {
 }
 
 async fn complete_seed_turn(fixture: &Fixture) -> TranscriptViewId {
-    let view = initialize(fixture);
+    let view = initialize(fixture).await;
     let producer = fixture.ledger.open_producer(CHAT, "shell").unwrap();
     schedule_turn(fixture, "seed", "Synthetic initial turn", None).await;
     finish(fixture, &producer, "seed").await;
@@ -310,7 +303,7 @@ async fn a_delayed_launch_rejection_cannot_restore_status_after_completed_run_qu
     LocalSet::new().run_until(async {
         let workspace = tempfile::tempdir().unwrap();
         let fixture = open(workspace.path()).await;
-        initialize(&fixture);
+        initialize(&fixture).await;
         let producer = fixture.ledger.open_producer(CHAT, "shell").unwrap();
         let (reject, release) = oneshot::channel();
         schedule_turn(&fixture, TURN, "Synthetic delayed activity launch", Some(release)).await;
@@ -345,7 +338,8 @@ async fn optional_worker_contention_at_restart_leaves_transcript_reads_and_execu
             let workspace = tempfile::tempdir().unwrap();
             let fixture = open(workspace.path()).await;
             let view = complete_seed_turn(&fixture).await;
-            fixture.ledger.close().unwrap();
+            fixture.pin.take();
+            fixture.ledger.drain_managed_for_shutdown().await.unwrap();
             drop(fixture);
             let fixture = open(workspace.path()).await;
             let (attempted, observed) = oneshot::channel();
@@ -357,6 +351,9 @@ async fn optional_worker_contention_at_restart_leaves_transcript_reads_and_execu
                 .unwrap();
             timeout(WAIT, observed).await.unwrap().unwrap();
             assert_eq!(activity(&fixture), None);
+            fixture
+                .pin
+                .replace(Some(fixture.store.pin_chat_for_test(CHAT).await.unwrap()));
             assert!(
                 !fixture
                     .store
@@ -388,9 +385,11 @@ async fn settle_turn_during_replacement_recovery(failed: bool) {
     let workspace = tempfile::tempdir().unwrap();
     let fixture = open(workspace.path()).await;
     let view = complete_seed_turn(&fixture).await;
-    let staged = fixture
+    fixture.pin.take();
+    fixture.ledger.close_producer(CHAT).unwrap();
+    let mut staged = fixture
         .store
-        .stage_view(
+        .stage_view_for_test(
             CHAT,
             StageViewInput {
                 view_id: transcript_view_id("replacement").unwrap(),
@@ -405,10 +404,14 @@ async fn settle_turn_during_replacement_recovery(failed: bool) {
     fixture
         .store
         .fault_next_activity_read(ActivityReadFault::HoldAfterRead { read, release });
-    fixture
+    let replaced = fixture
         .ledger
-        .replace_current_view(CHAT, &view, &staged.view_id)
+        .replace_managed_current_view(
+            &mut staged,
+            &fixture.store.pin_chat_for_test(CHAT).await.unwrap(),
+        )
         .unwrap();
+    assert_ne!(replaced.view_id, view);
     timeout(WAIT, held).await.unwrap().unwrap();
     let producer = fixture.ledger.open_producer(CHAT, "shell").unwrap();
 
@@ -496,13 +499,16 @@ async fn queues_recovered_activity_behind_replacement_transcript_fanout() {
                 })),
                 ..Default::default()
             }).await;
-            let prior = initialize(&fixture);
-            let staged = fixture.store.stage_view(CHAT, StageViewInput {
+            let prior = initialize(&fixture).await;
+            fixture.pin.take();
+            fixture.ledger.close_producer(CHAT).unwrap();
+            let mut staged = fixture.store.stage_view_for_test(CHAT, StageViewInput {
                 view_id: transcript_view_id("replacement").unwrap(),
                 content_start_ordinal: 1,
                 rows: &[],
             }).await.unwrap();
-            fixture.ledger.replace_current_view(CHAT, &prior, &staged.view_id).unwrap();
+            let replaced = fixture.ledger.replace_managed_current_view(&mut staged, &fixture.store.pin_chat_for_test(CHAT).await.unwrap()).unwrap();
+            assert_ne!(replaced.view_id, prior);
             timeout(WAIT, async {
                 let (in_fanout, ()) = tokio::join!(in_fanout, outcome.read.notified());
                 in_fanout.unwrap();

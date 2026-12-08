@@ -20,7 +20,7 @@ use crate::{
     },
     service::TranscriptLedgerService,
     sqlite_operations::LedgerResult,
-    store::{ManagedStagedView, StageViewInput, TranscriptReadSignal},
+    store::{StageViewInput, TranscriptReadSignal},
     view_mutation::{ReopenProducer, TranscriptMutationExecution, settle_owned_mutation},
     view_reader::TranscriptViewAdoption,
 };
@@ -71,11 +71,6 @@ struct ClearReplacement {
     view_id: TranscriptViewId,
     content_start_ordinal: u64,
     rows: Vec<LedgerRowDraft>,
-}
-
-enum ClearStage {
-    Managed(ManagedStagedView),
-    Unmanaged(TranscriptViewId),
 }
 
 impl TranscriptClearService {
@@ -177,25 +172,14 @@ impl TranscriptClearService {
         let chat_id = request.chat_id.as_str();
         let ledger = &self.0.ledger;
         let store = ledger.store();
-        let key = ledger.capture_chat_key_if_managed(chat_id)?;
-        match &key {
-            Some(key) => self.0.adoption.ensure(key, Some(signal)).await?,
-            None => {
-                self.0
-                    .adoption
-                    .ensure_unmanaged(chat_id, Some(signal))
-                    .await?
-            }
-        };
+        let key = ledger.capture_chat_key(chat_id)?;
+        self.0.adoption.ensure(&key, Some(signal)).await?;
         assert_empty_queue(self.0.execution.has_pending_turn_input(chat_id).await?)?;
-        let pin_existing = async || match &key {
-            Some(key) => Ok(Some(
-                ledger
-                    .probe_existing_pinned(key)
-                    .await?
-                    .ok_or_else(session_not_found)?,
-            )),
-            None => Ok::<_, Box<dyn std::error::Error>>(None),
+        let pin_existing = async || {
+            ledger
+                .probe_existing_pinned(&key)
+                .await?
+                .ok_or_else(|| Box::<dyn std::error::Error>::from(session_not_found()))
         };
         let pin = pin_existing().await?;
         let current = store.current_view(chat_id)?.ok_or_else(session_not_found)?;
@@ -222,14 +206,9 @@ impl TranscriptClearService {
                 content_start_ordinal: prepared.content_start_ordinal,
                 rows: &prepared.rows,
             };
-            let mut staging = match &key {
-                Some(key) => ClearStage::Managed(
-                    store
-                        .stage_view_for_key(key, &current.view_id, input, Some(signal))
-                        .await?,
-                ),
-                None => ClearStage::Unmanaged(store.stage_view(chat_id, input).await?.view_id),
-            };
+            let mut staged = store
+                .stage_view_for_key(&key, &current.view_id, input, Some(signal))
+                .await?;
             let result = async {
                 let pin = pin_existing().await?;
                 self.0
@@ -240,18 +219,8 @@ impl TranscriptClearService {
                             signal.check()?;
                             assert_empty_queue(pending)?;
                             self.assert_unchanged(request)?;
-                            let replacement = match &mut staging {
-                                ClearStage::Managed(staged) => ledger
-                                    .replace_managed_current_view(
-                                        staged,
-                                        pin.as_ref().ok_or("Managed clear has no source pin")?,
-                                    )?,
-                                ClearStage::Unmanaged(staged) => ledger.replace_current_view(
-                                    chat_id,
-                                    &current.view_id,
-                                    staged,
-                                )?,
-                            };
+                            let replacement =
+                                ledger.replace_managed_current_view(&mut staged, &pin)?;
                             replacement_view = Some(replacement.view_id.clone());
                             promoted.set(true);
                             Ok(ClearChatResponse {
@@ -265,30 +234,23 @@ impl TranscriptClearService {
             }
             .await;
             if !promoted.get() {
-                match staging {
-                    ClearStage::Managed(staged) => store.discard_managed_staging_view(staged).await,
-                    ClearStage::Unmanaged(staged) => {
-                        store.discard_staging_view(chat_id, &staged).await;
-                    }
-                }
+                store.discard_managed_staging_view(staged).await;
             }
             result
         }
         .await;
         let pin = pin_existing().await?;
-        if let Some((key, pin)) = key.as_ref().zip(pin.as_ref()) {
-            let expected = replacement_view.as_ref().unwrap_or(&current.view_id);
-            let actual = store
-                .current_view_for_pin(key, pin)?
-                .ok_or_else(session_not_found)?;
-            if actual.view_id != *expected {
-                return Err(LedgerError::StaleView {
-                    chat_id: chat_id.to_owned(),
-                    requested_view_id: expected.to_string(),
-                    current_view_id: actual.view_id.to_string(),
-                }
-                .into());
+        let expected = replacement_view.as_ref().unwrap_or(&current.view_id);
+        let actual = store
+            .current_view_for_pin(&key, &pin)?
+            .ok_or_else(session_not_found)?;
+        if actual.view_id != *expected {
+            return Err(LedgerError::StaleView {
+                chat_id: chat_id.to_owned(),
+                requested_view_id: expected.to_string(),
+                current_view_id: actual.view_id.to_string(),
             }
+            .into());
         }
         (self.0.reopen_producer)(chat_id).and(result)
     }

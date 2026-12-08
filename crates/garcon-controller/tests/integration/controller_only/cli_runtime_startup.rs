@@ -90,26 +90,25 @@ async fn startup_preserves_ledgers_if_the_chat_registry_is_missing_or_malformed(
         }
         let ledgers = workspace.join("transcript-ledgers");
         let chat = "1783725900000201";
-        let ledger =
-            TranscriptLedgerStore::new(ledgers.to_str().unwrap(), Default::default()).unwrap();
-        ledger
-            .initialize_current_view(
-                chat,
-                InitializeViewInput {
-                    view_id: Some(transcript_view_id("synthetic-view").unwrap()),
-                    content_start_ordinal: 1,
-                    rows: &[LedgerRowDraft {
-                        at: "2026-10-02T00:00:00.000Z".into(),
-                        provider_meta: None,
-                        data: LedgerRowData::Notice {
-                            message: "Synthetic history".into(),
-                            detail: LedgerNoticeDetail::Other(json!({}).into()),
-                        },
-                    }],
-                },
-            )
-            .unwrap();
-        ledger.close().unwrap();
+        TranscriptLedgerStore::seed_on_disk_for_test(
+            ledgers.to_str().unwrap(),
+            Default::default(),
+            chat,
+            InitializeViewInput {
+                view_id: Some(transcript_view_id("synthetic-view").unwrap()),
+                content_start_ordinal: 1,
+                rows: &[LedgerRowDraft {
+                    at: "2026-10-02T00:00:00.000Z".into(),
+                    provider_meta: None,
+                    data: LedgerRowData::Notice {
+                        message: "Synthetic history".into(),
+                        detail: LedgerNoticeDetail::Other(json!({}).into()),
+                    },
+                }],
+            },
+        )
+        .await
+        .unwrap();
         let path = ledgers.join(chat).join("ledger.sqlite");
         let before = fs::read(&path).unwrap();
         let output = failed_start(root.path(), 0).await;

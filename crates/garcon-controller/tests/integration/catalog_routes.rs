@@ -363,24 +363,20 @@ async fn surfaces_typed_partial_failures_with_committed_state() {
             )
             .await
             .unwrap();
-            let store = TranscriptLedgerStore::new(
+            TranscriptLedgerStore::seed_on_disk_for_test(
                 &workspace.join("transcript-ledgers").to_string_lossy(),
                 Default::default(),
+                CHAT,
+                InitializeViewInput {
+                    view_id: Some(
+                        transcript_view_id("22222222-2222-4222-8222-222222222222").unwrap(),
+                    ),
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
             )
+            .await
             .unwrap();
-            store
-                .initialize_current_view(
-                    CHAT,
-                    InitializeViewInput {
-                        view_id: Some(
-                            transcript_view_id("22222222-2222-4222-8222-222222222222").unwrap(),
-                        ),
-                        content_start_ordinal: 1,
-                        rows: &[],
-                    },
-                )
-                .unwrap();
-            store.close().unwrap();
             let controller = controller(root.path()).await;
             let address = client_addr(&controller);
             timeout(Duration::from_secs(10), async {

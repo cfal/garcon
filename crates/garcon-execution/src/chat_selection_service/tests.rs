@@ -66,17 +66,19 @@ impl TranscriptViewAdoption for Adoption {
     fn ensure<'a>(
         &'a self,
         key: &'a garcon_ledger::store::LedgerKey,
-        signal: Option<TranscriptReadSignal<'a>>,
-    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
-        self.ensure_unmanaged(key.chat_id(), signal)
-    }
-
-    fn ensure_unmanaged<'a>(
-        &'a self,
-        chat: &'a str,
         _: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
-        Box::pin(async { Ok(self.0.current_view(chat)?.expect("initialized view")) })
+        Box::pin(async {
+            let pin = self
+                .0
+                .probe_existing_pinned(key)
+                .await?
+                .expect("initialized ledger");
+            Ok(self
+                .0
+                .current_view_for_pin(key, &pin)?
+                .expect("initialized view"))
+        })
     }
 }
 
@@ -133,6 +135,7 @@ struct Fixture {
     service: Rc<ChatPreambleSelectionService>,
     writer: Rc<Writer>,
     invalidated: Rc<RefCell<Vec<u64>>>,
+    _pin: garcon_ledger::store::LedgerPin,
 }
 
 impl Fixture {
@@ -164,12 +167,13 @@ impl Fixture {
         registry.flush().await.unwrap();
         writer.writes.set(0);
         let transcripts = Rc::new(
-            TranscriptLedgerStore::new(
+            TranscriptLedgerStore::new_managed(
                 root.path().join("ledger").to_str().unwrap(),
                 Default::default(),
             )
             .unwrap(),
         );
+        let pin = transcripts.pin_chat_for_test(CHAT).await.unwrap();
         let view = transcripts
             .initialize_current_view(
                 CHAT,
@@ -251,6 +255,7 @@ impl Fixture {
             service,
             writer,
             invalidated,
+            _pin: pin,
         }
     }
 

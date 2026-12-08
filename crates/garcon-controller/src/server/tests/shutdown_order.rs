@@ -48,7 +48,7 @@ async fn shutdown_joins_the_private_cli_request_before_closing_stores() {
             // Hold the real CLI listener's stop signal through public shutdown entry.
             let cli_stop = std::mem::take(&mut controller.cli_listener.stop);
             let http_stop = controller.listener.stop.clone();
-            let closed = controller.resources.closed.clone();
+            let closed = controller.resources.test.closed.clone();
             let (shutdown, ()) = timeout(TEST_SHUTDOWN_TIMEOUT, async {
                 tokio::join!(controller.shutdown(), async {
                     http_stop.cancelled().await;
@@ -105,13 +105,13 @@ fn check_lease_on_drop(
     if let (Some(tickets), Some(features)) = (&resources.tickets, &resources.features) {
         observe_stores(tickets.runtime_for_test(), features.reviews());
     } else {
-        resources.before_listener_bind = Some(Box::new(observe_stores));
+        resources.test.before_listener_bind = Some(Box::new(observe_stores));
     }
     let shutting_down = resources.shutting_down.clone();
     let refused = Rc::new(Cell::new(None));
     let result = refused.clone();
     let path = path.to_owned();
-    resources._last_drop_probe = Some(Subscription::new(move || {
+    resources.test.last_drop_probe = Some(Subscription::new(move || {
         let store_errors = stores.borrow().as_ref().map(|(tickets, reviews)| {
             let code = |error: Box<dyn std::error::Error>| {
                 as_domain_error(error.as_ref()).map(|error| error.code)

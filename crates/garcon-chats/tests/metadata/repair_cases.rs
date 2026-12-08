@@ -519,26 +519,29 @@ async fn uses_the_whole_ledger_preview_even_when_legacy_carryover_is_unavailable
                 .unwrap();
             fixture
                 .ledger
-                .append(
-                    LOCAL,
-                    &fixture.previous,
-                    &[
-                        LedgerRowDraft {
-                            at: EARLY.into(),
-                            provider_meta: None,
-                            data: LedgerRowData::ProviderRow {
-                                message: user("Synthetic carried first input", EARLY),
+                .with_pin_for_test(LOCAL, |pinned| {
+                    pinned.append(
+                        LOCAL,
+                        &fixture.previous,
+                        &[
+                            LedgerRowDraft {
+                                at: EARLY.into(),
+                                provider_meta: None,
+                                data: LedgerRowData::ProviderRow {
+                                    message: user("Synthetic carried first input", EARLY),
+                                },
                             },
-                        },
-                        LedgerRowDraft {
-                            at: LATE.into(),
-                            provider_meta: None,
-                            data: LedgerRowData::ProviderRow {
-                                message: assistant("Synthetic current reply", LATE),
+                            LedgerRowDraft {
+                                at: LATE.into(),
+                                provider_meta: None,
+                                data: LedgerRowData::ProviderRow {
+                                    message: assistant("Synthetic current reply", LATE),
+                                },
                             },
-                        },
-                    ],
-                )
+                        ],
+                    )
+                })
+                .await
                 .unwrap();
             let index = fixture.open_index().await;
             index.repair().await;

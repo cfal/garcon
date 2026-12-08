@@ -1,4 +1,4 @@
-use std::{future::ready, path::PathBuf};
+use std::{future::ready, path::PathBuf, rc::Rc};
 
 use garcon_chats::{
     shares::render_share_rows,
@@ -107,11 +107,14 @@ async fn live(
 }
 
 async fn publish(workspace: &Path, large: bool) -> String {
-    let store = TranscriptLedgerStore::new(
-        workspace.join("transcript-ledgers").to_str().unwrap(),
-        Default::default(),
-    )
-    .unwrap();
+    let store = Rc::new(
+        TranscriptLedgerStore::new_managed(
+            workspace.join("transcript-ledgers").to_str().unwrap(),
+            Default::default(),
+        )
+        .unwrap(),
+    );
+    let pin = store.pin_chat_for_test(CHAT).await.unwrap();
     let content = if large {
         ANSWER.repeat(100_000)
     } else {
@@ -151,7 +154,8 @@ async fn publish(workspace: &Path, large: bool) -> String {
         .with_stored_rows_through(CHAT, &watermark, |rows| ready(Ok(rows)), None)
         .await
         .unwrap();
-    store.close().unwrap();
+    drop(pin);
+    store.close_for_test().await.unwrap();
     let shares = ShareStore::new(
         workspace,
         ShareStoreOptions::new(Rc::new(TranscriptRenderingWorker::new())),

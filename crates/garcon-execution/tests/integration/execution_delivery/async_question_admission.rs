@@ -97,7 +97,8 @@ async fn a_turn_ending_after_durable_answer_admission_cannot_authorize_a_second_
 async fn check() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().to_str().unwrap();
-    let store = Rc::new(TranscriptLedgerStore::new(path, Default::default()).unwrap());
+    let store = Rc::new(TranscriptLedgerStore::new_managed(path, Default::default()).unwrap());
+    let _pin = store.pin_chat_for_test(CHAT).await.unwrap();
     let view = store
         .initialize_current_view(
             CHAT,
@@ -164,8 +165,11 @@ async fn check() {
     });
     let read_during_admission = async {
         confirm_admitted.await.unwrap();
-        let reader = TranscriptLedgerStore::new(path, Default::default()).unwrap();
-        let rows = reader.current_rows(CHAT).unwrap();
+        let reader = Rc::new(TranscriptLedgerStore::new_managed(path, Default::default()).unwrap());
+        let rows = reader
+            .with_pin_for_test(CHAT, |pinned| pinned.current_rows(CHAT))
+            .await
+            .unwrap();
         let [row] = rows.as_slice() else {
             panic!("expected one committed answer: {rows:?}")
         };
@@ -205,7 +209,11 @@ async fn check() {
         None
     );
     assert_eq!(*runner.effects.borrow(), [json!(["capture", CHAT, null])]);
-    assert_eq!(reader.current_rows(CHAT).unwrap(), rows);
+    let reread = reader
+        .with_pin_for_test(CHAT, |pinned| pinned.current_rows(CHAT))
+        .await
+        .unwrap();
+    assert_eq!(reread, rows);
     assert!(
         host.ledger
             .take_prepared_input(CHAT, Some(MESSAGE))

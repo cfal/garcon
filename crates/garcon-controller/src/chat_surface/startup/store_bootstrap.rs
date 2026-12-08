@@ -83,25 +83,22 @@ pub(super) async fn open_chat_stores(
     )
     .await?;
     ledger_opened(storage.transcript.service.clone());
-    let managed = storage.transcript.service.has_managed_lifecycle();
-    if managed {
-        storage
-            .transcript
-            .remove_unregistered_chat_directories(&storage.registry)
-            .await?;
-        super::super::bootstrap_ledger_views(&storage.transcript.store, &storage.registry).await?;
-    }
+    storage
+        .transcript
+        .remove_unregistered_chat_directories(&storage.registry)
+        .await?;
+    super::super::bootstrap_ledger_views(&storage.transcript.store, &storage.registry).await?;
     let ownership_transcript = Rc::new(OwnershipTranscript {
         ledger: storage.transcript.service.clone(),
         store: storage.transcript.store.clone(),
-        bootstrap_chats: RefCell::new(managed.then(|| {
+        bootstrap_chats: RefCell::new(Some(
             storage
                 .registry
                 .list_chat_ids()
                 .into_iter()
                 .map(|id| id.to_string())
-                .collect()
-        })),
+                .collect(),
+        )),
     });
     let ownership = AgentOwnershipJournal::open(
         workspace,
@@ -217,26 +214,22 @@ struct OwnershipTranscript {
 #[async_trait(?Send)]
 impl OwnershipLedger for OwnershipTranscript {
     async fn delete_chat(&self, chat_id: &str) -> ExecutorResult<()> {
-        if self.ledger.has_managed_lifecycle() {
-            let key = match self.store.capture_chat_key(chat_id) {
-                Ok(key) => key,
-                Err(error)
-                    if matches!(
-                        error.downcast_ref(),
-                        Some(LedgerAdmissionError::UnknownChat)
-                    ) && self
-                        .bootstrap_chats
-                        .borrow()
-                        .as_ref()
-                        .is_some_and(|ids| !ids.contains(chat_id)) =>
-                {
-                    return self.store.confirm_startup_delete_absent(chat_id).await;
-                }
-                Err(error) => return Err(error),
-            };
-            return self.ledger.delete_managed_chat(&key).await;
-        }
-        self.ledger.close_chat(chat_id)?;
-        self.store.delete_chat_unmanaged(chat_id)
+        let key = match self.store.capture_chat_key(chat_id) {
+            Ok(key) => key,
+            Err(error)
+                if matches!(
+                    error.downcast_ref(),
+                    Some(LedgerAdmissionError::UnknownChat)
+                ) && self
+                    .bootstrap_chats
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|ids| !ids.contains(chat_id)) =>
+            {
+                return self.store.confirm_startup_delete_absent(chat_id).await;
+            }
+            Err(error) => return Err(error),
+        };
+        self.ledger.delete_managed_chat(&key).await
     }
 }

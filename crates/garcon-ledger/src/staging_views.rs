@@ -17,7 +17,7 @@ use crate::{
 mod managed_batch;
 mod state;
 pub(crate) use managed_batch::{Batch, delete_staging_batch};
-pub(crate) use state::StagingViews;
+pub(crate) use state::{StagingViews, warn_staging_cleanup_deferred};
 
 const BULK_READ_ROWS: usize = 1000;
 const BULK_READ_BYTES: usize = 4 * 1024 * 1024;

@@ -12,7 +12,7 @@ use crate::{
     presentation::{ledger_rows_to_messages, ledger_rows_to_transcript_messages},
     projection::{frozen_conversation_drafts, preview_messages},
     service::{TranscriptLedgerService, TranscriptNoticeInput},
-    store::TranscriptLedgerStore,
+    store::{LedgerPin, TranscriptLedgerStore},
 };
 use garcon_contract::{
     chat_command_contracts::PermissionDecisionPayload,
@@ -62,7 +62,7 @@ fn notice(at: &str, text: &str, detail: Value) -> LedgerRowDraft {
     }
 }
 
-fn seed(root: &std::path::Path) -> Rc<TranscriptLedgerStore> {
+async fn seed(root: &std::path::Path) -> (Rc<TranscriptLedgerStore>, LedgerPin) {
     use LedgerPermissionLifecycle::{Cancelled, Expired, Requested, Resolved};
     use LedgerRowData::*;
 
@@ -116,8 +116,8 @@ fn seed(root: &std::path::Path) -> Rc<TranscriptLedgerStore> {
         provider_meta: matches!(data, ProviderRow { .. }).then(|| json!({"providerOccurrence":"synthetic-private"}).into()),
         data,
     });
-    initialize(&store, CHAT, VIEW, &drafts);
-    store
+    let pin = initialize(&store, CHAT, VIEW, &drafts).await;
+    (store, pin)
 }
 
 fn conversation(messages: &[ChatMessage]) -> Vec<&str> {
@@ -133,8 +133,10 @@ fn conversation(messages: &[ChatMessage]) -> Vec<&str> {
 
 #[tokio::test]
 async fn projects_every_row_kind_through_the_ledger_consumer_folds() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
     let root = tempfile::tempdir().unwrap();
-    let store = seed(root.path());
+    let (store, _pin) = seed(root.path()).await;
     let ledger = TranscriptLedgerService::new(store.clone(), Default::default());
     let rows = store.current_rows(CHAT).unwrap();
     let rendered = ledger_rows_to_transcript_messages(CHAT, &rows);
@@ -222,47 +224,53 @@ async fn projects_every_row_kind_through_the_ledger_consumer_folds() {
             .map(|entry| entry.message)
             .collect::<Vec<_>>()
     );
+})
+        .await;
 }
 
-#[test]
-fn projects_every_durable_row_kind_through_the_user_export_fold() {
-    let root = tempfile::tempdir().unwrap();
-    let store = seed(root.path());
-    let rows = store.current_rows(CHAT).unwrap();
-    let entries = fold_rows_for_export(CHAT, &rows);
-    let entries = garcon_js::json::to_value(&entries).unwrap();
-    let visible: Vec<_> = entries
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|entry: &Value| {
-            (
-                entry["ordinal"].as_u64().unwrap(),
-                entry["kind"].as_str().unwrap(),
-                entry["category"].as_str().unwrap(),
-            )
+#[tokio::test]
+async fn projects_every_durable_row_kind_through_the_user_export_fold() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (store, _pin) = seed(root.path()).await;
+            let rows = store.current_rows(CHAT).unwrap();
+            let entries = fold_rows_for_export(CHAT, &rows);
+            let entries = garcon_js::json::to_value(&entries).unwrap();
+            let visible: Vec<_> = entries
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry: &Value| {
+                    (
+                        entry["ordinal"].as_u64().unwrap(),
+                        entry["kind"].as_str().unwrap(),
+                        entry["category"].as_str().unwrap(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                visible,
+                [
+                    (1, "message", "conversation"),
+                    (2, "message", "conversation"),
+                    (3, "message", "diagnostics"),
+                    (4, "message", "conversation"),
+                    (5, "message", "handoffs"),
+                    (6, "message", "permissions"),
+                    (7, "message", "permissions"),
+                    (8, "message", "permissions"),
+                    (9, "message", "permissions"),
+                    (10, "message", "permissions"),
+                    (12, "run-ended", "diagnostics"),
+                    (13, "message", "conversation"),
+                    (14, "message", "conversation"),
+                    (15, "message", "conversation"),
+                ]
+            );
+            assert!(!entries.to_string().contains("providerOccurrence"));
         })
-        .collect();
-    assert_eq!(
-        visible,
-        [
-            (1, "message", "conversation"),
-            (2, "message", "conversation"),
-            (3, "message", "diagnostics"),
-            (4, "message", "conversation"),
-            (5, "message", "handoffs"),
-            (6, "message", "permissions"),
-            (7, "message", "permissions"),
-            (8, "message", "permissions"),
-            (9, "message", "permissions"),
-            (10, "message", "permissions"),
-            (12, "run-ended", "diagnostics"),
-            (13, "message", "conversation"),
-            (14, "message", "conversation"),
-            (15, "message", "conversation"),
-        ]
-    );
-    assert!(!entries.to_string().contains("providerOccurrence"));
+        .await;
 }
 
 #[tokio::test]
@@ -276,12 +284,12 @@ async fn keeps_discovery_notices_out_of_conversational_folds() {
     let first = "Synthetic discovery request";
     let second = "Synthetic input from an earlier client clock";
     let provider = "Synthetic reply before the discovery request";
-    initialize(&store, CHAT, VIEW, &[
+    let _pin = initialize(&store, CHAT, VIEW, &[
         user_input(AT, "first-input", first, false),
         LedgerRowDraft { at: NATIVE_AT.into(), provider_meta: None, data: LedgerRowData::ProviderRow {
             message: parse_chat_message(&json!({"type":"assistant-message", "timestamp":NATIVE_AT, "content":provider})).unwrap().unwrap(),
         }},
-    ]);
+    ]).await;
     let watermark = || {
         let mark = store
             .native_activity_state(CHAT)
@@ -378,10 +386,12 @@ async fn keeps_discovery_notices_out_of_conversational_folds() {
 
 #[tokio::test]
 async fn keeps_inter_agent_evidence_private_and_both_audit_notices_presentation_only() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
     let root = tempfile::tempdir().unwrap();
     let store = store(root.path());
     let ledger = TranscriptLedgerService::new(store.clone(), Default::default());
-    initialize(
+    let _pin = initialize(
         &store,
         CHAT,
         VIEW,
@@ -403,7 +413,7 @@ async fn keeps_inter_agent_evidence_private_and_both_audit_notices_presentation_
                 json!({"type":"inter-agent-message-received", "fromChatId":"1111111111111112"}),
             ),
         ],
-    );
+    ).await;
     let rows = store.current_rows(CHAT).unwrap();
     assert_eq!(rows.len(), 3);
     let rendered =
@@ -439,21 +449,25 @@ async fn keeps_inter_agent_evidence_private_and_both_audit_notices_presentation_
             .to_string()
             .contains("Synthetic private dispatch evidence")
     );
+})
+        .await;
 }
 
 #[tokio::test]
 async fn keeps_all_cli_row_styles_and_provider_errors_out_of_conversational_folds() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
     let root = tempfile::tempdir().unwrap();
     let store = store(root.path());
     let ledger = TranscriptLedgerService::new(store.clone(), Default::default());
     let pending = "Synthetic pending input";
     let view = transcript_view_id(VIEW).unwrap();
-    initialize(
+    let _pin = initialize(
         &store,
         CHAT,
         VIEW,
         &[user_input(AT, "pending", pending, false)],
-    );
+    ).await;
     for (style, presentation, format, title) in [
         (
             "info",
@@ -574,4 +588,6 @@ async fn keeps_all_cli_row_styles_and_provider_errors_out_of_conversational_fold
         conversation(&[preview.first, preview.last]),
         [pending, pending]
     );
+})
+        .await;
 }

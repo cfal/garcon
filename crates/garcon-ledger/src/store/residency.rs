@@ -9,14 +9,16 @@ use crate::{
         OpenFailure, OpenFlight, OpenInstaller, OpenMode, OpenOutcome, OpenTicket,
     },
     connection_entry::ConnectionEntry,
+    connection_setup::LedgerSynchronous,
     contracts::TranscriptView,
     failure_fences::SharedLedgerFailure,
     sqlite_operations::LedgerResult,
+    staging_views::StagingViews,
 };
 
 use super::{
-    ConnectionCache, StoreState, TranscriptLedgerStore, TranscriptLedgerStoreOptions,
-    retirement::ManagedShutdown, validate_chat_directory_name,
+    ConnectionCache, StoreState, TranscriptLedgerStore, retirement::ManagedShutdown,
+    validate_chat_directory_name,
 };
 
 pub use crate::blocking_store::{LedgerKey, ProbeFailure};
@@ -37,8 +39,6 @@ pub enum LedgerAdmissionError {
     NotInstalled,
     #[error("Transcript ledger writer is reserved for maintenance")]
     CheckoutBusy,
-    #[error("Transcript seeding is unavailable for the managed ledger store")]
-    SeedUnavailable,
 }
 
 use LedgerAdmissionError as Admission;
@@ -140,6 +140,16 @@ enum Drain {
 }
 
 impl Residency {
+    pub(super) fn open(
+        root_directory: &str,
+        synchronous: LedgerSynchronous,
+        staging: &StagingViews,
+    ) -> LedgerResult<Self> {
+        let residency = Self::new(LedgerOpener::new(root_directory, synchronous)?);
+        staging.notify_trim_when_released(residency.trim.clone());
+        Ok(residency)
+    }
+
     fn new(opener: Rc<LedgerOpener>) -> Self {
         Self {
             opener,
@@ -299,23 +309,8 @@ impl Opening {
 }
 
 impl ConnectionCache {
-    pub(super) fn managed(&self) -> LedgerResult<&Residency> {
-        self.residency
-            .as_ref()
-            .ok_or_else(|| "Ledger residency is not active".into())
-    }
-
-    pub(super) fn managed_mut(&mut self) -> LedgerResult<&mut Residency> {
-        self.residency
-            .as_mut()
-            .ok_or_else(|| "Ledger residency is not active".into())
-    }
-
     pub(super) fn refresh_view(&mut self, chat_id: &str) {
-        if let Some(slot) = self
-            .residency
-            .as_mut()
-            .and_then(|r| r.slots.get_mut(chat_id))
+        if let Some(slot) = self.residency.slots.get_mut(chat_id)
             && let Some(entry) = self.entries.get(chat_id)
         {
             slot.update_view(entry);
@@ -330,7 +325,7 @@ impl ConnectionCache {
 
     pub(super) fn available_pinned(&mut self, chat_id: &str) -> LedgerResult<&mut ConnectionEntry> {
         let slot = self
-            .managed()?
+            .residency
             .slots
             .get(chat_id)
             .ok_or(Admission::UnknownChat)?;
@@ -364,28 +359,63 @@ enum Acquire {
     RetiringOpen(OpenFlight),
 }
 
+/// What a test probe finds for a chat without registering, pinning or opening it.
+#[cfg(any(test, feature = "test-support"))]
+pub(super) enum ResidentView {
+    /// The installed writer's current view.
+    Installed(Option<TranscriptView>),
+    /// No writer serves the chat, so its database file holds the answer.
+    OnDisk,
+    /// A release, checkout, open or reset is settling.
+    Settling(Rc<Notify>),
+}
+
+#[cfg(any(test, feature = "test-support"))]
 impl TranscriptLedgerStore {
-    pub fn uses_managed_residency(&self) -> bool {
-        self.state.borrow().connections.residency.is_some()
+    pub(super) fn resident_view_for_test(&self, chat_id: &str) -> LedgerResult<ResidentView> {
+        self.require_open()?;
+        let state = self.state.borrow();
+        let cache = &state.connections;
+        let residency = &cache.residency;
+        if residency.is_resetting() {
+            return Ok(ResidentView::Settling(residency.changed.clone()));
+        }
+        residency.require_admitting()?;
+        let Some(slot) = residency.slots.get(chat_id) else {
+            return Ok(ResidentView::OnDisk);
+        };
+        if slot.registration == Registration::Releasing
+            || slot.checkout.is_some()
+            || slot.opening.is_some()
+        {
+            return Ok(ResidentView::Settling(residency.changed.clone()));
+        }
+        if slot.registration == Registration::ReleaseFailed {
+            return Err(cache
+                .open_failure(chat_id)
+                .unwrap_or_else(|| Admission::Retired.into()));
+        }
+        // A failed delete keeps its tombstone while the files may remain.
+        slot.require_live()?;
+        if let Some(failure) = state
+            .fences
+            .read_failure(chat_id)
+            .or_else(|| cache.open_failure(chat_id))
+        {
+            return Err(failure);
+        }
+        Ok(match cache.entries.get(chat_id) {
+            Some(entry) if slot.pins.is_some() => ResidentView::Installed(entry.current.clone()),
+            _ => ResidentView::OnDisk,
+        })
     }
+}
 
-    /// Constructs a store with managed writer residency.
-    pub fn new_managed(root: &str, options: TranscriptLedgerStoreOptions) -> LedgerResult<Self> {
-        let mut store = Self::new_inner(root, options)?;
-        let cache = &mut store.state.get_mut().connections;
-        let opener = LedgerOpener::new(&cache.root_directory, cache.synchronous)?;
-        let residency = Residency::new(opener);
-        store
-            .staging
-            .notify_trim_when_released(residency.trim.clone());
-        cache.residency = Some(residency);
-        Ok(store)
-    }
-
+impl TranscriptLedgerStore {
     pub fn register_chat_key(&self, chat_id: &str) -> LedgerResult<LedgerKey> {
         validate_chat_directory_name(chat_id)?;
         let mut state = self.state.borrow_mut();
-        let residency = state.connections.managed_mut()?;
+        let residency = &mut state.connections.residency;
         residency.require_admitting()?;
         if let Some(slot) = residency.slots.get_mut(chat_id) {
             slot.require_live()?;
@@ -398,7 +428,7 @@ impl TranscriptLedgerStore {
     pub fn capture_chat_key(&self, chat_id: &str) -> LedgerResult<LedgerKey> {
         validate_chat_directory_name(chat_id)?;
         let state = self.state.borrow();
-        let residency = state.connections.managed()?;
+        let residency = &state.connections.residency;
         residency.require_admitting()?;
         Ok(residency.live_chat(chat_id)?.key.clone())
     }
@@ -438,7 +468,7 @@ impl TranscriptLedgerStore {
                     match flight.settled().await {
                         FlightResult::ProbeFailed(error) => {
                             let state = self.state.borrow();
-                            let residency = state.connections.managed()?;
+                            let residency = &state.connections.residency;
                             if residency.is_resetting() {
                                 continue;
                             }
@@ -471,7 +501,7 @@ impl TranscriptLedgerStore {
             fences,
         } = &mut *self.state.borrow_mut();
         let chat_id = key.chat_id.as_ref();
-        let residency = cache.managed()?;
+        let residency = &cache.residency;
         if residency.is_resetting() {
             return Ok(Acquire::Wait(residency.changed.clone()));
         }
@@ -518,7 +548,7 @@ impl TranscriptLedgerStore {
         };
         let opening = Opening { flight, pins };
         let waiter = opening.join();
-        cache.managed_mut()?.slot_mut(key)?.opening = Some(opening);
+        cache.residency.slot_mut(key)?.opening = Some(opening);
         Ok(waiter)
     }
 
@@ -528,7 +558,7 @@ impl TranscriptLedgerStore {
             fences,
         } = &mut *self.state.borrow_mut();
         let chat_id = key.chat_id.as_ref();
-        let residency = cache.managed()?;
+        let residency = &cache.residency;
         residency.require_admitting()?;
         let slot = residency.slot(key)?;
         slot.require_live()?;
@@ -551,7 +581,7 @@ impl TranscriptLedgerStore {
         self.require_open()?;
         let state = self.state.borrow();
         let cache = &state.connections;
-        let slot = cache.managed()?.slot(key)?;
+        let slot = cache.residency.slot(key)?;
         slot.require_live()?;
         if !slot
             .pins
@@ -574,20 +604,15 @@ impl TranscriptLedgerStore {
 impl OpenInstaller for TranscriptLedgerStore {
     fn wants(&self, ticket: OpenTicket, key: &LedgerKey) -> bool {
         let state = self.state.borrow();
-        state
-            .connections
-            .residency
-            .as_ref()
-            .is_some_and(|residency| {
-                residency.require_admitting().is_ok()
-                    && residency.slot(key).is_ok_and(|slot| {
-                        slot.checkout.is_none()
-                            && slot.require_live().is_ok()
-                            && slot
-                                .opening
-                                .as_ref()
-                                .is_some_and(|open| open.flight.ticket() == ticket)
-                    })
+        let residency = &state.connections.residency;
+        residency.require_admitting().is_ok()
+            && residency.slot(key).is_ok_and(|slot| {
+                slot.checkout.is_none()
+                    && slot.require_live().is_ok()
+                    && slot
+                        .opening
+                        .as_ref()
+                        .is_some_and(|open| open.flight.ticket() == ticket)
             })
     }
 
@@ -599,9 +624,7 @@ impl OpenInstaller for TranscriptLedgerStore {
     ) -> InstallOutcome {
         let mut state = self.state.borrow_mut();
         let cache = &mut state.connections;
-        let Some(residency) = &mut cache.residency else {
-            return stale_open(outcome);
-        };
+        let residency = &mut cache.residency;
         let Ok(slot) = residency.slot_mut(key) else {
             return stale_open(outcome);
         };
@@ -648,9 +671,7 @@ impl OpenInstaller for TranscriptLedgerStore {
     fn stale_close_failed(&self, ticket: OpenTicket, key: &LedgerKey, failure: &OpenFailure) {
         let mut state = self.state.borrow_mut();
         let cache = &mut state.connections;
-        let Some(residency) = &mut cache.residency else {
-            return;
-        };
+        let residency = &mut cache.residency;
         let held = residency.opener.holds_failed_close(key);
         if let Ok(slot) = residency.slot_mut(key)
             && (slot
