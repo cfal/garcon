@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/factory/src/agents/factory/history-loader.ts`.
+//! Ports `server-agents/factory/src/agents/factory/history-loader.ts` (TypeScript reference).
 
 use std::io;
 
@@ -66,8 +66,10 @@ async fn read_factory_session_discovery_index(
         Err(error) => return Err(error.into()),
     };
     check_signal(signal)?;
-    let parsed = json::parse(&String::from_utf8_lossy(&raw))
-        .map_err(|_| "Factory session discovery index is not valid JSON")?;
+    let parsed =
+        tokio::task::spawn_blocking(move || json::parse(&String::from_utf8_lossy(&raw))).await?;
+    check_signal(signal)?;
+    let parsed = parsed.map_err(|_| "Factory session discovery index is not valid JSON")?;
     if !parsed.is_object() {
         return Err("Factory session discovery index is invalid".into());
     }

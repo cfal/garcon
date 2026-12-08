@@ -537,16 +537,9 @@ async fn starts_and_resumes_one_native_process_only_after_execution_admission() 
                 frame.as_object_mut().unwrap().shift_remove("uuid");
             }
             let starts = fs::read_to_string(directory.path().join("process-starts")).unwrap();
-            let original_directory = tempfile::tempdir().unwrap();
-            let original = tokio::process::Command::new("bun")
-                .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracles/cli-runtime.ts"))
-                .arg(script)
-                .arg(original_directory.path())
-                .output().await.unwrap();
-            assert!(original.status.success(), "{}", String::from_utf8_lossy(&original.stderr));
             assert_eq!(
                 serde_json::to_string(&json!({"frames":frames,"completed":completed,"starts":starts})).unwrap(),
-                String::from_utf8(original.stdout).unwrap(),
+                include_str!("../../tests/fixtures/cli-runtime.json").trim_end(),
             );
         })
         .await;

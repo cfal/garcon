@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/chat-processing-activity.ts`.
-
 use std::{collections::HashSet, rc::Rc};
 
 use garcon_contract::chat_types::{ChatProcessingEntry, ChatProcessingPhase};

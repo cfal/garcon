@@ -1,10 +1,13 @@
-use std::{ffi::OsStr, process::Stdio};
+use std::{ffi::OsStr, process::Stdio, time::Duration};
 
-use garcon_agents_common::lifecycle::process_control::probe_executable_async;
+use garcon_agents_common::lifecycle::process_control::{
+    probe_executable_async, spawn_with_child_path,
+};
 use garcon_js::{json, trim};
 use serde::Serialize;
 use serde_json::Value;
-use tokio::process::Command;
+
+const AUTH_STATUS_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,11 +43,21 @@ pub async fn get_claude_auth_status(
     let path = std::env::var_os("PATH");
     let output = match probe_executable_async(binary, path.as_deref()).await {
         Ok(()) => {
-            Command::new(binary)
-                .args(["auth", "status"])
-                .stdin(Stdio::null())
-                .output()
-                .await
+            match spawn_with_child_path(binary, path.as_deref(), |command| {
+                command
+                    .args(["auth", "status"])
+                    .envs(std::env::vars_os())
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .kill_on_drop(true);
+            }) {
+                Ok(child) => tokio::time::timeout(AUTH_STATUS_TIMEOUT, child.wait_with_output())
+                    .await
+                    .map_err(std::io::Error::from)
+                    .and_then(|result| result),
+                Err(error) => Err(error),
+            }
         }
         Err(error) => Err(error),
     };
@@ -95,34 +108,6 @@ mod tests {
 
     use super::*;
 
-    async fn compare_original(
-        binary: &Path,
-        base_url: Option<&str>,
-        api_key: Option<&str>,
-        status: &ClaudeAuthStatus,
-    ) {
-        let original = Command::new("bun")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/oracles/claude-auth.ts"
-            ))
-            .arg(binary)
-            .arg(base_url.unwrap_or_default())
-            .arg(api_key.unwrap_or_default())
-            .output()
-            .await
-            .unwrap();
-        assert!(
-            original.status.success(),
-            "{}",
-            String::from_utf8_lossy(&original.stderr)
-        );
-        assert_eq!(
-            String::from_utf8(original.stdout).unwrap(),
-            serde_json::to_string(status).unwrap()
-        );
-    }
-
     #[tokio::test]
     async fn reads_only_the_configured_cli_and_short_circuits_environment_overrides() {
         let directory = tempfile::tempdir().unwrap();
@@ -148,7 +133,6 @@ mod tests {
             )
             .unwrap();
             let status = get_claude_auth_status(binary.as_os_str(), None, None).await;
-            compare_original(&binary, None, None, &status).await;
             assert_eq!(
                 (
                     status.authenticated,
@@ -165,13 +149,24 @@ mod tests {
             (None, Some("synthetic-key")),
         ] {
             let status = get_claude_auth_status(missing.as_os_str(), base, key).await;
-            assert!(status.authenticated);
-            assert!(!status.can_reauth);
-            compare_original(&missing, base, key, &status).await;
+            assert_eq!(
+                (
+                    status.authenticated,
+                    status.can_reauth,
+                    status.label.as_str()
+                ),
+                (true, false, "")
+            );
         }
         let status = get_claude_auth_status(missing.as_os_str(), None, None).await;
-        assert!(!status.authenticated);
-        compare_original(&missing, None, None, &status).await;
+        assert_eq!(
+            (
+                status.authenticated,
+                status.can_reauth,
+                status.label.as_str()
+            ),
+            (false, true, "")
+        );
     }
 
     #[tokio::test]
@@ -186,6 +181,49 @@ mod tests {
         assert!(!status.authenticated);
         assert!(status.can_reauth);
         assert!(status.label.is_empty());
-        compare_original(binary, None, None, &status).await;
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn hung_auth_probe_is_bounded_and_reaped() {
+        use tokio::{
+            fs,
+            time::{self, Instant, sleep, timeout},
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let binary = directory.path().join("fake-claude-auth");
+        write_executable(
+            &binary,
+            "#!/bin/sh\nprintf '%s' \"$$\" > \"$0.pid\"\nexec /bin/sleep 30\n",
+            0o700,
+        )
+        .unwrap();
+        let pid_path = binary.with_extension("pid");
+        let auth =
+            tokio::spawn(
+                async move { get_claude_auth_status(binary.as_os_str(), None, None).await },
+            );
+        let pid = timeout(Duration::from_secs(3), async {
+            loop {
+                if let Ok(pid) = fs::read_to_string(&pid_path).await
+                    && !pid.is_empty()
+                {
+                    break pid;
+                }
+                sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        time::pause();
+        time::advance(AUTH_STATUS_TIMEOUT).await;
+        let status = auth.await.unwrap();
+        time::resume();
+        assert!(!status.authenticated);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while fs::try_exists(format!("/proc/{pid}")).await.unwrap() {
+            assert!(Instant::now() < deadline, "auth subprocess was not reaped");
+            sleep(Duration::from_millis(5)).await;
+        }
     }
 }

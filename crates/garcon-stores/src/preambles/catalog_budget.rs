@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/preambles/catalog-budget.ts`.
-
 use std::collections::{HashMap, HashSet};
 
 use garcon_base::portable_path::parent_executor_path;

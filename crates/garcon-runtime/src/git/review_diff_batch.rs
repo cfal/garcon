@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/git/review-diff-batch.ts`.
+//! Ports `server/runtime/git/review-diff-batch.ts` (TypeScript reference).
 
 use std::cell::RefCell;
 

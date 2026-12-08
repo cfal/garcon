@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/files/directory-reader.ts`.
+//! Ports `server/runtime/files/directory-reader.ts` (TypeScript reference).
 
 use std::cmp::Ordering;
 use std::time::UNIX_EPOCH;

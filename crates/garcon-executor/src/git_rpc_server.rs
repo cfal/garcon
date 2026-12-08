@@ -1,4 +1,4 @@
-//! Ports `legacy/server/remote/server/git-rpc-server.ts`.
+//! Ports `server/remote/server/git-rpc-server.ts` (TypeScript reference).
 
 use std::rc::Rc;
 

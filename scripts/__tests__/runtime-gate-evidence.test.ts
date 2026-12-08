@@ -92,8 +92,8 @@ test('refuses a lifecycle pin with the samples and summary both missing an integ
 });
 
 test.each([
-  ['null report', () => null, /^storage report: missing object$/],
-  ['primitive report', () => 42, /^storage report: missing object$/],
+  ['null report', (): unknown => null, /^storage report: missing object$/],
+  ['primitive report', (): unknown => 42, /^storage report: missing object$/],
   ['absent held trials', () => ({ ...report(), held_io: undefined }), /^held_io: missing sample set$/],
   ['null held trial', () => ({ ...report(), held_io: [null] }), /^held_io\[0\]: missing object$/],
   ['absent summary', () => ({ ...report(), held_io_summary: undefined }), /^held_io_summary: missing sample set$/],

@@ -116,18 +116,22 @@ pub fn parse_server_config(
         ));
     }
     let explicit_config = cli_value(args, CliValueFlag::ConfigDir)?;
-    let home = if cfg!(windows) {
-        environment.process_home
-    } else {
-        environment
-            .value("HOME")
-            .unwrap_or(environment.process_home)
-    };
+    let process_home = Some(environment.process_home).filter(|home| !trim(home).is_empty());
+    let configured_home = configured_home(environment.variables, process_home, cfg!(windows));
     let config_from_env = environment.value("GARCON_CONFIG_DIR").map(str::to_owned);
     // Select the fallback from this snapshot before the shared resolver can
     // consult the live process home.
-    let default_config = (explicit_config.is_none() && config_from_env.is_none())
-        .then(|| native::join(&[home, ".garcon"]));
+    let default_config = if explicit_config.is_none() && config_from_env.is_none() {
+        let home = configured_home.ok_or_else(|| {
+            let variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+            ConfigError::Invalid(format!(
+                "Could not determine the home directory; set {variable} or specify --config-dir / GARCON_CONFIG_DIR."
+            ))
+        })?;
+        Some(native::join(&[home, ".garcon"]))
+    } else {
+        None
+    };
     let config_dir = resolve_config_directory(
         explicit_config.or(default_config.as_deref()),
         &ConfigDirectoryEnvironment {
@@ -140,6 +144,12 @@ pub fn parse_server_config(
     let cwd = std::env::current_dir().map_err(|error| ConfigError::Invalid(error.to_string()))?;
     let cwd = cwd.to_string_lossy();
     let (workspace_dir, workspace_name) = parse_workspace(args, environment, &config_dir, &cwd)?;
+    let home = configured_home.unwrap_or(&config_dir);
+    let project_home = if cfg!(windows) {
+        home
+    } else {
+        process_home.unwrap_or(home)
+    };
     let max_ws_clients = environment.int("GARCON_MAX_WS_CLIENTS", 128.0)?;
     let public_url = cli_value(args, CliValueFlag::PublicUrl)?
         .or_else(|| environment.value("GARCON_PUBLIC_URL"));
@@ -164,7 +174,6 @@ pub fn parse_server_config(
         ));
     }
     Ok(ServerConfig {
-        config_dir,
         workspace_dir,
         workspace_name,
         port: parse_port_config(args, environment)?,
@@ -184,14 +193,12 @@ pub fn parse_server_config(
         test_environment: environment.value("NODE_ENV") == Some("test"),
         project_base_path: non_empty_value(
             cli_value(args, CliValueFlag::ProjectBaseDir)?
-                .or_else(|| environment.value("GARCON_PROJECT_BASE_DIR")),
+                .or_else(|| environment.raw_value("GARCON_PROJECT_BASE_DIR")),
             "Invalid --project-base-dir value: must be a non-empty directory path.",
         )?
-        .map_or_else(
-            || environment.process_home.to_owned(),
-            |path| resolve_path(&cwd, path),
-        ),
+        .map_or_else(|| project_home.to_owned(), |path| resolve_path(&cwd, path)),
         home_directory_path: resolve_path(&cwd, home),
+        config_dir,
         user_shell: environment.user_shell().to_owned(),
         max_request_body_size: environment
             .int("GARCON_MAX_REQUEST_BODY_SIZE", 50.0 * 1024.0 * 1024.0)?,
@@ -374,6 +381,33 @@ fn parse_workspace(
     ))
 }
 
+fn environment_value<'a>(
+    variables: &'a BTreeMap<String, String>,
+    name: &str,
+    windows: bool,
+) -> Option<&'a str> {
+    if windows {
+        variables
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    } else {
+        variables.get(name).map(String::as_str)
+    }
+}
+
+fn configured_home<'a>(
+    variables: &'a BTreeMap<String, String>,
+    process_home: Option<&'a str>,
+    windows: bool,
+) -> Option<&'a str> {
+    let key = if windows { "USERPROFILE" } else { "HOME" };
+    environment_value(variables, key, windows)
+        .filter(|value| !value.is_empty())
+        .or(process_home)
+        .filter(|value| !trim(value).is_empty())
+}
+
 fn resolve_path(cwd: &str, path: &str) -> String {
     native::resolve(cwd, &[path])
 }
@@ -406,10 +440,11 @@ impl ConfigEnvironment<'_> {
     }
 
     fn value(&self, name: &str) -> Option<&str> {
-        self.variables
-            .get(name)
-            .map(String::as_str)
-            .filter(|value| !value.is_empty())
+        self.raw_value(name).filter(|value| !value.is_empty())
+    }
+
+    fn raw_value(&self, name: &str) -> Option<&str> {
+        environment_value(self.variables, name, cfg!(windows))
     }
 
     fn int(&self, name: &str, fallback: f64) -> Result<Number, ConfigError> {
@@ -436,5 +471,69 @@ impl ConfigEnvironment<'_> {
                 "Invalid {name} value: {raw}. Must be a boolean-like value."
             ))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_environment_keys_are_ascii_case_insensitive() {
+        let mut variables = BTreeMap::from([
+            ("HOME".into(), "configured-home".into()),
+            ("UserProfile".into(), "profile".into()),
+            ("Garcon_Port".into(), "9001".into()),
+        ]);
+        assert_eq!(
+            environment_value(&variables, "GARCON_PORT", true),
+            Some("9001")
+        );
+        assert_eq!(environment_value(&variables, "GARCON_PORT", false), None);
+        assert_eq!(
+            configured_home(&variables, Some("os-profile"), true),
+            Some("profile")
+        );
+        assert_eq!(
+            configured_home(&variables, Some("os-profile"), false),
+            Some("configured-home")
+        );
+        variables.insert("UserProfile".into(), " ".into());
+        assert_eq!(configured_home(&variables, Some("os-profile"), true), None);
+        variables.insert("UserProfile".into(), String::new());
+        assert_eq!(
+            configured_home(&variables, Some("os-profile"), true),
+            Some("os-profile")
+        );
+        variables.remove("UserProfile");
+        assert_eq!(
+            configured_home(&variables, Some("os-profile"), true),
+            Some("os-profile")
+        );
+        assert_eq!(configured_home(&variables, None, true), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_defaults_use_userprofile_for_config_and_project_paths() {
+        let cwd = std::env::current_dir().unwrap();
+        let profile = cwd.join("fixture-profile");
+        let profile_path = profile.to_str().unwrap();
+        let variables = BTreeMap::from([
+            ("HOME".into(), "fixture-shell-home".into()),
+            ("UserProfile".into(), profile_path.into()),
+        ]);
+        let config = parse_server_config(
+            &[],
+            &ConfigEnvironment {
+                variables: &variables,
+                server_root: cwd.to_str().unwrap(),
+                process_home: "fixture-process-home",
+            },
+        )
+        .unwrap();
+        assert_eq!(config.config_dir, profile.join(".garcon").to_str().unwrap());
+        assert_eq!(config.project_base_path, profile_path);
+        assert_eq!(config.home_directory_path, profile_path);
     }
 }

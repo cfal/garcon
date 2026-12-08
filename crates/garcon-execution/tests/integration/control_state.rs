@@ -1,4 +1,4 @@
-use std::{collections::HashSet, path::Path, process::Command};
+use std::collections::HashSet;
 
 use garcon_base::errors::{DiagnosticError, ErrorInput, diagnostic_error_code};
 use garcon_contract::chat_command_contracts::{CommandErrorCode, SteerDeliveryOutcome};
@@ -98,41 +98,8 @@ fn queue_edit_replaces_the_surrogate_token_and_can_clear_it() {
     assert!(state.entries[0].raw_content.is_none());
 }
 
-fn bun_output(source: &str) -> String {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let output = Command::new("bun")
-        .current_dir(root)
-        .args([
-            "-e",
-            &format!(
-                "if (Bun.version !== '1.4.3') throw new Error('expected Bun 1.4.3');\n{source}"
-            ),
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap()
-}
-
 #[test]
 fn controller_projection_and_shared_parser_keep_distinct_bun_key_order() {
-    let original = bun_output(
-        r#"
-      import { emptyStoredChatExecutionControl, toClientChatExecutionControlState } from './legacy/server/controller/chat-execution/control-state.ts';
-      import { createQueueEntry } from './legacy/server/controller/chat-execution/chat-execution-control-transitions.ts';
-      import { parseChatExecutionControlState } from './contract/chat-execution-control.ts';
-      const { next } = createQueueEntry(emptyStoredChatExecutionControl('s'), {
-        content: 'prose', images: [{data: 'AAAA', mimeType: 'image/png'}],
-      }, { now: '2026-08-12T00:00:00.000Z', newId: () => 'entry', unsettledQueueReceiptKeys: () => new Set() });
-      const projected = toClientChatExecutionControlState(next);
-      console.log(JSON.stringify(projected));
-      console.log(JSON.stringify(parseChatExecutionControlState(projected)));
-    "#,
-    );
     let state = add(
         &empty_stored_chat_execution_control("s"),
         "prose",
@@ -153,7 +120,14 @@ fn controller_projection_and_shared_parser_keep_distinct_bun_key_order() {
     assert_eq!(parsed, shared);
     let parser_wire = serde_json::to_string(&parsed).unwrap();
     assert_ne!(projected_wire, parser_wire);
-    assert_eq!(format!("{projected_wire}\n{parser_wire}\n"), original);
+    assert_eq!(
+        projected_wire,
+        r#"{"serverInstanceId":"s","queue":{"entries":[{"id":"entry","content":"prose","kind":"turn","revision":1,"createdAt":"2026-08-12T00:00:00.000Z","updatedAt":"2026-08-12T00:00:00.000Z","attachments":[{"name":"image-1","mimeType":"image/png"}]}],"steeringEntryId":null,"recentlyDispatched":[],"pause":null,"reorderRevision":0},"version":1,"updatedAt":"2026-08-12T00:00:00.000Z"}"#
+    );
+    assert_eq!(
+        parser_wire,
+        r#"{"serverInstanceId":"s","queue":{"entries":[{"id":"entry","content":"prose","kind":"turn","attachments":[{"name":"image-1","mimeType":"image/png"}],"revision":1,"createdAt":"2026-08-12T00:00:00.000Z","updatedAt":"2026-08-12T00:00:00.000Z"}],"steeringEntryId":null,"recentlyDispatched":[],"pause":null,"reorderRevision":0},"version":1,"updatedAt":"2026-08-12T00:00:00.000Z"}"#
+    );
 }
 
 fn public_snapshot(control: &StoredChatExecutionControlState) -> Value {

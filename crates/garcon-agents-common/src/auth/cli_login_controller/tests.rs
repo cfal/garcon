@@ -287,24 +287,18 @@ async fn propagates_lazy_command_and_environment_read_failures_in_both_login_mod
                     }))
                     .unwrap();
                     controller.stop().await.unwrap();
-                    let original = Command::new("bun")
-                        .arg(concat!(
-                            env!("CARGO_MANIFEST_DIR"),
-                            "/tests/oracles/cli-login-callbacks.ts"
-                        ))
-                        .args([mode_name, fail])
-                        .output()
-                        .await
-                        .unwrap();
-                    assert!(
-                        original.status.success(),
-                        "{}",
-                        String::from_utf8_lossy(&original.stderr)
-                    );
-                    assert_eq!(
-                        String::from_utf8(actual).unwrap(),
-                        String::from_utf8(original.stdout).unwrap()
-                    );
+                    let calls = if fail == "CLI_BINARY" {
+                        &["CLI_BINARY"][..]
+                    } else {
+                        &["CLI_BINARY", "CLI_HOME"][..]
+                    };
+                    let expected = serde_json::json!({
+                        "error": format!("Synthetic read failure: {fail}"),
+                        "calls": calls,
+                        "idle": {"state": "idle", "running": false},
+                        "terminal": {"state": "failed", "running": false, "error": "Sign-in failed. Start a new sign-in attempt."},
+                    });
+                    assert_eq!(actual, serde_json::to_vec(&expected).unwrap(), "{mode_name}");
                 }
             }
         })

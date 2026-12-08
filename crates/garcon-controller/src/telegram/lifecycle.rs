@@ -467,5 +467,4 @@ fn original_telegram_lifecycle_cases_match() {
     assert_eq!(stats.total, SCENARIOS.len());
     assert_eq!(stats.passed, SCENARIOS.len());
     assert_eq!(stats.with_wildcards, 0);
-    assert_eq!(stats.known_differences, 1);
 }

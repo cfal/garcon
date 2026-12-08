@@ -2,48 +2,14 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createConnection, type Socket } from 'node:net';
 import { constants, deflateRawSync, inflateRawSync } from 'node:zlib';
-import { PRIMARY_WEBSOCKET_TRANSPORT_OPTIONS } from '../../../../legacy/server/controller/ws/transport.ts';
 
-if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, got ${Bun.version}`);
 const sharedLimit = 65_535;
 const browserLimit = 32_768;
-const budget = 16_384;
 const deflateOffer = 'permessage-deflate; client_max_window_bits';
 const negotiated = 'permessage-deflate; client_no_context_takeover; server_no_context_takeover';
 const burstCount = 64;
 const burstPayload = 'x'.repeat(256 * 1024);
-let burstFinished = false;
-const listen = Bun.argv[2] === 'original';
-const original = listen ? Bun.serve({
-  hostname: '0.0.0.0', port: 0,
-  fetch(request, server) {
-    if (!server.upgrade(request)) return new Response('WebSocket upgrade failed', { status: 400 });
-  },
-  websocket: {
-    ...PRIMARY_WEBSOCKET_TRANSPORT_OPTIONS,
-    idleTimeout: 0,
-    backpressureLimit: Math.max(budget, 32 * 1024 * 1024),
-    closeOnBackpressureLimit: true,
-    maxPayloadLength: sharedLimit,
-    message(socket, message) {
-      if (Buffer.byteLength(message) > browserLimit) socket.close(1009, 'Message exceeds the configured size limit');
-      else if (message === 'fixture-close') socket.close(4001, 'AUTH_REVOKED');
-      else if (message === 'fixture-burst') {
-        for (let i = 0; i < burstCount; i++) if (!send(burstPayload)) break;
-        burstFinished = true;
-      } else if (message === 'fixture-burst-state') send(burstFinished ? 'finished' : 'waiting');
-      else send(message);
-
-      function send(payload: typeof message) {
-        const status = socket.send(payload, true);
-        if (socket.getBufferedAmount() <= budget) return status !== 0;
-        socket.terminate();
-        return false;
-      }
-    },
-  },
-}) : null;
-const port = original?.port ?? Number(Bun.argv[2]);
+const port = Number(Bun.argv[2]);
 
 class Wire {
   readonly socket: Socket;
@@ -213,7 +179,7 @@ try {
   }
   {
     const wire = connect(undefined, 'Upgrade', '1.0');
-    assert.match((await wire.head()).status, listen ? / 101 / : / 400 /);
+    assert.match((await wire.head()).status, / 400 /);
     wire.socket.destroy();
   }
   {
@@ -254,7 +220,6 @@ try {
   await expectClose(await open(deflateOffer), mask(1, compress(Buffer.alloc(sharedLimit + 1, 'x')), 0xc0), null);
   await expectClose(await open(), mask(1, Buffer.from([0xff])), null);
   await expectSlowBrowserDropped();
-  console.log(`${listen ? 'Bun' : 'Rust'} WebSocket transport: handshake, deflate, limits, ping/pong, close, backpressure passed`);
+  console.log(`Native WebSocket transport: handshake, deflate, limits, ping/pong, close, backpressure passed`);
 } finally {
-  if (original) await original.stop(true);
 }

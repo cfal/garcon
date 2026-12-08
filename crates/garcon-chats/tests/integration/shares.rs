@@ -1,4 +1,4 @@
-use std::{future::ready, path::Path, process::Command, rc::Rc, sync::Arc, time::Duration};
+use std::{future::ready, path::Path, rc::Rc, sync::Arc, time::Duration};
 
 use garcon_chats::{
     shares::{page::SharePage, render_share_rows},
@@ -23,47 +23,35 @@ use garcon_stores::shares::{
     ShareStoreOptions,
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 const CHAT: &str = "1795856400000000";
 const AT: &str = "2026-11-28T09:00:00.000Z";
 const VIEW: &str = "share-view";
 const SHELL: &str = "<html><head><title>Old</title><meta name=\"apple-mobile-web-app-title\" content=\"Old\" /></head><body class=\"fixture\"></body></html>";
 
-fn bun(root: &Path, mode: &str, token: &str, size: usize) -> String {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/shares.ts"
-        ))
-        .arg(mode)
-        .arg(root)
-        .arg(token)
-        .arg(size.to_string())
-        .output()
-        .unwrap();
-    eprint!("{}", String::from_utf8_lossy(&output.stderr));
-    assert!(output.status.success());
-    String::from_utf8(output.stdout)
-        .unwrap()
-        .trim_end_matches('\n')
-        .into()
-}
-
 fn ledger(root: &Path) -> TranscriptLedgerStore {
     TranscriptLedgerStore::new(root.join("ledgers").to_str().unwrap(), Default::default()).unwrap()
 }
 
 fn write(root: &Path) {
+    write_rows(root, 4);
+}
+
+fn write_rows(root: &Path, count: usize) {
     let store = ledger(root);
-    let rows = [
+    let messages = [
         json!({"type":"user-message","content":"synthetic input"}),
         json!({"type":"command-output","commandId":"synthetic","channel":"stdout","format":"plain","content":"output","context":{"executorId":"local","projectPath":"/private-fixture"},"offset":0}),
         json!({"type":"command-result","commandId":"synthetic","result":{"outcome":"finished","exitCode":0,"signal":null,"capture":"complete","cwd":{"kind":"reported","path":"/private-fixture"}}}),
         json!({"type":"assistant-message","content":"synthetic answer"}),
-    ].map(|mut raw| {
+    ];
+    let rows: Vec<_> = messages.into_iter().chain((4..count).map(|index| {
+        json!({"type":"assistant-message","content":format!("Synthetic answer {index} {}", "row ".repeat(24))})
+    })).map(|mut raw| {
         raw["timestamp"] = json!(AT);
         LedgerRowDraft { at: AT.into(), provider_meta: None, data: LedgerRowData::ProviderRow { message: parse_chat_message(&raw).unwrap().unwrap() } }
-    });
+    }).collect();
     store
         .initialize_current_view(
             CHAT,
@@ -284,7 +272,9 @@ async fn render(root: &Path) -> Value {
     let start = tokio::time::Instant::now();
     let mut last = start;
     let mut gap = Duration::ZERO;
-    let mut heartbeat = tokio::time::interval(Duration::from_millis(1));
+    let interval = Duration::from_millis(1);
+    let mut heartbeat = tokio::time::interval_at(start + interval, interval);
+    let mut ticks = 0;
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let future = worker.render_share_snapshot(
         header,
@@ -296,9 +286,16 @@ async fn render(root: &Path) -> Value {
     let artifacts = loop {
         tokio::select! {
             result = &mut future => break result.unwrap(),
-            _ = heartbeat.tick() => { gap = gap.max(last.elapsed()); last = tokio::time::Instant::now(); }
+            _ = heartbeat.tick() => { ticks += 1; gap = gap.max(last.elapsed()); last = tokio::time::Instant::now(); }
         }
     };
+    if count == 30_000 {
+        let gap = gap.max(last.elapsed());
+        assert!(
+            ticks > 0 && gap < Duration::from_millis(100),
+            "share: {ticks} ticks, largest gap {gap:?}"
+        );
+    }
     eprintln!(
         "Rust share {count}: {:.2} ms, gap {:.2} ms",
         start.elapsed().as_secs_f64() * 1000.0,
@@ -326,22 +323,60 @@ async fn render(root: &Path) -> Value {
 #[tokio::test]
 async fn share_artifacts_match_bun_on_ledgers_from_both_writers() {
     let original = tempfile::tempdir().unwrap();
-    let expected: Value = garcon_js::json::from_str(&bun(original.path(), "write", "", 4)).unwrap();
+    let dir = original.path().join("ledgers").join(CHAT);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("ledger.sqlite"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/shares-ledger.sqlite"
+        )),
+    )
+    .unwrap();
+    let expected: Value = garcon_js::json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/shares-write.json"
+    )))
+    .unwrap();
     assert_eq!(render(original.path()).await, expected);
     let native = tempfile::tempdir().unwrap();
     write(native.path());
-    assert_eq!(
-        garcon_js::json::from_str::<Value>(&bun(native.path(), "read", "", 4)).unwrap(),
-        expected
-    );
     assert_eq!(render(native.path()).await, expected);
 }
 
 #[tokio::test]
 async fn both_stores_read_the_others_artifacts_and_revoke_without_the_ledger() {
     let root = tempfile::tempdir().unwrap();
-    bun(root.path(), "write", "", 4);
-    let token = bun(root.path(), "publish", "", 4);
+    write(root.path());
+    let token = "synthetic_placeholder_share_link";
+    let shares = root.path().join("shares");
+    std::fs::create_dir(&shares).unwrap();
+    std::fs::write(
+        root.path().join("shared-chats.json"),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/shares-published-index.json"
+        )),
+    )
+    .unwrap();
+    std::fs::write(
+        shares.join(format!("{token}.ndjson")),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/shares-published-snapshot.ndjson"
+        ))
+        .trim_end_matches('\n'),
+    )
+    .unwrap();
+    std::fs::write(
+        shares.join(format!("{token}.txt")),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/shares-published-text.txt"
+        ))
+        .trim_end_matches('\n'),
+    )
+    .unwrap();
     let store = ShareStore::new(
         root.path(),
         ShareStoreOptions::new(Rc::new(TranscriptRenderingWorker::new())),
@@ -349,7 +384,7 @@ async fn both_stores_read_the_others_artifacts_and_revoke_without_the_ledger() {
     store.init().await.unwrap();
     assert_eq!(
         store
-            .get_header(&token)
+            .get_header(token)
             .await
             .unwrap()
             .unwrap()
@@ -357,7 +392,7 @@ async fn both_stores_read_the_others_artifacts_and_revoke_without_the_ledger() {
         Some(2)
     );
     let selected = store
-        .get_messages(&token, Some(&|_| 1..3))
+        .get_messages(token, Some(&|_| 1..3))
         .await
         .unwrap()
         .unwrap();
@@ -374,11 +409,29 @@ async fn both_stores_read_the_others_artifacts_and_revoke_without_the_ledger() {
         .unwrap();
     assert_eq!(entry.share_token, token);
     std::fs::remove_dir_all(root.path().join("ledgers")).unwrap();
-    let other = bun(root.path(), "read-store", &token, 0);
-    let other: Value = garcon_js::json::from_str(&other).unwrap();
-    assert_eq!(other["page"]["messages"], json!(selected.messages));
+    let expected: Value = garcon_js::json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/shares-published-page.json"
+    )))
+    .unwrap();
+    let reopened = ShareStore::new(
+        root.path(),
+        ShareStoreOptions::new(Rc::new(TranscriptRenderingWorker::new())),
+    );
+    reopened.init().await.unwrap();
+    let page = reopened
+        .get_messages(token, Some(&|_| 1..3))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(expected["page"]["messages"], json!(page.messages));
+    assert_eq!(page.messages, selected.messages);
+    assert_eq!(
+        std::fs::read_to_string(reopened.get_text_path(token).await.unwrap().unwrap()).unwrap(),
+        expected["text"].as_str().unwrap()
+    );
     assert!(store.revoke_share_by_chat_id(CHAT).await.unwrap());
-    assert!(store.get_text_path(&token).await.unwrap().is_none());
+    assert!(store.get_text_path(token).await.unwrap().is_none());
 }
 
 #[tokio::test]
@@ -647,11 +700,33 @@ async fn repairs_permissions_on_an_existing_share_index_directory_and_snapshot()
 }
 
 #[tokio::test]
-#[ignore = "release-only 30,000-row comparison with Bun, run with --include-ignored by the rust-parity.yml release step and the gate; the event-loop gap is printed, not asserted"]
+#[ignore = "release-only 30,000-row render; run with --include-ignored"]
 async fn long_share_render_matches_bun() {
     let root = tempfile::tempdir().unwrap();
-    let expected =
-        garcon_js::json::from_str::<Value>(&bun(root.path(), "write", "", 30_000)).unwrap();
+    write_rows(root.path(), 30_000);
     let actual = render(root.path()).await;
-    assert!(actual == expected, "long share differs");
+    for (field, expected) in [
+        (
+            "snapshot",
+            "cee2806f4cad5a1beaab4e911e3170496a4d51df2e8c9d6c9e7ae173877526db",
+        ),
+        (
+            "text",
+            "2a69ca1fb1f120850f9748e898f5e180c3c72256ba0cb8c295e90e9cdb541924",
+        ),
+        (
+            "html",
+            "c6d392ba5c767cdb898d9fb7669946c57d90cdd07af8f279cc9b2df398fd5bbe",
+        ),
+        (
+            "standalone",
+            "a1f77c3456803c70c76eaaa09c61b2e32d407df520e14e867ed9079c72e1ee0e",
+        ),
+    ] {
+        assert_eq!(
+            format!("{:x}", Sha256::digest(actual[field].as_str().unwrap())),
+            expected,
+            "{field}"
+        );
+    }
 }

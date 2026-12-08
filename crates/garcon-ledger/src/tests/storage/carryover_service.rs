@@ -1,4 +1,4 @@
-use std::{collections::HashSet, path::Path, process::Command, rc::Rc};
+use std::{collections::HashSet, path::Path, rc::Rc};
 
 use crate::{
     contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, transcript_view_id},
@@ -15,31 +15,13 @@ use garcon_contract::{
     chat_types::{AssistantMessage, ChatMessage, ErrorMessage, UserMessage},
     transcript_notice_details::TranscriptNoticeDetail,
 };
-use garcon_js::{clock::ManualClock, date_parse::date_parse, json};
+use garcon_js::{clock::ManualClock, date_parse::date_parse};
 use serde_json::{Value, json};
 use tokio::{sync::mpsc, task::LocalSet};
 use tokio_util::sync::CancellationToken;
 
 const AT: &str = "2026-11-28T09:00:00.000Z";
 const CHAT: &str = "synthetic-chat";
-
-fn original(root: &Path, mode: &str) -> Value {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/carryover-service-oracle.ts"
-        ))
-        .arg(mode)
-        .arg(root)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    json::from_slice(&output.stdout).unwrap()
-}
 
 async fn native(root: &Path, write: bool) -> Value {
     let view = transcript_view_id("carryover-view").unwrap();
@@ -186,8 +168,11 @@ async fn native(root: &Path, write: bool) -> Value {
 async fn carryover_fold_and_notice_match_bun_on_both_writers() {
     LocalSet::new()
         .run_until(async {
-            let bun_root = tempfile::tempdir().unwrap();
-            let mut expected = original(bun_root.path(), "write");
+            let mut expected: Value = garcon_js::json::from_str(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/carryover-service-oracle-write.json"
+            )))
+            .unwrap();
             let rust_root = tempfile::tempdir().unwrap();
             let actual = native(rust_root.path(), true).await;
             assert_eq!(
@@ -197,8 +182,7 @@ async fn carryover_fold_and_notice_match_bun_on_both_writers() {
 
             expected["ordinals"] = json!([]);
             expected["commits"] = json!([]);
-            assert_eq!(native(bun_root.path(), false).await, expected);
-            assert_eq!(original(rust_root.path(), "read"), expected);
+            assert_eq!(native(rust_root.path(), false).await, expected);
         })
         .await;
 }

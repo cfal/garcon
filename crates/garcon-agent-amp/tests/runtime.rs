@@ -4,7 +4,6 @@ use std::{
     cell::{Cell, RefCell},
     ffi::OsStr,
     path::Path,
-    process::Stdio,
     rc::Rc,
     time::Duration,
 };
@@ -38,7 +37,7 @@ use garcon_interface::{
 };
 use garcon_js::{Clock, ManualClock};
 use serde_json::{Value, json};
-use tokio::{fs, io::AsyncWriteExt, process::Command, sync::Notify, task::LocalSet, time::timeout};
+use tokio::{fs, sync::Notify, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
 
 const ID: &str = "T-00000000-0000-4000-8000-000000000001";
@@ -484,32 +483,13 @@ async fn replays_the_export_and_preserves_one_shot_exit_diagnostics() {
     );
     let cwd = root.path().to_str().unwrap();
     let export = runtime.export_thread(ID, cwd, None).await.unwrap();
-    let mut original = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/history.ts"
-        ))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut input = original.stdin.take().unwrap();
-    input
-        .write_all(&serde_json::to_vec(&export).unwrap())
-        .await
-        .unwrap();
-    drop(input);
-    let original = original.wait_with_output().await.unwrap();
-    assert!(
-        original.status.success(),
-        "{}",
-        String::from_utf8_lossy(&original.stderr)
-    );
     let history = load_amp_chat_messages(&export, clock.as_ref())
         .await
         .unwrap();
-    assert_eq!(serde_json::to_vec(&history).unwrap(), original.stdout);
+    assert_eq!(
+        serde_json::to_string(&history).unwrap(),
+        r#"[{"timestamp":"2000-01-01T00:00:00.000Z","content":"fixture","type":"user-message"},{"timestamp":"2000-01-01T00:00:00.000Z","content":"Reply to fixture","type":"assistant-message"}]"#
+    );
     assert_eq!(history.len(), 2);
     assert_eq!(
         runtime
@@ -612,24 +592,6 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let thread_cli = config(root.path()).binary().unwrap();
-            let original = Command::new("bun")
-                .arg(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/tests/oracles/missing-binary.ts"
-                ))
-                .arg(MISSING)
-                .arg(root.path())
-                .arg(&thread_cli)
-                .output()
-                .await
-                .unwrap();
-            assert!(
-                original.status.success(),
-                "{}",
-                String::from_utf8_lossy(&original.stderr)
-            );
-            let original: Value = garcon_js::json::from_slice(&original.stdout).unwrap();
-
             let host = conformance_host("amp", root.path()).unwrap();
             let cwd = root.path().to_str().unwrap();
             let new_runtime = |config: Rc<AmpConfig>| {
@@ -699,24 +661,19 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
             let running = runtime.running_sessions();
             runtime.shutdown().await.unwrap();
 
-            assert_eq!(
-                json!({
-                    "auth": auth,
-                    "reports": reports,
-                    "startEvents": failed_turns(&start_events.borrow()),
-                    "launchEvents": failed_turns(&launch_events.borrow()),
-                }),
-                original
-            );
             let not_found = format!("Executable not found in $PATH: \"{MISSING}\"");
-            for index in [0, 3, 4] {
-                assert_eq!(original["reports"][index]["failure"], not_found, "{index}");
-            }
+            let expected = ["single query", "export", "create thread", "start", "turn launch"]
+                .map(|label| json!({"label": label, "failure": not_found}));
+            assert_eq!(reports, expected);
             assert_eq!(
-                original["launchEvents"][0]["message"],
-                format!("Amp spawn failed: {not_found}")
+                json!(auth),
+                json!({"authenticated": false, "canReauth": false, "label": "Amp", "source": "none"})
             );
-            assert!(original["startEvents"].as_array().unwrap().is_empty());
+            assert_eq!(
+                failed_turns(&launch_events.borrow()),
+                [json!({"type": "run-ended", "message": format!("Amp spawn failed: {not_found}")})]
+            );
+            assert!(start_events.borrow().is_empty());
             assert!(running.is_empty());
         })
         .await;

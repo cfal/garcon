@@ -1,0 +1,2 @@
+{"id":2,"method":"thread/items/list","params":{"threadId":"thread","turnId":null,"cursor":null,"limit":100,"sortDirection":"asc"}}
+{"id":3,"method":"thread/items/list","params":{"threadId":"thread","turnId":null,"cursor":"repeat","limit":100,"sortDirection":"asc"}}

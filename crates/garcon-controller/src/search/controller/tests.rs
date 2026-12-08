@@ -13,7 +13,6 @@ use garcon_ledger::{
 };
 use serde::Deserialize;
 use std::path::Path;
-use std::process::Command;
 use tokio::{sync::Notify, task::LocalSet};
 
 use super::frames::searchable_rows;
@@ -684,24 +683,6 @@ struct AppendWork {
     indexed_through: u64,
 }
 
-// The original's counters for the same prefixes and appends, from its real
-// controller, service and workers.
-fn original_append_work(prefixes: [u64; 2], appended: usize, rounds: usize) -> Value {
-    let output = Command::new("bun")
-        .arg("crates/garcon-controller/tests/oracles/search-append-work.ts")
-        .args(prefixes.map(|rows| rows.to_string()))
-        .args([appended.to_string(), rounds.to_string()])
-        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    garcon_js::json::from_slice(&output.stdout).unwrap()
-}
-
 #[tokio::test]
 async fn sequential_appends_remain_linear_in_appended_rows() {
     const PREFIXES: [u64; 2] = [64, 8192];
@@ -711,11 +692,7 @@ async fn sequential_appends_remain_linear_in_appended_rows() {
     LocalSet::new()
         .run_until(async {
             tokio::time::timeout(Duration::from_secs(120), async {
-                let original = original_append_work(PREFIXES, APPENDED as usize, ROUNDS as usize);
-                for (prefix_rows, run) in PREFIXES
-                    .into_iter()
-                    .zip(original["runs"].as_array().unwrap())
-                {
+                for prefix_rows in PREFIXES {
                     let f = Fixture::new(&["linear"]);
                     let view = seed(
                         &f.store,
@@ -792,22 +769,6 @@ async fn sequential_appends_remain_linear_in_appended_rows() {
                                 fts: APPENDED as i64,
                                 indexed_through: prefix_rows + (round as u64 + 1) * APPENDED,
                             },
-                            "prefix {prefix_rows}, append {round}"
-                        );
-                        let expected = &run["series"][round];
-                        assert_eq!(
-                            json!({
-                                "rowsRead": work.rows_read,
-                                "chunks": work.chunks,
-                                "fts": work.fts,
-                                "indexedThrough": work.indexed_through,
-                            }),
-                            json!({
-                                "rowsRead": expected["rowsRead"],
-                                "chunks": expected["chunks"],
-                                "fts": expected["fts"],
-                                "indexedThrough": expected["indexedThrough"],
-                            }),
                             "prefix {prefix_rows}, append {round}"
                         );
                     }

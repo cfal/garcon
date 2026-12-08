@@ -1,25 +1,32 @@
 //! Typed controller client for whole-transcript rendering. The controller
 //! moves stored rows into the worker and receives the encoded response bytes.
 
-use std::path::PathBuf;
+use std::{cell::OnceCell, path::PathBuf};
 
-use garcon_base::task_worker::{TaskFailure, TaskWorker, TaskWorkerResult};
+use garcon_base::{
+    persistence::Persistence,
+    task_worker::{TaskFailure, TaskWorker, TaskWorkerResult},
+};
 use garcon_ledger::codec::StoredLedgerRow;
 use garcon_stores::shares::{
     RenderShareRows, RenderedShareSnapshot, ShareRendering, ShareSnapshotFormat,
     ShareSnapshotHeader,
 };
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::shares::upgrade_share;
 use crate::transcript_export::{TranscriptExportDocumentRequest, render_stored_export};
 
-pub struct TranscriptRenderingWorker(TaskWorker<RenderTask, StoredLedgerRow, Rendered>);
+pub struct TranscriptRenderingWorker {
+    worker: TaskWorker<RenderTask, StoredLedgerRow, Rendered>,
+    share_reads: TaskTracker,
+    share_persistence: OnceCell<Persistence>,
+}
 
 enum RenderTask {
     Export(TranscriptExportDocumentRequest),
     Share(ShareSnapshotHeader, u64, RenderShareRows),
-    Upgrade(String, ShareSnapshotFormat, PathBuf),
+    Upgrade(String, ShareSnapshotFormat, Vec<u8>),
 }
 
 enum Rendered {
@@ -39,22 +46,41 @@ fn render(
         RenderTask::Share(header, start, render) => {
             render(header, start, stop).map(|share| Rendered::Share(Some(Box::new(share))))
         }
-        RenderTask::Upgrade(token, format, path) => upgrade_share(&token, format, &path, stop)
+        RenderTask::Upgrade(token, format, bytes) => upgrade_share(&token, format, &bytes, stop)
             .map(|share| Rendered::Share(share.map(Box::new))),
     }
 }
 
 impl TranscriptRenderingWorker {
     pub fn new() -> Self {
-        Self(TaskWorker::new(
-            "garcon-transcript-rendering",
-            "Transcript rendering",
-            render,
-        ))
+        Self {
+            worker: TaskWorker::new(
+                "garcon-transcript-rendering",
+                "Transcript rendering",
+                render,
+            ),
+            share_reads: TaskTracker::new(),
+            share_persistence: OnceCell::new(),
+        }
     }
 
     pub fn close(&self) {
-        self.0.close();
+        self.share_reads.close();
+        self.worker.close();
+    }
+
+    pub async fn close_and_join(&self) {
+        self.drain_share_reads().await;
+        self.worker.close_and_join().await;
+    }
+
+    async fn drain_share_reads(&self) {
+        self.share_reads.close();
+        self.share_reads.wait().await;
+    }
+
+    pub fn bind_share_persistence(&self, persistence: Persistence) {
+        let _ = self.share_persistence.set(persistence);
     }
 
     pub async fn render_transcript_export(
@@ -64,7 +90,7 @@ impl TranscriptRenderingWorker {
         signal: Option<&CancellationToken>,
     ) -> TaskWorkerResult<Vec<u8>> {
         match self
-            .0
+            .worker
             .run(RenderTask::Export(request), rows, signal)
             .await?
         {
@@ -90,7 +116,7 @@ impl ShareRendering for TranscriptRenderingWorker {
         signal: Option<&CancellationToken>,
     ) -> TaskWorkerResult<RenderedShareSnapshot> {
         match self
-            .0
+            .worker
             .run(
                 RenderTask::Share(header, content_start_ordinal, render),
                 Vec::new(),
@@ -109,9 +135,23 @@ impl ShareRendering for TranscriptRenderingWorker {
         format: ShareSnapshotFormat,
         path: PathBuf,
     ) -> TaskWorkerResult<Option<RenderedShareSnapshot>> {
+        if self.share_reads.is_closed() {
+            return Err(garcon_base::keyed_lock::LockAborted.into());
+        }
+        let read = self.share_reads.token();
+        let owner = self
+            .share_persistence
+            .get()
+            .map(Persistence::enter)
+            .transpose()?;
+        let bytes = tokio::task::spawn_blocking(move || {
+            let (_read, _owner) = (read, owner);
+            std::fs::read(path)
+        })
+        .await??;
         match self
-            .0
-            .run(RenderTask::Upgrade(token, format, path), Vec::new(), None)
+            .worker
+            .run(RenderTask::Upgrade(token, format, bytes), Vec::new(), None)
             .await?
         {
             Rendered::Share(share) => Ok(share.map(|share| *share)),

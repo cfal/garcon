@@ -2,7 +2,9 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { lstat, readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { resolve } from 'node:path';
+import { CHAT_MESSAGES_MAX_LIMIT } from '../../../contract/chat-view.js';
 import { runFixtureGit } from '../../../integration-tests/support/git-fixture.js';
+import { readLedgerSnapshot } from '../../../integration-tests/support/ledger-fixture.js';
 import { startServer, type ServerBuild, type StartedServer } from '../environment.js';
 
 const repoRoot = resolve(import.meta.dir, '../../..');
@@ -39,6 +41,17 @@ function requestModel(baseUrl: string): Promise<Response> {
 }
 
 describe('startServer', () => {
+  test('seeds paging with a fixed view and more than one page of equal rows', async () => {
+    const { dirs } = await start({ account: 'none', transcriptFixture: 'replay-pages' });
+    const { viewId, lastOrdinal, rows } = readLedgerSnapshot(dirs.workspaceDir, '1000000000000001');
+    expect(viewId).toBe('55555555-5555-4555-8555-555555555555');
+    expect(lastOrdinal).toBe(CHAT_MESSAGES_MAX_LIMIT + 2);
+    expect(rows.map(row => row.ordinal)).toEqual(Array.from({ length: lastOrdinal }, (_, i) => i + 1));
+    expect(rows[0]?.kind).toBe('provider-row');
+    expect(rows[0]?.payload_json).toContain('Synthetic equal reply.');
+    expect(new Set(rows.map(row => row.payload_json)).size).toBe(1);
+  });
+
   test('observes a request to the credential-free model fixture without releasing its response', async () => {
     const server = await start({ account: 'none', modelFixture: 'openai-sse' });
     const endpoint = await fixtureModelEndpoint(server);
@@ -219,7 +232,7 @@ describe('startServer', () => {
     await expect(fetch(`${server.baseUrl}/api/v1/auth/status`, { signal: AbortSignal.timeout(2_000) })).rejects.toThrow();
   });
 
-  test('seeds files under config/ and workspace/ with the modes the original gives its own', async () => {
+  test('seeds private files and directories under config/ and workspace/', async () => {
     const server = await start({
       account: 'none',
       files: {
@@ -229,7 +242,6 @@ describe('startServer', () => {
       },
     });
     const mode = async (path: string) => (await stat(path)).mode & 0o777;
-    // The original refuses to start while a credential file is readable by another account.
     expect(await mode(join(server.dirs.workspaceDir, 'executors.json'))).toBe(0o600);
     expect(await mode(join(server.dirs.configDir, 'extra.json'))).toBe(0o600);
     expect(await mode(server.dirs.workspaceDir)).toBe(0o700);

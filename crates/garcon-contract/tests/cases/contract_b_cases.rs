@@ -131,7 +131,7 @@ fn garcon_commands_keeps_unicode_prose_and_extracts_trailing_commands_in_documen
     assert!(!hide_sender);
     assert_eq!(body, "message");
 
-    let expected = pinned_bun_stdout(
+    let expected = bun_stdout(
         r#"import { extractGarconCommands } from "./contract/garcon-commands.ts";
            console.log(JSON.stringify(extractGarconCommands(JSON.parse(process.argv[1]))));"#,
         &[&serde_json::to_string(&message).unwrap()],
@@ -217,7 +217,7 @@ fn self_handoff_keeps_the_fork_validation_and_only_the_continuation_fields() {
         "images": [{"data":"YWJj","name":"note.png","mimeType":"image/png"}],
         "model": "demo", "allowHandoffFork": true,
     });
-    let expected = pinned_bun_stdout(
+    let expected = bun_stdout(
         r#"import { parseSelfHandoffRunCommandRequest } from "./contract/self-handoff-contracts.ts";
            console.log(JSON.stringify(parseSelfHandoffRunCommandRequest(JSON.parse(process.argv[1]))));"#,
         &[&garcon_js::json::stringify(&input)],
@@ -276,7 +276,7 @@ fn ws_protocol_dispatches_terminal_messages_without_changing_attachment_identity
     let mut invalid = valid.clone();
     invalid["data"] = Value::Null;
     assert!(parse_primary_ws_client_message(&invalid).unwrap().is_none());
-    let expected = pinned_bun_stdout(
+    let expected = bun_stdout(
         r#"import { parsePrimaryWsClientMessage, parsePrimaryWsServerMessage } from "./contract/ws-protocol.ts";
            console.log(JSON.stringify(parsePrimaryWsClientMessage(JSON.parse(process.argv[1]))));
            console.log(JSON.stringify(parsePrimaryWsServerMessage(JSON.parse(process.argv[2]))));"#,
@@ -488,7 +488,7 @@ fn transcript_message_instance(mut message: Value) -> Value {
 fn ws_event_wire_bytes_match_bun() {
     use garcon_contract::ws_events::{is_chat_list_invalidation_reason, parse_server_ws_message};
     let inputs = include_str!("../inputs/common/ws-events.jsonl");
-    let bun = pinned_bun_stdout(
+    let bun = bun_stdout(
         r#"import { parseServerWsMessage, isChatListInvalidationReason } from "./contract/ws-events.ts";
            for (const line of process.argv[1].trimEnd().split("\n")) {
              const {fn, args} = JSON.parse(line);
@@ -609,7 +609,7 @@ fn garcon_envelope_span_writes_javascript_number_text() {
     use garcon_contract::garcon_command_envelope::garcon_envelope_span_at;
     let command = "<garcon-schedule />";
     let input = format!("\u{1f600}{command}");
-    let lines = pinned_bun_stdout(
+    let lines = bun_stdout(
         r#"import { garconEnvelopeSpanAt } from "./contract/garcon-command-envelope.ts";
            for (const [content, start] of [[process.argv[1], 0], [process.argv[2], 2]]) {
              console.log(JSON.stringify(garconEnvelopeSpanAt(content, start, content.length)));
@@ -629,7 +629,7 @@ fn garcon_envelope_span_writes_javascript_number_text() {
 fn transcript_inter_agent_results_serialize_chat_identity_before_status() {
     use garcon_contract::transcript_notice_details::parse_transcript_notice_detail;
     let fixture = r#"{"type":"inter-agent-message-outcome","results":[{"chatId":"1000000000000001","status":"delivered","reason":"ignored"},{"chatId":"1000000000000002","status":"queued"},{"chatId":"1000000000000003","status":"failed","reason":"queue-full","secret":"ignored"}]}"#;
-    let bun = pinned_bun_stdout(
+    let bun = bun_stdout(
         r#"import { parseTranscriptNoticeDetail } from "./contract/transcript-notice-details.ts";
            console.log(JSON.stringify(parseTranscriptNoticeDetail(JSON.parse(process.argv[1]))));"#,
         &[fixture],
@@ -642,7 +642,7 @@ fn transcript_inter_agent_results_serialize_chat_identity_before_status() {
 #[test]
 fn ws_revision_invalidations_match_bun_field_order() {
     use garcon_contract::ws_revision_invalidations::*;
-    let bun = pinned_bun_stdout(
+    let bun = bun_stdout(
         r#"import { TicketsInvalidatedMessage, PullRequestReviewsInvalidatedMessage } from "./contract/ws-revision-invalidations.ts";
            console.log(JSON.stringify(new TicketsInvalidatedMessage(3)));
            console.log(JSON.stringify(new PullRequestReviewsInvalidatedMessage(4)));"#,
@@ -1420,7 +1420,7 @@ fn ticket_query_recordings() {
 #[test]
 fn ticket_query_codecs_match_bun_url_search_params() {
     use garcon_contract::ticket_query::{ticket_query_params, ticket_search_params};
-    let lines = pinned_bun_stdout(
+    let lines = bun_stdout(
         r#"import "./crates/garcon-contract/tests/oracles/ticket-query-oracle.ts";"#,
         &[],
     );
@@ -1544,7 +1544,7 @@ fn ticket_responses_recordings() {
 fn ticket_stored_preserves_opaque_fields_as_javascript_json_text() {
     use garcon_contract::ticket_stored::normalize_stored_ticket;
     let wire = r#"{"assignee":{"kind":"user","username":"sample"},"payload":{"n":1.0,"big":9007199254740993,"exp21":1e21,"small":1e-7}}"#;
-    let bun = pinned_bun_stdout(
+    let bun = bun_stdout(
         r#"import { normalizeStoredTicket } from "./contract/ticket-stored.ts";
            console.log(JSON.stringify(normalizeStoredTicket(JSON.parse(process.argv[1]))));"#,
         &[wire],
@@ -1688,7 +1688,7 @@ fn ticket_records_serialize_comments_writes_and_link_activities_in_bun_field_ord
     ]
     .map(|value| value.to_string());
     let arguments = arguments.each_ref().map(String::as_str);
-    let bun = pinned_bun_stdout(
+    let bun = bun_stdout(
         r#"import { parseTicketActivity, parseTicketComment, parseTicketWriteResult } from "./contract/ticket-records.ts";
            for (const [index, parse] of [parseTicketComment, parseTicketWriteResult, parseTicketActivity, parseTicketActivity].entries()) {
              console.log(JSON.stringify(parse(JSON.parse(process.argv[index + 1]))));
@@ -1793,7 +1793,7 @@ fn agent_start_progress_recordings() {
 #[test]
 fn startup_progress_constants_match_bun() {
     use garcon_contract::agent_start_progress::*;
-    let original = pinned_bun_stdout(
+    let original = bun_stdout(
         r#"import * as progress from "./contract/agent-start-progress.ts";
            console.log(JSON.stringify(progress.AGENT_START_PROGRESS_PHASES));
            console.log(JSON.stringify(progress.AGENT_START_PROGRESS_CONTENT));"#,
@@ -1949,7 +1949,7 @@ fn execution_defaults_preserve_the_original_settings_wire_format() {
         .lines()
         .last()
         .unwrap();
-    let original = pinned_bun_stdout(
+    let original = bun_stdout(
         r#"import { executionDefaultsForAgent } from "./contract/execution-defaults.ts";
            console.log(JSON.stringify(executionDefaultsForAgent(...JSON.parse(Bun.argv.at(-1)).args)));"#,
         &[input],
@@ -2124,17 +2124,11 @@ fn hidden_bash_command_patterns_recordings() {
     });
 }
 
-fn pinned_bun_stdout(script: &str, arguments: &[&str]) -> String {
+fn bun_stdout(script: &str, arguments: &[&str]) -> String {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = std::process::Command::new("bun")
         .current_dir(root)
-        .args([
-            "-e",
-            &format!(
-                "if (Bun.version !== '1.4.3') throw new Error('expected Bun 1.4.3');\n{script}"
-            ),
-            "--",
-        ])
+        .args(["-e", script, "--"])
         .args(arguments)
         .output()
         .unwrap();
@@ -2147,7 +2141,7 @@ fn pinned_bun_stdout(script: &str, arguments: &[&str]) -> String {
 }
 
 fn agent_wire_fixtures() -> String {
-    pinned_bun_stdout(
+    bun_stdout(
         r#"import "./crates/garcon-contract/tests/inputs/common/agent-wire.ts";"#,
         &[],
     )
@@ -2161,7 +2155,7 @@ fn verify_wire_round_trip<T: DeserializeOwned + Serialize>(wire: &str) {
 #[test]
 fn model_catalog_round_trips_bun_json() {
     use garcon_contract::model_catalog::*;
-    let fixtures = pinned_bun_stdout(
+    let fixtures = bun_stdout(
         r#"import "./crates/garcon-contract/tests/inputs/common/model-catalog-wire.ts";"#,
         &[],
     );
@@ -2189,7 +2183,7 @@ fn models_recordings() {
 #[test]
 fn model_constants_match_bun() {
     use garcon_contract::models::*;
-    let original = pinned_bun_stdout(
+    let original = bun_stdout(
         r#"import * as models from "./contract/models.ts";
            console.log(JSON.stringify(models));"#,
         &[],
@@ -2299,7 +2293,7 @@ fn api_provider_template_recordings() {
 fn provider_template_constants_match_bun() {
     use garcon_contract::api_provider_templates::API_PROVIDER_TEMPLATES;
 
-    let original = pinned_bun_stdout(
+    let original = bun_stdout(
         r#"import { API_PROVIDER_TEMPLATES } from "./contract/api-provider-templates.ts";
            console.log(JSON.stringify(API_PROVIDER_TEMPLATES));"#,
         &[],
@@ -2364,7 +2358,7 @@ fn cloned_agent_settings_preserve_javascript_json_text() {
     use garcon_contract::agent_integration::parse_agent_settings_envelope;
     use garcon_contract::agent_settings::clone_agent_settings;
     let input = r#"{"ownerId":"sample","schemaVersion":1,"values":{"one":1.0,"big":9007199254740993,"exp21":1e21,"negativeZero":-0}}"#;
-    let original = pinned_bun_stdout(
+    let original = bun_stdout(
         r#"import { cloneAgentSettings } from "./contract/agent-settings.ts";
            console.log(JSON.stringify(cloneAgentSettings(JSON.parse(Bun.argv.at(-1)))));"#,
         &[input],
@@ -2385,7 +2379,7 @@ fn setting_updates_keep_javascript_index_key_order() {
     use garcon_contract::agent_settings::with_agent_setting;
     use garcon_js::json::Opaque;
 
-    let original = pinned_bun_stdout(
+    let original = bun_stdout(
         r#"import { withAgentSetting } from "./contract/agent-settings.ts";
            const file = Bun.file("crates/garcon-contract/tests/inputs/common/agent-settings.jsonl");
            for (const line of (await file.text()).trimEnd().split("\n")) {
@@ -2453,7 +2447,7 @@ fn settings_preserves_agent_values_as_javascript_json_text() {
         "projectBasePath":"",
         "telegram":{"botTokenAvailable":false,"recipientLinked":false,"pendingLink":false}
     }"#;
-    let original = pinned_bun_stdout(
+    let original = bun_stdout(
         r#"import { normalizeRemoteSettingsSnapshot } from "./contract/settings.ts";
            const snapshot = normalizeRemoteSettingsSnapshot(JSON.parse(Bun.argv.at(-1)));
            console.log(JSON.stringify(snapshot.executionDefaults.global.agentSettingsById.codex.values));"#,
@@ -2471,7 +2465,7 @@ fn settings_preserves_agent_values_as_javascript_json_text() {
 #[test]
 fn generation_prompt_constants_match_bun() {
     use garcon_contract::generation_prompts::*;
-    let original = pinned_bun_stdout(
+    let original = bun_stdout(
         r#"import * as prompts from "./contract/generation-prompts.ts";
            console.log(JSON.stringify(prompts));"#,
         &[],

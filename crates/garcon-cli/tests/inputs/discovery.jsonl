@@ -1,9 +1,0 @@
-{"fn":"parseLoopbackServerUrl","args":["http://127.1:80/path/"]}
-{"fn":"parseLoopbackServerUrl","args":[" HTTP://LOCALHOST:80/garcon/# "]}
-{"fn":"parseLoopbackServerUrl","args":["https://[0:0:0:0:0:0:0:1]:443/a/../b"]}
-{"fn":"parseLoopbackServerUrl","args":["http://localhost/?"]}
-{"fn":"parseLoopbackServerUrl","args":["http://user:@localhost"]}
-{"fn":"parseLoopbackServerUrl","args":["http://localhost./"]}
-{"fn":"parseLoopbackServerUrl","args":["http://[::ffff:127.0.0.1]/"]}
-{"fn":"parseLoopbackServerUrl","args":["http://localhost/%2e%2e/garcon/"]}
-{"fn":"parseLoopbackServerUrl","args":["http://localhost/%7e"]}

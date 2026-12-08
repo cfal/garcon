@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/factory/src/agents/factory/factory-paths.ts`.
+//! Ports `server-agents/factory/src/agents/factory/factory-paths.ts` (TypeScript reference).
 
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{path::native, trim};

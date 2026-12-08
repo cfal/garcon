@@ -5,7 +5,7 @@ use std::{cell::Cell, rc::Rc};
 
 use garcon_agent_pi::{lazy_runtime::PiRuntime, runtime_types::PiStartRequest};
 use serde_json::json;
-use tokio::{process::Command, task::LocalSet};
+use tokio::task::LocalSet;
 
 use super::harness::{ExecutionOptions, Harness, SESSION_ID, runtime_with_binary, settle_io};
 
@@ -52,23 +52,6 @@ async fn a_cli_that_cannot_be_started_fails_the_start_before_a_session_exists() 
         .run_until(async {
             let harness = Harness::new(None).await;
             let missing = "garcon-pi-missing-7c2f4a";
-            let original = Command::new("bun")
-                .arg(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/tests/oracles/missing-binary.ts"
-                ))
-                .arg(missing)
-                .arg(harness.root())
-                .output()
-                .await
-                .unwrap();
-            assert!(
-                original.status.success(),
-                "{}",
-                String::from_utf8_lossy(&original.stderr)
-            );
-            let original: serde_json::Value =
-                garcon_js::json::from_slice(&original.stdout).unwrap();
             let runtime = runtime_with_binary(missing, harness.logger().clone());
 
             let (request, published) = harness.start(ExecutionOptions {
@@ -79,7 +62,6 @@ async fn a_cli_that_cannot_be_started_fails_the_start_before_a_session_exists() 
             runtime.shutdown().await.unwrap();
 
             let error = started.err().expect("a missing CLI must fail the start");
-            assert_eq!(error.to_string(), original["failure"].as_str().unwrap());
             assert_eq!(
                 error.to_string(),
                 format!("Executable not found in $PATH: \"{missing}\"")

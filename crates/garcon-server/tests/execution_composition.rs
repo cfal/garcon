@@ -80,6 +80,73 @@ async fn hangup_and_quit_shut_down_the_server_and_reap_its_local_provider() {
     .await;
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn worker_role_reaps_its_remote_login_process_on_hangup_and_quit() {
+    LocalSet::new()
+        .run_until(async {
+            garcon_cases::shutdown_process::assert_worker_signal_shutdown(
+                env!("CARGO_BIN_EXE_garcon-server"),
+                async |data, address| {
+                    use garcon_link::{
+                        link_handshake::LinkRole,
+                        websocket_link::{WebSocketLink, WebSocketLinkOptions},
+                    };
+                    use garcon_remote_client::{
+                        executor_manager_ports::{CreateRemoteExecutor, RemoteExecutorFactory},
+                        remote_client::RemoteExecutorClientFactory,
+                    };
+
+                    let secret = tokio::fs::read_to_string(data.join("executor-secret.json"))
+                        .await
+                        .unwrap();
+                    let secret = garcon_js::json::parse(&secret).unwrap()["secret"]
+                        .as_str()
+                        .unwrap()
+                        .to_owned();
+                    let executor_id = "22222222-2222-4222-8222-222222222222";
+                    let mut options = WebSocketLinkOptions::new(LinkRole::Controller, secret);
+                    options.executor_id = Some(executor_id.into());
+                    options.no_tls = true;
+                    let link = WebSocketLink::new(options).unwrap();
+                    let client = RemoteExecutorClientFactory
+                        .create(CreateRemoteExecutor {
+                            executor_id: executor_id.into(),
+                            link: link.clone(),
+                            previous_inventory: None,
+                            report_setup_error: Rc::new(|error| panic!("executor setup: {error}")),
+                            bind_reverse_requests: Rc::new(|_| {}),
+                            logger: Rc::new(create_logger("shutdown fixture")),
+                        })
+                        .unwrap();
+                    let changed = Rc::new(tokio::sync::Notify::new());
+                    let ready = changed.clone();
+                    let _off = client.on_availability_changed(Rc::new(move |_| ready.notify_one()));
+                    link.dial(&format!("ws://{address}/executor")).unwrap();
+                    while client.availability() != ExecutorAvailability::Ready {
+                        changed.notified().await;
+                    }
+                    let claude = client.get_agent_integration("claude", None).await.unwrap();
+                    let login = claude
+                        .auth
+                        .as_ref()
+                        .unwrap()
+                        .login_capabilities()
+                        .launch_login
+                        .unwrap();
+                    let result = login.launch_login().await.unwrap();
+                    assert_eq!(
+                        result.device_auth.unwrap().url,
+                        "https://example.test/authorize/synthetic-login"
+                    );
+                    client.dispose().await.unwrap();
+                },
+            )
+            .await;
+        })
+        .await;
+}
+
 fn unexpected<T>() -> ExecutionOperationResult<T> {
     Err("unexpected fixture operation".into())
 }

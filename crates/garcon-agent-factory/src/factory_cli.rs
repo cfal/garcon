@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/factory/src/agents/factory/factory-cli.ts`.
+//! Ports `server-agents/factory/src/agents/factory/factory-cli.ts` (TypeScript reference).
 
 #[cfg(all(test, unix))]
 mod tests;
@@ -43,6 +43,7 @@ use garcon_agents_common::{
             IdleSessionPurger, purge_idle_sessions,
         },
         normalize_util::normalize_tool_result_content,
+        private_temp_dir::PrivateTempDir,
         single_query_control::{SingleQueryControlOptions, with_single_query_control},
         single_query_input::capture_single_query_input_failure,
     },
@@ -191,7 +192,7 @@ fn build_factory_environment(
 
 struct Prompt {
     text: String,
-    cleanup: Option<tempfile::TempDir>,
+    cleanup: Option<PrivateTempDir>,
 }
 
 async fn build_factory_prompt(
@@ -199,6 +200,7 @@ async fn build_factory_prompt(
     images: &[AgentAttachment],
     supports_images: bool,
     permission: PermissionMode,
+    directories: Option<&TaskTracker>,
 ) -> ExecutorResult<Prompt> {
     let mut text = if permission == PermissionMode::Plan {
         format!("{FACTORY_PLAN_PREFIX}\n\n{command}")
@@ -212,14 +214,8 @@ async fn build_factory_prompt(
         });
     }
 
-    let mut builder = tempfile::Builder::new();
-    builder.prefix("factory-images-");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(std::fs::Permissions::from_mode(0o700));
-    }
-    let directory = builder.tempdir_in(std::env::temp_dir())?;
+    let directory =
+        PrivateTempDir::create_in("factory-images-", std::env::temp_dir(), directories).await?;
     let mut paths = Vec::new();
     for (index, image) in images.iter().enumerate() {
         let Some((mime, data)) = image
@@ -333,7 +329,7 @@ pub async fn run_single_query(
                 (thinking != ThinkingMode::None).then(|| thinking.as_str()),
             );
             args[2] = "json".to_owned();
-            let next = build_factory_prompt(prompt, &[], false, permission).await?;
+            let next = build_factory_prompt(prompt, &[], false, permission, None).await?;
             let stdout = run_factory_exec(
                 &args,
                 &next.text,
@@ -379,7 +375,7 @@ const COMMAND_DIAGNOSTICS: CommandDiagnostics = CommandDiagnostics {
 struct TurnState {
     operation: AgentRuntimeOperation,
     started_at: i64,
-    cleanup: RefCell<Option<tempfile::TempDir>>,
+    cleanup: RefCell<Option<PrivateTempDir>>,
     completed: CancellationToken,
     aborted: Cell<bool>,
     source_retired: Cell<bool>,
@@ -428,7 +424,8 @@ struct Runtime {
     clock: Rc<dyn Clock>,
     native_path_discovery_timeout: Duration,
     exits: ProcessExitFence,
-    starts: TaskTracker,
+    session_tasks: TaskTracker,
+    image_directories: TaskTracker,
     provisional: RefCell<Vec<Session>>,
     sessions: RefCell<IndexMap<String, Session>>,
     idle_purger: IdleSessionPurger,
@@ -454,7 +451,8 @@ impl FactoryCliRuntime {
             clock,
             native_path_discovery_timeout: options.native_path_discovery_timeout,
             exits: ProcessExitFence::new(options.termination_timings),
-            starts: TaskTracker::new(),
+            session_tasks: TaskTracker::new(),
+            image_directories: TaskTracker::new(),
             provisional: RefCell::default(),
             sessions: RefCell::default(),
             idle_purger: IdleSessionPurger::default(),
@@ -476,7 +474,7 @@ impl FactoryCliRuntime {
     fn turn(
         &self,
         operation: AgentRuntimeOperation,
-        cleanup: Option<tempfile::TempDir>,
+        cleanup: Option<PrivateTempDir>,
         started: Option<StartedTracker>,
     ) -> Turn {
         Rc::new(TurnState {
@@ -497,6 +495,7 @@ impl FactoryCliRuntime {
         request: &FactoryStartRequest,
         session_id: Option<&str>,
     ) -> ExecutorResult<(Vec<String>, Prompt)> {
+        self.assert_admitting()?;
         let execution = &request.execution;
         let metadata = if execution.model.is_empty() {
             None
@@ -518,18 +517,20 @@ impl FactoryCliRuntime {
             &execution.project_path,
             effort,
         );
+        self.assert_admitting()?;
         let prompt = build_factory_prompt(
             &request.command,
             &request.images,
             supports_images,
             execution.permission_mode,
+            Some(&self.0.image_directories),
         )
         .await?;
         Ok((args, prompt))
     }
 
     fn assert_admitting(&self) -> ExecutorResult<()> {
-        if self.0.starts.is_closed() {
+        if self.0.session_tasks.is_closed() {
             return Err("Factory runtime has shut down".into());
         }
         Ok(())
@@ -544,7 +545,7 @@ impl FactoryCliRuntime {
         let runtime = self.clone();
         spawn_started(
             self.0
-                .starts
+                .session_tasks
                 .track_future(async move { runtime.start_session_owned(request).await }),
         )
         .await?
@@ -1259,7 +1260,15 @@ impl FactoryCliRuntime {
             if let Some(tracker) = &turn.started {
                 tracker.settle(Err("Factory session source retired".into()));
             }
-            drop(self.terminate(session, &turn));
+            let termination = self.terminate(session, &turn);
+            if !turn.completed.is_cancelled() {
+                let (runtime, session) = (self.clone(), session.clone());
+                self.0.session_tasks.spawn_local(async move {
+                    let _ = termination.await;
+                    // A retired turn releases its files and waiter even if its exit stays fenced.
+                    runtime.complete_turn(&session, &turn);
+                });
+            }
         }
         remove_current(&self.0.sessions, &session.id.borrow(), session);
     }
@@ -1294,7 +1303,7 @@ impl FactoryCliRuntime {
     pub fn shutdown(
         &self,
     ) -> impl std::future::Future<Output = Result<(), UnconfirmedProcessExit>> + use<> {
-        self.0.starts.close();
+        self.0.session_tasks.close();
         self.0.idle_purger.stop();
         let sessions = self.0.sessions.take();
         let provisional = self.0.provisional.take();
@@ -1303,8 +1312,11 @@ impl FactoryCliRuntime {
         }
         let runtime = self.clone();
         async move {
-            runtime.0.starts.wait().await;
-            runtime.0.exits.drain().await
+            runtime.0.session_tasks.wait().await;
+            let result = runtime.0.exits.drain().await;
+            runtime.0.image_directories.close();
+            runtime.0.image_directories.wait().await;
+            result
         }
     }
 }
@@ -1318,8 +1330,8 @@ fn retire_source(session: &Session, turn: &Turn) {
         .retain(|source| !Rc::ptr_eq(source, turn));
 }
 
-async fn remove_images(directory: tempfile::TempDir) {
-    let _ = fs::remove_dir_all(directory.keep()).await;
+async fn remove_images(directory: PrivateTempDir) {
+    let _ = directory.cleanup().await;
 }
 
 fn fields<const N: usize>(entries: [(&str, Value); N]) -> IndexMap<String, Opaque> {

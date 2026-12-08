@@ -5,7 +5,7 @@ import { ToolResultMessage } from '../../../contract/chat-types.js';
 import type { TranscriptMessage } from '../../../contract/chat-view.js';
 import type { JsonValue } from '../../../contract/json.js';
 import { isCompleteTranscriptAnchorResponse, parseTranscriptAnchorResponse } from '../../../contract/transcript-anchor-page.js';
-import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
+import { LedgerFixture } from '../../support/ledger-fixture.js';
 import { runCli, withCliFixture, type IntegrationFixture } from '../../support/cli-fixture.js';
 import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { captureFixtureSettingsBeforeRestart } from '../../support/startup-preferences-barrier.js';
@@ -39,7 +39,7 @@ async function seedDepthLimitChats(fixture: IntegrationFixture, count: number): 
   }
   await captureFixtureSettingsBeforeRestart(fixture.client);
   await fixture.restartGarcon({ beforeStart: async () => {
-    const store = new TranscriptLedgerStore(join(fixture.dirs.workspace, 'transcript-ledgers'));
+    const store = new LedgerFixture(join(fixture.dirs.workspace, 'transcript-ledgers'));
     try {
       for (const chatId of chatIds) {
         const view = store.currentView(chatId);

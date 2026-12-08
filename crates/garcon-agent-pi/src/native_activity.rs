@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/pi/src/agents/pi/native-activity.ts`.
+//! Ports `server-agents/pi/src/agents/pi/native-activity.ts` (TypeScript reference).
 
 use std::rc::Rc;
 

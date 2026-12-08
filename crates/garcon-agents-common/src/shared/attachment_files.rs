@@ -1,18 +1,18 @@
-//! Ports `legacy/server-agents/common/src/shared/attachment-files.ts`.
+//! Ports `server-agents/common/src/shared/attachment-files.ts` (TypeScript reference).
 
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
-use std::{borrow::Cow, future::Future};
+use std::{borrow::Cow, cell::RefCell, future::Future};
 
 use garcon_contract::attachments::chat_attachment_extension;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::path::native;
 use garcon_js::{number_to_string, trim, utf16};
 use serde_json::Value;
+use tokio_util::task::TaskTracker;
 
 use super::attachments::{
     AttachmentInput, attachment_mime_type, buffer_base64, parse_attachment_data_url,
 };
+use super::private_temp_dir::PrivateTempDir;
 
 #[derive(Clone)]
 pub struct AttachmentFile<'a> {
@@ -24,25 +24,25 @@ pub struct AttachmentFile<'a> {
 pub struct MaterializedAttachmentFiles<'a> {
     pub files: Vec<AttachmentFile<'a>>,
     /// The directory written into, absent when nothing was written.
-    directory: Option<String>,
+    directory: RefCell<Option<PrivateTempDir>>,
 }
 
 impl MaterializedAttachmentFiles<'_> {
     /// Removes the files written, whatever has become of them.
     pub async fn cleanup(&self) {
-        cleanup_directory(self.directory.as_deref()).await;
+        let directory = self.directory.take();
+        cleanup_directory(directory).await;
     }
 
-    /// Returns cleanup that outlives the attachment input. Dropping it does not remove anything.
+    /// Returns cleanup that outlives the attachment input.
     pub fn into_cleanup(self) -> impl Future<Output = ()> + 'static + use<> {
-        let directory = self.directory;
-        async move { cleanup_directory(directory.as_deref()).await }
+        cleanup_directory(self.directory.into_inner())
     }
 }
 
-async fn cleanup_directory(directory: Option<&str>) {
+async fn cleanup_directory(directory: Option<PrivateTempDir>) {
     if let Some(directory) = directory {
-        let _ = tokio::fs::remove_dir_all(directory).await;
+        let _ = directory.cleanup().await;
     }
 }
 
@@ -55,21 +55,23 @@ pub async fn materialize_attachment_files<'a>(
     directory_prefix: &str,
     attachments: &[AttachmentInput<'a>],
 ) -> ExecutorResult<MaterializedAttachmentFiles<'a>> {
+    materialize_attachment_files_tracked(directory_prefix, attachments, None).await
+}
+
+pub async fn materialize_attachment_files_tracked<'a>(
+    directory_prefix: &str,
+    attachments: &[AttachmentInput<'a>],
+    tracker: Option<&TaskTracker>,
+) -> ExecutorResult<MaterializedAttachmentFiles<'a>> {
     if attachments.is_empty() {
         return Ok(MaterializedAttachmentFiles::default());
     }
     let prefix = format!("{directory_prefix}-");
-    let mut builder = tempfile::Builder::new();
-    builder.prefix(&prefix);
-    #[cfg(unix)]
-    builder.permissions(std::fs::Permissions::from_mode(0o700));
-    let directory = builder.tempdir_in(std::env::temp_dir())?;
-    let path = directory.path().to_string_lossy().into_owned();
-    let files = write_attachments(&path, attachments).await?;
-    let _ = directory.keep();
+    let directory = PrivateTempDir::create_in(prefix, std::env::temp_dir(), tracker).await?;
+    let files = write_attachments(&directory.path().to_string_lossy(), attachments).await?;
     Ok(MaterializedAttachmentFiles {
         files,
-        directory: Some(path),
+        directory: RefCell::new(Some(directory)),
     })
 }
 
@@ -409,10 +411,14 @@ mod tests {
                     .await
                     .unwrap();
             assert!(materialized.files.is_empty());
-            (
-                materialized.directory.clone().unwrap(),
-                materialized.into_cleanup(),
-            )
+            let directory = materialized
+                .directory
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .path()
+                .to_owned();
+            (directory, materialized.into_cleanup())
         };
         assert!(tokio::fs::metadata(&directory).await.unwrap().is_dir());
         cleanup.await;
@@ -423,19 +429,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dropping_uninvoked_cleanup_leaves_the_directory_untouched() {
+    async fn dropping_uninvoked_cleanup_removes_the_directory() {
         let input = Owned {
             data: "not a data url".to_owned(),
             name: None,
             mime_type: None,
         };
-        let materialized = materialize_attachment_files("garcon-attachment-test", &[input.input()])
-            .await
-            .unwrap();
-        let directory = materialized.directory.clone().unwrap();
+        let tracker = TaskTracker::new();
+        let materialized = materialize_attachment_files_tracked(
+            "garcon-attachment-test",
+            &[input.input()],
+            Some(&tracker),
+        )
+        .await
+        .unwrap();
+        let directory = materialized
+            .directory
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .path()
+            .to_owned();
         drop(materialized.into_cleanup());
-        assert!(tokio::fs::metadata(&directory).await.unwrap().is_dir());
-        tokio::fs::remove_dir(&directory).await.unwrap();
+        tracker.close();
+        tracker.wait().await;
+        assert!(!tokio::fs::try_exists(&directory).await.unwrap());
     }
 
     #[test]

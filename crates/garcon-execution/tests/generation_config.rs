@@ -550,7 +550,7 @@ fn warns_about_a_missing_automatic_title_model_only_when_generation_is_enabled()
             String::from_utf8_lossy(&output.stderr)
         );
         let warns = usage == "automatic" && persisted["enabled"] == Value::Bool(true);
-        assert!(output.status.success(), "{text}");
+        garcon_cases::child_test::assert_one_passing_test(&output);
         assert_eq!(
             text.matches(TITLE_MODEL_UNAVAILABLE_MESSAGE).count(),
             usize::from(warns),

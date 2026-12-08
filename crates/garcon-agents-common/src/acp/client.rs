@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/acp/client.ts`.
+//! Ports `server-agents/common/src/acp/client.ts` (TypeScript reference).
 
 use std::cell::RefCell;
 use std::future::Future;

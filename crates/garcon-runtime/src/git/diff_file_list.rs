@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/git/diff-file-list.ts`.
+//! Ports `server/runtime/git/diff-file-list.ts` (TypeScript reference).
 
 use garcon_contract::git::DiffStats;
 use garcon_js::{Number, array_index, parse_int};

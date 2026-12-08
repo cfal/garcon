@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/direct/native-session.ts`.
+//! Ports `server-agents/common/src/direct/native-session.ts` (TypeScript reference).
 
 use std::error::Error;
 use std::future::Future;

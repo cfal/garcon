@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/pi/src/agents/pi/pi-session-paths.ts`.
+//! Ports `server-agents/pi/src/agents/pi/pi-session-paths.ts` (TypeScript reference).
 
 use std::{error::Error, io, sync::LazyLock};
 

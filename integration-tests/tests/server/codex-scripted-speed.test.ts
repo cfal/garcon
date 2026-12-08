@@ -5,7 +5,7 @@ import type {
   AgentTurnCommandResponse, CommandAcceptedResponse, CompactCommandRequest, ExecutionSettingsPatchRequest,
 } from '../../../contract/chat-command-contracts.js';
 import { generationModelTestConfigurationKey, type GenerationModelTestResponse } from '../../../contract/generation-test-contracts.js';
-import { codexUsageFormat } from '../../../legacy/server-agents/codex/src/agents/codex/usage-format.js';
+import { rolloutSpeeds } from '../../support/codex-app-server-probe.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
@@ -79,12 +79,7 @@ describe('Codex scripted per-chat speed', () => {
         const native = await waitForPersistedNativeSession({ directories: fixture.dirs, chatId, agentId: 'codex' });
         const path = native.nativeSession?.value.path;
         if (typeof path !== 'string') throw new Error('Missing synthetic rollout path');
-        const usageState = codexUsageFormat.createState();
-        return (await readFile(path, 'utf8')).split('\n').flatMap((line) => {
-          if (!codexUsageFormat.lineMarkers.some((marker) => line.includes(marker))) return [];
-          const record = codexUsageFormat.parseLine(line, usageState);
-          return record && 'speed' in record ? [record.speed] : [];
-        });
+        return rolloutSpeeds(await readFile(path, 'utf8'));
       };
       const expectTurnTier = async (
         submit: (id: string) => Promise<AgentTurnCommandResponse>, chatId: string, expectedTier: InferenceTier,

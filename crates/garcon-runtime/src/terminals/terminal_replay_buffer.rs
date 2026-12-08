@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/terminals/terminal-replay-buffer.ts`.
+//! Ports `server/runtime/terminals/terminal-replay-buffer.ts` (TypeScript reference).
 
 use std::collections::VecDeque;
 

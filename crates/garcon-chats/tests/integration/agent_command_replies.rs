@@ -1,6 +1,5 @@
 use std::{
     cell::{Cell, RefCell},
-    process::Stdio,
     rc::Rc,
 };
 
@@ -47,7 +46,7 @@ use garcon_ledger::{
     store::{InitializeViewInput, TranscriptLedgerStore},
 };
 use serde_json::{Value, json};
-use tokio::{io::AsyncWriteExt, process::Command, task::LocalSet};
+use tokio::task::LocalSet;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 const CHAT: &str = "1000000000000001";
@@ -210,33 +209,6 @@ fn rejections(fixture: &Rc<Fixture>) -> AgentCommandRejections {
     )
 }
 
-async fn oracle(input: Value) -> Vec<u8> {
-    let mut child = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/agent-command-replies.ts"
-        ))
-        .env("GARCON_LOG_LEVEL", "silent")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    stdin
-        .write_all(&serde_json::to_vec(&input).unwrap())
-        .await
-        .unwrap();
-    drop(stdin);
-    let output = child.wait_with_output().await.unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output.stdout
-}
-
 #[tokio::test]
 async fn reply_and_rejection_match_original_bytes() {
     LocalSet::new().run_until(async {
@@ -244,7 +216,7 @@ async fn reply_and_rejection_match_original_bytes() {
         let rejections = rejections(&fixture);
         rejections.reject(rejection_source(), candidates());
         tokio::task::yield_now().await;
-        let expected = oracle(json!({ "source": { "chatId": CHAT, "viewId": VIEW, "noticeOrdinal": 2 }, "issues": candidates() })).await;
+        let expected = include_str!("../fixtures/agent-command-rejection.json").trim_end().as_bytes();
         assert_eq!(serde_json::to_vec(&fixture.events.take()).unwrap(), expected);
         rejections.shutdown();
 
@@ -255,7 +227,7 @@ async fn reply_and_rejection_match_original_bytes() {
         let replies = AgentCommandReplies::new(fixture.context());
         let recorded = replies.record(&source, parse_agent_command_outcome(&detail).unwrap()).unwrap();
         replies.deliver(&source, &recorded, &CancellationToken::new()).await;
-        let expected = oracle(json!({ "source": source, "detail": detail })).await;
+        let expected = include_str!("../fixtures/agent-command-reply.json").trim_end().as_bytes();
         assert_eq!(serde_json::to_vec(&fixture.events.take()).unwrap(), expected);
     }).await;
 }

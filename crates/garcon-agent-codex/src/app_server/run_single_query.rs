@@ -1,7 +1,8 @@
-use std::{ffi::OsStr, io, path::Path, process::Stdio};
+use std::{ffi::OsStr, path::Path, process::Stdio};
 
 use garcon_agents_common::lifecycle::process_control::spawn_with_child_path;
 use garcon_agents_common::shared::{
+    private_temp_dir::PrivateTempDir,
     single_query_control::{SingleQueryControlOptions, with_single_query_control},
     single_query_input::capture_single_query_input_failure,
 };
@@ -45,12 +46,8 @@ pub async fn run_single_query(
         signal: options.signal.take(),
         timeout_ms: timeout_ms.as_ref(),
     };
-    with_single_query_control(control, |signal| async move {
-        // Cancellation can drop the wait before the temporary files are removed.
-        tokio::task::spawn_local(async move {
-            run_query_in_directory(prompt, options, signal.token().clone()).await
-        })
-        .await?
+    with_single_query_control(control, |signal| {
+        run_query_in_directory(prompt, options, signal.token().clone())
     })
     .await
 }
@@ -76,14 +73,8 @@ async fn run_query_in_directory(
             &fallback.to_string_lossy()
         }
     };
-    let directory = tokio::task::spawn_blocking(|| {
-        tempfile::Builder::new()
-            .prefix("codex-single-query-")
-            .tempdir()
-            .map(tempfile::TempDir::keep)
-    })
-    .await??;
-    let output_path = directory.join("last-message.txt");
+    let directory = PrivateTempDir::create("codex-single-query-").await?;
+    let output_path = directory.path().join("last-message.txt");
     let result = async {
         let args = exec_args(working_directory, &output_path, &options)?;
         let (stdout, stderr, exit_code) = run_codex_exec(args, &prompt, &options, &signal).await?;
@@ -101,10 +92,8 @@ async fn run_query_in_directory(
         Ok(trim(&message).into())
     }
     .await;
-    match tokio::fs::remove_dir_all(&directory).await {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
-        _ => result,
-    }
+    directory.cleanup().await?;
+    result
 }
 
 fn exec_args(
@@ -185,7 +174,9 @@ async fn run_codex_exec(
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(cfg!(not(unix)));
+            .kill_on_drop(true);
+        #[cfg(unix)]
+        command.process_group(0);
     }) {
         Ok(child) => child,
         Err(error) => {

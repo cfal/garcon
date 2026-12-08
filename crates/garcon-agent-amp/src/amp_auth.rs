@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/amp/src/agents/amp/amp-auth.ts`.
+//! Ports `server-agents/amp/src/agents/amp/amp-auth.ts` (TypeScript reference).
 
 use std::process::Stdio;
 

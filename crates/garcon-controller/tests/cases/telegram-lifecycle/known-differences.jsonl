@@ -1,1 +1,0 @@
-{"fn":"telegramLifecycle","args":[{"scenario":"resolve"}],"result":{"whileHeld":true,"afterAnswer":true,"changes":0,"chatId":"","updateOffset":null},"reason":"Bun keeps getUpdates running after the client disconnects and persists the reply. Rust cancels the long poll before it can admit a recipient or offset write.","approval":"ADR-028 2026-12-02"}

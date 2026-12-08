@@ -15,7 +15,7 @@ use garcon_interface::{
     execution_runtime::{ExecutorAvailability, ExecutorInfo},
     resources::{AgentResourceScope, ExecutorCallOptions, ExecutorResult},
 };
-use garcon_js::{json::Opaque, performance_now_ms, timer_delay};
+use garcon_js::{json::Opaque, performance_now_ms};
 use garcon_link::{
     limits::BULK_ACQUIRE_TIMEOUT_MS,
     rpc::{DEFAULT_RPC_TIMEOUT_MS, ExecutorRpc, RpcCallOptions, RpcTimeout},
@@ -369,7 +369,13 @@ impl RemoteSessions {
                 if let Some(signal) = signal { signal.cancelled().await; } else { pending::<()>().await; }
             } => Err(held_call_cancelled().into()),
             () = async {
-                if wait_ms.is_finite() { sleep(timer_delay(wait_ms)).await; } else { pending::<()>().await; }
+                if wait_ms.is_finite() {
+                    let delay = Duration::try_from_secs_f64(wait_ms.max(0.0) / 1000.0)
+                        .unwrap_or(Duration::MAX);
+                    sleep(delay).await;
+                } else {
+                    pending::<()>().await;
+                }
             } => Err(reconnect_timed_out().into()),
         }
     }

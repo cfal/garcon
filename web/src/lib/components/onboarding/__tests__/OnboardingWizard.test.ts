@@ -170,7 +170,7 @@ describe('OnboardingWizard', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 		const grouping = screen.getByRole('checkbox', { name: 'Project path' });
 		const projectPath = screen.getByRole('checkbox', { name: 'Show project path' });
-		const dockRight = screen.getByRole('checkbox', { name: 'Dock sidebar on the right' });
+		const dockRight = screen.getByRole('checkbox', { name: 'Dock chat sidebar on the right' });
 		await fireEvent.click(projectPath);
 		await fireEvent.click(dockRight);
 		expect(localSettings.sidebarShowProjectPath).toBe(true);

@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/files/file-revision.ts`.
+//! Ports `server/runtime/files/file-revision.ts` (TypeScript reference).
 
 use std::io;
 

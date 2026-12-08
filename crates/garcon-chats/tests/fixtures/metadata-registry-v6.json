@@ -1,0 +1,65 @@
+{
+  "version": 6,
+  "sessions": {
+    "1783725900000200": {
+      "agentId": "codex",
+      "nativeSession": null,
+      "agentOwnershipEpoch": "fixture-epoch",
+      "agentSettingsById": {},
+      "projectPath": "/workspace/project",
+      "tags": [
+        "review",
+        "review",
+        "work"
+      ],
+      "agentSessionId": null,
+      "model": "fixture-model",
+      "apiProviderId": null,
+      "modelEndpointId": null,
+      "modelProtocol": null,
+      "permissionMode": "default",
+      "thinkingMode": "none",
+      "carryOverSegments": [],
+      "nativeSeedReceipt": null,
+      "carryOverMigrationQuarantine": null,
+      "pendingPreambleBoundary": null,
+      "preambleSelection": {
+        "revision": 0,
+        "orderedPreambleIds": []
+      },
+      "parentChatId": null,
+      "lineage": null,
+      "lastReadAt": "2026-07-10T08:00:00.000Z"
+    },
+    "1783725900000201": {
+      "executorId": "3502b645-222b-49d2-ac39-1c91f9fb1174",
+      "agentId": "codex",
+      "nativeSession": null,
+      "agentOwnershipEpoch": "fixture-epoch",
+      "agentSettingsById": {},
+      "projectPath": "/workspace/project",
+      "tags": [
+        "review",
+        "review",
+        "work"
+      ],
+      "agentSessionId": null,
+      "model": "fixture-model",
+      "apiProviderId": null,
+      "modelEndpointId": null,
+      "modelProtocol": null,
+      "permissionMode": "default",
+      "thinkingMode": "none",
+      "carryOverSegments": [],
+      "nativeSeedReceipt": null,
+      "carryOverMigrationQuarantine": null,
+      "pendingPreambleBoundary": null,
+      "preambleSelection": {
+        "revision": 0,
+        "orderedPreambleIds": []
+      },
+      "parentChatId": "1783725900000200",
+      "lineage": null
+    }
+  }
+}

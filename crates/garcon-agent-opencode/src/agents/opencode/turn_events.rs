@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/turn-events.ts`.
+//! Ports `server-agents/opencode/src/agents/opencode/turn-events.ts` (TypeScript reference).
 
 use std::cell::{Ref, RefCell, RefMut};
 use std::cmp::Ordering;

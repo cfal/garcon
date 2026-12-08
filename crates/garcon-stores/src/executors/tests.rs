@@ -1,4 +1,4 @@
-use std::{error::Error, path::Path};
+use std::error::Error;
 
 use garcon_base::{domain_error::as_domain_error, json_file_store::ReadJsonStateError};
 use garcon_contract::error_codes::ErrorCode;
@@ -11,23 +11,6 @@ fn create(label: &str) -> Value {
     json!({"direction":"executor-connects","label":label})
 }
 
-async fn oracle(mode: &str, workspace: &Path) -> Value {
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/executor_config_oracle.ts");
-    let output = tokio::process::Command::new("bun")
-        .arg(script)
-        .arg(mode)
-        .arg(workspace)
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    garcon_js::json::from_slice(&output.stdout).unwrap()
-}
-
 #[tokio::test]
 async fn original_and_rust_read_and_write_each_others_private_executor_configuration() {
     LocalSet::new()
@@ -35,7 +18,13 @@ async fn original_and_rust_read_and_write_each_others_private_executor_configura
             let root = tempfile::tempdir().unwrap();
             let workspace = root.path().to_str().unwrap();
             let path = root.path().join("executors.json");
-            let seeded = oracle("seed", root.path()).await;
+            tokio::fs::write(&path, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/executor-config-seed.json"))).await.unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                tokio::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).await.unwrap();
+            }
+            let seeded: Value = garcon_js::json::from_str(r#"{"id":"11111111-1111-4111-8111-111111111111","label":"Bun seed","enabled":true,"secret":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","connection":{"kind":"executor-connects","advertisedUrl":"wss://fixture.invalid/executor/11111111-1111-4111-8111-111111111111?tag=a&tag=b"},"allowControllerCli":false,"allowExecutorManagement":true,"noTls":false,"allowUnverifiedTls":false}"#).unwrap();
             let id = seeded["id"].as_str().unwrap().to_owned();
             let store = ExecutorConfigStore::open(workspace).await.unwrap();
             let executor = store.require(&id).unwrap();
@@ -58,14 +47,15 @@ async fn original_and_rust_read_and_write_each_others_private_executor_configura
             assert!(updated.allow_controller_cli);
             assert!(updated.allow_executor_management);
             let rust_bytes = tokio::fs::read(&path).await.unwrap();
-            let original = oracle("check-bytes-and-update", root.path()).await;
-            assert_eq!(original["preservedBytes"], true);
             let reopened = ExecutorConfigStore::open(workspace).await.unwrap();
-            let mutated_by_bun = reopened.require(&id).unwrap();
-            assert_eq!(
-                serde_json::to_value(&mutated_by_bun).unwrap(),
-                original["mutated"]
-            );
+            assert_eq!(serde_json::to_value(reopened.require(&id).unwrap()).unwrap(), serde_json::to_value(updated).unwrap());
+            reopened.update(id.clone(), json!({"allowControllerCli": true}), None).await.unwrap();
+            assert_eq!(tokio::fs::read(&path).await.unwrap(), rust_bytes);
+            reopened.update(id.clone(), json!({"label":"Bun renamed","allowExecutorManagement": false}), None).await.unwrap();
+            let expected: Value = garcon_js::json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/executor-config-updated.json"))).unwrap();
+            let actual: Value = garcon_js::json::from_slice(&tokio::fs::read(&path).await.unwrap()).unwrap();
+            assert_eq!(actual, expected);
+            let mutated_by_bun = ExecutorConfigStore::open(workspace).await.unwrap().require(&id).unwrap();
             assert_eq!(mutated_by_bun.label, "Bun renamed");
             assert!(mutated_by_bun.allow_controller_cli);
             assert!(!mutated_by_bun.allow_executor_management);

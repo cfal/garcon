@@ -35,7 +35,7 @@ use garcon_interface::{
 };
 use garcon_js::{Clock, ManualClock};
 use serde_json::{Value, json};
-use tokio::{process::Command, sync::Notify, task::LocalSet, time::timeout};
+use tokio::{sync::Notify, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
 
 const CUSTOM_MODEL: &str = "custom:Symbolic-0";
@@ -135,11 +135,9 @@ async fn starts_only_with_a_native_transcript_and_resumes_after_the_process_exit
                 assert!(matches!(&rows[3], AgentRuntimeEvent::RunEnded { outcome: ProviderRunOutcome::Finished { final_response: Some(AgentFinalResponse::Text { text }) }, .. } if text == "Reply: continued"));
             }
 
-            let original = Command::new("bun").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracles/history.ts")).arg(&path).output().await.unwrap();
-            assert!(original.status.success(), "{}", String::from_utf8_lossy(&original.stderr));
             let history = load_factory_chat_messages(&path, None, true).await.unwrap();
             let history: Vec<_> = history.into_iter().map(|row| row.value).collect();
-            assert_eq!(serde_json::to_vec(&history).unwrap(), original.stdout);
+            assert_eq!(serde_json::to_string(&history).unwrap(), r#"[{"timestamp":"2000-01-01T00:00:00.000Z","content":"Reply: continued","type":"assistant-message"}]"#);
             runtime.shutdown().await.unwrap();
         }).await.unwrap();
     }).await;
@@ -979,16 +977,6 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
         let root = tempfile::tempdir().unwrap();
         // The name is nowhere on the PATH of a test machine.
         let missing = "garcon-factory-missing-4e8b1d";
-        let original = Command::new("bun")
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracles/missing-binary.ts"))
-            .arg(missing)
-            .arg(root.path())
-            .output()
-            .await
-            .unwrap();
-        assert!(original.status.success(), "{}", String::from_utf8_lossy(&original.stderr));
-        let original: Value = garcon_js::json::from_slice(&original.stdout).unwrap();
-
         let host = conformance_host("factory", root.path()).unwrap();
         let config = Rc::new(create_factory_config(Rc::new(Environment {
             binary: missing.to_owned(),
@@ -1006,13 +994,15 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
         let running = runtime.running_sessions();
         runtime.shutdown().await.unwrap();
 
-        assert_eq!(
-            json!({ "reports": reports, "events": event_types(&events.borrow()) }),
-            original
-        );
         let not_found = format!("Executable not found in $PATH: \"{missing}\"");
-        assert_eq!(original["reports"][0]["failure"], not_found);
-        assert_eq!(original["reports"][1]["failure"], not_found);
+        assert_eq!(
+            reports,
+            json!([
+                {"label": "single query", "failure": not_found},
+                {"label": "start", "failure": not_found}
+            ])
+        );
+        assert!(events.borrow().is_empty());
         assert!(running.is_empty());
     }).await;
 }

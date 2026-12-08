@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/direct/strip-think-blocks.ts`.
+//! Ports `server-agents/common/src/direct/strip-think-blocks.ts` (TypeScript reference).
 
 use std::sync::LazyLock;
 

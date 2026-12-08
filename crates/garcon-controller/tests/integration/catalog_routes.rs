@@ -42,7 +42,7 @@ const CATALOG_INVALIDATIONS: &[EventKey] = &[
     EventKey::PreamblesInvalidated,
 ];
 
-async fn controller(root: &Path) -> Controller {
+pub(super) async fn controller(root: &Path) -> Controller {
     let mut config = catalog_config(root);
     config.auth_disabled = true;
     Controller::start_without_local(config).await.unwrap()
@@ -126,11 +126,16 @@ fn catalog_config(root: &Path) -> ServerConfig {
     .unwrap()
 }
 
-fn client_addr(controller: &Controller) -> SocketAddr {
+pub(super) fn client_addr(controller: &Controller) -> SocketAddr {
     ([127, 0, 0, 1], controller.address.port()).into()
 }
 
-async fn request(address: SocketAddr, method: &str, path: &str, payload: Value) -> (u16, Value) {
+pub(super) async fn request(
+    address: SocketAddr,
+    method: &str,
+    path: &str,
+    payload: Value,
+) -> (u16, Value) {
     let (status, _, body) = request_with_headers(address, method, path, payload, "").await;
     (status, body)
 }
@@ -179,7 +184,7 @@ async fn exchange_http(
     (status, header.to_owned(), body.to_owned())
 }
 
-async fn subscription(address: SocketAddr) -> TcpStream {
+pub(super) async fn subscription(address: SocketAddr) -> TcpStream {
     let mut stream = TcpStream::connect(address).await.unwrap();
     stream.write_all(b"GET /ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n").await.unwrap();
     let mut head = Vec::new();
@@ -189,17 +194,7 @@ async fn subscription(address: SocketAddr) -> TcpStream {
     assert!(head.starts_with(b"HTTP/1.1 101 "));
 
     // Hyper sends 101 before the socket task registers the peer for broadcasts.
-    let payload = br#"{"type":"ws-ping","clientRequestId":"catalog-ready"}"#;
-    let mask = [1, 2, 3, 4];
-    let mut ping = vec![0x81, 0x80 | u8::try_from(payload.len()).unwrap()];
-    ping.extend(mask);
-    ping.extend(
-        payload
-            .iter()
-            .enumerate()
-            .map(|(index, byte)| byte ^ mask[index % 4]),
-    );
-    stream.write_all(&ping).await.unwrap();
+    ping(&mut stream, "catalog-ready").await;
     let ServerWsMessage::Session(SessionWsMessage::WsPong(pong)) =
         next_event(&mut stream, &[EventKey::WsPong]).await
     else {
@@ -207,6 +202,21 @@ async fn subscription(address: SocketAddr) -> TcpStream {
     };
     assert_eq!(pong.client_request_id, "catalog-ready");
     stream
+}
+
+pub(super) async fn ping(stream: &mut TcpStream, id: &str) {
+    let payload = json!({"type":"ws-ping","clientRequestId":id}).to_string();
+    let mask = [1, 2, 3, 4];
+    let mut ping = vec![0x81, 0x80 | u8::try_from(payload.len()).unwrap()];
+    ping.extend(mask);
+    ping.extend(
+        payload
+            .as_bytes()
+            .iter()
+            .enumerate()
+            .map(|(index, byte)| byte ^ mask[index % 4]),
+    );
+    stream.write_all(&ping).await.unwrap();
 }
 
 async fn event(socket: &mut TcpStream) -> ServerWsMessage {
@@ -222,7 +232,7 @@ async fn event(socket: &mut TcpStream) -> ServerWsMessage {
     parse_server_ws_message(&value).unwrap().unwrap()
 }
 
-async fn next_event(socket: &mut TcpStream, keys: &[EventKey]) -> ServerWsMessage {
+pub(super) async fn next_event(socket: &mut TcpStream, keys: &[EventKey]) -> ServerWsMessage {
     loop {
         let received = event(socket).await;
         if keys.contains(&received.event_key()) {
@@ -231,7 +241,7 @@ async fn next_event(socket: &mut TcpStream, keys: &[EventKey]) -> ServerWsMessag
     }
 }
 
-async fn read_json(path: &Path) -> Value {
+pub(super) async fn read_json(path: &Path) -> Value {
     garcon_js::json::from_slice(&fs::read(path).await.unwrap()).unwrap()
 }
 

@@ -3,6 +3,7 @@ use std::{io, rc::Rc};
 use futures::future::LocalBoxFuture;
 use garcon_base::{
     errors::{ErrorInput, NamedError, has_node_error_code},
+    event_loop::EventLoopSteps,
     file_stat::FileIdentity,
 };
 use garcon_interface::resources::ExecutorResult;
@@ -94,13 +95,41 @@ const READ_CHUNK_BYTES: usize = 64 * 1024;
 const WRITE_BATCH_BYTES: usize = 1024 * 1024;
 
 pub async fn fork_jsonl_transcript(request: ForkJsonlRequest) -> ExecutorResult<ForkJsonlOutcome> {
-    fork_jsonl_transcript_with(request, &SystemClock, || uuid::Uuid::new_v4().to_string()).await
+    fork_jsonl_transcript_stepped(request, &mut EventLoopSteps::new("fork-jsonl")).await
+}
+
+pub(super) async fn fork_jsonl_transcript_stepped(
+    request: ForkJsonlRequest,
+    steps: &mut EventLoopSteps,
+) -> ExecutorResult<ForkJsonlOutcome> {
+    fork_jsonl_transcript_inner(
+        request,
+        &SystemClock,
+        || uuid::Uuid::new_v4().to_string(),
+        steps,
+    )
+    .await
 }
 
 pub async fn fork_jsonl_transcript_with(
     request: ForkJsonlRequest,
     clock: &dyn Clock,
     new_session_id: impl FnOnce() -> String,
+) -> ExecutorResult<ForkJsonlOutcome> {
+    fork_jsonl_transcript_inner(
+        request,
+        clock,
+        new_session_id,
+        &mut EventLoopSteps::new("fork-jsonl"),
+    )
+    .await
+}
+
+async fn fork_jsonl_transcript_inner(
+    request: ForkJsonlRequest,
+    clock: &dyn Clock,
+    new_session_id: impl FnOnce() -> String,
+    steps: &mut EventLoopSteps,
 ) -> ExecutorResult<ForkJsonlOutcome> {
     let context = ForkTranscriptEntryContext {
         source_agent_session_id: request.source_agent_session_id.clone(),
@@ -121,7 +150,7 @@ pub async fn fork_jsonl_transcript_with(
             ]))
         }
     });
-    let result = fork_into_target(&request, &context, &mut target).await;
+    let result = fork_into_target(&request, &context, &mut target, steps).await;
     if result.is_err() {
         target.remove().await;
     }
@@ -132,11 +161,12 @@ async fn fork_into_target(
     request: &ForkJsonlRequest,
     context: &ForkTranscriptEntryContext,
     target: &mut TargetWriter<impl Fn() -> ExecutorResult<String>>,
+    steps: &mut EventLoopSteps,
 ) -> ExecutorResult<ForkJsonlOutcome> {
     let SourceRead { entries, digest } = if request.cutoff_line.is_none() {
-        read_whole_session(request, context, target).await?
+        read_whole_session(request, context, target, steps).await?
     } else {
-        read_retained_prefix(request, context, target).await?
+        read_retained_prefix(request, context, target, steps).await?
     };
     let transformed = if let Some(transform) = &request.transform_entries {
         Some(
@@ -161,11 +191,12 @@ async fn fork_into_target(
             return Err("Only whole-session JSONL forks can remain unmaterialized".into());
         }
         target.remove().await;
-        verify_source(request, &digest).await?;
+        verify_source(request, &digest, steps).await?;
         return Ok(ForkJsonlOutcome::Unmaterialized);
     }
     let expected_semantic_digest = if let Some(transformed) = transformed {
         for value in transformed.entries {
+            steps.next().await;
             let serialized = garcon_js::json::to_string(&value).map_err(|_| {
                 format!(
                     "Fork transcript transformer returned a non-JSON value for {}",
@@ -179,7 +210,7 @@ async fn fork_into_target(
         None
     };
     let native_path = target.finish().await?;
-    verify_source(request, &digest).await?;
+    verify_source(request, &digest, steps).await?;
     Ok(ForkJsonlOutcome::Materialized {
         agent_session_id: context.target_agent_session_id.clone(),
         native_path,
@@ -248,6 +279,7 @@ async fn read_whole_session(
     request: &ForkJsonlRequest,
     context: &ForkTranscriptEntryContext,
     target: &mut TargetWriter<impl Fn() -> ExecutorResult<String>>,
+    steps: &mut EventLoopSteps,
 ) -> ExecutorResult<SourceRead> {
     let transforms = request.transform_entries.is_some();
     let mut entries = ForkEntries::new(transforms);
@@ -268,6 +300,7 @@ async fn read_whole_session(
     let mut empty = 0;
     let mut incomplete = None;
     while lines.advance().await? {
+        steps.next().await;
         hash.add(&lines);
         let text = String::from_utf8_lossy(&lines.bytes);
         let parsed = parse_first_jsonl_value(&text);
@@ -283,6 +316,7 @@ async fn read_whole_session(
         }
         if !transforms {
             for _ in 0..empty {
+                steps.next().await;
                 target.line("").await?;
             }
         }
@@ -315,6 +349,7 @@ async fn read_retained_prefix(
     request: &ForkJsonlRequest,
     context: &ForkTranscriptEntryContext,
     target: &mut TargetWriter<impl Fn() -> ExecutorResult<String>>,
+    steps: &mut EventLoopSteps,
 ) -> ExecutorResult<SourceRead> {
     let count = retained_line_count(request)?;
     let transforms = request.transform_entries.is_some();
@@ -324,6 +359,7 @@ async fn read_retained_prefix(
     let mut incomplete = None;
     let mut lines = PhysicalLines::new(File::open(&request.source_path).await?, None);
     while lines.advance().await? {
+        steps.next().await;
         if lines.number > count && !transforms {
             break;
         }
@@ -414,9 +450,13 @@ fn project(
     }
 }
 
-async fn verify_source(request: &ForkJsonlRequest, expected: &SourceDigest) -> ExecutorResult<()> {
+async fn verify_source(
+    request: &ForkJsonlRequest,
+    expected: &SourceDigest,
+    steps: &mut EventLoopSteps,
+) -> ExecutorResult<()> {
     if request.cutoff_line.is_none() {
-        return verify_whole_session_prefix(request, expected).await;
+        return verify_whole_session_prefix(request, expected, steps).await;
     }
     let line_count = retained_line_count(request)?;
     let file =
@@ -433,6 +473,7 @@ async fn verify_source(request: &ForkJsonlRequest, expected: &SourceDigest) -> E
     let mut hash = PrefixHash::default();
     let mut retained = 0;
     while lines.advance().await? && lines.number <= line_count {
+        steps.next().await;
         hash.add(&lines);
         retained = lines.number;
     }
@@ -450,6 +491,7 @@ async fn verify_source(request: &ForkJsonlRequest, expected: &SourceDigest) -> E
 async fn verify_whole_session_prefix(
     request: &ForkJsonlRequest,
     expected: &SourceDigest,
+    steps: &mut EventLoopSteps,
 ) -> ExecutorResult<()> {
     let mut file = match File::open(&request.source_path).await {
         Ok(file) => file.take(expected.byte_length),
@@ -471,6 +513,7 @@ async fn verify_whole_session_prefix(
         if read == 0 {
             break;
         }
+        steps.next().await;
         hash.update(&buffer[..read]);
         length += read as u64;
     }
@@ -660,3 +703,77 @@ fn source_changed_during_read(before: FileIdentity, after: FileIdentity) -> bool
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod loop_tests {
+    use std::cell::Cell;
+
+    use futures::FutureExt;
+    use tokio::task::{LocalSet, spawn_local};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn yields_between_buffered_rewrites_when_the_shared_budget_is_spent() {
+        const SOURCE: &str = "{\"entry\":1}\n{\"entry\":2}\n";
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("source.jsonl");
+        fs::write(&path, SOURCE).await.unwrap();
+        LocalSet::new()
+            .run_until(async {
+                let now = Rc::new(Cell::new(0.0));
+                let progressed = Rc::new(Cell::new(false));
+                let first = Cell::new(true);
+                let mut steps = EventLoopSteps::with_clock("fork-jsonl", {
+                    let now = now.clone();
+                    move || now.get()
+                });
+                let result = fork_jsonl_transcript_inner(
+                    ForkJsonlRequest {
+                        source_path: path.to_string_lossy().into_owned(),
+                        source_agent_session_id: "source".into(),
+                        cutoff_line: None,
+                        allow_unmaterialized_whole_session: false,
+                        leading_line_count: None,
+                        retained_message_counts: IndexMap::new(),
+                        rewrite_entry: Some(Rc::new(move |_, _| {
+                            if first.replace(false) {
+                                now.set(15.0);
+                                let progressed = progressed.clone();
+                                spawn_local(async move { progressed.set(true) });
+                            } else {
+                                assert!(
+                                    progressed.get(),
+                                    "a buffered rewrite starved a ready task"
+                                );
+                            }
+                            Ok(ForkEntryRewrite::Unchanged)
+                        })),
+                        transform_entries: Some(Rc::new(|input| {
+                            async move {
+                                Ok(ForkTranscriptTransformResult {
+                                    entries: input.selected_entries,
+                                    expected_semantic_digest: None,
+                                })
+                            }
+                            .boxed_local()
+                        })),
+                        create_target_path: None,
+                    },
+                    &SystemClock,
+                    || "target".into(),
+                    &mut steps,
+                )
+                .await
+                .unwrap();
+                assert!(matches!(result, ForkJsonlOutcome::Materialized { .. }));
+                assert_eq!(
+                    fs::read_to_string(directory.path().join("target.jsonl"))
+                        .await
+                        .unwrap(),
+                    SOURCE
+                );
+            })
+            .await;
+    }
+}

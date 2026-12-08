@@ -707,7 +707,7 @@ async fn loads_already_read_metadata_when_permission_repair_fails() {
         .run_until(async {
             let f = Fixture::open().await;
             assert!(
-                Command::new("mkfifo")
+                std::process::Command::new("mkfifo")
                     .arg(&f.path)
                     .status()
                     .unwrap()

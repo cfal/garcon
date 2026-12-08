@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/chats/artificial-native-path.ts`.
+//! Ports `server-agents/common/src/chats/artificial-native-path.ts` (TypeScript reference).
 
 use serde::Serialize;
 use serde_json::Value;

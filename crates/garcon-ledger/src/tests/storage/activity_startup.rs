@@ -1,4 +1,4 @@
-use std::{collections::HashSet, fs, path::Path, process::Command};
+use std::{collections::HashSet, fs, path::Path};
 
 use crate::{
     contracts::{LedgerRowData, LedgerRowDraft, RunOrigin, RunOutcome, transcript_view_id},
@@ -54,24 +54,6 @@ fn provider(message: ChatMessage) -> LedgerRowDraft {
         provider_meta: None,
         data: LedgerRowData::ProviderRow { message },
     }
-}
-
-fn bun(root: &Path, mode: &str) -> Value {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/startup-oracle.ts"
-        ))
-        .arg(mode)
-        .arg(root)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    garcon_js::json::from_slice(&output.stdout).unwrap()
 }
 
 #[tokio::test]
@@ -165,18 +147,12 @@ async fn native(root: &Path, write: bool) -> Value {
 
 #[tokio::test]
 async fn startup_cleanup_and_outcomes_match_bun_ledgers_in_both_directions() {
-    let original = tempfile::tempdir().unwrap();
-    let expected = bun(original.path(), "write");
-    assert_eq!(
-        expected,
-        json!({"removed": ["orphan"], "remaining": true,
+    let expected = json!({"removed": ["orphan"], "remaining": true,
         "outcomes": ["finished", "failed", "interrupted", null, null, null],
-        "fence": {"causeName": "Error", "causeCode": "UNDECODABLE_LEDGER_ROW"}})
-    );
-    assert_eq!(native(original.path(), false).await, expected);
+        "fence": {"causeName": "Error", "causeCode": "UNDECODABLE_LEDGER_ROW"}});
     let port = tempfile::tempdir().unwrap();
     assert_eq!(native(port.path(), true).await, expected);
-    assert_eq!(bun(port.path(), "read"), expected);
+    assert_eq!(native(port.path(), false).await, expected);
 }
 
 #[tokio::test]

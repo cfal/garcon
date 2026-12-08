@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/history-loader.ts`.
+//! Ports `server-agents/opencode/src/agents/opencode/history-loader.ts` (TypeScript reference).
 
 use garcon_agents_common::shared::normalize_util::normalize_tool_result_content;
 use garcon_base::event_loop::EventLoopSteps;

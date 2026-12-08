@@ -1,0 +1,421 @@
+{
+  "argv-help": {
+    "mode": "argv-help",
+    "stdout": "Usage:\n  garcon-cli [connection options] schedule <list|show|history|create|update|enable|disable|delete> [schedule-id] [options]\n  garcon-cli [connection options] executor <list|show|create|update|enable|disable|delete|connection|wait|providers|assign-provider|unassign-provider> [executor-id] [options]\n  garcon-cli [connection options] ticket <create|list|read|update|claim|release|close|reopen|comment|comment-edit|comment-delete|link|unlink|history> [ticket-id] [options]\n  garcon-cli [options] start [--parent <chat-id>] [--no-preamble | --preamble <id>...] [--json] [--message-title <title>] [--message-style <info|notice|error|custom>] [--collapsible] <prompt>\n  garcon-cli [options] start-async [--parent <chat-id>] [--no-preamble | --preamble <id>...] [--json] [--message-title <title>] [--message-style <info|notice|error|custom>] [--collapsible] <prompt>\n  garcon-cli [options] resume <chat-id> [--json] [--message-title <title>] [--message-style <info|notice|error|custom>] [--collapsible] <prompt>\n  garcon-cli [options] resume-async <chat-id> [--allow-steer] [--json] [--message-title <title>] [--message-style <info|notice|error|custom>] [--collapsible] <message>\n  garcon-cli [connection options] fork <source-chat-id> [--allow-handoff-fork] [--json] [<message>|-]\n  garcon-cli [connection options] fork-async <source-chat-id> [--allow-handoff-fork] [--json] <message|->\n  garcon-cli [options] list <resource>\n  garcon-cli [options] stop <chat-id> [--json]\n  garcon-cli [connection options] permission-decision <chat-id> <occurrence-id> <allow|deny> --run <run-id> --server-instance <instance-id> [--json]\n  garcon-cli [connection options] permission-answer <chat-id> <occurrence-id> --answers <json> --run <run-id> --server-instance <instance-id> [--json]\n  garcon-cli [connection options] archive|unarchive|pin|unpin <chat-id> [--json]\n  garcon-cli [connection options] rename <chat-id> <title> [--json]\n  garcon-cli [connection options] set-tags <chat-id> (--tag <tag>... | --clear) [--json]\n  garcon-cli [connection options] set-parent <chat-id> (<parent-chat-id> | --clear) [--json]\n  garcon-cli [connection options] add-row <chat-id> (--type <info|notice|error> | --color <light[,dark]>) [--title <title>] [--markdown] [--collapsible] [--json] <content>\n  garcon-cli [connection options] status <chat-id> [--messages <count>] [--json]\n  garcon-cli [connection options] chats [--filter <expression>] [--limit <count>] [--offset <count>] [--json]\n  garcon-cli [connection options] search <query> [--filter <expression>] [--sort <relevance|activity|created>] [--limit <count>] [--offset <count>] [--snippets <count>] [--json]\n  garcon-cli [connection options] transcript-search <enable|disable|rebuild|status> [--json]\n  garcon-cli [connection options] read <chat-id> <ordinal> [-B <count>] [-A <count>] [--include <category>]... [--transcript-view-id <id>] [--json]\n  garcon-cli [connection options] wait <chat-id> --turn <turn-id> [--json]\n  garcon-cli [connection options] export <chat-id> [--format <markdown|xml>] [--exclude <category>]... [--output <path>] [--force]\n  garcon-cli [connection options] handoff <chat-id> [--context-window-size <tokens>] [--output <path>] [--force]\n  garcon-cli [connection options] lookup-native-session <native-session-id> [--agent <agent-id>]\n\nstart and resume wait for the accepted turn. start-async and resume-async return after acceptance.\nfork creates a whole-chat fork. With a message it atomically creates the fork and\nstarts its first turn; fork-async returns after that turn is accepted.\nThe selected permission mode may allow the agent to edit files and run tools.\nresume-async inherits the chat's saved execution settings, so it may edit files\nor run tools. Use - as the message to read UTF-8 text from stdin. stop uses the same command as the SPA\nStop button and interrupts the active turn. If queued messages exist, stop\npauses the queue; resume it in Garcon before sending a new direct turn.\nadd-row appends one durable presentation-only CLI row to chat history.\nIt never sends, queues, or exposes the row to the agent.\nexport writes the complete untruncated transcript as Markdown or XML. Exclusions\napply to top-level entries; tool calls embedded in permission entries remain.\nhandoff creates a read-only XML projection for another model to summarize. It\ncreates no chat, changes no agent or owner, starts no run, and appends nothing.\nLookup the Garcon chat associated with a native agent session ID.\nMessage presentation is not sent as prompt text. A message title without a style\nuses notice; a style without a title displays its CLI label. --color selects custom styling.\n--collapsible starts the CLI-authored body collapsed without requiring a style.\nOrdinary restart, replay, shares, and frozen forks preserve it. Native-history\nReload and provider-native fork segments may drop Garcon-only presentation.\n\nSchedule management:\n  list|show <id> [--json]        Full definitions and collection revision (list takes no ID)\n  history [id] [--limit 1..200] [--json]  Recent dispatches, not agent completion; cleared on restart\n  create --definition <json|-> [--expected-revision N] [--json]\n  update <id> --definition <json|-> --expected-revision N [--json]\n  enable|disable|delete <id> --expected-revision N [--json]\n  Definitions use minute-aligned UTC timestamps and complete existing-chat or new-chat targets.\n  New-chat targets require explicit executorId and an absolute executor-local projectPath.\n  Use --definition - for bounded UTF-8 stdin. Updates replace one definition and preserve its pause.\n  No automatic mutation retries; inspect schedules after an unknown outcome. Pausing does not stop claimed work.\n  History retains the latest 200 workspace dispatches in memory (default limit 50).\n\nExecutor management:\n  list|show <id> [--json]        Redacted configuration and readiness (list takes no ID)\n  create --label <text> --direction executor-connects [--advertise-url <public-ws-url>] [--json]\n  create --label <text> --direction controller-connects --connection-url <url|-> [--json]\n  update <id> [--label <text>] [access flags] [connection flags] [--json]\n  enable|disable|delete <id> [--json]\n  connection <id> [--output <new-file> | --json]  Explicit credential reveal\n  wait <id> --ready [--timeout <1..3600 seconds>] [--json]\n  providers [--json]            Existing provider IDs and assigned executors\n  assign-provider|unassign-provider <id> --provider <profile-id> [--json]\n  Access flags: --allow-controller-cli true|false, --allow-executor-management true|false.\n  Creation accepts --no-tls true|false and --allow-unverified-tls true|false.\n  Connection updates require --direction, --connection-url and --no-tls true|false;\n  --allow-unverified-tls true|false applies only to outbound TLS connections.\n  --advertise-url overrides the controller public URL and may contain {executorId}.\n  Gateway requests without an override require GARCON_PUBLIC_URL / --public-url on the controller.\n  --connection-url - reads the credential from stdin. Ordinary output never reveals credentials.\n  Remote administration requires both CLI grants. Self-disruptive changes require another origin.\n  No automatic mutation retries. After an uncertain result, inspect configuration before retrying.\n\nTicket management:\n  create --title <text> [--description <text> | --stdin] [--project <text>]\n    [--cwd <directory>] [--priority <0|1|2|3>] [--label <text>...] [--assignee <owner>] [--parent-id <G-n>]\n  list [--project <text>] [--query <text>] [--status <open|in-progress|in-review|closed>]\n    [--ready] [--include-closed] [--priority <0|1|2|3>] [--label <text>] [--assignee <owner>]\n    [--limit <1..100>] [--before-number <n> --expected-collection-revision <n>]\n  read <G-n> [--include-description <true|false>] [--comment-limit <0..100>]\n    [--before-comment-sequence <n> --expected-collection-revision <n>]\n  history <G-n> [--limit <1..100>] [--before-sequence <n>]\n  update <G-n> --expected-revision <n> --patch <JSON object>\n  claim|release|reopen <G-n> --expected-revision <n>\n  close <G-n> --expected-revision <n> [--resolution <done|canceled>] [--comment <text> | --stdin]\n  comment <G-n> (--body <text> | --stdin)\n  comment-edit <G-n> --comment-id <uuid> --expected-revision <n> (--body <text> | --stdin)\n  comment-delete <G-n> --comment-id <uuid> --expected-revision <n>\n  link|unlink <G-n> --expected-revision <n> --target-id <G-n> --target-revision <n> --link-kind <blocks|related>\n  Every verb accepts --json. Mutations accept --from-chat <chat-id> as declared attribution.\n  Owners: chat:<id>, user:<ownerKey>, or unassigned. User keys do not change with login names.\n  Read before editing to obtain revisions.\n  New create defaults to the shared repository or folder path; --project is an arbitrary string.\n  Mutations print a retry connection prefix and identity before POST. Keep the same operation/body and paired\n  --request-id <uuid> --expected-store-id <uuid>; create retries also require the printed --project.\n  No automatic retries. Comment removal preserves prior versions in activity history.\n\nList resources:\n  agents\n  preambles                 Lists IDs, titles, enabled state, and scope\n  providers                 Optionally filter with --agent or --provider\n  endpoints                 Requires --provider; optionally filter with --agent or --endpoint\n  models                    Requires --agent; optionally filter with --provider and --endpoint\n  permissions               Requires --agent\n  reasoning-efforts         Requires --agent\n\nChat research:\n  chats filters the complete visible metadata snapshot and sorts by activity.\n  search performs paged lexical transcript search; quoted phrases are adjacent,\n  while separate terms may match different entries in the same chat.\n  Punctuation-bearing terms such as #731 and src/file.ts match literally,\n  case-insensitively; ordinary unquoted words retain prefix matching.\n  read shows bounded context around one durable ordinal. It defaults to the\n  conversation spine; use --include tools for tool calls and results.\n  Search coverage warnings are diagnostics. A truncated or partially indexed\n  result cannot establish that no other matching chat exists.\n  Metadata filters include exact id:<chat-id>, delegation parent:<chat-id>, and\n  lineage source:<chat-id>, plus\n  created-before/after and updated-before/after. Date-only values use midnight\n  UTC; timestamps require an RFC3339 timezone. updated means transcript/list\n  activity, not title, tag, pin, or archive modification time.\n\nOptions:\n  --config-dir <path>          Garcon config root (default: ~/.garcon)\n  --runtime <role>             auto, controller, or executor (default: auto)\n  --server <url>               Assert the selected runtime's exact URL\n  --executor <local|uuid>      Execution target for start, scoped lists, or native-session lookup\n  --cwd <path>                 Project directory for a new chat (default: current directory)\n  --parent <chat-id>           Record an existing parent for a new delegated chat\n  --no-preamble               Disable all preambles for this new chat\n  --preamble <id>             Select a preamble by UUID in order; repeatable\n  --agent <id>                 Agent ID; required for a new chat and scoped lists, optional for native-session lookup\n  --provider <id|name>          Configured API provider ID or exact unique name\n  --endpoint <id>              Endpoint ID within --provider\n  --model <id>                 Model value or raw model; required for a new chat\n  --permissions <mode>         Permission mode: default, acceptEdits, manualBypass, bypassPermissions, plan\n  --reasoning-effort <mode>    Reasoning effort: none, low, medium, high, xhigh, max, ultra\n  --title <title>              Set a new-chat title or add-row heading\n  --message-title <title>      Add a heading to this conversational CLI user message\n  --message-style <style>      Style this CLI user message: info, notice, error, or custom\n  --color <light[,dark]>       Custom six-digit hex accent; one value applies to both themes\n  --tag <name>                 Add a tag; repeatable. New chats always receive cli\n  --allow-steer                With resume-async, steer the active turn when busy; never queues\n  --allow-handoff-fork         Allow a frozen-ledger fork when native forking is unavailable\n  --run <run-id>               Exact permission request run fence\n  --server-instance <id>       Exact permission request server-instance fence\n  --answers <json>             Structured question answers as typed JSON rows\n  --clear                      Clear all tags (set-tags) or the delegation parent (set-parent)\n  --messages <count>           Status transcript entries, 0-200 (default: 10)\n  --turn <turn-id>             Exact accepted turn to wait for\n  --type <style>               Add-row style: info, notice, error, or custom\n  --markdown                   Render add-row content as Markdown\n  --collapsible                Start this CLI-authored content collapsed\n  --format <markdown|xml>      Transcript export format (default: markdown)\n  --exclude <category>         Export exclusion; repeatable or comma-separated:\n                               tool-calls, tool-results, reasoning, permissions, diagnostics, handoffs; tools excludes calls and results\n  --filter <expression>        Chat metadata filter expression\n  --sort <mode>                Search ordering: relevance, activity, created\n  --limit <count>              chats/search page size, 1-100\n  --offset <count>             chats/search page offset\n  --snippets <count>           Search snippets per chat, 1-3\n  -B, --before-context <count> Read entries before the anchor, 0-100 (default: 5)\n  -A, --after-context <count>  Read entries after the anchor, 0-100 (default: 5)\n  --include <category>         Read category; repeatable or comma-separated:\n                               tool-calls, tool-results, reasoning, permissions, diagnostics, handoffs; tools includes calls and results\n  --transcript-view-id <id>    Require the read anchor to remain in this transcript view\n  --context-window-size <tokens>\n                               Context window of the model that will read the\n                               handoff artifact (default: 500000). Garcon limits\n                               the artifact to 75% of this token capacity using\n                               an estimate; token usage varies by model.\n  --output <path>              Write export or handoff artifact atomically to a file\n  --force                      Replace an existing export or handoff output file\n  --json                       Print supported command results as JSON\n  --help                       Show this help\n  --version                    Show the Garcon version\n\nUse a single - as the prompt to read UTF-8 text from stdin.\nFlags override GARCON_CONFIG_DIR and GARCON_RUNTIME, then defaults apply.\nauto selects the newer startedAt when both runtime files exist, with a stderr warning.\nWorkspace options belong only to the controller. Runtime failures never switch roles.\n--executor changes the execution target, not the authenticated origin. Cross-executor\nstarts require an explicit absolute --cwd on that target; it is sent unchanged.\nExisting-chat commands retain their owner and reject --executor. Preambles are workspace-scoped.\nUse -- before prompt text that begins with an option-like token.\nThe cli tag records creation through garcon-cli; resume, resume-async, and stop never add it.\n",
+    "stderr": "",
+    "status": 0,
+    "targetRequests": [],
+    "redirected": 0,
+    "proxyRequests": 0
+  },
+  "argv-version": {
+    "mode": "argv-version",
+    "stdout": "0.4.2\n",
+    "stderr": "",
+    "status": 0,
+    "targetRequests": [],
+    "redirected": 0,
+    "proxyRequests": 0
+  },
+  "argv-empty": {
+    "mode": "argv-empty",
+    "stdout": "",
+    "stderr": "arguments: a command is required\n",
+    "status": 2,
+    "targetRequests": [],
+    "redirected": 0,
+    "proxyRequests": 0
+  },
+  "argv-invalid-runtime": {
+    "mode": "argv-invalid-runtime",
+    "stdout": "",
+    "stderr": "arguments: --runtime / GARCON_RUNTIME must be auto, controller, or executor\n",
+    "status": 2,
+    "targetRequests": [],
+    "redirected": 0,
+    "proxyRequests": 0
+  },
+  "argv-duplicate": {
+    "mode": "argv-duplicate",
+    "stdout": "",
+    "stderr": "arguments: option may be specified only once: --agent\n",
+    "status": 2,
+    "targetRequests": [],
+    "redirected": 0,
+    "proxyRequests": 0
+  },
+  "argv-unknown-option": {
+    "mode": "argv-unknown-option",
+    "stdout": "",
+    "stderr": "arguments: Unknown option '--not-an-option'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- \"--not-an-option\"\n",
+    "status": 2,
+    "targetRequests": [],
+    "redirected": 0,
+    "proxyRequests": 0
+  },
+  "argv-rejected-option": {
+    "mode": "argv-rejected-option",
+    "stdout": "",
+    "stderr": "arguments: --model cannot be used with wait\n",
+    "status": 2,
+    "targetRequests": [],
+    "redirected": 0,
+    "proxyRequests": 0
+  },
+  "argv-remote-cwd": {
+    "mode": "argv-remote-cwd",
+    "stdout": "",
+    "stderr": "arguments: cross-executor starts require an explicit absolute --cwd on the selected executor\n",
+    "status": 2,
+    "targetRequests": [
+      {
+        "path": "/api/v1/runtime",
+        "query": "",
+        "bearer": null,
+        "instance": null,
+        "method": "GET",
+        "body": ""
+      },
+      {
+        "path": "/api/v1/cli/context",
+        "query": "",
+        "bearer": "Bearer garcon_local_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "instance": null,
+        "method": "GET",
+        "body": ""
+      }
+    ],
+    "redirected": 0,
+    "proxyRequests": 0
+  },
+  "argv-local-file-cwd": {
+    "mode": "argv-local-file-cwd",
+    "stdout": "",
+    "stderr": "arguments: --cwd must identify an existing directory: <root>/runtime.json\n",
+    "status": 2,
+    "targetRequests": [],
+    "redirected": 0,
+    "proxyRequests": 0
+  },
+  "argv-invalid-answer": {
+    "mode": "argv-invalid-answer",
+    "stdout": "",
+    "stderr": "arguments: --run requires one valid exact ID\n",
+    "status": 2,
+    "targetRequests": [],
+    "redirected": 0,
+    "proxyRequests": 0
+  },
+  "argv-malformed-answer": {
+    "mode": "argv-malformed-answer",
+    "stdout": "",
+    "stderr": "arguments: --answers must be valid JSON\n",
+    "status": 2,
+    "targetRequests": [],
+    "redirected": 0,
+    "proxyRequests": 0
+  },
+  "argv-bad-categories": {
+    "mode": "argv-bad-categories",
+    "stdout": "",
+    "stderr": "arguments: --include must not contain an empty category\n",
+    "status": 2,
+    "targetRequests": [],
+    "redirected": 0,
+    "proxyRequests": 0
+  },
+  "argv-row-invalid-utf8": {
+    "mode": "argv-row-invalid-utf8",
+    "stdout": "",
+    "stderr": "arguments: stdin must contain valid UTF-8\n",
+    "status": 2,
+    "targetRequests": [],
+    "redirected": 0,
+    "proxyRequests": 0
+  },
+  "argv-resume-empty-stdin": {
+    "mode": "argv-resume-empty-stdin",
+    "stdout": "",
+    "stderr": "arguments: the message read from stdin must not be empty\n",
+    "status": 2,
+    "targetRequests": [],
+    "redirected": 0,
+    "proxyRequests": 0
+  },
+  "argv-ticket-retired-issue": {
+    "mode": "argv-ticket-retired-issue",
+    "stdout": "",
+    "stderr": "arguments: unknown command: issue\n",
+    "status": 2,
+    "targetRequests": [],
+    "redirected": 0,
+    "proxyRequests": 0
+  },
+  "stdinInterrupt": {
+    "stdout": "",
+    "stderr": "terminal interrupted; the command may have reached Garcon; any accepted work may continue without this CLI. Inspect the chat before retrying; no Stop was sent.\n",
+    "status": 130
+  },
+  "selection-config-alias": {
+    "mode": "selection-config-alias",
+    "stdout": "{\n  \"agents\": []\n}\n",
+    "stderr": "",
+    "status": 0,
+    "targetRequests": [
+      {
+        "path": "/api/v1/runtime",
+        "query": "",
+        "bearer": null,
+        "instance": null,
+        "method": "GET",
+        "body": ""
+      },
+      {
+        "path": "/api/v1/cli/context",
+        "query": "",
+        "bearer": "Bearer garcon_local_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "instance": null,
+        "method": "GET",
+        "body": ""
+      },
+      {
+        "path": "/api/v1/models",
+        "query": "?executorId=local",
+        "bearer": "Bearer garcon_local_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "instance": "synthetic-controller",
+        "method": "GET",
+        "body": ""
+      }
+    ],
+    "redirected": 0,
+    "proxyRequests": 0
+  },
+  "executor-transport-reset": {
+    "mode": "executor-transport-reset",
+    "stdout": "{\"id\":\"11111111-1111-4111-8111-111111111111\",\"label\":\"Synthetic\",\"enabled\":true,\"kind\":\"remote\",\"direction\":\"executor-connects\",\"allowExecutorManagement\":false,\"allowControllerCli\":false,\"instanceId\":\"synthetic-worker\",\"availability\":\"ready\",\"bulk\":{\"availability\":\"ready\",\"lastError\":null},\"projectBasePath\":null,\"lastError\":null,\"executorServices\":{\"files\":true,\"git\":false,\"gh\":false,\"terminals\":true,\"directoryCreation\":false}}\n",
+    "stderr": "",
+    "status": 0,
+    "targetRequests": [],
+    "redirected": 0,
+    "proxyRequests": 0
+  },
+  "maintenance": {
+    "stdout": "{\n  \"enabled\": true,\n  \"settingsVersion\": 2\n}\n",
+    "stderr": "",
+    "status": 0,
+    "request": {
+      "method": "PUT",
+      "target": "/api/v1/app/settings",
+      "body": [
+        123,
+        34,
+        102,
+        101,
+        97,
+        116,
+        117,
+        114,
+        101,
+        115,
+        34,
+        58,
+        123,
+        34,
+        116,
+        114,
+        97,
+        110,
+        115,
+        99,
+        114,
+        105,
+        112,
+        116,
+        83,
+        101,
+        97,
+        114,
+        99,
+        104,
+        34,
+        58,
+        123,
+        34,
+        101,
+        110,
+        97,
+        98,
+        108,
+        101,
+        100,
+        34,
+        58,
+        116,
+        114,
+        117,
+        101,
+        125,
+        125,
+        125
+      ]
+    }
+  },
+  "interrupt-fork": {
+    "stdout": "",
+    "stderr": "terminal interrupted; the fork command may have reached Garcon as chat <target>; inspect that chat before retrying\n",
+    "status": 130,
+    "body": "{\"chatId\":\"<target>\",\"sourceChatId\":\"1785337200123456\"}",
+    "requests": [
+      "GET /api/v1/runtime",
+      "GET /api/v1/cli/context",
+      "POST /api/v1/chats/fork"
+    ]
+  },
+  "interrupt-row": {
+    "stdout": "",
+    "stderr": "terminal interrupted; the add-row command may have reached Garcon; inspect the chat before retrying\n",
+    "status": 130,
+    "body": "{\"chatId\":\"1785337200123456\",\"clientMessageId\":\"<clientMessageId>\",\"clientRequestId\":\"<clientRequestId>\",\"content\":\"Synthetic row\",\"disclosure\":\"expanded\",\"format\":\"plain\",\"presentation\":{},\"transcriptViewId\":\"view-1\"}",
+    "requests": [
+      "GET /api/v1/runtime",
+      "GET /api/v1/cli/context",
+      "GET /api/v1/chats/rows",
+      "POST /api/v1/chats/rows"
+    ]
+  },
+  "interrupt-handoff": {
+    "stdout": "",
+    "stderr": "terminal interrupted; no handoff artifact was written\n",
+    "status": 130,
+    "body": "",
+    "requests": [
+      "GET /api/v1/runtime",
+      "GET /api/v1/cli/context",
+      "GET /api/v1/chats/handoff-artifact"
+    ]
+  },
+  "interrupt-schedule-before": {
+    "stdout": "",
+    "stderr": "terminal interrupted; no schedule mutation was submitted\n",
+    "status": 130,
+    "body": "",
+    "requests": [
+      "GET /api/v1/runtime",
+      "GET /api/v1/cli/context",
+      "GET /api/v1/scheduled-prompts"
+    ]
+  },
+  "interrupt-schedule-after": {
+    "stdout": "",
+    "stderr": "terminal interrupted; schedule mutation may have committed. Inspect schedules before retrying.\n",
+    "status": 130,
+    "body": "{\"expectedRevision\":1,\"id\":\"11111111-1111-4111-8111-111111111111\"}",
+    "requests": [
+      "GET /api/v1/runtime",
+      "GET /api/v1/cli/context",
+      "DELETE /api/v1/scheduled-prompts"
+    ]
+  },
+  "interrupt-ticket-before": {
+    "stdout": "",
+    "stderr": "terminal interrupted; no ticket mutation was submitted\n",
+    "status": 130,
+    "body": "",
+    "requests": [
+      "GET /api/v1/runtime",
+      "GET /api/v1/cli/context",
+      "GET /api/v1/tickets"
+    ]
+  },
+  "interrupt-ticket-after": {
+    "stdout": "",
+    "stderr": "Request: 11111111-1111-4111-8111-111111111111\nStore: 22222222-2222-4222-8222-222222222222\nRetry command prefix: garcon-cli --config-dir $'<root>' --runtime $'controller'\nReuse the same ticket operation and body, replacing or adding: --request-id $'11111111-1111-4111-8111-111111111111' --expected-store-id $'22222222-2222-4222-8222-222222222222'\nterminal interrupted; the ticket save is not confirmed. Retry with the printed identity and identical body.\n",
+    "status": 130,
+    "body": "{\"requestId\":\"11111111-1111-4111-8111-111111111111\",\"expectedStoreId\":\"22222222-2222-4222-8222-222222222222\",\"payload\":{\"action\":\"comment\",\"ticketId\":\"G-1\",\"body\":\"Synthetic comment\"}}",
+    "requests": [
+      "GET /api/v1/runtime",
+      "GET /api/v1/cli/context",
+      "POST /api/v1/tickets/mutate"
+    ]
+  },
+  "interrupt-executor-before": {
+    "stdout": "",
+    "stderr": "terminal interrupted; no executor mutation was submitted\n",
+    "status": 130,
+    "body": "",
+    "requests": [
+      "GET /api/v1/runtime",
+      "GET /api/v1/cli/context",
+      "GET /api/v1/executors"
+    ]
+  },
+  "interrupt-discovery": {
+    "stdout": "",
+    "stderr": "terminal interrupted; the read-only operation was canceled\n",
+    "status": 130,
+    "body": "",
+    "requests": [
+      "GET /api/v1/runtime"
+    ]
+  },
+  "interrupt-stop": {
+    "stdout": "",
+    "stderr": "terminal interrupted; the command may have reached Garcon; inspect the chat before retrying\n",
+    "status": 130,
+    "body": "{\"chatId\":\"1785337200123456\",\"clientRequestId\":\"<clientRequestId>\"}",
+    "requests": [
+      "GET /api/v1/runtime",
+      "GET /api/v1/cli/context",
+      "POST /api/v1/chats/stop"
+    ]
+  },
+  "interrupt-set-parent": {
+    "stdout": "",
+    "stderr": "terminal interrupted; the command may have reached Garcon; inspect the chat before retrying\n",
+    "status": 130,
+    "body": "{\"chatId\":\"1785337200123456\",\"parentChatId\":null}",
+    "requests": [
+      "GET /api/v1/runtime",
+      "GET /api/v1/cli/context",
+      "PUT /api/v1/chats/parent"
+    ]
+  },
+  "interrupt-search-rebuild": {
+    "stdout": "",
+    "stderr": "terminal interrupted; the command may have reached Garcon; inspect transcript-search status before retrying\n",
+    "status": 130,
+    "body": "",
+    "requests": [
+      "GET /api/v1/runtime",
+      "GET /api/v1/cli/context",
+      "POST /api/v1/chats/search/rebuild"
+    ]
+  },
+  "consult-interrupt-start": {
+    "stdout": "chat id: <target>\nturn id: turn-1\n",
+    "stderr": "terminal interrupted; the command may have reached Garcon; any accepted work may continue without this CLI. Inspect the chat before retrying; no Stop was sent.\n",
+    "status": 130,
+    "body": "",
+    "requests": [
+      "GET /api/v1/runtime",
+      "GET /api/v1/cli/context",
+      "POST /api/v1/chats/start",
+      "GET /api/v1/chats/turn-receipt",
+      "GET /api/v1/app/settings",
+      "GET /api/v1/models"
+    ]
+  },
+  "interrupt-resume-after-acceptance": {
+    "stdout": "chat id: 1785337200123456\nturn id: turn-1\n",
+    "stderr": "terminal interrupted; the command may have reached Garcon; any accepted work may continue without this CLI. Inspect the chat before retrying; no Stop was sent.\n",
+    "status": 130,
+    "body": "",
+    "requests": [
+      "GET /api/v1/runtime",
+      "GET /api/v1/cli/context",
+      "GET /api/v1/chats/snapshot",
+      "POST /api/v1/chats/run",
+      "GET /api/v1/chats/turn-receipt"
+    ]
+  }
+}

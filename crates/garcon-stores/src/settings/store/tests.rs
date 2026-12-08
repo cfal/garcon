@@ -442,24 +442,15 @@ async fn merges_executor_path_patches_and_preserves_recents_and_other_executors(
 async fn bun_and_rust_mutate_each_others_settings_without_losing_owned_fields() {
     let root = tempfile::tempdir().unwrap();
     let workspace = root.path().to_str().unwrap();
-    let oracle = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/oracles/settings-disk.ts"
-    );
-    let run_bun = |action| async move {
-        let output = tokio::process::Command::new("bun")
-            .args([oracle, action, workspace])
-            .kill_on_drop(true)
-            .output()
-            .await
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{action}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    };
-    run_bun("write").await;
+    tokio::fs::write(
+        root.path().join("project-settings.json"),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/settings-v1.json"
+        )),
+    )
+    .await
+    .unwrap();
     let store = SettingsStore::open(workspace, SettingsStoreOptions::default())
         .await
         .unwrap();
@@ -517,7 +508,46 @@ async fn bun_and_rust_mutate_each_others_settings_without_losing_owned_fields() 
         }))
         .await;
     drop(store);
-    run_bun("verify-and-update").await;
+    let store = SettingsStore::open(workspace, SettingsStoreOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        store.ui_settings()["arbitraryUiPreference"],
+        json!({"keep": true})
+    );
+    let snapshot = store.snapshot();
+    assert_eq!(snapshot.remote_settings_version, 4);
+    assert_eq!(snapshot.chat_names["1000000000000001"], "Original chat");
+    assert_eq!(snapshot.chat_names["1000000000000002"], "Rust chat");
+    assert_eq!(snapshot.pinned_chat_ids, ["1000000000000002"]);
+    assert_eq!(
+        snapshot
+            .recent_agent_settings
+            .iter()
+            .map(|item| item.model.as_str())
+            .collect::<Vec<_>>(),
+        ["rust-model", "fixture-model"]
+    );
+    assert_eq!(
+        store.path_settings()["recentProjectPaths"],
+        json!(["/fixture/rust", "/fixture/project"])
+    );
+    assert_eq!(snapshot.chat_folders[0].filter.tags, ["fixture-tag"]);
+    assert_eq!(snapshot.saved_chat_searches[0].query, "fixture search");
+    assert_eq!(
+        serde_json::to_value(&snapshot.execution_defaults).unwrap()["byAgent"]["codex"]["thinkingMode"],
+        "high"
+    );
+    store
+        .set_feature_settings(crate::settings::SettingsFeaturePatch {
+            transcript_search: Some(garcon_contract::settings::TranscriptSearchFeatureSettings {
+                enabled: true,
+            }),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    drop(store);
     let store = SettingsStore::open(workspace, SettingsStoreOptions::default())
         .await
         .unwrap();

@@ -36,13 +36,15 @@ export function checkoutLayout(files: readonly string[]) {
   if (matched.length !== 1) throw new Error('Expected exactly one Cargo workspace layout');
   const { directory, generation } = matched[0]!;
   const shared = files.includes(`${sharedLayoutRoots[1]}/package.json`) ? sharedLayoutRoots[1] : sharedLayoutRoots[0];
-  const active = new Set<string>([...layouts.map(layout => layout[generation]), shared]);
+  const active = new Set<string>([crateLayouts[generation], parityLayouts[generation], shared]);
   const activeDirectories = new Set([...active].map(topDirectory));
   const artifacts = workspaces.flatMap(workspace => workspaceFiles.map(path => ({
     path: workspacePath(workspace.directory, path),
     active: workspace.directory === directory,
   })));
   function retired(path: string): boolean {
+    path = path.replace(/^\.\//, '');
+    if (contains('legacy', path) || contains('server/legacy', path)) return true;
     if (path === directory) return false;
     const artifact = artifacts.find(artifact => contains(artifact.path, path));
     if (artifact) return !artifact.active;

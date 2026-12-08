@@ -56,6 +56,7 @@ export interface ReconnectPanelRegistryPort {
 	abortReconnectReplay(token: number, chatId: string): void;
 	abortReconnectReplays(): void;
 	discardFullscreenHiddenPanels(): void;
+	clearResendExclusionsAfterRestart(): void;
 	noticeRevisionFor(chatId: string): number;
 	applyCommittedBatch(batch: CommittedTranscriptBatch): ConversationPanelBatchApplyResult;
 }
@@ -146,7 +147,7 @@ export class ChatReconnectCoordinator {
 				if (context.requestStartedAt === undefined) return false;
 				const message = parseServerWsMessage(data);
 				if (message instanceof WsPongMessage
-					&& this.options.conversationUi.confirmExecutionControlSocketInstance(message.serverInstanceId, context.requestStartedAt)) {
+					&& this.#confirmSocketInstance(message.serverInstanceId, context.requestStartedAt)) {
 					void this.#refreshSuppressedChats(message.serverInstanceId);
 				}
 				return false;
@@ -171,6 +172,12 @@ export class ChatReconnectCoordinator {
 			default:
 				return false;
 		}
+	}
+
+	#confirmSocketInstance(serverInstanceId: string, probeStartedAt: number): boolean {
+		const decision = this.options.conversationUi.confirmExecutionControlSocketInstance(serverInstanceId, probeStartedAt);
+		if (decision === 'restart') this.options.panels.clearResendExclusionsAfterRestart();
+		return decision !== null;
 	}
 
 	async handleConnectionState(connected: boolean): Promise<void> {
@@ -322,7 +329,7 @@ export class ChatReconnectCoordinator {
 			if (!(message instanceof ReconnectStateMessage) || epoch !== this.#reconnectEpoch) {
 				throw new Error('Unexpected reconnect-state response');
 			}
-			if (!this.options.conversationUi.confirmExecutionControlSocketInstance(message.serverInstanceId, probeStartedAt)) {
+			if (!this.#confirmSocketInstance(message.serverInstanceId, probeStartedAt)) {
 				throw new Error('Reconnect authority changed during the query');
 			}
 

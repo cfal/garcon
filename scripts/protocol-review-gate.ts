@@ -177,6 +177,7 @@ if (import.meta.main) {
     const blob = blobAt(commit, file);
     if (!blob) throw new Error(`${commit}: ${file} is missing at every layout path`);
     const value = blobRevision(blob);
+    // A historic dual-server tree still has to match its two peers.
     const original = rust ? blobAt(commit, typescriptProtocol) : undefined;
     if (original && blobRevision(original) !== value) {
       throw new Error(`${commit}: Rust protocol revision ${value} differs from TypeScript revision ${blobRevision(original)}`);

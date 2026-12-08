@@ -122,21 +122,11 @@ async fn does_not_offer_default_for_an_unlaunchable_cli_or_invalid_auth_method()
             &binary,
             &format!("#!{}\n", root.path().join("missing-interpreter").display()),
         );
-        let original = Command::new("bun")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/oracles/unlaunchable-account.ts"
-            ))
-            .arg(&binary)
-            .output()
-            .await
-            .unwrap();
-        assert!(
-            original.status.success(),
-            "{}",
-            String::from_utf8_lossy(&original.stderr)
+        let detail = format!(
+            "Cannot launch Antigravity CLI on this executor: ENOENT: no such file or directory, posix_spawn '{}'",
+            binary.display()
         );
-        let original: Value = garcon_js::json::from_slice(&original.stdout).unwrap();
+        let invalid = "GARCON_ANTIGRAVITY_AUTH_METHOD must be one of oauth-personal, oauth-business, gemini-api-key, agent-platform; received invalid-method.";
         let mut reports = Vec::new();
         for (method, expected) in [
             ("oauth-personal", Code::BINARY_NOT_FOUND),
@@ -181,7 +171,12 @@ async fn does_not_offer_default_for_an_unlaunchable_cli_or_invalid_auth_method()
             }));
             account.stop();
         }
-        assert_eq!(json!(reports), original);
+        assert_eq!(reports, [
+            json!({"authenticated": false, "canReauth": false, "detail": detail,
+                   "login": {"code": "BINARY_NOT_FOUND", "message": detail}}),
+            json!({"authenticated": false, "canReauth": false, "detail": detail, "login": null}),
+            json!({"authenticated": false, "canReauth": false, "detail": invalid, "login": null}),
+        ]);
     })
     .await;
 }

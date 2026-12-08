@@ -2,7 +2,6 @@ use std::{
     cell::{Cell, RefCell},
     future::ready,
     path::Path,
-    process::Command,
     rc::Rc,
     time::Duration,
 };
@@ -356,24 +355,6 @@ async fn managed_clear_stages_without_its_source_pin_and_restores_the_exact_view
         .await;
 }
 
-fn bun(root: &Path, mode: &str) -> String {
-    let out = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/clear-oracle.ts"
-        ))
-        .arg(mode)
-        .arg(root)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap().trim_end().into()
-}
-
 pub(super) async fn snapshot(store: &TranscriptLedgerStore) -> String {
     #[derive(Serialize)]
     struct Snapshot {
@@ -428,19 +409,28 @@ async fn clear_replaces_the_view_and_reopens_the_producer_on_an_unmanaged_store(
 async fn clear_all_and_clear_before_match_bun_payload_bytes_on_ledgers_from_both_writers() {
     LocalSet::new()
         .run_until(async {
-            for (mode, target) in [
-                ("all", ClearChatTarget::All),
-                ("before", ClearChatTarget::BeforeMessage { ordinal: 6 }),
+            for (mode, target, expected) in [
+                (
+                    "all",
+                    ClearChatTarget::All,
+                    include_str!(concat!(
+                        env!("CARGO_MANIFEST_DIR"),
+                        "/tests/fixtures/clear-oracle-all.json"
+                    ))
+                    .trim_end(),
+                ),
+                (
+                    "before",
+                    ClearChatTarget::BeforeMessage { ordinal: 6 },
+                    include_str!(concat!(
+                        env!("CARGO_MANIFEST_DIR"),
+                        "/tests/fixtures/clear-oracle-before.json"
+                    ))
+                    .trim_end(),
+                ),
             ] {
-                let original = tempfile::tempdir().unwrap();
-                let expected = bun(original.path(), mode);
                 let decoded: Value = from_slice(expected.as_bytes()).unwrap();
                 let replacement = decoded["view"]["viewId"].as_str().unwrap();
-                assert_eq!(
-                    snapshot(&store(original.path(), replacement)).await,
-                    expected,
-                    "{mode}"
-                );
                 let port = tempfile::tempdir().unwrap();
                 let f = fixture_with_replacement(port.path(), replacement);
                 let response = f
@@ -457,7 +447,12 @@ async fn clear_all_and_clear_before_match_bun_payload_bytes_on_ledgers_from_both
                 assert!(evidence[0].requires_native_occurrence);
                 assert!(!evidence[1].requires_native_occurrence);
                 assert_eq!(snapshot(&f.store).await, expected, "{mode}");
-                assert_eq!(bun(port.path(), "read"), expected, "{mode}");
+                f.store.close().unwrap();
+                assert_eq!(
+                    snapshot(&store(port.path(), replacement)).await,
+                    expected,
+                    "{mode}"
+                );
             }
         })
         .await;

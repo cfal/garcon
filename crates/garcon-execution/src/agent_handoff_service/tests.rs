@@ -1,4 +1,4 @@
-use std::{path::Path, process::Command};
+use std::path::Path;
 
 use garcon_base::json_file_store::JsonFileStore;
 use garcon_chats::{
@@ -115,6 +115,7 @@ struct Runtime {
     reopened: RefCell<Vec<String>>,
     reopen_started: Notify,
     committed: Notify,
+    fail_committed: Cell<bool>,
     journal_writer: Rc<JournalWriter>,
     managed_ledger: Option<Rc<TranscriptLedgerService>>,
     producer: RefCell<Option<Rc<ProducerLease>>>,
@@ -213,12 +214,55 @@ impl HandoffRuntimePorts for Runtime {
     }
     async fn on_committed(&self, _: &str) -> ExecutionOperationResult<()> {
         self.committed.notify_one();
+        if self.fail_committed.get() {
+            return Err(DomainError::new_validation("synthetic-private-handoff")
+                .with_cause(std::io::Error::other("synthetic-private-notification-cause").into())
+                .into());
+        }
         Ok(())
     }
 }
 
 async fn service(root: &Path) -> (Rc<AgentHandoffService>, Rc<Runtime>) {
     service_with_residency(root, false).await
+}
+
+#[tokio::test]
+async fn handoff_notification_warning_excludes_error_chain_details() {
+    const CHILD: &str = "GARCON_TEST_REDACTED_HANDOFF_NOTIFICATION";
+    if std::env::var_os(CHILD).is_none() {
+        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                concat!(
+                    module_path!(),
+                    "::handoff_notification_warning_excludes_error_chain_details"
+                )
+                .strip_prefix(concat!(env!("CARGO_CRATE_NAME"), "::"))
+                .unwrap(),
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env(garcon_base::log::LOG_LEVEL_VARIABLE, "warn");
+        let output = garcon_cases::child_test::run_passing_child_test(child).await;
+        let logs = String::from_utf8_lossy(&output.stderr);
+        assert!(logs.contains("stage=notify-committed"), "{logs}");
+        assert!(
+            logs.contains("class=ValidationDomainError code=VALIDATION_FAILED"),
+            "{logs}"
+        );
+        assert!(!logs.contains("synthetic-private"), "{logs}");
+        return;
+    }
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(root.path()).await;
+            runtime.fail_committed.set(true);
+            service.notify_committed(CHAT).await;
+        })
+        .await;
 }
 
 async fn service_with_residency(
@@ -296,6 +340,7 @@ async fn service_with_residency(
         reopened: RefCell::default(),
         reopen_started: Notify::new(),
         committed: Notify::new(),
+        fail_committed: Cell::new(false),
         journal_writer,
         managed_ledger: managed.then(|| ledger.clone()),
         producer: RefCell::default(),
@@ -645,25 +690,6 @@ fn assert_recovered(service: &AgentHandoffService, boundary: u64) {
     assert_eq!(rows[0].ordinal, boundary);
 }
 
-fn bun(root: &Path, mode: &str) -> Value {
-    let out = Command::new("bun")
-        .env("GARCON_LOG_LEVEL", "silent")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/agent-handoff.ts"
-        ))
-        .arg(mode)
-        .arg(root)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    garcon_js::json::from_slice(&out.stdout).unwrap()
-}
-
 async fn snapshot(service: &AgentHandoffService) -> Value {
     let chat = service.deps.registry.get_chat(CHAT).unwrap();
     let store = &service.deps.store;
@@ -685,21 +711,27 @@ async fn snapshot(service: &AgentHandoffService) -> Value {
 async fn handoff_decisions_recover_across_both_implementations_with_identical_stored_rows() {
     LocalSet::new()
         .run_until(async {
-            let bun_source = tempfile::tempdir().unwrap();
-            let pending = bun(bun_source.path(), "decide");
-            let (rust, _) = service(bun_source.path()).await;
-            assert_eq!(snapshot(&rust).await, pending);
-            rust.recover_pending_handoffs().await;
-            let recovered = snapshot(&rust).await;
-            rust.deps.store.close().unwrap();
-            assert_eq!(bun(bun_source.path(), "read"), recovered);
+            let mut expected = include_str!("../../tests/fixtures/agent-handoff.jsonl")
+                .lines()
+                .map(|line| garcon_js::json::from_str::<Value>(line).unwrap());
+            let root = tempfile::tempdir().unwrap();
+            let (first, _) = service(root.path()).await;
+            decide(&first).await;
+            let pending = expected.next().unwrap();
+            assert_eq!(snapshot(&first).await, pending);
+            first.deps.store.close().unwrap();
+            drop(first);
 
-            let rust_source = tempfile::tempdir().unwrap();
-            let (rust, _) = service(rust_source.path()).await;
-            decide(&rust).await;
-            assert_eq!(snapshot(&rust).await, pending);
-            rust.deps.store.close().unwrap();
-            assert_eq!(bun(rust_source.path(), "recover"), recovered);
+            let (restarted, _) = service(root.path()).await;
+            assert_eq!(snapshot(&restarted).await, pending);
+            restarted.recover_pending_handoffs().await;
+            let recovered = expected.next().unwrap();
+            assert_eq!(snapshot(&restarted).await, recovered);
+            restarted.deps.store.close().unwrap();
+            drop(restarted);
+
+            let (reopened, _) = service(root.path()).await;
+            assert_eq!(snapshot(&reopened).await, recovered);
         })
         .await;
 }

@@ -1,0 +1,16 @@
+{"executorId":"fixture-executor","instanceId":"fixture-instance","projectBasePath":"/work","integrationIds":["claude","codex"],"services":{"files":true,"git":true,"gh":false,"terminals":false,"directoryCreation":true}}
+"ready"
+"reconnecting"
+"offline"
+"disposed"
+{"protocol":"openai-compatible","baseUrl":"https://example.invalid/v1","modelDiscovery":"openai-models"}
+{"protocol":"openai-compatible","baseUrl":"https://example.invalid/v1","apiKey":"","modelDiscovery":"openai-models"}
+{"projectPath":"/work/app","includeGitRepository":false}
+{"projectPath":"/work/app"}
+{"resolution":{"kind":"available","effectiveProjectKey":"/work/app"},"isGitRepository":true}
+{"resolution":{"kind":"unavailable","reason":"not-found"}}
+{"projectPath":"/work/app"}
+{"project":"/work/app","kind":"folder"}
+{"project":"owner/repo","kind":"repository"}
+{"projectPath":"/work/app","command":"@README.md"}
+"Synthetic referenced file content.\n"

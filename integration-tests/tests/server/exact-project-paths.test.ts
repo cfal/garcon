@@ -1,9 +1,7 @@
 import { expect, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { cliConfigDir, cliImplementation, spawnFixtureCli } from '../../support/cli-fixture.js';
-import { discoverRuntime } from '../../../legacy/cli/discovery.js';
-import { GarconClient } from '../../../legacy/cli/garcon-client.js';
+import { cliConfigDir, spawnFixtureCli } from '../../support/cli-fixture.js';
 import type { AgentRunCommandRequest, AgentTurnCommandResponse } from '../../../contract/chat-command-contracts.js';
 import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../contract/preambles.js';
 import type { PreambleSelectionPreviewResponse } from '../../../contract/chat-preamble-selection-contracts.js';
@@ -69,8 +67,6 @@ test('exact project paths survive validation, prompt context, folder changes and
     if (executorId !== 'local') await client.patch(`/api/v1/executors/${executorId}`, { allowControllerCli: true });
     const runtime = executorId === 'local' ? 'controller' : 'executor';
     const configDir = cliConfigDir(fixture, runtime);
-    const original = cliImplementation(runtime) === 'original'
-      ? new GarconClient(await discoverRuntime({ configDir, runtime })) : null;
     const before = await client.getChatSnapshot(chatId);
     if (before.transcript.availability !== 'available') throw new Error('Expected a materialized transcript');
     const agent = fixture.directAgents.anthropic;
@@ -86,8 +82,7 @@ test('exact project paths survive validation, prompt context, folder changes and
         },
       },
     };
-    const moved = original ? await original.runChat(handoff)
-      : await invokeCliProbe<AgentTurnCommandResponse>(configDir, runtime, 'handoff', handoff);
+    const moved = await invokeCliProbe<AgentTurnCommandResponse>(configDir, runtime, 'handoff', handoff);
     await client.waitForTurnTerminal(chatId, moved.turnId);
     expect((await client.getChatSnapshot(chatId)).chat.projectPath).toBe(project);
     const child = spawnFixtureCli(fixture, ['resume', chatId, 'Synthetic CLI continuation'], {

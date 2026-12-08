@@ -1,7 +1,5 @@
 import { expect, test } from 'bun:test';
-import { discoverRuntime } from '../../../legacy/cli/discovery.js';
 import type { ExecutorSnapshot } from '../../../contract/executors.js';
-import { cliConfigDir, cliImplementation } from '../../support/cli-fixture.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { inspectCliContext } from '../../support/ipc-cli-probe.js';
 import { SpaDriver } from '../../support/spa-driver.js';
@@ -13,9 +11,7 @@ test('executor editor grants and revokes workspace CLI access without replacing 
     const snapshot = async () => (await fixture.integration.client.get<{ executors: ExecutorSnapshot[] }>('/api/v1/executors'))
       .executors.find((executor) => executor.id === executorId)!;
     const before = await snapshot();
-    const discover = async () => cliImplementation('executor') === 'rust'
-      ? { defaultExecutorId: (await inspectCliContext(fixture.integration, 'executor')).target }
-      : discoverRuntime({ configDir: cliConfigDir(fixture.integration, 'executor'), runtime: 'executor' });
+    const discover = () => inspectCliContext(fixture.integration, 'executor');
     expect(await throwingRejectionOf(discover())).toThrow('HTTP 403');
     const app = new SpaDriver(fixture.page, fixture.integration);
     await app.open();
@@ -39,7 +35,7 @@ test('executor editor grants and revokes workspace CLI access without replacing 
       expect((await saved).status()).toBe(200);
       await app.waitForButtonEnabled('Save');
       expect(await snapshot()).toMatchObject({ allowControllerCli: enabled, instanceId: before.instanceId, availability: 'ready' });
-      if (enabled) expect(await discover()).toMatchObject({ defaultExecutorId: executorId });
+      if (enabled) expect(await discover()).toMatchObject({ target: executorId });
       else expect(await throwingRejectionOf(discover())).toThrow('HTTP 403');
     }
     const management = 'input[aria-describedby="executor-management-warning"]';

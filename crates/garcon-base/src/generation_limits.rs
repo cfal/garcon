@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/settings/generation-limits.ts`.
-
 use std::{cell::Cell, error::Error, rc::Rc, time::Duration};
 
 use tokio::{

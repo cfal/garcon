@@ -41,7 +41,7 @@ use garcon_js::{
     json::Opaque,
 };
 use indexmap::IndexMap;
-use serde_json::{Value, json};
+use serde_json::json;
 use tempfile::{TempDir, tempdir};
 use tokio::{
     sync::oneshot,
@@ -410,19 +410,11 @@ async fn a_failed_environment_read_rejects_status_and_update_before_target_resol
         assert_eq!(reader.reads.get(), 3);
         assert_eq!(target_reads.get(), 1);
 
-        let oracle = tokio::process::Command::new("bun")
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracles/cli-update.ts"))
-            .arg(fixture.root.path())
-            .arg("environment-error")
-            .output()
-            .await
-            .unwrap();
-        assert!(oracle.status.success(), "{}", String::from_utf8_lossy(&oracle.stderr));
         let actual = json!({
             "inspection":inspection,"update":update,"recovery":recovery.run.state,
             "environmentReads":reader.reads.get(),"targetReads":target_reads.get()
         });
-        assert_eq!(serde_json::to_vec(&actual).unwrap(), oracle.stdout);
+        assert_eq!(serde_json::to_string(&actual).unwrap(), r#"{"inspection":{"code":"UNAVAILABLE","message":"synthetic environment read failed","retryable":true},"update":{"code":"UNAVAILABLE","message":"synthetic environment read failed","retryable":true},"recovery":"idle","environmentReads":3,"targetReads":1}"#);
     }).await;
 }
 
@@ -1306,20 +1298,6 @@ async fn rust_and_bun_report_the_same_status_bytes_for_the_same_installation() {
         .run_until(async {
             let fixture = Fixture::new();
             fixture.npm(AFTER, &fixture.install(AFTER));
-            let oracle = tokio::process::Command::new("bun")
-                .arg(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/tests/oracles/cli-update.ts"
-                ))
-                .arg(fixture.root.path())
-                .output()
-                .await
-                .unwrap();
-            assert!(
-                oracle.status.success(),
-                "{}",
-                String::from_utf8_lossy(&oracle.stderr)
-            );
             fs::write(&fixture.version, format!("{BEFORE} (Synthetic CLI)\n")).unwrap();
             let service = fixture.service();
             let before = status(&service, false).await;
@@ -1332,7 +1310,11 @@ async fn rust_and_bun_report_the_same_status_bytes_for_the_same_installation() {
                 after: AgentCliUpdateStatus,
             }
             let actual = serde_json::to_string(&Transition { before, after }).unwrap();
-            assert_eq!(actual, String::from_utf8(oracle.stdout).unwrap());
+            let root_json = serde_json::to_string(fixture.root.path()).unwrap();
+            let expected = include_str!("../fixtures/cli-update-status.json")
+                .trim_end()
+                .replace("<fixture-root>", root_json.trim_matches('"'));
+            assert_eq!(actual, expected);
         })
         .await;
 }
@@ -1342,32 +1324,22 @@ async fn reports_an_installer_that_cannot_be_started_as_the_original_reports_it(
     LocalSet::new()
         .run_until(async {
             let fixture = Fixture::new();
-            let oracle = tokio::process::Command::new("bun")
-                .arg(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/tests/oracles/cli-update-launch-failure.ts"
-                ))
-                .arg(fixture.root.path())
-                .output()
-                .await
-                .unwrap();
-            assert!(
-                oracle.status.success(),
-                "{}",
-                String::from_utf8_lossy(&oracle.stderr)
-            );
-            // The oracle's own run leaves its log and its marker behind.
-            fs::remove_file(fixture.at("npm.log")).unwrap();
-            fs::remove_file(fixture.at("vanish")).unwrap();
-
             fixture.vanishing_npm();
             let service = fixture.service();
             status(&service, false).await;
             fs::write(fixture.at("vanish"), "").unwrap();
             service.start_update().await.unwrap();
             let terminal = settled(&service).await;
-            let original: Value = garcon_js::json::from_slice(&oracle.stdout).unwrap();
-            assert_eq!(serde_json::to_value(&terminal.run).unwrap(), original);
+            assert_eq!(
+                serde_json::to_value(&terminal.run).unwrap(),
+                json!({
+                    "state": "failed",
+                    "startedAt": "2026-11-20T00:00:00.000Z",
+                    "finishedAt": "2026-11-20T00:00:00.000Z",
+                    "message": format!("ENOENT: no such file or directory, posix_spawn '{}'", fixture.at("tools/npm").display()),
+                    "output": null,
+                })
+            );
             assert_eq!(terminal.run.state, State::Failed);
             assert_eq!(
                 terminal.run.message.as_deref(),

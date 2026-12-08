@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/git/discard.ts`.
+//! Ports `server/runtime/git/discard.ts` (TypeScript reference).
 
 use std::io::ErrorKind;
 

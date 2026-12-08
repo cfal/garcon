@@ -3,7 +3,6 @@ mod titles;
 pub(super) use titles::observe_untracked_stat;
 
 use std::cell::Cell;
-use std::process::Stdio;
 use std::rc::Rc;
 
 use async_trait::async_trait;
@@ -21,7 +20,8 @@ use garcon_contract::git::{
 use garcon_interface::resources::ExecutorResult;
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::{io::AsyncWriteExt, process::Command, task::LocalSet};
+use sha2::{Digest, Sha256};
+use tokio::{process::Command, task::LocalSet};
 
 use super::comparison::{ComparisonOperations, GIT_EMPTY_TREE};
 use super::git_domain_error::GitDomainError;
@@ -29,6 +29,7 @@ use super::git_fixture::GitFixture;
 use super::review_diff_batch::GitReviewDiffBatchContext;
 use super::review_document_registry::GitReviewDocumentRegistry;
 use super::temporary_index::TemporaryGitIndexEnvironment;
+use super::working_tree_observation::get_working_tree_fingerprint;
 use super::worktrees::ProjectPathAllowed;
 
 #[derive(Serialize)]
@@ -45,32 +46,49 @@ fn snapshots_wire(snapshots: &[GitComparisonSnapshotResponse]) -> String {
     .unwrap()
 }
 
-async fn reference(input: &Value) -> String {
-    let mut child = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/git-comparison.ts"
-        ))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(&serde_json::to_vec(input).unwrap())
-        .await
-        .unwrap();
-    let result = child.wait_with_output().await.unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    String::from_utf8(result.stdout).unwrap().trim_end().into()
+async fn expected_snapshot(fixture: &str, project: &str) -> String {
+    let project_json = serde_json::to_string(project).unwrap();
+    let mut expected = fixture
+        .trim_end()
+        .replace("<project>", project_json.trim_matches('"'));
+    if expected.contains("<fingerprint>") {
+        let response = get_working_tree_fingerprint(project, None, None)
+            .await
+            .unwrap();
+        let value = serde_json::to_value(response).unwrap();
+        let fingerprint = value["fingerprint"].as_str().unwrap();
+        let hex = fingerprint.strip_prefix("v1:").unwrap();
+        assert_eq!(hex.len(), 16);
+        assert!(hex.bytes().all(|b| b.is_ascii_hexdigit()));
+        expected = expected
+            .replace("<fingerprint>", fingerprint)
+            .replace("<short-fingerprint>", &hex[8..]);
+    }
+    let mut snapshot: Value = garcon_js::json::from_str(&expected).unwrap();
+    for snapshot in snapshot["snapshots"].as_array_mut().unwrap() {
+        if snapshot["to"]["kind"] != "working-tree" {
+            continue;
+        }
+        let head = snapshot["effectiveFromHash"].as_str().unwrap().to_owned();
+        let fingerprint = snapshot["to"]["fingerprint"].as_str().unwrap().to_owned();
+        let files = snapshot["files"].as_array_mut().unwrap();
+        #[cfg(not(unix))]
+        files
+            .retain(|file| !matches!(file["path"].as_str(), Some("linked.txt" | "untracked-link")));
+        for file in files {
+            let input = [
+                "comparison-file",
+                &head,
+                &fingerprint,
+                "5",
+                file["originalPath"].as_str().unwrap_or(""),
+                file["path"].as_str().unwrap(),
+            ]
+            .join("\x1f");
+            file["bodyFingerprint"] = json!(&format!("{:x}", Sha256::digest(input))[..16]);
+        }
+    }
+    snapshot.to_string()
 }
 
 fn operations() -> ComparisonOperations {
@@ -138,7 +156,6 @@ async fn validates_working_tree_mode_resolved_hashes_and_canonical_repository_bo
         assert_eq!(error.code, "INVALID_INPUT");
         let snapshots = [json!({ "code": error.code, "message": error.message })];
         let head = repo.run(&["rev-parse", "HEAD"]).await.trim().to_owned();
-        let mut requests = Vec::new();
         let mut errors = Vec::new();
         for (side, from, to) in [
             ("from", "HEAD", head.as_str()), ("to", head.as_str(), "HEAD"),
@@ -155,11 +172,10 @@ async fn validates_working_tree_mode_resolved_hashes_and_canonical_repository_bo
             assert_eq!(error.code, "INVALID_INPUT");
             assert_eq!(error.message, format!("{side}.hash must be a resolved Git object hash."));
             errors.push(json!({ "code": error.code, "message": error.message }));
-            requests.push(request);
         }
         assert_eq!(
             serde_json::to_string(&json!({ "snapshots": snapshots, "freshness": errors })).unwrap(),
-            reference(&json!({ "snapshots": [snapshot], "freshness": requests })).await,
+            include_str!("../../tests/fixtures/comparison-invalid.json").trim_end(),
         );
 
         let nested = repo.path().join("allowed");
@@ -177,7 +193,7 @@ async fn validates_working_tree_mode_resolved_hashes_and_canonical_repository_bo
                 "snapshots": [{ "code": ProjectBoundaryError::ERROR_CODE, "message": error.to_string() }],
                 "freshness": [],
             })).unwrap(),
-            reference(&json!({ "snapshots": [request], "allowedRoot": nested })).await,
+            include_str!("../../tests/fixtures/comparison-boundary.json").trim_end(),
         );
     }).await;
 }
@@ -208,7 +224,7 @@ async fn compare_during_validation_edits(edits: &'static [&str]) {
                 .await
                 .unwrap();
             assert_eq!(attempts.get(), 2);
-            let oracle = if edits.len() == 1 {
+            let fixture = if edits.len() == 1 {
                 let GitComparisonSnapshotResponse::Ready(ref ready) = snapshot else {
                     panic!("expected a stable second snapshot: {snapshot:?}");
                 };
@@ -216,17 +232,18 @@ async fn compare_during_validation_edits(edits: &'static [&str]) {
                 assert_eq!(ready.files[0].path, "a.txt");
                 assert_eq!(ready.files[0].additions.0, 1.0);
                 normalize_document(&mut snapshot);
-                // The fingerprint includes ctime, so compare against this exact final tree.
-                json!({ "snapshots": [&request] })
+                include_str!("../../tests/fixtures/comparison-retry.json")
             } else {
                 assert!(matches!(
                     snapshot,
                     GitComparisonSnapshotResponse::WorkingTreeChanging { .. }
                 ));
-                tokio::fs::write(&file, "first edit\n").await.unwrap();
-                json!({ "snapshots": [&request], "validationEdits": edits })
+                include_str!("../../tests/fixtures/comparison-changing.json")
             };
-            assert_eq!(snapshots_wire(&[snapshot]), reference(&oracle).await);
+            assert_eq!(
+                snapshots_wire(&[snapshot]),
+                expected_snapshot(fixture, path).await
+            );
         })
         .await;
 }
@@ -338,7 +355,11 @@ async fn reports_unrelated_revision_histories_and_limits_conflicted_binary_and_l
             normalize_document(&mut snapshot);
             assert_eq!(
                 snapshots_wire(&[no_base, snapshot]),
-                reference(&json!({ "snapshots": [unrelated, request] })).await,
+                expected_snapshot(
+                    include_str!("../../tests/fixtures/comparison-limits.json"),
+                    path
+                )
+                .await
             );
         })
         .await;
@@ -379,7 +400,11 @@ async fn bounds_untracked_line_counting_across_the_comparison_summary() {
             normalize_document(&mut result);
             assert_eq!(
                 snapshots_wire(&[result]),
-                reference(&json!({ "snapshots": [request] })).await,
+                expected_snapshot(
+                    include_str!("../../tests/fixtures/comparison-line-budget.json"),
+                    path
+                )
+                .await,
             );
         })
         .await;
@@ -466,7 +491,7 @@ async fn compares_live_revisions_working_tree_and_endpoint_freshness_with_bun() 
         assert!(matches!(got_freshness[2], GitComparisonFreshnessResponse::NotFound { endpoint: GitComparisonEndpointSide::From, .. }));
         assert_eq!(
             serde_json::to_string(&OracleResults { snapshots: got_snapshots, freshness: got_freshness }).unwrap(),
-            reference(&json!({ "snapshots": snapshots, "freshness": freshness })).await,
+            expected_snapshot(include_str!("../../tests/fixtures/comparison-freshness.json"), path).await,
         );
     }).await;
 }

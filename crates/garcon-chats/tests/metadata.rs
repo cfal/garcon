@@ -3,7 +3,6 @@ use std::{
     error::Error,
     io,
     path::{Path, PathBuf},
-    process::Command,
     rc::Rc,
 };
 
@@ -84,24 +83,6 @@ fn assistant(content: &str, timestamp: &str) -> ChatMessage {
         content: content.into(),
         questions: None,
     })
-}
-
-fn bun(workspace: &Path, mode: &str) -> Opaque {
-    let response = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/metadata-disk.ts"
-        ))
-        .arg(mode)
-        .arg(workspace)
-        .output()
-        .unwrap();
-    assert!(
-        response.status.success(),
-        "Bun {mode}: {}",
-        String::from_utf8_lossy(&response.stderr)
-    );
-    garcon_js::json::from_slice(&response.stdout).unwrap()
 }
 
 async fn registry(workspace: &Path) -> Rc<ChatRegistry> {
@@ -202,7 +183,26 @@ async fn metadata_and_list_projection_match_bun_bytes_in_both_directions() {
         .run_until(async {
             let rust_dir = workspace();
             let bun_dir = workspace();
-            let original = bun(bun_dir.path(), "write");
+            let original: Opaque = garcon_js::json::from_str(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/metadata-disk-write.json"
+            )))
+            .unwrap();
+            tokio::fs::write(
+                bun_dir.path().join("chats.json"),
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/metadata-registry-v6.json"
+                )),
+            )
+            .await
+            .unwrap();
+            tokio::fs::write(
+                bun_dir.path().join("chat-metadata.json"),
+                original["file"].as_str().unwrap(),
+            )
+            .await
+            .unwrap();
             let file = |directory: &Path| directory.join("chat-metadata.json");
             let source = Rc::new(Transcript::default());
             let bun_registry = ChatRegistry::open(bun_dir.path()).await.unwrap();
@@ -250,8 +250,10 @@ async fn metadata_and_list_projection_match_bun_bytes_in_both_directions() {
                 .await
                 .unwrap();
             assert_eq!(rust_bytes, original["file"].as_str().unwrap());
-            let bun_reads_rust = bun(rust_dir.path(), "inspect");
-            assert_eq!(bun_reads_rust, original);
+            assert_eq!(
+                serde_json::to_string(&native.list_all_chat_metadata()).unwrap(),
+                original["all"].as_str().unwrap()
+            );
             assert_eq!(*source.previews.borrow(), [id(REMOTE)]);
 
             let projector = ChatListProjector::new(ChatListProjectorDeps {

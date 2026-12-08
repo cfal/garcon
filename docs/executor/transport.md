@@ -222,7 +222,7 @@ running chats, as `reconnecting`. Active runs stay active. Calls made meanwhile
 wait for the replacement session; see Calls Across Reconnects. A permission
 answer waits at most 20 seconds, even if a caller requests a longer timeout;
 shorter caller timeouts are preserved. Both peers use the shared reconnect grace
-in `legacy/server/remote/transport/limits.ts`. The browser gets a reply, and one that could
+in `crates/garcon-link/src/limits.rs`. The browser gets a reply, and one that could
 not be sent stays actionable. Admitting a new turn still requires a ready
 executor, and queued turns wait for it. A turn admitted before the loss
 continues its setup on the replacement session. A setup step that is safe to
@@ -413,7 +413,7 @@ resuming it, so its native turn stops; a restarted worker never receives it.
 
 Interactive operations that hold a chat's lock or its queue-control lock wait
 for a reconnecting executor for at most 20 seconds
-(`INTERACTIVE_EXECUTOR_WAIT_MS` in `legacy/server/common/interactive-deadline.ts`).
+(`INTERACTIVE_EXECUTOR_WAIT_MS` in `crates/garcon-base/src/interactive_deadline.rs`).
 Browsers give each request 30 seconds, so the server answers first, and a Stop
 or deletion queued behind the lock still completes. The operation's deadline
 starts when it asks for the lock, so operations queued behind a long wait give
@@ -516,7 +516,9 @@ Browser payload and outbound-buffer limits are enforced independently of Noise
 on the shared listener. The listener's native frame ceiling is the larger of
 the configured browser limit and Noise's 65,535-byte frame limit.
 
-Implementation: `legacy/server/remote/transport/{websocket-link,bulk-connection,rpc-connection,session-socket,message-session,rpc,rpc-journal}.ts`,
-`legacy/server/remote/server/producer-relay.ts`,
-`legacy/server/remote/client/{executor-client,remote-agent-integration}.ts`,
-`legacy/server/controller/ws/{server-sockets,primary-delivery}.ts`, and `legacy/server/controller/server.ts`.
+Implementation: [transport and RPC](../../crates/garcon-link/src),
+[producer relay](../../crates/garcon-executor/src/producer_relay.rs),
+[remote client](../../crates/garcon-remote-client/src/remote_client),
+[browser socket registry](../../crates/garcon-http/src/ws/server_sockets.rs),
+[primary delivery](../../crates/garcon-http/src/ws/primary_delivery.rs), and
+[controller composition](../../crates/garcon-controller/src/server.rs).

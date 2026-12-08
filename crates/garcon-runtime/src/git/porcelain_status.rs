@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/git/porcelain-status.ts`.
+//! Ports `server/runtime/git/porcelain-status.ts` (TypeScript reference).
 
 use garcon_contract::git::GitChangeKind;
 use garcon_js::utf16;

@@ -1,4 +1,4 @@
-use std::{cell::RefCell, path::Path, process::Command, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use garcon_chats::chat_transient_feed::{
     ChatTransientFeedStore, PermissionActionability, PermissionControl, TransientControlActionError,
@@ -180,15 +180,6 @@ fn tlv5_perm_11_transient_collision_unit_01_preserves_a_live_control_when_an_ine
 
 #[test]
 fn transient_feed_mutations_and_snapshots_match_bun_bytes() {
-    let output = Command::new("bun")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/oracles/chat-transient-feed.ts"))
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
     let feed = feed();
     let mut lines = Vec::new();
     macro_rules! emit {
@@ -214,7 +205,10 @@ fn transient_feed_mutations_and_snapshots_match_bun_bytes() {
     emit!(feed.current_snapshot(CHAT));
     assert_eq!(
         format!("{}\n", lines.join("\n")),
-        String::from_utf8(output.stdout).unwrap()
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/chat-transient-feed.jsonl"
+        ))
     );
 }
 

@@ -524,11 +524,6 @@
 		chatDrafts.destroy();
 	});
 
-	function handleChatListAutohideChange(enabled: boolean): void {
-		if (enabled) chatListAutohide.reveal();
-		else chatListAutohide.collapse();
-	}
-
 	function handleDesktopChatListFocus(): void {
 		workspace.noteChatListFocus();
 	}
@@ -581,7 +576,6 @@
 		onShareChat: requestShareChat,
 		onManageTags: requestTagsChat,
 		onTileWorkingChats: (chatIds) => workspace.tileChats(chatIds),
-		onChatListAutohideChange: handleChatListAutohideChange,
 		onShowScheduledPrompts: () => appShell.openScheduledPrompts(),
 		onShowPreambles: () => appShell.openPreambles(),
 		onShowSnippets: () => appShell.openSnippets(),
@@ -607,7 +601,6 @@
 		{onChatSelect}
 		{...sidebarActions}
 		onOpenChatInNewWindow={isMobile ? undefined : handleOpenChatInNewWindow}
-		chatListAutohideAvailable={hoverCapability.current}
 		{newWindowEdges}
 	/>
 {/snippet}

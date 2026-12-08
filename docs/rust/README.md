@@ -2,8 +2,9 @@
 
 Garcon's controller serves the browser API and owns workspace state. Execution
 runs either in the same process through the Local executor or on a remote
-executor. The TypeScript server remains a reference for compatibility tests,
-not a service that the native deployment needs to run.
+executor. Rust is the sole product implementation and behavioral authority.
+Implement changes in `crates/` and update `contract/` and `web/` when
+shared DTOs or UI change.
 
 ## Binaries
 
@@ -23,8 +24,8 @@ for the two authenticated lanes.
 
 Use the pinned [Rust toolchain](../../rust-toolchain.toml) and a C toolchain for
 native dependencies. Use the Bun version pinned by CI (currently 1.4.3) for
-the web build, TypeScript reference and test tooling. Bun is not required to
-run the native server.
+the web build and test tooling, including native scenario fixtures. Bun is
+not required to run the native server.
 
 From the repository root, install the JavaScript dependencies and build the
 web assets and native binaries:
@@ -76,9 +77,9 @@ debug info and symbol stripping at the release defaults, so backtraces still
 name functions. The host bundle, the static executor package and the
 Docker image's Rust stage build it into `target/dist/` (or
 `target/<triple>/dist/`), and the [benchmark driver](../../parity/bench.ts) reads
-that directory. Tests, the parity gate and source launches stay on `release`,
+that directory. Workspace tests and source launches stay on `release`,
 which links each test binary much faster. The CI `rust-dist` job runs the
-smoke stage and both replays against the `dist` binaries.
+native scenario replay and distribution checks against the `dist` binaries.
 
 The profile was chosen from the release profile comparison in
 [BENCHMARKS.md](BENCHMARKS.md) (Release Profiles). Against the release
@@ -95,7 +96,9 @@ of the behavior, not the binary that hosts it:
 
 - `garcon-controller` composes the controller and owns startup and shutdown.
   `garcon-http` owns HTTP and browser WebSocket delivery. `garcon-execution`
-  owns chat execution, scheduling and controller-side executor orchestration.
+  owns chat execution, scheduling, ticket commands, fork and handoff.
+  `garcon-remote-client` owns the controller-side executor directory, link
+  lifecycle and continuity, and reverse CLI dispatch.
 - `garcon-ledger` owns authoritative per-chat transcript rows.
   `garcon-chats` owns the chat registry, metadata and carryover;
   `garcon-stores` owns other workspace stores. `garcon-search` owns the
@@ -122,53 +125,40 @@ cargo test --locked -p garcon-controller
 Substitute the owning crate. Run affected dependents for shared changes and
 use `--release` to reproduce release-only behavior. For manifest or role
 boundary changes, run `cargo test --locked -p garcon-server --test workspace_structure`.
-See the [Linux parity](../../.github/workflows/rust-parity.yml) and
+See the [Linux native checks](../../.github/workflows/rust-parity.yml) and
 [Windows smoke](../../.github/workflows/rust-windows.yml) workflows for CI commands.
 
 The [verification inventory](MAP.md#end-to-end-verification) separates unit
 contracts, public scenarios, and full integrations. Use the narrowest check
 that exercises the behavior, then run the relevant boundary checks:
 
-- **Recorded unit cases:** The owning crate's tests replay recorded parser,
-  converter and service calls through `garcon-cases`. These pin results and
-  errors, not end-to-end routing.
-- **Scenario replay:** From the repository root, `bun run parity:replay`
-  checks the TypeScript reference against its recordings. With a release
-  build in the default target directory, `bun run parity:replay:native` checks
-  the native server. The scenarios cover recorded HTTP, WebSocket and on-disk
-  behavior. A feature without a scenario is not proven by a green replay.
+- **Unit and table tests:** Use `cargo test` in the owning crate to run
+  native assertions and `garcon-cases` dispatchers. Edit `cases.jsonl`
+  directly; an optional `manifest.json` only labels the corpus.
+- **Scenario replay:** With a release build in the default target directory,
+  run `bun run parity:replay:native` from the repository root. The scenarios
+  pin HTTP, WebSocket and on-disk behavior. A green replay does not cover
+  behavior outside its scenarios.
   See [the parity CLI](../../parity/cli.ts) for custom binaries and reports.
-- **Integration and traces:** Build the release binaries before comparing
-  implementations. Run `bun install --cwd integration-tests --frozen-lockfile`.
-  The suite runner's stack fields are controller, worker and CLI in that order;
-  the lanes are Local, controller-dials and worker-dials.
+- **Native integration:** Build the release binaries and install the
+  integration test dependencies. Run the relevant suites on Local
+  (`in-process`), `remote-controller-dials` and `remote-executor-dials`
+  where applicable.
 
 ```sh
-parity=parity/cli.ts
-bun "$parity" suites --lanes local,controller-dials,worker-dials \
-  --left original,original,original --right rust,rust,rust \
-  --report suite-outcomes.md tests/server/persistence-lifecycle.test.ts
+cargo build --locked --release --workspace
+bun install --cwd integration-tests --frozen-lockfile
+GARCON_TEST_CONTROLLER=rust GARCON_TEST_WORKER=rust \
+  GARCON_TEST_RUST_CLI_BINARY="$PWD/target/release/garcon-cli" \
+  bun test integration-tests/tests/server/persistence-lifecycle.test.ts
 ```
 
-Use suite selectors relative to the integration-test workspace. The runner
-compares assertion outcomes and checks which roles each stack actually
-launched. Shared failures, skips, incomplete runs and missing role coverage
-are not evidence of equality. Suite traces compare recorded payloads and
-contract order per chat and socket; incidental receive order is diagnostic
+Verify that the test exercised each required native role and did not skip
+the assertion. `GarconTestClient` checks live contract order per chat and
+socket, not incidental scheduler interleaving
 ([ADR-033](DECISIONS.md#adr-033-match-contract-order-not-scheduler-order)).
-See [trace provenance](../../parity/README.md) for recording and verifying goldens.
-When archiving a comparison, record the source and launch set. Keep the first
-failure and its raw artifacts intact; save any rerun separately.
 For a provider change, also run its compatibility suite (SACS) and scripted
 provider tests where available, not a live credential-backed substitute.
-
-### Unit Coverage Dispositions
-
-The crate-level `tests/unit-coverage.md` tables map reference tests to Rust tests,
-recordings, integration suites, or explicit gaps and exemptions.
-`bun test parity/src/__tests__/unit-coverage.test.ts` checks the inventory
-and the cited targets, not whether a cited test's assertions are sufficient.
-Update the table when moving tests or changing what a title covers.
 
 ## Rules For Changes
 
@@ -183,10 +173,9 @@ Update the table when moving tests or changing what a title covers.
   wire changes. For curated wire sources changed without a revision bump,
   explain why the wire is unchanged in a `Protocol-Unchanged:` commit trailer.
   Run the [protocol review gate](../../scripts/protocol-review-gate.ts).
-- Add a failing witness at the affected boundary. Do not edit a golden to
-  hide a regression; record intentional changes or document reviewed
-  exceptions in [known differences](../../parity/known-differences.md). Keep real
-  transcripts, credentials and raw captures out of the repository.
+- Add a failing witness at the affected boundary. Update native expectations
+  only for intentional behavior changes, never to hide a regression. Keep
+  real transcripts, credentials and raw captures out of the repository.
 - Keep the controller and worker event loops responsive. Use bounded work or
   a worker for transcript-sized operations, and join admitted persistence
   before releasing workspace ownership.

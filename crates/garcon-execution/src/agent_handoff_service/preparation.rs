@@ -74,10 +74,12 @@ impl HandoffPreparation {
         primary: Box<dyn Error>,
     ) -> Box<dyn Error> {
         if let Err(reopen) = self.restore_source_producer(closed).await {
-            create_logger("agents:handoff").warn(&format!(
-                "Failed to restore source producer after handoff failure for {}: {reopen}",
-                self.input.chat_id,
-            ));
+            warn_handoff_failure(
+                &self.input.chat_id,
+                "restore-source-producer",
+                None,
+                reopen.as_ref(),
+            );
         }
         primary
     }

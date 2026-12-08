@@ -3,8 +3,6 @@ use std::path::Path;
 use std::time::Duration;
 
 use garcon_base::errors::error_metadata;
-use garcon_js::json::stringify;
-use tokio::process::Command;
 use tokio::task::LocalSet;
 use tokio::time::timeout;
 
@@ -16,10 +14,6 @@ const LIMIT: Duration = Duration::from_secs(15);
 const FIXTURE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/acp-single-query-peer.ts"
-);
-const ORACLE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/oracles/acp-single-query-wire.ts"
 );
 
 fn options(bun: &Path, mode: &str, capture: &Path) -> AcpSingleQueryOptions {
@@ -63,29 +57,10 @@ fn options(bun: &Path, mode: &str, capture: &Path) -> AcpSingleQueryOptions {
     }
 }
 
-async fn compare_original(mode: &str) {
+async fn assert_query_wire(mode: &str) {
     let bun = which(OsStr::new("bun")).expect("the pinned Bun is on PATH");
     let dir = tempfile::tempdir().unwrap();
-    let original_file = dir.path().join("original.jsonl");
-    let rust_file = dir.path().join("rust.jsonl");
-    let original = timeout(
-        LIMIT,
-        Command::new(&bun)
-            .args([ORACLE, mode])
-            .arg(&original_file)
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .env_clear()
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await
-    .expect("original query must finish")
-    .unwrap();
-    assert!(
-        original.status.success(),
-        "{}",
-        String::from_utf8_lossy(&original.stderr)
-    );
+    let rust_file = dir.path().join("requests.jsonl");
     let actual = match timeout(LIMIT, run_acp_single_query(options(&bun, mode, &rust_file)))
         .await
         .expect("Rust query must finish")
@@ -117,29 +92,46 @@ async fn compare_original(mode: &str) {
         ),
         other => panic!("unknown query fixture mode {other}"),
     }
-    assert_eq!(
-        format!("{}\n", stringify(&actual)),
-        String::from_utf8(original.stdout).unwrap()
-    );
+    let cwd = serde_json::to_string(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let expected = concat!(
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"garcon\",\"version\":\"1.0.0\"},\"clientCapabilities\":{}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\",\"params\":{}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/new\",\"params\":{\"cwd\":{},\"mcpServers\":[]}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/set_model\",\"params\":{\"sessionId\":\"query-session\",\"modelId\":\"sample-model\"}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"session/prompt\",\"params\":{\"sessionId\":\"query-session\",\"prompt\":[{\"type\":\"text\",\"text\":\"request\"}]}}\n"
+    ).replace("\"cwd\":{}", &format!("\"cwd\":{cwd}"));
+    let extra = if mode == "timeout" {
+        ""
+    } else {
+        concat!(
+            "{\"jsonrpc\":\"2.0\",\"id\":\"permission-1\",\"result\":{\"outcome\":{\"outcome\":\"selected\",\"optionId\":\"no\"}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":\"supported-1\",\"result\":{\"version\":1}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":\"unsupported-1\",\"error\":{\"code\":-32601,\"message\":\"Unsupported ACP request method: sample/missing\"}}\n",
+        )
+    };
     assert_eq!(
         std::fs::read_to_string(&rust_file).unwrap(),
-        std::fs::read_to_string(&original_file).unwrap(),
+        expected + extra
     );
 }
 
 #[tokio::test]
 async fn matches_bun_for_answer_requests_and_output_after_the_reply() {
-    LocalSet::new().run_until(compare_original("quoted")).await;
+    LocalSet::new().run_until(assert_query_wire("quoted")).await;
 }
 
 #[tokio::test]
 async fn matches_bun_for_the_final_in_band_error() {
-    LocalSet::new().run_until(compare_original("failure")).await;
+    LocalSet::new()
+        .run_until(assert_query_wire("failure"))
+        .await;
 }
 
 #[tokio::test]
 async fn bounds_the_disposable_prompt_by_the_query_timeout() {
-    LocalSet::new().run_until(compare_original("timeout")).await;
+    LocalSet::new()
+        .run_until(assert_query_wire("timeout"))
+        .await;
 }
 
 #[tokio::test]

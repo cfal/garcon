@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ts from 'typescript';
-import { DISTRIBUTION_SERVER_SUITES, RUST_EXCLUDED_SERVER_SUITES } from '../../integration-tests/support/server-suite-inventory.ts';
+import { DISTRIBUTION_SERVER_SUITES } from '../../integration-tests/support/server-suite-inventory.ts';
 
 const root = resolve(import.meta.dir, '../..');
 const scripts = directory => JSON.parse(readFileSync(resolve(root, directory, 'package.json'), 'utf8')).scripts;
@@ -23,9 +23,6 @@ const lanes = [
   { name: 'scripts', include: ['scripts/__tests__/*.test.js'] },
   { name: 'scripts typescript', include: ['scripts/__tests__/*.test.ts'] },
   { name: 'parity', include: ['parity/src/__tests__/*.test.ts'] },
-  { name: 'providers', include: ['legacy/server-agents/**/__tests__/*.{test.js,test.ts}'] },
-  { name: 'server', include: ['legacy/server/**/__tests__/*.{test.js,test.ts}'] },
-  { name: 'cli', include: ['legacy/cli/__tests__/*.test.ts'] },
   { name: 'native launcher', include: ['native/tests/*.test.js'] },
   { name: 'web logic', include: ['web/src/**/*.logic.test.ts'] },
   { name: 'web ui', include: ['web/src/**/*.test.ts'], exclude: ['web/src/**/*.logic.test.ts'] },
@@ -49,10 +46,8 @@ function owners(file, definitions = lanes) {
 }
 
 test('inventory patterns match the executable discovery commands', () => {
-  expect(rootScripts.test).toBe('bun run test:server && bun run test:cli && bun run --cwd native test && bun run --cwd web test');
-  expect(rootScripts['test:server']).toBe(`bun test ./${pattern('contract')} && bun test ./${pattern('scripts')} && bun test ./${pattern('scripts typescript')} && bun test ./${pattern('parity')} && bun scripts/run-test-files.js '${pattern('providers')}' && bun scripts/run-test-files.js '${pattern('server')}'`);
-  expect(rootScripts['test:cli']).toBe('bun run --cwd legacy/cli test');
-  expect(scripts('legacy/cli').test).toBe(`bun test ${pattern('cli').replace(/^legacy\/cli\//, '')}`);
+  expect(rootScripts.test).toBe('bun run test:server && bun run --cwd native test && bun run --cwd web test');
+  expect(rootScripts['test:server']).toBe(`bun test ./${pattern('contract')} && bun test ./${pattern('scripts')} && bun test ./${pattern('scripts typescript')} && bun test ./${pattern('parity')} && bun run test:transcript-inventory`);
   expect(scripts('web').test).toBe('vitest run');
   expect(scripts('native').test).toBe(`bun test ${pattern('native launcher').replace(/^native\//, '')}`);
   for (const [name, target] of [
@@ -82,17 +77,14 @@ test('inventory patterns match the executable discovery commands', () => {
   expect(windowsSmoke.jobs['windows-smoke'].steps.some(({ run }) =>
     run?.split('\n').includes(`bun test ${pattern('windows teardown probe')}`))).toBe(true);
   const cwd = resolve(root, 'integration-tests');
-  for (const controller of ['original', 'rust']) {
-    const runner = Bun.spawnSync([process.execPath, 'run-server-tests.ts', '--list'], {
-      cwd, env: { ...process.env, GARCON_TEST_EXECUTION_BACKEND: 'in-process', GARCON_TEST_CONTROLLER: controller },
-    });
-    expect(runner.exitCode).toBe(0);
-    expect(runner.stdout.toString().trim().split('\n')).toEqual(
-      [...new Bun.Glob(integrationPattern('integration server')).scanSync({ cwd })]
-        .filter(file => owners(`integration-tests/${file}`).includes('integration server')
-          && (controller === 'original' || !Object.hasOwn(RUST_EXCLUDED_SERVER_SUITES, file))).sort(),
-    );
-  }
+  const runner = Bun.spawnSync([process.execPath, 'run-server-tests.ts', '--list'], {
+    cwd, env: { ...process.env, GARCON_TEST_EXECUTION_BACKEND: 'in-process', GARCON_TEST_CONTROLLER: 'rust' },
+  });
+  expect(runner.exitCode).toBe(0);
+  expect(runner.stdout.toString().trim().split('\n')).toEqual(
+    [...new Bun.Glob(integrationPattern('integration server')).scanSync({ cwd })]
+      .filter(file => owners(`integration-tests/${file}`).includes('integration server')).sort(),
+  );
 
   const config = ts.createSourceFile('vitest.config.ts', readFileSync(resolve(root, 'web/vitest.config.ts'), 'utf8'), ts.ScriptTarget.Latest, true);
   const patterns = [];
@@ -118,7 +110,7 @@ test('every repository test file belongs to exactly one primary lane', () => {
   expect(result.exitCode).toBe(0);
   const files = [...new Set(result.stdout.toString().split('\0'))]
     .filter(file => /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file));
-  expect(files.length).toBeGreaterThan(1800);
+  expect(files.length).toBeGreaterThan(1200);
   expect(files.flatMap(file => owners(file).length === 1 ? [] : [`${file}: ${owners(file).join(', ') || 'UNDISCOVERED'}`]))
     .toEqual([]);
 });
@@ -142,7 +134,7 @@ test('native Linux and Windows CI require the three workspace-write shutdown top
 
 test('inventory matching catches unsupported extensions, nesting and overlapping lanes', () => {
   for (const file of ['contract/__tests__/new.test.ts', 'scripts/__tests__/nested/new.test.ts',
-    'legacy/cli/__tests__/nested/new.test.ts', 'web/src/new.test.js', 'integration-tests/tests/unknown/new.test.ts']) {
+    'web/src/new.test.js', 'integration-tests/tests/unknown/new.test.ts']) {
     expect(owners(file), file).toEqual([]);
   }
   expect(owners('web/src/new.logic.test.ts')).toEqual(['web logic']);

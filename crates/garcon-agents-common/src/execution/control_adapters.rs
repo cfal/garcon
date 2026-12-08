@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/execution/control-adapters.ts`.
+//! Ports `server-agents/common/src/execution/control-adapters.ts` (TypeScript reference).
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 

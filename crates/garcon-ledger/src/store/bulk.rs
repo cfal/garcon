@@ -7,6 +7,7 @@ use crate::{
     connection_setup::{to_view, view_record},
     contracts::{LedgerRowDraft, TranscriptView, TranscriptViewId, TranscriptViewStatus},
     errors::LedgerError,
+    input_composition::ResendCache,
     sqlite_operations::{LedgerResult, next_ordinal, run_timed_transaction, with_warm_writer_io},
     staging_views::promote_staging_view,
     write_timings::measure_ledger_write,
@@ -187,8 +188,12 @@ impl TranscriptLedgerStore {
         staging_view_id: &TranscriptViewId,
     ) -> LedgerResult<TranscriptView> {
         self.require_unmanaged_lifecycle()?;
-        let current =
-            self.promote_replacement(chat_id, expected_current_view_id, staging_view_id)?;
+        let current = self.promote_replacement(
+            chat_id,
+            expected_current_view_id,
+            staging_view_id,
+            &mut None,
+        )?;
         self.staging.release(chat_id, staging_view_id);
         self.staging.retain(chat_id, expected_current_view_id);
         self.staging.start_discard(
@@ -204,13 +209,17 @@ impl TranscriptLedgerStore {
         chat_id: &str,
         expected_current_view_id: &TranscriptViewId,
         staging_view_id: &TranscriptViewId,
+        resend: &mut Option<Box<ResendCache>>,
     ) -> LedgerResult<TranscriptView> {
         let tracker = self.activity_tracker();
+        let managed = self.uses_managed_residency();
         self.write(chat_id, |entry| {
             assert_current(entry, expected_current_view_id)?;
             let mut staging = view_record(&entry.db, staging_view_id, "staging")?
                 .ok_or_else(|| LedgerError::Schema("Transcript staging view is missing".into()))?;
             let staging_next_ordinal = next_ordinal(&entry.db, staging_view_id.as_str())?;
+            staging.status = "current".into();
+            let promoted = to_view(&staging)?;
             measure_ledger_write(
                 "ledger replacement promotion",
                 ViewContext { chat_id, view_id: staging_view_id },
@@ -227,11 +236,15 @@ impl TranscriptLedgerStore {
                     }, timings))
                 },
             )?;
-            staging.status = "current".into();
-            let promoted = to_view(&staging)?;
             entry.current = Some(promoted.clone());
             entry.next_ordinal = staging_next_ordinal;
-            *entry.memory.resend.get_mut() = Default::default();
+            let prior = std::mem::replace(
+                entry.memory.resend.get_mut(),
+                resend.take().map_or_else(ResendCache::default, |cache| *cache),
+            );
+            if managed {
+                tokio::task::spawn_blocking(move || drop(prior));
+            }
             Self::record_checkpoint_commit(entry, || 0);
             Ok(promoted)
         })

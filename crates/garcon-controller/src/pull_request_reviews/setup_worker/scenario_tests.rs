@@ -1,7 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
     collections::{HashSet, VecDeque},
-    process::Command,
     time::Duration,
 };
 
@@ -54,22 +53,7 @@ use crate::pull_request_reviews::commands::ScheduledReviewStart;
 const REPOSITORY: &str = "repository-1";
 const AT: &str = "2026-01-01T00:00:00.000Z";
 
-fn seed(root: &Path) {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../garcon-stores/tests/pull_request_reviews_oracle.ts"
-        ))
-        .arg("seed")
-        .arg(root)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
+use crate::pull_request_reviews::test_support::seed_queued_review as seed;
 
 struct Commands {
     ledger: Rc<CommandLedger>,
@@ -855,8 +839,8 @@ fn rejects_an_http_golden_case_without_a_status() {
 #[tokio::test]
 async fn original_review_scenario_matches_the_injected_native_http_handlers() {
     LocalSet::new().run_until(async {
-        let source = include_str!("../../../../../parity/scenarios/pull-request-reviews.json");
-        let raw = include_str!("../../../../../parity/golden/pull-request-reviews.json");
+        let source = include_str!("../../../tests/fixtures/scenarios/pull-request-reviews.json");
+        let raw = include_str!("../../../tests/fixtures/golden/pull-request-reviews.json");
         let exchanges = recorded_http_exchanges(source, raw);
         let root = tempfile::tempdir().unwrap();
         let (reviews, _, gh) = worker_fixture(root.path(), false).await;

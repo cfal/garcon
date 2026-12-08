@@ -9,7 +9,8 @@ import { firstDifference } from '../wildcard.js';
 
 // A controller stand-in for the WebSocket capture: `/ws-accept` upgrades,
 // answers, and closes; `/ws-keep` upgrades and answers, including the
-// operational notices triggered by the activation endpoint.
+// operational notices triggered by the activation endpoint; `/ws-twice`
+// answers the same request twice, the second time after `?delay=` ms.
 function standIn(reload?: (socket: Bun.ServerWebSocket<string>) => void): StartedServer {
   const activationSocketClosed = Promise.withResolvers<void>();
   const listener = Bun.serve({
@@ -19,6 +20,7 @@ function standIn(reload?: (socket: Bun.ServerWebSocket<string>) => void): Starte
       const url = new URL(request.url);
       const path = url.pathname;
       if (['/ws-accept', '/ws-keep'].includes(path) && server.upgrade(request, { data: path })) return;
+      if (path === '/ws-twice' && server.upgrade(request, { data: `${path}:${url.searchParams.get('delay') ?? 0}` })) return;
       if (path === '/ws-reload' && reload && server.upgrade(request, { data: path })) return;
       if (path === '/api/v1/chats/messages' && url.searchParams.get('purpose') === 'activation') {
         const chatId = url.searchParams.get('chatId');
@@ -34,6 +36,11 @@ function standIn(reload?: (socket: Bun.ServerWebSocket<string>) => void): Starte
         socket.subscribe('activation');
         socket.send(JSON.stringify({ type: 'ws-pong', clientRequestId: 'r1' }));
         if (socket.data === '/ws-accept') socket.close(4001, 'answered');
+        if (socket.data.startsWith('/ws-twice:')) {
+          socket.send(JSON.stringify({ type: 'ws-pong', clientRequestId: 'other' }));
+          setTimeout(() => socket.send(JSON.stringify({ type: 'ws-pong', clientRequestId: 'r1', repeat: true })),
+            Number(socket.data.split(':')[1]));
+        }
       },
       message(socket) { if (socket.data === '/ws-reload') reload!(socket); },
       close() { activationSocketClosed.resolve(); },
@@ -72,7 +79,7 @@ function standIn(reload?: (socket: Bun.ServerWebSocket<string>) => void): Starte
 async function capture(step: ScenarioStep, reload?: Parameters<typeof standIn>[0], witness?: (evidence: ReloadCaptureEvidence) => void) {
   const server = standIn(reload);
   try {
-    const raw = await captureStep(server, step, resolvePlaceholders(server, step, new Map(), new Date()), { reload: witness }) as CapturedSocket;
+    const raw = await captureStep(server, step, resolvePlaceholders(server, step, new Map(), new Date()), witness) as CapturedSocket;
     return { raw, recorded: normalizeCapture(raw, server) };
   } finally {
     await server.stop();
@@ -115,6 +122,21 @@ describe('captureStep on a WebSocket step', () => {
     expect(raw.opened).toBe(true);
     expect(raw.frames).toEqual([{ type: 'ws-pong', clientRequestId: 'r1' }]);
     expect(raw.close).toBeNull();
+  });
+
+  test('fails a frame-limited step when another correlated reply follows within the quiet time', async () => {
+    await expect(capture({
+      name: 'duplicate',
+      ws: { path: '/ws-twice?delay=50', auth: 'none', send: [{ type: 'ws-ping', clientRequestId: 'r1' }], frames: 1 },
+    })).rejects.toThrow('correlated frame after the limit of 1: [{"type":"ws-pong","clientRequestId":"r1","repeat":true}]');
+  });
+
+  test('ignores uncorrelated frames and replies after the quiet time that follows the frame limit', async () => {
+    const { raw } = await capture({
+      name: 'late',
+      ws: { path: '/ws-twice?delay=600', auth: 'none', send: [{ type: 'ws-ping', clientRequestId: 'r1' }], frames: 1, quietMs: 200 },
+    });
+    expect(raw.frames).toEqual([{ type: 'ws-pong', clientRequestId: 'r1' }]);
   });
 
   test('captures the activation response and only the selected chat notice', async () => {

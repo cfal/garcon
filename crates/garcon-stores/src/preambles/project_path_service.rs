@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/preambles/project-path-service.ts`.
-
 use garcon_contract::{
     executor_path::ExecutorPath,
     executors::ExecutorId,

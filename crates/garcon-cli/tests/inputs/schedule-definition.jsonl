@@ -1,3 +1,0 @@
-{"fn":"parseScheduleDefinition","args":["{\"target\":null,\"schedule\":null}"]}
-{"fn":"parseScheduleDefinition","args":["{\"schedule\":{\"type\":\"once\",\"intervalMinutes\":null},\"target\":{}}"]}
-{"fn":"parseScheduleDefinition","args":["{\"schedule\":{\"type\":\"recurring\",\"firstRunAtUtc\":\"2099-01-01T09:00:00.000Z\",\"intervalMinutes\":60,\"endAtUtc\":null},\"target\":{\"type\":\"existing-chat\",\"chatId\":\"1000000000000001\",\"busyBehavior\":\"skip\"},\"prompt\":\"\u2028synthetic\"}"]}

@@ -1,6 +1,3 @@
-use std::path::PathBuf;
-use std::process::Stdio;
-
 use garcon_contract::git::{
     CommitOptions, ConflictAcceptOptions, FileOptions, GitConflictSide, GitRefsOptions,
     GitStageMode, PushOptions, StagePathsOptions, StashRefOptions,
@@ -8,8 +5,6 @@ use garcon_contract::git::{
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode};
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::io::AsyncWriteExt;
-use tokio::process::Command;
 use tokio::task::LocalSet;
 
 use super::conflicts::{
@@ -29,43 +24,22 @@ fn serialized(value: impl Serialize) -> Value {
     garcon_js::json::from_slice(&serde_json::to_vec(&value).unwrap()).unwrap()
 }
 
-fn request(method: &str, request: impl Serialize) -> Value {
-    json!({ "method": method, "request": serialized(request) })
-}
-
-async fn original_operations(base: &str, operations: Vec<Value>) -> Vec<Value> {
-    let mut bun = Command::new("bun")
-        .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/oracles/git-mutations.ts"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
+fn expected(case: &str) -> Vec<Value> {
+    let row: Value = include_str!("../../tests/fixtures/git-mutations.jsonl")
+        .lines()
+        .map(|line| garcon_js::json::from_str(line).unwrap())
+        .find(|row: &Value| row["case"] == case)
         .unwrap();
-    let input = serde_json::to_vec(&json!({ "base": base, "operations": operations })).unwrap();
-    bun.stdin.take().unwrap().write_all(&input).await.unwrap();
-    let output = bun.wait_with_output().await.unwrap();
-    assert!(
-        output.status.success(),
-        "original GitRuntime: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let mut results: Vec<Value> = garcon_js::json::from_slice(&output.stdout).unwrap();
-    for result in &mut results {
-        if let Some(fields) = result.get_mut("ok").and_then(Value::as_object_mut) {
-            assert_eq!(fields.shift_remove("executorId"), Some(json!("local")));
-            assert_eq!(
-                fields.shift_remove("instanceId"),
-                Some(json!("git-mutation-oracle"))
-            );
-            assert!(
-                fields
-                    .shift_remove("diagnostics")
-                    .is_some_and(|value| value.is_object())
-            );
-        }
+    let mut response = row["response"].as_array().unwrap().clone();
+    if case == "conflict" {
+        response[1]["ok"]["working"]["content"] = json!(
+            response[1]["ok"]["working"]["content"]
+                .as_str()
+                .unwrap()
+                .replace("<x:65531>", &"x".repeat(65_531))
+        );
     }
-    results
+    response
 }
 
 async fn stash_fixture() -> GitFixture {
@@ -87,9 +61,7 @@ async fn stashes_in_the_same_second_act_through_their_own_selectors_and_reject_s
     LocalSet::new()
         .run_until(async {
             let rust = stash_fixture().await;
-            let original = stash_fixture().await;
             let rust_path = rust.path().to_str().unwrap();
-            let original_path = original.path().to_str().unwrap();
             let initial = get_stashes(rust_path, None).await.unwrap();
             let top = &initial.stashes[0];
             let first = &initial.stashes[1];
@@ -102,26 +74,7 @@ async fn stashes_in_the_same_second_act_through_their_own_selectors_and_reject_s
                 stash_ref: reference.into(),
                 expected_hash: hash.into(),
             };
-            let expected = original_operations(
-                original_path,
-                vec![
-                    request("getStashes", json!({ "projectPath": original_path })),
-                    request(
-                        "applyStash",
-                        operation(original_path, &first.reference, &first.hash),
-                    ),
-                    request(
-                        "dropStash",
-                        operation(original_path, &top.reference, &top.hash),
-                    ),
-                    request(
-                        "dropStash",
-                        operation(original_path, &top.reference, &top.hash),
-                    ),
-                    request("getStashes", json!({ "projectPath": original_path })),
-                ],
-            )
-            .await;
+            let expected = expected("stash");
             assert_eq!(serialized(&initial), expected[0]["ok"]);
             assert_eq!(
                 serde_json::to_string(&initial).unwrap(),
@@ -148,12 +101,6 @@ async fn stashes_in_the_same_second_act_through_their_own_selectors_and_reject_s
             assert_eq!(after.stashes[0].hash, first.hash);
             let bytes = tokio::fs::read(rust.path().join("a.txt")).await.unwrap();
             assert_eq!(bytes, b"one\nfirst change\n");
-            assert_eq!(
-                bytes,
-                tokio::fs::read(original.path().join("a.txt"))
-                    .await
-                    .unwrap()
-            );
         })
         .await;
 }
@@ -175,27 +122,22 @@ async fn discards_only_worktree_edits_for_staged_added_files_keeping_the_additio
     LocalSet::new()
         .run_until(async {
             let rust = staged_addition_with_unstaged_edits().await;
-            let original = staged_addition_with_unstaged_edits().await;
             assert_eq!(rust.run(&["status", "--porcelain"]).await, "AM added.txt\n");
             let path = |repo: &GitFixture| FileOptions {
                 project_path: repo.path().to_str().unwrap().into(),
                 file: "added.txt".into(),
             };
-            let original_options = path(&original);
-            let expected = original_operations(
-                &original_options.project_path,
-                vec![request("discard", &original_options)],
-            )
-            .await;
+            let expected = expected("discard");
             assert_eq!(
                 serialized(discard(&path(&rust)).await.unwrap()),
                 expected[0]["ok"]
             );
             assert_eq!(rust.run(&["status", "--porcelain"]).await, "A  added.txt\n");
-            assert_eq!(
-                rust.run(&["ls-files", "-s", "-z"]).await,
-                original.run(&["ls-files", "-s", "-z"]).await
-            );
+            let staged = rust.run(&["ls-files", "-s", "-z", "--", "added.txt"]).await;
+            let blob = rust
+                .git(&["hash-object", "--stdin"], Some(b"staged\n"))
+                .await;
+            assert_eq!(staged, format!("100644 {} 0\tadded.txt\0", blob.trim()));
             assert_eq!(
                 tokio::fs::read(rust.path().join("added.txt"))
                     .await
@@ -233,9 +175,7 @@ async fn compares_real_conflict_stages_and_resolution_with_the_original() {
     LocalSet::new()
         .run_until(async {
             let rust = conflicted_repo().await;
-            let original = conflicted_repo().await;
             let rust_path = rust.path().to_str().unwrap();
-            let original_path = original.path().to_str().unwrap();
             let file = |project: &str| FileOptions {
                 project_path: project.into(),
                 file: "a.txt".into(),
@@ -245,17 +185,7 @@ async fn compares_real_conflict_stages_and_resolution_with_the_original() {
                 file: "a.txt".into(),
                 side: GitConflictSide::Theirs,
             };
-            let expected = original_operations(
-                original_path,
-                vec![
-                    request("getConflicts", json!({ "projectPath": original_path })),
-                    request("getConflictDetails", file(original_path)),
-                    request("markConflictResolved", file(original_path)),
-                    request("acceptConflictSide", accept(original_path)),
-                    request("getConflicts", json!({ "projectPath": original_path })),
-                ],
-            )
-            .await;
+            let expected = expected("conflict");
 
             let listing = serialized(get_conflicts(rust_path, None).await.unwrap());
             assert_eq!(listing, expected[0]["ok"]);
@@ -287,10 +217,11 @@ async fn compares_real_conflict_stages_and_resolution_with_the_original() {
                 expected[4]["ok"]
             );
             assert_eq!(rust.run(&["show", ":a.txt"]).await, "theirs\n");
-            assert_eq!(
-                rust.run(&["ls-files", "-s", "-z"]).await,
-                original.run(&["ls-files", "-s", "-z"]).await
-            );
+            let staged = rust.run(&["ls-files", "-s", "-z"]).await;
+            let blob = rust
+                .git(&["hash-object", "--stdin"], Some(b"theirs\n"))
+                .await;
+            assert_eq!(staged, format!("100644 {} 0\ta.txt\0", blob.trim()));
         })
         .await;
 }
@@ -394,27 +325,13 @@ async fn staging_and_unstaging_a_literal_path_matches_the_original() {
     LocalSet::new()
         .run_until(async {
             let rust = selected_commit_fixture().await;
-            let original = selected_commit_fixture().await;
-            let original_path = original.path().to_str().unwrap();
             let rust_path = rust.path().to_str().unwrap();
             let selection = |project: &str, mode| StagePathsOptions {
                 project_path: project.into(),
                 paths: vec!["new[1].txt".into()],
                 mode,
             };
-            let expected = original_operations(
-                original_path,
-                vec![
-                    request("stagePaths", selection(original_path, GitStageMode::Stage)),
-                    request("getStatus", json!({"projectPath": original_path})),
-                    request(
-                        "stagePaths",
-                        selection(original_path, GitStageMode::Unstage),
-                    ),
-                    request("getStatus", json!({"projectPath": original_path})),
-                ],
-            )
-            .await;
+            let expected = expected("stage");
             for (index, mode) in [GitStageMode::Stage, GitStageMode::Unstage]
                 .into_iter()
                 .enumerate()
@@ -434,7 +351,7 @@ async fn staging_and_unstaging_a_literal_path_matches_the_original() {
             );
             assert_eq!(
                 rust.run(&["status", "--porcelain", "-z"]).await,
-                original.run(&["status", "--porcelain", "-z"]).await
+                " M a.txt\0A  unrelated.txt\0?? new1.txt\0?? new[1].txt\0"
             );
         })
         .await;
@@ -455,9 +372,7 @@ async fn compares_status_refs_and_literal_selected_commits_without_losing_unrela
     LocalSet::new()
         .run_until(async {
             let rust = selected_commit_fixture().await;
-            let original = selected_commit_fixture().await;
             let rust_path = rust.path().to_str().unwrap();
-            let original_path = original.path().to_str().unwrap();
             let refs = |project: &str| GitRefsOptions {
                 project_path: project.into(),
                 query: Some("top".into()),
@@ -469,16 +384,7 @@ async fn compares_status_refs_and_literal_selected_commits_without_losing_unrela
                 message: "selected change".into(),
                 files: ["a.txt", "new[1].txt"].map(str::to_owned).into(),
             };
-            let mut expected = original_operations(
-                original_path,
-                vec![
-                    request("getStatus", json!({ "projectPath": original_path })),
-                    request("getRefs", refs(original_path)),
-                    request("commit", commit_options(original_path)),
-                    request("getStatus", json!({ "projectPath": original_path })),
-                ],
-            )
-            .await;
+            let expected = expected("selected-commit");
             assert_eq!(
                 serialized(get_status(rust_path).await.unwrap()),
                 expected[0]["ok"]
@@ -494,7 +400,6 @@ async fn compares_status_refs_and_literal_selected_commits_without_losing_unrela
                     .await
                     .unwrap(),
             );
-            replace_committed_oid(&original, &mut expected[2]["ok"]).await;
             replace_committed_oid(&rust, &mut committed).await;
             assert_eq!(
                 committed.to_string(),
@@ -541,25 +446,18 @@ async fn compares_the_whole_index_commit_wire_order_with_the_original() {
     LocalSet::new()
         .run_until(async {
             let rust = whole_index_commit_fixture().await;
-            let original = whole_index_commit_fixture().await;
             let options = |repo: &GitFixture| CommitOptions {
                 project_path: repo.path().to_str().unwrap().into(),
                 message: "finish merge".into(),
                 files: vec!["a.txt".into()],
             };
-            let original_options = options(&original);
-            let expected = original_operations(
-                &original_options.project_path,
-                vec![request("commit", &original_options)],
-            )
-            .await;
-            let mut expected = expected[0]["ok"].clone();
+            let expected = expected("whole-commit");
+            let expected = &expected[0]["ok"];
             let mut actual = serialized(
                 commit(&options(&rust), &TemporaryGitIndexEnvironment::default())
                     .await
                     .unwrap(),
             );
-            replace_committed_oid(&original, &mut expected).await;
             replace_committed_oid(&rust, &mut actual).await;
             assert_eq!(
                 actual.to_string(),
@@ -594,23 +492,13 @@ async fn compares_a_push_to_a_real_bare_remote_after_checking_the_current_branch
     LocalSet::new()
         .run_until(async {
             let (rust, rust_remote) = push_fixture().await;
-            let (original, original_remote) = push_fixture().await;
             let rust_path = rust.path().to_str().unwrap();
-            let original_path = original.path().to_str().unwrap();
             let target = |project: &str, branch: &str| PushOptions {
                 project_path: project.into(),
                 remote: Some("origin".into()),
                 remote_branch: Some(branch.into()),
             };
-            let expected = original_operations(
-                original_path,
-                vec![
-                    request("getRemoteStatus", json!({ "projectPath": original_path })),
-                    request("push", target(original_path, "other")),
-                    request("push", target(original_path, "main")),
-                ],
-            )
-            .await;
+            let expected = expected("push");
             assert_eq!(
                 serialized(get_remote_status(rust_path).await.unwrap()),
                 expected[0]["ok"]
@@ -628,7 +516,10 @@ async fn compares_a_push_to_a_real_bare_remote_after_checking_the_current_branch
             );
             assert_eq!(
                 rust_remote.run(&["show-ref"]).await,
-                original_remote.run(&["show-ref"]).await
+                format!(
+                    "{} refs/heads/main\n",
+                    rust.run(&["rev-parse", "HEAD"]).await.trim()
+                )
             );
             assert_eq!(rust_remote.run(&["show", "main:a.txt"]).await, "one\n");
         })

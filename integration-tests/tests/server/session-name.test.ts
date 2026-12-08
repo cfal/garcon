@@ -1,25 +1,18 @@
 import { expect, test } from 'bun:test';
-import { fileURLToPath } from 'node:url';
 import type { UpdateChatTitleResponse } from '../../../contract/chat-title-contracts.js';
 import type { ChatTitleUpdatedMessage } from '../../../contract/ws-events.js';
-import workspace from '../../../parity/scenarios/workspace-seeded.json';
-import { startServer } from '../../../parity/src/environment.js';
-import { GarconTestClient } from '../../support/garcon-client.js';
-import { controllerLaunch } from '../../support/garcon-process.js';
-import { recordSuiteLaunch } from '../../support/suite-launch-evidence.js';
+import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
 test('a committed session name is broadcast to connected clients', async () => {
-  const chatId = '1000000000000001';
-  const title = 'Synthetic session name';
-  const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
-  const launch = controllerLaunch(repoRoot);
-  const server = await startServer(repoRoot, { label: launch.controller, command: launch.command }, {
-    files: workspace.server.files,
-  });
-  let client: GarconTestClient | undefined;
-  try {
-    await recordSuiteLaunch('controller', launch.controller);
-    client = await GarconTestClient.connect(server.baseUrl, { authToken: server.token });
+  await withIntegrationFixture('session-name', async fixture => {
+    const { client, directAgents, executionDirs } = fixture;
+    const chatId = fixture.newChatId();
+    const start = await client.startDirectChat({
+      chatId, content: 'Synthetic session', projectPath: executionDirs.project, agent: directAgents.openAi,
+    });
+    await client.waitForTurnTerminal(chatId, start.turnId);
+
+    const title = 'Synthetic session name';
     const cursor = client.markEvents();
     expect(await client.put<UpdateChatTitleResponse>('/api/v1/app/session-name', { chatId, title }))
       .toEqual({ success: true, chatId, title, changed: true });
@@ -30,8 +23,5 @@ test('a committed session name is broadcast to connected clients', async () => {
       { afterIndex: cursor, timeoutMs: 3_000 },
     );
     expect(event.title).toBe(title);
-  } finally {
-    try { await client?.close(); }
-    finally { await server.stop(); }
-  }
+  }, { executionBackend: 'in-process' });
 });

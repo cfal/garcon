@@ -1,11 +1,9 @@
-import { isTraceStringDigest, traceStringDigest } from './trace-string-digest.js';
-
 // Recorded values use the rust-anything wildcard convention: `[..]` inside a
 // string matches any run of characters, and a value that is exactly `[..]`
-// matches any JSON value. Values that differ between two runs of the original
+// matches any JSON value. Values that differ between two recording runs
 // become wildcards, so they never fail a replay. When both runs show the same
 // length and alphabet, the wildcard keeps that shape: `[..hex:44]` matches
-// exactly 44 lowercase hexadecimal characters, so a port cannot pass it with
+// exactly 44 lowercase hexadecimal characters, so replay cannot pass it with
 // another length or alphabet.
 
 export const WILDCARD = '[..]';
@@ -54,7 +52,7 @@ export interface Difference {
 }
 
 export function isObject(value: Json | undefined): value is { [key: string]: Json } {
-  return typeof value === 'object' && value !== null && !Array.isArray(value) && !isTraceStringDigest(value);
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function typeOf(value: Json | undefined): string {
@@ -168,43 +166,19 @@ export function childPath(path: string, key: string | number): string {
   return /^[A-Za-z_$][\w$]*$/.test(key) ? `${path}.${key}` : `${path}[${JSON.stringify(key)}]`;
 }
 
-export function parseJsonPath(path: string): Array<string | number> {
-  const parts: Array<string | number> = [];
-  const part = /(?:\.([A-Za-z_$][\w$]*)|\[(?:(0|[1-9]\d*)|("(?:[^"\\]|\\.)*"))\])/y;
-  for (let at = 1; at < path.length;) {
-    part.lastIndex = at;
-    const match = part.exec(path);
-    if (!match) throw new Error(`Invalid JSON path: ${path}`);
-    parts.push(match[1] ?? (match[2] === undefined ? JSON.parse(match[3]!) as string : Number(match[2])));
-    at = part.lastIndex;
-  }
-  if (path !== parts.reduce<string>(childPath, '$')) throw new Error(`Invalid JSON path: ${path}`);
-  return parts;
-}
-
 // Returns the first position where `actual` departs from `expected`, walking
 // object keys in sorted order so reports are stable across runs.
 export function firstDifference(
   expected: Json | undefined,
   actual: Json | undefined,
   path = '$',
-  approvedPaths?: ReadonlySet<string>,
 ): Difference | null {
-  if (approvedPaths?.has(path)) return null;
   if (expected === WILDCARD) return null;
   if (expected === undefined && actual !== undefined) {
     return { path, kind: 'extra', expected: describe(expected), actual: describe(actual) };
   }
   if (expected !== undefined && actual === undefined) {
     return { path, kind: 'missing', expected: describe(expected), actual: describe(actual) };
-  }
-  if (isTraceStringDigest(expected) || isTraceStringDigest(actual)) {
-    const digest = (value: Json | undefined) => isTraceStringDigest(value) ? value
-      : typeof value === 'string' ? traceStringDigest(value) : undefined;
-    const left = digest(expected), right = digest(actual);
-    if (left && right && left.length === right.length && left.sha256 === right.sha256) return null;
-    return { path, kind: left && right ? 'value' : 'type', expected: left ? `string ${describe(left)}` : describe(expected),
-      actual: right ? `string ${describe(right)}` : describe(actual) };
   }
   if (typeOf(expected) !== typeOf(actual)) {
     return { path, kind: 'type', expected: describe(expected), actual: describe(actual) };
@@ -224,7 +198,7 @@ export function firstDifference(
       };
     }
     for (let index = 0; index < expected.length; index += 1) {
-      const difference = firstDifference(expected[index], actualArray[index], childPath(path, index), approvedPaths);
+      const difference = firstDifference(expected[index], actualArray[index], childPath(path, index));
       if (difference) return difference;
     }
     return null;
@@ -235,7 +209,7 @@ export function firstDifference(
     for (const key of keys) {
       const before = Object.hasOwn(expected, key) ? expected[key] : undefined;
       const after = Object.hasOwn(actualObject, key) ? actualObject[key] : undefined;
-      const difference = firstDifference(before, after, childPath(path, key), approvedPaths);
+      const difference = firstDifference(before, after, childPath(path, key));
       if (difference) return difference;
     }
     return null;

@@ -93,6 +93,17 @@ async fn delivered_queue_entry_replays_after_chat_removal_without_delivering_aga
                 .await
                 .unwrap();
             f.request.expected_reorder_revision = tail.control.reorder_revision;
+            let mut stale = f.request.clone();
+            stale.client_request_id = "stale-steer".into();
+            stale.expected_revision += 1;
+            let refused = f.steers.submit_queue_entry(stale).await.unwrap_err();
+            assert_eq!(
+                error_response(refused.as_ref())["error"]["code"],
+                "QUEUE_ENTRY_REVISION_CONFLICT"
+            );
+            assert!(f.provider_events().is_empty());
+            let unchanged = f.queue.read_chat_execution_control(CHAT).await.unwrap();
+            assert_eq!(unchanged, tail.control);
             let first = f.hold_delivery().await;
             f.ports.steer_released.notify_one();
             let accepted = first.await.unwrap();
@@ -102,6 +113,13 @@ async fn delivered_queue_entry_replays_after_chat_removal_without_delivering_aga
             let entries = accepted["control"]["queue"]["entries"].as_array().unwrap();
             assert_eq!(entries.len(), 1);
             assert_eq!(entries[0]["id"], tail.value.entry_id);
+            assert_eq!(
+                accepted["control"]["queue"]["recentlyDispatched"],
+                json!([{
+                    "entryId": f.request.entry_id, "revision": f.request.expected_revision,
+                    "dispatchedAt": crate::execution_coordinator::TIME,
+                }])
+            );
             let replay = json!(
                 f.steers
                     .submit_queue_entry(f.request.clone())

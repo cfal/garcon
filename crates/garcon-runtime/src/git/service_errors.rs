@@ -1,4 +1,4 @@
-//! Ports the Git error boundary in `legacy/server/runtime/git/service-errors.ts`.
+//! Ports the Git error boundary in `server/runtime/git/service-errors.ts` (TypeScript reference).
 
 use std::error::Error;
 use std::sync::LazyLock;
@@ -255,15 +255,9 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn bun_missing_executable_errors_remain_distinct_from_missing_paths() {
-        use std::io;
-        use std::path::PathBuf;
-        use std::process::Stdio;
-
         use garcon_base::errors::{NamedError, diagnostic_error_code};
         use garcon_cases::fixtures::write_executable;
-        use serde_json::json;
-        use tokio::io::AsyncWriteExt;
-        use tokio::process::Command;
+        use std::io;
 
         LocalSet::new()
             .run_until(async {
@@ -292,34 +286,10 @@ mod tests {
                     ),
                     (not_a_directory, Some(absent), true, None),
                 ];
-                let mut bun = Command::new("bun")
-                    .arg(
-                        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                            .join("tests/oracles/git-spawn-errors.ts"),
-                    )
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .kill_on_drop(true)
-                    .spawn()
-                    .unwrap();
-                let requests: Vec<_> = cases
-                    .iter()
-                    .map(|(cwd, path, _, _)| json!({ "cwd": cwd, "path": path }))
-                    .collect();
-                bun.stdin
-                    .take()
-                    .unwrap()
-                    .write_all(&serde_json::to_vec(&requests).unwrap())
-                    .await
-                    .unwrap();
-                let output = bun.wait_with_output().await.unwrap();
-                assert!(
-                    output.status.success(),
-                    "original spawn errors: {}",
-                    String::from_utf8_lossy(&output.stderr)
-                );
-                let original: Vec<Value> = garcon_js::json::from_slice(&output.stdout).unwrap();
+                let original: Vec<Value> = garcon_js::json::from_str(include_str!(
+                    "../../tests/fixtures/git-spawn-errors.json"
+                ))
+                .unwrap();
 
                 assert_eq!(original.len(), cases.len());
                 for ((cwd, path, worker, kind), expected) in cases.into_iter().zip(original) {

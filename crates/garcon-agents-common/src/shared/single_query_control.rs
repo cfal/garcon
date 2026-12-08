@@ -1,10 +1,7 @@
-//! Ports `legacy/server-agents/common/src/shared/single-query-control.ts`.
+//! Ports `server-agents/common/src/shared/single-query-control.ts` (TypeScript reference).
 
 use std::error::Error;
 use std::future::Future;
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
 
 use garcon_base::{
     errors::{ErrorInput, share_error},
@@ -20,6 +17,7 @@ use indexmap::IndexMap;
 use serde_json::Value;
 use tokio::time::sleep;
 
+use super::private_temp_dir::PrivateTempDir;
 use crate::auth::cli_login_controller::CliLoginSessionError;
 use crate::errors::error_message;
 
@@ -32,29 +30,13 @@ where
     Fut: Future<Output = ExecutorResult<T>>,
 {
     signal.throw_if_aborted()?;
-    let directory = tokio::task::spawn_blocking(|| {
-        let mut builder = tempfile::Builder::new();
-        builder.prefix("garcon-single-query-");
-        #[cfg(unix)]
-        builder.permissions(std::fs::Permissions::from_mode(0o700));
-        builder.tempdir_in(std::env::temp_dir())
-    })
-    .await??;
+    let directory = PrivateTempDir::create("garcon-single-query-").await?;
     let result = match signal.throw_if_aborted() {
         Ok(()) => operation(directory.path().to_string_lossy().into_owned()).await,
         Err(error) => Err(error),
     };
-    remove_directory(directory.path()).await?;
+    directory.cleanup().await?;
     result
-}
-
-// `rm(directory, { recursive: true, force: true })`: a directory that is
-// already gone is no error, and its failure replaces the operation's outcome.
-async fn remove_directory(path: &Path) -> std::io::Result<()> {
-    match tokio::fs::remove_dir_all(path).await {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
-    }
 }
 
 // Runs a one-shot query in a disposable directory. A failure that is not
@@ -213,6 +195,8 @@ fn normalized_timeout_ms(value: Option<&Value>) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
 
     use garcon_base::errors::{SharedDiagnosticError, abort_error_with_message, error_metadata};

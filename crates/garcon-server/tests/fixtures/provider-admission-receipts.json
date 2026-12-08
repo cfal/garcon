@@ -1,0 +1,56 @@
+[
+  {
+    "provider": "shell",
+    "cause": "stop",
+    "error": "Turn interrupted by the user",
+    "errorCode": "INTERNAL_ERROR"
+  },
+  {
+    "provider": "amp",
+    "cause": "stop",
+    "error": "Turn interrupted by the user",
+    "errorCode": "INTERNAL_ERROR"
+  },
+  {
+    "provider": "factory",
+    "cause": "stop",
+    "error": "Turn interrupted by the user",
+    "errorCode": "INTERNAL_ERROR"
+  },
+  {
+    "provider": "shell",
+    "cause": "shutdown",
+    "error": "Turn interrupted because the server is shutting down",
+    "errorCode": "INTERNAL_ERROR"
+  },
+  {
+    "provider": "amp",
+    "cause": "shutdown",
+    "error": "Turn interrupted because the server is shutting down",
+    "errorCode": "INTERNAL_ERROR"
+  },
+  {
+    "provider": "factory",
+    "cause": "shutdown",
+    "error": "Turn interrupted because the server is shutting down",
+    "errorCode": "INTERNAL_ERROR"
+  },
+  {
+    "provider": "shell",
+    "cause": "deletion",
+    "error": "Turn interrupted because the chat was deleted",
+    "errorCode": "INTERNAL_ERROR"
+  },
+  {
+    "provider": "amp",
+    "cause": "deletion",
+    "error": "Turn interrupted because the chat was deleted",
+    "errorCode": "INTERNAL_ERROR"
+  },
+  {
+    "provider": "factory",
+    "cause": "deletion",
+    "error": "Turn interrupted because the chat was deleted",
+    "errorCode": "INTERNAL_ERROR"
+  }
+]

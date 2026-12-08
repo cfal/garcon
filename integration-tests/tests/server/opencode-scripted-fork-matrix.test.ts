@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { tcpLinkProxy } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
+import { tcpLinkProxy } from '../../support/tcp-link-proxy.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { BULK_BACKENDS, controllerToWorkerDirection, observePending, waitForBulk } from '../../support/executor-bulk-fixture.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';

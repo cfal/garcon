@@ -840,8 +840,8 @@ The decisions:
 - **L12 Provider neutrality.** Core never branches on provider ID or
   parses provider formats; each history import source is read by its
   owning integration. Translation, native parsing, probes, and fork
-  mechanics stay behind `@garcon/server-agent-interface` under
-  `legacy/server-agents/<id>/` in the TypeScript reference. Capabilities
+  mechanics stay behind `garcon-interface` in
+  each owning `crates/garcon-agent-<id>/` crate. Capabilities
   are nullable facets, never optional methods or boolean flags. Preamble
   selection, target-chat template expansion, ordered per-chat resolution,
   framing, prompt concatenation,
@@ -1118,7 +1118,7 @@ Deleting a chat closes its LRU-held connection, then removes the
 directory. Connection-cache sizing is an implementation detail, not
 protocol. The storage-boundary paragraphs of both `AGENTS.md` and
 `CLAUDE.md` update in the same implementation change; provider-neutral
-transcript search stays in `legacy/server-agents/common` and consumes the
+transcript search stays in `crates/garcon-search/` and consumes the
 ledger through a read port.
 
 ### 4.2 Schema
@@ -1599,9 +1599,9 @@ in-memory registry cache, schedules the asynchronous registry file
 flush, and broadcasts `ChatSessionCreatedMessage`. Opening a chat
 repairs the registry cache from the authoritative row, closing the
 commit-versus-flush crash window. There is no second value to validate
-for agreement; the V4 session-metadata registry write from `RuntimeRouter`'s
-start return path (`legacy/server/controller/agents/runtime-router.ts`) is removed. Startup fences
-orphan provider processes (unchanged policy).
+for agreement. [Runtime launch](../crates/garcon-execution/src/runtime_router/launch.rs)
+does not write a second session-metadata record on start return. Startup fences
+orphan provider processes.
 
 ## 7. Inputs and Resend
 
@@ -1915,7 +1915,7 @@ type PermissionLifecycle =
   valid, and appends `permission-resolved` only after response succeeds.
   Ambiguous delivery retires actionability without a resolved row or retry.
 - Ledger schema version 1 intentionally keeps the stored lifecycle JSON key
-  `incarnation`. `legacy/server/controller/ledger/codec.ts` encodes
+  `incarnation`. `crates/garcon-ledger/src/codec.rs` encodes
   `permissionOccurrenceId` as `incarnation` and decodes stored `incarnation`
   as `permissionOccurrenceId`; an old extra `requestId` is ignored. No other
   layer knows the durable spelling, no dual public field exists, and no
@@ -1998,9 +1998,9 @@ model context, carryover, or export.
   dropped by frozen projection and manual native Reload. None of these notices
   enters model context.
 - **Shares are snapshot artifacts**: publishing a share copies its
-  rendering fold into the share store (the existing product behavior —
-  `legacy/server/controller/routes/shares.ts`, `server/controller/chats/share-store.ts`,
-  `contract/share-types.ts`); the share never reads the ledger again and
+  rendering fold into the share store ([HTTP route](../crates/garcon-http/src/routes/shares.rs),
+  [store](../crates/garcon-stores/src/shares/store.rs), and `contract/share-types.ts`);
+  the share never reads the ledger again and
   is unaffected by reload or deletion of views. Share revocation policy
   is unchanged. Share artifacts withhold execution context the share
   never renders: command output carries a null context and a reported
@@ -2615,7 +2615,7 @@ or export.
 
 ### 13.1 Native storage and execution context
 
-`DirectSessionStore` in `legacy/server-agents/common/src/direct/session-store.ts`
+`DirectSessionStore` in `crates/garcon-agents-common/src/direct/session_store.rs`
 stores one `<sessionId>.jsonl` in the owning integration's
 `direct-sessions-v1` storage namespace. The version-one header binds provider
 owner and session ID. User records retain the actual dispatched prompt and
@@ -2675,11 +2675,11 @@ retry. One-shot `singleQuery` remains separate and uses `store: false`.
 
 Implementation and regression references:
 
-- `legacy/server-agents/common/src/direct/{session-store,direct-chat-runtime-base,execution,native-session,openai-compatible-responses-runtime}.ts`
-- `legacy/server-agents/{direct-openai-compatible,direct-openai-responses-compatible,direct-anthropic-compatible}/src/index.ts`
-- `legacy/server-agents/common/src/direct/__tests__/{session-store.test.ts,native-session.test.ts,execution.test.ts,openai-compatible-responses-runtime.test.js}`
-- `legacy/server/controller/agents/__tests__/architecture-boundaries.test.js` and
-  `legacy/server/controller/ledger/__tests__/adoption-architecture.test.js`
+- [Shared Direct runtime, storage, history adapters, and unit tests](../crates/garcon-agents-common/src/direct)
+- [OpenAI Chat Completions](../crates/garcon-agent-direct-openai-compatible/src/lib.rs),
+  [OpenAI Responses](../crates/garcon-agent-direct-openai-responses-compatible/src/lib.rs), and
+  [Anthropic Messages](../crates/garcon-agent-direct-anthropic-compatible/src/lib.rs) integrations
+- [Provider composition boundaries](../crates/garcon-server/tests/workspace_structure.rs)
 - `integration-tests/tests/server/direct-native-history.test.ts` and
   `integration-tests/tests/sacs/legacy-history-adoption.test.ts`
 
@@ -3141,16 +3141,12 @@ The catalog cites this revision, but its inventory is not repeated here.
   beginning; Amp, Factory, and unit-only Cursor prove the equivalent provider boundary at
   their strongest deterministic tier. OpenCode adoption remains
   directory-scoped; directoryless discovery is a documented follow-up, not a
-  runtime fallback. Static architecture tests allow Direct package imports
-  only in `legacy/server/runtime/agents/default-agent-integrations.ts` for registration and
-  reject Direct IDs, Direct leaf-package or
-  `@garcon/server-agent-common/direct/*` imports, `DirectSessionStore` serving
-  paths, or Direct-specific adoption branches throughout core. The scan still
-  inspects `default-agent-integrations.ts`; only its package-root Direct import
-  declarations are excepted, and it may contain no Direct parser, store,
-  common/direct import, ID branch, or adoption logic. Provider-side tests lock
-  the absence of the old Direct legacy reader and relocation modules and the
-  presence of native session/import facets. The universal execution contract
+  runtime fallback. The [workspace structure suite](../crates/garcon-server/tests/workspace_structure.rs)
+  restricts provider crate composition to the executor in production.
+  [Default integration registration](../crates/garcon-executor/src/default_agent_integrations.rs)
+  is the composition point. No Direct parser, store, or adoption branch
+  belongs in core. Provider-side tests exercise Direct's null legacy-import
+  facet and its native session/import capabilities. The universal execution contract
   has no ledger `priorContext`; core derives carried context only for start.
   The architecture tests assert the two facets are referenced only by their
   owning flows. Search-specific coverage creates a large synthetic registry
@@ -3191,7 +3187,7 @@ The catalog cites this revision, but its inventory is not repeated here.
   resolution, omitted versus explicit creation, fork/continuation inheritance,
   revision-qualified repeat application, registry-first partial outcomes,
   direct/queued serialization, REST/WS parsing, reconnect refresh, and shared
-  New Chat/existing-chat picker behavior. `legacy/server-agents/**` contains no
+  New Chat/existing-chat picker behavior. Provider crates do not own
   preamble-specific code.
 - **Direct native execution**: all three integrations persist and resume from
   their provider-owned sessions. Store units cover mode-0600 creation,
@@ -3390,7 +3386,7 @@ Direct plan without requiring another implementation or migration.
    the exact response capability, and keeps native request IDs private. Remove
    the composite public fields and nested maps across interface, core, API,
    WebSocket, presentation, and browser. Keep schema-v1 payload JSON stable by
-   translating only in `legacy/server/controller/ledger/codec.ts`; add an old-payload reopen
+   translating only in `crates/garcon-ledger/src/codec.rs`; add an old-payload reopen
    fixture before changing production readers.
 4. **Separate legacy migration from Reload.** Add required nullable
    `legacyHistoryImport` beside `nativeHistoryImport` on every integration.
@@ -3644,7 +3640,7 @@ Direct plan without requiring another implementation or migration.
     absent from native history after commit-before-dispatch failure. Core
     flushes current registry state before Reload can delete the only zero-match
     proof. Provider integrations retain their existing opaque-prompt and
-    normalized-history contracts; `legacy/server-agents/**` gains no preamble logic.
+    normalized-history contracts without provider-specific preamble logic.
 26. Preamble catalog identity is canonical server-generated UUID v4 with
     permanent version-2 tombstones. Existing-chat Save is registry-first and
     provider-independent: it never changes current work, arms the next ordinary

@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/projects/project-directory-service.ts`.
+//! Ports `server/runtime/projects/project-directory-service.ts` (TypeScript reference).
 
 use std::future::Future;
 use std::io;

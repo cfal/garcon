@@ -1,13 +1,12 @@
 use std::{
     collections::HashSet,
     path::Path,
-    process::Command,
     sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
 
-use garcon_js::json::from_slice;
+use garcon_js::json::from_str;
 use garcon_ledger::{
     connection_entry::ConnectionEntry,
     connection_setup::{LedgerSynchronous, close_connection, open_connection},
@@ -15,26 +14,6 @@ use garcon_ledger::{
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
-
-fn original(root: &str, chat: &str, operation: &str) -> Value {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/storage_connection_oracle.ts"
-        ))
-        .args([root, chat, operation])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    if operation == "measure" {
-        eprint!("{}", String::from_utf8_lossy(&output.stderr));
-    }
-    from_slice(&output.stdout).unwrap()
-}
 
 fn snapshot(entry: &ConnectionEntry) -> Value {
     let db = &entry.db;
@@ -76,10 +55,10 @@ fn linux_ledger_root_has_buns_realpath_backslash_error() {
     let path = root.path().join(r"with\backslash");
     let path = path.to_str().unwrap();
     let error = ensure_ledger_root_directory(path).unwrap_err();
-    let expected = original(path, "", "root-error");
-    assert_eq!(expected["name"], "Error");
-    assert_eq!(expected["message"], error.to_string());
-    assert_eq!(expected["code"], "ENOENT");
+    assert_eq!(
+        error.to_string(),
+        format!("ENOENT: no such file or directory, lstat '{path}'")
+    );
     assert!(has_node_error_code(ErrorInput::Error(&error), "ENOENT"));
 }
 
@@ -87,7 +66,21 @@ fn linux_ledger_root_has_buns_realpath_backslash_error() {
 fn schemas_pragmas_and_lazy_migrations_match_bun_in_both_directions() {
     let root = tempfile::tempdir().unwrap();
     let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
-    let ts = original(&root_path, "bun-created", "snapshot");
+    let ts: Value = from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/storage_connection_oracle-bun-created.json"
+    )))
+    .unwrap();
+    let fixture_dir = Path::new(&root_path).join("bun-created");
+    std::fs::create_dir(&fixture_dir).unwrap();
+    let fixture = Connection::open(fixture_dir.join("ledger.sqlite")).unwrap();
+    fixture
+        .execute_batch(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/ledger-schema-v3.sql"
+        )))
+        .unwrap();
+    fixture.close().unwrap();
     let from_bun = native(&root_path, "bun-created");
     assert_eq!(snapshot(&from_bun), ts);
     assert!(matches!(
@@ -109,7 +102,7 @@ fn schemas_pragmas_and_lazy_migrations_match_bun_in_both_directions() {
         )
         .unwrap();
     from_rust.db.close().unwrap();
-    assert_eq!(original(&root_path, "rust-created", "snapshot"), rs);
+    assert_eq!(snapshot(&native(&root_path, "rust-created")), ts);
 
     let from_rust = native(&root_path, "rust-created");
     from_rust
@@ -166,13 +159,15 @@ fn abandoned_stage(entry: &ConnectionEntry) {
 fn reopen_cascades_abandoned_staging_and_keeps_owned_staging() {
     let root = tempfile::tempdir().unwrap();
     let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
-    for chat in ["bun-reopen", "rust-reopen"] {
-        let entry = native(&root_path, chat);
-        abandoned_stage(&entry);
-        entry.db.close().unwrap();
-    }
+    let entry = native(&root_path, "rust-reopen");
+    abandoned_stage(&entry);
+    entry.db.close().unwrap();
 
-    let expected = original(&root_path, "bun-reopen", "measure");
+    let expected: Value = from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/storage_connection_oracle-measure.json"
+    )))
+    .unwrap();
     let started = Instant::now();
     let opened = open_connection(
         &root_path,

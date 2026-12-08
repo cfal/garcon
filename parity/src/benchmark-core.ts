@@ -1,4 +1,4 @@
-export const BENCHMARK_RAW_VERSION = 2;
+export const BENCHMARK_RAW_VERSION = 3;
 
 export async function readPreviousBenchmark<T extends { version: number; metadata: unknown }>(
   path: string, metadata: unknown,

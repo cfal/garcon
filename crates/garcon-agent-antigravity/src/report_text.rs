@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/antigravity/src/agents/antigravity/report-text.ts`.
+//! Ports `server-agents/antigravity/src/agents/antigravity/report-text.ts` (TypeScript reference).
 
 use std::rc::Rc;
 

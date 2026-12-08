@@ -12,7 +12,7 @@ import type {
   PersistedWorkspaceLayoutNode,
   PersistedWorkspaceLayoutV2,
 } from "../../../contract/workspace-layout.js";
-import { TranscriptLedgerStore } from "../../../legacy/server/controller/ledger/store.js";
+import { LedgerFixture } from "../../support/ledger-fixture.js";
 import {
   withChromiumFixture,
   type ChromiumFixture,
@@ -97,7 +97,7 @@ async function seedChats(
   }
   await fixture.integration.restartGarcon({
     beforeStart: async () => {
-      const store = new TranscriptLedgerStore(
+      const store = new LedgerFixture(
         join(fixture.integration.dirs.workspace, "transcript-ledgers"),
       );
       try {

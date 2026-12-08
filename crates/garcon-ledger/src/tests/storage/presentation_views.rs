@@ -1,4 +1,4 @@
-use std::{collections::HashSet, path::Path, process::Command, time::Instant};
+use std::{collections::HashSet, path::Path, time::Instant};
 
 use crate::{
     anchor_page::AnchorScanInput,
@@ -214,25 +214,6 @@ async fn a_stored_non_tool_use_permission_preserves_raw_page_and_replay_progress
     assert_eq!(store.high_watermark("ledger").unwrap().ordinal, watermark);
 }
 
-fn fold_oracle(root: &Path, mode: &str) -> serde_json::Value {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fold-store-oracle.ts"
-        ))
-        .arg(mode)
-        .arg(root)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    eprint!("{}", String::from_utf8_lossy(&output.stderr));
-    garcon_js::json::from_slice(&output.stdout).unwrap()
-}
-
 fn native_folds(root: &Path) -> serde_json::Value {
     let store = store(root);
     let view_id = transcript_view_id("fold-view").unwrap();
@@ -277,9 +258,11 @@ fn native_folds(root: &Path) -> serde_json::Value {
 // Store-level evidence for TLV5-L01.02-CORE-EXPORT-01 (bounded fixture).
 #[test]
 fn read_folds_match_bun_on_ledgers_from_both_writers() {
-    let original = tempfile::tempdir().unwrap();
-    let expected = fold_oracle(original.path(), "write");
-    assert_eq!(native_folds(original.path()), expected);
+    let expected: serde_json::Value = garcon_js::json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/fold-store-oracle-write.json"
+    )))
+    .unwrap();
 
     let native = tempfile::tempdir().unwrap();
     let writer = store(native.path());
@@ -324,6 +307,5 @@ fn read_folds_match_bun_on_ledgers_from_both_writers() {
     };
     initialize(&writer, "ledger", "fold-view", &rows);
     writer.close().unwrap();
-    assert_eq!(fold_oracle(native.path(), "read"), expected);
     assert_eq!(native_folds(native.path()), expected);
 }

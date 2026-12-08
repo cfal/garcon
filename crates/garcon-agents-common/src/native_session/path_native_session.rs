@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/native-session/path-native-session.ts`.
+//! Ports `server-agents/common/src/native-session/path-native-session.ts` (TypeScript reference).
 
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::transcript::AgentNativeSessionRef;

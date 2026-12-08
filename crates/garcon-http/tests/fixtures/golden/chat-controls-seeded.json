@@ -1,0 +1,10 @@
+{
+  "status": 200,
+  "body": {
+    "error": "Not a directory",
+    "errorCode": "not_directory",
+    "retryable": false,
+    "success": false,
+    "valid": false
+  }
+}

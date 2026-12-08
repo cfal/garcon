@@ -1,7 +1,0 @@
-{"fn":"titleGeneratorTrace","args":[{"automatic":true,"persisted":{"enabled":true,"agentId":"synthetic","model":"m"},"source":"  Draft $& text  ","reply":"\"A\n generated title\""}]}
-{"fn":"titleGeneratorTrace","args":[{"automatic":true,"persisted":{"enabled":true,"agentId":"synthetic","model":"m"},"source":"Draft","reply":"Unused","savedTitle":"Existing title"}]}
-{"fn":"titleGeneratorTrace","args":[{"automatic":true,"persisted":{"enabled":false,"agentId":"synthetic","model":"m"},"source":"Draft","reply":"Unused"}]}
-{"fn":"titleGeneratorTrace","args":[{"automatic":false,"persisted":{"enabled":false,"agentId":"synthetic","model":"m"},"source":"Draft","reply":"'A\t manual title'","savedTitle":"Existing title"}]}
-{"fn":"titleGeneratorTrace","args":[{"automatic":false,"persisted":{"enabled":true,"agentId":"synthetic","model":"m"},"source":" ","reply":"Unused"}]}
-{"fn":"titleGeneratorTrace","args":[{"automatic":false,"persisted":{"enabled":true,"agentId":"synthetic","model":"m"},"source":"Draft","reply":"\n "}]}
-{"fn":"titleGeneratorTrace","args":[{"automatic":false,"persisted":null,"source":"Draft","reply":"Unused"}]}

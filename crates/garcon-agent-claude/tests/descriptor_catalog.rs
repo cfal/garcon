@@ -9,7 +9,6 @@ use garcon_interface::{
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
-use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 struct Logger;
@@ -34,20 +33,8 @@ fn encoded(value: &impl serde::Serialize) -> Value {
 
 #[tokio::test]
 async fn descriptor_catalog_and_thinking_settings_match_the_original() {
-    let oracle = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/descriptor-catalog.ts"
-        ))
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        oracle.status.success(),
-        "{}",
-        String::from_utf8_lossy(&oracle.stderr)
-    );
-    let expected: Value = garcon_js::json::from_slice(&oracle.stdout).unwrap();
+    let expected: Value =
+        garcon_js::json::from_str(include_str!("fixtures/descriptor-catalog.json")).unwrap();
     let models = claude_catalog(Rc::new(Logger))
         .snapshot(AgentCatalogRequest {
             strict: true,

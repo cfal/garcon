@@ -1,4 +1,4 @@
-//! Replays cases from `legacy/server-agents/common/src/logging/scoped-agent-logger.ts`.
+//! Replays cases from `server-agents/common/src/logging/scoped-agent-logger.ts` (TypeScript reference).
 
 use std::cell::RefCell;
 use std::rc::Rc;

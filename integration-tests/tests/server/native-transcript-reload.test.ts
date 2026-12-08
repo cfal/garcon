@@ -14,8 +14,7 @@ import type {
   ChatOperationalNoticeMessage,
   ChatReloadProgressMessage,
 } from '../../../contract/ws-events.js';
-import { NATIVE_TRANSCRIPT_DRIFT_NOTICE } from '../../../legacy/server/controller/ledger/native-activity.js';
-import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
+import { NATIVE_TRANSCRIPT_DRIFT_NOTICE, LedgerFixture } from '../../support/ledger-fixture.js';
 import {
   assistantContents,
   messagesOfType,
@@ -371,7 +370,7 @@ describe('native transcript reload', () => {
 
       await fixture.restartGarcon({
         beforeStart: async () => {
-          const store = new TranscriptLedgerStore(
+          const store = new LedgerFixture(
             join(fixture.dirs.workspace, 'transcript-ledgers'),
           );
           try {

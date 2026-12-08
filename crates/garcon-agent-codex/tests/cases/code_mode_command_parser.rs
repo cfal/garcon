@@ -195,11 +195,7 @@ fn hostile_inputs_in_sequence_release_each_grown_stack() {
         .env(STREAM_CHILD, "1")
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    garcon_cases::child_test::assert_one_passing_test(&output);
 }
 
 // Runs alone in a child process so that other tests cannot move its resident

@@ -1,16 +1,18 @@
 # Rust Engineering Rules
 
 Read these with the [workspace guide](README.md) and the relevant product
-contract before changing Rust code. The TypeScript reference and recordings
-pin existing behavior; they do not prescribe the shape of new Rust modules.
+contract before changing Rust code. Rust is the behavioral authority.
+Implement features and fixes in `crates/`, with
+`contract/` and `web/` changes for shared DTOs and UI. References to
+original behavior below describe existing boundaries, not a requirement
+to maintain a second implementation or to keep unobservable JS quirks.
 
 ## Compatibility
 
 - Preserve observable behavior in refactors, including validation order:
   when input is invalid in two ways, the first error is part of the contract.
-- Review intentional behavior changes explicitly. Update the contract and its
-  tests together, and record a reviewed divergence from the reference in the
-  [known-difference inventory](../../parity/known-differences.md) when applicable.
+- Review intentional behavior changes explicitly. Update the contract and
+  native tests together.
 
 ## Crates
 
@@ -22,6 +24,11 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
   Local and remote execution through the same capability interfaces.
 - Expose only modules and types needed across crate boundaries. Check changes
   to the dependency graph with the workspace structure tests.
+- Keep `garcon-base` together: shared primitives and common errors do not
+  form independent product roles, and splitting them would add crate edges
+  for the same consumers. Keep `garcon-contract` flat: shared wire vocabulary
+  has one owner, and moving files behind re-exports adds indirection without
+  improving the dependency graph.
 
 ## Errors
 
@@ -56,17 +63,12 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
   Higher-level crates downcast their own diagnostic error types before
   populating a public `errorCode`, with a test of the erased path.
 - Lone surrogates (standing compatibility decision). The JSON boundary
-  replaces an unpaired surrogate with U+FFFD. A recorded case in which the
-  original rejects or treats specially a string only because of an unpaired
-  surrogate, and Rust accepts the replaced text, is listed in the case's
-  `known-differences.jsonl` with the reason "lone surrogate replaced at the
-  JSON boundary" and the port's exact result; it needs no further approval.
+  replaces an unpaired surrogate with U+FFFD. Record the replaced text's
+  native result directly in boundary tests.
   Never make a validator reject a genuine U+FFFD, and never add a lossless
-  string type to carry surrogates. A function whose original works on UTF-16
-  code units is still ported and tested on code units. The same holds for a
-  result: where slicing by code units leaves an unpaired surrogate in what the
-  original returns, the port returns U+FFFD in its place and the case is
-  listed with the reason "unpaired surrogate in a result".
+  string type to carry surrogates. Functions that work on UTF-16 code units
+  are tested on those units. Where slicing by code units leaves an unpaired
+  surrogate, the result contains U+FFFD in its place.
   Exception, before a durable write: where the original refuses an
   ill-formed string before it writes (creating the account, changing the
   username, a ticket mutation, a chat row, a stored path), the port refuses
@@ -90,11 +92,8 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
   original indexes a plain object with an untrusted key and so returns an
   inherited member (`table["__proto__"]`, `"constructor"`, `"toString"`),
   or assigns through such a key and changes a prototype instead of adding an
-  entry, Rust looks up and stores own keys only and takes the original's
-  normal path for a missing or present key. Each recorded case that differs
-  is listed in the case's `known-differences.jsonl` with the reason
-  "prototype lookup in the original" and the exact Rust result; it needs
-  no further approval. Rust never emulates a prototype.
+  entry, Rust looks up and stores own keys only. Record the native result
+  directly. Rust never emulates a prototype.
 - A request header is read as Fetch's `headers.get()` returns it: every field
   of that name, each trimmed, joined with `", "`. Reading only the first
   field accepts requests the original refuses.
@@ -128,10 +127,8 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
   `serde_json`'s. They replace a lone surrogate escape, which a JavaScript
   string can hold and a Rust `String` cannot, with U+FFFD instead of failing
   the whole document.
-- A number beyond the double range (`1e400`, which the original reads as
-  infinity and prints as `null`) is a parse error. Record such cases in
-  `known-differences.jsonl` with the reason "number beyond the double range
-  is a parse error at the JSON boundary".
+- A number beyond the double range (such as `1e400`) is a parse error.
+  Assert the native boundary error in the case itself.
 - The parser bounds container depth before allocating a recursive value.
   `garcon_js::json::MAX_JSON_DEPTH` is below Bun 1.4.3's measured
   40,000-container round-trip limit so Rust worker stacks can drop parsed
@@ -157,20 +154,15 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
   (`contract/chat-message-coercion.ts`), also where a provider converter of the
   original writes the same keys in another order (the Claude and opencode
   converters write `allowMultiple` before `header` in an ask-user-question
-  prompt). Every reader re-parses a message with the shared parser
-  (`legacy/server/remote/client/remote-agent-integration.ts`,
-  `legacy/server/controller/ledger/codec.ts`, the web projection), so the
-  converter's order is never read. The converter's replay names that subtree,
-  and only it, in a `ResultOrderException` with the reason. The contract type
-  does not change and gains no order switch.
-- A converter of the original that hands a raw array from the model to a
-  message (`changes`, `allowedPrompts`) becomes a call of the contract's
-  coercion for that field (`as_optional_changes`, `as_allowed_prompts`), the
-  function the shared parser applies on every read, never a normalization of
-  the converter's own. A recorded case whose raw array holds members that
-  function drops is listed in `known-differences.jsonl` with the reason "raw
-  array read as the shared parser reads it". Provisional until the user
-  confirms it (MAP.md, open questions).
+  prompt). Readers use canonical message shapes at the remote and storage
+  boundaries (`crates/garcon-remote-client/src/remote_client/remote_agent_integration.rs`,
+  `crates/garcon-ledger/src/codec.rs`) and in the web projection, so the
+  former converter's field order does not define the contract. Record the
+  native serialization order in converter tests. Do not add an order switch
+  to the contract type.
+- A provider converter applies the contract's coercion for untrusted array
+  fields (`as_optional_changes`, `as_allowed_prompts`), not a normalization
+  of its own. Early typed validation is canonical under ADR-036.
 
 ## Strings
 
@@ -278,16 +270,14 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
 
 ## Files and SQLite
 
-- Formats on disk are contract: both implementations read each other's files.
+- Formats on disk are contract.
   Keep file names, modes (0600 files, 0700 directories), the temporary-name
   and rename sequence of atomic writes, and the JSON layout.
 - The current workspace version is 10 (`workspace/workspace-version.json`,
   `{"version": 10}`), the only one the native server opens (ADR-014). A seeded
-  test workspace carries that file and `workspace/api-provider-assignments.json`;
-  without them the original runs its migration ladder over the seeds or fails
-  to start.
+  test workspace carries that file and `workspace/api-provider-assignments.json`.
 - SQLite schema text, `user_version`, statement text and stored formats are
-  contract and stay exact, as both implementations read each other's files.
+  covered by native storage tests. Change the durable contract deliberately.
   A cold open keeps the pragma order `busy_timeout`, `journal_mode`,
   `synchronous`, `foreign_keys`. Connection residency and the pragmas of an
   installed writer follow
@@ -312,11 +302,12 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
 
 ## Tests
 
-- Recorded unit cases must match N of N (ADR-020). Regenerate recordings from
-  the reference; never hand-edit a case or write a recorded result into code.
-- Preserve tests that pin observable behavior. Give equivalent Rust tests
-  the same names in snake case. Do not reproduce mocks of the reference's
-  implementation details. Never weaken or delete a test to make it pass.
+- Use `cargo test` for native unit and `garcon-cases` table tests. Edit
+  `cases.jsonl` directly with independent expected values, outcomes, and
+  deterministic field order. The runner rejects an empty corpus, duplicate
+  IDs, and unhandled cases. Never write an expected result into a dispatcher.
+- Preserve tests that pin observable behavior. Do not reproduce mocks of the
+  reference's implementation details or weaken a test to make it pass.
 - A replay dispatcher is a thin adapter. It converts the recorded arguments
   to native parameter types, calls the implementation, and converts its
   value or error to the recorded form. It builds a result or an error only
@@ -336,22 +327,21 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
   a property that is `undefined` is absent, and `undefined` in an array is
   `null`. A function that takes a JavaScript number gets the exact recorded
   number, negative zero, NaN, and the infinities included. A function that
-  takes a JSON value gets negative zero as `-0.0`. Every recorded case can be
-  delivered, so N of N has no exceptions: the recorder generates NaN and
-  infinity traps only for an argument that is itself a number, and with
-  `--guard` it keeps a trap variant of a typed argument only when the
-  original's own parser for that type accepts it. A dispatcher never skips a
-  case.
+  takes a JSON value gets negative zero as `-0.0`. NaN and infinity traps
+  belong only in arguments that can receive those values. A dispatcher never
+  skips a case.
 - A result with a wildcard is opted into by number:
   `replay_with_expected_wildcards(dir, count, dispatch)`, with a comment
   naming each one. Plain `replay` fails on any wildcard, so a nondeterministic
   recording cannot pass unnoticed. Prefer removing the randomness from the
   input.
-- Register provider integrations in the worker roster, preserving the
-  reference order. Run the provider's SACS and scripted-model suites.
-  When comparing worker behavior, hold the controller fixed and run each
-  worker in both dial directions on the same machine. Local is not evidence
-  for a standalone worker. Keep credential-backed live tests out of parity runs.
+- Run `bun run parity:replay:native` for affected public HTTP, WebSocket and
+  disk scenarios. Use native integration tests for behavior across roles,
+  including live ADR-033 order checks and both remote dial directions where
+  applicable. Local is not evidence for a standalone worker.
+- Register provider integrations in the worker roster and run the provider's
+  SACS and scripted-model suites where available. Credential-backed live
+  tests are a separate tier.
 - Only a test that a lane runs is named `*.test.ts` or `*.spec.ts`. A fixture
   suite, a recorder input, or an oracle script under `crates/` or `parity/` gets another
   suffix: `scripts/__tests__/test-inventory.test.js` fails the server lane
@@ -363,40 +353,19 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
   crate, `tests/<suite>/main.rs` with one module per subject, because each
   `tests/*.rs` file links the whole crate graph again. Assets that are not
   Rust live under `tests/cases`, `tests/inputs`, `tests/oracles` or
-  `tests/fixtures`, and `tests/unit-coverage.md` is the crate's only coverage
-  table. Consolidate existing files crate by crate and update workflows,
-  rerun commands, and coverage citations in the same change. Filter by the
-  module prefix after `--` to preserve a former target's test selection;
-  selecting the consolidated binary alone runs its other modules too.
-- A disposition row states what is true, and `parity/src/unit-coverage.ts`
-  checks it. `tests`, `recording` and `suite` mean every original title is
-  covered and every cited Rust test, case directory and suite file exists.
-  A row that still names an open title is `partial`. A title that cannot be
-  covered is exempted one clause at a time, in exactly this form, and only for
-  one of four reasons:
-  ``Not applicable: KIND `TITLE` [reason: EVIDENCE]`` with KIND
-  `injection-only` (the original test injects a failure no production path
-  produces; the evidence is the probe of both stacks), `no production caller`
-  (the original unit has no caller on a reachable path; the evidence names the
-  search and the boundary that replaced it), or `unit stays JavaScript` (a
-  shipped JavaScript asset; the evidence is the asset path and the
-  test that still covers it), or
-  `input not representable` (the Rust type or signature excludes the input;
-  the evidence names that type and the test at the entry point where the
-  untyped value arrives, if there is one).
-  A title reachable in production is never exempted: cover it or document
-  the reviewed difference.
+  `tests/fixtures`. Consolidate existing files crate by crate and update
+  workflows, rerun commands, and coverage citations in the same change.
+  Filter by the module prefix after `--` to preserve a former target's test
+  selection; selecting the consolidated binary alone runs its other modules too.
 
 ## Build
 
 - Use the Rust toolchain pinned in `rust-toolchain.toml`.
 - From the repository root, run `cargo fmt -p <crate>`, then `cargo clippy -p <crate> --all-targets --
   -D warnings`, then `cargo test -p <crate>`.
-- The reference runtime of the original is the Bun that CI and the release
-  build pin, 1.4.3 (ADR-026). Record, replay, and run oracles with that Bun,
-  not with a newer one on the machine: the original itself behaves differently
-  on a newer Bun in places (a project path ending in a backslash; twelve
-  `bun:sqlite` behaviors in `research/sqlite.md`).
+- Use Bun for test tooling, native scenario replay, and external client or
+  wire peers. Keep pure compatibility assertions in Rust rather than
+  depending on a particular Bun release at test runtime.
 - Inherit versions from `[workspace.dependencies]` where available. Declare
   crate-specific dependencies in the owning crate's manifest.
 - For reference tests that use the checkout itself as a project, scope

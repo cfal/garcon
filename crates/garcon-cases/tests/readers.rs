@@ -1,12 +1,10 @@
 //! The readers of recorded arguments against a recording on disk: a case
-//! whose argument a port cannot receive as JSON fails the replay and names the
-//! two ways out.
+//! whose argument a dispatcher cannot receive as JSON fails the replay.
 
 use std::fs;
 use std::path::Path;
 
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use garcon_cases::{javascript_number, markers, replay, text, unknown};
 
@@ -15,23 +13,17 @@ fn nan() -> Value {
     json!({ "$": "number", "value": "NaN" })
 }
 
-// A recording of `fixture.ts` with one case, written as the recorder writes it.
+// A one-case corpus for the replay diagnostics.
 fn recording(directory: &Path, origin: &str, argument: Value, result: Value) {
     let case =
         json!({ "id": "f#0", "fn": "f", "args": [argument], "result": result, "origin": origin });
     let text = format!("{case}\n");
-    let digest: String = Sha256::digest(text.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let manifest = json!({ "module": "fixture.ts", "cases": 1, "sha256": digest });
     fs::write(directory.join("cases.jsonl"), text).expect("the case file");
-    fs::write(directory.join("manifest.json"), manifest.to_string()).expect("the manifest");
 }
 
 #[test]
 #[should_panic(
-    expected = "fixture.ts: 0/1 unit cases match (0 with wildcards, 0 known differences)\n  FAIL f#0 at $ (undeliverable): expected an argument the port can receive, got `f` received NaN, which JSON cannot carry. Read the argument with `javascript_number` if the port takes a number there, or record the module again with `--json f:<argument index>`, which keeps the recorder from making that trap."
+    expected = "cases.jsonl: 0/1 unit cases match (0 with wildcards)\n  FAIL f#0 at $ (undeliverable): expected an argument the port can receive, got `f` received NaN, which JSON cannot carry."
 )]
 fn an_argument_a_port_cannot_receive_as_json_fails_the_case() {
     let directory = tempfile::tempdir().expect("a temporary directory");

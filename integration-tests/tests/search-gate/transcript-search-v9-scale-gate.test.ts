@@ -20,17 +20,12 @@ import {
   readDerivedIndexSnapshot,
 } from '../../support/search-corpus-fixture.js';
 import {
-  createSearchPrefixPerformanceFixture,
-  type SearchPrefixPerformanceFixture,
-} from '../../support/search-prefix-performance-fixture.js';
-import {
   withIntegrationFixture,
   type GarconRestartTimings,
   type IntegrationFixture,
 } from '../../support/integration-fixture.js';
 import { cpuSecondsOf, rssBytesOf, sampleDuty, trackPeakRss } from '../../support/process-probes.js';
-import { TranscriptSearchService } from '../../../legacy/server-agents/common/src/search/transcript-search-service.js';
-import { TRANSCRIPT_SEARCH_SCHEMA_VERSION } from '../../../legacy/server-agents/common/src/search/schema.js';
+import { TRANSCRIPT_SEARCH_SCHEMA_VERSION } from '../../support/search-corpus-fixture.js';
 
 const LISTEN_BUDGET_MS = 60_000;
 const BUILD_BUDGET_MS = 180_000;
@@ -49,10 +44,6 @@ const SHORT_PREFIX_P95_BUDGET_MS = 1_000;
 const NEAR_CAP_PREFIX_HARD_BUDGET_MS = 4_250;
 const NEAR_CAP_PREFIX_P50_BUDGET_MS = 3_500;
 const CLIENT_PREFIX_BUDGET_MS = 4_500;
-const native = (process.env.GARCON_TEST_CONTROLLER ?? 'rust') === 'rust';
-
-type ServiceSearchRequest = Parameters<TranscriptSearchService['search']>[0];
-
 type SidebarSearchStoreFactory = typeof createSidebarSearchStore;
 
 async function loadSidebarSearchStore(): Promise<{
@@ -95,24 +86,6 @@ async function loadSidebarSearchStore(): Promise<{
   }
 }
 
-function abortableDelay(delayMs: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new DOMException('Search aborted', 'AbortError'));
-      return;
-    }
-    const onAbort = () => {
-      clearTimeout(timeout);
-      reject(new DOMException('Search aborted', 'AbortError'));
-    };
-    const timeout = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, delayMs);
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
-}
-
 function sidebarChat(chatId: string): ChatSessionRecord {
   return {
     id: chatId,
@@ -142,59 +115,9 @@ function sidebarChat(chatId: string): ChatSessionRecord {
   };
 }
 
-function searchQuery(...markers: string[]): ServiceSearchRequest['query'] {
-  return {
-    version: 1,
-    clauses: markers.map((marker) => ({
-      kind: 'all-words',
-      tokens: [{ text: marker, normalized: marker, match: 'exact' }],
-    })),
-  };
-}
-
-function prefixRequest(
-  fixture: SearchPrefixPerformanceFixture,
-  options: {
-    readonly allowedChats?: ServiceSearchRequest['allowedChats'];
-    readonly order?: ServiceSearchRequest['order'];
-    readonly markers?: readonly string[];
-  } = {},
-): ServiceSearchRequest {
-  return {
-    query: searchQuery(...(options.markers ?? [fixture.markerTerm])),
-    allowedChats: options.allowedChats ?? fixture.allowedChats,
-    order: options.order ?? 'relevance',
-    mode: 'prefix',
-    offset: 0,
-    limit: 500,
-    snippetLimit: 1,
-    executionSignal: new AbortController().signal,
-  };
-}
-
-async function timedServiceSearch(
-  service: TranscriptSearchService,
-  request: ServiceSearchRequest,
-): Promise<{
-  readonly elapsedMs: number;
-  readonly result: Awaited<ReturnType<TranscriptSearchService['search']>>;
-}> {
-  const started = performance.now();
-  const result = await service.search(request);
-  return { elapsedMs: performance.now() - started, result };
-}
-
 function percentile(samples: readonly number[], quantile: number): number {
   const sorted = [...samples].sort((left, right) => left - right);
   return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * quantile))] ?? 0;
-}
-
-function searchService(workspaceDirectory: string): TranscriptSearchService {
-  const discard = () => undefined;
-  return new TranscriptSearchService({
-    workspaceDirectory,
-    logger: { debug: discard, info: discard, warn: discard, error: discard },
-  });
 }
 
 function checkListenBudget(label: string, timings: GarconRestartTimings): void {
@@ -426,79 +349,6 @@ test('[TLV5-SEARCH.10-GATE-01] production-shape cold start remains available and
   }, { observeStartupEvents: true });
 }, 900_000);
 
-test.skipIf(native)('[TLV5-SEARCH.10-GATE-04] compact prefix stays bounded across 525 short chats', async () => {
-  const fixture = await createSearchPrefixPerformanceFixture({
-    chatCount: 525,
-    rowsPerChat: 1,
-    bodyCharacters: 780,
-    name: 'shortprefix',
-  });
-  const service = searchService(fixture.workspaceDirectory);
-  try {
-    await service.enable(new AbortController().signal);
-    const page = await timedServiceSearch(service, {
-      ...prefixRequest(fixture),
-      mode: 'page',
-      limit: 50,
-    });
-    expect(page.elapsedMs).toBeLessThan(PREFIX_HARD_BUDGET_MS);
-    expect(page.result.results).toHaveLength(50);
-
-    for (let warmup = 0; warmup < 2; warmup += 1) {
-      await service.search(prefixRequest(fixture));
-    }
-    const prefixDurations: number[] = [];
-    for (let sample = 0; sample < 5; sample += 1) {
-      const measured = await timedServiceSearch(service, prefixRequest(fixture));
-      expect(measured.elapsedMs).toBeLessThan(PREFIX_HARD_BUDGET_MS);
-      expect(measured.result).toMatchObject({
-        mode: 'prefix',
-        snippetLimit: 1,
-        page: { offset: 0, limit: 500, total: 525, hasMore: true, nextOffset: 500 },
-        index: { resultsTruncated: false },
-      });
-      expect(measured.result.results).toHaveLength(500);
-      expect(new Set(measured.result.results.map((result) => result.chatId)).size).toBe(500);
-      expect(measured.result.results.every((result) => result.snippets.length === 1)).toBe(true);
-      prefixDurations.push(measured.elapsedMs);
-    }
-    expect(percentile(prefixDurations, 0.95)).toBeLessThan(SHORT_PREFIX_P95_BUDGET_MS);
-
-    const authoritativeOrders = [
-      [...fixture.allowedChats].reverse(),
-      [...fixture.allowedChats.slice(175), ...fixture.allowedChats.slice(0, 175)],
-    ];
-    for (const allowedChats of authoritativeOrders) {
-      const measured = await timedServiceSearch(service, prefixRequest(fixture, {
-        allowedChats,
-        order: 'allowlist',
-      }));
-      expect(measured.elapsedMs).toBeLessThan(PREFIX_HARD_BUDGET_MS);
-      expect(measured.result.results.map((result) => result.chatId))
-        .toEqual(allowedChats.slice(0, 500).map((entry) => entry.chatId));
-    }
-
-    const multiClause = await timedServiceSearch(service, prefixRequest(fixture, {
-      markers: [fixture.markerTerm, fixture.secondaryMarkerTerm],
-    }));
-    expect(multiClause.elapsedMs).toBeLessThan(PREFIX_HARD_BUDGET_MS);
-    expect(multiClause.result.results).toHaveLength(500);
-    expect(multiClause.result.results.every((result) => (
-      result.snippets.length === 1
-      && result.snippets[0]!.text.includes(fixture.markerTerm)
-      && result.snippets[0]!.text.includes(fixture.secondaryMarkerTerm)
-    ))).toBe(true);
-
-    const stats = service.queryStats();
-    expect(stats.served).toBe(11);
-    expect(stats.totalP95Ms).toBeGreaterThanOrEqual(stats.p95Ms);
-    expect(stats.totalP95Ms).toBeGreaterThanOrEqual(stats.admissionP95Ms);
-  } finally {
-    await service.close();
-    await fixture.dispose();
-  }
-}, 120_000);
-
 async function verifyClientPrefixRevalidation(
   chatIds: readonly string[],
   query: string,
@@ -546,84 +396,6 @@ async function verifyClientPrefixRevalidation(
     await storeLoader.server.close();
   }
 }
-
-test.skipIf(native)('[TLV5-SEARCH.10-GATE-05] compact prefix retains near-cap client headroom', async () => {
-  const fixture = await createSearchPrefixPerformanceFixture({
-    chatCount: 600,
-    rowsPerChat: 3,
-    bodyCharacters: 63_983,
-    name: 'nearcap',
-  });
-  const service = searchService(fixture.workspaceDirectory);
-  try {
-    await service.enable(new AbortController().signal);
-    const initial = await service.search(prefixRequest(fixture));
-
-    const durations: number[] = [];
-    for (let sample = 0; sample < 3; sample += 1) {
-      const measured = await timedServiceSearch(service, prefixRequest(fixture));
-      expect(measured.elapsedMs).toBeLessThan(NEAR_CAP_PREFIX_HARD_BUDGET_MS);
-      expect(measured.result.results).toHaveLength(500);
-      expect(measured.result.results.every((result) => result.snippets.length === 1)).toBe(true);
-      durations.push(measured.elapsedMs);
-    }
-    expect(percentile(durations, 0.5)).toBeLessThan(NEAR_CAP_PREFIX_P50_BUDGET_MS);
-
-    const allowedByChatId = new Map(
-      fixture.allowedChats.map((entry) => [entry.chatId, entry]),
-    );
-    const chatIds = fixture.allowedChats.map((entry) => entry.chatId);
-    const searchChatTranscripts = async (
-      request: ChatSearchRequest,
-      options?: { signal?: AbortSignal },
-    ): Promise<ChatSearchResponse> => {
-      const execution = new AbortController();
-      const executionTimeout = setTimeout(() => execution.abort(), 5_000);
-      try {
-        const result = await service.search({
-          query: searchQuery(...(request.textTokens ?? [request.query])),
-          allowedChats: (request.chatIds ?? chatIds)
-            .flatMap((chatId) => {
-              const allowed = allowedByChatId.get(chatId);
-              return allowed ? [allowed] : [];
-            }),
-          order: request.sort === 'activity' || request.sort === 'created'
-            ? 'allowlist'
-            : 'relevance',
-          mode: request.mode ?? 'page',
-          offset: request.offset ?? 0,
-          limit: request.limit ?? 20,
-          snippetLimit: request.snippetLimit ?? 3,
-          admissionSignal: options?.signal,
-          executionSignal: execution.signal,
-        });
-        await abortableDelay(200, options?.signal);
-        return {
-          query: request.query,
-          ...result,
-          results: [...result.results],
-          removedStaleResultCount: 0,
-        };
-      } finally {
-        clearTimeout(executionTimeout);
-      }
-    };
-    await verifyClientPrefixRevalidation(
-      chatIds,
-      fixture.markerTerm,
-      { query: fixture.markerTerm, ...initial, results: [...initial.results], removedStaleResultCount: 0 },
-      searchChatTranscripts,
-    );
-    const stats = service.queryStats();
-    expect(stats.served).toBe(5);
-    expect(stats.p50Ms).toBeLessThan(NEAR_CAP_PREFIX_P50_BUDGET_MS);
-    expect(stats.totalP50Ms).toBeLessThan(NEAR_CAP_PREFIX_P50_BUDGET_MS);
-  } finally {
-    await service.close();
-    await fixture.dispose();
-  }
-}, 180_000);
-
 async function verifyMountedClientPrefixRevalidation(
   fixture: IntegrationFixture,
   chatIds: readonly string[],

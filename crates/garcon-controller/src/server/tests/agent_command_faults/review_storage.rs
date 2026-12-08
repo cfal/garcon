@@ -1,6 +1,5 @@
 use std::{
     path::Path,
-    process::Command,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -120,24 +119,7 @@ async fn hold_review_update(root: &Path) -> HeldReviewWrite {
     }
 }
 
-fn seed_reviews(workspace: &Path) {
-    let seed = Command::new("bun")
-        .args([
-            concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../garcon-stores/tests/pull_request_reviews_oracle.ts"
-            ),
-            "seed",
-        ])
-        .arg(workspace)
-        .output()
-        .unwrap();
-    assert!(
-        seed.status.success(),
-        "{}",
-        String::from_utf8_lossy(&seed.stderr)
-    );
-}
+use crate::pull_request_reviews::test_support::seed_queued_review as seed_reviews;
 
 async fn wait_for_boot_scan(controller: &Controller) -> Value {
     timeout(WAIT, async {

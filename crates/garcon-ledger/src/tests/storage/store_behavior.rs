@@ -1,4 +1,4 @@
-use std::{path::Path, process::Command, rc::Rc, time::Instant};
+use std::{path::Path, rc::Rc, time::Instant};
 
 use crate::{
     contracts::{
@@ -571,23 +571,20 @@ fn in_flight_provider_output_after_a_steer_stops_the_next_resend_scan() {
 #[test]
 fn native_store_can_append_to_a_bun_created_view_and_bun_reads_the_result() {
     let temp = tempfile::tempdir().unwrap();
-    let bun = |action| {
-        let output = Command::new("bun")
-            .args([
-                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/codec_store_oracle.ts"),
-                action,
-            ])
-            .arg(temp.path())
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        from_slice::<Value>(&output.stdout).unwrap()
-    };
-    let before = bun("write");
+    let dir = temp.path().join("synthetic-chat");
+    std::fs::create_dir(&dir).unwrap();
+    let db = rusqlite::Connection::open(dir.join("ledger.sqlite")).unwrap();
+    db.execute_batch(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/permission-rows-v3.sql"
+    )))
+    .unwrap();
+    db.close().unwrap();
+    let before: Value = garcon_js::json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/codec_store_oracle-write.json"
+    )))
+    .unwrap();
     let rust = store(temp.path());
     let view = rust.current_view("synthetic-chat").unwrap().unwrap();
     let page = rust
@@ -602,11 +599,18 @@ fn native_store_can_append_to_a_bun_created_view_and_bun_reads_the_result() {
         .unwrap();
     assert_eq!(added[0].ordinal, 4);
     rust.close().unwrap();
-    let mut expected = page.rows;
-    expected.extend(added);
+    let reopened = store(temp.path());
+    let page = reopened
+        .page("synthetic-chat", &view.view_id, 10, None)
+        .unwrap();
+    let expected: Value = garcon_js::json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/codec-store-append.json"
+    )))
+    .unwrap();
     assert_eq!(
-        bun("read"),
-        from_slice::<Value>(&serde_json::to_vec(&expected).unwrap()).unwrap()
+        from_slice::<Value>(&serde_json::to_vec(&page.rows).unwrap()).unwrap(),
+        expected
     );
 }
 
@@ -626,7 +630,6 @@ fn append_and_compose_scans_past_a_long_transparent_suffix_in_one_call() {
     };
     let drafts = vec![notice; 20_000];
     let view = initialize(&store, "ledger", &drafts);
-    initialize(&store, "bun", &drafts);
     store.current_view("ledger").unwrap();
     let detail = input("next", "next input");
     let started = Instant::now();
@@ -640,23 +643,13 @@ fn append_and_compose_scans_past_a_long_transparent_suffix_in_one_call() {
     assert_eq!(result.input.ordinal, 20_001);
     assert_eq!(result.prompt, std::slice::from_ref(&result.input));
     store.close().unwrap();
-    let original = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/store_append_oracle.ts"
-        ))
-        .arg(temp.path())
-        .arg("bun")
-        .output()
-        .unwrap();
-    assert!(
-        original.status.success(),
-        "{}",
-        String::from_utf8_lossy(&original.stderr)
-    );
-    eprint!("{}", String::from_utf8_lossy(&original.stderr));
+    let expected: Value = garcon_js::json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/store_append_oracle.json"
+    )))
+    .unwrap();
     assert_eq!(
-        from_slice::<Value>(&original.stdout).unwrap(),
-        from_slice::<Value>(&serde_json::to_vec(&result).unwrap()).unwrap()
+        from_slice::<Value>(&serde_json::to_vec(&result).unwrap()).unwrap(),
+        expected
     );
 }

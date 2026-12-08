@@ -2,7 +2,6 @@ use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
     error::Error,
-    process::Command,
     rc::Rc,
     sync::Arc,
     task::Poll,
@@ -10,7 +9,12 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::{domain_error::as_domain_error, keyed_lock::LockAborted};
+use garcon_base::{
+    domain_error::{DomainError, as_domain_error},
+    errors::ErrorInput,
+    http_error::json_error_from_unknown,
+    keyed_lock::LockAborted,
+};
 use garcon_chats::{
     carryover::{
         compaction::{
@@ -113,6 +117,7 @@ struct Agents {
     uses_tools: bool,
     replies: RefCell<VecDeque<String>>,
     stalled_lookup: Option<Rc<RefCell<Option<CancellationToken>>>>,
+    echo_prompt_on_failure: bool,
 }
 
 #[async_trait(?Send)]
@@ -158,6 +163,16 @@ impl CarryOverCompactionAgents for Agents {
         self.calls
             .borrow_mut()
             .push(json!(["query", prompt, timeout_ms]));
+        if self.echo_prompt_on_failure {
+            return Err(DomainError::new(
+                ErrorCode::INTERNAL_ERROR,
+                format!("synthetic-private-compaction-prompt: {prompt}"),
+                502,
+                true,
+            )
+            .with_cause(std::io::Error::other("synthetic-private-compaction-cause").into())
+            .into());
+        }
         self.replies
             .borrow_mut()
             .pop_front()
@@ -168,25 +183,16 @@ impl CarryOverCompactionAgents for Agents {
 #[tokio::test]
 async fn compaction_progress_permission_gate_and_retry_trace_match_bun() {
     tokio::task::LocalSet::new()
-        .run_until(check_bun_compaction_trace())
+        .run_until(check_compaction_trace())
         .await;
 }
 
-async fn check_bun_compaction_trace() {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/carryover-compaction.ts"
-        ))
-        .env("GARCON_LOG_LEVEL", "error")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let oracle: Vec<Value> = json::from_slice(&output.stdout).unwrap();
+async fn check_compaction_trace() {
+    let oracle: Vec<Value> = json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/carryover-compaction.json"
+    )))
+    .unwrap();
     for probe in oracle {
         let name = probe["name"].as_str().unwrap().to_owned();
         let calls: Calls = Rc::default();
@@ -208,6 +214,7 @@ async fn check_bun_compaction_trace() {
                 calls: calls.clone(),
                 uses_tools: name == "unsafe",
                 stalled_lookup: None,
+                echo_prompt_on_failure: false,
                 replies: RefCell::new(replies.iter().map(|reply| (*reply).to_owned()).collect()),
             }),
             fitting: Rc::new(Fitting {
@@ -280,6 +287,88 @@ async fn check_bun_compaction_trace() {
     }
 }
 
+#[tokio::test]
+async fn tlv5_compaction_failure_keeps_provider_prompt_and_cause_out_of_http_and_logs() {
+    const CHILD: &str = "GARCON_TEST_REDACTED_COMPACTION_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                "carryover_compaction::tlv5_compaction_failure_keeps_provider_prompt_and_cause_out_of_http_and_logs",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env(garcon_base::log::LOG_LEVEL_VARIABLE, "warn");
+        let output = garcon_cases::child_test::run_passing_child_test(child).await;
+        let logs = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            logs.matches("stage=provider-query provider=claude").count(),
+            2,
+            "{logs}"
+        );
+        assert!(
+            logs.contains("class=domain code=INTERNAL_ERROR status=502"),
+            "{logs}"
+        );
+        assert!(!logs.contains("synthetic-private-compaction"), "{logs}");
+        return;
+    }
+
+    let calls = Calls::default();
+    let service = CarryOverCompactionService::new(CarryOverCompactionDeps {
+        agents: Rc::new(Agents {
+            calls: calls.clone(),
+            uses_tools: false,
+            stalled_lookup: None,
+            echo_prompt_on_failure: true,
+            replies: RefCell::default(),
+        }),
+        fitting: Rc::new(Fitting {
+            calls,
+            has_history: true,
+            can_reduce: true,
+        }),
+        get_compaction_settings: Rc::new(|| {
+            Ok(normalize_agent_switch_compaction_ui_settings(&json!({
+                "enabled": true, "agentId": "claude", "model": "haiku",
+            })))
+        }),
+        on_compaction_started: None,
+    });
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let error = service
+                .plan_for(CarryOverCompactionInput {
+                    on_compaction_started: None,
+                    operation: CarryOverCompactionOperation::AgentSwitch,
+                    chat_id: "synthetic",
+                    messages: Arc::default(),
+                    destination: CompactionDestination {
+                        agent_id: "codex".into(),
+                        model: "next".into(),
+                        prompt: None,
+                    },
+                    signal: None,
+                })
+                .await
+                .unwrap_err();
+            let reply =
+                json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None)
+                    .unwrap();
+            assert_eq!(reply.status().as_u16(), 502);
+            let body: Value = json::from_slice(reply.body()).unwrap();
+            assert_eq!(body["errorCode"], "CARRYOVER_COMPACTION_FAILED");
+            assert_eq!(body["retryable"], true);
+            assert!(!body.to_string().contains("synthetic-private-compaction"));
+            assert!(
+                error.source().is_none(),
+                "the public error must not carry tainted sources"
+            );
+        })
+        .await;
+}
+
 fn stalled_service(seen: Rc<RefCell<Option<CancellationToken>>>) -> CarryOverCompactionService {
     let calls = Calls::default();
     CarryOverCompactionService::new(CarryOverCompactionDeps {
@@ -288,6 +377,7 @@ fn stalled_service(seen: Rc<RefCell<Option<CancellationToken>>>) -> CarryOverCom
             uses_tools: false,
             replies: RefCell::default(),
             stalled_lookup: Some(seen),
+            echo_prompt_on_failure: false,
         }),
         fitting: Rc::new(Fitting {
             calls,

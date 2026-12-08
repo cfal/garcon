@@ -1,5 +1,3 @@
-//! Ports the transcript read ports in `legacy/server/controller/chats/chat-message-reader.ts`.
-
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_base::domain_error::DomainError;

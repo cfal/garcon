@@ -1,7 +1,7 @@
 [package]
 name = "garcon-link"
 version = "0.0.0"
-description = "The encrypted executor link; ports @cfal/noise-ws and legacy/server/remote/transport."
+description = "The encrypted executor link."
 edition.workspace = true
 license.workspace = true
 publish.workspace = true

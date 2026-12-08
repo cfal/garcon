@@ -12,7 +12,6 @@ use garcon_agent_pi::{
 use garcon_contract::chat_modes::PermissionMode;
 use garcon_interface::{host::AgentEnvironmentReader, resources::ExecutorResult};
 use serde_json::json;
-use tokio::process::Command;
 
 struct Environment(String);
 
@@ -32,22 +31,6 @@ async fn echoes_stdin_and_preserves_the_real_exit_diagnostic_over_a_failed_write
         0o700,
     )
     .unwrap();
-    let original = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/single-query.ts"
-        ))
-        .arg(&binary)
-        .arg(directory.path())
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        original.status.success(),
-        "{}",
-        String::from_utf8_lossy(&original.stderr)
-    );
-
     let config = create_pi_config(Rc::new(Environment(binary.to_str().unwrap().to_owned())));
     let mut options = json!({
         "model": "synthetic/success",
@@ -67,8 +50,6 @@ async fn echoes_stdin_and_preserves_the_real_exit_diagnostic_over_a_failed_write
         failure.to_string(),
         "Pi command failed with code 7: synthetic exit diagnostic"
     );
-    let actual = serde_json::to_vec(&[success, failure.to_string()]).unwrap();
-    assert_eq!(actual, original.stdout);
 }
 
 #[tokio::test]

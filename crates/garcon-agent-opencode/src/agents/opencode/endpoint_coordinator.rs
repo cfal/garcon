@@ -1,8 +1,9 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/endpoint-coordinator.ts`.
+//! Ports `server-agents/opencode/src/agents/opencode/endpoint-coordinator.ts` (TypeScript reference).
 
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    time::Duration,
 };
 
 use futures::{
@@ -16,7 +17,6 @@ use garcon_interface::{
     host::AgentLogger,
     resources::ExecutorResult,
 };
-use garcon_js::timer_delay;
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 use tokio::{
@@ -27,7 +27,7 @@ use tokio::{
 
 use super::{
     instance_lifecycle::OpenCodeInstance,
-    request_control::await_promise,
+    request_control::{await_promise, deadline_delay},
     sdk_client::{OpenCodeClient, OpenCodeRequest},
     sdk_result::{
         OpenCodeRequestScope, OpenCodeSdkResult, create_open_code_request_scope,
@@ -261,7 +261,7 @@ impl OpenCodeEndpointCoordinator {
         timeout_ms: f64,
         retained_deletion_count: impl Fn() -> usize,
     ) {
-        let deadline = Instant::now() + timer_delay(timeout_ms);
+        let deadline = Instant::now() + deadline_delay(timeout_ms);
         let mut pending_operations = 0;
         loop {
             let pending: Vec<_> = self
@@ -277,7 +277,7 @@ impl OpenCodeEndpointCoordinator {
             let timer = sleep(
                 deadline
                     .saturating_duration_since(Instant::now())
-                    .max(timer_delay(0.0)),
+                    .max(Duration::from_millis(1)),
             );
             let completed = tokio::select! {
                 biased;

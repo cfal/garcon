@@ -2,10 +2,7 @@ use garcon_agent_codex::jsonl_tool_use_converter::{
     ParsedApplyPatch, convert_codex_custom_tool_call, convert_codex_function_call,
     convert_codex_wait_function_call,
 };
-use garcon_cases::{
-    CaseError, ReplayOptions, ResultOrderException, markers, replay, replay_with_options, text,
-    unknown,
-};
+use garcon_cases::{CaseError, markers, replay, text, unknown};
 use garcon_contract::chat_types::ToolUseChatMessage;
 use garcon_js::json::Opaque;
 use serde_json::{Value, json};
@@ -32,19 +29,11 @@ fn encode(message: ToolUseChatMessage) -> Value {
 
 #[test]
 fn rollout_function_calls_and_wait_arguments_match_the_original() {
-    replay_with_options(
+    replay(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/jsonl-tool-use-converter"
         ),
-        ReplayOptions {
-            result_order_exceptions: &[ResultOrderException {
-                function: "convertCodexFunctionCall",
-                path: "$.result.fields.questions[*]",
-                reason: "Codex creates question options last; the shared parser writes them before header",
-            }],
-            ..Default::default()
-        },
         |function, args| {
             let timestamp = text(function, args.first())?.unwrap();
             Ok(match function {

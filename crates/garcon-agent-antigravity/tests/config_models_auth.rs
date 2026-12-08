@@ -4,7 +4,7 @@ use garcon_agent_antigravity::{
     antigravity_models::{AntigravityCliResult, antigravity_cli_failure, parse_antigravity_models},
     config::resolve_auth_method,
 };
-use garcon_cases::{CaseError, NativeRetirements, replay_with_native_retirements, text, unknown};
+use garcon_cases::{CaseError, replay, text, unknown};
 use garcon_contract::chat_modes::PermissionMode;
 use garcon_interface::{errors::AgentIntegrationError, resources::ExecutorResult};
 use serde::Serialize;
@@ -91,15 +91,11 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
 fn recorded_antigravity_config_models_auth_and_prompt_cases_match() {
     // The native catalog groups thinking-level IDs into model families; the
     // grouping is covered by reads_tab_separated_ids_and_labels_and_ignores_status_lines.
-    replay_with_native_retirements(
+    replay(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/config-models-auth"
         ),
-        NativeRetirements {
-            sha256: "04e0eaf82c36def629e83c7346caa2934f90e81c41c72ac0ef226d9dac3b80fd",
-            cases: &[("parseAntigravityModels", 0..=0)],
-        },
         dispatch,
     );
 }

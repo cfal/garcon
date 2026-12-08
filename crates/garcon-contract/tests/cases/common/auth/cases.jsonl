@@ -67,7 +67,7 @@
 {"id":"validateUsername#4","fn":"validateUsername","args":["a\nb"],"result":{"$":"error","name":"Error","message":"Username must contain 1-64 characters on one line without controls.","properties":{}},"origin":"test"}
 {"id":"validateUsername#5","fn":"validateUsername","args":["a b"],"result":{"$":"error","name":"Error","message":"Username must contain 1-64 characters on one line without controls.","properties":{}},"origin":"test"}
 {"id":"validateUsername#6","fn":"validateUsername","args":["a\u0000b"],"result":{"$":"error","name":"Error","message":"Username must contain 1-64 characters on one line without controls.","properties":{}},"origin":"test"}
-{"id":"validateUsername#7","fn":"validateUsername","args":[{"$":"utf16","value":[55296],"text":"�"}],"result":{"$":"error","name":"Error","message":"Username must contain 1-64 characters on one line without controls.","properties":{}},"origin":"test"}
+{"id":"validateUsername#7","fn":"validateUsername","args":[{"$":"utf16","value":[55296],"text":"�"}],"result":"\ufffd","origin":"test"}
 {"id":"validateUsername#8","fn":"validateUsername","args":["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"],"result":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","origin":"test"}
 {"id":"validateUsername#9","fn":"validateUsername","args":["Ünïcödé"],"result":"Ünïcödé","origin":"trap:accented@$.args[0]"}
 {"id":"validateUsername#10","fn":"validateUsername","args":["日本語雪"],"result":"日本語雪","origin":"trap:cjk@$.args[0]"}

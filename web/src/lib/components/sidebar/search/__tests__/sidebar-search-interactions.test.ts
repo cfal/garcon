@@ -668,15 +668,11 @@ describe('sidebar search interactions', () => {
 		expect(onSetSortMode).toHaveBeenCalledExactlyOnceWith('recent');
 	});
 
-	it('disables autohide when the client cannot hover', async () => {
-		const onToggleChatListAutohide = vi.fn();
+	it('leaves sidebar placement preferences to Settings', async () => {
 		render(SidebarControlsRow, {
 			isLoading: false,
-			chatListAutohide: false,
-			chatListAutohideAvailable: false,
 			onOpenSearchDialog: vi.fn(),
 			onCreateChat: vi.fn(),
-			onToggleChatListAutohide,
 			onShowScheduledPrompts: vi.fn(),
 			onShowPreambles: vi.fn(),
 			onShowSnippets: vi.fn(),
@@ -684,57 +680,10 @@ describe('sidebar search interactions', () => {
 			onShowSettings: vi.fn(),
 		});
 
-		const [menuTrigger] = screen.getAllByRole('button', { name: 'More actions' });
-		await fireEvent.click(menuTrigger);
-		const autohide = await screen.findByRole('menuitemcheckbox', {
-			name: 'Autohide sidebar',
-		});
+		await fireEvent.click(screen.getAllByRole('button', { name: 'More actions' })[0]);
+		await screen.findByRole('menuitem', { name: 'Settings' });
 
-		expect(autohide.getAttribute('data-disabled')).toBe('');
-		await fireEvent.click(autohide);
-		expect(onToggleChatListAutohide).not.toHaveBeenCalled();
-	});
-
-	it('toggles autohide and right docking from the sidebar menu', async () => {
-		const onToggleChatListAutohide = vi.fn();
-		const onSetDockOnRight = vi.fn();
-		const view = render(SidebarControlsRow, {
-			isLoading: false,
-			chatListAutohide: false,
-			chatListAutohideAvailable: true,
-			dockOnRight: false,
-			onOpenSearchDialog: vi.fn(),
-			onCreateChat: vi.fn(),
-			onToggleChatListAutohide,
-			onSetDockOnRight,
-			onShowScheduledPrompts: vi.fn(),
-			onShowPreambles: vi.fn(),
-			onShowSnippets: vi.fn(),
-			onShowUsage: vi.fn(),
-			onShowSettings: vi.fn(),
-		});
-
-		let [menuTrigger] = screen.getAllByRole('button', { name: 'More actions' });
-		await fireEvent.click(menuTrigger);
-		await fireEvent.click(
-			await screen.findByRole('menuitemcheckbox', { name: 'Autohide sidebar' }),
-		);
-		expect(onToggleChatListAutohide).toHaveBeenCalledOnce();
-
-		menuTrigger = screen.getAllByRole('button', { name: 'More actions' })[0];
-		await fireEvent.click(menuTrigger);
-		await fireEvent.click(
-			await screen.findByRole('menuitemcheckbox', { name: 'Dock sidebar on the right' }),
-		);
-		expect(onSetDockOnRight).toHaveBeenCalledExactlyOnceWith(true);
-
-		await view.rerender({ dockOnRight: true });
-		menuTrigger = screen.getAllByRole('button', { name: 'More actions' })[0];
-		await fireEvent.click(menuTrigger);
-		await fireEvent.click(
-			await screen.findByRole('menuitemcheckbox', { name: 'Dock sidebar on the right' }),
-		);
-		expect(onSetDockOnRight).toHaveBeenLastCalledWith(false);
+		expect(screen.queryAllByRole('menuitemcheckbox')).toEqual([]);
 	});
 
 	it('suppresses the dock divider when search context sits directly against the controls row', () => {
@@ -780,7 +729,7 @@ describe('sidebar search interactions', () => {
 			expect(screen.getByRole('menu')).toBeTruthy();
 		});
 
-		expect(document.querySelectorAll('[data-slot="dropdown-menu-separator"]')).toHaveLength(3);
+		expect(document.querySelectorAll('[data-slot="dropdown-menu-separator"]')).toHaveLength(2);
 	});
 
 	it('renders sidebar pill searches and clears a non-matching active search banner', async () => {

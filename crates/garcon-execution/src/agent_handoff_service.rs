@@ -41,7 +41,7 @@ use garcon_contract::{
 use garcon_js::{OptionalNullable, json};
 use garcon_ledger::{
     contracts::{LedgerAgentSwitchDetail, LedgerRowData, TranscriptViewId, transcript_view_id},
-    errors::LedgerError,
+    errors::{LedgerError, transcript_failure_metadata},
     projection::frozen_conversation_drafts,
     service::TranscriptLedgerService,
     store::{
@@ -165,8 +165,6 @@ struct HandoffBoundaryCorruption(String);
 #[error("{failure}")]
 struct HandoffStepRetryLimitError {
     failure: String,
-    #[source]
-    cause: Box<dyn Error>,
 }
 
 impl AgentHandoffService {
@@ -263,11 +261,12 @@ impl AgentHandoffService {
                         if error.is::<HandoffBoundaryCorruption>() {
                             return Err(error);
                         }
-                        create_logger("agents:handoff").warn(&format!(
-                            "Decided handoff step will be retried: {}, attempt {}: {error}",
+                        warn_handoff_failure(
+                            &intent.chat_id,
                             step.label(),
-                            attempt + 1
-                        ));
+                            Some(attempt + 1),
+                            error.as_ref(),
+                        );
                         if attempt + 1 == REQUEST_ATTEMPTS {
                             let recovery = self.ensure_recovery(intent, step);
                             self.schedule(recovery, 0);
@@ -276,10 +275,7 @@ impl AgentHandoffService {
                                 step.label()
                             );
                             return Err(DomainError::new_ownership_transfer_pending()
-                                .with_cause(Box::new(HandoffStepRetryLimitError {
-                                    failure,
-                                    cause: error,
-                                }))
+                                .with_cause(Box::new(HandoffStepRetryLimitError { failure }))
                                 .into());
                         }
                         tokio::select! {
@@ -617,11 +613,23 @@ impl AgentHandoffService {
 
     async fn notify_committed(&self, chat_id: &str) {
         if let Err(error) = self.deps.runtime.on_committed(chat_id).await {
-            create_logger("agents:handoff").warn(&format!(
-                "Agent handoff notification failed for {chat_id}: {error}"
-            ));
+            warn_handoff_failure(chat_id, "notify-committed", None, error.as_ref());
         }
     }
+}
+
+fn warn_handoff_failure(
+    chat_id: &str,
+    stage: &str,
+    attempt: Option<usize>,
+    error: &(dyn Error + 'static),
+) {
+    let metadata = transcript_failure_metadata(error);
+    create_logger("agents:handoff").warn(&format!(
+        "Agent handoff failed: chatId={chat_id} stage={stage} attempt={attempt:?} class={} code={}",
+        metadata.name,
+        metadata.code.unwrap_or("UNKNOWN"),
+    ));
 }
 
 fn retry_delay(attempt: usize) -> Duration {

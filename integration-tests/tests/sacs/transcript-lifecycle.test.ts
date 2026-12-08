@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import type { ChatMessage } from '../../../contract/chat-types.js';
-import { transcriptViewId, type LedgerRow } from '../../../legacy/server/controller/ledger/contracts.js';
-import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
+import { LedgerFixture, type LedgerRow } from '../../support/ledger-fixture.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { sacsScriptedDriverFactories } from './drivers.js';
@@ -411,9 +410,9 @@ function readRows(
   chatId: string,
   viewId: string,
 ): readonly LedgerRow[] {
-  const store = new TranscriptLedgerStore(join(fixture.dirs.workspace, 'transcript-ledgers'));
+  const store = new LedgerFixture(join(fixture.dirs.workspace, 'transcript-ledgers'));
   try {
-    return store.page(chatId, transcriptViewId(viewId), 500).rows;
+    return store.tailRows(chatId, viewId, 500);
   } finally {
     store.close();
   }

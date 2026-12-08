@@ -4,7 +4,9 @@ import {
 	fontSizeControlLabel,
 } from '$lib/components/shared/typography-labels.js';
 import { TYPOGRAPHY_SURFACES } from '$lib/theme/typography.js';
+import { HIDEABLE_TOOL_GROUPS } from '$lib/stores/local-settings.svelte.js';
 import { CONFIGURABLE_SHORTCUTS, SLASH_COMMANDS } from './keyboard-shortcut-entries';
+import { hideableToolGroupLabel } from './hidden-tool-group-labels';
 import type { SettingsTab } from '$lib/stores/app-shell.svelte';
 
 export interface SettingsSearchEntry {
@@ -34,6 +36,8 @@ export function settingsSearchEntries(): SettingsSearchEntry[] {
 			m.settings_model_controls_left(),
 			m.settings_highlight_active_window(),
 			m.settings_collapse_delegated_chats_by_default(),
+			m.settings_autohide_sidebar(),
+			m.settings_dock_sidebar_right(),
 			m.settings_fullscreen_covers_sidebar(),
 			m.settings_workspace_titlebar_size(),
 			m.settings_chat_max_width(),
@@ -60,6 +64,9 @@ export function settingsSearchEntries(): SettingsSearchEntry[] {
 			m.settings_chat_show_thinking(),
 			m.settings_chat_allow_direct_chats(),
 			m.settings_chat_hidden_tools(),
+			...HIDEABLE_TOOL_GROUPS.map(({ id }) =>
+				m.settings_chat_hidden_tool_search_entry({ type: hideableToolGroupLabel(id) }),
+			),
 			m.settings_chat_auto_scroll_to_bottom(),
 			m.chat_composer_input_mode(),
 			m.settings_snippet_trigger_label(),

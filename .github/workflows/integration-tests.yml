@@ -87,13 +87,13 @@ jobs:
         with:
           bun-version: 1.4.3
 
-      - name: Install server dependencies
-        working-directory: legacy/server
-        run: bun install --frozen-lockfile
-
       - name: Install integration-test dependencies
         working-directory: integration-tests
         run: bun install --frozen-lockfile
+
+      - name: Install workspace dependencies for integration typechecking
+        if: ${{ matrix.execution_backend == 'in-process' && matrix.suite.name == 'server-1-of-4' }}
+        run: bun install --frozen-lockfile --filter '!garcon-native'
 
       - name: Type-check integration tests
         if: ${{ matrix.execution_backend == 'in-process' && matrix.suite.name == 'server-1-of-4' }}
@@ -212,11 +212,6 @@ jobs:
         with:
           bun-version: 1.4.3
 
-      - name: Install server dependencies
-        if: steps.claude-config.outputs.available == 'true'
-        working-directory: legacy/server
-        run: bun install --frozen-lockfile
-
       - name: Install integration-test dependencies
         if: steps.claude-config.outputs.available == 'true'
         working-directory: integration-tests
@@ -326,11 +321,6 @@ jobs:
         with:
           bun-version: 1.4.3
 
-      - name: Install server dependencies
-        if: steps.codex-key.outputs.available == 'true'
-        working-directory: legacy/server
-        run: bun install --frozen-lockfile
-
       - name: Install integration-test dependencies
         if: steps.codex-key.outputs.available == 'true'
         working-directory: integration-tests
@@ -436,11 +426,6 @@ jobs:
         with:
           bun-version: 1.4.3
 
-      - name: Install server dependencies
-        if: steps.opencode-key.outputs.available == 'true'
-        working-directory: legacy/server
-        run: bun install --frozen-lockfile
-
       - name: Install integration-test dependencies
         if: steps.opencode-key.outputs.available == 'true'
         working-directory: integration-tests
@@ -529,10 +514,6 @@ jobs:
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
-
-      - name: Install server dependencies
-        working-directory: legacy/server
-        run: bun install --frozen-lockfile
 
       - name: Install web dependencies
         working-directory: web
@@ -660,10 +641,6 @@ jobs:
         with:
           bun-version: 1.4.3
 
-      - name: Install server dependencies
-        working-directory: legacy/server
-        run: bun install --frozen-lockfile
-
       - name: Install web dependencies
         working-directory: web
         run: bun install --frozen-lockfile
@@ -755,10 +732,6 @@ jobs:
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
-
-      - name: Install server dependencies
-        working-directory: legacy/server
-        run: bun install --frozen-lockfile
 
       - name: Install web dependencies
         working-directory: web

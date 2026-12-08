@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { PreamblesSnapshot, PreamblesMutationResponse } from '../../../contract/preambles.js';
 import type { PreambleSelectionPreviewResponse } from '../../../contract/chat-preamble-selection-contracts.js';
 import { parseTerminalStreamServerMessage } from '../../../contract/terminal.js';
-import { assertRealWithinBase } from '../../../legacy/server/common/path-boundary.js';
+import { assertRealWithinBase } from '../../support/filesystem-fixture.js';
 import { userContents } from '../../support/chat-assertions.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { webSocketProtocolsForAuth } from '../../../contract/ws-auth.js';

@@ -2228,9 +2228,10 @@ mod tests {
 
     async fn seed_ticket_chat(workspace: &Path) {
         fs::create_dir(workspace).await.unwrap();
-        let scenario =
-            garcon_js::json::parse(include_str!("../../../parity/scenarios/ticket-source.json"))
-                .unwrap();
+        let scenario = garcon_js::json::parse(include_str!(
+            "../tests/fixtures/scenarios/ticket-source.json"
+        ))
+        .unwrap();
         for name in [
             "workspace-version.json",
             "chats.json",

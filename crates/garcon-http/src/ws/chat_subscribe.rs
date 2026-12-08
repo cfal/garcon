@@ -1,6 +1,6 @@
 //! Replay and frame sizing for the browser's view-qualified subscription.
 
-use std::{error::Error, rc::Rc};
+use std::{collections::VecDeque, error::Error, rc::Rc};
 
 use bytes::Bytes;
 use garcon_base::{
@@ -98,7 +98,14 @@ impl ChatSubscriptions for ChatSubscribeHandler {
             let feed = self
                 .feeds
                 .snapshot(chat_id, &replay.append.transcript_view_id)?;
-            fit_chat_subscribed_page(client_request_id, chat_id, replay, candidates, feed)
+            // A ready replay answers before the next buffered request can prepare a reload.
+            Ok::<_, Box<dyn Error>>(fit_chat_subscribed_page(
+                client_request_id,
+                chat_id,
+                replay,
+                candidates,
+                feed,
+            )?)
         }
         .await;
         result.map_err(|error| {
@@ -116,7 +123,10 @@ fn replay_failure(error: &(dyn Error + 'static)) -> (ClientRequestErrorCode, Str
         }
         _ => (
             ClientRequestErrorCode::HistoryLoadFailed,
-            !error.is::<TranscriptReplayFrameLimitError>(),
+            !matches!(
+                error.downcast_ref(),
+                Some(ReplayEncodingError::FrameLimit(_))
+            ),
         ),
     };
     let retryable = as_domain_error(error).map_or(ordinarily_retryable, |domain| domain.retryable);
@@ -146,7 +156,7 @@ fn fit_chat_subscribed_page(
     replay: TranscriptReplayResult,
     resend_candidates: Vec<ResendCandidate>,
     transient_feed: ChatTransientFeedSnapshot,
-) -> Result<Bytes, Box<dyn Error>> {
+) -> Result<Bytes, ReplayEncodingError> {
     let first_ordinal = replay.append.first_ordinal.0 as u64;
     let next_after_ordinal = replay.next_after_ordinal.0 as u64;
     let through_ordinal = replay.through_ordinal.0 as u64;
@@ -154,7 +164,7 @@ fn fit_chat_subscribed_page(
         client_request_id.into(),
         chat_id.into(),
         replay.append.transcript_view_id,
-        replay.append.messages,
+        vec![],
         first_ordinal,
         next_after_ordinal,
         next_after_ordinal,
@@ -163,21 +173,25 @@ fn fit_chat_subscribed_page(
         resend_candidates,
         transient_feed,
     );
-    let full = garcon_js::json::to_vec(&page)?;
-    if full.len() <= MAX_TRANSCRIPT_REPLAY_FRAME_BYTES {
-        return Ok(Bytes::from(full));
+    let cursor_bytes = |next: u64| {
+        2 * (next.checked_ilog10().unwrap_or(0) as usize + 1)
+            + if next < through_ordinal { 4 } else { 5 }
+    };
+    let fixed_bytes = garcon_js::json::to_vec(&page)?.len() - cursor_bytes(next_after_ordinal);
+    let mut suffix = VecDeque::from(replay.append.messages);
+    let mut prefix_bytes = vec![0_usize];
+    let mut encoded_bytes = 0;
+    for (index, row) in suffix.iter().enumerate() {
+        encoded_bytes += usize::from(index != 0) + garcon_js::json::to_vec(row)?.len();
+        if fixed_bytes + encoded_bytes > MAX_TRANSCRIPT_REPLAY_FRAME_BYTES {
+            break;
+        }
+        prefix_bytes.push(encoded_bytes);
     }
-    drop(full);
 
     let after_ordinal = first_ordinal - 1;
-    let mut fitted = None;
-    let mut suffix = std::collections::VecDeque::new();
-    let mut lower = 0;
-    let mut upper = page.messages.len(); // The complete page was too large.
-    while lower < upper {
-        let count = lower + (upper - lower) / 2;
-        // Move rows between the candidate and the excluded suffix instead of
-        // cloning large messages at each probe.
+    let mut set_prefix = |count: usize| {
+        // Move between the candidate and its suffix without cloning row payloads.
         while count > page.messages.len() {
             // INFALLIBLE: the probe is within the original message count.
             page.messages
@@ -187,24 +201,52 @@ fn fit_chat_subscribed_page(
             // INFALLIBLE: the candidate has more than count rows.
             suffix.push_front(page.messages.pop().expect("row in candidate"));
         }
-        // INFALLIBLE: every probe excludes at least one row.
-        let next = suffix.front().expect("excluded row").ordinal.0 as u64 - 1;
-        page.last_ordinal = next;
-        page.next_after_ordinal = next;
-        page.has_more = next < through_ordinal;
-        if next <= after_ordinal && page.has_more {
-            lower = count + 1;
-            continue;
+        if suffix.is_empty() {
+            next_after_ordinal
+        } else {
+            // INFALLIBLE: the probe excludes at least one row.
+            suffix.front().expect("excluded row").ordinal.0 as u64 - 1
         }
-        let bytes = garcon_js::json::to_vec(&page)?;
-        if bytes.len() <= MAX_TRANSCRIPT_REPLAY_FRAME_BYTES {
-            fitted = Some(Bytes::from(bytes));
+    };
+    let mut fitted = None;
+    let mut lower = 0;
+    let mut upper = prefix_bytes.len();
+    while lower < upper {
+        let count = lower + (upper - lower) / 2;
+        let next = set_prefix(count);
+        if next <= after_ordinal && next < through_ordinal {
+            lower = count + 1;
+        } else if fixed_bytes + prefix_bytes[count] + cursor_bytes(next)
+            <= MAX_TRANSCRIPT_REPLAY_FRAME_BYTES
+        {
+            fitted = Some(count);
             lower = count + 1;
         } else {
             upper = count;
         }
     }
-    fitted.ok_or_else(|| TranscriptReplayFrameLimitError.into())
+    let count = fitted.ok_or(TranscriptReplayFrameLimitError)?;
+    let next = set_prefix(count);
+    page.last_ordinal = next;
+    page.next_after_ordinal = next;
+    page.has_more = next < through_ordinal;
+    let bytes = garcon_js::json::to_vec(&page)?;
+    debug_assert_eq!(
+        bytes.len(),
+        fixed_bytes + prefix_bytes[count] + cursor_bytes(next)
+    );
+    if bytes.len() > MAX_TRANSCRIPT_REPLAY_FRAME_BYTES {
+        return Err(TranscriptReplayFrameLimitError.into());
+    }
+    Ok(Bytes::from(bytes))
+}
+
+#[derive(Debug, thiserror::Error)]
+enum ReplayEncodingError {
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    FrameLimit(#[from] TranscriptReplayFrameLimitError),
 }
 
 #[cfg(test)]
@@ -233,7 +275,7 @@ mod tests {
         next: u64,
         through: u64,
     ) -> Result<Bytes, Box<dyn Error>> {
-        fit_chat_subscribed_page(
+        Ok(fit_chat_subscribed_page(
             "request",
             "chat",
             TranscriptReplayResult {
@@ -255,7 +297,7 @@ mod tests {
                 transient_revision: 0,
                 rows: vec![],
             },
-        )
+        )?)
     }
 
     #[test]
@@ -288,7 +330,10 @@ mod tests {
             2,
         )
         .unwrap_err();
-        assert!(error.is::<TranscriptReplayFrameLimitError>());
+        assert!(matches!(
+            error.downcast_ref(),
+            Some(ReplayEncodingError::FrameLimit(_))
+        ));
         assert_eq!(
             error.to_string(),
             "A transcript replay row exceeds the WebSocket response limit"

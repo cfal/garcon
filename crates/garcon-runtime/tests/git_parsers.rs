@@ -2,14 +2,11 @@
 
 use std::cmp::Ordering;
 use std::path::PathBuf;
-use std::process::Stdio;
 
 use garcon_base::errors::{ErrorInput, NamedError};
 use garcon_cases::{CaseError, javascript_number, markers, replay, text, unknown};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use tokio::io::AsyncWriteExt;
-use tokio::process::Command;
 use tokio::task::LocalSet;
 
 use garcon_runtime::git::comparison_errors::{
@@ -283,23 +280,7 @@ async fn real_numstat_keeps_a_legal_proto_path_as_an_own_key() {
     let numstat = repo.run(&["diff", "--cached", "--numstat", "-z"]).await;
     let name_status = repo.run(&["diff", "--cached", "--name-status", "-z"]).await;
     let stats = parse_numstat_z(&numstat);
-    let mut bun = Command::new("bun")
-        .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/git_parser_oracle.ts"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let input =
-        serde_json::to_vec(&json!({"numstat": numstat, "nameStatus": name_status})).unwrap();
-    bun.stdin.take().unwrap().write_all(&input).await.unwrap();
-    let result = bun.wait_with_output().await.unwrap();
-    assert!(
-        result.status.success(),
-        "Bun parser oracle: {}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    let original: Value = garcon_js::json::from_slice(&result.stdout).unwrap();
+    let expected: Value = garcon_js::json::from_str(r#"{"stats":{"constructor":{"additions":1,"deletions":0}},"files":[{"path":"__proto__","status":"A","additions":2,"deletions":0},{"path":"constructor","status":"A","additions":1,"deletions":0}]}"#).unwrap();
 
     let mut stats_as_json = to_value(&stats).unwrap();
     let owned_entry = stats_as_json
@@ -307,9 +288,9 @@ async fn real_numstat_keeps_a_legal_proto_path_as_an_own_key() {
         .unwrap()
         .shift_remove("__proto__");
     assert_eq!(owned_entry, Some(json!({"additions": 2, "deletions": 0})));
-    assert_eq!(stats_as_json, original["stats"]);
+    assert_eq!(stats_as_json, expected["stats"]);
     assert_eq!(
         to_value(parse_name_status_z(&name_status, &stats)).unwrap(),
-        original["files"]
+        expected["files"]
     );
 }

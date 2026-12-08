@@ -1,7 +1,4 @@
-import assert from 'node:assert/strict';
 import { createConnection } from 'node:net';
-
-assert.equal(Bun.version, '1.4.3');
 
 let open = Promise.withResolvers<void>();
 let close = Promise.withResolvers<[number, string]>();

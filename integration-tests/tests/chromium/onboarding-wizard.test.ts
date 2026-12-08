@@ -106,7 +106,7 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
           await grouping.check();
           expect(await wizard.getByRole('combobox', { name: 'Inactivity duration' }).evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
           await wizard.getByRole('checkbox', { name: 'Show project path', exact: true }).check();
-          await wizard.getByRole('checkbox', { name: 'Dock sidebar on the right', exact: true }).check();
+          await wizard.getByRole('checkbox', { name: 'Dock chat sidebar on the right', exact: true }).check();
           for (const width of [320, 1440]) {
             await page.setViewportSize({ width, height: 568 });
             for (const fontSize of [18, 20]) {

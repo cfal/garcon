@@ -1,13 +1,12 @@
 import { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { parseChatId } from '../../contract/chat-id.js';
 import { Deferred, withTimeout } from '../../integration-tests/support/deferred.js';
 import { FakeChatCompletionsModel, chatCompletionsText, type HeldChatCompletionsTurn } from '../../integration-tests/support/fake-chat-completions-model.js';
 import { fixtureAuthToken, prepareFixtureAuth } from '../../integration-tests/support/fixture-auth.js';
 import { isolatedEnvironment, pumpLines } from '../../integration-tests/support/garcon-process.js';
 import { runFixtureGit, runFixtureGitAt } from '../../integration-tests/support/git-fixture.js';
-import { seedClaudeDrift, seedReplayPages } from './ledger-fixture.js';
+import { seedClaudeDrift, seedReplayPages, seedTranscriptViews } from './ledger-fixture.js';
 
 const READY_PATTERN = /Started at (http:\/\/[^\s]+)/;
 const STARTUP_TIMEOUT_MS = 60_000;
@@ -74,7 +73,7 @@ export interface StartedServer {
   dispose(): Promise<void>;
   stop(): Promise<void>;
   // Stops the server and starts it again on the same directories, with the
-  // session the first start took: the original keeps its sessions on disk.
+  // session the first start took.
   restart(): Promise<StartedServer>;
 }
 
@@ -103,21 +102,13 @@ export interface ServerOptions {
   auth?: 'enabled' | 'disabled';
 }
 
-// The original is the TypeScript controller, started exactly as `bun run
-// start` does. Every build under test receives the same arguments.
-export function originalBuild(): ServerBuild {
-  return { label: 'original', command: [process.execPath, 'legacy/server/main.ts'], settleMs: DEFERRED_WRITE_SETTLE_MS };
-}
-
 export function commandBuild(command: string): ServerBuild {
   const args = command.trim().split(/\s+/).filter(Boolean);
   if (args.length === 0) throw new Error('--build requires a native controller command');
   return { label: 'native', command: args, settleMs: DEFERRED_WRITE_SETTLE_MS };
 }
 
-// The modes the original gives its own files and directories, so that a
-// seeded file passes the checks the original makes of the ones it wrote:
-// it refuses to start while a credential file is readable by another account.
+// Credential files must not be readable by another account.
 const PRIVATE_FILE = 0o600;
 const PRIVATE_DIRECTORY = 0o700;
 const PROJECT_FILE = 0o664;
@@ -152,8 +143,7 @@ async function createToolPath(root: string): Promise<string> {
   return path;
 }
 
-// A seed under config/ or workspace/ stands in for a file the original
-// wrote, so it gets that file's modes. Project tree recordings compare the
+// A config or workspace seed gets the modes the server uses. Project tree recordings compare the
 // seeded permissions, which must not depend on the replay host's umask.
 async function seedFiles(dirs: ParityDirectories, files: Record<string, string>): Promise<void> {
   for (const [relativePath, contents] of Object.entries(files)) {
@@ -180,23 +170,6 @@ async function seedFiles(dirs: ParityDirectories, files: Record<string, string>)
   }
 }
 
-// Seeds empty current views through the original store so artifacts can
-// compare token estimates derived from the same view ID in every run.
-async function seedTranscriptViews(dirs: ParityDirectories, views: Record<string, string>): Promise<void> {
-  const { TranscriptLedgerStore } = await import('../../legacy/server/controller/ledger/store.js');
-  const { transcriptViewId } = await import('../../legacy/server/controller/ledger/contracts.js');
-  const store = new TranscriptLedgerStore(join(dirs.workspaceDir, 'transcript-ledgers'), {
-    now: () => '2026-01-03T12:00:00.000Z',
-  });
-  try {
-    for (const [chatId, viewId] of Object.entries(views)) {
-      store.initializeCurrentView(parseChatId(chatId), { viewId: transcriptViewId(viewId), contentStartOrdinal: 1 });
-    }
-  } finally {
-    store.close();
-  }
-}
-
 async function seedProjectFixture(repoRoot: string, dirs: ParityDirectories, bin: string, fixture: ProjectFixture): Promise<void> {
   const project = dirs.projectDir;
   await runFixtureGit(project, 'init', '-b', 'main', '--template=', '--object-format=sha1');
@@ -211,7 +184,7 @@ async function seedProjectFixture(repoRoot: string, dirs: ParityDirectories, bin
   if (fixture === 'gh') {
     await runFixtureGit(project, 'remote', 'add', 'origin', 'https://git.example.invalid/parity/repository.git');
     await writeFile(join(project, 'gh-fixture.json'), JSON.stringify({ label: 'parity' }));
-    await copyFile(join(repoRoot, 'legacy/server/remote/__tests__/fixtures/fake-gh.js'), join(bin, 'gh'));
+    await copyFile(join(repoRoot, 'crates/garcon-runtime/tests/fixtures/fake-gh.js'), join(bin, 'gh'));
     await chmod(join(bin, 'gh'), 0o700);
     await symlink(process.execPath, join(bin, 'bun'));
   }

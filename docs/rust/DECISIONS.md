@@ -6,7 +6,9 @@
 > shadowing, relay implementation and dual-mode startup in ADR-003, ADR-006,
 > ADR-009, ADR-010 and ADR-012 are historical too. ADR-023 describes role
 > composition, not the complete binary list. The reference-runtime pin in
-> [ADR-026](#adr-026-bun-143-is-the-reference-runtime) still applies.
+> [ADR-026](#adr-026-bun-143-is-the-reference-runtime) still applies to
+> retained test tooling. [ADR-036](#adr-036-freeze-the-typescript-reference-and-end-differential-parity)
+> supersedes the requirement to maintain and compare two implementations.
 > See the [workspace guide](README.md)
 > and [engineering rules](RULES.md) for current practice.
 
@@ -554,7 +556,7 @@ verification requirement in ADR-021.
 
 ## ADR-026: Bun 1.4.3 is the reference runtime
 
-Status: accepted (2026-11-28)
+Status: historical (accepted 2026-11-28; superseded by ADR-036 for native tests)
 
 Context: CI and the release build pin Bun 1.4.3. The original behaves
 differently on 1.4.5: a refused WebSocket
@@ -718,10 +720,10 @@ continuations, three settled awaits deep, drained before the second callback.
 That is a real runtime difference, not a guarantee that independent work
 will run in the same order across executions.
 
-The [Local strict pilot](../../parity/evidence/458d54ebcf1a07a68e59c596ffda0e9420bd4505/local-receive-order-pilot.md)
+The Local strict pilot (`parity/evidence/458d54ebcf1a07a68e59c596ffda0e9420bd4505/local-receive-order-pilot.md`)
 found 29 stable and 4 unstable original titles. Native reordered 28 of the
-29 stable titles while the default projection matched. The
-[release follow-up at `2d5b424dd`](../../parity/evidence/458d54ebcf1a07a68e59c596ffda0e9420bd4505/local-receive-order-2d5b424dd.md)
+29 stable titles while the default projection matched. The release follow-up at
+`2d5b424dd` (`parity/evidence/458d54ebcf1a07a68e59c596ffda0e9420bd4505/local-receive-order-2d5b424dd.md`)
 matched 27 of 29 without changing the goldens. Across the seven-suite
 Local and remote survey, Bun itself changed order in 52 of 123 lane/title
 pairs. The [seven-suite integration snapshot](https://github.com/cfal/garcon/commit/1920bb3ec210696f79ff37e9e86c552dd52b4f29)
@@ -807,8 +809,8 @@ and read receipts retain their full multiplicity.
 is diagnostic after a terminal for the same correlated turn on the same chat and
 socket. It is reported with the turn and error, and left out of all projections
 before recording or comparing. A first failure or a second `agent-run-finished`
-stays compared. Rust must not publish the extra failure; see the
-[accepted one-terminal contract](../../parity/known-differences.md#release-and-transport-behavior).
+stays compared. Rust must not publish the extra failure; the accepted
+one-terminal contract was recorded in `parity/known-differences.md#release-and-transport-behavior`.
 
 **Search status (A3).** The first same-phase change arms a 250 ms timer.
 Later changes replace its pending value without resetting it. A phase
@@ -903,8 +905,8 @@ to be within 64 tokens per field with the same sign of `preTokens - postTokens`
 and keeps the first sample's literal values. Comparison applies both checks
 against the stored values, so exchanging the estimates fails even within
 the tolerance. The exception is keyed to the two suite names, the compaction
-row type, and these fields. New Pi suites need an explicit entry in
-[`pi-compaction-estimates.ts`](../../parity/src/pi-compaction-estimates.ts); other
+row type, and these fields. New Pi suites needed an explicit entry in
+`parity/src/pi-compaction-estimates.ts`; other
 suites compare the estimates exactly. Only broadcast rows are aligned.
 A compaction row in a reload reply would compare exactly; no golden records
 one today.
@@ -921,10 +923,10 @@ and the original itself does not consistently produce. Keep Tokio and fix
 contract failures at their owning boundaries.
 
 Consequences: Strict receive-order traces remain a discovery tool alongside
-ADR-020's existing checks. Classify each difference: fix contract failures;
-record harmless variations once under
-[Accepted interleaving](../../parity/known-differences.md#accepted-interleaving),
-not as per-title parity requirements. Passing a strict sample does not prove
+ADR-020's existing checks. Fix contract failures rather than setting per-title
+parity requirements for harmless variations. The historical comparison recorded
+those variations in `parity/known-differences.md#accepted-interleaving`.
+Passing a strict sample does not prove
 that other schedules preserve the contract; use held tests for the required
 order where possible.
 
@@ -1192,3 +1194,58 @@ bounds filesystem I/O; an external reader holding a WAL snapshot can grow that
 chat's WAL; and once zero busy timeout is enabled on the warm writer, an
 unsupported external writer lock fences the affected chat with non-retryable
 `422` instead of blocking every socket.
+
+## ADR-036: Freeze the TypeScript Reference and End Differential Parity
+
+Status: accepted
+
+Rust (`crates/`) is the sole product implementation and behavioral authority.
+`legacy/server`, `legacy/server-agents`, and `legacy/cli` are frozen. Implement
+and verify new features, provider capabilities, routes, and bug fixes in Rust,
+with `contract/` and `web/` changes where needed. No TypeScript reference
+counterpart, `parity:record` run, or original-side replay is required.
+
+The integration CI cutover precedes this freeze. Server integration, browser
+E2E, live conformance, search scale and endurance, and Bombadil CI exercise
+`garcon-server`, `garcon-controller`, `garcon-executor`, and `garcon-cli` as
+applicable. `GarconTestClient` verifies [ADR-033](#adr-033-match-contract-order-not-scheduler-order)
+WebSocket protocol order live, rather than requiring the same scheduler order.
+
+Maintain the `cases.jsonl` unit corpora directly as Rust table tests
+through `garcon-cases`. Expected results, including native error outcomes
+and deterministic ordering, live in each row without recorder manifests
+or overlays. Pure specification checks use fixed expectations; external
+Bun peers exercise the live wire or transport without exact-version guards.
+Keep the 129 black-box HTTP, WebSocket, and
+disk scenarios active through `bun run parity:replay:native`. The
+[committed baseline](../../parity/replay-report-native.md) records 13,409
+matching cases and 129 matching disk snapshots. Extract the remaining live
+dependencies before physically deleting `legacy/` and differential `parity/`.
+
+### Canonical Native Behavior
+
+- RFC 9112 absolute-form HTTP targets use the target authority; invalid
+  authority is rejected with 400. Rejected uploads use bounded 413 discard.
+- ACP drains stdout for up to 100 ms after child exit. Ledger staging and
+  deletion warnings are narrower, and event-loop stall logs report RSS.
+- OpenCode recovers after a transient missing binary. Codex and OpenCode clean
+  up their owned Unix process groups.
+- JSON is limited to 3,072 container levels. Malformed provider arrays, usage
+  totals, and ACP `sessionId` are rejected at the typed boundary.
+- A fork target collision preserves the existing target. Only manual native
+  Reload and explicit Clear rotate the view; in-place handoff does not.
+- [ADR-014](#adr-014-only-current-version-workspaces) stands: open pre-v10
+  workspaces once with Garcon v0.4.2 before opening them in Rust.
+
+### Native Fixes Still Required
+
+The following differences are not accepted as-is. The
+[roadmap](TODO.md) tracks their native fixes:
+
+- Redact handoff compaction prompts and warning cause chains (OBS.01/TEST.09).
+- Make Linux glibc refuse shebang-less executable text with `ENOEXEC`, as
+  static musl does.
+- Unify Windows controller and worker environment lookup to be
+  ASCII-case-insensitive, and refuse missing HOME consistently.
+- Reset the SPA resend opt-out on a confirmed server restart, even if the
+  view ID is unchanged.

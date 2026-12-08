@@ -1,0 +1,54 @@
+[
+  {
+    "destination": {
+      "agentId": "claude",
+      "model": "synthetic-model",
+      "prompt": "<Keep> going"
+    },
+    "window": 32768,
+    "maximumEntryBudget": null,
+    "summary": "Synthetic compaction summary & next step.",
+    "assessmentSha256": "27b4444d3afc4b73acfc72c450c3c96f1c1d6d5e7a2729a1f556efb0d5a6ede7",
+    "fittedSha256": "7b0cb9a58294b403c08436842311328a79b8573a94213230a7b039bd88bb55bb",
+    "projectionSha256": "58825ba144097f459c87d721d04e4c42c033968caf668354a16436dfb08b7c80"
+  },
+  {
+    "destination": {
+      "agentId": "claude",
+      "model": "synthetic-model",
+      "prompt": "<Keep> going"
+    },
+    "window": 32768,
+    "maximumEntryBudget": null,
+    "summary": "Synthetic compaction summary & next step.",
+    "assessmentSha256": "3b3d274cc41449588420dc28f1cae0095d39e0fc094cfbd9bd8765d790b7222a",
+    "fittedSha256": "77661930591c66afb9c6c617fa19cf15702c16939ecdc400107b03af8a83bcb0",
+    "projectionSha256": "f7943c1e11cff522556a7cb3b377fdc8e7133b5867f6d956e1f74beb35af4961"
+  },
+  {
+    "destination": {
+      "agentId": "claude",
+      "model": "synthetic-model",
+      "prompt": "<Keep> going"
+    },
+    "window": 1024,
+    "maximumEntryBudget": null,
+    "summary": "Synthetic compaction summary & next step.",
+    "assessmentSha256": "7c8ea013abed721261bfe2a0d9046a7832585045264e40fcd9d40a8d79761e19",
+    "fittedSha256": "672bc6ef8174f365be053194f4ece35dfa4a5b1793b04558143230c66d785bcf",
+    "projectionSha256": "0a0539d93c6b90ebe6a971109530e327769f303beb0c25e7d2aee433e3291b78"
+  },
+  {
+    "destination": {
+      "agentId": "claude",
+      "model": "synthetic-model",
+      "prompt": "<Keep> going"
+    },
+    "window": 32768,
+    "maximumEntryBudget": 1024,
+    "summary": "Synthetic compaction summary & next step.",
+    "assessmentSha256": "79fd44ad547fbb5d11e84bb2dcefbe67ac6dd4c1b05935db90cb246cd4fc24d2",
+    "fittedSha256": "1cbf17d6d74e321b5a8d5d46b55a57f031ba43ff1cd65851198f6a33b0f40f2c",
+    "projectionSha256": "3e51d586dc7715d238d2231e3ed0fa3fd280fd8312c7c7b5b53165dac9bbfe09"
+  }
+]
