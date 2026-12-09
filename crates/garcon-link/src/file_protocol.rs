@@ -11,6 +11,8 @@ pub fn decode_file_data(value: &Value) -> Result<Vec<u8>, DomainError> {
     if utf16::len(value) > 4 * MAX_FILE_VIEW_BYTES.div_ceil(3) {
         return Err(file_too_large());
     }
+    // STANDARD requires canonical padding and zero trailing bits, so it accepts
+    // only the canonical encoding of the bytes it returns.
     let Ok(bytes) = STANDARD.decode(value) else {
         // Buffer.from counts even noncanonical digits before checking the limit.
         let digits = value
@@ -28,9 +30,6 @@ pub fn decode_file_data(value: &Value) -> Result<Vec<u8>, DomainError> {
     };
     if bytes.len() > MAX_FILE_VIEW_BYTES {
         return Err(file_too_large());
-    }
-    if STANDARD.encode(&bytes) != value {
-        return Err(invalid_file_data());
     }
     Ok(bytes)
 }
@@ -84,5 +83,151 @@ pub fn validate_file_rpc_request(method: &str, request: &Value) -> Result<(), Do
         Ok(())
     } else {
         Err(invalid_file_data())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// Symbols whose 6-bit values have clear and set trailing bits, padding,
+    /// URL-safe digits, whitespace, and a non-ASCII character.
+    const PIECES: [&str; 15] = [
+        "A", "Q", "g", "w", "E", "B", "f", "+", "/", "=", "-", "_", " ", "\n", "\u{e9}",
+    ];
+
+    /// Asserts the result the former re-encode comparison would give, and
+    /// returns whether the input was accepted.
+    fn matches_reencode_check(input: &str) -> bool {
+        let reencoded = STANDARD
+            .decode(input)
+            .ok()
+            .filter(|bytes| STANDARD.encode(bytes) == input);
+        match decode_file_data(&json!(input)) {
+            Ok(bytes) => {
+                assert_eq!(Some(bytes), reencoded, "{input:?}");
+                true
+            }
+            Err(error) => {
+                assert_eq!(error.code, ErrorCode::FILE_INVALID_DATA, "{input:?}");
+                assert_eq!(reencoded, None, "{input:?}");
+                false
+            }
+        }
+    }
+
+    #[test]
+    fn accepts_only_canonical_padding_and_trailing_bits() {
+        let cases: [(&str, Option<&[u8]>); 21] = [
+            ("", Some(b"")),
+            ("/w==", Some(&[0xff])),
+            ("//8=", Some(&[0xff, 0xff])),
+            ("////", Some(&[0xff, 0xff, 0xff])),
+            ("aGVsbG8=", Some(b"hello")),
+            ("/x==", None),
+            ("//9=", None),
+            ("/w", None),
+            ("//8", None),
+            ("/w=", None),
+            ("/w===", None),
+            ("//8==", None),
+            ("////=", None),
+            ("////====", None),
+            ("/w==////", None),
+            (" /w==", None),
+            ("/w==\n", None),
+            ("//\n8=", None),
+            ("_w==", None),
+            ("-_8=", None),
+            ("\u{e9}w==", None),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                matches_reencode_check(input),
+                expected.is_some(),
+                "{input:?}"
+            );
+            if let Some(expected) = expected {
+                assert_eq!(decode_file_data(&json!(input)).unwrap(), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn accepts_exactly_the_inputs_that_reencode_to_themselves() {
+        let mut suffixes = vec![String::new()];
+        let mut shorter = vec![String::new()];
+        for _ in 0..4 {
+            shorter = shorter
+                .iter()
+                .flat_map(|prefix| PIECES.iter().map(move |piece| format!("{prefix}{piece}")))
+                .collect();
+            suffixes.extend(shorter.iter().cloned());
+        }
+        let mut accepted = 0;
+        let mut total = 0;
+        for prefix in ["", "AAAA", &"QUJD".repeat(8)] {
+            for suffix in &suffixes {
+                total += 1;
+                accepted += usize::from(matches_reencode_check(&format!("{prefix}{suffix}")));
+            }
+        }
+        assert!(accepted > 0 && accepted < total);
+
+        let canonical = STANDARD.encode(
+            (0..40_u8)
+                .map(|byte| byte.wrapping_mul(37))
+                .collect::<Vec<_>>(),
+        );
+        assert!(matches_reencode_check(&canonical));
+        for index in 0..=canonical.len() {
+            for piece in PIECES {
+                matches_reencode_check(&format!(
+                    "{}{piece}{}",
+                    &canonical[..index],
+                    &canonical[index..]
+                ));
+                if index < canonical.len() {
+                    matches_reencode_check(&format!(
+                        "{}{piece}{}",
+                        &canonical[..index],
+                        &canonical[index + 1..]
+                    ));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reports_oversized_payloads_as_too_large_even_when_noncanonical() {
+        let code = |input: &str| decode_file_data(&json!(input)).map_err(|error| error.code);
+        let replace_last_quantum =
+            |encoded: &str, quantum: &str| format!("{}{quantum}", &encoded[..encoded.len() - 4]);
+
+        let at_limit = STANDARD.encode(vec![0xa5; MAX_FILE_VIEW_BYTES]);
+        assert!(at_limit.ends_with("=="));
+        assert_eq!(
+            code(&at_limit).map(|bytes| bytes.len()),
+            Ok(MAX_FILE_VIEW_BYTES)
+        );
+        assert_eq!(
+            code(&replace_last_quantum(&at_limit, "pR==")),
+            Err(ErrorCode::FILE_INVALID_DATA)
+        );
+
+        let over_limit = STANDARD.encode(vec![0xa5; MAX_FILE_VIEW_BYTES + 1]);
+        assert_eq!(over_limit.len(), at_limit.len());
+        assert!(over_limit.ends_with('='));
+        assert_eq!(code(&over_limit), Err(ErrorCode::FILE_TOO_LARGE));
+        assert_eq!(
+            code(&replace_last_quantum(&over_limit, "paV=")),
+            Err(ErrorCode::FILE_TOO_LARGE)
+        );
+        assert_eq!(
+            code(&format!("{over_limit}AAAA")),
+            Err(ErrorCode::FILE_TOO_LARGE)
+        );
     }
 }
