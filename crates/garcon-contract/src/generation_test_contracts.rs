@@ -14,13 +14,6 @@ pub enum GenerationTestTarget {
     PromptRefinement,
 }
 
-pub const GENERATION_TEST_TARGETS: &[GenerationTestTarget] = &[
-    GenerationTestTarget::ChatTitle,
-    GenerationTestTarget::AgentSwitchCompaction,
-    GenerationTestTarget::CommitMessage,
-    GenerationTestTarget::PromptRefinement,
-];
-
 pub fn is_generation_test_target(value: &Value) -> Option<GenerationTestTarget> {
     match value.as_str()? {
         "chatTitle" => Some(GenerationTestTarget::ChatTitle),

@@ -22,12 +22,6 @@ pub enum ChatProcessingPhase {
     Reconnecting,
 }
 
-pub const CHAT_PROCESSING_PHASES: &[ChatProcessingPhase] = &[
-    ChatProcessingPhase::Running,
-    ChatProcessingPhase::Stopping,
-    ChatProcessingPhase::Reconnecting,
-];
-
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatProcessingEntry {

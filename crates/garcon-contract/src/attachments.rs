@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize, Serializer, de};
 
 use garcon_js::trim;
 
-pub const IMAGE_ATTACHMENT_MIME_TYPES: &[&str] = &[
+pub(crate) const IMAGE_ATTACHMENT_MIME_TYPES: &[&str] = &[
     "image/gif",
     "image/jpeg",
     "image/png",

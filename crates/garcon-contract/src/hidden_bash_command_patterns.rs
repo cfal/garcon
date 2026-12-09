@@ -4,10 +4,6 @@ use garcon_js::{trim, utf16};
 use serde::Serialize;
 use serde_json::Value;
 
-pub const HIDDEN_BASH_COMMAND_PATTERN_MODE_VALUES: [HiddenBashCommandPatternMode; 2] = [
-    HiddenBashCommandPatternMode::Regex,
-    HiddenBashCommandPatternMode::Glob,
-];
 pub const HIDDEN_BASH_COMMAND_PATTERN_MAX_COUNT: usize = 200;
 pub const HIDDEN_BASH_COMMAND_PATTERN_MAX_LENGTH: usize = 1_000;
 

@@ -31,13 +31,6 @@ pub enum TerminalStreamClientMessageType {
     TerminalDetach,
 }
 
-pub const TERMINAL_STREAM_CLIENT_MESSAGE_TYPES: &[TerminalStreamClientMessageType] = &[
-    TerminalStreamClientMessageType::TerminalAttach,
-    TerminalStreamClientMessageType::TerminalInput,
-    TerminalStreamClientMessageType::TerminalResize,
-    TerminalStreamClientMessageType::TerminalDetach,
-];
-
 pub fn is_terminal_stream_client_message_type(value: &Value) -> bool {
     matches!(
         value.as_str(),

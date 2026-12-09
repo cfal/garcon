@@ -43,24 +43,6 @@ wire_enum!(AgentChildRejectionReason,
     InvalidConfiguration => "invalid-configuration",
 );
 
-pub const AGENT_CHILD_REJECTION_REASONS: &[&str] = &[
-    "disabled",
-    "unsupported-agent",
-    "unknown-provider",
-    "ambiguous-provider",
-    "ambiguous-model",
-    "unknown-model",
-    "unsupported-permission-mode",
-    "unsupported-reasoning-effort",
-    "project-unavailable",
-    "source-unavailable",
-    "action-failed",
-    "not-delegated",
-    "target-unavailable",
-    "busy",
-    "invalid-configuration",
-];
-
 wire_enum!(AgentChildCompleteness, Complete => "complete", BestEffort => "best-effort");
 wire_enum!(
     AgentChildOutputReason, NoFinalResponse => "no-final-response", TooLarge => "too-large",

@@ -3,8 +3,8 @@ use garcon_js::trim;
 use crate::chat_id::ChatId;
 use crate::transcript_notice_details::ChatIdDiscoveryFailureReason;
 
-pub const CHAT_ID_DISCLOSURE_OPEN: &str = "<garcon-chat-id>";
-pub const CHAT_ID_DISCLOSURE_CLOSE: &str = "</garcon-chat-id>";
+pub(crate) const CHAT_ID_DISCLOSURE_OPEN: &str = "<garcon-chat-id>";
+pub(crate) const CHAT_ID_DISCLOSURE_CLOSE: &str = "</garcon-chat-id>";
 pub const CHAT_ID_DISCOVERY_NOTICE_TITLE: &str = "Chat ID auto-discovery";
 
 pub fn chat_id_disclosure_content(chat_id: &ChatId) -> String {

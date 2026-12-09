@@ -347,27 +347,9 @@ fn optional_nullable<T>(
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SetLastSelectedChatRequest {
-    pub chat_id: Option<ChatId>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SetLastSelectedChatResponse {
-    pub success: bool,
-    pub last_selected_chat_id: Option<ChatId>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct MarkChatsReadEntry {
     pub chat_id: ChatId,
     pub last_read_at: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct MarkChatsReadRequest {
-    pub entries: Vec<MarkChatsReadEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

@@ -10,13 +10,6 @@ pub enum ChatActivityStatus {
     PendingUserAction,
 }
 
-pub const CHAT_ACTIVITY_STATUSES: &[ChatActivityStatus] = &[
-    ChatActivityStatus::Working,
-    ChatActivityStatus::Complete,
-    ChatActivityStatus::Error,
-    ChatActivityStatus::PendingUserAction,
-];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ChatRunOutcome {

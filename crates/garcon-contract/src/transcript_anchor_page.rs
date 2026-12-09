@@ -11,8 +11,7 @@ use crate::chat_view::{
     parse_resend_candidates, parse_transcript_messages,
 };
 
-pub const TRANSCRIPT_ANCHOR_TARGET: u64 = 100;
-pub const TRANSCRIPT_ANCHOR_MAX_BUDGET: u64 = 200;
+pub(crate) const TRANSCRIPT_ANCHOR_MAX_BUDGET: u64 = 200;
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,10 +193,6 @@ impl InvalidAnchorPage {
     }
 }
 
-pub fn is_complete_transcript_anchor_response(response: &TranscriptAnchorResponse) -> bool {
-    matches!(response, TranscriptAnchorResponse::Complete(_))
-}
-
 pub fn parse_transcript_anchor_response(
     request: &TranscriptAnchorRequest,
     value: &Value,
@@ -346,7 +341,7 @@ pub fn parse_transcript_anchor_response(
     Ok(TranscriptAnchorResponse::Complete(page))
 }
 
-pub fn transcript_anchor_cursor(page: &TranscriptAnchorPage) -> u64 {
+pub(crate) fn transcript_anchor_cursor(page: &TranscriptAnchorPage) -> u64 {
     match page.direction {
         TranscriptAnchorDirection::Backward => page.start_ordinal,
         TranscriptAnchorDirection::Forward => page.end_ordinal.saturating_sub(1),

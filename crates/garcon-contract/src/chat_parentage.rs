@@ -20,13 +20,6 @@ pub struct ChatLineage {
     pub ordinal: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatRelationships {
-    pub parent_chat_id: Option<ChatId>,
-    pub lineage: Option<ChatLineage>,
-}
-
 pub fn chat_lineages_equal(left: Option<&ChatLineage>, right: Option<&ChatLineage>) -> bool {
     left == right
 }

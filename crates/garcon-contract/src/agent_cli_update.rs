@@ -68,14 +68,6 @@ pub struct AgentCliUpdatesResponse {
     pub failures: IndexMap<String, String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentCliUpdateRequest {
-    pub agent_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub executor_id: Option<String>,
-}
-
 pub const IDLE_AGENT_CLI_UPDATE_RUN: AgentCliUpdateRun = AgentCliUpdateRun {
     state: AgentCliUpdateRunState::Idle,
     started_at: None,

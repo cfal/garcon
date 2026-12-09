@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::scheduled_prompts::SCHEDULED_PROMPT_INTERVAL_MINUTES_MAX;
 
-pub const SCHEDULE_IN_MIN_DELAY_MINUTES: u64 = 1;
+pub(crate) const SCHEDULE_IN_MIN_DELAY_MINUTES: u64 = 1;
 pub const SCHEDULE_IN_MAX_DELAY_MINUTES: u64 = 365 * 24 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

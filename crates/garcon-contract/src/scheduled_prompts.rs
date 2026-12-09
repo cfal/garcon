@@ -27,13 +27,13 @@ use crate::{
     },
 };
 
-pub const SCHEDULED_PROMPT_INTERVAL_MINUTES_MIN: u64 = 1;
-pub const SCHEDULED_PROMPT_INTERVAL_MINUTES_MAX: u64 = 3650 * 24 * 60;
+pub(crate) const SCHEDULED_PROMPT_INTERVAL_MINUTES_MIN: u64 = 1;
+pub(crate) const SCHEDULED_PROMPT_INTERVAL_MINUTES_MAX: u64 = 3650 * 24 * 60;
 pub const SCHEDULED_PROMPT_MAX_LENGTH: usize = 32_000;
 pub const SCHEDULED_PROMPT_RUN_LOG_LIMIT: usize = 200;
 pub const SCHEDULED_PROMPT_LABEL_MAX_LENGTH: usize = 200;
 pub const SCHEDULED_PROMPT_MAX_COUNT: usize = 500;
-pub const SCHEDULED_PROMPT_NAME_MAX_CODE_POINTS: usize = 120;
+pub(crate) const SCHEDULED_PROMPT_NAME_MAX_CODE_POINTS: usize = 120;
 pub const SCHEDULED_PROMPT_CHAT_ID_TOKEN: &str = CHAT_ID_TEMPLATE_TOKEN;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -192,15 +192,6 @@ impl Serialize for ScheduledPrompt {
     }
 }
 
-pub const SCHEDULED_PROMPT_RUN_OUTCOMES: &[&str] = &[
-    "created-chat",
-    "sent",
-    "queued",
-    "skipped-busy",
-    "missed",
-    "failed",
-];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ScheduledPromptRunOutcome {
@@ -263,20 +254,6 @@ pub struct ScheduledPromptDefinitionInput {
     pub name: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreateScheduledPromptRequest {
-    pub expected_revision: u64,
-    pub scheduled_prompt: ScheduledPromptDefinitionInput,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct UpdateScheduledPromptRequest {
-    #[serde(flatten)]
-    pub request: CreateScheduledPromptRequest,
-    pub id: String,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SetScheduledPromptEnabledRequest {
@@ -313,19 +290,7 @@ pub struct CreateScheduledPromptResponse {
     pub snapshot: ScheduledPromptsSnapshot,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ScheduleInPromptRequest {
-    pub chat_id: String,
-    pub duration: String,
-    pub prompt: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub expected_selection: Option<ScheduledPromptExecutionSelection>,
-}
-
-pub type ScheduleInPromptResponse = CreateScheduledPromptResponse;
-
-pub const SCHEDULED_PROMPTS_INVALIDATION_REASONS: &[&str] = &[
+pub(crate) const SCHEDULED_PROMPTS_INVALIDATION_REASONS: &[&str] = &[
     "created",
     "updated",
     "removed",

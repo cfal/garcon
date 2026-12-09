@@ -79,7 +79,7 @@ gh_methods! {
     MinimizePullRequestComment, "minimizePullRequestComment", "gh.minimizePullRequestComment", MinimizePullRequestCommentRequest, PullRequestCommentMinimized;
 }
 
-pub const GH_MUTATIONS: &[GhMethod] = &[
+pub(crate) const GH_MUTATIONS: &[GhMethod] = &[
     GhMethod::CreatePullRequestComment,
     GhMethod::MinimizePullRequestComment,
 ];
@@ -89,7 +89,7 @@ pub fn is_gh_mutation(method: GhMethod) -> bool {
 }
 
 pub const GH_COMMENT_BODY_MAX_LENGTH: usize = 65_536;
-pub const GH_COMMENT_MARKER_MAX_LENGTH: usize = 256;
+pub(crate) const GH_COMMENT_MARKER_MAX_LENGTH: usize = 256;
 pub const GH_COMMENT_ID_MAX_LENGTH: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -211,17 +211,6 @@ pub enum PullRequestAuthorAssociation {
     Mannequin,
     None,
 }
-
-pub const PULL_REQUEST_AUTHOR_ASSOCIATIONS: &[PullRequestAuthorAssociation] = &[
-    PullRequestAuthorAssociation::Owner,
-    PullRequestAuthorAssociation::Member,
-    PullRequestAuthorAssociation::Collaborator,
-    PullRequestAuthorAssociation::Contributor,
-    PullRequestAuthorAssociation::FirstTimeContributor,
-    PullRequestAuthorAssociation::FirstTimer,
-    PullRequestAuthorAssociation::Mannequin,
-    PullRequestAuthorAssociation::None,
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

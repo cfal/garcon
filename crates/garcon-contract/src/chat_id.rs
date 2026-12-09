@@ -8,7 +8,7 @@ use serde_json::Value;
 use garcon_js::json::{Opaque, as_number};
 use garcon_js::{is_integer, is_safe_integer};
 
-pub const CHAT_ID_LENGTH: usize = 16;
+pub(crate) const CHAT_ID_LENGTH: usize = 16;
 const MICROSECONDS_PER_MILLISECOND: u64 = 1_000;
 const MAX_SAFE_CHAT_ID: u64 = 9_007_199_254_740_991;
 const MAX_DATE_MS: f64 = 8_640_000_000_000_000.0;

@@ -10,8 +10,8 @@ use garcon_js::{Number, is_integer, trim, utf16};
 use crate::executors::is_executor_id;
 
 pub const TERMINAL_SESSION_LIMIT: usize = 8;
-pub const TERMINAL_REQUEST_ID_MAX_BYTES: usize = 256;
-pub const TERMINAL_ID_MAX_BYTES: usize = 256;
+pub(crate) const TERMINAL_REQUEST_ID_MAX_BYTES: usize = 256;
+pub(crate) const TERMINAL_ID_MAX_BYTES: usize = 256;
 pub const TERMINAL_MAX_INPUT_BYTES: usize = 64 * 1024;
 pub const TERMINAL_TITLE_MAX_LENGTH: usize = 120;
 

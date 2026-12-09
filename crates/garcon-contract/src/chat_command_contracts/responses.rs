@@ -2,19 +2,10 @@ use garcon_js::OptionalNullable;
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::{
-    agent_integration::AgentSettingsEnvelope,
-    chat_execution_control::ChatExecutionControlState,
-    chat_id::ChatId,
-    chat_list::ChatListEntry,
-    chat_modes::{PermissionMode, ThinkingMode},
-    chat_parentage::ChatLineage,
-    chat_stop::ChatStopOutcome,
-    chat_tag_mutations::CommandTagMutationOutcome,
-    error_codes::ErrorCode,
-    http_error::HttpErrorResponse,
+    chat_execution_control::ChatExecutionControlState, chat_id::ChatId, chat_list::ChatListEntry,
+    chat_parentage::ChatLineage, chat_stop::ChatStopOutcome,
+    chat_tag_mutations::CommandTagMutationOutcome, error_codes::ErrorCode,
 };
-
-use super::CommandRoutingOverrides;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -196,17 +187,6 @@ pub struct ForkRunCommandResponse {
     pub chat: ChatListEntry,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CommandErrorResponse {
-    pub success: bool,
-    pub error: String,
-    pub error_code: CommandErrorCode,
-    pub retryable: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub details: Option<String>,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentHandoffCommandResponse {
@@ -214,17 +194,6 @@ pub struct AgentHandoffCommandResponse {
     pub chat_id: ChatId,
     pub chat: ChatListEntry,
 }
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct QueueEntryCommandResponse {
-    #[serde(flatten)]
-    pub accepted: CommandAcceptedResponse,
-    pub entry_id: String,
-    pub control: ChatExecutionControlState,
-}
-
-pub type QueueEntryDeleteResponse = QueueEntryCommandResponse;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -246,67 +215,12 @@ pub enum QueuedSteerDelivery {
     Queued,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct QueuedSteerCommandResponse {
-    pub success: bool,
-    pub command_type: SteerCommandType,
-    pub client_request_id: String,
-    pub chat_id: ChatId,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub turn_id: Option<String>,
-    pub status: CommandStatus,
-    pub accepted_at: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tag_mutation: Option<CommandTagMutationOutcome>,
-    pub delivery: QueuedSteerDelivery,
-    pub entry_id: String,
-    pub control: ChatExecutionControlState,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct QueueEntrySteerCommandResponse {
-    #[serde(flatten)]
-    pub steer: SteerCommandResponse,
-    pub server_instance_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub control: Option<ChatExecutionControlState>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct QueuedQueueEntrySteerCommandResponse {
-    #[serde(flatten)]
-    pub steer: QueuedSteerCommandResponse,
-    pub server_instance_id: String,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SteerDeliveryOutcome {
     NotSent,
     Unknown,
     Accepted,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct QueueEntrySteerErrorResponse {
-    #[serde(flatten)]
-    pub error: CommandErrorResponse,
-    pub delivery_outcome: SteerDeliveryOutcome,
-    pub server_instance_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub control: Option<ChatExecutionControlState>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct QueueCommandErrorResponse {
-    #[serde(flatten)]
-    pub error: HttpErrorResponse,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub control: Option<ChatExecutionControlState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -325,36 +239,6 @@ pub struct AgentStopResponse {
     pub control: ChatExecutionControlState,
     #[serde(flatten)]
     pub relationships: PartialChatRelationships,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct AgentInterruptAndSendResponse {
-    #[serde(flatten)]
-    pub accepted: CommandAcceptedResponse,
-    pub outcome: ChatStopOutcome,
-    pub control: ChatExecutionControlState,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExecutionSettingsPatchResponse {
-    pub success: bool,
-    pub chat_id: ChatId,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub permission_mode: Option<PermissionMode>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub thinking_mode: Option<ThinkingMode>,
-    pub agent_settings: AgentSettingsEnvelope,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelPatchResponse {
-    pub success: bool,
-    pub chat_id: ChatId,
-    pub model: String,
-    #[serde(flatten)]
-    pub routing: CommandRoutingOverrides,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

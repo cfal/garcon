@@ -15,7 +15,7 @@ pub const TICKET_CHAT_TOKENS: &[(&str, &str)] = &[
 
 pub const TICKET_CHAT_PROMPT_MAX_LENGTH: usize = 256_000;
 
-pub const DEFAULT_TICKET_CHAT_PROMPT: &str = r#"Work on the ticket below. Read the relevant code before making changes, keep the work focused, and verify the result. Use the available ticket tools to check its current status and ownership, claim it when appropriate, and keep its progress up to date. When finished, summarize the changes, verification, and anything still open.
+pub(crate) const DEFAULT_TICKET_CHAT_PROMPT: &str = r#"Work on the ticket below. Read the relevant code before making changes, keep the work focused, and verify the result. Use the available ticket tools to check its current status and ownership, claim it when appropriate, and keep its progress up to date. When finished, summarize the changes, verification, and anything still open.
 
 Ticket {{ticket_id}}: {{ticket_title}}
 Project label: {{ticket_project}}

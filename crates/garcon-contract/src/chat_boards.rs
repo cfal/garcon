@@ -10,14 +10,14 @@ use serde_json::{Map, Value};
 use crate::tags::{normalize_tag_slug, normalize_tag_strings, normalize_tags};
 
 pub const CHAT_BOARD_MAX_COUNT: usize = 50;
-pub const CHAT_BOARD_COLUMN_MAX_COUNT: usize = 20;
-pub const CHAT_BOARD_COLUMN_TAG_MAX_COUNT: usize = 32;
-pub const CHAT_BOARD_NAME_MAX_CODE_POINTS: usize = 80;
-pub const CHAT_BOARD_TAG_MAX_CODE_POINTS: usize = 64;
+pub(crate) const CHAT_BOARD_COLUMN_MAX_COUNT: usize = 20;
+pub(crate) const CHAT_BOARD_COLUMN_TAG_MAX_COUNT: usize = 32;
+pub(crate) const CHAT_BOARD_NAME_MAX_CODE_POINTS: usize = 80;
+pub(crate) const CHAT_BOARD_TAG_MAX_CODE_POINTS: usize = 64;
 pub const CHAT_BOARDS_FILE_MAX_BYTES: usize = 4 * 1024 * 1024;
 
-pub type ChatBoardId = String;
-pub type ChatBoardColumnId = String;
+pub(crate) type ChatBoardId = String;
+pub(crate) type ChatBoardColumnId = String;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -103,13 +103,6 @@ pub enum ChatBoardInvalidationReason {
     Removed,
     Reordered,
 }
-
-pub const CHAT_BOARD_INVALIDATION_REASONS: &[ChatBoardInvalidationReason] = &[
-    ChatBoardInvalidationReason::Created,
-    ChatBoardInvalidationReason::Updated,
-    ChatBoardInvalidationReason::Removed,
-    ChatBoardInvalidationReason::Reordered,
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChatBoardErrorCodes {

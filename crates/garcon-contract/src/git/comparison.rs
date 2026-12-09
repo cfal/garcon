@@ -1,15 +1,5 @@
 use super::*;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GitDiffFileRequest {
-    pub path: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub original_path: Option<String>,
-}
-
-pub type GitComparisonFileRequest = GitDiffFileRequest;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum GitComparisonMode {
@@ -29,7 +19,7 @@ pub struct GitComparisonRevisionEndpoint {
     pub revision: String,
 }
 
-pub type GitComparisonFromEndpoint = GitComparisonRevisionEndpoint;
+pub(crate) type GitComparisonFromEndpoint = GitComparisonRevisionEndpoint;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]

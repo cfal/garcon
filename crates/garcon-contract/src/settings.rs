@@ -88,7 +88,7 @@ pub struct CommitMessageUiSettings {
     pub use_common_dir_prefix: Option<bool>,
 }
 
-pub type PromptRefinementUiSettings = PromptGenerationUiSettings;
+pub(crate) type PromptRefinementUiSettings = PromptGenerationUiSettings;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -307,19 +307,6 @@ pub struct ExecutorProjectPreferencesPatch {
     pub pinned_paths: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RemotePathSettingsPatch {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pinned_project_paths: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub browse_start_path: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub recent_project_paths: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub by_executor: Option<IndexMap<ExecutorId, ExecutorProjectPreferencesPatch>>,
-}
-
 pub fn parse_executor_project_preferences_patch(
     value: &Value,
 ) -> Option<IndexMap<ExecutorId, ExecutorProjectPreferencesPatch>> {
@@ -386,18 +373,6 @@ pub const AGENT_COMMAND_SETTING_KEYS: [&str; 7] = [
     "schedule",
     "tickets",
 ];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum AgentCommandSettingKey {
-    Enabled,
-    ChatIdDiscovery,
-    SendMessage,
-    StartAgent,
-    ResumeAgent,
-    Schedule,
-    Tickets,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -482,31 +457,6 @@ pub struct RemoteSettingsSnapshot {
     pub execution_defaults: RemoteExecutionDefaults,
     pub project_base_path: String,
     pub telegram: RemoteTelegramStatus,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RemoteFeatureSettingsPatch {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub transcript_search: Option<TranscriptSearchFeatureSettingsPatch>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub agent_commands: Option<IndexMap<AgentCommandSettingKey, bool>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct TranscriptSearchFeatureSettingsPatch {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub enabled: Option<bool>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct UpdateRemoteSettingsInput {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub features: Option<RemoteFeatureSettingsPatch>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ui: Option<RemoteUiSettings>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub paths: Option<RemotePathSettingsPatch>,
 }
 
 fn field<'a>(object: &'a Map<String, Value>, key: &str) -> &'a Value {

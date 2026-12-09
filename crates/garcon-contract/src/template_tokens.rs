@@ -13,8 +13,8 @@ use crate::chat_id::CHAT_ID_LENGTH;
 static TEMPLATE_TOKEN_PATTERN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\\?\{\{([a-z_][a-z0-9_]*)\}\}").expect("template token pattern"));
 
-pub const CHAT_ID_TEMPLATE_VARIABLE: &str = "chat_id";
-pub const CHAT_ID_TEMPLATE_TOKEN: &str = "{{chat_id}}";
+pub(crate) const CHAT_ID_TEMPLATE_VARIABLE: &str = "chat_id";
+pub(crate) const CHAT_ID_TEMPLATE_TOKEN: &str = "{{chat_id}}";
 pub const RUNTIME_TEMPLATE_VARIABLES: &[&str] = &[
     CHAT_ID_TEMPLATE_VARIABLE,
     "current_date",

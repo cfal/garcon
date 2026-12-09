@@ -58,7 +58,7 @@ pub struct ChatSnapshotActivity {
     pub last_activity_at: Option<String>,
 }
 
-pub type AvailableChatSnapshotTranscript = TranscriptPage;
+pub(crate) type AvailableChatSnapshotTranscript = TranscriptPage;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

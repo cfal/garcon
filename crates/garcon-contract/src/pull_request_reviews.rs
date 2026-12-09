@@ -14,21 +14,14 @@ use crate::{
 };
 
 pub const PULL_REQUEST_REVIEW_TAG: &str = "auto-review";
-pub const PULL_REQUEST_REVIEW_PROMPT_MAX_LENGTH: usize = 32_000;
+pub(crate) const PULL_REQUEST_REVIEW_PROMPT_MAX_LENGTH: usize = 32_000;
 pub const PULL_REQUEST_REVIEW_MAX_REPOSITORIES: usize = 50;
-pub const PULL_REQUEST_REVIEW_MAX_FILTER_VALUES: usize = 20;
+pub(crate) const PULL_REQUEST_REVIEW_MAX_FILTER_VALUES: usize = 20;
 pub const PULL_REQUEST_REVIEW_RECENT_RUN_LIMIT: usize = 100;
 pub const PULL_REQUEST_REVIEW_RUN_PAGE_SIZE: usize = 20;
 pub const PULL_REQUEST_REVIEW_SCAN_INTERVAL_MINUTES: u64 = 5;
 pub const PULL_REQUEST_REVIEW_MAX_RUNNING: usize = 2;
 pub const PULL_REQUEST_REVIEW_PERMISSION_TIMEOUT_MINUTES: u64 = 30;
-
-pub const PULL_REQUEST_REVIEW_PROMPT_TOKENS: [(&str, &str); 4] = [
-    ("repository", "{{repository}}"),
-    ("repositoryUrl", "{{repository_url}}"),
-    ("pullRequestNumber", "{{pull_request_number}}"),
-    ("projectPath", "{{project_path}}"),
-];
 
 const PROMPT_VARIABLES: &[&str] = &[
     "repository",
@@ -37,7 +30,7 @@ const PROMPT_VARIABLES: &[&str] = &[
     "project_path",
 ];
 
-pub const DEFAULT_PULL_REQUEST_REVIEW_PROMPT: &str = concat!(
+pub(crate) const DEFAULT_PULL_REQUEST_REVIEW_PROMPT: &str = concat!(
     "Review {{repository}}#{{pull_request_number}} comprehensively.\n",
     "Before analyzing the change, fetch the pull request's current metadata from GitHub and resolve its latest head commit. Review that exact commit rather than a commit observed earlier by the scanner.\n",
     "Find actionable defects introduced by this pull request. Prioritize correctness, security, concurrency, data loss, compatibility, performance regressions, and missing tests. Inspect the full change, relevant surrounding code, and the smallest useful tests or checks needed to verify each claim.\n",
@@ -183,13 +176,6 @@ pub enum PullRequestReviewPostStatus {
     Failed,
     Unknown,
     Abandoned,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PullRequestReviewAbandonRequest {
-    pub run_id: String,
-    pub confirm: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

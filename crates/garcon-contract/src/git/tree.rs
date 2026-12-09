@@ -27,19 +27,6 @@ pub struct ChangeFacet {
     pub category: Option<GitFileReviewCategory>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CompatibleTreeFields {
-    pub staged: bool,
-    pub has_unstaged: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub change_kind: Option<GitChangeKind>,
-    pub additions: JsSafeU64,
-    pub deletions: JsSafeU64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub category: Option<GitFileReviewCategory>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TreeNodeKind {
@@ -329,19 +316,4 @@ impl<'de> Deserialize<'de> for TreeNode {
         }
         deserializer.deserialize_map(OrderedNode)
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum GitTreeStatsState {
-    Pending,
-    Loaded,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChangesTreeResult {
-    pub root: Vec<TreeNode>,
-    pub has_commits: bool,
-    pub stats_state: GitTreeStatsState,
 }

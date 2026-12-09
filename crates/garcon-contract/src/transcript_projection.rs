@@ -17,7 +17,7 @@ const PRIORITY_LADDER: &[&[&str]] = &[
     &["bash-tool-use", "exec-tool-use"],
 ];
 
-pub const PROJECTION_LONG_TAIL_LEVEL: usize = PRIORITY_LADDER.len();
+pub(crate) const PROJECTION_LONG_TAIL_LEVEL: usize = PRIORITY_LADDER.len();
 
 pub fn projection_priority_level(message_type: &str) -> usize {
     PRIORITY_LADDER
