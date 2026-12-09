@@ -7,9 +7,7 @@ const PROFILE: &str = "fixture_profile";
 const ENDPOINT: &str = "fixture_endpoint";
 const ENDPOINT_MODEL: &str = "endpoint-model";
 
-pub(super) fn seed_endpoint(config: &str, workspace: &str) {
-    let config = std::path::Path::new(config);
-    let workspace = std::path::Path::new(workspace);
+pub(super) fn seed_endpoint(config: &std::path::Path, workspace: &std::path::Path) {
     std::fs::create_dir_all(config).unwrap();
     std::fs::create_dir_all(workspace).unwrap();
     std::fs::write(

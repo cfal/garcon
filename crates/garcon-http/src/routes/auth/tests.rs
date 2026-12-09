@@ -575,7 +575,7 @@ async fn bounds_chunked_json_before_authentication_work() {
     LocalSet::new().run_until(async {
         let fixture = Fixture::new().await;
         let shutdown = tokio_util::sync::CancellationToken::new();
-        let listener = Listener::bind("0.0.0.0", 0, 16 * 1024, 0).await.unwrap();
+        let listener = Listener::bind("0.0.0.0", 0, 16 * 1024, Duration::ZERO).await.unwrap();
         let address = ([127, 0, 0, 1], listener.local_addr().unwrap().port());
         let routes = Rc::new(HttpRouter::new(
             fixture.routes,

@@ -126,7 +126,7 @@ pub(crate) struct ChatSurfaceOptions<'a> {
     pub(crate) local: Option<LocalExecutor>,
     pub(crate) config: Rc<ExecutorConfigStore>,
     pub(crate) preambles: Rc<PreambleStore>,
-    pub(crate) max_sessions: f64,
+    pub(crate) max_sessions: usize,
     pub(crate) providers: &'a ProviderConfiguration,
     pub(crate) logger: Rc<dyn Logger>,
     pub(crate) activities: Rc<ActivityTracker>,

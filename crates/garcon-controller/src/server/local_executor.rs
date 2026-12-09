@@ -139,9 +139,9 @@ impl LocalExecutorSupervisor {
                 args: [
                     "--managed-local".into(),
                     "--config-dir".into(),
-                    config.config_dir.clone(),
+                    config.config_dir.to_string_lossy().into_owned(),
                     "--workspace-dir".into(),
-                    config.workspace_dir.clone(),
+                    config.workspace_dir.to_string_lossy().into_owned(),
                     "--project-base-dir".into(),
                     config.project_base_path.clone(),
                     "--user-shell".into(),
@@ -208,7 +208,7 @@ impl LocalExecutorSupervisor {
 
 fn executor_binary(config: &ServerConfig) -> io::Result<PathBuf> {
     if let Some(path) = &config.executor_binary {
-        return Ok(PathBuf::from(path));
+        return Ok(path.clone());
     }
     let controller = std::env::current_exe()?;
     Ok(controller.with_file_name(EXECUTOR_FILE_NAME))

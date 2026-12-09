@@ -1,7 +1,6 @@
-use std::{ffi::OsString, path::PathBuf};
+use std::{ffi::OsString, path::PathBuf, time::Duration};
 
 use garcon_cases::fixtures::write_executable;
-use garcon_js::Number;
 use tokio::{fs, process::Command};
 
 use super::*;
@@ -34,10 +33,10 @@ struct Fixture {
 
 impl Fixture {
     async fn start(probe: &str, track_upstream: bool) -> Self {
-        Self::start_with_idle(probe, track_upstream, 3.0).await
+        Self::start_with_idle(probe, track_upstream, Duration::from_secs(3)).await
     }
 
-    async fn start_with_idle(probe: &str, track_upstream: bool, idle_timeout: f64) -> Self {
+    async fn start_with_idle(probe: &str, track_upstream: bool, idle_timeout: Duration) -> Self {
         let root = tempfile::tempdir().unwrap();
         let path = std::env::var_os("PATH").unwrap();
         let git = std::env::split_paths(&path)
@@ -104,7 +103,7 @@ impl Fixture {
         ];
         let mut config = config(root.path());
         config.auth_disabled = true;
-        config.http_idle_timeout_seconds = Number(idle_timeout);
+        config.http_idle_timeout = idle_timeout;
         let executor = executor_with_environment(root.path(), &environment);
         config.executor_binary = Some(executor.to_str().unwrap().into());
         let server = start_controller(config).await;

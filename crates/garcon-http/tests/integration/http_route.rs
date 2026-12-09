@@ -179,7 +179,9 @@ fn options(shutting_down: Rc<Cell<bool>>, auth_disabled: bool) -> HttpRouteOptio
 }
 
 async fn start(router: HttpRouter) -> (SocketAddr, CancellationToken) {
-    let listener = Listener::bind("127.0.0.1", 0, 1024, 0).await.unwrap();
+    let listener = Listener::bind("127.0.0.1", 0, 1024, Duration::ZERO)
+        .await
+        .unwrap();
     let addr = listener.local_addr().unwrap();
     let router = Rc::new(router);
     let shutdown = CancellationToken::new();

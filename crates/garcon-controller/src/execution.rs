@@ -125,7 +125,7 @@ pub struct ExecutionRuntimeBindings {
     pub launch_context: Rc<dyn LaunchContext>,
     pub settings: Rc<SettingsStore>,
     pub on_settings_committed: Option<Rc<SettingsCommitCallback>>,
-    pub max_sessions: f64,
+    pub max_sessions: usize,
 }
 
 pub struct ExecutionRuntimeHandles {
@@ -316,7 +316,8 @@ impl ExecutionFoundation {
             adoption: stores.adoption.clone(),
             endpoints: self.endpoints.clone(),
             context: runtime.launch_context.clone(),
-            max_sessions: runtime.max_sessions,
+            // The router still compares the limit as a JavaScript number.
+            max_sessions: runtime.max_sessions as f64,
             logger: Rc::new(create_logger("agents:runtime-router")),
             new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
         }));

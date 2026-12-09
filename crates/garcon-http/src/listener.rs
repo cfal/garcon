@@ -222,7 +222,7 @@ impl Listener {
         address: &str,
         port: u16,
         body_limit: usize,
-        idle_seconds: u8,
+        idle_timeout: Duration,
     ) -> io::Result<Self> {
         let address = address
             .strip_prefix('[')
@@ -231,7 +231,7 @@ impl Listener {
         Ok(Self {
             tcp: TcpListener::bind((address, port)).await?,
             body_limit,
-            idle_timeout: Duration::from_secs(u64::from(idle_seconds)),
+            idle_timeout,
         })
     }
 
@@ -284,7 +284,11 @@ struct ConnectionIdle {
 impl ConnectionIdle {
     fn reset(&self) {
         if !self.timeout.is_zero() {
-            let millis = (self.start.elapsed() + self.timeout).as_millis();
+            let millis = self
+                .start
+                .elapsed()
+                .saturating_add(self.timeout)
+                .as_millis();
             self.deadline_millis
                 .store(u64::try_from(millis).unwrap_or(u64::MAX), Ordering::Relaxed);
         }
@@ -292,7 +296,10 @@ impl ConnectionIdle {
 
     fn deadline(&self) -> Option<Instant> {
         let millis = self.deadline_millis.load(Ordering::Relaxed);
-        (millis != 0).then(|| self.start + Duration::from_millis(millis))
+        // A deadline past the clock's range never expires.
+        (millis != 0)
+            .then(|| self.start.checked_add(Duration::from_millis(millis)))
+            .flatten()
     }
 
     fn activity(&self) {
@@ -410,14 +417,14 @@ async fn serve_connection<F, ResponseFuture>(
 pub(crate) async fn serve_private_cli<F, ResponseFuture>(
     socket: impl AsyncRead + AsyncWrite + Unpin,
     body_limit: usize,
-    idle_seconds: u8,
+    idle_timeout: Duration,
     handler: F,
 ) where
     F: Fn(HttpRequest) -> ResponseFuture + 'static,
     ResponseFuture: Future<Output = HttpResponse>,
 {
     let idle = Arc::new(ConnectionIdle {
-        timeout: Duration::from_secs(u64::from(idle_seconds)),
+        timeout: idle_timeout,
         start: Instant::now(),
         deadline_millis: AtomicU64::new(0),
     });
@@ -582,7 +589,9 @@ mod tests {
     }
 
     async fn server() -> (SocketAddr, Rc<Cell<usize>>, CancellationToken) {
-        let listener = Listener::bind("127.0.0.1", 0, 64, 0).await.unwrap();
+        let listener = Listener::bind("127.0.0.1", 0, 64, Duration::ZERO)
+            .await
+            .unwrap();
         let addr = listener.local_addr().unwrap();
         let shutdown = CancellationToken::new();
         let calls = Rc::new(Cell::new(0));
@@ -635,7 +644,9 @@ mod tests {
     async fn cancelling_a_connection_signals_the_request_after_its_body_is_consumed() {
         LocalSet::new()
             .run_until(async {
-                let listener = Listener::bind("0.0.0.0", 0, 64, 0).await.unwrap();
+                let listener = Listener::bind("0.0.0.0", 0, 64, Duration::ZERO)
+                    .await
+                    .unwrap();
                 let addr =
                     SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
                 let shutdown = CancellationToken::new();
@@ -678,7 +689,7 @@ mod tests {
     #[tokio::test]
     async fn rejection_replies_before_consuming_the_upload() {
         LocalSet::new().run_until(async {
-            let listener = Listener::bind("0.0.0.0", 0, 2 * 1024 * 1024, 4).await.unwrap();
+            let listener = Listener::bind("0.0.0.0", 0, 2 * 1024 * 1024, Duration::from_secs(4)).await.unwrap();
             let addr = SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
             let shutdown = CancellationToken::new();
             let server = tokio::task::spawn_local(listener.serve(
@@ -707,7 +718,9 @@ mod tests {
     async fn discard_after_rejection_stops_at_the_body_limit() {
         LocalSet::new()
             .run_until(async {
-                let listener = Listener::bind("0.0.0.0", 0, 64, 0).await.unwrap();
+                let listener = Listener::bind("0.0.0.0", 0, 64, Duration::ZERO)
+                    .await
+                    .unwrap();
                 let addr =
                     SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
                 let shutdown = CancellationToken::new();
@@ -756,8 +769,28 @@ mod tests {
 
     #[tokio::test]
     async fn listener_uses_the_configured_idle_timeout() {
-        let listener = Listener::bind("0.0.0.0", 0, 1024, 5).await.unwrap();
+        let listener = Listener::bind("0.0.0.0", 0, 1024, Duration::from_secs(5))
+            .await
+            .unwrap();
         assert_eq!(listener.idle_timeout, Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn an_unbounded_idle_timeout_sets_no_reachable_deadline() {
+        let idle = ConnectionIdle {
+            timeout: Duration::MAX,
+            start: Instant::now(),
+            deadline_millis: AtomicU64::new(0),
+        };
+        let unreachable = |idle: &ConnectionIdle| {
+            idle.deadline()
+                .is_none_or(|deadline| deadline > Instant::now() + Duration::from_secs(1 << 40))
+        };
+        idle.reset();
+        assert_eq!(idle.deadline_millis.load(Ordering::Relaxed), u64::MAX);
+        assert!(unreachable(&idle));
+        idle.activity();
+        assert!(unreachable(&idle));
     }
 
     #[tokio::test(start_paused = true)]
@@ -829,7 +862,9 @@ mod tests {
     async fn the_idle_clock_starts_at_dispatch_and_can_be_disabled_by_a_handler() {
         LocalSet::new()
             .run_until(async {
-                let mut listener = Listener::bind("0.0.0.0", 0, 64, 1).await.unwrap();
+                let mut listener = Listener::bind("0.0.0.0", 0, 64, Duration::from_secs(1))
+                    .await
+                    .unwrap();
                 let addr =
                     SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
                 listener.idle_timeout = Duration::from_millis(160);
@@ -875,7 +910,7 @@ mod tests {
     async fn uses_buns_wire_framing_for_range_responses() {
         LocalSet::new()
             .run_until(async {
-                let listener = Listener::bind("0.0.0.0", 0, 64, 0).await.unwrap();
+                let listener = Listener::bind("0.0.0.0", 0, 64, Duration::ZERO).await.unwrap();
                 let addr = SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
                 let shutdown = CancellationToken::new();
                 tokio::task::spawn_local(listener.serve(
@@ -1061,7 +1096,9 @@ mod tests {
             return;
         }
         panic_child::run_local(async {
-            let listener = Listener::bind("0.0.0.0", 0, 64, 0).await.unwrap();
+            let listener = Listener::bind("0.0.0.0", 0, 64, Duration::ZERO)
+                .await
+                .unwrap();
             let addr = SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
             let shutdown = CancellationToken::new();
             let server = tokio::task::spawn_local(listener.serve(

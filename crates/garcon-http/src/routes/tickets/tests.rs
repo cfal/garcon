@@ -79,7 +79,9 @@ async fn ticket_upload_listener(
     runtime: &Rc<TicketRuntime>,
     body_limit: usize,
 ) -> (SocketAddr, CancellationToken, tokio::task::JoinHandle<()>) {
-    let listener = Listener::bind("127.0.0.1", 0, body_limit, 0).await.unwrap();
+    let listener = Listener::bind("127.0.0.1", 0, body_limit, Duration::ZERO)
+        .await
+        .unwrap();
     let address = SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
     let path = "/api/v1/tickets/mutate";
     let route = create_ticket_routes(runtime)[path][&Method::POST].clone();

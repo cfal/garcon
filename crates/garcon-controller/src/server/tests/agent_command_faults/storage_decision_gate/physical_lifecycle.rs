@@ -789,7 +789,7 @@ async fn cancelled_shutdown_waiter_does_not_release_the_workspace_lease() {
 
 pub(super) async fn shutdown_writer_evidence(cancel_waiter: bool) -> ShutdownEvidence {
     let root = tempfile::tempdir().unwrap();
-    let workspace = PathBuf::from(config(root.path()).workspace_dir);
+    let workspace = config(root.path()).workspace_dir;
     let recorder = Recorder::shared();
     let _loop_marker = recorder.mark_controller_loop();
     let controller = start_managed_controller(root.path(), 10).await;
@@ -940,7 +940,7 @@ pub(super) async fn terminal_close_failure_evidence() -> ShutdownEvidence {
     }
 
     let root = tempfile::tempdir().unwrap();
-    let workspace = PathBuf::from(config(root.path()).workspace_dir);
+    let workspace = config(root.path()).workspace_dir;
     let test = concat!(
         module_path!(),
         "::an_undrained_shutdown_holds_the_workspace_until_process_exit"
@@ -1053,7 +1053,7 @@ async fn shutdown_admits_the_cold_probe_for_already_committed_fanout() {
             gate.store.evict_if_idle(&key).await.unwrap();
             assert!(gate.store.pin_installed(&key).is_err());
             let mut hold = gate.store.hold_next_cold_open_for_test(CHAT).unwrap();
-            let workspace = PathBuf::from(config(root.path()).workspace_dir);
+            let workspace = config(root.path()).workspace_dir;
             drop(gate);
 
             let mut shutdown = Box::pin(controller.shutdown());

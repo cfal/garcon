@@ -139,7 +139,9 @@ impl SharedListener {
             })
             .unwrap(),
         );
-        let listener = Listener::bind("0.0.0.0", 0, 1024, 120).await.unwrap();
+        let listener = Listener::bind("0.0.0.0", 0, 1024, std::time::Duration::from_secs(120))
+            .await
+            .unwrap();
         let address = SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
         let stop = CancellationToken::new();
         let serving = tokio::task::spawn_local(listener.serve(
@@ -402,7 +404,7 @@ async fn reverse_credential_policy(controller_dials: bool) {
     let workspace = Path::new(&config.workspace_dir);
     tokio::fs::create_dir_all(workspace).await.unwrap();
     open_workspace(workspace).await.unwrap();
-    let store = ExecutorConfigStore::open(&config.workspace_dir)
+    let store = ExecutorConfigStore::open(&config.workspace_dir.to_string_lossy())
         .await
         .unwrap();
     let link_for = |secret| {

@@ -22,7 +22,7 @@ impl Fixture {
         let mut config = config(root.path());
         config.auth_disabled = true;
         if executor_binary.is_some() {
-            config.executor_binary = executor_binary;
+            config.executor_binary = executor_binary.map(Into::into);
         }
         if let Some(agent) = agent {
             let workspace = Path::new(&config.workspace_dir);
@@ -31,7 +31,7 @@ impl Fixture {
                 .await
                 .unwrap();
             let settings = garcon_stores::settings::SettingsStore::open(
-                &config.workspace_dir,
+                &config.workspace_dir.to_string_lossy(),
                 Default::default(),
             )
             .await
