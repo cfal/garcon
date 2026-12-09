@@ -102,7 +102,7 @@ fn every_workspace_crate_has_a_role_and_respects_it() {
         }
         let Some(from) = role(name) else {
             violations.push(format!(
-                "{name} has no role; classify it in workspace_structure.rs"
+                "{name} has no role; classify it in workspace_structure/roles.rs"
             ));
             continue;
         };

@@ -17,10 +17,11 @@ use super::panic_sites::{
 const TEST_SEAM_KINDS: [&str; 3] = ["cfg(test)", "cfg(not(test))", "test-support"];
 
 /// Seam attributes in each shipping crate's production code, in the order of
-/// `TEST_SEAM_KINDS`: on items other than modules, impl and trait members,
-/// fields, enum variants, parameters, statements, expressions, and match arms.
-/// Test modules are not counted, and nothing inside test-only code is. The
-/// table only falls: a new seam is refused, and the commit that removes one
+/// `TEST_SEAM_KINDS`: `cfg` and `cfg_attr` attributes on files, items, impl,
+/// trait and foreign members, generic parameters, fields, enum variants,
+/// parameters, patterns, statements, expressions, match arms, and inside macro
+/// bodies. Test modules are not counted, and nothing inside test-only code is.
+/// The table only falls: a new seam is refused, and the commit that removes one
 /// lowers it.
 const TEST_SEAMS: [(&str, [usize; 3]); 32] = [
     ("garcon-agent-amp", [0, 0, 0]),
@@ -40,7 +41,7 @@ const TEST_SEAMS: [(&str, [usize; 3]); 32] = [
     ("garcon-chats", [2, 0, 0]),
     ("garcon-cli", [0, 0, 0]),
     ("garcon-contract", [1, 0, 0]),
-    ("garcon-controller", [98, 6, 7]),
+    ("garcon-controller", [101, 6, 7]),
     ("garcon-execution", [2, 0, 1]),
     ("garcon-executor", [8, 0, 3]),
     ("garcon-http", [15, 0, 7]),
@@ -112,11 +113,56 @@ fn seam_kind(predicate: &syn::Meta) -> Option<usize> {
     }
 }
 
-/// The `cfg` predicate of an attribute, if it is a `cfg` attribute.
-fn cfg_predicate(meta: &syn::Meta) -> Option<syn::Meta> {
-    match meta {
-        syn::Meta::List(list) if list.path.is_ident("cfg") => list.parse_args().ok(),
-        _ => None,
+/// The seam kind of an attribute: a `cfg` whose predicate names `test` or the
+/// test-support feature, or a `cfg_attr` that applies such a `cfg`, or that
+/// under such a condition applies a `cfg`, a `path`, or another `cfg_attr`.
+/// A `cfg_attr` that only derives or documents under a test condition is not a
+/// seam.
+fn attribute_seam(meta: &syn::Meta) -> Option<usize> {
+    let syn::Meta::List(list) = meta else {
+        return None;
+    };
+    if list.path.is_ident("cfg") {
+        return seam_kind(&list.parse_args().ok()?);
+    }
+    if !list.path.is_ident("cfg_attr") {
+        return None;
+    }
+    let metas = list
+        .parse_args_with(syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+        .ok()?;
+    let mut metas = metas.iter();
+    let condition = metas.next()?;
+    let applied: Vec<&syn::Meta> = metas.collect();
+    if let Some(kind) = applied.iter().find_map(|meta| attribute_seam(meta)) {
+        return Some(kind);
+    }
+    let compiles = applied.iter().any(|meta| {
+        let path = meta.path();
+        path.is_ident("cfg") || path.is_ident("cfg_attr") || path.is_ident("path")
+    });
+    if compiles { seam_kind(condition) } else { None }
+}
+
+fn pat_attrs(pat: &syn::Pat) -> &[syn::Attribute] {
+    match pat {
+        syn::Pat::Const(pat) => &pat.attrs,
+        syn::Pat::Ident(pat) => &pat.attrs,
+        syn::Pat::Lit(pat) => &pat.attrs,
+        syn::Pat::Macro(pat) => &pat.attrs,
+        syn::Pat::Or(pat) => &pat.attrs,
+        syn::Pat::Paren(pat) => &pat.attrs,
+        syn::Pat::Path(pat) => &pat.attrs,
+        syn::Pat::Range(pat) => &pat.attrs,
+        syn::Pat::Reference(pat) => &pat.attrs,
+        syn::Pat::Rest(pat) => &pat.attrs,
+        syn::Pat::Slice(pat) => &pat.attrs,
+        syn::Pat::Struct(pat) => &pat.attrs,
+        syn::Pat::Tuple(pat) => &pat.attrs,
+        syn::Pat::TupleStruct(pat) => &pat.attrs,
+        syn::Pat::Wild(pat) => &pat.attrs,
+        // A typed pattern's attributes are counted by `visit_pat_type`.
+        _ => &[],
     }
 }
 
@@ -130,17 +176,13 @@ impl TestSeamScan {
     /// Counts the seams among `attrs` and returns whether they compile what
     /// they annotate only for tests, which the scan then does not enter.
     fn seams(&mut self, attrs: &[syn::Attribute]) -> bool {
-        for kind in attrs
-            .iter()
-            .filter_map(|attr| cfg_predicate(&attr.meta))
-            .filter_map(|predicate| seam_kind(&predicate))
-        {
+        for kind in attrs.iter().filter_map(|attr| attribute_seam(&attr.meta)) {
             self.counts[kind] += 1;
         }
         test_code(attrs)
     }
 
-    /// Macro bodies are not parsed, so their `#[cfg(...)]` attributes are
+    /// Macro bodies are not parsed, so their outer and inner attributes are
     /// matched in the tokens instead, at any depth.
     fn scan_macro_tokens(&mut self, tokens: proc_macro2::TokenStream) {
         use proc_macro2::{Delimiter, TokenTree};
@@ -149,12 +191,15 @@ impl TestSeamScan {
             let TokenTree::Group(group) = token else {
                 continue;
             };
+            let punct = |back: usize, char: char| {
+                index >= back
+                    && matches!(&tokens[index - back], TokenTree::Punct(punct) if punct.as_char() == char)
+            };
             let attribute = group.delimiter() == Delimiter::Bracket
-                && index > 0
-                && matches!(&tokens[index - 1], TokenTree::Punct(punct) if punct.as_char() == '#');
+                && (punct(1, '#') || (punct(1, '!') && punct(2, '#')));
             if attribute
                 && let Ok(meta) = syn::parse2::<syn::Meta>(group.stream())
-                && let Some(kind) = cfg_predicate(&meta).as_ref().and_then(seam_kind)
+                && let Some(kind) = attribute_seam(&meta)
             {
                 self.counts[kind] += 1;
             } else {
@@ -165,16 +210,17 @@ impl TestSeamScan {
 }
 
 impl<'ast> Visit<'ast> for TestSeamScan {
+    // A test module is not a seam; the scan only skips it.
     fn visit_file(&mut self, file: &'ast syn::File) {
         if !test_code(&file.attrs) {
+            self.seams(&file.attrs);
             syn::visit::visit_file(self, file);
         }
     }
 
-    // A test module is not a seam; the scan only skips it.
     fn visit_item(&mut self, item: &'ast syn::Item) {
         let test_only = match item {
-            syn::Item::Mod(module) => test_code(&module.attrs),
+            syn::Item::Mod(module) if test_code(&module.attrs) => true,
             _ => self.seams(item_attrs(item)),
         };
         if !test_only {
@@ -226,6 +272,30 @@ impl<'ast> Visit<'ast> for TestSeamScan {
         }
     }
 
+    fn visit_foreign_item(&mut self, item: &'ast syn::ForeignItem) {
+        let attrs = match item {
+            syn::ForeignItem::Fn(item) => &item.attrs[..],
+            syn::ForeignItem::Static(item) => &item.attrs,
+            syn::ForeignItem::Type(item) => &item.attrs,
+            syn::ForeignItem::Macro(item) => &item.attrs,
+            _ => &[],
+        };
+        if !self.seams(attrs) {
+            syn::visit::visit_foreign_item(self, item);
+        }
+    }
+
+    fn visit_generic_param(&mut self, param: &'ast syn::GenericParam) {
+        let attrs = match param {
+            syn::GenericParam::Lifetime(param) => &param.attrs[..],
+            syn::GenericParam::Type(param) => &param.attrs,
+            syn::GenericParam::Const(param) => &param.attrs,
+        };
+        if !self.seams(attrs) {
+            syn::visit::visit_generic_param(self, param);
+        }
+    }
+
     // A typed function or closure parameter.
     fn visit_pat_type(&mut self, parameter: &'ast syn::PatType) {
         if !self.seams(&parameter.attrs) {
@@ -233,10 +303,23 @@ impl<'ast> Visit<'ast> for TestSeamScan {
         }
     }
 
-    // An untyped closure parameter.
-    fn visit_pat_ident(&mut self, parameter: &'ast syn::PatIdent) {
+    // An untyped closure parameter, or a pattern inside another.
+    fn visit_pat(&mut self, pat: &'ast syn::Pat) {
+        if !self.seams(pat_attrs(pat)) {
+            syn::visit::visit_pat(self, pat);
+        }
+    }
+
+    // A field of a destructuring pattern.
+    fn visit_field_pat(&mut self, field: &'ast syn::FieldPat) {
+        if !self.seams(&field.attrs) {
+            syn::visit::visit_field_pat(self, field);
+        }
+    }
+
+    fn visit_bare_fn_arg(&mut self, parameter: &'ast syn::BareFnArg) {
         if !self.seams(&parameter.attrs) {
-            syn::visit::visit_pat_ident(self, parameter);
+            syn::visit::visit_bare_fn_arg(self, parameter);
         }
     }
 
@@ -359,9 +442,8 @@ fn shipping_crates_record_every_test_seam_in_the_table() {
     assert!(
         differences.is_empty(),
         "The test-seam table does not match the shipping source.\n\n{}\n\n\
-         A `cfg(test)`, `cfg(not(test))` or test-support attribute on a field, variant, \
-         parameter, statement, expression or match arm compiles a different program \
-         for tests than the one that ships. Do not add one: inject the dependency or \
+         A `cfg(test)`, `cfg(not(test))` or test-support attribute in production code \
+         compiles a different program for tests than the one that ships. Do not add one: inject the dependency or \
          test through the public interface instead. When a seam is removed, lower \
          TEST_SEAMS in the same commit; the table never rises.\n\n\
          The table for the current source:\n\n{}",
@@ -462,5 +544,54 @@ fn the_test_seam_scanner_counts_attributes_inside_production_code() {
     assert_eq!(
         counts("#![cfg(test)]\nstruct S { #[cfg(test)] hook: u8 }"),
         [0, 0, 0]
+    );
+    assert_eq!(
+        counts(
+            "fn f(s: S, t: (u8, u8)) {
+                 let S { #[cfg(test)] hook, value } = s;
+                 let S { #[cfg(test)] hook: renamed, .. } = s;
+                 let c = |#[cfg(test)] _, #[cfg(test)] (a, b)| 0;
+             }"
+        ),
+        [4, 0, 0]
+    );
+    assert_eq!(
+        counts(
+            "extern \"C\" { #[cfg(test)] fn hook(); }
+             fn g<#[cfg(test)] T, #[cfg(not(test))] 'a>() {}
+             type F = fn(#[cfg(feature = \"test-support\")] u8);"
+        ),
+        [2, 1, 1]
+    );
+    assert_eq!(
+        counts(
+            "#[cfg(not(test))] mod prod;
+             #[cfg(test)] mod prod_double;
+             #[cfg(any(test, unix))] mod platform { #[cfg(test)] fn hook() {} }"
+        ),
+        [2, 1, 0]
+    );
+    assert_eq!(counts("#![cfg(not(test))]\nfn f() {}"), [0, 1, 0]);
+    assert_eq!(
+        counts(
+            "struct S {
+                 #[cfg_attr(all(), cfg(test))] a: u8,
+                 #[cfg_attr(unix, cfg(test))] b: u8,
+                 #[cfg_attr(test, cfg(any()))] c: u8,
+                 #[cfg_attr(feature = \"test-support\", cfg_attr(unix, deprecated))] d: u8,
+                 #[cfg_attr(test, derive(Debug), doc = \"x\")] e: u8,
+             }
+             #[cfg_attr(test, path = \"fake.rs\")] mod real;"
+        ),
+        [4, 0, 1]
+    );
+    assert_eq!(
+        counts(
+            "fn f() {
+                 m! { #![cfg(test)] x }
+                 m! { #[cfg_attr(unix, cfg(not(test)))] y }
+             }"
+        ),
+        [1, 1, 0]
     );
 }
