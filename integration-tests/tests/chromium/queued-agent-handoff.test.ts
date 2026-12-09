@@ -23,7 +23,11 @@ test('keeps a busy handoff with its chat and queues it from the composer', async
       const editor = composer.locator('textarea');
       const pending = page.locator('[data-pending-agent-switch]');
       const model = composer.locator('[data-slot="model-selector-trigger"]');
-      await browserExpect(model).toContainText('Integration Echo');
+      await browserExpect(model).toHaveAttribute(
+        'title',
+        /^Direct \(Chat Completions\) \/ (Integration Echo|integration-echo)$/,
+        { timeout: 20_000 },
+      );
       await model.click();
       await page.getByRole('button', { name: 'Anthropic', exact: true }).click();
       await page.getByRole('option', { name: 'Integration Anthropic Echo', exact: true }).click();
@@ -45,6 +49,7 @@ test('keeps a busy handoff with its chat and queues it from the composer', async
         for (const [name, width] of [['desktop', 1440], ['mobile', 390]] as const) {
           await page.setViewportSize({ width, height: 900 });
           await browserExpect(pending).toBeVisible();
+          await browserExpect(page.locator('[data-conversation-panel-chat-id]').getByText('Synthetic held turn', { exact: true })).toBeVisible();
           await page.screenshot({ path: join(evidence, `queued-handoff-${name}.png`) });
         }
         await page.setViewportSize({ width: 1440, height: 900 });
