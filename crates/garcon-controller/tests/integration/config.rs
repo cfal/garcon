@@ -367,6 +367,38 @@ fn validates_websocket_client_limits_during_initialization() {
 }
 
 #[test]
+fn refuses_unknown_options_by_name_without_echoing_their_values() {
+    for (args, name) in [
+        (
+            &["--rollback-carryover-migration"][..],
+            "--rollback-carryover-migration",
+        ),
+        (&["--port", "0", "--prot=1"][..], "--prot"),
+        (
+            &["--workspace-dir=/work", "--secret=private-value"][..],
+            "--secret",
+        ),
+    ] {
+        let error = configure(args, &[]).unwrap_err().to_string();
+        assert_eq!(
+            error,
+            format!("Unknown option: {name}. Use --help for usage.")
+        );
+    }
+    for args in [
+        &["--disable-auth=true", "--trust-proxy=true"][..],
+        &[
+            "--port=0",
+            "--bind-address",
+            "127.0.0.1",
+            "--without-local-executor",
+        ][..],
+    ] {
+        assert!(configure(args, &[]).is_ok(), "{args:?}");
+    }
+}
+
+#[test]
 fn treats_empty_disable_auth_as_unset_so_the_cli_flag_can_apply() {
     assert!(
         configure(&["--disable-auth"], &[("GARCON_DISABLE_AUTH", "")])

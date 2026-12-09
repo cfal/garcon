@@ -284,6 +284,9 @@ impl Controller {
         logger: Rc<dyn Logger>,
         bind: impl AsyncFnOnce(&ServerConfig) -> ListenerBinding,
     ) -> Result<Self, Box<dyn Error>> {
+        if std::env::var_os("GARCON_AGENT_EXECUTOR_CONFIG").is_some_and(|value| !value.is_empty()) {
+            logger.warn("GARCON_AGENT_EXECUTOR_CONFIG is ignored; configure executors in the app.");
+        }
         resources.timer_resolution = Some(Rc::new(HighResolutionTimerGuard::acquire()));
         let lease_lost = CancellationToken::new();
         let lost = lease_lost.clone();

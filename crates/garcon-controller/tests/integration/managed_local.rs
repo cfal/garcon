@@ -424,17 +424,34 @@ async fn the_with_flag_overrides_a_disabled_environment_and_conflicts_fail_start
 }
 
 #[tokio::test]
-async fn retired_startup_options_no_longer_refuse_startup() {
+async fn warns_about_the_retired_executor_config_and_refuses_unknown_options() {
     let paths = Paths::new();
     let mut command = paths.command(SYSTEM_PATH);
-    command
-        .env("GARCON_AGENT_EXECUTOR_CONFIG", "retired-config")
-        .arg("--rollback-carryover-migration");
+    command.env("GARCON_AGENT_EXECUTOR_CONFIG", "retired-config");
     let controller = Running::start(command).await;
     assert_eq!(controller.local().await["availability"], "ready");
     controller.signal(libc::SIGTERM);
     let (status, logs) = controller.exit().await;
     assert!(status.success(), "{logs}");
+    assert!(
+        logs.contains("GARCON_AGENT_EXECUTOR_CONFIG is ignored; configure executors in the app."),
+        "{logs}"
+    );
+
+    let mut command = paths.command(SYSTEM_PATH);
+    command.arg("--rollback-carryover-migration");
+    let output = timeout(DEADLINE, command.output()).await.unwrap().unwrap();
+    let logs = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.status.code(), Some(1), "{logs}");
+    assert!(
+        logs.contains("Unknown option: --rollback-carryover-migration. Use --help for usage."),
+        "{logs}"
+    );
+    assert!(!logs.contains("Started at"), "{logs}");
 }
 
 #[tokio::test]
