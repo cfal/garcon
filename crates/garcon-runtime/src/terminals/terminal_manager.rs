@@ -1,4 +1,5 @@
-//! Manages terminals and their request results per principal.
+//! Manages an executor's terminals: creation, attachment, input, resizing, and
+//! termination, with request results retained per principal.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};

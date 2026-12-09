@@ -1,4 +1,4 @@
-//! Chat canvas documents and their limits, shared with
+//! Chat canvas documents, their requests, and their limits, shared with
 //! `contract/chat-canvas.ts`.
 
 use std::collections::HashSet;

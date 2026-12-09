@@ -1,4 +1,4 @@
-//! Command output data and its working directory, shared with
+//! Command output context, working directory, and outcomes, shared with
 //! `contract/command-output.ts`.
 
 use garcon_js::{is_safe_integer, utf16};

@@ -1,4 +1,4 @@
-//! WebSocket requests, shared with `contract/ws-requests.ts`.
+//! Client WebSocket requests, shared with `contract/ws-requests.ts`.
 
 use std::collections::HashSet;
 

@@ -1,5 +1,5 @@
-//! Executor IDs, targets, and availability, shared with
-//! `contract/executors.ts`.
+//! Executor IDs, execution targets, snapshots, connections, and executor create
+//! and update requests, shared with `contract/executors.ts`.
 
 use std::sync::LazyLock;
 

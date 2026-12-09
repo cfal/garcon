@@ -1,4 +1,4 @@
-//! Preamble prefixes and their receipts, shared with
+//! Preamble prefixes: rendering, application, and receipts, shared with
 //! `contract/preamble-prefix.ts`.
 
 use std::fmt;

@@ -1,4 +1,5 @@
-//! The OpenCode agent integration and its lifecycle.
+//! The OpenCode agent integration: its lifecycle, auth, single queries,
+//! compaction, steering, and other facets.
 
 use std::{cell::Cell, rc::Rc};
 

@@ -1,4 +1,5 @@
-//! The ACP client connection and the parameters of its session requests.
+//! The ACP client: its connection and its session, prompt, configuration, and
+//! cancellation requests.
 
 use std::cell::RefCell;
 use std::future::Future;

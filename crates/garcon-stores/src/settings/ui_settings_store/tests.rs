@@ -14,7 +14,7 @@ async fn open(root: &Path) -> Rc<SettingsStore> {
         .unwrap()
 }
 
-// Writes a file underneath the store, then reloads it explicitly.
+// Writes `project-settings.json` under the store root without a reload.
 fn write_raw(root: &Path, data: Value) {
     std::fs::write(
         root.join("project-settings.json"),

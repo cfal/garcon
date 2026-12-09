@@ -1,4 +1,4 @@
-//! File revisions derived from file metadata, and file size limits.
+//! File revisions, versioned reads and writes, and file size limits.
 
 use std::io;
 

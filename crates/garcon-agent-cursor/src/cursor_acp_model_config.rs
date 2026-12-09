@@ -1,4 +1,5 @@
-//! Maps Cursor models and permission modes onto ACP configuration.
+//! Maps Cursor models and permission modes onto ACP configuration and applies
+//! it to a session.
 
 use garcon_agents_common::acp::{client::AcpClient, policy::AcpSessionConfigurationContext};
 use garcon_base::errors::NamedError;

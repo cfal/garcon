@@ -1,5 +1,5 @@
-//! Pi CLI invocation: prompts, environment, thinking levels, models, and the
-//! RPC spawn command.
+//! Pi CLI invocation: prompts, environment, thinking levels, models, the RPC
+//! spawn command, and single queries.
 
 use std::{ffi::OsStr, process::Stdio};
 

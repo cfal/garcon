@@ -1,5 +1,5 @@
-//! The two chat commands the review runner asks of `ChatCommandService`, on the
-//! workspace's start and session commands.
+//! The chat commands the review runner issues through the workspace's start,
+//! session, chat ID, and settings services.
 
 use std::rc::Rc;
 

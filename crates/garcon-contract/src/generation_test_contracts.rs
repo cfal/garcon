@@ -1,4 +1,4 @@
-//! Generation test targets, shared with
+//! Generation model test targets, requests, and responses, shared with
 //! `contract/generation-test-contracts.ts`.
 
 use garcon_js::Number;

@@ -1,4 +1,5 @@
-//! OpenCode question requests and their decisions.
+//! OpenCode question requests, their decisions, and the controller that
+//! publishes and answers them.
 
 use std::{cell::RefCell, error::Error, rc::Rc};
 

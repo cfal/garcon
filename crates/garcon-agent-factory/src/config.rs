@@ -1,4 +1,4 @@
-//! Factory configuration: the binary and the API key.
+//! Factory configuration: the binary, the API key, and the home override.
 
 use std::rc::Rc;
 

@@ -1,4 +1,4 @@
-//! Loads and checks the native sessions of direct integrations.
+//! Native session access and history import for direct integrations.
 
 use std::error::Error;
 use std::future::Future;

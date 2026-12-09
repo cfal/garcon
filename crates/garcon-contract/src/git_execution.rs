@@ -1,4 +1,5 @@
-//! Git execution scopes, targets, and timeouts, shared with
+//! Git execution scopes, targets, review document references, request and
+//! result maps, mutations, and timeouts, shared with
 //! `contract/git-execution.ts`.
 use serde::{Deserialize, Serialize};
 

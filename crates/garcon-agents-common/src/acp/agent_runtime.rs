@@ -1,4 +1,5 @@
-//! The ACP agent runtime: starts sessions and runs turns on an ACP agent.
+//! The ACP agent runtime: sessions, turns, aborts, steering, settings and
+//! project path updates, and shutdown.
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;

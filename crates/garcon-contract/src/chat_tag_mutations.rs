@@ -1,5 +1,5 @@
-//! Chat tag replacement and delta requests, shared with
-//! `contract/chat-tag-mutations.ts`.
+//! Chat tag replacement, delta, and transition requests, and their responses
+//! and conflicts, shared with `contract/chat-tag-mutations.ts`.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};

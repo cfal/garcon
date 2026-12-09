@@ -1,4 +1,5 @@
-//! Factory CLI arguments, reasoning effort, and single queries.
+//! The Factory CLI runtime: sessions, turns, arguments, reasoning effort, and
+//! single queries.
 
 #[cfg(all(test, unix))]
 mod tests;

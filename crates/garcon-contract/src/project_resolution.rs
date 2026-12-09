@@ -1,5 +1,5 @@
-//! Project targets and the reasons a project is unavailable, shared with
-//! `contract/project-resolution.ts`.
+//! Project targets, their resolution, and the reasons a project is unavailable,
+//! shared with `contract/project-resolution.ts`.
 
 use std::fmt;
 

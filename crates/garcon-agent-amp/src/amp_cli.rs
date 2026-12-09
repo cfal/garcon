@@ -1,4 +1,5 @@
-//! The Amp CLI runtime: threads, arguments, steering, and sessions.
+//! The Amp CLI runtime: threads, arguments, sessions, turns, steering, and
+//! single queries.
 
 #[cfg(all(test, unix))]
 mod tests;

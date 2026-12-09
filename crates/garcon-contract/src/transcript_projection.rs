@@ -1,4 +1,4 @@
-//! Transcript projection priorities and costs, shared with
+//! Prioritized selection of transcript entries for projection, shared with
 //! `contract/transcript-projection.ts`.
 
 use std::borrow::Cow;

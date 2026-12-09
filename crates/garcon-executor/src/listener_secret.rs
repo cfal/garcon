@@ -1,4 +1,4 @@
-//! Reads and loads the secret of the worker's listener.
+//! Reads or creates the persisted secret of the worker's listener.
 
 use garcon_base::executor_connection_url::create_executor_secret;
 use garcon_base::json_file_store::{JsonFileStore, JsonWriteOptions};

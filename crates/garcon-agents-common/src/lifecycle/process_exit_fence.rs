@@ -1,5 +1,5 @@
-//! Fences a new provider process until the previous one is confirmed to have
-//! exited.
+//! Terminates provider processes and fences a new process until the previous
+//! one is confirmed to have exited.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

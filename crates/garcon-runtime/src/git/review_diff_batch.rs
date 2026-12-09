@@ -1,4 +1,5 @@
-//! Plans and loads review diffs in bounded batches.
+//! Plans and loads review diffs in bounded batches and limits their response
+//! bodies.
 
 use std::cell::RefCell;
 

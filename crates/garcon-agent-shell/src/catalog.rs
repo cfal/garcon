@@ -1,4 +1,4 @@
-//! The shell families and modes the shell integration offers.
+//! Discovers the shells the shell integration offers and serves its catalog.
 
 use std::{
     ffi::{OsStr, OsString},

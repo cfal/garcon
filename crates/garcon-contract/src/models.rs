@@ -1,4 +1,5 @@
-//! Shared model options, shared with `contract/models.ts`.
+//! Shared model options and the built-in model lists of each provider, shared
+//! with `contract/models.ts`.
 
 use serde::Serialize;
 

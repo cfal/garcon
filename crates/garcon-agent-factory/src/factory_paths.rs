@@ -1,4 +1,5 @@
-//! Paths of the Factory home, settings, and session discovery index.
+//! Paths of the Factory home, settings, sessions, session discovery index, and
+//! auth files.
 
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{path::native, trim};

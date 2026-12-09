@@ -1,4 +1,5 @@
-//! The context of a Git operation: its environment and cancellation.
+//! The context of a Git operation: its environment, cancellation, deadline,
+//! mutation dispatch, and child processes.
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;

@@ -1,4 +1,5 @@
-//! Agent execution inputs: attachments and credential references, shared with
+//! Agent execution inputs and auth: attachments, credential references,
+//! endpoint selection, and auth status, shared with
 //! `contract/agent-execution.ts`.
 
 use indexmap::IndexMap;

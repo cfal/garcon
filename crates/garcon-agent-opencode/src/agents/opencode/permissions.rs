@@ -1,4 +1,5 @@
-//! OpenCode permission rules, modes, and decisions.
+//! OpenCode permission rules, modes, and decisions, and the controller that
+//! answers permission requests.
 
 use std::{
     cell::{Cell, RefCell},

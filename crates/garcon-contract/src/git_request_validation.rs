@@ -1,4 +1,4 @@
-//! Validation of Git requests, shared with
+//! Validation of Git and GitHub requests, shared with
 //! `contract/git-request-validation.ts`.
 
 use std::sync::LazyLock;

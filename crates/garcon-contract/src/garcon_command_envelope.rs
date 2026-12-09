@@ -1,5 +1,5 @@
-//! The Garcon command envelope, shared with
-//! `contract/garcon-command-envelope.ts`.
+//! The Garcon command envelope and the scanning of command spans in message
+//! text, shared with `contract/garcon-command-envelope.ts`.
 
 use std::borrow::Cow;
 use std::collections::HashMap;

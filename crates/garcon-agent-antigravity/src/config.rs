@@ -1,4 +1,5 @@
-//! Antigravity configuration: the binary, auth methods, and shutdown.
+//! Antigravity configuration: the binary, API key, auth method, child
+//! environment, and launch errors.
 
 use std::{collections::BTreeMap, error::Error, ffi::OsStr, io, path::PathBuf, rc::Rc};
 

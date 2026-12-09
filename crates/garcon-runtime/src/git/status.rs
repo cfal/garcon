@@ -1,4 +1,4 @@
-//! Git status, refs, and commits.
+//! Git status, branches, refs, staging, commits, and remote sync.
 
 #[cfg(test)]
 mod tests;

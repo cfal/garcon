@@ -1,4 +1,5 @@
-//! Materializes attachments as temporary files on the executor.
+//! Materializes attachments as temporary files on the executor and references
+//! them in the prompt.
 
 use std::{borrow::Cow, cell::RefCell, future::Future};
 

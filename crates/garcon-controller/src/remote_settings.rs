@@ -1,4 +1,5 @@
-//! Builds the controller's public settings snapshot.
+//! Builds the controller's public settings snapshot and serves app settings
+//! host operations.
 
 use std::rc::Rc;
 

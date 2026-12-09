@@ -1,4 +1,4 @@
-//! The execution facet of the shell integration.
+//! The execution, producer, and permission facets of the shell integration.
 
 use std::{
     cell::{Cell, RefCell},

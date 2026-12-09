@@ -1,4 +1,4 @@
-//! Executor startup arguments.
+//! Executor startup: parses arguments and environment and runs the worker.
 
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};

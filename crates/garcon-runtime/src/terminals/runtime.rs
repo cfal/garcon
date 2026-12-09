@@ -1,4 +1,4 @@
-//! The terminal runtime of the executor process.
+//! The executor process's terminal runtime and the terminal service it exposes.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;

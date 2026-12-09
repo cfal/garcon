@@ -1,4 +1,4 @@
-//! Discovers OpenCode models.
+//! Discovers OpenCode models and resolves their thinking variants.
 
 use std::{
     cell::{Cell, RefCell},

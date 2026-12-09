@@ -1,4 +1,5 @@
-//! The files a review document registers, from the workbench or a tree diff.
+//! Registers, leases, caches, and evicts Git review documents and their loaded
+//! patch bodies.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

@@ -1,5 +1,6 @@
-//! The RPC reply journal, which holds replies to journaled calls until they are
-//! delivered to the session that made them.
+//! The RPC reply journal, which tracks received call sequence numbers and
+//! retains replies to journaled calls across session replacement until a
+//! reconciled session acknowledges them.
 
 use std::cell::RefCell;
 use std::collections::HashSet;

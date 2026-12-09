@@ -1,5 +1,5 @@
-//! Serves the SPA's static assets: the `/_app/*`, `/icons/*`, and
-//! `/service-worker.js` routes.
+//! Serves the SPA: its shell, its manifest, and the static assets under
+//! `/_app/*`, `/icons/*`, and `/service-worker.js`.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;

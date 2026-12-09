@@ -1,4 +1,4 @@
-//! Observes the working tree and index of a repository.
+//! Observes and fingerprints the working tree and index of a repository.
 
 use std::cell::RefCell;
 use std::convert::Infallible;

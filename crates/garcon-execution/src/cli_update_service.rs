@@ -1,4 +1,4 @@
-//! Reads agent CLI update statuses across executors and starts updates.
+//! Reads agent CLI update statuses on an executor and starts updates.
 
 use std::rc::Rc;
 

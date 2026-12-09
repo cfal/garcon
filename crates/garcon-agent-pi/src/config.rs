@@ -1,4 +1,5 @@
-//! Pi configuration: the binary and the agent directory override.
+//! Pi configuration: the binary, the agent and session directory overrides, and
+//! the home directory.
 
 use std::rc::Rc;
 

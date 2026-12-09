@@ -1,4 +1,5 @@
-//! Adapts runtime events to the producer contract for each operation.
+//! Adapts a runtime to the execution, producer, permission, and admission
+//! facets, publishing its events for each operation.
 
 use std::{
     cell::{Cell, RefCell},

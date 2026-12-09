@@ -1,4 +1,5 @@
-//! Preambles and their limits, shared with `contract/preambles.ts`.
+//! Preambles: definitions, scopes, chat selections, mutation requests, and
+//! limits, shared with `contract/preambles.ts`.
 
 use std::{collections::HashSet, fmt, sync::LazyLock};
 

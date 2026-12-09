@@ -1,4 +1,5 @@
-//! Chat boards and their limits, shared with `contract/chat-boards.ts`.
+//! Chat boards, their requests, and their limits, shared with
+//! `contract/chat-boards.ts`.
 
 use std::sync::LazyLock;
 

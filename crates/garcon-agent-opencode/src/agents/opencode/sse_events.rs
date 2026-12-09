@@ -1,4 +1,4 @@
-//! Events of the OpenCode server-sent event stream.
+//! Reads OpenCode's server-sent event stream and classifies its events.
 
 use std::{collections::VecDeque, error::Error};
 

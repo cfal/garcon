@@ -1,4 +1,5 @@
-//! Parses attachment data URLs and their media types.
+//! Attachment helpers: data URL parsing, media type classification, and inline
+//! text and document content.
 
 use std::borrow::Cow;
 

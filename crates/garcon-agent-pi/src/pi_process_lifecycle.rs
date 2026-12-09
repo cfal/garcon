@@ -1,4 +1,4 @@
-//! Supervises a Pi process and reports its exit.
+//! Supervises and terminates a Pi process and reports its exit.
 
 use std::cell::Cell;
 use std::io;

@@ -1,4 +1,5 @@
-//! App settings, shared with `contract/settings.ts`.
+//! App settings: UI, generation, notification, path, and feature settings,
+//! their effective values, and patches, shared with `contract/settings.ts`.
 
 use garcon_js::{OptionalNullable, trim, utf16};
 use indexmap::IndexMap;

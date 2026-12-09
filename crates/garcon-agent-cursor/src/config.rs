@@ -1,4 +1,4 @@
-//! Cursor configuration: the binary and the API key.
+//! Cursor configuration: the binary, the API key, and shutdown.
 
 use std::rc::Rc;
 

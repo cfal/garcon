@@ -1,4 +1,4 @@
-//! Reads usage summaries across executors.
+//! Reads an executor's usage summary across its agents.
 
 use std::{error::Error, future::pending, rc::Rc, time::Duration};
 

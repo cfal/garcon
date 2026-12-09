@@ -1,4 +1,5 @@
-//! The Antigravity ACP policy: modes, prompts, and model selection.
+//! The Antigravity ACP policy: modes, prompts, model selection, native paths,
+//! and steering.
 
 use std::rc::Rc;
 

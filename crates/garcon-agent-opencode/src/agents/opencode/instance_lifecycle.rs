@@ -1,4 +1,5 @@
-//! The lifecycle of an OpenCode server instance and its termination.
+//! The lifecycle of an OpenCode server instance: creation tracking and
+//! termination.
 
 use std::{cell::RefCell, rc::Rc};
 

@@ -1,4 +1,5 @@
-//! Terminal sessions, requests, and limits, shared with `contract/terminal.ts`.
+//! Terminal metadata, requests, stream messages, output chunks, and limits,
+//! shared with `contract/terminal.ts`.
 
 use std::fmt;
 use std::sync::LazyLock;

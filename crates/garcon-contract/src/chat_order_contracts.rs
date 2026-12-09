@@ -1,4 +1,4 @@
-//! Persisted chat order groups and reorder requests, shared with
+//! Persisted chat order groups and reorder and sort requests, shared with
 //! `contract/chat-order-contracts.ts`.
 
 use garcon_js::trim;
