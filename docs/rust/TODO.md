@@ -18,9 +18,6 @@ Native table tests now hold their expected outcomes directly; recorder
 manifests, overlays, and unused inputs are gone. Pure specification checks
 use frozen Rust assertions; live client and wire peers still use Bun.
 
-- Replace `garcon_js::timer_delay` and its JavaScript 32-bit and NaN
-  `setTimeout` clamping with typed `Duration`s at the remaining callers
-  (`single_query_control.rs` and `git/run.rs`).
 - Remove the roughly 25 to 30 `microtask_hop`s that only match port-era
   scheduler timing. Use held barriers to prove ADR-033 order and shutdown
   ownership still hold.
@@ -28,9 +25,13 @@ use frozen Rust assertions; live client and wire peers still use Bun.
 - Replace hard-coded JavaScript engine diagnostics with native errors where
   the public contract permits it.
 - Replace byte-level lone-surrogate rewriting and the second parse with
-  one documented boundary policy. Move ISO-only callers off the 512-line
-  JavaScript date parser and use ordinary ordering where sorting is not
-  human-facing.
+  one documented boundary policy. Audit the `garcon-ledger` callers of the
+  512-line JavaScript date parser for a move to
+  `garcon_js::parse_iso_timestamp`, as the other ISO-only callers have
+  made, and use ordinary ordering where sorting is not human-facing.
+  Callers whose corpora or external formats need `Date.parse` keep it:
+  provider history and usage files, HTTP dates, search filters, chat
+  ordering, and the canvas, preamble, CLI-update and file-tree validators.
 - Remove stale `//! Ports ...` comments.
 
 ## Platforms and Profile-Guided Performance

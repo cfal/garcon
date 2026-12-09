@@ -44,3 +44,8 @@ pub mod user_shell;
 pub mod workspace_lease;
 
 pub use keyed_lock::KeyedLock;
+
+/// Whether the workspace was compiled with `opt-level = 0`. Test latency
+/// bounds read this rather than `cfg!(debug_assertions)`, which the optimized
+/// `ci-test` profile also enables.
+pub const UNOPTIMIZED_BUILD: bool = matches!(env!("GARCON_OPT_LEVEL").as_bytes(), b"0");

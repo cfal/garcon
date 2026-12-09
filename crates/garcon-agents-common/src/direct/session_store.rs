@@ -19,7 +19,7 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_interface::transcript::AgentNativeSessionRef;
 use garcon_js::clock::{Clock, SystemClock};
 use garcon_js::path::native;
-use garcon_js::{date_parse::date_parse, json, to_iso_string, trim};
+use garcon_js::{json, parse_iso_timestamp, to_iso_string, trim};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, value::RawValue};
 use tokio::fs::{self, File, OpenOptions};
@@ -605,7 +605,7 @@ fn require_timestamp<'a>(
 }
 
 fn require_timestamp_str<'a>(value: &'a str, field: &str) -> ExecutorResult<&'a str> {
-    if date_parse(value)
+    if parse_iso_timestamp(value)
         .and_then(|epoch| to_iso_string(epoch).ok())
         .as_deref()
         != Some(value)

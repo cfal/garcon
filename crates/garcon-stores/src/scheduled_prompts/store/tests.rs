@@ -59,7 +59,7 @@ impl Step {
                 include_current_minute,
             } => serde_json::to_value(
                 store
-                    .reconcile_missed(date_parse(&at).unwrap(), include_current_minute)
+                    .reconcile_missed(parse_iso_timestamp(&at).unwrap(), include_current_minute)
                     .await?,
             )?,
             Self::Create { prompt, revision } => {
@@ -656,7 +656,10 @@ async fn drops_missed_one_offs_and_advances_recurring_prompts_without_replay() {
         .unwrap();
 
     let result = store
-        .reconcile_missed(date_parse("2030-01-01T14:30:00.000Z").unwrap(), false)
+        .reconcile_missed(
+            parse_iso_timestamp("2030-01-01T14:30:00.000Z").unwrap(),
+            false,
+        )
         .await
         .unwrap();
 
@@ -684,7 +687,10 @@ async fn counts_missed_occurrences_exactly_when_the_downtime_is_a_whole_number_o
         .unwrap();
 
     let result = store
-        .reconcile_missed(date_parse("2030-01-01T13:00:00.000Z").unwrap(), false)
+        .reconcile_missed(
+            parse_iso_timestamp("2030-01-01T13:00:00.000Z").unwrap(),
+            false,
+        )
         .await
         .unwrap();
 

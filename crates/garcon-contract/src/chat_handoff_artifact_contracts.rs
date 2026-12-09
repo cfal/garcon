@@ -1,7 +1,10 @@
 //! Ports `contract/chat-handoff-artifact-contracts.ts`.
 
 use garcon_js::{
-    clock::to_iso_string, date_parse::date_parse, is_safe_integer, json::as_number, utf16,
+    clock::{parse_iso_timestamp, to_iso_string},
+    is_safe_integer,
+    json::as_number,
+    utf16,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -246,7 +249,7 @@ fn canonical_timestamp<'a>(value: &'a Value, field: &str) -> Result<&'a str, Err
     value
         .as_str()
         .filter(|s| {
-            date_parse(s)
+            parse_iso_timestamp(s)
                 .and_then(|epoch| to_iso_string(epoch).ok())
                 .as_deref()
                 == Some(*s)
