@@ -253,6 +253,7 @@
 	"chat_window_preview": "Chat preview for {title}",
 	"chat_window_untitled": "Untitled",
 	"chat_agent_owner_on_executor": "{agent} on {executor}",
+	"chat_agent_owner_in_folder": "{agent} in {folder}",
 	"chat_code_block_copied": "Copied",
 	"chat_code_block_copy": "Copy",
 	"chat_composer_add_attachment": "Add attachment",

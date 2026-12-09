@@ -64,8 +64,17 @@ describe('effective agent owner', () => {
 
 	it('names the executor only when it differs from the chat', () => {
 		expect(agentOwnerLabel(codex, null, sources)).toBe('Agent codex');
-		expect(agentOwnerLabel(amp, 'local', sources)).toBe(
+		expect(agentOwnerLabel(amp, current, sources)).toBe(
 			m.chat_agent_owner_on_executor({ agent: 'Agent amp', executor: `Executor ${remote}` }),
 		);
+	});
+
+	it('preserves a folder-only handoff after removing the previous switch', () => {
+		const live = { ...current, projectPath: '/workspace/source' };
+		const destination = { ...claude, projectPath: '/workspace/destination' };
+		const returned = entry('return', destination);
+		expect([...queuedOwnerSwitches([returned], live)]).toEqual([['return', destination]]);
+		expect(canSteerQueuedEntry(returned, live)).toBe(false);
+		expect(agentOwnerLabel(destination, live, sources)).toBe('Agent claude in /workspace/destination');
 	});
 });

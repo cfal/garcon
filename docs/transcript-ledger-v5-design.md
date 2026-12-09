@@ -2458,8 +2458,10 @@ are reported on dispatch without reverting the committed target. When busy, a
 composer pick is attached to the next submission instead of committing immediately. Accepting the first queued switch pins existing
 entries to the durable owner and pins the new entry to the destination. Further
 entries inherit the queue tail, so deleting or reordering entries cannot
-retarget them. Without a queued switch, ordinary entries inherit the durable
-owner and omit explicit owner metadata.
+retarget their integration, executor or folder. A queued handoff returning to
+the current integration and executor still moves to its pinned folder if that
+folder differs from the current one. Without a queued switch, ordinary entries
+inherit the durable owner and omit explicit owner metadata.
 On reaching the head, an entry for another owner causes the drain to yield
 and commit the same promptless handoff under the chat mutation lock and
 transcript-snapshot reservation. The entry stays queued until that succeeds.

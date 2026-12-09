@@ -8,6 +8,11 @@ export interface AgentOwnerLocation extends AgentOwnerIdentity {
 	projectPath?: string;
 }
 
+export function isSameAgentDestination(left: AgentOwnerLocation, right: AgentOwnerLocation): boolean {
+	return isSameAgentOwner(left, right) &&
+		(!left.projectPath || !right.projectPath || left.projectPath === right.projectPath);
+}
+
 interface AgentOwnerLabelSources {
 	catalogs: { forExecutor(executorId: string): { getAgentLabel(agentId: string): string } };
 	executors: { label(executorId: string): string };
@@ -32,32 +37,36 @@ export function effectiveTailOwner(
 // current owner for the first, to the owner it switches the chat to.
 export function queuedOwnerSwitches(
 	entries: readonly QueueEntry[],
-	current: AgentOwnerIdentity,
+	current: AgentOwnerLocation,
 ): ReadonlyMap<string, QueueEntryOwner> {
 	const switches = new Map<string, QueueEntryOwner>();
 	let previous = current;
 	for (const entry of entries) {
 		if (!entry.owner) continue;
-		if (!isSameAgentOwner(entry.owner, previous)) switches.set(entry.id, entry.owner);
+		if (!isSameAgentDestination(entry.owner, previous)) switches.set(entry.id, entry.owner);
 		previous = entry.owner;
 	}
 	return switches;
 }
 
 // Steering reaches the current owner's turn, so only entries pinned to it may steer.
-export function canSteerQueuedEntry(entry: QueueEntry, current: AgentOwnerIdentity): boolean {
-	return !entry.owner || isSameAgentOwner(entry.owner, current);
+export function canSteerQueuedEntry(entry: QueueEntry, current: AgentOwnerLocation): boolean {
+	return !entry.owner || isSameAgentDestination(entry.owner, current);
 }
 
 // Names the executor only when it differs from the chat's current one, so a same-executor
 // agent change reads as just the agent.
 export function agentOwnerLabel(
-	owner: AgentOwnerIdentity,
-	currentExecutorId: string | null | undefined,
+	owner: AgentOwnerLocation,
+	current: AgentOwnerLocation | null | undefined,
 	sources: AgentOwnerLabelSources,
 ): string {
 	const executorId = effectiveExecutorId(owner.executorId);
 	const agent = sources.catalogs.forExecutor(executorId).getAgentLabel(owner.agentId);
-	if (executorId === effectiveExecutorId(currentExecutorId)) return agent;
+	if (executorId === effectiveExecutorId(current?.executorId)) {
+		return current && owner.projectPath && current.projectPath !== owner.projectPath
+			? m.chat_agent_owner_in_folder({ agent, folder: owner.projectPath })
+			: agent;
+	}
 	return m.chat_agent_owner_on_executor({ agent, executor: sources.executors.label(executorId) });
 }
