@@ -5,7 +5,6 @@ use std::{cell::RefCell, rc::Rc};
 use async_trait::async_trait;
 use garcon_agents_common::{
     execution::{
-        admission::assert_execution_open,
         control_adapters::RuntimeSteering,
         runtime_events::{
             AgentRuntimeEvent, AgentRuntimeExecution, AgentRuntimeExecutionContext,
@@ -40,7 +39,6 @@ impl AgentRuntimeExecution for AmpExecution {
         request: AgentRuntimeStartRequest,
         publish: AgentRuntimePublisher,
     ) -> ExecutorResult<AgentEstablishedSession> {
-        assert_execution_open(request.context.admission.as_ref())?;
         let seed = request
             .carried_context
             .as_ref()

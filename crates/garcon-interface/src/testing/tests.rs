@@ -4,7 +4,7 @@ use std::{
 };
 
 use crate::{
-    execution::AgentRunningSession,
+    execution::{AgentExecutionAdmission, AgentRunningSession},
     execution_v5::{
         AgentExecutionHandle, AgentExecutionKind, AgentExecutionV5, AgentResumeRequestV5,
         AgentStartRequestV5,
@@ -51,6 +51,14 @@ struct TestAgent {
     migrations: Cell<u32>,
     second_migration_values: Option<Opaque>,
     patch_values: Option<Opaque>,
+    admission: AdmissionHandling,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum AdmissionHandling {
+    Honours,
+    Ignores,
+    FailsForAnotherReason,
 }
 
 impl TestAgent {
@@ -101,6 +109,28 @@ impl AgentExecutionV5 for TestAgent {
         _options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         Ok(self.handle())
+    }
+    async fn start_with_admission(
+        &self,
+        request: AgentStartRequestV5,
+        options: Option<ExecutorCallOptions>,
+        admission: Option<Rc<dyn AgentExecutionAdmission>>,
+    ) -> ExecutorResult<AgentExecutionHandle> {
+        self.calls.borrow_mut().push("execute");
+        match self.admission {
+            AdmissionHandling::FailsForAnotherReason => {
+                return Err("Synthetic launch failure".into());
+            }
+            AdmissionHandling::Honours => {
+                if let Some(admission) =
+                    admission.filter(|admission| admission.signal().is_cancelled())
+                {
+                    return Err(admission.abort_reason().unwrap_or_default().into());
+                }
+            }
+            AdmissionHandling::Ignores => {}
+        }
+        AgentExecutionV5::start(self, request, options).await
     }
     async fn resume(
         &self,
@@ -262,6 +292,7 @@ fn fixture(
         settings_descriptors: Vec::new(),
         second_migration_values: None,
         patch_values: None,
+        admission: AdmissionHandling::Honours,
     };
     configure(&mut agent);
     let agent = Rc::new(agent);
@@ -431,7 +462,7 @@ fn awaits_a_remote_snapshot_before_stopping_the_integration() {
         checking.await.unwrap();
         assert_eq!(
             *agent.calls.borrow(),
-            ["start", "start", "snapshot", "stop", "stop"]
+            ["start", "start", "snapshot", "execute", "stop", "stop"]
         );
     });
 }
@@ -460,6 +491,34 @@ fn rejects_malformed_or_duplicate_running_session_snapshots() {
             "Agent integration other returned an invalid running session snapshot"
         );
     }
+}
+
+#[test]
+fn rejects_an_integration_that_starts_despite_a_cancelled_admission() {
+    let (integration, agent) = fixture(Snapshot::Ready(Vec::new()), |agent| {
+        agent.admission = AdmissionHandling::Ignores;
+    });
+    let error = block_on(run_agent_integration_conformance(options(&integration))).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Agent integration other started an execution whose admission was cancelled"
+    );
+    assert_eq!(
+        *agent.calls.borrow(),
+        ["start", "start", "snapshot", "execute", "stop", "stop"]
+    );
+}
+
+#[test]
+fn rejects_an_integration_that_refuses_a_cancelled_admission_for_another_reason() {
+    let (integration, _) = fixture(Snapshot::Ready(Vec::new()), |agent| {
+        agent.admission = AdmissionHandling::FailsForAnotherReason;
+    });
+    let error = block_on(run_agent_integration_conformance(options(&integration))).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Agent integration other refused a cancelled admission for another reason: Synthetic launch failure"
+    );
 }
 
 #[test]
