@@ -210,14 +210,14 @@ impl BrowserSockets {
     pub(super) fn begin_upgrade(
         self: &Rc<Self>,
         upgrade: OnUpgrade,
-        extension: Option<&'static str>,
+        deflate: bool,
         reservation: Reservation,
         principal: BrowserPrincipal,
     ) {
         let sockets = Rc::clone(self);
         self.tasks.spawn_local(async move {
             sockets
-                .accept(upgrade, extension, reservation, principal)
+                .accept(upgrade, deflate, reservation, principal)
                 .await;
         });
     }
@@ -225,7 +225,7 @@ impl BrowserSockets {
     async fn accept(
         &self,
         upgrade: OnUpgrade,
-        extension: Option<&'static str>,
+        deflate: bool,
         reservation: Reservation,
         principal: BrowserPrincipal,
     ) {
@@ -239,7 +239,7 @@ impl BrowserSockets {
         };
         let transport = match BrowserTransport::new(
             TokioIo::new(socket),
-            extension,
+            deflate,
             self.options.limits.shared_message_bytes,
             self.options.limits.shared_backpressure_bytes,
         ) {
@@ -555,6 +555,7 @@ mod tests {
     #[derive(Default)]
     struct Echo {
         burst_finished: Cell<bool>,
+        sockets: RefCell<std::rc::Weak<BrowserSockets>>,
     }
 
     #[async_trait::async_trait(?Send)]
@@ -583,6 +584,15 @@ mod tests {
                         b"waiting"
                     };
                     peer.send(Bytes::from_static(state));
+                }
+                request if request.starts_with(b"fixture-broadcast:") => {
+                    let messages: Vec<(String, usize)> =
+                        json::from_slice(&request[b"fixture-broadcast:".len()..]).unwrap();
+                    let sockets = self.sockets.borrow().upgrade().unwrap();
+                    for (text, count) in messages {
+                        sockets.publish(CHAT_TOPIC, &Bytes::from(text.repeat(count)));
+                    }
+                    peer.send(Bytes::from_static(b"fixture-broadcast-sent"));
                 }
                 _ => {
                     peer.send(bytes);
@@ -617,14 +627,12 @@ mod tests {
             max_clients: usize,
             writer: Rc<dyn AuthWriter>,
         ) -> Self {
-            Self::with_primary(
-                auth_disabled,
-                base_path,
-                max_clients,
-                writer,
-                Rc::new(Echo::default()),
-            )
-            .await
+            let echo = Rc::new(Echo::default());
+            let fixture =
+                Self::with_primary(auth_disabled, base_path, max_clients, writer, echo.clone())
+                    .await;
+            *echo.sockets.borrow_mut() = Rc::downgrade(&fixture.sockets);
+            fixture
         }
 
         async fn with_primary(
@@ -1291,7 +1299,7 @@ mod tests {
                     .try_reserve(Uuid::new_v4())
                     .unwrap();
                 let (server, mut client) = tokio::io::duplex(8);
-                let transport = BrowserTransport::new(server, None, 1024, 1024).unwrap();
+                let transport = BrowserTransport::new(server, false, 1024, 1024).unwrap();
                 let sockets = fixture.sockets.clone();
                 let driver = tokio::task::spawn_local(async move {
                     sockets
@@ -1427,7 +1435,7 @@ mod tests {
                         open: open.clone(),
                         waiting: waiting.clone(),
                     },
-                    None,
+                    false,
                     1024,
                     1024,
                 )
@@ -1561,7 +1569,7 @@ mod tests {
                 let (server, mut client) = tokio::io::duplex(128);
                 let burst = [client_frame(1, b"first"), client_frame(1, b"second")].concat();
                 client.write_all(&burst).await.unwrap();
-                let transport = BrowserTransport::new(server, None, 1024, 1024).unwrap();
+                let transport = BrowserTransport::new(server, false, 1024, 1024).unwrap();
                 let sockets = fixture.sockets.clone();
                 let driver = tokio::task::spawn_local(async move {
                     sockets
@@ -1591,7 +1599,7 @@ mod tests {
 
         let (server, mut client) = tokio::io::duplex(128);
         client.write_all(&client_frame(1, b"first")).await.unwrap();
-        let transport = BrowserTransport::new(server, None, 1024, 1024).unwrap();
+        let transport = BrowserTransport::new(server, false, 1024, 1024).unwrap();
         let mut cx = Context::from_waker(Waker::noop());
         assert!(matches!(
             transport.poll_frame(&mut cx),
@@ -1614,7 +1622,7 @@ mod tests {
         let wire = client_frame(1, &body);
         let (server, mut client) = tokio::io::duplex(wire.len());
         client.write_all(&wire).await.unwrap();
-        let transport = BrowserTransport::new(server, None, 64 * 1024, 1024).unwrap();
+        let transport = BrowserTransport::new(server, false, 64 * 1024, 1024).unwrap();
         assert!(matches!(
             transport.poll_frame(&mut Context::from_waker(Waker::noop())),
             Poll::Ready(Ok(BrowserRead::Frame(frame))) if frame.payload().as_ref() == body.as_slice()
@@ -1664,7 +1672,7 @@ mod tests {
                         poller,
                     };
                     let socket = tokio::io::join(reads, tokio::io::sink());
-                    let transport = BrowserTransport::new(socket, None, 1024, 1024).unwrap();
+                    let transport = BrowserTransport::new(socket, false, 1024, 1024).unwrap();
                     async move {
                         sockets
                             .open_transport(transport, reservation, BrowserPrincipal::Local)
@@ -1849,7 +1857,7 @@ mod tests {
                 let missing_upgrade = hyper::upgrade::on(browser_upgrade_request(None));
                 fixture
                     .sockets
-                    .accept(missing_upgrade, None, reservation, BrowserPrincipal::Local)
+                    .accept(missing_upgrade, false, reservation, BrowserPrincipal::Local)
                     .await;
                 assert!(
                     fixture
@@ -2007,7 +2015,7 @@ mod tests {
                     .unwrap();
                 fixture.revoke(&claims).await.unwrap();
                 let (server, mut client) = tokio::io::duplex(1024);
-                let transport = BrowserTransport::new(server, None, 1024, 1024).unwrap();
+                let transport = BrowserTransport::new(server, false, 1024, 1024).unwrap();
                 tokio::time::timeout(
                     Duration::from_secs(3),
                     fixture.sockets.open_transport(
@@ -2050,7 +2058,7 @@ mod tests {
             ).await.unwrap();
 
             let (server, mut client) = tokio::io::duplex(1024);
-            let transport = BrowserTransport::new(server, None, 1024, 1024).unwrap();
+            let transport = BrowserTransport::new(server, false, 1024, 1024).unwrap();
             tokio::time::timeout(Duration::from_secs(3), fixture.sockets.open_transport(
                 transport, reservation, BrowserPrincipal::Authenticated(old),
             )).await.unwrap();
@@ -2131,7 +2139,7 @@ mod tests {
                         writer.armed.set(true);
                         assert!(fixture.revoke(&claims).await.is_err());
                         let (server, mut client) = tokio::io::duplex(1024);
-                        let transport = BrowserTransport::new(server, None, 1024, 1024).unwrap();
+                        let transport = BrowserTransport::new(server, false, 1024, 1024).unwrap();
                         tokio::time::timeout(
                             Duration::from_secs(3),
                             fixture.sockets.open_transport(
