@@ -1056,3 +1056,56 @@ fn controller_queries_match_the_original() {
         ))
     });
 }
+
+#[tokio::test]
+async fn status_listeners_may_query_and_resubscribe_while_a_status_is_announced() {
+    LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                let f = Fixture::new(&[]);
+                let weak = Rc::downgrade(&f.controller);
+                let seen = Rc::new(RefCell::new(Vec::new()));
+                let later = Rc::new(RefCell::new(Vec::new()));
+                let added = Rc::new(RefCell::new(Vec::<Subscription>::new()));
+                let own = Rc::new(RefCell::new(None));
+                own.replace(Some(f.controller.on_status_changed(Rc::new({
+                    let (seen, later) = (seen.clone(), later.clone());
+                    let (added, own) = (added.clone(), own.clone());
+                    move |status: &TranscriptSearchStatusV1| {
+                        let controller = weak.upgrade().unwrap();
+                        controller.query_stats();
+                        seen.borrow_mut()
+                            .push((status.phase, controller.status() == *status));
+                        added
+                            .borrow_mut()
+                            .push(controller.on_status_changed(Rc::new({
+                                let later = later.clone();
+                                move |status: &TranscriptSearchStatusV1| {
+                                    later.borrow_mut().push(status.phase);
+                                }
+                            })));
+                        drop(own.borrow_mut().take());
+                    }
+                }))));
+
+                f.controller.initialize(true).await.unwrap();
+                while seen.borrow().is_empty() {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+
+                let first = seen.borrow()[0].0;
+                assert_eq!(*seen.borrow(), [(first, true)]);
+                assert_eq!(
+                    later.borrow().first(),
+                    Some(&first),
+                    "a listener added during the announcement hears the same status"
+                );
+                added.borrow_mut().clear();
+                f.controller.close(CLOSE_TIMEOUT).await.unwrap();
+                assert_eq!(seen.borrow().len(), 1, "the listener removed itself");
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}

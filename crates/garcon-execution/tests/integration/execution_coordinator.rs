@@ -3374,3 +3374,52 @@ async fn an_unpolled_control_run_release_still_releases_the_reservation() {
         "the backstop releases the reservation when its task never runs"
     );
 }
+
+#[tokio::test]
+async fn an_idle_listener_may_query_and_reserve_the_chat_it_was_told_about() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, _ports) = fixture("reentrant-idle");
+            let weak = Rc::downgrade(&execution);
+            let started = Rc::new(RefCell::new(Vec::new()));
+            let _started = execution.on_turn_started({
+                let (weak, started) = (weak.clone(), started.clone());
+                move |chat, run| {
+                    let owns = weak.upgrade().unwrap().owns_execution(chat);
+                    started
+                        .borrow_mut()
+                        .push((chat.to_owned(), run.to_owned(), owns));
+                    Ok(())
+                }
+            });
+            let reserved = Rc::new(RefCell::new(None));
+            let _idle = execution.on_chat_idle({
+                let reserved = reserved.clone();
+                let once = Cell::new(false);
+                move |chat| {
+                    if once.replace(true) {
+                        return Ok(());
+                    }
+                    let execution = weak.upgrade().unwrap();
+                    assert!(!execution.owns_execution(chat));
+                    let reservation =
+                        execution.reserve_direct_turn(chat, &identity("reentrant"))?;
+                    reserved.replace(Some(reservation));
+                    Ok(())
+                }
+            });
+
+            execution.check_chat_idle(CHAT).await.unwrap();
+
+            assert!(execution.owns_execution(CHAT));
+            assert_eq!(
+                *started.borrow(),
+                [(CHAT.to_owned(), "reentrant".to_owned(), true)]
+            );
+            let reservation = reserved.take().unwrap();
+            execution
+                .assert_direct_turn_reservation_active(&reservation)
+                .unwrap();
+        })
+        .await;
+}
