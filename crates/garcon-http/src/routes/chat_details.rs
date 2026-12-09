@@ -3,7 +3,7 @@ use std::rc::Rc;
 use async_trait::async_trait;
 use garcon_base::domain_error::DomainError;
 use garcon_chats::{
-    carryover::segments::carry_over_revision,
+    carryover::segments::{archived_logical_count, carry_over_revision},
     metadata_store::{ChatMetadata, MetadataIndex},
     registry_contracts::{CarryOverSegmentRef, ChatRegistryEntry},
     store::ChatRegistry,
@@ -39,7 +39,6 @@ pub struct ChatDetailsRoutes {
     pub registry: Rc<ChatRegistry>,
     pub metadata: Rc<MetadataIndex>,
     pub sources: Rc<dyn DescribeTranscriptSource>,
-    pub archived_logical_count: fn(&[CarryOverSegmentRef]) -> u64,
 }
 
 pub fn create_chat_details_routes(deps: &Rc<ChatDetailsRoutes>) -> RouteMap<Route> {
@@ -73,7 +72,7 @@ impl ChatDetailsRoutes {
             .sources
             .describe_transcript_source(&session, &chat_id)
             .await?;
-        let count = (self.archived_logical_count)(&session.carry_over_segments);
+        let count = archived_logical_count(&session.carry_over_segments);
         let response = project_details(chat_id.as_str(), &session, metadata, source, count);
         Ok(json_response(StatusCode::OK, &response)?)
     }

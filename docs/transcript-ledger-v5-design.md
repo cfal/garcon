@@ -7,8 +7,9 @@ session; explicit Reload imports its native history. A chat whose registry still
 holds carryover segments or a migration quarantine is refused with a typed
 transcript-unavailable error (history error code `CARRYOVER_NOT_IMPORTED`) that
 names Garcon 0.4.2, the last release that imports it, and its segment files are
-left untouched. The `legacyHistoryImport` facet, the frozen carryover segment
-store and its collector are removed. Section 11.1 is authoritative; older
+left untouched; an ownership transfer keeps those registry references, so
+nothing erases the pointer to them. The `legacyHistoryImport` facet, the frozen
+carryover segment store and its collector are removed. Section 11.1 is authoritative; older
 references to the legacy facet, frozen-prefix loading, and adoption source
 failures elsewhere in this document describe the removed design.
 

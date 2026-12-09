@@ -22,7 +22,7 @@ use garcon_chats::{
         AgentOwnershipJournal, OwnershipAgent, OwnershipAgentDirectory, OwnershipJournalOptions,
         OwnershipLedger,
     },
-    carryover::segments::{archived_logical_count, carry_over_revision},
+    carryover::segments::carry_over_revision,
     chat_id_allocator::ChatIdAllocator,
     chat_parent_mutation_service::ChatParentMutationService,
     chat_transient_feed::ChatTransientFeedStore,
@@ -356,7 +356,6 @@ pub(crate) async fn start_chat_surface(
         ports: ChatReadPorts {
             agents: execution.registry.clone(),
             directory: execution.directory.clone(),
-            archived_logical_count,
             execution: execution.queries.clone(),
             executors: execution.manager.clone(),
             notify_operational_notice,

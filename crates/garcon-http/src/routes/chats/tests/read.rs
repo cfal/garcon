@@ -1,4 +1,4 @@
-use garcon_chats::{metadata_store::AgentPreviewMetadata, registry_contracts::CarryOverSegmentRef};
+use garcon_chats::metadata_store::AgentPreviewMetadata;
 use garcon_interface::{resources::ExecutorResult, transcript::AgentTranscriptSourceLocation};
 use tokio::task::LocalSet;
 
@@ -213,11 +213,6 @@ async fn returns_provider_neutral_chat_metadata_as_a_flat_response() {
                 registry,
                 metadata,
                 sources: Rc::new(NativeSource),
-                archived_logical_count: |refs: &[CarryOverSegmentRef]| {
-                    assert_eq!(refs.len(), 1);
-                    assert_eq!(refs[0].visible_message_count, 7);
-                    8
-                },
             }));
             let path = "/api/v1/chats/details";
             let url = url::Url::parse(&format!("http://localhost{path}?chatId={A}&executorId=local")).unwrap();

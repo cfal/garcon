@@ -36,7 +36,7 @@ use garcon_chats::{
         OperationalNotice,
     },
     native_activity_page_reader::NativeActivityReaders,
-    registry_contracts::{CarryOverSegmentRef, ChatRegistryEntry},
+    registry_contracts::ChatRegistryEntry,
     store::{ChatRegistry, ChatRegistryOptions},
     token_fitting::client::TokenFittingWorker,
 };
@@ -260,7 +260,6 @@ impl TranscriptStorage {
 pub(crate) struct ChatReadPorts {
     pub agents: Rc<AgentRegistry>,
     pub directory: Rc<AgentDirectory>,
-    pub archived_logical_count: fn(&[CarryOverSegmentRef]) -> u64,
     pub execution: Rc<dyn ChatExecutionQueries>,
     pub executors: Rc<ExecutorManager>,
     pub notify_operational_notice: Rc<OperationalNotice>,
@@ -442,7 +441,6 @@ impl ChatReadStartup {
                 registry: self.registry.clone(),
                 metadata: metadata.clone(),
                 sources: Rc::new(RegistrySources(self.ports.agents)),
-                archived_logical_count: self.ports.archived_logical_count,
             })),
             &create_chat_snapshot_routes(&Rc::new(ChatSnapshotRoutes {
                 summaries: projector.clone(),
