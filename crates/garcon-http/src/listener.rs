@@ -273,6 +273,15 @@ impl Listener {
     }
 }
 
+/// Returns the instant `after` past `from` if a Tokio timer can wait for it.
+/// Tokio rounds a deadline up by just under a millisecond without checking for
+/// overflow, so an instant within a millisecond of the clock's range is treated
+/// as never reached.
+pub(crate) fn timer_deadline(from: Instant, after: Duration) -> Option<Instant> {
+    from.checked_add(after)
+        .filter(|deadline| deadline.checked_add(Duration::from_millis(1)).is_some())
+}
+
 struct ConnectionIdle {
     timeout: Duration,
     start: Instant,
@@ -289,16 +298,16 @@ impl ConnectionIdle {
                 .elapsed()
                 .saturating_add(self.timeout)
                 .as_millis();
-            self.deadline_millis
-                .store(u64::try_from(millis).unwrap_or(u64::MAX), Ordering::Relaxed);
+            // Zero means disabled, so a sub-millisecond timeout still arms one millisecond.
+            let millis = u64::try_from(millis).unwrap_or(u64::MAX).max(1);
+            self.deadline_millis.store(millis, Ordering::Relaxed);
         }
     }
 
     fn deadline(&self) -> Option<Instant> {
         let millis = self.deadline_millis.load(Ordering::Relaxed);
-        // A deadline past the clock's range never expires.
         (millis != 0)
-            .then(|| self.start.checked_add(Duration::from_millis(millis)))
+            .then(|| timer_deadline(self.start, Duration::from_millis(millis)))
             .flatten()
     }
 
@@ -773,6 +782,38 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(listener.idle_timeout, Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_deadline_within_a_millisecond_of_the_clock_range_is_never_reached() {
+        let now = Instant::now();
+        let (mut low, mut high) = (Duration::ZERO, Duration::MAX);
+        while high - low > Duration::from_nanos(1) {
+            let middle = low + (high - low) / 2;
+            if now.checked_add(middle).is_some() {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        assert_eq!(timer_deadline(now, low), None);
+        assert_eq!(
+            timer_deadline(now, low - Duration::from_nanos(999_999)),
+            None
+        );
+        assert!(timer_deadline(now, low - Duration::from_millis(1)).is_some());
+    }
+
+    #[tokio::test]
+    async fn a_sub_millisecond_idle_timeout_still_arms_a_deadline() {
+        let idle = ConnectionIdle {
+            timeout: Duration::from_nanos(1),
+            start: Instant::now(),
+            deadline_millis: AtomicU64::new(0),
+        };
+        idle.reset();
+        assert_ne!(idle.deadline_millis.load(Ordering::Relaxed), 0);
+        assert!(idle.deadline().is_some());
     }
 
     #[tokio::test]

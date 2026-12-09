@@ -25,6 +25,7 @@ use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 use yawc::OpCode;
 
+use crate::listener::timer_deadline;
 use crate::terminal_controller::TerminalController;
 use crate::websocket_auth::{BrowserAuth, BrowserClose, BrowserPrincipal};
 use crate::websocket_capacity::{Reservation, WebSocketAdmissionController};
@@ -453,9 +454,8 @@ enum IdleAction {
 
 impl IdleTimer {
     fn new(timeout: Duration, input: Instant) -> Self {
-        let seconds = timeout.as_secs();
-        let enabled = seconds != 0;
-        let seconds = seconds.max(8);
+        let enabled = !timeout.is_zero();
+        let seconds = timeout.as_secs().max(8);
         let margin = if seconds >= 32 {
             16
         } else if seconds >= 16 {
@@ -468,8 +468,7 @@ impl IdleTimer {
         let ping_grace = Duration::from_secs(margin);
         Self {
             input,
-            // A deadline past the clock's range never expires.
-            deadline: enabled.then(|| input.checked_add(until_ping)).flatten(),
+            deadline: enabled.then(|| timer_deadline(input, until_ping)).flatten(),
             until_ping,
             ping_grace,
             pinged: false,
@@ -481,7 +480,7 @@ impl IdleTimer {
             self.input = input;
             self.deadline = self
                 .deadline
-                .and_then(|_| input.checked_add(self.until_ping));
+                .and_then(|_| timer_deadline(input, self.until_ping));
             self.pinged = false;
         }
     }
@@ -502,7 +501,7 @@ impl IdleTimer {
             return IdleAction::Terminate;
         }
         self.pinged = true;
-        self.deadline = Some(now + self.ping_grace);
+        self.deadline = timer_deadline(now, self.ping_grace);
         IdleAction::Ping
     }
 }
@@ -2190,6 +2189,16 @@ mod tests {
             IdleTimer::new(Duration::ZERO, started).tick(at(3600)),
             IdleAction::Wait
         );
+    }
+
+    #[test]
+    fn a_sub_second_idle_timeout_uses_the_eight_second_floor() {
+        let started = Instant::now();
+        let at = |seconds| started + Duration::from_secs(seconds);
+        let mut idle = IdleTimer::new(Duration::from_millis(500), started);
+        assert_eq!(idle.tick(at(3)), IdleAction::Wait);
+        assert_eq!(idle.tick(at(4)), IdleAction::Ping);
+        assert_eq!(idle.tick(at(8)), IdleAction::Terminate);
     }
 
     #[test]
