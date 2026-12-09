@@ -149,7 +149,7 @@ async fn mutate(
             {
                 return Ok(route_error(
                     message,
-                    400.0,
+                    StatusCode::BAD_REQUEST,
                     Some("ORDER_INVALID_INPUT"),
                     None,
                 ));
@@ -276,13 +276,13 @@ fn coerced_nonempty_string(value: &Value) -> String {
 }
 
 fn bad_request(message: &'static str) -> RouteResponse {
-    route_error(message, 400.0, None, None)
+    route_error(message, StatusCode::BAD_REQUEST, None, None)
 }
 
 fn not_found() -> RouteResponse {
     route_error(
         "Saved search not found",
-        404.0,
+        StatusCode::NOT_FOUND,
         Some(ErrorCode::SAVED_SEARCH_NOT_FOUND.as_str()),
         None,
     )

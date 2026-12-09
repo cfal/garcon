@@ -10,7 +10,7 @@ use bytes::Bytes;
 use garcon_base::{
     domain_error::{DomainError, as_domain_error},
     http_body::MalformedJsonError,
-    http_error::json_error,
+    http_error::{json_error, status_code},
     path_boundary::PROJECT_BOUNDARY_ERROR_CODE,
 };
 use garcon_chats::store::ChatRegistry;
@@ -412,10 +412,10 @@ fn tree_error(error: Box<dyn Error>) -> RouteResult {
     };
     Ok(json_error(
         &domain.message,
-        f64::from(domain.status),
+        status_code(domain.status),
         Some(code),
         Some(domain.retryable),
         None,
-    )?
+    )
     .map(Some))
 }

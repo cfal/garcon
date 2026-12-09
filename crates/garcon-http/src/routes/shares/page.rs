@@ -79,8 +79,13 @@ pub fn create_shared_page_routes(
                 .workspace_write(async move {
                     let token = token_from_path(url.path(), "/shared/llm/").unwrap_or_default();
                     let missing = || {
-                        no_store(route_error("Share not found", 404.0, None, None))
-                            .map(RouteBody::Buffered)
+                        no_store(route_error(
+                            "Share not found",
+                            StatusCode::NOT_FOUND,
+                            None,
+                            None,
+                        ))
+                        .map(RouteBody::Buffered)
                     };
                     handle_storage_error(plain_text(&share, &token, missing).await)
                 })

@@ -129,11 +129,11 @@ async fn update(
     let Some(original) = registry.get_chat(chat_id) else {
         return Ok(json_error(
             "Session not found",
-            404.0,
+            StatusCode::NOT_FOUND,
             Some(ErrorCode::SESSION_NOT_FOUND.as_str()),
             None,
             None,
-        )?
+        )
         .map(Some));
     };
     if let Some(model) = model {
@@ -198,11 +198,11 @@ async fn update(
         Some(_) => {
             return Ok(json_error(
                 "agentSettingsPatch must be an object",
-                400.0,
+                StatusCode::BAD_REQUEST,
                 Some(ErrorCode::VALIDATION_FAILED.as_str()),
                 None,
                 None,
-            )?
+            )
             .map(Some));
         }
     };
@@ -273,11 +273,11 @@ fn settings_error(error: &(dyn Error + 'static)) -> RouteResult {
     if error.is::<ModelSelectionError>() {
         return Ok(json_error(
             error.to_string(),
-            422.0,
+            StatusCode::UNPROCESSABLE_ENTITY,
             Some("MODEL_SELECTION_ERROR"),
             None,
             None,
-        )?
+        )
         .map(Some));
     }
     if let Some(error) = error.downcast_ref::<AgentIntegrationError>()
@@ -285,11 +285,11 @@ fn settings_error(error: &(dyn Error + 'static)) -> RouteResult {
     {
         return Ok(json_error(
             &error.message,
-            422.0,
+            StatusCode::UNPROCESSABLE_ENTITY,
             Some(error.code.as_str()),
             Some(error.retryable),
             None,
-        )?
+        )
         .map(Some));
     }
     command_error(error)

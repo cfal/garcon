@@ -10,6 +10,7 @@ use garcon_contract::{
     error_codes::ErrorCode, executors::effective_executor_id,
     project_resolution::ProjectUnavailableReason,
 };
+use http::StatusCode;
 use url::Url;
 
 use crate::http_route_types::RouteResult;
@@ -61,26 +62,28 @@ impl UnavailableProject {
     pub fn response(self) -> RouteResult {
         let path = self.path;
         let (message, status, code) = match self.reason {
-            ProjectUnavailableReason::NotFound => {
-                (format!("Project path not found: {path}"), 404.0, None)
-            }
+            ProjectUnavailableReason::NotFound => (
+                format!("Project path not found: {path}"),
+                StatusCode::NOT_FOUND,
+                None,
+            ),
             ProjectUnavailableReason::OutsideBase => (
                 PROJECT_BOUNDARY_ERROR_MESSAGE.to_owned(),
-                403.0,
+                StatusCode::FORBIDDEN,
                 Some(PROJECT_BOUNDARY_ERROR_CODE),
             ),
             ProjectUnavailableReason::NotADirectory => (
                 format!("Project path is not a directory: {path}"),
-                400.0,
+                StatusCode::BAD_REQUEST,
                 Some("PROJECT_PATH_NOT_DIRECTORY"),
             ),
             ProjectUnavailableReason::PermissionDenied => (
                 format!("Project folder cannot be accessed: {path}"),
-                403.0,
+                StatusCode::FORBIDDEN,
                 Some("VALIDATION_FAILED"),
             ),
         };
-        Ok(json_error(message, status, code, Some(false), None)?.map(Some))
+        Ok(json_error(message, status, code, Some(false), None).map(Some))
     }
 }
 

@@ -91,8 +91,7 @@ fn ticket_error_cases_match() {
 fn ticket_domain_errors_keep_their_status_and_code_at_the_http_boundary() {
     let error = validate_ticket_input(|| ticket_string(&Value::Null, "directory")).unwrap_err();
     assert!(is_domain_error(error.as_ref()));
-    let response =
-        json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None).unwrap();
+    let response = json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None);
     assert_eq!(response.status(), 400);
     assert_eq!(
         garcon_js::json::from_slice::<Value>(response.body()).unwrap(),

@@ -522,7 +522,12 @@ where
         Ok(response) => response,
         Err(report) => {
             log_route_panic(&report);
-            into_http(route_error("Internal server error", 500.0, None, None))
+            into_http(route_error(
+                "Internal server error",
+                StatusCode::INTERNAL_SERVER_ERROR,
+                None,
+                None,
+            ))
         }
     };
     if exceeded.get() {

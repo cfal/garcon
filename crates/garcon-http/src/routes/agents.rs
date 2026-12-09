@@ -320,7 +320,7 @@ pub(super) async fn on_login_instance<T>(
 }
 
 fn bad_request(message: &str) -> RouteResult {
-    Ok(json_error(message, 400.0, None, None, None)?.map(Some))
+    Ok(json_error(message, StatusCode::BAD_REQUEST, None, None, None).map(Some))
 }
 
 fn login_error(error: &(dyn Error + 'static), action: Login) -> RouteResult {
@@ -328,12 +328,14 @@ fn login_error(error: &(dyn Error + 'static), action: Login) -> RouteResult {
         return unknown_error_response(error);
     };
     let (status, retryable) = match (action, agent.code) {
-        (Login::Launch, AgentIntegrationErrorCode::OPERATION_UNSUPPORTED) => (501.0, false),
+        (Login::Launch, AgentIntegrationErrorCode::OPERATION_UNSUPPORTED) => {
+            (StatusCode::NOT_IMPLEMENTED, false)
+        }
         (Login::Complete, AgentIntegrationErrorCode::AUTH_LOGIN_SESSION_MISMATCH) => {
-            (409.0, agent.retryable)
+            (StatusCode::CONFLICT, agent.retryable)
         }
         (Login::Complete, AgentIntegrationErrorCode::AUTH_LOGIN_CODE_INVALID) => {
-            (400.0, agent.retryable)
+            (StatusCode::BAD_REQUEST, agent.retryable)
         }
         _ => return unknown_error_response(error),
     };
@@ -343,7 +345,7 @@ fn login_error(error: &(dyn Error + 'static), action: Login) -> RouteResult {
         Some(agent.code.as_str()),
         Some(retryable),
         None,
-    )?
+    )
     .map(Some))
 }
 

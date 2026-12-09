@@ -6,7 +6,7 @@ use bytes::Bytes;
 use garcon_base::domain_error::DomainError;
 use garcon_base::errors::{ErrorInput, NamedError};
 use garcon_base::{errors, http_body, http_error, portable_path, server_runtime, terminal_framing};
-use garcon_cases::{CaseError, javascript_number, markers, replay, round_tripped, text, unknown};
+use garcon_cases::{CaseError, markers, replay, round_tripped, text, unknown};
 use garcon_contract::{
     error_codes::is_error_code,
     terminal::{TerminalStreamServerPayload, parse_terminal_stream_server_message},
@@ -14,13 +14,28 @@ use garcon_contract::{
 use garcon_interface::errors::{
     AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, is_agent_integration_error_code,
 };
-use http::{Request, Response, header};
+use http::{Request, Response, StatusCode, header};
 use http_body_util::Full;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 fn required_text<'a>(function: &str, value: Option<&'a Value>) -> Result<&'a str, CaseError> {
     text(function, value)?.ok_or_else(|| CaseError::unhandled(function))
+}
+
+fn port(function: &str, value: Option<&Value>) -> Result<u16, CaseError> {
+    value
+        .and_then(Value::as_u64)
+        .and_then(|port| u16::try_from(port).ok())
+        .ok_or_else(|| CaseError::unhandled(function))
+}
+
+fn status(function: &str, value: Option<&Value>) -> Result<StatusCode, CaseError> {
+    value
+        .and_then(Value::as_u64)
+        .and_then(|status| u16::try_from(status).ok())
+        .and_then(|status| StatusCode::from_u16(status).ok())
+        .ok_or_else(|| CaseError::unhandled(function))
 }
 
 fn duplicate_header_values(
@@ -41,7 +56,7 @@ fn server_runtime_cases_match() {
         |function, args| match function {
             "listeningServerUrl" | "advertisedServerUrl" => {
                 let address = required_text(function, args.first())?;
-                let port = javascript_number(function, args.get(1))?;
+                let port = port(function, args.get(1))?;
                 Ok(json!(if function == "listeningServerUrl" {
                     server_runtime::listening_server_url(address, port)
                 } else {
@@ -51,7 +66,7 @@ fn server_runtime_cases_match() {
             _ => Err(CaseError::unhandled(function)),
         },
     );
-    assert_eq!(stats.total, 9);
+    assert_eq!(stats.total, 7);
     assert_eq!(stats.passed, stats.total);
     assert_eq!(stats.with_wildcards, 0);
 }
@@ -149,20 +164,12 @@ fn http_response(function: &str, response: Response<Bytes>) -> Result<Value, Cas
     }))
 }
 
-fn http_error_case_error(error: http_error::JsonErrorResponseError) -> CaseError {
-    let name = match error {
-        http_error::JsonErrorResponseError::InvalidStatus(_) => "RangeError",
-        http_error::JsonErrorResponseError::Serialize(_) => "Error",
-    };
-    CaseError::new(name, error.to_string())
-}
-
 fn dispatch_unknown_http_error(function: &str, args: &[Value]) -> Result<Value, CaseError> {
     let spec = unknown(function, args.first())?;
     let kind = required_text(function, spec.get("kind"))?;
     let status = args
         .get(1)
-        .map(|arg| javascript_number(function, Some(arg)))
+        .map(|arg| status(function, Some(arg)))
         .transpose()?;
     let error: Box<dyn Error> = match kind {
         "unknown" => {
@@ -171,8 +178,7 @@ fn dispatch_unknown_http_error(function: &str, args: &[Value]) -> Result<Value, 
                 status,
                 None,
                 None,
-            )
-            .map_err(http_error_case_error)?;
+            );
             return http_response(function, response);
         }
         "call" | "integration" => {
@@ -217,8 +223,7 @@ fn dispatch_unknown_http_error(function: &str, args: &[Value]) -> Result<Value, 
         _ => return Err(CaseError::unhandled(function)),
     };
     let response =
-        http_error::json_error_from_unknown(ErrorInput::Error(error.as_ref()), status, None, None)
-            .map_err(http_error_case_error)?;
+        http_error::json_error_from_unknown(ErrorInput::Error(error.as_ref()), status, None, None);
     http_response(function, response)
 }
 
@@ -309,12 +314,11 @@ fn edge_parity_cases_match() {
             "jsonErrorFixture" => {
                 let response = http_error::json_error(
                     required_text(function, args.first())?,
-                    javascript_number(function, args.get(1))?,
+                    status(function, args.get(1))?,
                     text(function, args.get(2))?,
                     args.get(3).and_then(Value::as_bool),
                     text(function, args.get(4))?.map(str::to_owned),
-                )
-                .map_err(http_error_case_error)?;
+                );
                 http_response(function, response)
             }
             "unknownHttpErrorFixture" => dispatch_unknown_http_error(function, args),
@@ -341,7 +345,7 @@ fn edge_parity_cases_match() {
             _ => Err(CaseError::unhandled(function)),
         },
     );
-    assert_eq!(stats.total, 40);
+    assert_eq!(stats.total, 38);
     assert_eq!(stats.passed, stats.total);
     assert_eq!(stats.with_wildcards, 0);
 }

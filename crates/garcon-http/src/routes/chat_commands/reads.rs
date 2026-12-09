@@ -87,14 +87,18 @@ fn native_session_lookup_route(
             let input = match parse_native_session_lookup_request(&body) {
                 Ok(input) => input,
                 Err(error) => {
-                    return lookup_error(400.0, ErrorCode::VALIDATION_FAILED, &error.to_string());
+                    return lookup_error(
+                        StatusCode::BAD_REQUEST,
+                        ErrorCode::VALIDATION_FAILED,
+                        &error.to_string(),
+                    );
                 }
             };
             if let Some(agent) = &input.agent
                 && supports_agent(agent, input.executor_id.as_deref()) == Some(false)
             {
                 return lookup_error(
-                    422.0,
+                    StatusCode::UNPROCESSABLE_ENTITY,
                     ErrorCode::UNSUPPORTED_AGENT,
                     &format!("Unsupported agent: {agent}"),
                 );
@@ -109,12 +113,12 @@ fn native_session_lookup_route(
                     &NativeSessionLookupResponse { chat_id },
                 )?),
                 NativeSessionLookupResult::NotFound => lookup_error(
-                    404.0,
+                    StatusCode::NOT_FOUND,
                     ErrorCode::NATIVE_SESSION_NOT_FOUND,
                     "No chat matches the native session ID",
                 ),
                 NativeSessionLookupResult::Ambiguous => lookup_error(
-                    409.0,
+                    StatusCode::CONFLICT,
                     ErrorCode::NATIVE_SESSION_AMBIGUOUS,
                     "Multiple chats match the native session ID",
                 ),
@@ -213,8 +217,8 @@ fn invalid_path(status: StatusCode, error: &str, error_code: &str) -> RouteResul
     )?)
 }
 
-fn lookup_error(status: f64, code: ErrorCode, message: &str) -> RouteResult {
-    Ok(json_error(message, status, Some(code.as_str()), Some(false), None)?.map(Some))
+fn lookup_error(status: StatusCode, code: ErrorCode, message: &str) -> RouteResult {
+    Ok(json_error(message, status, Some(code.as_str()), Some(false), None).map(Some))
 }
 
 #[cfg(test)]

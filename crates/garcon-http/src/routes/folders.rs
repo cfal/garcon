@@ -93,7 +93,12 @@ async fn mutate(
         Mutation::Create => {
             let name = coerced_text(&body["name"]);
             if name.is_empty() {
-                return Ok(route_error("name is required", 400.0, None, None));
+                return Ok(route_error(
+                    "name is required",
+                    StatusCode::BAD_REQUEST,
+                    None,
+                    None,
+                ));
             }
             settings
                 .add_folder(ChatFolder {
@@ -107,11 +112,21 @@ async fn mutate(
         Mutation::Update => {
             let id = coerced_text(&body["id"]);
             if id.is_empty() {
-                return Ok(route_error("id is required", 400.0, None, None));
+                return Ok(route_error(
+                    "id is required",
+                    StatusCode::BAD_REQUEST,
+                    None,
+                    None,
+                ));
             }
             let name = body["name"].as_str().map(trim);
             if name == Some("") {
-                return Ok(route_error("name is required", 400.0, None, None));
+                return Ok(route_error(
+                    "name is required",
+                    StatusCode::BAD_REQUEST,
+                    None,
+                    None,
+                ));
             }
             let filter = &body["filter"];
             settings
@@ -129,7 +144,7 @@ async fn mutate(
             let Some(id) = query_value(url, "id").filter(|id| !id.is_empty()) else {
                 return Ok(route_error(
                     "id query parameter is required",
-                    400.0,
+                    StatusCode::BAD_REQUEST,
                     None,
                     None,
                 ));
@@ -137,7 +152,7 @@ async fn mutate(
             if !settings.remove_folder(id.into_owned()).await? {
                 return Ok(route_error(
                     "Folder not found",
-                    404.0,
+                    StatusCode::NOT_FOUND,
                     Some(ErrorCode::FOLDER_NOT_FOUND.as_str()),
                     None,
                 ));

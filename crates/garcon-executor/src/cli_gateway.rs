@@ -14,7 +14,7 @@ use bytes::Bytes;
 use garcon_base::domain_error::{DomainError, as_domain_error};
 use garcon_base::executor_disconnect::ExecutorSessionLostError;
 use garcon_base::http_body::fetch_header_value;
-use garcon_base::http_error::{JsonErrorResponseError, json_error};
+use garcon_base::http_error::{json_error, status_code};
 use garcon_base::log::{Logger, create_logger};
 use garcon_base::panic_containment::{contain_future, contain_sync, test_fault};
 use garcon_contract::cli_endpoint::CliEndpointContext;
@@ -442,15 +442,15 @@ fn unconfirmed() -> SessionError {
     )
 }
 
-fn gateway_error(error: &(dyn Error + 'static)) -> Result<Response<Bytes>, JsonErrorResponseError> {
+fn gateway_error(error: &(dyn Error + 'static)) -> Response<Bytes> {
     if let Some(error) = as_domain_error(error) {
-        let mut response = domain_response(error)?;
+        let mut response = domain_response(error);
         if error.code == ErrorCode::CLI_SERVICE_BUSY {
             response
                 .headers_mut()
                 .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
         }
-        return Ok(response);
+        return response;
     }
     let outcome = error
         .downcast_ref::<AgentCallError>()
@@ -478,10 +478,10 @@ fn gateway_error(error: &(dyn Error + 'static)) -> Result<Response<Bytes>, JsonE
     domain_response(&error)
 }
 
-fn domain_response(error: &DomainError) -> Result<Response<Bytes>, JsonErrorResponseError> {
+fn domain_response(error: &DomainError) -> Response<Bytes> {
     json_error(
         &error.message,
-        f64::from(error.status),
+        status_code(error.status),
         Some(error.code.as_str()),
         Some(error.retryable),
         None,
@@ -708,10 +708,10 @@ async fn serve_http(
                     .await
                 {
                     Ok(Ok(response)) => response,
-                    Ok(Err(error)) => gateway_error(error.as_ref())?,
+                    Ok(Err(error)) => gateway_error(error.as_ref()),
                     Err(report) => {
                         report.log(&create_logger("executor-cli-gateway"), "CLI request failed");
-                        gateway_error(unconfirmed().as_ref())?
+                        gateway_error(unconfirmed().as_ref())
                     }
                 };
                 test_fault::maybe_panic("executor.cli_gateway.respond");
@@ -726,7 +726,7 @@ async fn serve_http(
                 } else {
                     REJECTED_IDLE
                 }));
-                Ok::<_, JsonErrorResponseError>(response.map(DrainBody))
+                Ok::<_, Infallible>(response.map(DrainBody))
             }
         }
     });

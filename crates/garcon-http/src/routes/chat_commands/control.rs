@@ -191,7 +191,14 @@ pub fn create_chat_delete_routes(
                 .or_else(|| in_query.as_deref().map(trim))
                 .filter(|chat| !chat.is_empty());
             let Some(chat_id) = chat_id else {
-                return Ok(json_error("chatId is required", 400.0, None, None, None)?.map(Some));
+                return Ok(json_error(
+                    "chatId is required",
+                    StatusCode::BAD_REQUEST,
+                    None,
+                    None,
+                    None,
+                )
+                .map(Some));
             };
             let result = async {
                 let input =

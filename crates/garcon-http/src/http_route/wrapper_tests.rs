@@ -32,7 +32,7 @@ impl AuthenticateHttpRequest for FixtureAuth {
             } else {
                 Err(Box::new(route_error(
                     "Invalid token",
-                    401.0,
+                    StatusCode::UNAUTHORIZED,
                     Some("AUTH_SESSION_INVALID"),
                     None,
                 )))
