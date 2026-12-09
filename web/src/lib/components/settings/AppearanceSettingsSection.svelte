@@ -17,6 +17,7 @@
 		type UserMessageAlignment,
 	} from '$lib/stores/local-settings.svelte.js';
 	import { HOVER_CAPABLE_MEDIA_QUERY } from '$lib/layout/desktop-layout';
+	import { hidesIdleDelegatedChats } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import * as m from '$lib/paraglide/messages.js';
 	import { MediaQuery } from 'svelte/reactivity';
 	import ThemeSettingsCard from './ThemeSettingsCard.svelte';
@@ -124,6 +125,14 @@
 				m.settings_collapse_delegated_chats_by_default(),
 				ls.collapseDelegatedChatsByDefault,
 				() => ls.toggle('collapseDelegatedChatsByDefault'),
+				{
+					description: hidesIdleDelegatedChats({
+						nestDelegatedChats: ls.sidebarNestDelegatedChats,
+						hideIdleDelegatedChats: ls.sidebarHideIdleDelegatedChats,
+					})
+						? m.settings_collapse_delegated_chats_ignored()
+						: undefined,
+				},
 			)}
 			{@render settingRow(
 				m.settings_autohide_sidebar(),

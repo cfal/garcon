@@ -1843,6 +1843,7 @@
 	"settings_workspace_titlebar_size": "Titlebar size adjustment",
 	"settings_highlight_active_window": "Highlight active window",
 	"settings_collapse_delegated_chats_by_default": "Collapse delegated chat trees by default",
+	"settings_collapse_delegated_chats_ignored": "Trees stay expanded while idle delegated chats are hidden.",
 	"settings_autohide_sidebar": "Auto-hide chat sidebar",
 	"settings_autohide_sidebar_requires_hover": "Requires a pointer that can hover.",
 	"settings_dock_sidebar_right": "Dock chat sidebar on the right",
