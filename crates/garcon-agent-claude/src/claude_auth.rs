@@ -1,7 +1,8 @@
 use std::{ffi::OsStr, process::Stdio, time::Duration};
 
-use garcon_agents_common::lifecycle::process_control::{
-    probe_executable_async, spawn_with_child_path,
+use garcon_agents_common::lifecycle::{
+    process_control::probe_executable_async,
+    process_group::{ProcessGroupChild, warn_sweep_failure},
 };
 use garcon_js::{json, trim};
 use serde::Serialize;
@@ -43,7 +44,7 @@ pub async fn get_claude_auth_status(
     let path = std::env::var_os("PATH");
     let output = match probe_executable_async(binary, path.as_deref()).await {
         Ok(()) => {
-            match spawn_with_child_path(binary, path.as_deref(), |command| {
+            match ProcessGroupChild::spawn_with_child_path(binary, path.as_deref(), |command| {
                 command
                     .args(["auth", "status"])
                     .envs(std::env::vars_os())
@@ -52,10 +53,13 @@ pub async fn get_claude_auth_status(
                     .stderr(Stdio::piped())
                     .kill_on_drop(true);
             }) {
-                Ok(child) => tokio::time::timeout(AUTH_STATUS_TIMEOUT, child.wait_with_output())
-                    .await
-                    .map_err(std::io::Error::from)
-                    .and_then(|result| result),
+                Ok(child) => tokio::time::timeout(
+                    AUTH_STATUS_TIMEOUT,
+                    child.wait_with_output(warn_sweep_failure),
+                )
+                .await
+                .map_err(std::io::Error::from)
+                .and_then(|result| result),
                 Err(error) => Err(error),
             }
         }
@@ -199,31 +203,35 @@ mod tests {
         )
         .unwrap();
         let pid_path = binary.with_extension("pid");
-        let auth =
-            tokio::spawn(
-                async move { get_claude_auth_status(binary.as_os_str(), None, None).await },
-            );
-        let pid = timeout(Duration::from_secs(3), async {
-            loop {
-                if let Ok(pid) = fs::read_to_string(&pid_path).await
-                    && !pid.is_empty()
-                {
-                    break pid;
+        let local = tokio::task::LocalSet::new();
+        let auth = local.spawn_local(async move {
+            get_claude_auth_status(binary.as_os_str(), None, None).await
+        });
+        local
+            .run_until(async move {
+                let pid = timeout(Duration::from_secs(3), async {
+                    loop {
+                        if let Ok(pid) = fs::read_to_string(&pid_path).await
+                            && !pid.is_empty()
+                        {
+                            break pid;
+                        }
+                        sleep(Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .unwrap();
+                time::pause();
+                time::advance(AUTH_STATUS_TIMEOUT).await;
+                let status = auth.await.unwrap();
+                time::resume();
+                assert!(!status.authenticated);
+                let deadline = Instant::now() + Duration::from_secs(3);
+                while fs::try_exists(format!("/proc/{pid}")).await.unwrap() {
+                    assert!(Instant::now() < deadline, "auth subprocess was not reaped");
+                    sleep(Duration::from_millis(5)).await;
                 }
-                sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await
-        .unwrap();
-        time::pause();
-        time::advance(AUTH_STATUS_TIMEOUT).await;
-        let status = auth.await.unwrap();
-        time::resume();
-        assert!(!status.authenticated);
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while fs::try_exists(format!("/proc/{pid}")).await.unwrap() {
-            assert!(Instant::now() < deadline, "auth subprocess was not reaped");
-            sleep(Duration::from_millis(5)).await;
-        }
+            })
+            .await;
     }
 }

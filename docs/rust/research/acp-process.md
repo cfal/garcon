@@ -16,9 +16,11 @@
 
 - `env` replaces the whole environment: the child has exactly the keys given,
   and a key whose value is `undefined` is left out. It does not inherit.
-- The child gets no process group of its own; `kill` reaches that process
-  only. The port signals the pid it started (`libc::kill`), as the front door
-  does for the original.
+- The original's child gets no process group of its own, and `kill` reaches
+  that process only. The port deliberately differs on Unix: the child leads a
+  new session, `SIGTERM` still reaches the child only, `SIGKILL` reaches its
+  process group, and the child's exit or an abandoned handle kills what
+  remains of the group.
 - `exited` resolves to the exit code, or 128 plus the signal for a signal
   exit (`kill` then `exited` gave 143 for `SIGTERM`, 137 for `SIGKILL`).
 - `stdin.write(frame)` buffers the frame and returns at once: a byte count

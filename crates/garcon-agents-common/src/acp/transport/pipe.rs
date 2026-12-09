@@ -1,8 +1,9 @@
 //! The process `defaultSpawn` starts, with Bun's pipes.
 //!
-//! Bun gives the child three pipes and no process group of its own, replaces
-//! its environment with the one it is given (leaving out a variable whose
-//! value is `undefined`), and resolves `exited` to 128 plus the signal.
+//! The child gets three pipes and, unlike under Bun, leads a session of its
+//! own on Unix, so a kill and its exit reach its descendants. Its environment
+//! is the one it is given (leaving out a variable whose value is
+//! `undefined`), and `exited` resolves to 128 plus the signal.
 
 #[cfg(unix)]
 use std::cell::Cell;
@@ -19,7 +20,7 @@ use futures::FutureExt;
 use futures::future::{LocalBoxFuture, Shared};
 use garcon_interface::resources::ExecutorResult;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::process::{Child, ChildStdin};
+use tokio::process::ChildStdin;
 #[cfg(windows)]
 use tokio_util::sync::CancellationToken;
 
@@ -28,8 +29,8 @@ use super::{
 };
 use crate::acp::errors::boxed;
 #[cfg(unix)]
-use crate::lifecycle::process_control::signal_process;
-use crate::lifecycle::process_control::spawn_with_child_path;
+use crate::lifecycle::process_group::signal_unreaped_tree;
+use crate::lifecycle::process_group::{ProcessGroupChild, warn_sweep_failure};
 use crate::spawn_failure::spawn_failure_in_async;
 
 type Waited = Shared<LocalBoxFuture<'static, Result<i32, Rc<io::Error>>>>;
@@ -57,8 +58,8 @@ fn path_entry<'a>(spec: &'a AcpSpawnSpec, name: &str) -> Option<&'a OsStr> {
         .map(OsStr::new)
 }
 
-pub(super) fn spawn_child(spec: &AcpSpawnSpec) -> io::Result<Child> {
-    spawn_with_child_path(&spec.command, path_entry(spec, "PATH"), |command| {
+pub(super) fn spawn_child(spec: &AcpSpawnSpec) -> io::Result<ProcessGroupChild> {
+    ProcessGroupChild::spawn_with_child_path(&spec.command, path_entry(spec, "PATH"), |command| {
         command
             .args(&spec.args)
             .current_dir(&spec.cwd)
@@ -75,21 +76,19 @@ pub(super) fn spawn_child(spec: &AcpSpawnSpec) -> io::Result<Child> {
     })
 }
 
-pub(super) fn from_child(mut child: Child) -> Box<dyn AcpProcess> {
+pub(super) fn from_child(mut child: ProcessGroupChild) -> Box<dyn AcpProcess> {
     #[cfg(unix)]
-    let pid = Rc::new(Cell::new(child.id()));
+    let pid = Rc::new(Cell::new(Some(child.pid())));
     #[cfg(windows)]
     let terminate = CancellationToken::new();
     let stdout = child
-        .stdout
-        .take()
+        .take_stdout()
         .map(|stdout| Box::new(stdout) as Box<dyn AsyncRead + Unpin>);
     let stderr = child
-        .stderr
-        .take()
+        .take_stderr()
         .map(|stderr| Box::new(stderr) as Box<dyn AsyncRead + Unpin>);
     let stdin = Rc::new(RefCell::new(PipeStdin {
-        stdin: child.stdin.take().map(PipeWriter::new),
+        stdin: child.take_stdin().map(PipeWriter::new),
         buffer: Vec::new(),
         head: 0,
         written: 0,
@@ -105,14 +104,16 @@ pub(super) fn from_child(mut child: Child) -> Box<dyn AcpProcess> {
         let waited = Rc::clone(&stdin);
         let waiting: LocalBoxFuture<'static, Result<i32, Rc<io::Error>>> = Box::pin(async move {
             #[cfg(unix)]
-            let status = child.wait().await;
+            let status = child.reap(warn_sweep_failure).await;
             #[cfg(unix)]
             pid.set(None);
             #[cfg(windows)]
             let status = tokio::select! {
                 biased;
-                status = child.wait() => status,
-                () = terminate.cancelled() => wait_after_kill(child.start_kill(), child.wait()).await,
+                status = child.reap(warn_sweep_failure) => status,
+                () = terminate.cancelled() => {
+                    wait_after_kill(child.start_kill(), child.reap(warn_sweep_failure)).await
+                }
             };
             {
                 let mut stdin = waited.borrow_mut();
@@ -187,8 +188,8 @@ impl AcpProcess for SpawnedProcess {
 
     fn kill(&mut self, signal: AcpSignal) {
         #[cfg(unix)]
-        if let Some(pid) = self.pid.get().and_then(|pid| i32::try_from(pid).ok()) {
-            let _ = signal_process(pid, signal);
+        if let Some(pid) = self.pid.get() {
+            let _ = signal_unreaped_tree(pid, signal);
         }
         #[cfg(windows)]
         {
@@ -469,7 +470,7 @@ mod tests {
 
         let closed = timeout(Duration::from_secs(3), stdout.read_u8()).await;
         if closed.is_err() {
-            let _ = signal_process(pid, AcpSignal::Sigkill);
+            let _ = crate::lifecycle::process_control::signal_process(pid, AcpSignal::Sigkill);
         }
         assert_eq!(
             closed.unwrap().unwrap_err().kind(),
@@ -483,13 +484,14 @@ mod tests {
         use std::time::Duration;
         use tokio::{io::AsyncWriteExt, process::Command, time::timeout};
 
-        let mut child = Command::new("sh")
-            .args(["-c", "read -r line && exit 7"])
-            .stdin(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        let mut stdin = child.stdin.take().unwrap();
+        let mut child = ProcessGroupChild::spawn(
+            Command::new("sh")
+                .args(["-c", "read -r line && exit 7"])
+                .stdin(Stdio::piped())
+                .kill_on_drop(true),
+        )
+        .unwrap();
+        let mut stdin = child.take_stdin().unwrap();
         let process = from_child(child);
         let exit = process.exited();
         drop(process);
@@ -568,5 +570,84 @@ mod tests {
             .expect("the pending write outlived the child")
             .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+    }
+
+    #[cfg(unix)]
+    mod owned_grandchild {
+        use std::time::Duration;
+
+        use tokio::{process::Command, task::LocalSet, time::timeout};
+
+        use super::*;
+        use crate::acp::{
+            shutdown::AcpShutdown,
+            transport::{AcpCommand, AcpTransport, AcpTransportOptions},
+        };
+        use crate::test_support::{GrandchildTerm, OwnedGrandchild};
+
+        const LIMIT: Duration = Duration::from_secs(10);
+
+        fn shell_spec(script: &str) -> AcpSpawnSpec {
+            AcpSpawnSpec {
+                command: "sh".into(),
+                args: vec!["-c".into(), script.into()],
+                cwd: env!("CARGO_MANIFEST_DIR").into(),
+                env: std::env::vars()
+                    .map(|(key, value)| (key, Some(value)))
+                    .collect(),
+            }
+        }
+
+        #[tokio::test]
+        async fn closing_a_transport_sweeps_a_term_ignoring_grandchild() {
+            LocalSet::new()
+                .run_until(async {
+                    let grandchild = OwnedGrandchild::default();
+                    let transport = AcpTransport::new(AcpTransportOptions::default())
+                        .with_shutdown(AcpShutdown::default());
+                    let script = grandchild.script(GrandchildTerm::Ignore, "cat > /dev/null");
+                    transport.connect(&shell_spec(&script)).await.unwrap();
+                    grandchild.assert_running().await;
+                    transport.close();
+                    grandchild.assert_gone().await;
+                })
+                .await;
+        }
+
+        #[tokio::test]
+        async fn terminating_a_command_sweeps_a_term_ignoring_grandchild() {
+            LocalSet::new()
+                .run_until(async {
+                    let grandchild = OwnedGrandchild::default();
+                    let shutdown = AcpShutdown::default();
+                    let mut command = Command::new("sh");
+                    command
+                        .args([
+                            "-c",
+                            &grandchild.script(GrandchildTerm::Ignore, "exec sleep 30"),
+                        ])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null());
+                    let running =
+                        AcpCommand::spawn(&mut command, Some(&shutdown), Into::into).unwrap();
+                    grandchild.assert_running().await;
+                    running.terminate();
+                    let code = timeout(LIMIT, running.wait()).await.unwrap().unwrap();
+                    assert_eq!(code, 128 + libc::SIGTERM);
+                    grandchild.assert_gone().await;
+                })
+                .await;
+        }
+
+        #[tokio::test]
+        async fn dropping_an_unobserved_acp_child_kills_its_group() {
+            let grandchild = OwnedGrandchild::default();
+            let script = grandchild.script(GrandchildTerm::Ignore, "exec sleep 30");
+            let process = spawn(&shell_spec(&script)).await.unwrap();
+            grandchild.assert_running().await;
+            drop(process);
+            grandchild.assert_gone().await;
+        }
     }
 }

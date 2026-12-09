@@ -10,11 +10,10 @@ use std::{
 };
 
 use futures::future::{FutureExt, LocalBoxFuture, Shared};
+use garcon_agents_common::lifecycle::process_control::terminate_gracefully;
 #[cfg(unix)]
-use garcon_agents_common::lifecycle::process_control::signal_process;
-use garcon_agents_common::lifecycle::process_control::{
-    spawn_with_child_path, terminate_gracefully,
-};
+use garcon_agents_common::lifecycle::process_group::signal_unreaped_tree;
+use garcon_agents_common::lifecycle::process_group::{ProcessGroupChild, warn_sweep_failure};
 use garcon_agents_common::spawn_failure::spawn_failure_in_async;
 #[cfg(unix)]
 use garcon_base::panic_containment::defer;
@@ -236,7 +235,7 @@ pub(crate) async fn spawn_claude_subprocess_with_stdin(
         (key == b"PATH" || cfg!(windows) && key.eq_ignore_ascii_case(b"PATH"))
             .then_some(value.as_os_str())
     });
-    let mut child = match spawn_with_child_path(&options.executable, path, |command| {
+    let spawned = ProcessGroupChild::spawn_with_child_path(&options.executable, path, |command| {
         command
             .args(&options.arguments)
             .current_dir(&options.cwd)
@@ -246,39 +245,37 @@ pub(crate) async fn spawn_claude_subprocess_with_stdin(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-    }) {
+    });
+    let mut child = match spawned {
         Ok(child) => child,
         Err(error) => return Err(spawn_failure_in_async(&options.executable, path, error).await),
     };
-    let pid = child.id();
+    let pid = Some(child.pid());
     let stdin = child
-        .stdin
-        .take()
+        .take_stdin()
         .map(|input| Box::pin(input) as ProcessInput);
     let stdout = child
-        .stdout
-        .take()
+        .take_stdout()
         .map(|output| Box::pin(output) as ProcessOutput);
     let stderr = child
-        .stderr
-        .take()
+        .take_stderr()
         .map(|output| Box::pin(output) as ProcessOutput);
     #[cfg(unix)]
     let (kill, exited) = {
         use std::os::unix::process::ExitStatusExt;
-        let running_pid = Rc::new(Cell::new(pid.and_then(|id| i32::try_from(id).ok())));
+        let running_pid = Rc::new(Cell::new(pid));
         let kill_pid = running_pid.clone();
         let kill: Rc<KillProcess> = Rc::new(move |signal| {
             let Some(pid) = kill_pid.get() else {
                 return Ok(());
             };
-            signal_process(pid, signal)
+            signal_unreaped_tree(pid, signal)
         });
         let clear_pid = defer(move || {
             running_pid.take();
         });
         let exited: LocalBoxFuture<'static, _> = Box::pin(async move {
-            let result = child.wait().await;
+            let result = child.reap(warn_sweep_failure).await;
             clear_pid.run_now();
             let status = result.map_err(|error| error.to_string())?;
             Ok(status
@@ -297,10 +294,10 @@ pub(crate) async fn spawn_claude_subprocess_with_stdin(
         let exited: LocalBoxFuture<'static, _> = Box::pin(async move {
             let status = tokio::select! {
                 biased;
-                exit = child.wait() => exit,
+                exit = child.reap(warn_sweep_failure) => exit,
                 signal = receive.recv() => {
                     if signal.is_some() { child.start_kill().map_err(|error| error.to_string())?; }
-                    child.wait().await
+                    child.reap(warn_sweep_failure).await
                 }
             }
             .map_err(|error| error.to_string())?;

@@ -2,7 +2,7 @@
 
 use std::{ffi::OsStr, process::Stdio};
 
-use garcon_agents_common::lifecycle::process_control::spawn_with_child_path;
+use garcon_agents_common::lifecycle::process_group::{ProcessGroupChild, warn_sweep_failure};
 use garcon_agents_common::shared::{
     single_query_control::{SingleQueryControlOptions, with_single_query_control},
     single_query_input::capture_single_query_input_failure,
@@ -163,7 +163,7 @@ async fn run_pi_command(
     let binary = config.binary()?;
     let env = build_pi_cli_env(None);
     let path = env.get("PATH").map(OsStr::new);
-    let mut process = match spawn_with_child_path(&binary, path, |command| {
+    let mut process = match ProcessGroupChild::spawn_with_child_path(&binary, path, |command| {
         command
             .args(args)
             .env_clear()
@@ -183,10 +183,11 @@ async fn run_pi_command(
         Ok(child) => child,
         Err(error) => return Err(spawn_failure_async(&binary, error).await.into()),
     };
-    let mut stdin = process.stdin.take();
+    let mut stdin = process.take_stdin();
     let write =
         async move { capture_single_query_input_failure(stdin.as_mut(), input, "Pi").await };
-    let (output, input_failure) = tokio::join!(process.wait_with_output(), write);
+    let output = process.wait_with_output(warn_sweep_failure);
+    let (output, input_failure) = tokio::join!(output, write);
     let output = output?;
     let code = exit_code(output.status);
     let stdout = String::from_utf8_lossy(&output.stdout);

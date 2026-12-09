@@ -41,6 +41,3 @@ use frozen Rust assertions; live client and wire peers still use Bun.
   observed shutdown over six seconds and 4.6-second cold ledger open, and
   use Job Objects to clean up owned provider process trees.
 - Package and smoke-test a static Linux `aarch64` musl executor.
-- Extend Unix provider process-group cleanup with owned-child tests across
-  remaining providers (Codex, OpenCode, Shell, Pi model discovery, Git, and
-  `gh` already use process groups).

@@ -6,10 +6,12 @@ use std::process::ExitStatus;
 use std::rc::Rc;
 use std::time::Duration;
 
+use garcon_agents_common::lifecycle::process_group::{ProcessGroupChild, warn_sweep_failure};
 #[cfg(unix)]
-use garcon_agents_common::lifecycle::process_control::{TerminationSignal, signal_process};
+use garcon_agents_common::lifecycle::{
+    process_control::TerminationSignal, process_group::signal_unreaped_tree,
+};
 use garcon_interface::resources::ExecutorResult;
-use tokio::process::Child;
 use tokio::sync::watch;
 
 const PROCESS_EXIT_TERM_MS: u64 = 5_000;
@@ -18,7 +20,7 @@ const PROCESS_EXIT_KILL_MS: u64 = 5_000;
 #[derive(Clone)]
 pub struct PiProcess {
     #[cfg(unix)]
-    pid: Option<i32>,
+    pid: u32,
     #[cfg(windows)]
     kill_requests: tokio::sync::mpsc::UnboundedSender<tokio::sync::oneshot::Sender<io::Result<()>>>,
     exited: watch::Receiver<Option<i32>>,
@@ -26,22 +28,22 @@ pub struct PiProcess {
 }
 
 impl PiProcess {
-    pub fn supervise(mut child: Child) -> Self {
+    pub fn supervise(mut child: ProcessGroupChild) -> Self {
         #[cfg(unix)]
-        let pid = child.id().and_then(|pid| i32::try_from(pid).ok());
+        let pid = child.pid();
         let (exit, exited) = watch::channel(None);
         #[cfg(windows)]
         let (kill_requests, mut requests) =
             tokio::sync::mpsc::unbounded_channel::<tokio::sync::oneshot::Sender<io::Result<()>>>();
         tokio::task::spawn_local(async move {
             #[cfg(unix)]
-            let status = child.wait().await;
+            let status = child.reap(warn_sweep_failure).await;
             #[cfg(windows)]
             let status = loop {
                 tokio::select! {
-                    status = child.wait() => break status,
+                    status = child.reap(warn_sweep_failure) => break status,
                     request = requests.recv() => {
-                        let Some(request) = request else { break child.wait().await; };
+                        let Some(request) = request else { break child.reap(warn_sweep_failure).await; };
                         let _ = request.send(child.start_kill());
                     }
                 }
@@ -70,17 +72,17 @@ impl PiProcess {
 
     async fn kill(&self, force: bool) -> io::Result<()> {
         self.killed.set(true);
-        if self.exited.borrow().is_some() {
+        if self.exited.borrow().is_some() || self.exited.has_changed().is_err() {
             return Ok(());
         }
         #[cfg(unix)]
-        if let Some(pid) = self.pid {
+        {
             let signal = if force {
                 TerminationSignal::Sigkill
             } else {
                 TerminationSignal::Sigterm
             };
-            signal_process(pid, signal)?;
+            signal_unreaped_tree(self.pid, signal)?;
         }
         #[cfg(windows)]
         {

@@ -19,7 +19,7 @@ use garcon_js::{json as js_json, trim};
 use serde_json::{Value, json};
 use tokio::{
     io::AsyncReadExt,
-    process::{Child, ChildStderr, ChildStdout, Command},
+    process::{ChildStderr, ChildStdout, Command},
     sync::watch,
     task::spawn_local,
 };
@@ -27,8 +27,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     child_kill_guard::{ChildKillDisarm, ChildKillGuard},
-    process_control::{TerminationSignal, spawn_with_child_path},
+    process_control::TerminationSignal,
     process_exit_fence::TerminatingProcess,
+    process_group::{ProcessGroupChild, warn_sweep_failure},
     process_input_failure::{PromptInputExitFailure, exit_code_after_input_failure},
 };
 use crate::{
@@ -47,8 +48,8 @@ pub async fn spawn_command(
     child_path: Option<&OsStr>,
     stdin: CommandStdin,
     configure: impl Fn(&mut Command),
-) -> ExecutorResult<Child> {
-    match spawn_with_child_path(binary, child_path, |command| {
+) -> ExecutorResult<ProcessGroupChild> {
+    match ProcessGroupChild::spawn_with_child_path(binary, child_path, |command| {
         configure(command);
         command
             .stdin(match stdin {
@@ -65,13 +66,14 @@ pub async fn spawn_command(
 }
 
 pub async fn collect_output(
-    mut child: Child,
+    mut child: ProcessGroupChild,
     input: Option<&str>,
     provider: &'static str,
     command: &str,
 ) -> ExecutorResult<String> {
-    let mut stdin = child.stdin.take();
-    let (output, input_failure) = tokio::join!(child.wait_with_output(), async move {
+    let mut stdin = child.take_stdin();
+    let output = child.wait_with_output(warn_sweep_failure);
+    let (output, input_failure) = tokio::join!(output, async move {
         capture_single_query_input_failure(stdin.as_mut(), input, provider).await
     });
     let output = output?;
@@ -129,25 +131,24 @@ pub struct CommandDiagnostics {
 pub struct CommandReaders {
     stdout: ChildStdout,
     stderr: Option<ChildStderr>,
-    kill_on_unwind: Option<ChildKillGuard>,
+    kill_on_unwind: ChildKillGuard,
 }
 
 impl CommandReaders {
     pub fn supervise(
-        mut child: Child,
-        kill_on_unwind: Option<ChildKillGuard>,
+        mut child: ProcessGroupChild,
         missing_stdout: &'static str,
     ) -> ExecutorResult<(Rc<CommandChild>, Self)> {
         let readers = Self {
-            stdout: child.stdout.take().ok_or(missing_stdout)?,
-            stderr: child.stderr.take(),
-            kill_on_unwind,
+            stdout: child.take_stdout().ok_or(missing_stdout)?,
+            stderr: child.take_stderr(),
+            kill_on_unwind: ChildKillGuard::new_process_group(child.pid()),
         };
-        let disarm = readers
-            .kill_on_unwind
-            .as_ref()
-            .map(ChildKillGuard::disarm_handle);
-        Ok((Rc::new(CommandChild::supervise(child, disarm)), readers))
+        let disarm = readers.kill_on_unwind.disarm_handle();
+        Ok((
+            Rc::new(CommandChild::supervise(child, Some(disarm))),
+            readers,
+        ))
     }
 
     pub fn start<F: Future<Output = ()> + 'static>(
@@ -182,7 +183,7 @@ impl CommandReaders {
                 let guards = guards;
                 match contain_future(diagnostics.stdout_site, reader(stdout)).await {
                     Ok(()) => {
-                        guards.0.iter().for_each(ChildKillGuard::disarm);
+                        guards.0.disarm();
                         guards.1.disarm();
                     }
                     Err(report) => {
@@ -283,21 +284,21 @@ pub struct CommandChild {
 }
 
 impl CommandChild {
-    pub fn supervise(mut child: Child, disarm: Option<ChildKillDisarm>) -> Self {
+    pub fn supervise(mut child: ProcessGroupChild, disarm: Option<ChildKillDisarm>) -> Self {
         #[cfg(unix)]
-        let pid = child.id();
+        let pid = Some(child.pid());
         #[cfg(windows)]
         let (kills, mut requests) = tokio::sync::mpsc::unbounded_channel();
         let (sender, exited) = watch::channel(None);
         spawn_local(async move {
             #[cfg(not(windows))]
-            let status = child.wait().await;
+            let status = child.reap(warn_sweep_failure).await;
             #[cfg(windows)]
             let status = loop {
                 tokio::select! {
-                    status = child.wait() => break status,
+                    status = child.reap(warn_sweep_failure) => break status,
                     request = requests.recv() => {
-                        if request.is_none() { break child.wait().await; }
+                        if request.is_none() { break child.reap(warn_sweep_failure).await; }
                         let _ = child.start_kill();
                     }
                 }
@@ -345,6 +346,7 @@ impl CommandChild {
         cause
     }
 
+    /// `pid` must lead its own process group.
     #[cfg(all(unix, any(test, feature = "test-support")))]
     pub fn with_exit_observer(pid: Option<u32>, exited: watch::Receiver<Option<i32>>) -> Self {
         Self { pid, exited }
@@ -368,10 +370,7 @@ impl TerminatingProcess for CommandChild {
         }
         #[cfg(unix)]
         if let Some(pid) = self.pid {
-            super::process_control::signal_process(
-                i32::try_from(pid).map_err(io::Error::other)?,
-                signal,
-            )?;
+            super::process_group::signal_unreaped_tree(pid, signal)?;
         }
         #[cfg(windows)]
         {
@@ -404,7 +403,11 @@ pub fn exit_code(status: ExitStatus) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use crate::lifecycle::process_exit_fence::{ProcessExitFence, TerminationTimings};
     use crate::test_support::RecordingLogger;
+    #[cfg(unix)]
+    use crate::test_support::{GrandchildTerm, OwnedGrandchild};
     use std::{future::ready, time::Duration};
     use tokio::{sync::oneshot, task::LocalSet, time::timeout};
 
@@ -417,19 +420,29 @@ mod tests {
     };
 
     #[cfg(unix)]
-    fn parked_child() -> (Child, tokio::process::ChildStdin, CommandReaders) {
-        let mut child = Command::new("sh")
-            .args(["-c", "read line"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        let stdin = child.stdin.take().unwrap();
+    async fn spawn_shell(script: &str) -> ProcessGroupChild {
+        let path = std::env::var_os("PATH");
+        spawn_command("sh", path.as_deref(), CommandStdin::Piped, |command| {
+            command.args(["-c", script]).envs(std::env::vars_os());
+        })
+        .await
+        .unwrap()
+    }
+
+    #[cfg(unix)]
+    async fn parked_child(
+        grandchild: &OwnedGrandchild,
+    ) -> (
+        ProcessGroupChild,
+        tokio::process::ChildStdin,
+        CommandReaders,
+    ) {
+        let mut child = spawn_shell(&grandchild.script(GrandchildTerm::Ignore, "read line")).await;
+        let stdin = child.take_stdin().unwrap();
         let readers = CommandReaders {
-            stdout: child.stdout.take().unwrap(),
+            stdout: child.take_stdout().unwrap(),
             stderr: None,
-            kill_on_unwind: child.id().map(ChildKillGuard::new_process),
+            kill_on_unwind: ChildKillGuard::new_process_group(child.pid()),
         };
         (child, stdin, readers)
     }
@@ -438,7 +451,9 @@ mod tests {
     #[tokio::test]
     async fn unpolled_reader_drop_kills_the_child() {
         // Keeping the child outside the LocalSet isolates the reader's kill guard.
-        let (mut child, _stdin, readers) = parked_child();
+        let grandchild = OwnedGrandchild::default();
+        let (mut child, _stdin, readers) = parked_child(&grandchild).await;
+        grandchild.assert_running().await;
         let (polled, started) = oneshot::channel();
         let local = LocalSet::new();
         local
@@ -458,17 +473,19 @@ mod tests {
             timeout(LIMIT, started).await.unwrap().is_err(),
             "reader was already polled"
         );
-        let status = timeout(LIMIT, child.wait())
+        let status = timeout(LIMIT, child.reap(warn_sweep_failure))
             .await
             .expect("reader left the child running")
             .unwrap();
         assert_eq!(exit_code(status), 128 + libc::SIGKILL);
+        grandchild.assert_gone().await;
     }
 
     #[cfg(unix)]
     #[tokio::test]
     async fn suspended_reader_drop_settles_the_turn() {
-        let (_child, _stdin, readers) = parked_child();
+        let grandchild = OwnedGrandchild::default();
+        let (_child, _stdin, readers) = parked_child(&grandchild).await;
         let (polled, started) = oneshot::channel();
         let (settle, settled) = oneshot::channel();
         let local = LocalSet::new();
@@ -530,5 +547,87 @@ mod tests {
                     && fields["sessionId"] == "synthetic"));
             })
             .await;
+    }
+
+    #[cfg(unix)]
+    async fn terminate_session(script: String, grandchild: &OwnedGrandchild, term_ms: u64) -> bool {
+        let child = Rc::new(CommandChild::supervise(spawn_shell(&script).await, None));
+        grandchild.assert_running().await;
+        let exits = ProcessExitFence::new(TerminationTimings {
+            term_ms,
+            kill_ms: 5_000,
+        });
+        timeout(LIMIT, exits.terminate("synthetic session", child, || {}))
+            .await
+            .unwrap()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn terminating_a_session_sweeps_a_term_ignoring_grandchild() {
+        LocalSet::new()
+            .run_until(async {
+                let grandchild = OwnedGrandchild::default();
+                let script = grandchild.script(GrandchildTerm::Ignore, "read line");
+                assert!(terminate_session(script, &grandchild, 5_000).await);
+                grandchild.assert_gone().await;
+            })
+            .await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_term_ignoring_session_group_is_killed_after_the_grace() {
+        LocalSet::new()
+            .run_until(async {
+                let grandchild = OwnedGrandchild::default();
+                let script = format!(
+                    "trap '' TERM\n{}",
+                    grandchild.script(GrandchildTerm::Default, "read line")
+                );
+                assert!(terminate_session(script, &grandchild, 200).await);
+                grandchild.assert_gone().await;
+            })
+            .await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn collected_output_ends_with_the_leader_and_sweeps_its_group() {
+        let grandchild = OwnedGrandchild::default();
+        let child = spawn_shell(&grandchild.script(
+            GrandchildTerm::Ignore,
+            "IFS= read -r input; printf '%s' \"$input\"",
+        ))
+        .await;
+        let output = timeout(
+            LIMIT,
+            collect_output(
+                child,
+                Some("synthetic input\n"),
+                "Synthetic",
+                "Synthetic CLI",
+            ),
+        )
+        .await
+        .expect("a grandchild kept the output open")
+        .unwrap();
+        assert_eq!(output, "synthetic input");
+        grandchild.assert_gone().await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancelling_collection_kills_the_group() {
+        let grandchild = OwnedGrandchild::default();
+        let child = spawn_shell(&grandchild.script(GrandchildTerm::Ignore, "exec sleep 30")).await;
+        grandchild.assert_running().await;
+        let collected = timeout(
+            Duration::from_millis(200),
+            collect_output(child, None, "Synthetic", "Synthetic CLI"),
+        )
+        .await;
+        assert!(collected.is_err());
+        grandchild.assert_gone().await;
     }
 }

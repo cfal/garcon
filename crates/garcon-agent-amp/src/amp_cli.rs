@@ -25,6 +25,7 @@ use garcon_agents_common::{
             check_exit, collect_output, decode_output, exit_code, spawn_command, start_termination,
         },
         process_exit_fence::{ProcessExitFence, TerminationTimings, UnconfirmedProcessExit},
+        process_group::{ProcessGroupChild, warn_sweep_failure},
         stdout_frame::{StdoutFrameReadError, read_stdout_frame},
     },
     shared::{
@@ -59,7 +60,7 @@ use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
-    process::{Child, ChildStdin},
+    process::ChildStdin,
     sync::{Mutex, oneshot},
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
@@ -124,7 +125,7 @@ async fn spawn_amp_command(
     cwd: Option<&str>,
     has_input: bool,
     config: &AmpConfig,
-) -> ExecutorResult<Child> {
+) -> ExecutorResult<ProcessGroupChild> {
     let binary = config.binary()?;
     let stdin = if has_input {
         CommandStdin::Piped
@@ -199,7 +200,7 @@ pub async fn export_thread(
     args.extend_from_slice(AMP_DEFAULT_FLAGS);
     args.push(id);
     let child = spawn_amp_command(&args, Some(cwd), false, config).await?;
-    let wait = child.wait_with_output();
+    let wait = child.wait_with_output(warn_sweep_failure);
     let output = match signal {
         Some(signal) => tokio::select! {
             biased;
@@ -405,12 +406,12 @@ impl AmpCliRuntime {
         let mut child =
             spawn_amp_command(&create_thread_args(), Some(cwd), false, &self.0.config).await?;
         // Every settled return disarms this; only an unwind kills the creation process.
-        let kill_on_unwind = child.id().map(ChildKillGuard::new_process);
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
+        let kill_on_unwind = ChildKillGuard::new_process_group(child.pid());
+        let stdout = child.take_stdout();
+        let stderr = child.take_stderr();
         let process = Rc::new(CommandChild::supervise(
             child,
-            kill_on_unwind.as_ref().map(ChildKillGuard::disarm_handle),
+            Some(kill_on_unwind.disarm_handle()),
         ));
         let created = async {
             test_fault::maybe_panic("amp_cli.thread_creation");
@@ -433,7 +434,7 @@ impl AmpCliRuntime {
             thread_id_from_output(&decode_output(code, &stdout?, &stderr?, "Amp command")?)
         }
         .await;
-        kill_on_unwind.iter().for_each(ChildKillGuard::disarm);
+        kill_on_unwind.disarm();
         created
     }
 
@@ -595,10 +596,9 @@ impl AmpCliRuntime {
             }
         })
         .await?;
-        let kill_on_unwind = child.id().map(ChildKillGuard::new_process);
-        *turn.stdin.lock().await = child.stdin.take();
+        *turn.stdin.lock().await = child.take_stdin();
         let (child, readers) =
-            CommandReaders::supervise(child, kill_on_unwind, "Amp process stdout is unavailable")?;
+            CommandReaders::supervise(child, "Amp process stdout is unavailable")?;
         turn.process.replace(Some(child.clone()));
         session.sources.borrow_mut().push(turn.clone());
         readers.start(

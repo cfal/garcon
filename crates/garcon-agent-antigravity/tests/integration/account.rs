@@ -199,6 +199,8 @@ async fn keeps_default_on_listing_failure_but_does_not_claim_native_discovery_su
     }).await;
 }
 
+// The descendant leaves the process group before agy exits, so the exit sweep spares it.
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn model_listing_timeout_includes_child_pipe_drain() {
     bounded(async {
@@ -206,13 +208,37 @@ async fn model_listing_timeout_includes_child_pipe_drain() {
         let binary = root.path().join("agy");
         executable(
             &binary,
-            "#!/bin/sh\nprintf 'Fetching available models...\\n'\nsleep 0.2 &\nexit 0\n",
+            r#"#!/bin/sh
+printf 'Fetching available models...\n'
+setsid sh -c ': > "$0.left"; exec sleep 3' "$0" &
+while [ ! -f "$0.left" ]; do sleep 0.01; done
+exit 0
+"#,
         );
         let config = AntigravityConfig::new(environment(&binary, None, None));
-        let error = run_antigravity_models(&config, Duration::from_millis(20))
+        let error = run_antigravity_models(&config, Duration::from_millis(500))
             .await
             .unwrap_err();
-        assert_eq!(error.to_string(), "agy models timed out after 20 ms");
+        assert_eq!(error.to_string(), "agy models timed out after 500 ms");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn model_listing_exit_sweeps_descendants_that_hold_its_pipes() {
+    bounded(async {
+        let root = tempfile::tempdir().unwrap();
+        let binary = root.path().join("agy");
+        executable(
+            &binary,
+            "#!/bin/sh\nprintf 'model-a\\tModel A\\n'\n(trap '' TERM; exec sleep 30) &\nexit 0\n",
+        );
+        let config = AntigravityConfig::new(environment(&binary, None, None));
+        let listing = run_antigravity_models(&config, Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(listing.stdout, "model-a\tModel A\n");
+        assert_eq!(listing.exit_code, Some(0));
     })
     .await;
 }
