@@ -36,7 +36,6 @@ pub struct ServerConfig {
     pub public_url: Option<String>,
     pub base_path: String,
     pub jwt_token_expiry: String,
-    pub test_environment: bool,
     pub project_base_path: String,
     pub home_directory_path: String,
     pub user_shell: String,
@@ -182,7 +181,6 @@ pub fn parse_server_config(
             .value("GARCON_JWT_TOKEN_EXPIRY")
             .unwrap_or("30d")
             .into(),
-        test_environment: environment.value("NODE_ENV") == Some("test"),
         project_base_path: non_empty_value(
             cli_value(args, CliValueFlag::ProjectBaseDir)?
                 .or_else(|| environment.raw_value("GARCON_PROJECT_BASE_DIR")),

@@ -25,10 +25,7 @@ use garcon_agents_common::{
 };
 use garcon_contract::{
     agent_execution::AgentAuthStatus,
-    agent_integration::{
-        AgentConfigurationDescriptor, AgentConfigurationSource, AgentDescriptor,
-        AgentSettingsEnvelope,
-    },
+    agent_integration::{AgentDescriptor, AgentSettingsEnvelope},
     agents::AgentModelOption,
     attachments::{
         DOCUMENT_FILE_ATTACHMENT_MIME_TYPES, FileAttachmentMimeTypes,
@@ -59,21 +56,18 @@ use garcon_js::{Number, SystemClock};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
-use crate::{
-    agents::opencode::{
-        execution::{OpenCodeExecution, encode_session, resolve_session_id},
-        forking::OpenCodeNativeForking,
-        history_loader::{
-            HistoryLoadOptions, OpenCodeTranscriptNotFoundError,
-            load_legacy_open_code_chat_messages, load_required_open_code_chat_messages,
-        },
-        native_activity::OpenCodeNativeActivity,
-        opencode::OpenCodeRuntime,
-        opencode_auth::get_open_code_auth_status,
-        project_path::{OpenCodeProjectPathRuntime, create_open_code_project_path_updates},
-        runtime_options::OpenCodeRuntimeOptions,
+use crate::agents::opencode::{
+    execution::{OpenCodeExecution, encode_session, resolve_session_id},
+    forking::OpenCodeNativeForking,
+    history_loader::{
+        HistoryLoadOptions, OpenCodeTranscriptNotFoundError, load_legacy_open_code_chat_messages,
+        load_required_open_code_chat_messages,
     },
-    config::OpenCodeConfig,
+    native_activity::OpenCodeNativeActivity,
+    opencode::OpenCodeRuntime,
+    opencode_auth::get_open_code_auth_status,
+    project_path::{OpenCodeProjectPathRuntime, create_open_code_project_path_updates},
+    runtime_options::OpenCodeRuntimeOptions,
 };
 
 pub struct OpenCodeAgentIntegration;
@@ -109,18 +103,13 @@ fn descriptor() -> AgentDescriptor {
         supports_project_path_update: true,
         requires_native_path_for_project_path_update: false,
         supported_endpoint_protocols: Vec::new(),
-        configuration: vec![AgentConfigurationDescriptor {
-            key: "NODE_ENV".to_owned(),
-            source: AgentConfigurationSource::Environment,
-            description: "Runtime environment.".to_owned(),
-        }],
+        configuration: Vec::new(),
     }
 }
 
 fn create_integration(host: AgentHost) -> AgentIntegration {
     let logger = create_scoped_agent_logger(host.logger.clone(), "opencode");
     let runtime = OpenCodeRuntime::new(OpenCodeRuntimeOptions {
-        config: Some(OpenCodeConfig::from_environment(host.environment)),
         logger: Some(logger.clone()),
         ..Default::default()
     });

@@ -61,10 +61,6 @@ impl PiConfig {
             .ok_or_else(|| "Home directory is unavailable".into())
     }
 
-    pub fn is_test_environment(&self) -> ExecutorResult<bool> {
-        Ok(self.get("NODE_ENV")?.as_deref() == Some("test"))
-    }
-
     fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
         read_environment(self.environment.as_ref(), name)
     }

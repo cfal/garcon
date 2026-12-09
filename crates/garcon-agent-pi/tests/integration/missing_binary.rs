@@ -22,7 +22,6 @@ impl AgentEnvironmentReader for Environment {
     fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
         Ok(match name {
             "GARCON_PI_BINARY" => Some(self.0.clone()),
-            "NODE_ENV" => Some("test".to_owned()),
             _ => None,
         })
     }

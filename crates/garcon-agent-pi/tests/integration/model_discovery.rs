@@ -27,14 +27,6 @@ use garcon_js::ManualClock;
 use tokio::{fs, process::Command, sync::oneshot, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
 
-struct TestEnvironment;
-
-impl AgentEnvironmentReader for TestEnvironment {
-    fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-        Ok((name == "NODE_ENV").then(|| "test".to_owned()))
-    }
-}
-
 fn listing() -> Vec<AgentModelOption> {
     parse_pi_model_listing("provider  model  context  max-out  thinking  images\nfixture   text   32K      4K       no        no\n", "").unwrap()
 }
@@ -114,7 +106,6 @@ async fn cancelling_a_catalog_reader_preserves_the_shared_result_for_auth_and_la
             let (running, started) = oneshot::channel();
             let controls = std::cell::RefCell::new(Some((running, hold)));
             let catalog = PiModelCatalogService::with_discover(
-                Rc::new(create_pi_config(Rc::new(TestEnvironment))),
                 Rc::new(ManualClock::new(0)),
                 Rc::new(move |signal| {
                     let (running, hold) = controls.take().expect("one shared discovery");
@@ -155,7 +146,6 @@ async fn executor_shutdown_drains_shared_discovery_without_retrying() {
             let controls = std::cell::RefCell::new(Some((running, hold)));
             let hits = Rc::new(Cell::new(0));
             let catalog = PiModelCatalogService::with_discover(
-                Rc::new(create_pi_config(Rc::new(TestEnvironment))),
                 Rc::new(ManualClock::new(0)),
                 Rc::new({
                     let hits = hits.clone();
@@ -205,7 +195,6 @@ async fn a_transient_retry_keeps_the_original_discovery_deadline() {
         .run_until(async {
             let hits = Rc::new(Cell::new(0));
             let catalog = PiModelCatalogService::with_discover(
-                Rc::new(create_pi_config(Rc::new(TestEnvironment))),
                 Rc::new(ManualClock::new(0)),
                 Rc::new({
                     let hits = hits.clone();
@@ -242,7 +231,6 @@ impl AgentEnvironmentReader for FixtureEnvironment {
     fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
         Ok(match name {
             "GARCON_PI_BINARY" => Some(self.0.clone()),
-            "NODE_ENV" => Some("test".into()),
             _ => None,
         })
     }
@@ -296,6 +284,34 @@ async fn reports_cli_model_discovery_failures_as_the_auth_label() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn waits_between_transient_discovery_retries() {
+    LocalSet::new()
+        .run_until(async {
+            let attempts = Rc::new(Cell::new(0));
+            let catalog = PiModelCatalogService::with_discover(
+                Rc::new(ManualClock::new(0)),
+                Rc::new({
+                    let attempts = attempts.clone();
+                    move |_| {
+                        let attempt = attempts.replace(attempts.get() + 1);
+                        let result: ExecutorResult<Vec<AgentModelOption>> = if attempt < 2 {
+                            Err("temporary failure".into())
+                        } else {
+                            Ok(listing())
+                        };
+                        async move { result }.boxed_local()
+                    }
+                }),
+            );
+            let start = tokio::time::Instant::now();
+            assert_eq!(catalog.get_models_strict(None).await.unwrap(), listing());
+            assert_eq!(attempts.get(), 3);
+            assert_eq!(start.elapsed(), Duration::from_millis(75 + 250));
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn retries_transient_errors_caches_success_and_preserves_last_known_good_only_for_non_strict_reads()
  {
@@ -306,7 +322,6 @@ async fn retries_transient_errors_caches_success_and_preserves_last_known_good_o
             let clock = Rc::new(ManualClock::new(0));
             let attempts = Rc::new(Cell::new(0));
             let catalog = PiModelCatalogService::with_discover(
-                Rc::new(create_pi_config(Rc::new(TestEnvironment))),
                 clock.clone(),
                 Rc::new({
                     let expected = expected.clone();
@@ -391,7 +406,6 @@ async fn treats_as_final_and_forgets_the_failure_on_restart() {
                 let attempts = Rc::new(Cell::new(0));
                 let restarted = Rc::new(Cell::new(false));
                 let catalog = PiModelCatalogService::with_discover(
-                    Rc::new(create_pi_config(Rc::new(TestEnvironment))),
                     Rc::new(ManualClock::new(0)),
                     Rc::new({
                         let attempts = attempts.clone();
@@ -429,7 +443,6 @@ async fn a_missing_pi_executable_fails_discovery_once_and_is_checked_again_on_th
         .run_until(async {
             let attempts = Rc::new(Cell::new(0));
             let catalog = PiModelCatalogService::with_discover(
-                Rc::new(create_pi_config(Rc::new(TestEnvironment))),
                 Rc::new(ManualClock::new(0)),
                 Rc::new({
                     let attempts = attempts.clone();

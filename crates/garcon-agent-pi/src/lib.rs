@@ -272,7 +272,6 @@ fn descriptor() -> AgentDescriptor {
             ("PI_CODING_AGENT_DIR", "Pi agent directory."),
             ("PI_CODING_AGENT_SESSION_DIR", "Pi session directory."),
             ("HOME", "User home directory."),
-            ("NODE_ENV", "Runtime environment."),
         ]
         .into_iter()
         .map(|(key, description)| AgentConfigurationDescriptor {
