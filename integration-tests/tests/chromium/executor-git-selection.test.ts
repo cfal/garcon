@@ -43,7 +43,7 @@ test('Local-only Files and Git hide executor selectors and allow Git browsing wi
       await panel.getByText('Local independent change', { exact: false }).first().waitFor();
     }
     assertNoBrowserErrors();
-  }, undefined, { executionBackend: 'in-process' });
+  }, undefined, { executionBackend: 'local' });
 }, 120_000);
 
 test('independent Git folder and executor selection survives chat changes and owns Commit requests', async () => {

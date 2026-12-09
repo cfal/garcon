@@ -90,7 +90,7 @@ test('shutdown closes browser sockets and aborts remote work without waiting for
         }
       }
     }
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
 }, 30_000);
 
 test.skipIf(process.platform === 'win32')('shutdown does not wait for automatic title discovery', async () => {

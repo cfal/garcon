@@ -36,8 +36,8 @@ use frozen Rust assertions; live client and wire peers still use Bun.
 
 ## Platforms and Profile-Guided Performance
 
-- Package and smoke-test a Windows x64 `dist` bundle, including combined
-  `garcon-server`. Expand the Windows native test selection, investigate the
+- Package and smoke-test a Windows x64 `dist` bundle, including
+  `garcon-controller` with its managed `garcon-executor`. Expand the Windows native test selection, investigate the
   observed shutdown over six seconds and 4.6-second cold ledger open, and
   use Job Objects to clean up owned provider process trees.
 - Package and smoke-test a static Linux `aarch64` musl executor.

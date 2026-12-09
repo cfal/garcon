@@ -60,6 +60,7 @@ use garcon_execution::{
     types::{ChatExecutionQueries, ExecutionOperationResult},
     working_directory_settlement::WorkingDirectorySettler,
 };
+#[cfg(any(test, feature = "test-support"))]
 use garcon_interface::execution_runtime::ExecutionRuntimeApi;
 use garcon_js::clock::{SystemClock, performance_now_ms};
 use garcon_ledger::{
@@ -80,10 +81,11 @@ use garcon_stores::{
 
 /// What backs the Local executor.
 pub enum LocalExecutor {
-    /// A runtime composed into the controller process.
-    InProcess(Rc<dyn ExecutionRuntimeApi>),
     /// A controller-managed worker that dials this loopback link (ADR-037).
     Managed(Rc<WebSocketLink>),
+    /// A runtime double for controller tests; production builds do not contain it.
+    #[cfg(any(test, feature = "test-support"))]
+    TestDouble(Rc<dyn ExecutionRuntimeApi>),
 }
 
 pub struct ExecutionStartup {
@@ -192,21 +194,21 @@ fn subscribe_availability(
 
 impl ExecutionFoundation {
     pub async fn start(options: ExecutionStartup) -> ExecutionOperationResult<Self> {
-        let (local, managed) = match options.local {
-            Some(LocalExecutor::InProcess(runtime)) => (Some(runtime), None),
-            Some(LocalExecutor::Managed(link)) => (None, Some(link)),
-            None => (None, None),
-        };
         let manager_options = ExecutorManagerOptions {
-            local,
             config: options.executor_config,
             remote_factory: Rc::new(RemoteExecutorClientFactory),
             resolve_credential: options.resolve_credential,
             logger: Rc::new(create_logger("executors")),
         };
-        let manager = match managed {
-            Some(link) => ExecutorManager::start_with_managed_local(manager_options, link).await?,
-            None => ExecutorManager::start(manager_options).await?,
+        let manager = match options.local {
+            Some(LocalExecutor::Managed(link)) => {
+                ExecutorManager::start_with_managed_local(manager_options, link).await?
+            }
+            #[cfg(any(test, feature = "test-support"))]
+            Some(LocalExecutor::TestDouble(local)) => {
+                ExecutorManager::start_with_test_local(manager_options, local).await?
+            }
+            None => ExecutorManager::start_without_local(manager_options).await?,
         };
         let directory = Rc::new(AgentDirectory::new(manager.clone()));
         let endpoints = Rc::new(ApiProviderEndpointResolver::new(

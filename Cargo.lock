@@ -1344,6 +1344,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "garcon-composition-tests"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures",
+ "garcon-agent-opencode",
+ "garcon-agents-common",
+ "garcon-base",
+ "garcon-cases",
+ "garcon-chats",
+ "garcon-cli",
+ "garcon-contract",
+ "garcon-controller",
+ "garcon-execution",
+ "garcon-executor",
+ "garcon-http",
+ "garcon-interface",
+ "garcon-ipc",
+ "garcon-js",
+ "garcon-ledger",
+ "garcon-link",
+ "garcon-remote-client",
+ "garcon-runtime",
+ "garcon-stores",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "indexmap",
+ "libc",
+ "proc-macro2",
+ "serde_json",
+ "syn 2.0.119",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "garcon-contract"
 version = "0.0.0"
 dependencies = [
@@ -1370,6 +1412,7 @@ dependencies = [
  "garcon-cases",
  "garcon-chats",
  "garcon-contract",
+ "garcon-controller",
  "garcon-execution",
  "garcon-http",
  "garcon-interface",
@@ -1724,49 +1767,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
-]
-
-[[package]]
-name = "garcon-server"
-version = "0.0.0"
-dependencies = [
- "async-trait",
- "bytes",
- "futures",
- "garcon-agent-opencode",
- "garcon-agents-common",
- "garcon-base",
- "garcon-cases",
- "garcon-chats",
- "garcon-cli",
- "garcon-contract",
- "garcon-controller",
- "garcon-execution",
- "garcon-executor",
- "garcon-http",
- "garcon-interface",
- "garcon-ipc",
- "garcon-js",
- "garcon-ledger",
- "garcon-link",
- "garcon-remote-client",
- "garcon-runtime",
- "garcon-stores",
- "http-body-util",
- "hyper",
- "hyper-util",
- "indexmap",
- "libc",
- "mimalloc",
- "proc-macro2",
- "serde_json",
- "syn 2.0.119",
- "tempfile",
- "tokio",
- "tokio-tungstenite",
- "tokio-util",
- "url",
- "uuid",
 ]
 
 [[package]]

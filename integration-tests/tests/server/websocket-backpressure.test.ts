@@ -87,7 +87,7 @@ test('direct replies drop a slow browser at its budget without affecting another
       expect((await fixture.client.ping()).type).toBe('ws-pong');
       expect((await (await fixture.connectObserver('replacement')).ping()).type).toBe('ws-pong');
     } finally { browser.socket.destroy(); }
-  }, { executionBackend: 'in-process', serverEnvironment: { GARCON_WS_BACKPRESSURE_LIMIT: '262144', GARCON_MAX_WS_CLIENTS: '2' } });
+  }, { executionBackend: 'local', serverEnvironment: { GARCON_WS_BACKPRESSURE_LIMIT: '262144', GARCON_MAX_WS_CLIENTS: '2' } });
 }, 30_000);
 
 test('broadcasts drop a slow browser while a healthy subscriber stays connected', async () => {
@@ -101,5 +101,5 @@ test('broadcasts drop a slow browser while a healthy subscriber stays connected'
       expect((await fixture.client.ping()).type).toBe('ws-pong');
       expect(fixture.client.eventRecords().some((record) => record.parsed.type === 'settings-changed')).toBe(true);
     } finally { browser.socket.destroy(); }
-  }, { executionBackend: 'in-process', serverEnvironment: { GARCON_WS_BACKPRESSURE_LIMIT: '262144' } });
+  }, { executionBackend: 'local', serverEnvironment: { GARCON_WS_BACKPRESSURE_LIMIT: '262144' } });
 }, 30_000);

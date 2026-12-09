@@ -50,7 +50,7 @@ test.each([
     expect(fixture.integration.fakeProviders.openAi.requests()).toHaveLength(0);
     await autoButton.dispose();
     fixture.assertNoBrowserErrors();
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
 }, 60_000);
 
 test('a generation toggle cannot choose an agent for an incomplete saved remote target', async () => {

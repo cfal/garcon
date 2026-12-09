@@ -125,15 +125,17 @@ impl Fixture {
                 logger: logger.clone(),
             })
             .unwrap();
-        let executors = ExecutorManager::start(ExecutorManagerOptions {
-            local: Some(local),
-            config: ExecutorConfigStore::open(root).await.unwrap(),
-            remote_factory: factory,
-            resolve_credential: Rc::new(|_, _, _| {
-                Box::pin(async { panic!("unexpected credentials") })
-            }),
-            logger,
-        })
+        let executors = ExecutorManager::start_with_test_local(
+            ExecutorManagerOptions {
+                config: ExecutorConfigStore::open(root).await.unwrap(),
+                remote_factory: factory,
+                resolve_credential: Rc::new(|_, _, _| {
+                    Box::pin(async { panic!("unexpected credentials") })
+                }),
+                logger,
+            },
+            local,
+        )
         .await
         .unwrap();
         let settings = SettingsStore::open(root, Default::default()).await.unwrap();

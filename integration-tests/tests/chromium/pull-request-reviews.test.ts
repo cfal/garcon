@@ -373,7 +373,7 @@ test('reviews pull requests in chats and shows them in the Github inbox', async 
       'console.error: Failed to load resource: the server responded with a status of 503 (Service Unavailable)',
     ]);
   }, undefined, {
-    executionBackend: 'in-process',
+    executionBackend: 'local',
     resolveServerEnvironment: dirs => ({ PATH: `${join(dirs.root, 'gh-bin')}:${process.env.PATH}` }),
     prepareWorkspace: async dirs => {
       const bin = join(dirs.root, 'gh-bin');

@@ -84,36 +84,24 @@ function binary(variable: string): string {
 for (const { composition, executionBackend } of lanes) {
   test(`preserves executor authority while a worker turn is held (${composition}, ${executionBackend})`, async () => {
     expect([process.env.GARCON_TEST_CONTROLLER, process.env.GARCON_TEST_WORKER]).toEqual(['rust', 'rust']);
-    const priorController = process.env.GARCON_TEST_RUST_CONTROLLER_BINARY;
-    const combined = binary('GARCON_TEST_RUST_CONTROLLER_BINARY');
-    const standalone = binary('GARCON_TEST_RUST_STANDALONE_CONTROLLER_BINARY');
-    const worker = binary('GARCON_TEST_RUST_EXECUTOR_BINARY');
-    // garcon-controller serves both compositions; only GARCON_LOCAL_EXECUTOR differs.
-    expect(new Set([combined, worker]).size).toBe(2);
-    expect(new Set([standalone, worker]).size).toBe(2);
-    const selectedController = composition === 'standalone' ? standalone : combined;
+    // One garcon-controller serves both compositions; only GARCON_LOCAL_EXECUTOR differs.
+    expect(binary('GARCON_TEST_RUST_CONTROLLER_BINARY')).not.toBe(binary('GARCON_TEST_RUST_EXECUTOR_BINARY'));
     const executorEnvironment: Record<string, string> = {};
-    process.env.GARCON_TEST_RUST_CONTROLLER_BINARY = selectedController;
-    try {
-      await withIntegrationFixture('standalone-remote-capabilities', async (fixture) => {
-        await assertHeldCapabilityChain(fixture, composition);
-      }, {
-        executionBackend, projectRoots: 'separate', executorEnvironment,
-        // The standalone controller serves without Local (ADR-030).
-        controllerEnvironment: composition === 'standalone' ? { GARCON_LOCAL_EXECUTOR: 'false' } : {},
-        async prepareWorkspace({ home }) {
-          // Direct endpoints support explicit generation, but have no native Auto model.
-          const cli = fileURLToPath(new URL('../../support/fake-claude-cli.ts', import.meta.url));
-          const launcher = join(home, 'claude');
-          await writeFile(launcher, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(cli)} "$@"\n`, { mode: 0o700 });
-          executorEnvironment.CLAUDE_BINARY = launcher;
-        },
-        prepareRemoteController: async ({ home }) => ({ CLAUDE_BINARY: join(home, 'missing-claude') }),
-      });
-    } finally {
-      if (priorController === undefined) delete process.env.GARCON_TEST_RUST_CONTROLLER_BINARY;
-      else process.env.GARCON_TEST_RUST_CONTROLLER_BINARY = priorController;
-    }
+    await withIntegrationFixture('standalone-remote-capabilities', async (fixture) => {
+      await assertHeldCapabilityChain(fixture, composition);
+    }, {
+      executionBackend, projectRoots: 'separate', executorEnvironment,
+      // The standalone controller serves without Local (ADR-030).
+      controllerEnvironment: composition === 'standalone' ? { GARCON_LOCAL_EXECUTOR: 'false' } : {},
+      async prepareWorkspace({ home }) {
+        // Direct endpoints support explicit generation, but have no native Auto model.
+        const cli = fileURLToPath(new URL('../../support/fake-claude-cli.ts', import.meta.url));
+        const launcher = join(home, 'claude');
+        await writeFile(launcher, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(cli)} "$@"\n`, { mode: 0o700 });
+        executorEnvironment.CLAUDE_BINARY = launcher;
+      },
+      prepareRemoteController: async ({ home }) => ({ CLAUDE_BINARY: join(home, 'missing-claude') }),
+    });
   }, 45_000);
 }
 

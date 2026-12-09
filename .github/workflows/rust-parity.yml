@@ -104,7 +104,7 @@ jobs:
           suite='scripted OpenCode pending request limit'
           questions='rejects only the excess question and refills the slot on the same turn'
           approvals='auto-denies the excess approval and frees the cascaded slots before turn settlement'
-          for lane in in-process remote-controller-dials remote-executor-dials; do
+          for lane in local remote-controller-dials remote-executor-dials; do
             log="$RUNNER_TEMP/opencode-permission-limit-$lane.log"
             GARCON_TEST_EXECUTION_BACKEND="$lane" bun test --max-concurrency=1 \
               integration-tests/tests/server/opencode-scripted-permission-limit.test.ts \

@@ -24,7 +24,7 @@ test "$GARCON_TEST_CONTROLLER:$GARCON_TEST_WORKER" = rust:rust
 suite='scripted OpenCode pending request limit'
 questions='rejects only the excess question and refills the slot on the same turn'
 approvals='auto-denies the excess approval and frees the cascaded slots before turn settlement'
-for lane in in-process remote-controller-dials remote-executor-dials; do
+for lane in local remote-controller-dials remote-executor-dials; do
   log="$RUNNER_TEMP/opencode-permission-limit-$lane.log"
   GARCON_TEST_EXECUTION_BACKEND="$lane" bun test --max-concurrency=1 \
     integration-tests/tests/server/opencode-scripted-permission-limit.test.ts \
@@ -44,7 +44,7 @@ done
 test('protocol integration typechecks on exactly one required matrix leg after building Rust', () => {
   const protocol = workflow.jobs['server-integration-lane'];
   const matrix = protocol.strategy.matrix;
-  expect(matrix.execution_backend.filter(backend => backend === 'in-process')).toHaveLength(1);
+  expect(matrix.execution_backend.filter(backend => backend === 'local')).toHaveLength(1);
   expect(matrix.suite.filter(suite => suite.name === 'server-1-of-4')).toHaveLength(1);
   const typecheck = protocol.steps.findIndex(step => step.run === 'bun run typecheck');
   expect(protocol.steps.slice(0, typecheck)).toContainEqual({
@@ -55,7 +55,7 @@ test('protocol integration typechecks on exactly one required matrix leg after b
   expect(protocol.steps.filter(step => step.run === 'bun run typecheck')).toEqual([
     {
       name: 'Type-check integration tests',
-      if: "${{ matrix.execution_backend == 'in-process' && matrix.suite.name == 'server-1-of-4' }}",
+      if: "${{ matrix.execution_backend == 'local' && matrix.suite.name == 'server-1-of-4' }}",
       'working-directory': 'integration-tests',
       run: 'bun run typecheck',
     },
@@ -78,12 +78,12 @@ test('server-backed PR jobs share a Rust build and verify launch receipts after 
   expect(build.if).toBeUndefined();
   expect(build.steps).toEqual(expect.arrayContaining([
     expect.objectContaining({ uses: 'Swatinem/rust-cache@v2' }),
-    expect.objectContaining({ run: 'cargo build --locked --release -p garcon-server -p garcon-controller -p garcon-executor -p garcon-cli' }),
+    expect.objectContaining({ run: 'cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon-cli' }),
     expect.objectContaining({ run: 'cargo build --locked --release -p garcon-cli --example ipc-restart-probe' }),
   ]));
   const upload = build.steps.find(step => step.uses === 'actions/upload-artifact@v4');
   expect(upload.with.path.trim().split('\n')).toEqual([
-    'target/release/garcon-server', 'target/release/garcon-controller', 'target/release/garcon-executor',
+    'target/release/garcon-controller', 'target/release/garcon-executor',
     'target/release/garcon-cli', 'target/release/examples/ipc-restart-probe',
   ]);
   expect(workflow.jobs['lightpanda-e2e']).toMatchObject({ name: 'Lightpanda E2E', if: '${{ !cancelled() }}' });
@@ -120,7 +120,7 @@ test('Rust artifact staging restores executable permissions and fails before exp
   try {
     const output = join(directory, 'env');
     const bin = join(directory, 'target/release');
-    const binaries = ['garcon-server', 'garcon-controller', 'garcon-executor', 'garcon-cli', 'examples/ipc-restart-probe'];
+    const binaries = ['garcon-controller', 'garcon-executor', 'garcon-cli', 'examples/ipc-restart-probe'];
     mkdirSync(join(bin, 'examples'), { recursive: true });
     for (const binary of binaries.slice(0, -1)) writeFileSync(join(bin, binary), '', { mode: 0o644 });
     writeFileSync(output, '');
@@ -135,7 +135,7 @@ test('Rust artifact staging restores executable permissions and fails before exp
     expect(stage()).toBe(0);
     for (const binary of binaries) expect(statSync(join(bin, binary)).mode & 0o100).toBe(0o100);
     expect(readFileSync(output, 'utf8')).toBe([
-      `GARCON_TEST_RUST_CONTROLLER_BINARY=${bin}/garcon-server`,
+      `GARCON_TEST_RUST_CONTROLLER_BINARY=${bin}/garcon-controller`,
       `GARCON_TEST_RUST_EXECUTOR_BINARY=${bin}/garcon-executor`,
       `GARCON_TEST_RUST_CLI_BINARY=${bin}/garcon-cli`,
       `GARCON_TEST_RUST_CLI_PROBE=${bin}/examples/ipc-restart-probe`,
@@ -159,11 +159,11 @@ test('native launch receipt check rejects absent or mixed launches and requires 
         stdout: 'pipe', stderr: 'pipe',
       }).exitCode;
     };
-    for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor-dials']) {
+    for (const backend of ['local', 'remote-controller-dials', 'remote-executor-dials']) {
       expect(verify(backend, undefined)).toBe(1);
       expect(verify(backend, 'worker:rust\n')).toBe(1);
       expect(verify(backend, 'controller:rust\nworker:rust\ncli:original\n')).toBe(1);
-      expect(verify(backend, 'controller:rust\n')).toBe(backend === 'in-process' ? 0 : 1);
+      expect(verify(backend, 'controller:rust\n')).toBe(backend === 'local' ? 0 : 1);
       expect(verify(backend, 'controller:rust\nworker:rust\ncli:rust\n')).toBe(0);
     }
   } finally {
@@ -181,12 +181,12 @@ test('scheduled exploration and endurance build and verify the native stack', ()
     expect(lane.env).toMatchObject({
       GARCON_TEST_CONTROLLER: 'rust',
       GARCON_TEST_WORKER: 'rust',
-      GARCON_TEST_RUST_CONTROLLER_BINARY: expect.stringMatching(/\/target\/release\/garcon-server$/),
+      GARCON_TEST_RUST_CONTROLLER_BINARY: expect.stringMatching(/\/target\/release\/garcon-controller$/),
       GARCON_TEST_RUST_EXECUTOR_BINARY: expect.stringMatching(/\/target\/release\/garcon-executor$/),
       GARCON_TEST_RUST_CLI_BINARY: expect.stringMatching(/\/target\/release\/garcon-cli$/),
     });
     const steps = lane.steps.map(step => step.run);
-    const build = steps.indexOf('cargo build --locked --release -p garcon-server -p garcon-executor -p garcon-cli');
+    const build = steps.indexOf('cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon-cli');
     const run = steps.indexOf(`bun run ${command}`);
     const verify = steps.indexOf('bash scripts/verify-native-test-launches.sh');
     expect(build).toBeGreaterThanOrEqual(0);

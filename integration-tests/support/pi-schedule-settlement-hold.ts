@@ -8,7 +8,7 @@ import type { ScriptedPiTestEnvironment } from './scripted-pi.js';
 
 export async function startPiScheduleSettlementHold(environment: ScriptedPiTestEnvironment) {
   const backend = executionBackend();
-  if (backend === 'in-process') throw new Error('A notice-first hold needs a remote executor link');
+  if (backend === 'local') throw new Error('A notice-first hold needs a remote executor link');
   const held = Promise.withResolvers<Buffer>();
   void held.promise.catch(() => undefined);
   let peer: Socket | undefined;

@@ -11,6 +11,7 @@ import { spawnCli } from '../../support/cli-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
 import { ExecutionBackendFixture } from '../../support/execution-backend.js';
 import { GarconProcess, isolatedEnvironment, type GarconProcessOptions } from '../../support/garcon-process.js';
+import { requireRustTestBinary } from '../../support/rust-test-binary.js';
 
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const enabled = process.env.GARCON_TEST_WORKSPACE_SHUTDOWN === '1';
@@ -68,12 +69,29 @@ async function refuseClaimant(binary: string, options: GarconProcessOptions, oth
   }
 }
 
-for (const topology of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+/** Resolves once the workspace lease is released, with the listed processes that still existed then. */
+async function survivorsAtLeaseRelease(workspace: string, pids: readonly number[]): Promise<number[]> {
+  const lock = join(workspace, '.garcon-workspace.lock');
+  while (await readdir(lock).then(() => true, () => false)) await Bun.sleep(1);
+  return pids.filter(pid => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
+      throw error;
+    }
+  });
+}
+
+for (const topology of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test.skipIf(!enabled)(`shutdown keeps an admitted CLI parent write and refuses a second controller (${topology})`, async () => {
     const binary = process.env.GARCON_TEST_RUST_CONTROLLER_BINARY;
     if (!binary || process.env.GARCON_TEST_CONTROLLER !== 'rust' || process.env.GARCON_TEST_WORKER !== 'rust') {
       throw new Error('Use the native workspace-shutdown-process fixture, CLI, and executor');
     }
+    // The example finds no worker beside itself, so the managed Local worker is named explicitly.
+    const executorBinary = requireRustTestBinary(repoRoot, process.env.GARCON_EXECUTOR_BINARY, 'garcon-executor');
     const root = await realpath(await mkdtemp(join(homedir(), 'garcon-shut-')));
     const dirs = { root, config: join(root, 'c'), workspace: join(root, 'w'), project: join(root, 'p'), home: join(root, 'h') };
     const worker = { ...dirs, config: join(root, 'e'), home: join(root, 'eh'), workspace: join(root, 'e', 'executor') };
@@ -87,7 +105,9 @@ for (const topology of ['in-process', 'remote-controller-dials', 'remote-executo
       async () => await Bun.file(join(control, name)).exists() ? true : undefined);
     const options: GarconProcessOptions = {
       repoRoot, configDir: dirs.config, workspaceDir: dirs.workspace, projectDir: dirs.project, homeDir: dirs.home,
-      environment: { GARCON_TEST_SHUTDOWN_CONTROL: control, GARCON_TEST_SHUTDOWN_HOLD: '1' },
+      environment: {
+        GARCON_TEST_SHUTDOWN_CONTROL: control, GARCON_TEST_SHUTDOWN_HOLD: '1', GARCON_EXECUTOR_BINARY: executorBinary,
+      },
       requestShutdown: () => signal('shutdown'),
     };
     const backend = new ExecutionBackendFixture(topology, worker, {});
@@ -108,7 +128,10 @@ for (const topology of ['in-process', 'remote-controller-dials', 'remote-executo
       await writeFile(join(dirs.workspace, 'workspace-version.json'), JSON.stringify({ version: CURRENT_WORKSPACE_VERSION }));
       await writeFile(join(dirs.workspace, 'api-provider-assignments.json'), JSON.stringify({ version: 1, revision: 0, assignments: {} }));
       const serving = controller = await backend.start(options, 'primary-and-bulk');
-      if (topology !== 'in-process') {
+      // Every topology's controller runs Local as its managed worker.
+      const localWorkers = process.platform === 'linux' ? serving.localWorkerPids : [];
+      if (process.platform === 'linux') expect(localWorkers).toHaveLength(1);
+      if (topology !== 'local') {
         const grant = await request(serving, `/api/v1/executors/${backend.executorId}`, 'PATCH', { allowControllerCli: true });
         expect(grant.status, await grant.text()).toBe(200);
       }
@@ -117,7 +140,7 @@ for (const topology of ['in-process', 'remote-controller-dials', 'remote-executo
       const beforeTicket = JSON.parse(before.stdout).ticket;
       await signal('arm');
       await waitFor('armed');
-      const runtime = topology === 'in-process' ? 'controller' : 'executor';
+      const runtime = topology === 'local' ? 'controller' : 'executor';
       pending = cli(runtime === 'controller' ? dirs : worker, runtime, ['set-parent', child, parent, '--json']);
       void pending.catch(() => {});
       await Promise.race([waitFor('held'), pending.then(result => {
@@ -139,14 +162,17 @@ for (const topology of ['in-process', 'remote-controller-dials', 'remote-executo
       await refuseClaimant(binary, options, otherConfig);
       expect(serving.isRunning).toBe(true);
       expect((await Bun.file(registry).json()).sessions[child].parentChatId).toBeNull();
+      const released = survivorsAtLeaseRelease(dirs.workspace, localWorkers);
       await signal('release');
       await shutdown;
+      // Shutdown confirms the managed Local worker's exit before it releases the lease.
+      expect(await withTimeout(released, 5_000, () => 'the workspace lease was not released')).toEqual([]);
       const reply = await pending;
       if (reply.code === 0) expect(JSON.parse(reply.stdout)).toMatchObject({ chatId: child, parentChatId: parent, changed: true });
       else expect(reply.stdout).toBe(''); // Shutdown may drain a connection before its reply is sent.
 
       successor = await GarconProcess.start({ ...options,
-        environment: { GARCON_TEST_SHUTDOWN_CONTROL: successorControl },
+        environment: { GARCON_TEST_SHUTDOWN_CONTROL: successorControl, GARCON_EXECUTOR_BINARY: executorBinary },
         requestShutdown: () => writeFile(join(successorControl, 'shutdown'), ''),
       });
       const reopened = await request(successor, '/api/v1/chats');

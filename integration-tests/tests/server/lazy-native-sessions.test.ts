@@ -5,7 +5,7 @@ import { LedgerFixture } from '../../support/ledger-fixture.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
-for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const backend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`startup and ledger reads do not require native history (${backend})`, async () => {
     await withIntegrationFixture(`lazy-native-${backend}`, async (fixture) => {
       await fixture.client.updateSettings({ features: { transcriptSearch: { enabled: false } } });
@@ -65,7 +65,7 @@ for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor
       expect(fixture.fakeProviders.openAi.requests().at(-1)?.body.messages.map((message) => message.content))
         .toEqual(['Synthetic healthy native', 'echo:Synthetic healthy native', 'Synthetic resumed without activation']);
 
-      if (backend !== 'in-process') {
+      if (backend !== 'local') {
         await fixture.client.patch(`/api/v1/executors/${fixture.client.executorId}`, { enabled: false });
       }
       const readable = await fixture.client.getMessages(missingChat, { purpose: 'activation' });
@@ -74,7 +74,7 @@ for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor
         lastOrdinal: missingBefore.lastOrdinal,
         messages: missingBefore.messages,
       });
-      if (backend !== 'in-process') {
+      if (backend !== 'local') {
         await fixture.client.patch(`/api/v1/executors/${fixture.client.executorId}`, { enabled: true });
         await fixture.crashAndRestartExecutorWorker();
       }

@@ -19,7 +19,7 @@ async function attach(client: GarconTestClient, terminalId: string, inventory: T
   return { attachmentId, attached };
 }
 
-for (const backend of backendsForTrace(['in-process', 'remote-controller-dials', 'remote-executor-dials'])) {
+for (const backend of backendsForTrace(['local', 'remote-controller-dials', 'remote-executor-dials'])) {
   test(`real PTYs preserve identity and jobs through browser/controller replacement (${backend})`, async () => {
     await withIntegrationFixture(`terminals-${backend}`, async fixture => {
       let client = fixture.client;
@@ -43,7 +43,7 @@ for (const backend of backendsForTrace(['in-process', 'remote-controller-dials',
       const restored = await attach(client, terminalId, await list(client, executorId));
       expect(restored.attached.replay.map(chunk => chunk.data).join('')).toContain('ready');
       attachmentId = restored.attachmentId;
-      if (backend !== 'in-process') {
+      if (backend !== 'local') {
         expect((await list(client, 'local')).terminals).toEqual([]);
         await fixture.crashAndRestartGarcon({ preserveExecutorWorker: true });
         client = fixture.client;
@@ -63,7 +63,7 @@ for (const backend of backendsForTrace(['in-process', 'remote-controller-dials',
       expect((await list(client, executorId)).terminals[0]).toMatchObject({ terminalId, exitCode: 7 });
       await client.delete('/api/v1/terminals', { terminalId, requestId: 'synthetic-terminate' });
       expect((await list(client, executorId)).terminals).toEqual([]);
-      if (backend !== 'in-process') {
+      if (backend !== 'local') {
         await fixture.crashAndRestartExecutorWorker();
         const replacement = await list(client, executorId);
         expect(replacement.terminalRuntimeId).not.toBe(inventory.terminalRuntimeId);

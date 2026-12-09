@@ -13,7 +13,7 @@ import { invokeCliProbe } from '../../support/ipc-cli-probe.js';
 
 const shellPrompt = 'credential-shell> ';
 
-for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const backend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`credential rotation preserves tickets, shells, and running execution (${backend})`, async () => {
     await withIntegrationFixture(`account-credentials-${backend}`, async fixture => {
       const credentials = fixture.garcon.credentials!;

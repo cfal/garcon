@@ -6,7 +6,7 @@ import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`large selections and missing projects preserve Git HTTP contracts (${executionBackend})`, async () => {
     await withIntegrationFixture(`git-input-${executionBackend}`, async fixture => {
       const { client } = fixture;

@@ -18,14 +18,14 @@ import { startServer, type ParityDirectories, type StartedServer } from './src/e
 const repoRoot = resolve(import.meta.dir, '..');
 const binaryDir = join(resolve(repoRoot, process.env.CARGO_TARGET_DIR ?? 'target'), 'dist');
 const benchBinary = join(binaryDir, 'garcon-bench');
-const serverBinary = join(binaryDir, 'garcon-server');
+const controllerBinary = join(binaryDir, 'garcon-controller');
 const webBuildDir = join(repoRoot, 'web/build');
 const benchmarkChat = parseChatId('1000000000000001');
 const benchmarkView = '55555555-5555-4555-8555-555555555555';
 const at = '2026-01-03T12:00:00.000Z';
 const longRows = 10_000;
 
-const configuration = { name: 'Rust native', build: { label: 'native', command: [serverBinary] } };
+const configuration = { name: 'Rust native', build: { label: 'native', command: [controllerBinary] } };
 
 type Profile = 'empty' | 'small' | 'large';
 interface Scenario {
@@ -283,7 +283,7 @@ if (phase !== 'core' && phase !== 'workloads' && phase !== 'all' && phase !== 'r
 if (phase === 'recheck' && !values.previous) throw new Error('--phase recheck requires the prior full run via --previous');
 if (!Number.isSafeInteger(repetitions) || repetitions < 1 || !Number.isFinite(seconds) || seconds <= 0
   || !Number.isFinite(warmup) || warmup < 0 || !Number.isFinite(idleSeconds) || idleSeconds <= 0) throw new Error('Invalid sample duration or count');
-for (const required of [benchBinary, serverBinary, join(webBuildDir, 'index.html')]) {
+for (const required of [benchBinary, controllerBinary, join(webBuildDir, 'index.html')]) {
   if (!existsSync(required)) throw new Error(`Missing ${required}; run bun run build and cargo build --locked --profile dist`);
 }
 const metadata = { machine: hostname(), cpu: cpus()[0]?.model ?? 'unknown', cores: availableParallelism(),
@@ -295,7 +295,7 @@ const load: Sample[] = [];
 const processes: ProcessSample[] = [];
 const shutdownRechecks: ShutdownSample[] = [];
 const omissions: { name: string; configuration: string; clients: number; round: number; error: string }[] = [];
-const sizes = Object.fromEntries([serverBinary, join(binaryDir, 'garcon-executor'), join(binaryDir, 'garcon-cli')]
+const sizes = Object.fromEntries([controllerBinary, join(binaryDir, 'garcon-executor'), join(binaryDir, 'garcon-cli')]
   .filter(existsSync).map((path) => [path.split('/').at(-1)!, statSync(path).size]));
 const webBytes = Number(commandOutput(['du', '--apparent-size', '--block-size=1', '--summarize', webBuildDir]).split(/\s+/)[0]);
 const workloads: WorkloadData = { samples: [], omissions: [] };

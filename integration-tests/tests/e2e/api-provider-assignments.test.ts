@@ -81,5 +81,5 @@ test('provider settings support offline grants and independent profiles; remote 
     await fixture.page.waitForFunction((id) => document.querySelector(`[data-api-provider-id="${id}"]`) === null, {}, duplicate.id);
     await app.clickDialogButton('Close');
     fixture.assertNoBrowserErrors();
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
 }, 60_000);

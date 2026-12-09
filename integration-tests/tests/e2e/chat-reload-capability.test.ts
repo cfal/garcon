@@ -54,5 +54,5 @@ test('a delayed pre-native chat list cannot leave Reload hidden after startup', 
     await fixture.page.waitForFunction(() => document.querySelector('[role="dialog"]') === null);
     await app.waitForAssistantMessageContaining('echo:Synthetic startup projection regression');
     fixture.assertNoBrowserErrors();
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
 }, 60_000);

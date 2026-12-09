@@ -283,19 +283,18 @@ jobs:
           sudo apt-get install -y --no-install-recommends musl-tools
           rustup toolchain install 1.99.1 --profile minimal --target x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Build the four static binaries
+      - name: Build the three static binaries
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
           CC_x86_64_unknown_linux_musl: musl-gcc
         run: >-
           cargo +1.99.1 build --locked --profile dist --target x86_64-unknown-linux-musl
-          --bin garcon-server --bin garcon-controller --bin garcon-executor --bin garcon-cli
+          --bin garcon-controller --bin garcon-executor --bin garcon-cli
       - name: Upload canary binaries
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: canary-musl-binaries
           path: |
-            target/x86_64-unknown-linux-musl/dist/garcon-server
             target/x86_64-unknown-linux-musl/dist/garcon-controller
             target/x86_64-unknown-linux-musl/dist/garcon-executor
             target/x86_64-unknown-linux-musl/dist/garcon-cli

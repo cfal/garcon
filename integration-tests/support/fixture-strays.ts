@@ -36,7 +36,7 @@ export type StraySide = 'controller' | 'worker' | 'shared';
 export interface StrayAttribution {
   controllerMarker: string;
   workerMarker: string;
-  inProcess: boolean;
+  local: boolean;
   controllerRust: boolean;
   workerRust: boolean;
   /** When each side last crashed, or null when it only ever stopped gracefully. */
@@ -194,7 +194,7 @@ export function classifyStrays(
   const shared = attribution.controllerMarker === attribution.workerMarker;
   return strays.map((stray) => {
     const side: StraySide = shared
-      ? attribution.inProcess ? 'controller' : 'shared'
+      ? attribution.local ? 'controller' : 'shared'
       : stray.marker === attribution.controllerMarker ? 'controller' : 'worker';
     const rust = side === 'controller'
       ? attribution.controllerRust

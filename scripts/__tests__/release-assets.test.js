@@ -192,7 +192,7 @@ test.each([
     const sums = await readFile(join(folder, 'SHA256SUMS'), 'utf8');
     await writeFile(join(folder, 'SHA256SUMS'), sums.replace('\n', '\n\n'));
   }],
-  ['a modified binary', 'checksum mismatch: bin/garcon-server', async folder => writeFile(join(folder, 'bin/garcon-server'), 'changed')],
+  ['a modified binary', 'checksum mismatch: bin/garcon-controller', async folder => writeFile(join(folder, 'bin/garcon-controller'), 'changed')],
   ['a missing binary', 'Invalid Rust bundle layout', async folder => {
     await rm(join(folder, 'bin/garcon-cli'));
     await writeBundleSums(folder, Object.keys(bundleFiles).filter(file => file !== 'bin/garcon-cli'));

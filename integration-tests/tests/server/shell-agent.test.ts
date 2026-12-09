@@ -17,7 +17,7 @@ async function runCli(fixture: IntegrationFixture, args: string[]) {
   return { exitCode, stdout, stderr };
 }
 
-for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const backend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`Shell literal execution, cwd continuity, queue pause and native Reload (${backend})`, async () => {
     await withIntegrationFixture(`shell-${backend}`, async fixture => {
       const client = fixture.client;
@@ -121,7 +121,7 @@ for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor
       expect((await client.getMessages(forkId)).messages.filter(row => row.message.type === 'user-message'))
         .toHaveLength(before.filter(message => message.type === 'user-message').length + 1);
 
-      if (backend !== 'in-process') await client.patch(`/api/v1/executors/${client.executorId}`, { allowControllerCli: true });
+      if (backend !== 'local') await client.patch(`/api/v1/executors/${client.executorId}`, { allowControllerCli: true });
       const cliAgents = await runCli(fixture, ['list', 'agents', '--json']);
       expect(cliAgents).toMatchObject({ exitCode: 0, stderr: '' });
       expect(JSON.parse(cliAgents.stdout).agents).toContainEqual(expect.objectContaining({
@@ -154,7 +154,7 @@ for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor
         "head -c 5242880 /dev/zero | tr '\\0' x; printf receipt-tail"]);
       expect(large).toMatchObject({ exitCode: 0, stderr: '' });
       expect(large.stdout).toEndWith('receipt-tail\n');
-      if (backend !== 'in-process') expect(large.stdout).toContain('[CLI output truncated;');
+      if (backend !== 'local') expect(large.stdout).toContain('[CLI output truncated;');
       const cliOutput = (await client.getMessages(cliChatId)).messages.map(row => row.message)
         .find(message => message.type === 'command-output' && message.content.endsWith('receipt-tail'));
       expect(cliOutput?.type === 'command-output' && Buffer.byteLength(cliOutput.content)).toBe(64 * 1024);

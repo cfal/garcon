@@ -50,5 +50,6 @@ zstd = { version = "0.14", default-features = false }
 garcon-base = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
 garcon-ledger = { workspace = true, features = ["test-support"] }
+garcon-remote-client = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

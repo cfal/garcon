@@ -9,8 +9,9 @@ reaches over a loopback executor link, and for retiring the combined
 The worker mode (stage D1 below) is implemented in `crates/garcon-executor`,
 the executor manager slot (D2a) in `crates/garcon-remote-client`, and the
 controller supervisor (D2b) in `crates/garcon-controller`: `garcon-controller`
-runs Local as a managed worker. `garcon-server` still composes Local in process
-until it is retired (D3).
+runs Local as a managed worker. Stage D3 retired the combined `garcon-server`
+binary; the workspace ships `garcon-controller`, `garcon-executor` and
+`garcon-cli`, and no process composes Local in process.
 
 ## Motivation
 
@@ -21,7 +22,7 @@ recorded Local behavior while the TypeScript reference was the parity oracle
 [ADR-036](DECISIONS.md#adr-036-freeze-the-typescript-reference-and-end-differential-parity)
 ended differential parity, so that constraint no longer applies.
 
-The combined binary now costs more than it saves. The `dist` build of
+The combined binary cost more than it saved. The `dist` build of
 `garcon-server` is 94.33 MiB beside 57.46 MiB for `garcon-controller` and
 49.43 MiB for `garcon-executor` ([BENCHMARKS.md](BENCHMARKS.md)), and it
 exists to join the two roles in a few dozen lines of composition. Running
@@ -39,7 +40,7 @@ Local as a child of the controller gives:
   worker's.
 - One execution path. Local and remote executors share the same client, link,
   RPC server and codecs, so Local exercises the remote boundary continuously.
-- Cleanup when the controller dies. Today a killed `garcon-server` leaves the
+- Cleanup when the controller dies. A killed `garcon-server` left the
   process groups its providers started. A managed worker notices the
   controller's exit and disposes its executor, which stops those groups.
 
@@ -179,7 +180,8 @@ the Local principal. A worker gateway would add a second endpoint under the
 same config root, which makes `garcon-cli --runtime auto` refuse to choose, and
 delegated executor requests would lose Local behavior such as ticket commands
 and full-size turn receipts. The worker therefore starts no gateway, and its
-children inherit `GARCON_RUNTIME=controller`, as they do from `garcon-server`.
+children inherit `GARCON_RUNTIME=controller`, as they did from the in-process
+Local of `garcon-server`.
 
 Readiness is proven on the link, not on stdout: the authenticated handshake
 on both lanes, `executor.describe`, and the controller starting each
@@ -205,11 +207,16 @@ wraps the managed `RemoteExecutorClient`:
 - The executor snapshot is unchanged for `local`: kind `Local`, no
   direction, enabled, CLI and executor management allowed, and `bulk: null`.
 
-Local now inherits link behavior: reverse credential calls have the RPC
-deadline and session continuity, `git.getQuickSummary` replies are bounded
-by the primary small-reply limit, and a native-history Reload is refused as
-retryable `HISTORY_LOAD_FAILED` while the worker still runs that session, as
-for a remote executor.
+Local now inherits link behavior, as for a remote executor: reverse credential
+calls have the RPC deadline and session continuity, `git.getQuickSummary`
+replies are bounded by the primary small-reply limit, and a native-history
+Reload is refused as retryable `HISTORY_LOAD_FAILED` while the worker still
+runs that session. The link forwards an aborted admission's cancellation but
+not its reason, so a start still in flight fails with an unknown-outcome call
+error when a stop, shutdown or deletion aborts it; `garcon-execution` settles
+that turn's receipt with the cause the controller recorded when it aborted the
+admission, for Local and remote executors alike. Any other failure after the
+abort, such as a provider error or a contained panic, keeps its own receipt.
 
 ## Controller Supervisor
 
@@ -254,7 +261,7 @@ liveness and holds Local runs for the reconnect grace, as a stuck remote
 worker does; ending the worker or restarting the controller recovers it. A
 worker whose disposal overruns the 5 s shutdown grace is killed, so provider
 process groups that its integrations had not stopped yet can survive it, as
-they survive a killed `garcon-server`. The Linux `PR_SET_PDEATHSIG` backstop
+they survived a killed `garcon-server`. The Linux `PR_SET_PDEATHSIG` backstop
 is not tested separately, because end of input already stops the worker when
 the controller dies.
 
@@ -298,7 +305,7 @@ flowchart LR
 | D1 | This document, ADR-037, and `garcon-executor --managed-local`. | Process tests below. |
 | D2a | `garcon-remote-client`: the managed Local slot, reverse credential calls, and immediate session loss on child exit. | Snapshot contract and reverse-call tests. |
 | D2b | `garcon-controller`: the supervisor, binary discovery, startup order, respawn, and the shutdown custody barrier; the controller switches to the spawned worker. | Native scenario replay against `garcon-controller`; the supervisor and process tests; the managed-Local server cases and both remote dial lanes on `garcon-controller` in `rust-dist.yml`; the controller canary with its worker. |
-| D3 | Move the composition tests of `garcon-server` into a test-only crate and remove the binary from packaging, CI and documentation. | Workspace structure, bundle and Docker smoke checks, and all CI workflows, with the Local server and browser lanes moved to `garcon-controller`. |
+| D3 (done) | Move the composition tests of `garcon-server` into a test-only crate, delete the coupled Local paths and the binary, and switch packaging, CI and documentation to `garcon-controller`. | Workspace structure, bundle and Docker smoke checks, and all CI workflows, with the Local server and browser lanes on `garcon-controller`. |
 
 ## Verification Of The Worker Mode
 
@@ -326,6 +333,29 @@ refused arguments, and the controller runtime selected for children.
 The end-of-input case (bootstrap, both lanes, `executor.describe`, stdin
 closed, exit 0) also runs on Windows, where the watcher reads a duplicated
 anonymous pipe.
+
+## Verification Of The Composition
+
+The [composition tests](../../crates/garcon-composition-tests/tests/composition/)
+start the controller the production way: `Controller::start` with
+`--executor-binary` naming the crate's `garcon-composition-executor`, a thin
+`garcon_executor::cli::run` main that Cargo builds with the tests' fault hooks.
+Tests that compose the executor manager themselves bind the loopback link,
+start the manager on it, and launch the same worker with the supervisor's
+arguments and bootstrap line. A test that needs a provider environment runs
+the worker through a shim that execs it with exactly that environment. The
+crate's `garcon-composition-controller` stands in for `garcon-controller` in
+the crash, signal and panic-containment process tests.
+
+`Executor` and its options are private to `garcon-executor`, so composing an
+executor in another crate does not compile. The
+[workspace structure tests](../../crates/garcon-composition-tests/tests/composition/workspace_structure.rs)
+also fail when any source outside `crates/garcon-executor`, tests included, calls
+`Executor::start`, `Executor::build_unstarted` or `Executor::serve`, and when
+production code in `garcon-controller` or `garcon-remote-client` accepts a
+runtime object. Controller unit tests reach Local through one seam,
+`Controller::start_with_test_local` and `ExecutorManager::start_with_test_local`,
+compiled only for tests and the `test-support` feature.
 
 ## Verification Of The Supervisor
 

@@ -35,7 +35,7 @@ async function expectNoticeAboveCap(notice: Locator, cap: Locator, composer: Loc
   });
 }
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`notices stay above the joined status cap and composer (${executionBackend})`, async () => {
     let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
     try {

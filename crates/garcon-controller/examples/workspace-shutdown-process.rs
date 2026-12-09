@@ -1,4 +1,5 @@
-//! Test-only entry point for workspace-writes-shutdown.test.ts.
+//! Test-only entry point for workspace-writes-shutdown.test.ts. The controller
+//! runs Local as its managed worker, named by `GARCON_EXECUTOR_BINARY`.
 
 use std::{env, error::Error, path::Path, process::ExitCode, time::Duration};
 
@@ -36,7 +37,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     if env::var_os("GARCON_TEST_SHUTDOWN_CLAIMANT").is_some() {
         let workspace = realpath(&workspace).await?;
         time::pause();
-        match Controller::start_without_local(config).await {
+        match Controller::start(config).await {
             Err(error)
                 if matches!(error.downcast_ref::<AcquireWorkspaceLeaseError>(),
                 Some(AcquireWorkspaceLeaseError::InUse(error)) if error.workspace_dir == workspace) =>
@@ -51,7 +52,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             }
         }
     }
-    let controller = Controller::start_without_local(config).await?;
+    let controller = Controller::start(config).await?;
     if env::var_os("GARCON_TEST_SHUTDOWN_HOLD").is_none() {
         wait_for(control, "shutdown").await?;
         return controller.shutdown().await;

@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { ApiProviderManagement } from '../../../contract/api-providers.js';
 import type { AgentHandoffCommandRequest, AgentHandoffCommandResponse } from '../../../contract/chat-command-contracts.js';
 import { parseExecutors } from '../../../contract/executors.js';
@@ -11,87 +10,70 @@ import { withIntegrationFixture, type IntegrationFixture } from '../../support/i
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 
-const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
-const nativeController = process.env.GARCON_TEST_RUST_STANDALONE_CONTROLLER_BINARY
-  ?? join(repoRoot, 'target/release', process.platform === 'win32' ? 'garcon-controller.exe' : 'garcon-controller');
-// The standalone controller serves without Local (ADR-030).
+// The controller serves without Local here (ADR-030).
 const withoutLocal = { GARCON_LOCAL_EXECUTOR: 'false' };
 for (const executionBackend of remoteBackendsForTrace()) {
   test(`releases an assigned Direct Chat Completions credential without a Local integration (${executionBackend})`, async () => {
-    const previousController = process.env.GARCON_TEST_RUST_CONTROLLER_BINARY;
-    process.env.GARCON_TEST_RUST_CONTROLLER_BINARY = nativeController;
-    try {
-      await withIntegrationFixture('remote-provider-credential-release', async (fixture) => {
-        const { client, directAgents, fakeProviders } = fixture;
-        const agent = directAgents.openAi;
-        const { providerId, endpointId, model, protocol } = agent.provider;
-        const { executorId } = client;
-        const management = () => client.get<ApiProviderManagement>('/api/v1/api-providers');
-        const assignment = `/api/v1/api-provider-assignments?executorId=${executorId}&apiProviderId=${providerId}`;
-        const start = (content: string) => client.startDirectChat({
-          chatId: fixture.newChatId(), agent, projectPath: fixture.executionDirs.project, content,
-        });
-        expect((await management()).assignments.assignments[executorId]).toContain(providerId);
-        expect((await management()).assignments.assignments.local ?? []).not.toContain(providerId);
-        await assertNoLocalDirectIntegration(fixture);
+    await withIntegrationFixture('remote-provider-credential-release', async (fixture) => {
+      const { client, directAgents, fakeProviders } = fixture;
+      const agent = directAgents.openAi;
+      const { providerId, endpointId, model, protocol } = agent.provider;
+      const { executorId } = client;
+      const management = () => client.get<ApiProviderManagement>('/api/v1/api-providers');
+      const assignment = `/api/v1/api-provider-assignments?executorId=${executorId}&apiProviderId=${providerId}`;
+      const start = (content: string) => client.startDirectChat({
+        chatId: fixture.newChatId(), agent, projectPath: fixture.executionDirs.project, content,
+      });
+      expect((await management()).assignments.assignments[executorId]).toContain(providerId);
+      expect((await management()).assignments.assignments.local ?? []).not.toContain(providerId);
+      await assertNoLocalDirectIntegration(fixture);
 
-        const cursor = client.markEvents();
-        const { settings } = await client.updateSettings({ ui: { chatTitle: {
-          enabled: true, executorId, agentId: agent.agentId, model,
-          apiProviderId: providerId, modelEndpointId: endpointId, modelProtocol: protocol, thinkingMode: 'none',
-        } } });
-        await client.waitForEvent((event): event is SettingsChangedMessage =>
-          event.type === 'settings-changed' && event.settings.version === settings.version,
-        'remote title selection committed on the socket', { afterIndex: cursor });
+      const cursor = client.markEvents();
+      const { settings } = await client.updateSettings({ ui: { chatTitle: {
+        enabled: true, executorId, agentId: agent.agentId, model,
+        apiProviderId: providerId, modelEndpointId: endpointId, modelProtocol: protocol, thinkingMode: 'none',
+      } } });
+      await client.waitForEvent((event): event is SettingsChangedMessage =>
+        event.type === 'settings-changed' && event.settings.version === settings.version,
+      'remote title selection committed on the socket', { afterIndex: cursor });
 
-        const content = 'Synthetic remote chat prompt';
-        const title = 'Synthetic remote title';
-        const turn = fakeProviders.openAi.holdNext({ lastUserText: content });
-        const titleRequest = fakeProviders.openAi.holdNext({});
-        const started = await start(content);
-        try {
-          // The server records a request only after checking its configured synthetic Bearer key.
-          const [chatRequest, generatedRequest] = await Promise.all([turn.received, titleRequest.received]);
-          expect(chatRequest.body.messages).toEqual([{ role: 'user', content }]);
-          expect(generatedRequest.body.model).toBe(model);
-          expect(generatedRequest.body.messages).toHaveLength(1);
-          expect(generatedRequest.lastUserText).toContain(`<chat_history>\n${content}\n</chat_history>`);
-        } finally {
-          turn.releaseEcho();
-          titleRequest.releaseText(title);
-        }
-        expect(await client.waitForTurnTerminal(started.chatId, started.turnId, { afterIndex: cursor }))
-          .toMatchObject({ type: 'agent-run-finished' });
-        expect(await client.waitForEvent((event): event is ChatTitleUpdatedMessage =>
-          event.type === 'chat-title-updated' && event.chatId === started.chatId,
-        'credentialed remote title', { afterIndex: cursor })).toMatchObject({ title });
-        const stored = await Bun.file(join(fixture.dirs.workspace, 'project-settings.json')).json();
-        expect(stored.chatNames[started.chatId]).toBe(title);
+      const content = 'Synthetic remote chat prompt';
+      const title = 'Synthetic remote title';
+      const turn = fakeProviders.openAi.holdNext({ lastUserText: content });
+      const titleRequest = fakeProviders.openAi.holdNext({});
+      const started = await start(content);
+      try {
+        // The server records a request only after checking its configured synthetic Bearer key.
+        const [chatRequest, generatedRequest] = await Promise.all([turn.received, titleRequest.received]);
+        expect(chatRequest.body.messages).toEqual([{ role: 'user', content }]);
+        expect(generatedRequest.body.model).toBe(model);
+        expect(generatedRequest.body.messages).toHaveLength(1);
+        expect(generatedRequest.lastUserText).toContain(`<chat_history>\n${content}\n</chat_history>`);
+      } finally {
+        turn.releaseEcho();
+        titleRequest.releaseText(title);
+      }
+      expect(await client.waitForTurnTerminal(started.chatId, started.turnId, { afterIndex: cursor }))
+        .toMatchObject({ type: 'agent-run-finished' });
+      expect(await client.waitForEvent((event): event is ChatTitleUpdatedMessage =>
+        event.type === 'chat-title-updated' && event.chatId === started.chatId,
+      'credentialed remote title', { afterIndex: cursor })).toMatchObject({ title });
+      const stored = await Bun.file(join(fixture.dirs.workspace, 'project-settings.json')).json();
+      expect(stored.chatNames[started.chatId]).toBe(title);
 
-        await client.delete(assignment);
-        expect(await rejectionOf(start('Synthetic revoked direct start')))
-          .toMatchObject({ status: 409, body: { errorCode: 'API_PROVIDER_UNAVAILABLE' } });
-        expect(await rejectionOf(client.generateChatTitle({ chatId: started.chatId, message: content })))
-          .toMatchObject({ status: 502, body: { errorCode: 'TITLE_GENERATION_FAILED' } });
-        expect(fakeProviders.openAi.requests()).toHaveLength(2);
+      await client.delete(assignment);
+      expect(await rejectionOf(start('Synthetic revoked direct start')))
+        .toMatchObject({ status: 409, body: { errorCode: 'API_PROVIDER_UNAVAILABLE' } });
+      expect(await rejectionOf(client.generateChatTitle({ chatId: started.chatId, message: content })))
+        .toMatchObject({ status: 502, body: { errorCode: 'TITLE_GENERATION_FAILED' } });
+      expect(fakeProviders.openAi.requests()).toHaveLength(2);
 
-      }, { executionBackend, controllerEnvironment: withoutLocal });
-    } finally {
-      if (previousController === undefined) delete process.env.GARCON_TEST_RUST_CONTROLLER_BINARY;
-      else process.env.GARCON_TEST_RUST_CONTROLLER_BINARY = previousController;
-    }
+    }, { executionBackend, controllerEnvironment: withoutLocal });
   }, 45_000);
 
   test(`continues on the assigned Direct Chat Completions profile after a promptless handoff (${executionBackend})`, async () => {
-    const previousController = process.env.GARCON_TEST_RUST_CONTROLLER_BINARY;
-    process.env.GARCON_TEST_RUST_CONTROLLER_BINARY = nativeController;
-    try {
-      await withIntegrationFixture('remote-provider-credential-handoff', verifyHandoffContinuation,
-        { executionBackend, controllerEnvironment: withoutLocal });
-    } finally {
-      if (previousController === undefined) delete process.env.GARCON_TEST_RUST_CONTROLLER_BINARY;
-      else process.env.GARCON_TEST_RUST_CONTROLLER_BINARY = previousController;
-    }
+    await withIntegrationFixture('remote-provider-credential-handoff', verifyHandoffContinuation,
+      { executionBackend, controllerEnvironment: withoutLocal });
   }, 45_000);
 }
 

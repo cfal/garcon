@@ -155,7 +155,7 @@ test(`usage reads Claude and Codex transcripts on the selected executor (${backe
       .toMatchObject({ status: 400 });
   }, {
     prepareWorkspace: (directories) => seedTranscripts(directories.home, EXECUTOR_USAGE),
-    prepareControllerWorkspace: backend === 'in-process'
+    prepareControllerWorkspace: backend === 'local'
       ? undefined
       : (directories) => seedTranscripts(directories.home, CONTROLLER_USAGE),
   });

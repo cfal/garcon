@@ -57,10 +57,10 @@ Packaging stages artifacts under `dist/`.
 The draft contains exactly 11 assets:
 
 - `garcon-v<version>-linux-x64.tar.gz`: the native Linux x64 server bundle,
-  with `bin/garcon-server`, `bin/garcon-controller`, `bin/garcon-executor`,
-  `bin/garcon-cli`, the web app in `web/build/`, a `SHA256SUMS` covering every
-  bundle file, and LICENSE. Run `bin/garcon-server` from the extracted folder;
-  it needs no Bun or Node. The bundle is smoke-tested with Bun absent from PATH.
+  with `bin/garcon-controller`, `bin/garcon-executor`, `bin/garcon-cli`, the
+  web app in `web/build/`, a `SHA256SUMS` covering every bundle file, and
+  LICENSE. Run `bin/garcon-controller` from the extracted folder; it runs the
+  bundled `garcon-executor` as its Local executor and needs no Bun or Node. The bundle is smoke-tested with Bun absent from PATH.
 - `garcon-executor-v<version>-linux-x86_64-musl.tar.gz`: the statically linked
   Linux x64 executor with its `.sha256` and LICENSE.
 - There is no Windows or macOS server download; Windows downloads return with
@@ -126,14 +126,12 @@ are likewise immutable only by workflow policy; use digest-pinned deployments.
 ## Rolling Canary
 
 The [Canary prerelease](https://github.com/cfal/garcon/releases/tag/canary)
-publishes three role archives built from main at most once a day. It is
+publishes two role archives built from main at most once a day. It is
 unsigned and unstable, and is never GitHub's latest release. All canary
 binaries are statically linked for Linux x86-64 with musl and use mimalloc.
 Their performance can differ from glibc builds. Each archive includes
 `LICENSE`, `canary-manifest.json`, and `bin/garcon-cli`.
 
-- `garcon-server-linux_x86_64-<hash8>-musl.tar.gz`: `bin/garcon-server`, with an
-  in-process Local executor, and `web/build/`.
 - `garcon-controller-linux_x86_64-<hash8>-musl.tar.gz`: `bin/garcon-controller`,
   `bin/garcon-executor` for its managed Local executor, and `web/build/`. Start
   it with `--without-local-executor` to run agents only on remote executors.

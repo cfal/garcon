@@ -17,7 +17,7 @@ test('startup preference exceptions are owned by server suites', async () => {
 });
 
 test('native lanes share an inventory and new suites run on all backends', () => {
-  const local = selectServerSuites(files, 'in-process');
+  const local = selectServerSuites(files, 'local');
   const remote = selectServerSuites(files, 'remote-controller-dials');
   expect(local).toEqual(files.filter(file => !Object.hasOwn(DISTRIBUTION_SERVER_SUITES, serverSuiteName(file))).sort());
   expect(selectServerSuites(files, 'remote-executor-dials')).toEqual(remote);
@@ -52,7 +52,7 @@ test('distribution-only server suites are wired to the packaged roles, not the o
     const file = `tests/server/${name}.test.ts`;
     expect(files).toContain(file);
     expect(reason.length).toBeGreaterThan(20);
-    for (const lane of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+    for (const lane of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
       expect(selectServerSuites(files, lane)).not.toContain(file);
     }
     expect(jobs['rust-dist'].steps.some(({ run }) => run?.includes(file))).toBe(true);
@@ -77,7 +77,7 @@ test('server suites without a launch fixture declare their evidence classificati
 test('matrix suites cannot silently pin their fixture or duplicate a backend matrix', async () => {
   for (const file of selectServerSuites(files, 'remote-controller-dials')) {
     const source = await readFile(`${root}/${file}`, 'utf8');
-    expect(source, file).not.toMatch(/executionBackend:\s*['"]in-process['"]/);
+    expect(source, file).not.toMatch(/executionBackend:\s*['"]local['"]/);
     expect(source, file).not.toMatch(/['"]remote-(?:controller|executor)-dials['"]/);
   }
 });
@@ -86,7 +86,7 @@ test('CI runs the shared server inventory and SACS on all three backends', async
   const source = await readFile(`${root}/../.github/workflows/integration-tests.yml`, 'utf8');
   expect(Bun.YAML.parse(source)).toMatchObject({ jobs: {
     'server-integration-lane': { strategy: { matrix: {
-      execution_backend: ['in-process', 'remote-controller-dials', 'remote-executor-dials'],
+      execution_backend: ['local', 'remote-controller-dials', 'remote-executor-dials'],
       suite: [
         ...[1, 2, 3, 4].map(shard => ({ script: 'test:server:lane', shard: `${shard}/4` })),
         { path: 'tests/sacs', shard: '1/1', test_timeout: 120000 },

@@ -8,7 +8,7 @@ import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test.skipIf(process.platform === 'win32')(`HTTP cancellation terminates clean filters and removes scratch indexes (${executionBackend})`, async () => {
     await withIntegrationFixture(`git-cancel-${executionBackend}`, async fixture => {
       const { client } = fixture;

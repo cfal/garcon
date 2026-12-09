@@ -193,4 +193,4 @@ EXPOSE 8080
 
 USER garcon
 RUN garcon-cli --help > /dev/null
-CMD ["garcon-server"]
+CMD ["garcon-controller"]

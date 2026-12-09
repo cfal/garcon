@@ -14,7 +14,7 @@ This is the operating model for how engineers design, implement, review, and evo
 - ALWAYS refer to Svelte 5, either docs or by cloning the repo, to make sure we're following best practices and canonical patterns
 - DO NOT add to tech debt. It is CRITICAL that we keep the architecture clean and rational, even if that means taking longer to fix or refactor what we're working on.
 - Use `bun` instead of `npm` or `npx`.
-- From the repository root, use `cargo run --release -p garcon-server -- --port 0` and a timeout to validate that the server can compile and start iff there have been code changes.
+- From the repository root, build with `cargo build --release -p garcon-controller -p garcon-executor`, then run `target/release/garcon-controller --port 0` with a timeout to validate that the server can compile and start iff there have been code changes.
 - DO NOT kill or pkill any running server processes. When testing, always start a NEW server on a different port (e.g. `--port 0` for random or a specific unused port). The user's primary server must never be disrupted.
 - Run `bun run test` to validate your changes
 - Put new backend, provider, and CLI unit tests in their owning Rust crates under `crates/` and black-box integration tests in TypeScript under `integration-tests/`.
@@ -100,7 +100,7 @@ The shipped server is the Rust workspace under `crates/`; `docs/rust/MAP.md` inv
 - `crates/garcon-runtime/` owns executor services; `crates/garcon-executor/` composes the worker and hosts provider integrations. Local and remote executors use the same runtime capabilities.
 - Chat-facing orchestration lives in `garcon-execution` and `garcon-controller`. Provider implementations stay in `crates/garcon-agent-<id>/`, never in a core crate.
 - `crates/garcon-remote-client/src/remote_client/` implements `ExecutionRuntimeApi` over RPC; `crates/garcon-executor/` dispatches onto the injected runtime; `crates/garcon-link/` owns the shared encrypted channel and wire protocol.
-- `crates/garcon-base/` contains backend primitives. `garcon-runtime`, `garcon-link`, and `garcon-executor` must not import controller modules, and `garcon-base` must import none of those owners. Only `crates/garcon-executor/` composes concrete runtime services with remoting. `crates/garcon-server/tests/workspace_structure.rs` enforces the role split.
+- `crates/garcon-base/` contains backend primitives. `garcon-runtime`, `garcon-link`, and `garcon-executor` must not import controller modules, and `garcon-base` must import none of those owners. Only `crates/garcon-executor/` composes concrete runtime services with remoting. `crates/garcon-composition-tests/tests/composition/workspace_structure.rs` enforces the role split.
 - Keep browser/server DTOs in sync between `crates/garcon-contract/` and the top-level `contract/` used by the web app.
 - Use executor terminology for execution targets and `executorId` for their identities. Graph nodes, DOM nodes, and linked carryover nodes are unrelated concepts.
 
@@ -187,11 +187,11 @@ Refactoring rules:
 
 # Rust Server Development
 
-`crates/` is the shipped server. The lints in `Cargo.toml`, `crates/garcon-server/tests/workspace_structure.rs`, and the checks at the end of this section enforce these rules. `docs/rust/EVENT-LOOP.md` explains the event loop and storage boundary, and `docs/rust/RULES.md` the Rust engineering rules.
+`crates/` is the shipped server. The lints in `Cargo.toml`, `crates/garcon-composition-tests/tests/composition/workspace_structure.rs`, and the checks at the end of this section enforce these rules. `docs/rust/EVENT-LOOP.md` explains the event loop and storage boundary, and `docs/rust/RULES.md` the Rust engineering rules.
 
 ## Single-Threaded Runtime And State Ownership
 
-- Both `Controller` and `Executor` run on a dedicated single-threaded `current_thread` Tokio runtime with a `LocalSet`, on a thread with the 8 MiB `SERVER_STACK_BYTES` stack (`garcon_base::runtime_thread`). The combined `garcon-server` builds its Local executor on the controller's loop.
+- Both `Controller` and `Executor` run on a dedicated single-threaded `current_thread` Tokio runtime with a `LocalSet`, on a thread with the 8 MiB `SERVER_STACK_BYTES` stack (`garcon_base::runtime_thread`). `garcon-controller` runs Local as a managed `garcon-executor` child process with a loop of its own (ADR-037).
 - Own loop state with `Rc`, `Cell`, and `RefCell`, never with `Arc<Mutex<_>>`; `Arc` and `Mutex` are only for state shared with worker threads, the link, or FFI. Never hold a `RefCell` borrow across `.await` (`clippy::await_holding_refcell_ref` is denied). Express an async port as `#[async_trait(?Send)]` behind `Rc<dyn Trait>`.
 - On Windows, hold the refcounted 1 ms `HighResolutionTimerGuard` (`garcon_base::timer_resolution`) whenever timers must stay precise: `run_on_server_thread` holds one for the life of the server thread, and `Controller::start` holds one for the controller's lifetime through shutdown and ledger retirement.
 
@@ -211,12 +211,12 @@ Never block the controller or executor loop on a cold SQLite open or close, a mu
 - Match the observable per-chat, per-socket contract order (ADR-033), not cross-chat scheduler interleavings. Use `microtask_hop` or `spawn_started` only where a documented contract or shutdown-registration boundary requires it; never add speculative hops.
 - A mutation that must outlive its request is spawned on a `TaskTracker` owned by its service, never with a bare `spawn_local`, and is drained during orderly teardown.
 - Shutdown seals admissions, drains background producers and the commit and wiring queues, physically closes and joins every SQLite writer, read-only `activity` worker, and `PASSIVE` checkpoint connection (`LedgerRetirement`), and releases the `ControllerLease` last. Withhold the lease only on unproven physical storage custody (`LedgerNotDrained`). On Windows, every SQLite and file handle on a chat or session directory is closed and joined before a `.trash` rename or unlink.
-- Return a typed `Result` on every recoverable path (ADR-034). No `unwrap`, `expect`, `panic!`, or `unreachable!` without `// INFALLIBLE: <why>` and an update to `PANIC_SITES` in `crates/garcon-server/tests/workspace_structure.rs`. Silence a lint with `#[expect(lint, reason = "...")]`, never `#[allow]`. Every `unsafe` block carries `// SAFETY:`.
+- Return a typed `Result` on every recoverable path (ADR-034). No `unwrap`, `expect`, `panic!`, or `unreachable!` without `// INFALLIBLE: <why>` and an update to `PANIC_SITES` in `crates/garcon-composition-tests/tests/composition/workspace_structure.rs`. Silence a lint with `#[expect(lint, reason = "...")]`, never `#[allow]`. Every `unsafe` block carries `// SAFETY:`.
 
 ## Crate Architecture, Design Hygiene And Verification
 
 - Keep crate edges strictly acyclic and one-way (`docs/rust/MAP.md`, `workspace_structure.rs`). Keep modules and items `pub(crate)` or private unless another crate calls them. Prefer dependency injection over a `#[cfg(test)]` thread-local hook in a production module. Confine `garcon_js` semantics (`Opaque`, `Number`, `utf16`, lone-surrogate handling) to genuine JavaScript, wire, and disk contract boundaries, not internal Rust state.
-- Verify a Rust change with `cargo fmt --all --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, and `cargo test` for the owning crate and its dependents, including `cargo test --locked -p garcon-server --test workspace_structure` for manifest or boundary changes. Edit `garcon-cases` tables directly and verify that a planted regression fails its native witness.
+- Verify a Rust change with `cargo fmt --all --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, and `cargo test` for the owning crate and its dependents, including `cargo test --locked -p garcon-composition-tests --test composition workspace_structure` for manifest or boundary changes. Edit `garcon-cases` tables directly and verify that a planted regression fails its native witness.
 - Run the relevant native `integration-tests` and `bun run parity:replay:native` scenarios on the pinned Bun 1.4.3 for affected public boundaries. Run `bun scripts/protocol-review-gate.ts <base>` before review and the `storage_decision_gate` with `--option-a` when controller storage residency, pragmas, scans, or loop scheduling change.
 
 # Frontend Development
@@ -498,7 +498,7 @@ A bug or flake first observed in a live suite or in production may only be close
 ### Remote Executor Coverage
 
 - Exercise changed cross-boundary workflows through public controller/worker startup on Local and both remote dial directions. Protocol doubles alone do not establish integration correctness. Use each provider's documented test tier; reference-provider behavior requires pinned scripted coverage.
-- CLI command/API changes require direct-controller and forwarded-path coverage. Keep `crates/garcon-server/tests/remote_client/cli_allowlist.rs` accounting for every `GarconClient` HTTP operation; extend gateway and dispatcher contract tests for validation, authority, response parity, and bounds. Exercise affected commands with real CLI processes in `integration-tests/tests/server/garcon-cli*.test.ts` and `executor-cli*.test.ts`, including both dial directions. Changes to discovery, grants, targeting, or recovery also need relevant provider/PTY inheritance, denial/revocation, restart, and uncertain-outcome regressions.
+- CLI command/API changes require direct-controller and forwarded-path coverage. Keep `crates/garcon-composition-tests/tests/remote_client/cli_allowlist.rs` accounting for every `GarconClient` HTTP operation; extend gateway and dispatcher contract tests for validation, authority, response parity, and bounds. Exercise affected commands with real CLI processes in `integration-tests/tests/server/garcon-cli*.test.ts` and `executor-cli*.test.ts`, including both dial directions. Changes to discovery, grants, targeting, or recovery also need relevant provider/PTY inheritance, denial/revocation, restart, and uncertain-outcome regressions.
 - Use deterministic barriers for disconnect before dispatch, side effects before reply, late settlement, session replacement, and separate controller/worker restarts. Assert no duplicate execution, false success, stale publication, or premature resource release.
 - Test identical paths/IDs on different executors, partial outages, and unavailable-to-ready transitions. Browser workflows must preserve drafts and owning-panel identity across switches, reconnects, and provider revocation; click and keyboard admission must agree.
 - Transport/bounds changes need slow progressing links, silent half-open connections, and mixed chat/Files/Git/PTY pressure. Assert bounded resources and process survival without claiming latency isolation.

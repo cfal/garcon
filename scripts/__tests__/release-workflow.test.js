@@ -181,11 +181,11 @@ test('canary publication runs only on the schedule or a publish dispatch, behind
     { name: 'garcon-v${{ needs.version.outputs.version }}-linux-x64', path: 'canary-input/bundle' },
     { name: 'canary-musl-binaries', path: 'canary-input/musl' },
   ]);
-  const muslBuild = musl.steps.find(step => step.name === 'Build the four static binaries');
-  expect(muslBuild.run).toBe('cargo +1.99.1 build --locked --profile dist --target x86_64-unknown-linux-musl --bin garcon-server --bin garcon-controller --bin garcon-executor --bin garcon-cli');
+  const muslBuild = musl.steps.find(step => step.name === 'Build the three static binaries');
+  expect(muslBuild.run).toBe('cargo +1.99.1 build --locked --profile dist --target x86_64-unknown-linux-musl --bin garcon-controller --bin garcon-executor --bin garcon-cli');
   expect(musl.steps.some(step => step.uses?.startsWith('Swatinem/rust-cache@'))).toBe(true);
   expect(musl.steps.at(-1).with.name).toBe('canary-musl-binaries');
-  expect(musl.steps.at(-1).with.path.trimEnd().split('\n')).toEqual(['server', 'controller', 'executor', 'cli']
+  expect(musl.steps.at(-1).with.path.trimEnd().split('\n')).toEqual(['controller', 'executor', 'cli']
     .map(role => `target/x86_64-unknown-linux-musl/dist/garcon-${role}`));
   expect(verify.steps.filter(step => step.run).map(step => step.run)).toEqual([
     'bun install --frozen-lockfile',
@@ -292,15 +292,13 @@ test.each([
 test('canary names pin an eight-digit hash and each role has only its own files', () => {
   const archives = canaryArchives('0123456789abcdef0123456789abcdef01234567');
   expect(archives).toEqual([
-    'garcon-server-linux_x86_64-01234567-musl.tar.gz',
     'garcon-controller-linux_x86_64-01234567-musl.tar.gz',
     'garcon-executor-linux_x86_64-01234567-musl.tar.gz',
   ]);
   expect(() => canaryArchives('01234567')).toThrow('Expected a full canary commit SHA');
-  const bundle = ['bin/garcon-server', 'bin/garcon-controller', 'bin/garcon-executor', 'bin/garcon-cli', 'SHA256SUMS',
+  const bundle = ['bin/garcon-controller', 'bin/garcon-executor', 'bin/garcon-cli', 'SHA256SUMS',
     'web/build/index.html', 'web/build/_app/build.js', 'orphan'];
-  expect(canaryRoleFiles('server', bundle)).toEqual(['LICENSE', 'bin/garcon-cli', 'bin/garcon-server',
-    'canary-manifest.json', 'web/build/_app/build.js', 'web/build/index.html']);
+  expect(() => canaryRoleFiles('server', bundle)).toThrow('Unknown canary role: server');
   expect(canaryRoleFiles('controller', bundle)).toEqual(['LICENSE', 'bin/garcon-cli', 'bin/garcon-controller',
     'bin/garcon-executor', 'canary-manifest.json', 'web/build/_app/build.js', 'web/build/index.html']);
   expect(canaryRoleFiles('executor', bundle)).toEqual(['LICENSE', 'bin/garcon-cli', 'bin/garcon-executor',
@@ -319,7 +317,7 @@ test('the publishing verifier rejects missing, extra, or changed assets without 
     await expect(verifyCanaryAssets(directory, archives)).rejects.toThrow('expected inventory');
     await rm(join(directory, 'stale.tar.gz'));
     await writeFile(join(directory, archives[0]), 'changed');
-    await expect(verifyCanaryAssets(directory, archives)).rejects.toThrow('does not match the three archives');
+    await expect(verifyCanaryAssets(directory, archives)).rejects.toThrow('does not match the 2 archives');
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
@@ -333,9 +331,9 @@ test('canary staging and extraction enforce all role files and their metadata', 
     await mkdir(join(bundle, 'web/build'), { recursive: true });
     await mkdir(musl);
     for (const file of inputs) await writeFile(join(bundle, file), file);
-    for (const role of ['server', 'controller', 'executor', 'cli']) await writeFile(join(musl, `garcon-${role}`), role);
+    for (const role of ['controller', 'executor', 'cli']) await writeFile(join(musl, `garcon-${role}`), role);
 
-    for (const role of ['server', 'controller', 'executor']) {
+    for (const role of ['controller', 'executor']) {
       const archive = join(dir, `${role}.tar.gz`);
       await packageCanaryRole({ role, commit, bundle, musl, inputs, archive, scratch: dir });
       const list = Bun.spawnSync(['tar', '-tzf', archive], { stdout: 'pipe' });
@@ -346,7 +344,7 @@ test('canary staging and extraction enforce all role files and their metadata', 
     for (const [name, plant, error] of [
       ['missing-license', stage => rm(join(stage, 'LICENSE')), 'inventory differs'],
       ['missing-web-file', stage => rm(join(stage, 'web/build/other.css')), 'inventory differs'],
-      ['extra-role-binary', stage => writeFile(join(stage, 'bin/garcon-server'), 'server'), 'inventory differs'],
+      ['extra-role-binary', stage => writeFile(join(stage, 'bin/garcon-stray'), 'stray'), 'inventory differs'],
       ['empty-web-file', stage => writeFile(join(stage, 'web/build/other.css'), ''), 'Invalid extracted controller entry'],
       ['wrong-license', stage => writeFile(join(stage, 'LICENSE'), 'wrong license'), 'Invalid controller LICENSE'],
       ['wrong-manifest', async stage => {

@@ -173,7 +173,9 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                     .import_failure
                     .set(Some("Native import must not run"));
                 let local = Local::new(previous, &provider);
-                let reopened = Controller::start(restart, Rc::new(local)).await.unwrap();
+                let reopened = Controller::start_with_test_local(restart, Rc::new(local))
+                    .await
+                    .unwrap();
                 let surface = reopened.chats();
                 let store = &surface.execution.start_commands.transcript_store;
                 let adoption = surface.execution.runtime.adoption.as_ref();

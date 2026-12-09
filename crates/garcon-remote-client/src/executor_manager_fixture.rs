@@ -295,14 +295,16 @@ pub async fn fixture_with_optional_local(
         .await
         .unwrap();
     let factory = Rc::new(Factory::default());
-    let manager = ExecutorManager::start(ExecutorManagerOptions {
-        local,
+    let options = ExecutorManagerOptions {
         config,
         remote_factory: factory.clone(),
         resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
         logger,
-    })
-    .await
+    };
+    let manager = match local {
+        Some(local) => ExecutorManager::start_with_test_local(options, local).await,
+        None => ExecutorManager::start_without_local(options).await,
+    }
     .unwrap();
     let remote = factory.take_runtime().unwrap();
     (root, manager, remote)

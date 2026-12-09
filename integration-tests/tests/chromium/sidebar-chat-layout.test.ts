@@ -310,7 +310,7 @@ test('multi-line delegation arrows align with titles while single-line keeps tre
   });
 }, 120_000);
 
-for (const executionBackend of ['in-process', 'remote-controller-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials'] as const) {
   test(`sidebar layouts extend the single-line header (${executionBackend})`, async () => {
     await withChromiumFixture(`sidebar-chat-layout-${executionBackend}`, async ({ page, integration, assertNoBrowserErrors }, phase) => {
       const chatIds: string[] = [];
@@ -349,7 +349,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials'] as cons
             const header = row.locator('[data-slot="chat-summary-header"]');
             await browserExpect(header.locator('[data-slot="sidebar-chat-timestamp-badge"]')).toHaveCount(1);
             // Project grouping places remote chats beneath an executor header, which replaces the pill.
-            const pillCount = executionBackend !== 'in-process' && layout !== 'single-line' && width === 1440 ? 1 : 0;
+            const pillCount = executionBackend !== 'local' && layout !== 'single-line' && width === 1440 ? 1 : 0;
             await browserExpect(row.locator('[data-slot="chat-executor-pill"]')).toHaveCount(pillCount);
             if (pillCount) {
               await browserExpect(row.locator('[data-slot="chat-executor-pill"]')).toHaveText('Integration worker');

@@ -105,7 +105,9 @@ async fn start_controller(
 ) -> Controller {
     let mut config = catalog_config(root);
     config.auth_disabled = true;
-    Controller::start(config, local).await.unwrap()
+    Controller::start_with_test_local(config, local)
+        .await
+        .unwrap()
 }
 
 fn catalog_config(root: &Path) -> ServerConfig {

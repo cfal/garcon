@@ -6,7 +6,7 @@ import type { ScheduledPromptsInvalidatedMessage } from '../../../contract/ws-ev
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`literal schedules preserve selection across edits and restart (${executionBackend})`, async () => {
     await withIntegrationFixture(`shell-schedules-${executionBackend}`, async fixture => {
       const cases = [

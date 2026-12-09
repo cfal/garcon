@@ -4,7 +4,7 @@ This release does not change Canvas draft recovery. Before a future upgrade that
 
 ## Downloads And Qualification
 
-Server: the native Linux x64 bundle (`garcon-server`, `garcon-controller`, `garcon-executor`, `garcon-cli`, and the web app, with `SHA256SUMS`), smoke-tested without Bun on PATH, and a statically linked Linux x64 executor with its checksum. Extract the bundle and run `bin/garcon-server`; Bun and Node are not needed. Windows downloads return with the native Windows build.
+Server: the native Linux x64 bundle (`garcon-controller`, `garcon-executor`, `garcon-cli`, and the web app, with `SHA256SUMS`), smoke-tested without Bun on PATH, and a statically linked Linux x64 executor with its checksum. Extract the bundle and run `bin/garcon-controller`, which runs the bundled `garcon-executor` as its Local executor; Bun and Node are not needed. Windows downloads return with the native Windows build.
 
 All `garcon-native-preview-*` downloads are engineering previews, not signed production distributions. Each ZIP contains the original package(s), `distribution-<target>.json` with qualification blockers, and LICENSE. Desktop packages are unsigned; macOS packages are not notarized and can be blocked by Gatekeeper. Android is a build-only universal debug APK with connections disabled and an ephemeral signing key, not a stable upgrade channel. iOS is a simulator archive matching its builder architecture, not a device IPA.
 

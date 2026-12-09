@@ -165,19 +165,24 @@ impl MessageQueueBudget {
     }
 
     pub fn can_admit(&self, lane: RpcLane, bytes: usize) -> bool {
+        self.can_admit_batch(lane, bytes, 1)
+    }
+
+    /// Whether `count` messages totalling `bytes` fit together.
+    pub fn can_admit_batch(&self, lane: RpcLane, bytes: usize, count: usize) -> bool {
         let state = self.state.borrow();
         self.limits
             .bytes
             .checked_sub(self.limits.control_bytes)
             .is_some_and(|limit| state.queued_bytes().saturating_add(bytes) <= limit)
-            && state.queued_messages()
-                < self
+            && state.queued_messages().saturating_add(count)
+                <= self
                     .limits
                     .messages
                     .saturating_sub(self.limits.control_messages)
             && (lane == RpcLane::Primary
                 || state.bulk.bytes.saturating_add(bytes) <= self.limits.bulk_bytes
-                    && state.bulk.entries.len() < self.limits.bulk_messages)
+                    && state.bulk.entries.len().saturating_add(count) <= self.limits.bulk_messages)
     }
 
     pub fn can_admit_control(&self, bytes: usize) -> bool {
@@ -308,6 +313,30 @@ mod tests {
                 bulk[1].release();
                 next.release();
                 primary.release();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_batch_is_admitted_only_when_every_message_fits() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let budget = MessageQueueBudget::new(MessageQueueLimits {
+                    bytes: 100,
+                    messages: 8,
+                    bulk_bytes: 50,
+                    bulk_messages: 3,
+                    control_bytes: 10,
+                    control_messages: 1,
+                });
+                let queued = budget.reserve(RpcLane::Primary, 10).unwrap();
+                assert!(budget.can_admit_batch(RpcLane::Primary, 80, 6));
+                assert!(!budget.can_admit_batch(RpcLane::Primary, 81, 6));
+                assert!(!budget.can_admit_batch(RpcLane::Primary, 80, 7));
+                assert!(budget.can_admit_batch(RpcLane::Bulk, 50, 3));
+                assert!(!budget.can_admit_batch(RpcLane::Bulk, 51, 3));
+                assert!(!budget.can_admit_batch(RpcLane::Bulk, 50, 4));
+                queued.release();
             })
             .await;
     }

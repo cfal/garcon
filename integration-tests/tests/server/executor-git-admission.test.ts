@@ -7,7 +7,7 @@ import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`Git admits a bounded burst of concurrent metadata reads (${executionBackend})`, async () => {
     const entered = Promise.withResolvers<void>();
     const gate = Promise.withResolvers<void>();

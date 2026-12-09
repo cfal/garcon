@@ -18,14 +18,10 @@ Each server binary calls `run_on_server_thread`
 
 `garcon-controller` runs Local as a `garcon-executor --managed-local` child on
 its own loop (ADR-037), supervised from the controller's `LocalSet`
-(`crates/garcon-controller/src/server/local_executor.rs`). `garcon-server` is
-combined until it is retired: it builds the Local executor (`Executor::start`)
-on the controller's `LocalSet` after the workspace and provider policy are open
-and before the listener binds (`run_starting_local` in
-`crates/garcon-controller/src/server.rs`), so controller and Local executor
-share one loop. `garcon-executor`, and the
-`executor` subcommand of `garcon-server`, run the worker on its own server
-thread and runtime (`crates/garcon-executor/src/cli.rs`).
+(`crates/garcon-controller/src/server/local_executor.rs`). No process runs the
+controller and an executor on one loop. `garcon-executor`, whether managed or
+remote, runs the worker on its own server thread and runtime
+(`crates/garcon-executor/src/cli.rs`).
 
 Loop state is owned with `Rc`, `Cell` and `RefCell`; `Arc` and `Mutex` are only
 for state shared with worker threads, links or FFI. No `RefCell` borrow spans an

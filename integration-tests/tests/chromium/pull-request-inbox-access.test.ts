@@ -46,5 +46,5 @@ test('mobile opens the global PR inbox despite a cached failed GitHub check', as
     await browserExpect(inbox.locator('[data-pr-inbox-connect]')).toBeVisible();
     await capture('inbox-access-desktop');
     assertNoBrowserErrors();
-  }, undefined, { executionBackend: 'in-process' });
+  }, undefined, { executionBackend: 'local' });
 }, 120_000);

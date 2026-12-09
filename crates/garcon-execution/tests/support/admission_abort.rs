@@ -4,6 +4,7 @@ use garcon_execution::{
     command_ledger::{CommandLedger, CommandLedgerOptions, CommandLedgerStatus, LedgerAcceptInput},
     types::{AcceptedDirectInput, AcceptedExecutionCommand},
 };
+use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
 use garcon_js::json::Opaque;
 
 use super::*;
@@ -37,7 +38,21 @@ async fn accepted_receipt() -> (AcceptedExecutionCommand, Rc<CommandLedger>) {
     (command, ledger)
 }
 
-async fn receipt(cause: &str) -> Value {
+const LINK_DROP: &str = "The connection to the executor dropped before it replied.";
+
+/// How the start fails. After its admission is aborted it reports the abort as
+/// an integration that reads the reason does, or as an executor link that
+/// forwards only the cancellation, or it fails with an unrelated provider
+/// error. A link drop fails it without an abort.
+#[derive(Clone, Copy)]
+enum StartFailure {
+    AbortReason,
+    LinkCancellation,
+    ProviderFailure,
+    LinkDrop,
+}
+
+async fn receipt(cause: Option<&str>, start: StartFailure) -> Value {
     let (execution, _) = fixture("terminal");
     let (command, ledger) = accepted_receipt().await;
     let starting = Rc::new(Notify::new());
@@ -56,10 +71,24 @@ async fn receipt(cause: &str) -> Value {
             move |admission| {
                 Box::pin(async move {
                     starting.notify_one();
+                    if let StartFailure::LinkDrop = start {
+                        return Err(
+                            AgentCallError::new(AgentDeliveryOutcome::Unknown, LINK_DROP).into(),
+                        );
+                    }
                     admission.signal().cancelled().await;
-                    Err(admission
-                        .abort_reason()
-                        .map_or_else(abort_error, Into::into))
+                    match start {
+                        StartFailure::AbortReason => Err(admission
+                            .abort_reason()
+                            .map_or_else(abort_error, Into::into)),
+                        StartFailure::LinkCancellation => Err(AgentCallError::new(
+                            AgentDeliveryOutcome::Unknown,
+                            "The request was cancelled after it was sent to the executor.",
+                        )
+                        .into()),
+                        StartFailure::ProviderFailure => Err("synthetic provider failure".into()),
+                        StartFailure::LinkDrop => unreachable!(),
+                    }
                 })
             }
         })),
@@ -69,16 +98,17 @@ async fn receipt(cause: &str) -> Value {
     let interrupt = async {
         starting.notified().await;
         match cause {
-            "stop" => {
+            None => {}
+            Some("stop") => {
                 execution.stop_active_turn(CHAT).await.unwrap();
             }
-            "shutdown" => {
+            Some("shutdown") => {
                 execution.begin_shutdown();
             }
-            "deletion" => {
+            Some("deletion") => {
                 execution.delete_chat_queue_file(CHAT).await.unwrap();
             }
-            _ => unreachable!(),
+            Some(_) => unreachable!(),
         }
     };
     let (run, ()) = tokio::join!(run, interrupt);
@@ -141,10 +171,37 @@ async fn cancelled_start_command_receipts_match_bun() {
     LocalSet::new()
         .run_until(async {
             for (cause, expected) in ["stop", "shutdown", "deletion"].into_iter().zip(expected) {
-                let actual = tokio::time::timeout(Duration::from_secs(2), receipt(cause))
-                    .await
-                    .unwrap();
-                assert_eq!(actual, expected, "{cause}");
+                for start in [StartFailure::AbortReason, StartFailure::LinkCancellation] {
+                    let actual =
+                        tokio::time::timeout(Duration::from_secs(2), receipt(Some(cause), start))
+                            .await
+                            .unwrap();
+                    assert_eq!(actual, expected, "{cause}");
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn only_a_cancelled_in_flight_start_takes_its_abort_cause() {
+    LocalSet::new()
+        .run_until(async {
+            let dropped = tokio::time::timeout(
+                Duration::from_secs(2),
+                receipt(None, StartFailure::LinkDrop),
+            )
+            .await
+            .unwrap();
+            assert_eq!(dropped["error"], LINK_DROP);
+            for cause in ["stop", "shutdown", "deletion"] {
+                let failed = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    receipt(Some(cause), StartFailure::ProviderFailure),
+                )
+                .await
+                .unwrap();
+                assert_eq!(failed["error"], "synthetic provider failure", "{cause}");
             }
         })
         .await;

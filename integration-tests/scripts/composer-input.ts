@@ -36,7 +36,7 @@ const layout = (ids: readonly string[]): PersistedWorkspaceLayoutV2 => {
 };
 
 await requireCurrentWebBuild();
-const f = await createIntegrationFixture({ executionBackend: 'in-process', redactSensitiveDiagnostics: true });
+const f = await createIntegrationFixture({ executionBackend: 'local', redactSensitiveDiagnostics: true });
 let failures = 0, activeOverlap = 0;
 try {
   async function terminal(id: string, turnId?: string) {

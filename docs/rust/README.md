@@ -1,8 +1,8 @@
 # Garcon Rust Workspace
 
 Garcon's controller serves the browser API and owns workspace state. Execution
-runs either in the same process through the Local executor or on a remote
-executor. Rust is the sole product implementation and behavioral authority.
+runs on the Local executor, a `garcon-executor` worker process the controller
+starts and supervises, or on a remote executor. Rust is the sole product implementation and behavioral authority.
 Implement changes in `crates/` and update `contract/` and `web/` when
 shared DTOs or UI change.
 
@@ -10,9 +10,8 @@ shared DTOs or UI change.
 
 | Binary | Role |
 | --- | --- |
-| `garcon-server` | A controller with an in-process Local executor. It can also connect to remote executors. Its `executor` subcommand runs only the worker role. |
-| `garcon-controller` | A controller without an in-process executor. It serves the same workspace and browser interfaces, uses remote executors for execution, and reports Local as unavailable. |
-| `garcon-executor` | A standalone worker. It hosts provider processes, native history, files, Git/GH and PTYs, but does not own the controller workspace or serve its browser API. It can accept a controller connection or dial the controller. |
+| `garcon-controller` | The controller. It serves the workspace and browser interfaces and runs Local as a managed `garcon-executor` child over a loopback link ([ADR-037](DECISIONS.md#adr-037-spawned-managed-local-executor-over-loopback-websocketlink)). It also connects to remote executors. With `--without-local-executor` it reports Local as unavailable ([ADR-030](DECISIONS.md#adr-030-a-controller-without-a-local-executor-lists-local-as-unavailable)). |
+| `garcon-executor` | The worker. It hosts provider processes, native history, files, Git/GH and PTYs, but does not own the controller workspace or serve its browser API. As a remote executor it accepts a controller connection or dials the controller; the controller runs it as Local with `--managed-local`. |
 | `garcon-cli` | The command-line client. It connects to the controller or executor gateway over the selected private local endpoint; it does not access controller storage directly. |
 
 Use the same Garcon release for the controller, worker and CLI. See the
@@ -34,7 +33,7 @@ web assets and native binaries:
 bun install --frozen-lockfile
 bun run build
 cargo build --locked --release \
-  -p garcon-server -p garcon-controller -p garcon-executor -p garcon-cli
+  -p garcon-controller -p garcon-executor -p garcon-cli
 bin="${CARGO_TARGET_DIR:-target}/release"
 ```
 
@@ -46,7 +45,7 @@ Start a disposable Local workspace without touching an existing installation:
 ```sh
 config=$(mktemp -d)
 mkdir "$config/projects"
-GARCON_WEB_BUILD_DIR="$PWD/web/build" "$bin/garcon-server" \
+GARCON_WEB_BUILD_DIR="$PWD/web/build" "$bin/garcon-controller" \
   --config-dir "$config" --workspace-dir "$config/workspace" \
   --project-base-dir "$config/projects" --bind-address 127.0.0.1 --port 0
 ```
@@ -54,10 +53,10 @@ GARCON_WEB_BUILD_DIR="$PWD/web/build" "$bin/garcon-server" \
 Open the URL printed as `Started at <url>` and complete first-run setup. In
 another shell, pass the same configuration root to the CLI with
 `garcon-cli --config-dir <directory> --runtime controller list agents`. It
-connects to the private endpoint independently of the web port. To use a
-remote-only controller, substitute `garcon-controller`; start a worker with the
-listener or dial options from the
-[pairing guide](../cli.md#executor-connections). Do not point two running
+connects to the private endpoint independently of the web port. The controller
+runs the `garcon-executor` beside it as Local. For a remote-only controller, add
+`--without-local-executor`; start a worker with the listener or dial options
+from the [pairing guide](../cli.md#executor-connections). Do not point two running
 controllers at the same workspace or two workers at the same executor state.
 
 `bun run build-exe` builds the host bundle in `dist/rust` (`bin/`, `web/build/`
@@ -132,7 +131,7 @@ cargo test --locked -p garcon-controller
 Substitute the owning crate. Run affected dependents for shared changes and
 use `--release` to reproduce release-only behavior, or `--profile ci-test` to
 reproduce the CI unit test build. For manifest or role
-boundary changes, run `cargo test --locked -p garcon-server --test workspace_structure`.
+boundary changes, run `cargo test --locked -p garcon-composition-tests --test composition workspace_structure`.
 See the [Linux native checks](../../.github/workflows/rust-parity.yml) and
 [Windows smoke](../../.github/workflows/rust-windows.yml) workflows for CI commands.
 
@@ -149,9 +148,9 @@ that exercises the behavior, then run the relevant boundary checks:
   behavior outside its scenarios.
   See [the parity CLI](../../parity/cli.ts) for custom binaries and reports.
 - **Native integration:** Build the release binaries and install the
-  integration test dependencies. Run the relevant suites on Local
-  (`in-process`), `remote-controller-dials` and `remote-executor-dials`
-  where applicable.
+  integration test dependencies. Run the relevant suites on the `local`,
+  `remote-controller-dials` and `remote-executor-dials` lanes where
+  applicable.
 
 ```sh
 cargo build --locked --release --workspace

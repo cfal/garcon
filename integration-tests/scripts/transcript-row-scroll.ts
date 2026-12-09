@@ -73,7 +73,7 @@ function checkVariant(pos: Position, mode: string) {
 }
 
 await requireCurrentWebBuild();
-const fixture = await createIntegrationFixture({ executionBackend: 'in-process', redactSensitiveDiagnostics: true });
+const fixture = await createIntegrationFixture({ executionBackend: 'local', redactSensitiveDiagnostics: true });
 try {
   const ids = [];
   async function done(id: string, turnId?: string) {

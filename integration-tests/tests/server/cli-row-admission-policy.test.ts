@@ -63,7 +63,7 @@ test('CLI row rejects nonmatching view and invalid correlation IDs without writi
       title: '\u{1f4a1}'.repeat(120) });
     expect(valid.status).toBe(200);
     expect(readPublicationLedger(dirs.workspace, chatId).lastOrdinal).toBe(baseline.lastOrdinal + 1);
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
 }, 120_000);
 
 for (const scope of ['chat', 'workspace'] as const) {
@@ -94,12 +94,12 @@ for (const scope of ['chat', 'workspace'] as const) {
           expect(stored.map(item => [item.client_message_id, item.ordinal]).sort())
             .toEqual(expected.map(({ receipt }) => [receipt.clientMessageId, receipt.ordinal]).sort());
         }
-      }, { executionBackend: 'in-process' });
+      }, { executionBackend: 'local' });
     }, 120_000);
   }
 }
 
-async function checkExecutorCliRows(backend: Exclude<ExecutionBackend, 'in-process'>) {
+async function checkExecutorCliRows(backend: Exclude<ExecutionBackend, 'local'>) {
   const scripted = startScriptedOpenCodeTestEnvironment({ proxy: true });
   try {
     await withCliFixture(`cli-row-serialized-${backend}`, async f => {

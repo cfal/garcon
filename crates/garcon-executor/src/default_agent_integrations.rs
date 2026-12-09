@@ -297,4 +297,130 @@ mod tests {
             })
             .await;
     }
+
+    #[tokio::test]
+    async fn decoded_manifests_carry_every_native_facet() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let registry = fixture_registry(root.path());
+                let mut generations = 0;
+                for class in default_agent_integrations() {
+                    let id = class.integration_id();
+                    let integration = registry.require(id).unwrap();
+                    let manifest = IntegrationManifest::from_integration(&integration).unwrap();
+                    // Encodes as the RPC server replies and decodes as the remote client reads.
+                    let encoded = crate::executor_rpc_server::reply(Ok(manifest))
+                        .ok()
+                        .flatten()
+                        .unwrap();
+                    let decoded: IntegrationManifest =
+                        garcon_js::json::from_slice_in_transcript_envelope(
+                            &garcon_js::json::to_vec(&encoded).unwrap(),
+                        )
+                        .unwrap();
+                    assert_eq!(decoded.descriptor, integration.descriptor, "{id}");
+                    assert_eq!(
+                        decoded.scope,
+                        integration.producers.scope().unwrap(),
+                        "{id}"
+                    );
+                    assert_eq!(
+                        decoded.settings.descriptors,
+                        integration.settings.describe(),
+                        "{id}"
+                    );
+                    assert_eq!(
+                        decoded.settings.defaults,
+                        integration.settings.defaults().unwrap(),
+                        "{id}"
+                    );
+                    assert_eq!(decoded.attachments, integration.attachments, "{id}");
+                    let facets = [
+                        ("readiness", integration.readiness.is_some()),
+                        ("auth", integration.auth.is_some()),
+                        ("commands", integration.commands.is_some()),
+                        ("compaction", integration.compaction.is_some()),
+                        ("forking", integration.forking.is_some()),
+                        ("steering", integration.steering.is_some()),
+                        ("endpoints", integration.endpoints.is_some()),
+                        ("singleQuery", integration.single_query.is_some()),
+                        (
+                            "legacyHistoryImport",
+                            integration.legacy_history_import.is_some(),
+                        ),
+                        (
+                            "nativeHistoryImport",
+                            integration.native_history_import.is_some(),
+                        ),
+                        ("nativeActivity", integration.native_activity.is_some()),
+                        ("nativeSessions", integration.native_sessions.is_some()),
+                        (
+                            "configurationValidation",
+                            integration.configuration_validation.is_some(),
+                        ),
+                        (
+                            "sessionConfiguration",
+                            integration.session_configuration.is_some(),
+                        ),
+                        (
+                            "projectPathUpdates",
+                            integration.project_path_updates.is_some(),
+                        ),
+                        ("usageHistory", integration.usage_history.is_some()),
+                        ("cliUpdates", integration.cli_updates.is_some()),
+                    ];
+                    assert_eq!(
+                        decoded
+                            .capabilities
+                            .iter()
+                            .map(|(name, &present)| (name.as_str(), present))
+                            .collect::<Vec<_>>(),
+                        facets,
+                        "{id}"
+                    );
+                    assert_eq!(
+                        decoded.literal_execution, integration.literal_execution,
+                        "{id}"
+                    );
+                    let login = integration
+                        .auth
+                        .as_ref()
+                        .map(|auth| auth.login_capabilities())
+                        .unwrap_or_default();
+                    assert_eq!(
+                        (
+                            decoded.auth_methods.launch_login,
+                            decoded.auth_methods.complete_login,
+                            decoded.auth_methods.login_status,
+                        ),
+                        (
+                            login.launch_login.is_some(),
+                            login.complete_login.is_some(),
+                            login.login_status.is_some(),
+                        ),
+                        "{id}"
+                    );
+                    assert_eq!(
+                        decoded.single_query_runs_tools_without_permission,
+                        integration
+                            .single_query
+                            .as_ref()
+                            .is_some_and(|facet| facet.runs_tools_without_permission()),
+                        "{id}"
+                    );
+                    assert_eq!(
+                        decoded.generation.as_ref(),
+                        integration.catalog.generation(),
+                        "{id}"
+                    );
+                    generations += usize::from(decoded.generation.is_some());
+                }
+                assert!(
+                    generations > 0,
+                    "no integration declares generation defaults"
+                );
+            })
+            .await;
+    }
 }

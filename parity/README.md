@@ -7,7 +7,7 @@ steps, and checks persisted state after shutdown. Restart steps reuse the same
 workspace. Fixtures use synthetic data and do not require provider credentials.
 
 ```sh
-CARGO_BUILD_JOBS=1 cargo build --locked --release -p garcon-server
+CARGO_BUILD_JOBS=1 cargo build --locked --release -p garcon-controller -p garcon-executor
 bun run parity:replay:native
 ```
 
@@ -35,12 +35,12 @@ rationale remain in the parent baseline, `b779f10007`.
 ## Native Benchmarks
 
 `bun run rust:bench` uses the production web build and dist-profile
-`garcon-server`, `garcon-executor`, and `garcon-bench`. It measures native startup
+`garcon-controller` with its managed `garcon-executor`, and `garcon-bench`. It measures native startup
 and shutdown, HTTP, WebSocket, local stateful workloads, and remote file and
 terminal transfers. See `bun run rust:bench --help` for phases and output paths.
 
 ```sh
 bun run build
-CARGO_BUILD_JOBS=1 cargo build --locked --profile dist -p garcon-server -p garcon-executor -p garcon-bench
+CARGO_BUILD_JOBS=1 cargo build --locked --profile dist -p garcon-controller -p garcon-executor -p garcon-bench
 bun run rust:bench
 ```
