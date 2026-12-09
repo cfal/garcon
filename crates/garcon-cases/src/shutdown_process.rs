@@ -115,6 +115,9 @@ async fn shutdown(
             .arg(&workspace)
             .args(["--port", "0", "--disable-auth"]);
     }
+    if role == "controller" {
+        command.arg("--without-local-executor");
+    }
     let pid_file = home.path().join("login.pid");
     let login =
         (role == "server" || activate_worker.is_some()).then(|| LoginProcess(pid_file.clone()));
@@ -243,6 +246,8 @@ async fn shutdown(
     }
 }
 
+/// `controller` runs without Local (ADR-030); `server` hosts Local, in process
+/// or as a managed worker, and reaps a provider child it started.
 pub async fn assert_signal_shutdown(binary: &str, role: &str) {
     assert!(matches!(role, "controller" | "server" | "executor"));
     signal_shutdown(

@@ -1268,8 +1268,10 @@ killed server also leaves behind the process groups its providers started.
 
 Decision: The controller spawns `garcon-executor --managed-local` for Local
 and reaches it through the existing `WebSocketLink` on `127.0.0.1:0`, without
-TLS and with a fresh executor secret for each launch. Both lanes, the relay and
-the journal work as for a remote executor, and the wire is unchanged.
+TLS and with a fresh executor secret for each controller start. Both lanes,
+the relay and the journal work as for a remote executor. The only wire
+addition is each integration manifest's generation defaults, which automatic
+generation reads from Local's catalog.
 
 - Stdin carries one bootstrap line, `{"url","secret"}` of at most 4,096 bytes,
   and then stays open for the child's lifetime. A native watcher thread stops
@@ -1291,8 +1293,16 @@ the journal work as for a remote executor, and the wire is unchanged.
   `GARCON_CONFIG_DIR` and `GARCON_RUNTIME=controller`, so `garcon-cli` reaches
   the controller's listener as the Local principal. It writes no lifecycle
   frames to stdout.
-- The executor snapshot for `local` is unchanged, including `bulk: null`, and
-  `EXECUTOR_PROTOCOL_REVISION` keeps its value.
+- The executor snapshot for `local` is unchanged, including `bulk: null`.
+  `EXECUTOR_PROTOCOL_REVISION` goes from 74 to 75 for the manifest's
+  generation defaults.
+- `garcon-controller` starts the managed worker by default
+  (`--with-local-executor`). `--without-local-executor`, or
+  `GARCON_LOCAL_EXECUTOR=false` without either flag, keeps the
+  [ADR-030](#adr-030-a-controller-without-a-local-executor-lists-local-as-unavailable)
+  controller without Local. The worker binary is `--executor-binary`,
+  `GARCON_EXECUTOR_BINARY`, or `garcon-executor` beside the controller;
+  `PATH` is never searched, and a missing binary fails startup.
 - Shutdown keeps the [ADR-035](#adr-035-bounded-synchronous-controller-storage)
   custody order: the controller closes the link and the child's stdin, sends
   `SIGTERM`, waits a bounded grace, escalates to `SIGKILL`, and confirms the
@@ -1307,5 +1317,5 @@ link framing and encryption, Local reverse credential calls take the RPC
 deadline, and Local replies take the primary lane's size limits. Stages D2a
 and D2b add the executor manager slot and the controller supervisor; stage D3
 moves the `garcon-server` composition tests into a test-only crate and
-removes the binary. Until D2b, `garcon-server` still composes Local in
+removes the binary. Until D3, `garcon-server` still composes Local in
 process. See [LOCAL-EXECUTOR-DECOUPLING.md](LOCAL-EXECUTOR-DECOUPLING.md).

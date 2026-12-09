@@ -88,7 +88,9 @@ for (const { composition, executionBackend } of lanes) {
     const combined = binary('GARCON_TEST_RUST_CONTROLLER_BINARY');
     const standalone = binary('GARCON_TEST_RUST_STANDALONE_CONTROLLER_BINARY');
     const worker = binary('GARCON_TEST_RUST_EXECUTOR_BINARY');
-    expect(new Set([combined, standalone, worker]).size).toBe(3);
+    // garcon-controller serves both compositions; only GARCON_LOCAL_EXECUTOR differs.
+    expect(new Set([combined, worker]).size).toBe(2);
+    expect(new Set([standalone, worker]).size).toBe(2);
     const selectedController = composition === 'standalone' ? standalone : combined;
     const executorEnvironment: Record<string, string> = {};
     process.env.GARCON_TEST_RUST_CONTROLLER_BINARY = selectedController;
@@ -97,6 +99,8 @@ for (const { composition, executionBackend } of lanes) {
         await assertHeldCapabilityChain(fixture, composition);
       }, {
         executionBackend, projectRoots: 'separate', executorEnvironment,
+        // The standalone controller serves without Local (ADR-030).
+        controllerEnvironment: composition === 'standalone' ? { GARCON_LOCAL_EXECUTOR: 'false' } : {},
         async prepareWorkspace({ home }) {
           // Direct endpoints support explicit generation, but have no native Auto model.
           const cli = fileURLToPath(new URL('../../support/fake-claude-cli.ts', import.meta.url));

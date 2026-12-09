@@ -25,7 +25,7 @@ use garcon_contract::{
 };
 use garcon_controller::execution::{
     ExecutionAdoption, ExecutionFoundation, ExecutionRuntimeBindings, ExecutionRuntimeHandles,
-    ExecutionStartup, ExecutionStores,
+    ExecutionStartup, ExecutionStores, LocalExecutor,
 };
 use garcon_execution::{
     agent_registry::{AdoptionChatRegistry, AdoptionIntegrations},
@@ -236,7 +236,7 @@ async fn options(
     ExecutionStartup {
         executor_config,
         provider_access,
-        local: Some(local),
+        local: Some(LocalExecutor::InProcess(local)),
         resolve_credential: Rc::new(|_, _, _| Box::pin(async { unexpected() })),
     }
 }

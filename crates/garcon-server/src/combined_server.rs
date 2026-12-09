@@ -1,7 +1,6 @@
 use std::{process::ExitCode, rc::Rc};
 
 use garcon_contract::executors::LOCAL_EXECUTOR_ID;
-use garcon_controller::config::ServerBinary;
 use garcon_controller::server::{
     ControllerStartup, LocalExecutorContext, run_on_server_thread, run_starting_local,
 };
@@ -14,7 +13,7 @@ use garcon_interface::{
 pub(crate) fn run(startup: ControllerStartup) -> ExitCode {
     run_on_server_thread("garcon-server", move || {
         let mut local = None;
-        run_starting_local(ServerBinary::Combined, startup, async |context| {
+        run_starting_local(startup, async |context| {
             start_local(&mut local, context).await.map(Some)
         })
     })

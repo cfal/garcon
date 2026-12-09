@@ -7,7 +7,7 @@ use garcon_interface::{
     execution_runtime::ExecutorInfo,
     integration::AgentIntegration,
     resources::{AgentResourceScope, ExecutorResult},
-    services::{AgentAttachments, AgentLiteralExecution},
+    services::{AgentAttachments, AgentGenerationModel, AgentLiteralExecution},
 };
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::git_protocol::is_git_rpc_method;
 use crate::rpc_lane::RpcLane;
 
-pub const EXECUTOR_PROTOCOL_REVISION: u32 = 74;
+pub const EXECUTOR_PROTOCOL_REVISION: u32 = 75;
 
 pub const NULLABLE_AGENT_FACETS: &[&str] = &[
     "readiness",
@@ -55,6 +55,10 @@ pub struct IntegrationManifest {
     pub literal_execution: Option<AgentLiteralExecution>,
     pub auth_methods: IntegrationManifestAuthMethods,
     pub single_query_runs_tools_without_permission: bool,
+    /// The catalog's generation defaults. The controller reads them for its
+    /// managed Local worker, which chooses automatic generation (ADR-037).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<AgentGenerationModel>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -122,6 +126,7 @@ impl IntegrationManifest {
                 .single_query
                 .as_ref()
                 .is_some_and(|facet| facet.runs_tools_without_permission()),
+            generation: integration.catalog.generation().cloned(),
         })
     }
 }

@@ -302,7 +302,7 @@ test('canary names pin an eight-digit hash and each role has only its own files'
   expect(canaryRoleFiles('server', bundle)).toEqual(['LICENSE', 'bin/garcon-cli', 'bin/garcon-server',
     'canary-manifest.json', 'web/build/_app/build.js', 'web/build/index.html']);
   expect(canaryRoleFiles('controller', bundle)).toEqual(['LICENSE', 'bin/garcon-cli', 'bin/garcon-controller',
-    'canary-manifest.json', 'web/build/_app/build.js', 'web/build/index.html']);
+    'bin/garcon-executor', 'canary-manifest.json', 'web/build/_app/build.js', 'web/build/index.html']);
   expect(canaryRoleFiles('executor', bundle)).toEqual(['LICENSE', 'bin/garcon-cli', 'bin/garcon-executor',
     'canary-manifest.json', 'garcon-executor.sha256']);
 });
@@ -346,7 +346,7 @@ test('canary staging and extraction enforce all role files and their metadata', 
     for (const [name, plant, error] of [
       ['missing-license', stage => rm(join(stage, 'LICENSE')), 'inventory differs'],
       ['missing-web-file', stage => rm(join(stage, 'web/build/other.css')), 'inventory differs'],
-      ['extra-role-binary', stage => writeFile(join(stage, 'bin/garcon-executor'), 'executor'), 'inventory differs'],
+      ['extra-role-binary', stage => writeFile(join(stage, 'bin/garcon-server'), 'server'), 'inventory differs'],
       ['empty-web-file', stage => writeFile(join(stage, 'web/build/other.css'), ''), 'Invalid extracted controller entry'],
       ['wrong-license', stage => writeFile(join(stage, 'LICENSE'), 'wrong license'), 'Invalid controller LICENSE'],
       ['wrong-manifest', async stage => {

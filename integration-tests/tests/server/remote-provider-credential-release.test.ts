@@ -14,6 +14,8 @@ import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/trans
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const nativeController = process.env.GARCON_TEST_RUST_STANDALONE_CONTROLLER_BINARY
   ?? join(repoRoot, 'target/release', process.platform === 'win32' ? 'garcon-controller.exe' : 'garcon-controller');
+// The standalone controller serves without Local (ADR-030).
+const withoutLocal = { GARCON_LOCAL_EXECUTOR: 'false' };
 for (const executionBackend of remoteBackendsForTrace()) {
   test(`releases an assigned Direct Chat Completions credential without a Local integration (${executionBackend})`, async () => {
     const previousController = process.env.GARCON_TEST_RUST_CONTROLLER_BINARY;
@@ -73,7 +75,7 @@ for (const executionBackend of remoteBackendsForTrace()) {
           .toMatchObject({ status: 502, body: { errorCode: 'TITLE_GENERATION_FAILED' } });
         expect(fakeProviders.openAi.requests()).toHaveLength(2);
 
-      }, { executionBackend });
+      }, { executionBackend, controllerEnvironment: withoutLocal });
     } finally {
       if (previousController === undefined) delete process.env.GARCON_TEST_RUST_CONTROLLER_BINARY;
       else process.env.GARCON_TEST_RUST_CONTROLLER_BINARY = previousController;
@@ -85,7 +87,7 @@ for (const executionBackend of remoteBackendsForTrace()) {
     process.env.GARCON_TEST_RUST_CONTROLLER_BINARY = nativeController;
     try {
       await withIntegrationFixture('remote-provider-credential-handoff', verifyHandoffContinuation,
-        { executionBackend });
+        { executionBackend, controllerEnvironment: withoutLocal });
     } finally {
       if (previousController === undefined) delete process.env.GARCON_TEST_RUST_CONTROLLER_BINARY;
       else process.env.GARCON_TEST_RUST_CONTROLLER_BINARY = previousController;

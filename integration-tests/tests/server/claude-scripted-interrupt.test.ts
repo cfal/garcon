@@ -10,7 +10,7 @@ import {
   messagesOfType,
   userContents,
 } from '../../support/chat-assertions.js';
-import { executionBackend } from '../../support/execution-backend.js';
+import { executionBackend, localRunsInWorker } from '../../support/execution-backend.js';
 import {
   claudeText,
   claudeToolUse,
@@ -332,8 +332,9 @@ describe('scripted Claude interrupt lifecycle', () => {
         expect(assistantContents(original.messages)).toEqual([]);
         const stop = await client.stopChat({ chatId, clientRequestId: crypto.randomUUID() });
         expect(stop.outcome).toBe('interrupt-requested');
-        if (executionBackend() !== 'in-process') {
-          // The worker's history RPC also fences native execution that has not drained.
+        if (executionBackend() !== 'in-process' || localRunsInWorker()) {
+          // A worker's history RPC, including a managed Local worker's, also fences
+          // native execution that has not drained.
           const stopped = await client.getMessages(chatId);
           expect(await rejectionOf(client.reloadChat(chatId))).toMatchObject({ response: {
             chatId,

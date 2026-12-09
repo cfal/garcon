@@ -27,7 +27,7 @@ import { FakeOpenAiResponsesServer } from '../../support/fake-openai-responses-s
 import { GarconApiError, GarconTestClient, isDefiniteStartRefusal } from '../../support/garcon-client.js';
 import { DEFAULT_REMOTE_FEATURE_SETTINGS, type RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import { StartupPreferencesObserver, StartupPreferencesRevisions } from '../../support/startup-preferences-observer.js';
-import { ExecutionBackendFixture, reusableListenPort } from '../../support/execution-backend.js';
+import { ExecutionBackendFixture, localRunsInWorker, reusableListenPort } from '../../support/execution-backend.js';
 import { redactSensitiveEnvironmentText } from '../../support/garcon-process.js';
 import { fakeAnthropicRequestHeaders } from '../../support/anthropic-test-contract.js';
 import {
@@ -421,7 +421,7 @@ describe('integration support contracts', () => {
     try {
       expect(fixture.garcon.pid).not.toBeNull();
       pids = [...new Set([fixture.garcon.pid!, ...fixture.executionProcessIds])];
-      expect(pids).toHaveLength(executionBackend === 'in-process' ? 1 : 2);
+      expect(pids).toHaveLength(executionBackend === 'in-process' && !localRunsInWorker() ? 1 : 2);
       for (const pid of pids) expect(() => process.kill(pid, 0)).not.toThrow();
     } finally {
       await fixture.dispose();

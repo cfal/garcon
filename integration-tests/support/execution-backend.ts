@@ -1,6 +1,6 @@
 import { mkdir, readFile, utimes } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { GarconProcess, forceWindowsIpcTeardown, isolatedEnvironment, pumpLines, type FixtureStop, type GarconProcessOptions } from './garcon-process.js';
 import { withTimeout } from './deferred.js';
 import { BoundedLog } from './bounded-log.js';
@@ -8,6 +8,7 @@ import type { IntegrationDirectories } from './integration-fixture.js';
 import { parseExecutors, type ExecutorConnection } from '../../contract/executors.js';
 import { recordSuiteLaunch } from './suite-launch-evidence.js';
 import { requireRustTestBinary } from './rust-test-binary.js';
+import { managedLocalWorkers } from './process-probes.js';
 
 export type ExecutionBackend = 'in-process' | 'remote-controller-dials' | 'remote-executor-dials';
 export type ExecutorReadiness = 'primary' | 'primary-and-bulk';
@@ -17,6 +18,11 @@ export function executionBackend(value = process.env.GARCON_TEST_EXECUTION_BACKE
     throw new Error(`Unknown execution backend: ${value}`);
   }
   return value;
+}
+
+/** garcon-controller runs Local in a managed garcon-executor worker; garcon-server hosts it in process. */
+export function localRunsInWorker(env = process.env): boolean {
+  return basename(env.GARCON_TEST_RUST_CONTROLLER_BINARY ?? 'garcon-server').startsWith('garcon-controller');
 }
 
 export function remoteBackendsForTrace(env = process.env): readonly Exclude<ExecutionBackend, 'in-process'>[] {
@@ -223,7 +229,13 @@ export class ExecutionBackendFixture {
         await controller.stop().catch(() => undefined);
         throw error;
       }
-      if (controller.pid !== null) this.executionProcessIds.add(controller.pid);
+      if (controller.pid !== null) {
+        this.executionProcessIds.add(controller.pid);
+        // Every controller start, including a replacement, runs a new managed Local worker.
+        if (localRunsInWorker()) {
+          for (const worker of await managedLocalWorkers(controller.pid)) this.executionProcessIds.add(worker);
+        }
+      }
       return controller;
     }
     const launchWorker = async (connection: Parameters<typeof ExecutorProcess.start>[0]['connection']) => {
