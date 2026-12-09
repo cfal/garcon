@@ -13,28 +13,28 @@ workspace = true
 test-support = []
 
 [dependencies]
-base64 = "0.23"
+base64.workspace = true
 bytes.workspace = true
 futures.workspace = true
 garcon-contract.workspace = true
 garcon-interface.workspace = true
 garcon-js.workspace = true
-getrandom = "0.4"
-http = "1"
+getrandom.workspace = true
+http.workspace = true
 http-body = "1"
-http-body-util = "0.1"
+http-body-util.workspace = true
 indexmap.workspace = true
-libc = "0.2"
+libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util = { workspace = true, features = ["rt"] }
 url.workspace = true
-uuid = { version = "1", features = ["v4"] }
+uuid.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Media", "Win32_Networking_WinSock", "Win32_Storage_FileSystem"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Media", "Win32_Networking_WinSock", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 garcon-cases.workspace = true

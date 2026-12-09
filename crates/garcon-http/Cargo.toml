@@ -14,12 +14,12 @@ test-support = ["garcon-ledger/test-support"]
 
 [dependencies]
 async-trait.workspace = true
-base64 = "0.23"
+base64.workspace = true
 bytes.workspace = true
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 futures.workspace = true
 garcon-base.workspace = true
-garcon-chats = { path = "../garcon-chats" }
+garcon-chats.workspace = true
 garcon-contract.workspace = true
 garcon-execution.workspace = true
 garcon-interface.workspace = true
@@ -29,20 +29,20 @@ garcon-ledger.workspace = true
 garcon-link.workspace = true
 garcon-remote-client.workspace = true
 garcon-stores.workspace = true
-http = "1"
-http-body-util = "0.1"
-hyper = { version = "1", features = ["http1", "server"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
+http.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["http1", "server"] }
+hyper-util.workspace = true
 indexmap.workspace = true
-regex = "1"
+regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha1 = "0.10"
+sha1.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread"] }
+tokio.workspace = true
 tokio-util = { workspace = true, features = ["io", "rt"] }
 url.workspace = true
-uuid = { version = "1", features = ["v4"] }
+uuid.workspace = true
 yawc = { version = "0.5.0", default-features = false, features = ["zlib"] }
 zstd = { version = "0.14", default-features = false }
 
@@ -52,4 +52,4 @@ garcon-cases.workspace = true
 garcon-ledger = { workspace = true, features = ["test-support"] }
 garcon-remote-client = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

@@ -14,8 +14,8 @@ test-support = ["dep:tempfile"]
 
 [dependencies]
 async-trait.workspace = true
-base64 = "0.23"
-encoding_rs = "0.8"
+base64.workspace = true
+encoding_rs.workspace = true
 futures.workspace = true
 garcon-base.workspace = true
 garcon-contract.workspace = true
@@ -23,30 +23,29 @@ garcon-interface.workspace = true
 garcon-js.workspace = true
 garcon-outbound.workspace = true
 indexmap.workspace = true
-portable-pty = "0.9"
-regress = "0.12"
+portable-pty.workspace = true
+regress.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha1 = "0.10"
+sha1.workspace = true
 sha2.workspace = true
 tempfile = { workspace = true, optional = true }
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util = { workspace = true, features = ["io"] }
 url.workspace = true
-uuid = { version = "1", features = ["v4"] }
+uuid.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
-rustix = { version = "1", features = ["event", "fs", "process", "try_close"] }
+libc.workspace = true
+rustix = { workspace = true, features = ["event", "fs", "process", "try_close"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 garcon-base = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
-garcon-runtime = { path = ".", features = ["test-support"] }
 tempfile.workspace = true
 time = { version = "0.3", features = ["parsing"] }
 tokio = { workspace = true, features = ["test-util"] }

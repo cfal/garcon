@@ -15,7 +15,7 @@ test-support = []
 [dependencies]
 async-compression = { version = "0.4", features = ["tokio", "zstd"] }
 async-trait.workspace = true
-base64 = "0.23"
+base64.workspace = true
 futures.workspace = true
 garcon-base.workspace = true
 garcon-contract.workspace = true
@@ -23,9 +23,9 @@ garcon-interface.workspace = true
 garcon-js.workspace = true
 garcon-outbound.workspace = true
 indexmap.workspace = true
-memchr = "2"
+memchr.workspace = true
 murmur3 = "0.5"
-regress = "0.12"
+regress.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -34,17 +34,17 @@ thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 twox-hash = { version = "2", default-features = false, features = ["xxhash32"] }
-uuid = { version = "1", features = ["v4"] }
+uuid.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+libc.workspace = true
 nix = { version = "0.28", features = ["process", "signal"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_System_Threading"] }
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem", "Win32_System_Threading"] }
 
 [dev-dependencies]
 garcon-base = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
-rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
+rcgen.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
