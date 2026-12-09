@@ -18,7 +18,7 @@ use crate::{
     input_submission::input_detail,
     service::{AppendInput, TranscriptLedgerService},
     sqlite_operations::run_transaction,
-    store::{InitializeViewInput, StageViewInput, TranscriptLedgerStore},
+    store::{InitializeViewInput, LedgerPin, StageViewInput, TranscriptLedgerStore},
 };
 
 const AT: &str = "2026-01-01T00:00:00.000Z";
@@ -92,14 +92,23 @@ fn initialize(store: &TranscriptLedgerStore) -> TranscriptViewId {
         .view_id
 }
 
-fn unmanaged(root: &TempDir) -> TranscriptLedgerStore {
-    TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default()).unwrap()
+async fn managed_chat(root: &TempDir) -> (Rc<TranscriptLedgerStore>, LedgerPin) {
+    let store = Rc::new(
+        TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default())
+            .unwrap(),
+    );
+    let pin = store.pin_chat_for_test(CHAT).await.unwrap();
+    (store, pin)
 }
 
-#[test]
-fn idle_candidates_preserve_the_fold_and_steer_and_compose_filter_only_the_projection() {
+#[tokio::test]
+async fn idle_candidates_preserve_the_fold_and_steer_and_compose_filter_only_the_projection() {
+    LocalSet::new().run_until(check_idle_candidates()).await;
+}
+
+async fn check_idle_candidates() {
     let root = tempfile::tempdir().unwrap();
-    let store = unmanaged(&root);
+    let (store, _pin) = managed_chat(&root).await;
     let view = initialize(&store);
     let first = append_input(&store, &view, &input(false, false), None)
         .unwrap()
@@ -180,7 +189,7 @@ async fn overtaken_queue_watermark_is_bounded_and_an_evicted_window_falls_back_e
 
 async fn check_overtaken_watermark() {
     let root = tempfile::tempdir().unwrap();
-    let store = Rc::new(unmanaged(&root));
+    let (store, _pin) = managed_chat(&root).await;
     let ledger = TranscriptLedgerService::new(store.clone(), Default::default());
     let view = initialize(&store);
     let batch = vec![notice(); 1_000];
@@ -231,52 +240,6 @@ async fn check_overtaken_watermark() {
     assert_eq!(take_rows_visited(), 12_001);
 }
 
-#[tokio::test]
-async fn view_replacement_invalidates_the_old_tail_and_rewarms_the_new_view() {
-    LocalSet::new()
-        .run_until(async {
-            let root = tempfile::tempdir().unwrap();
-            let store = Rc::new(unmanaged(&root));
-            let original = initialize(&store);
-            append_input(&store, &original, &input(false, false), None).unwrap();
-            let stale = store.high_watermark(CHAT).unwrap();
-            let mut prior = original;
-            let reload = draft(LedgerRowData::UserInput {
-                detail: input(false, false),
-            });
-            for (id, rows) in [
-                ("clear", &[][..]),
-                ("reload", std::slice::from_ref(&reload)),
-            ] {
-                let view = crate::contracts::transcript_view_id(id).unwrap();
-                store
-                    .stage_view(
-                        CHAT,
-                        StageViewInput {
-                            view_id: view.clone(),
-                            content_start_ordinal: 1,
-                            rows,
-                        },
-                    )
-                    .await
-                    .unwrap();
-                store.replace_current_view(CHAT, &prior, &view).unwrap();
-                assert!(
-                    store
-                        .resend_candidates_through(CHAT, &stale)
-                        .unwrap()
-                        .is_empty()
-                );
-                assert_eq!(store.resend_candidates(CHAT).unwrap().len(), rows.len());
-                assert_eq!(take_rows_visited(), rows.len());
-                assert_eq!(store.resend_candidates(CHAT).unwrap().len(), rows.len());
-                assert_eq!(take_rows_visited(), 0);
-                prior = view;
-            }
-        })
-        .await;
-}
-
 fn contains_undecodable(mut failure: &(dyn std::error::Error + 'static)) -> bool {
     loop {
         if failure.is::<UndecodableLedgerRowError>() {
@@ -287,28 +250,6 @@ fn contains_undecodable(mut failure: &(dyn std::error::Error + 'static)) -> bool
         };
         failure = cause;
     }
-}
-
-#[test]
-fn an_uncached_head_scan_still_decodes_rows_above_the_open_watermark() {
-    let root = tempfile::tempdir().unwrap();
-    let store = unmanaged(&root);
-    let view = initialize(&store);
-    store.append(CHAT, &view, &[notice()]).unwrap();
-    store.close().unwrap();
-
-    let store = unmanaged(&root);
-    assert_eq!(store.high_watermark(CHAT).unwrap().ordinal, 1);
-    let external = Connection::open(root.path().join("chat/ledger.sqlite")).unwrap();
-    external
-        .execute(
-            "UPDATE transcript_rows SET ordinal = 2, payload_json = '{}'",
-            [],
-        )
-        .unwrap();
-    let error = store.resend_candidates(CHAT).unwrap_err();
-    assert!(contains_undecodable(error.as_ref()));
-    assert_eq!(take_rows_visited(), 1);
 }
 
 #[tokio::test]
@@ -323,7 +264,7 @@ async fn cold_corruption_does_not_fail_open_and_non_stops_do_not_hide_it() {
             ] {
                 for compose in [false, true] {
                     let root = tempfile::tempdir().unwrap();
-                    let original = unmanaged(&root);
+                    let (original, pin) = managed_chat(&root).await;
                     let view = initialize(&original);
                     original
                         .append(
@@ -341,16 +282,8 @@ async fn cold_corruption_does_not_fail_open_and_non_stops_do_not_hide_it() {
                             Ok(())
                         })
                         .unwrap();
-                    original.close().unwrap();
-
-                    let original = unmanaged(&root);
-                    assert_eq!(original.current_view(CHAT).unwrap().unwrap().view_id, view);
-                    assert_eq!(
-                        take_rows_visited(),
-                        0,
-                        "unmanaged metadata must not hydrate"
-                    );
-                    original.close().unwrap();
+                    drop(pin);
+                    original.close_for_test().await.unwrap();
 
                     let store = Rc::new(
                         TranscriptLedgerStore::new_managed(
@@ -385,10 +318,14 @@ async fn cold_corruption_does_not_fail_open_and_non_stops_do_not_hide_it() {
         .await;
 }
 
-#[test]
-fn rolled_back_write_rehydrates_then_resend_still_reads_through_the_write_fence() {
+#[tokio::test]
+async fn rolled_back_write_rehydrates_then_resend_still_reads_through_the_write_fence() {
+    LocalSet::new().run_until(check_rolled_back_write()).await;
+}
+
+async fn check_rolled_back_write() {
     let root = tempfile::tempdir().unwrap();
-    let store = unmanaged(&root);
+    let (store, _pin) = managed_chat(&root).await;
     let view = initialize(&store);
     let prior = append_input(&store, &view, &input(false, false), None)
         .unwrap()

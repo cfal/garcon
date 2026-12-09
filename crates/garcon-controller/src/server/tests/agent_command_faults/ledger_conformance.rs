@@ -196,9 +196,7 @@ async fn tlv5_adopt_02_failed_prefix_and_legacy_reads_create_no_view_and_retry_i
             let f = Fixture::open(true).await;
             let registry = f.controller.chats().registry();
             let entry = registry.get_chat(CHAT).unwrap();
-            if f.store.uses_managed_residency() {
-                f.store.register_chat_key(PEER).unwrap();
-            }
+            f.store.register_chat_key(PEER).unwrap();
             assert!(
                 registry
                     .add_chat(NewChatRegistryEntry::new(

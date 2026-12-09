@@ -10,14 +10,14 @@ use crate::{
     contracts::{LedgerRowData, LedgerRowDraft, TranscriptViewId, transcript_view_id},
     errors::TranscriptSinkClosedError,
     producer_lease::{ProducerClosedListener, ProducerLease},
-    store::{TranscriptLedgerStore, TranscriptWatermark},
+    store::{InitializeViewInput, TranscriptLedgerStore, TranscriptWatermark},
 };
 use garcon_base::{errors::DiagnosticError, subscription::Subscription};
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
 use garcon_interface::producer::{AgentProducedRow, AgentProducerEvent};
 use serde::Serialize;
 
-use super::bulk_views::{initialize, store};
+use super::bulk_views::store;
 
 const AT: &str = "2026-11-28T09:00:00.000Z";
 const CHAT: &str = "lease";
@@ -61,10 +61,20 @@ fn stored_lease(store: Rc<TranscriptLedgerStore>, view: TranscriptViewId) -> Rc<
 
 async fn native_read(root: &Path, write: bool) -> String {
     let store = store(root);
+    let pin = store.pin_chat_for_test(CHAT).await.unwrap();
     let lease = stored_lease(store.clone(), transcript_view_id(VIEW).unwrap());
     let old_sink = lease.sink();
     if write {
-        initialize(&store, CHAT, VIEW, &[]);
+        store
+            .initialize_current_view(
+                CHAT,
+                InitializeViewInput {
+                    view_id: Some(transcript_view_id(VIEW).unwrap()),
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            )
+            .unwrap();
         old_sink
             .publish(row_event("Synthetic accepted response"))
             .unwrap();
@@ -81,7 +91,8 @@ async fn native_read(root: &Path, write: bool) -> String {
         .with_stored_rows_through(CHAT, &head, |rows| ready(Ok(rows)), None)
         .await
         .unwrap();
-    store.close().unwrap();
+    drop(pin);
+    store.close_for_test().await.unwrap();
     #[derive(Serialize)]
     struct Report {
         head: TranscriptWatermark,
@@ -107,14 +118,18 @@ async fn native_read(root: &Path, write: bool) -> String {
 // Lease-level evidence for TLV5-L03.01 and TLV5-L07.01.
 #[tokio::test]
 async fn decides_publish_and_close_by_synchronous_call_order_in_both_writers() {
-    let root = tempfile::tempdir().unwrap();
-    let expected = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/producer-lease-oracle-write.json"
-    ))
-    .trim_end();
-    assert_eq!(native_read(root.path(), true).await, expected);
-    assert_eq!(native_read(root.path(), false).await, expected);
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let expected = include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/producer-lease-oracle-write.json"
+            ))
+            .trim_end();
+            assert_eq!(native_read(root.path(), true).await, expected);
+            assert_eq!(native_read(root.path(), false).await, expected);
+        })
+        .await;
 }
 
 #[test]

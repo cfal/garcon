@@ -22,9 +22,7 @@ impl ProspectiveLedger {
 impl Drop for ProspectiveLedger {
     fn drop(&mut self) {
         let mut state = self.store.state.borrow_mut();
-        let Ok(residency) = state.connections.managed_mut() else {
-            return;
-        };
+        let residency = &mut state.connections.residency;
         if residency.require_admitting().is_err() {
             // The drain owns writer retirement and invalidates this prospective key.
             return;
@@ -59,7 +57,7 @@ impl TranscriptLedgerStore {
             let changed = {
                 let mut state = self.state.borrow_mut();
                 let cache = &mut state.connections;
-                let residency = cache.managed_mut()?;
+                let residency = &mut cache.residency;
                 residency.require_admitting()?;
                 if residency
                     .slots
@@ -100,9 +98,7 @@ impl TranscriptLedgerStore {
             connections: cache,
             fences,
         } = &mut *state;
-        let Some(residency) = &mut cache.residency else {
-            return;
-        };
+        let residency = &mut cache.residency;
         let Ok(slot) = residency.slot_mut(&key) else {
             return;
         };
@@ -125,11 +121,11 @@ impl TranscriptLedgerStore {
     }
 
     async fn close_prospect(&self, key: &LedgerKey, staging: CloseStaging) -> LedgerResult<()> {
-        let opener = self.opener()?;
+        let opener = self.opener();
         let ticket = loop {
             let changed = {
                 let mut state = self.state.borrow_mut();
-                let residency = state.connections.managed_mut()?;
+                let residency = &mut state.connections.residency;
                 let slot = residency.slot(key)?;
                 if slot.registration != Registration::Releasing {
                     return Err(Admission::Retired.into());

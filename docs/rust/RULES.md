@@ -353,10 +353,14 @@ to maintain a second implementation or to keep unobservable JS quirks.
   crate, `tests/<suite>/main.rs` with one module per subject, because each
   `tests/*.rs` file links the whole crate graph again. Assets that are not
   Rust live under `tests/cases`, `tests/inputs`, `tests/oracles` or
-  `tests/fixtures`. Consolidate existing files crate by crate and update
-  workflows, rerun commands, and coverage citations in the same change.
-  Filter by the module prefix after `--` to preserve a former target's test
-  selection; selecting the consolidated binary alone runs its other modules too.
+  `tests/fixtures`. `workspace_structure` enforces the limit; only `garcon-cli`
+  (`http_policy` replaces the libtest harness) and `garcon-server` (the
+  separately built `workspace_structure` gate) keep a third binary. A test that
+  needs a process of its own reruns its binary with its full module path after
+  `--exact` and requires exactly one passing test
+  (`garcon_cases::child_test::assert_one_passing_test`). When a module moves,
+  update those selectors, workflow filters, rerun commands, and coverage
+  citations in the same change.
 
 ## Build
 

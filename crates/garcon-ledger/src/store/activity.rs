@@ -21,6 +21,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     contracts::TranscriptViewId,
     errors::{LedgerError, UNDECODABLE_LEDGER_ROW},
+    off_loop_connection,
     sqlite_operations::{LedgerResult, SqliteError, bind_ordinal},
 };
 
@@ -375,7 +376,7 @@ fn read_ledger_run_outcome(
     token: &CancellationToken,
     #[cfg(feature = "test-support")] between_pages: impl FnMut(&Connection),
 ) -> Result<Option<ChatRunOutcome>, ReadOutcomeError> {
-    let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut db = off_loop_connection::open(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     #[cfg(feature = "test-support")]
     crate::storage_gate::track_handle(&mut db);
     db.busy_timeout(Duration::from_millis(5000))?;
@@ -520,6 +521,7 @@ fn read_deep_activity_field(raw: &str, field: &str) -> Result<Option<String>, Re
 mod tests {
     use std::{
         future::{Future, poll_fn},
+        rc::Rc,
         task::Poll,
     };
 
@@ -531,12 +533,15 @@ mod tests {
 
     #[tokio::test]
     async fn activity_captures_the_ordinal_before_queueing_and_close_retires_pending_reads() {
+        tokio::task::LocalSet::new()
+            .run_until(check_close_retires_pending_reads())
+            .await;
+    }
+
+    async fn check_close_retires_pending_reads() {
         let root = tempfile::tempdir().unwrap();
-        let store = TranscriptLedgerStore::new(
-            root.path().to_str().unwrap(),
-            TranscriptLedgerStoreOptions::default(),
-        )
-        .unwrap();
+        let store = managed(&root);
+        let pin = store.pin_chat_for_test("chat").await.unwrap();
         let terminal = |outcome| LedgerRowDraft {
             at: "2026-11-28T09:00:00.000Z".into(),
             provider_meta: None,
@@ -581,26 +586,43 @@ mod tests {
             Poll::Ready(())
         })
         .await;
-        store.close_chat("chat").unwrap();
+        drop(pin);
+        let mut close = Box::pin(store.close_chat_for_test("chat"));
+        let _ = futures::poll!(close.as_mut());
         assert_eq!(
             retired.await.unwrap_err().to_string(),
             "Ledger activity read was retired"
         );
         drop(worker);
+        close.await.unwrap();
+        let _pin = store.pin_chat_for_test("chat").await.unwrap();
         assert_eq!(
             store.last_run_outcome("chat", &view).await.unwrap(),
             Some(ChatRunOutcome::Failed)
         );
     }
 
+    fn managed(root: &tempfile::TempDir) -> Rc<TranscriptLedgerStore> {
+        Rc::new(
+            TranscriptLedgerStore::new_managed(
+                root.path().to_str().unwrap(),
+                TranscriptLedgerStoreOptions::default(),
+            )
+            .unwrap(),
+        )
+    }
+
     #[tokio::test]
     async fn bounds_activity_read_admission_and_reuses_a_dropped_slot() {
+        tokio::task::LocalSet::new()
+            .run_until(check_bounded_admission())
+            .await;
+    }
+
+    async fn check_bounded_admission() {
         let root = tempfile::tempdir().unwrap();
-        let store = TranscriptLedgerStore::new(
-            root.path().to_str().unwrap(),
-            TranscriptLedgerStoreOptions::default(),
-        )
-        .unwrap();
+        let store = managed(&root);
+        let _pin = store.pin_chat_for_test("chat").await.unwrap();
         let view = store
             .initialize_current_view(
                 "chat",
@@ -643,13 +665,15 @@ mod tests {
     }
 
     #[cfg(feature = "test-support")]
-    fn paged_activity_fixture() -> (tempfile::TempDir, TranscriptLedgerStore, TranscriptViewId) {
+    async fn paged_activity_fixture() -> (
+        tempfile::TempDir,
+        Rc<TranscriptLedgerStore>,
+        TranscriptViewId,
+        crate::store::LedgerPin,
+    ) {
         let root = tempfile::tempdir().unwrap();
-        let store = TranscriptLedgerStore::new(
-            root.path().to_str().unwrap(),
-            TranscriptLedgerStoreOptions::default(),
-        )
-        .unwrap();
+        let store = managed(&root);
+        let pin = store.pin_chat_for_test("chat").await.unwrap();
         let row = LedgerRowDraft {
             at: "2026-01-01T00:00:00.000Z".into(),
             provider_meta: None,
@@ -670,7 +694,7 @@ mod tests {
             )
             .unwrap()
             .view_id;
-        (root, store, view)
+        (root, store, view, pin)
     }
 
     #[cfg(feature = "test-support")]
@@ -715,18 +739,32 @@ mod tests {
     #[cfg(feature = "test-support")]
     #[tokio::test]
     async fn activity_scan_releases_its_snapshot_between_pages() {
-        let (_root, store, view) = paged_activity_fixture();
+        tokio::task::LocalSet::new()
+            .run_until(check_scan_releases_snapshot())
+            .await;
+    }
+
+    #[cfg(feature = "test-support")]
+    async fn check_scan_releases_snapshot() {
+        let (_root, store, view, pin) = paged_activity_fixture().await;
         let (held, resume) = hold_activity_between_pages(&store);
         let mut read = std::pin::pin!(store.last_run_outcome("chat", &view));
         wait_until_activity_holds(held, read.as_mut()).await;
         store.append("chat", &view, &[finished_draft()]).unwrap();
-        store
-            .read("chat", |entry| Ok(entry.db.busy_timeout(Duration::ZERO)?))
+        let busy: i64 = store
+            .read("chat", |entry| {
+                entry.db.busy_timeout(Duration::ZERO)?;
+                Ok(entry
+                    .db
+                    .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?)
+            })
             .unwrap();
-        let checkpoint = store.checkpoint_for_handoff("chat");
+        assert_eq!(
+            store.high_watermark("chat").unwrap().ordinal,
+            u64::from(ACTIVITY_PAGE_ROWS) + 2
+        );
         resume.send(()).unwrap();
-        let checkpoint = checkpoint.expect("an activity page must not pin the WAL snapshot");
-        assert_eq!(checkpoint.ordinal, u64::from(ACTIVITY_PAGE_ROWS) + 2);
+        assert_eq!(busy, 0, "an activity page must not pin the WAL snapshot");
         assert_eq!(
             tokio::time::timeout(ACTIVITY_TEST_TIMEOUT, read)
                 .await
@@ -739,12 +777,20 @@ mod tests {
             store.last_run_outcome("chat", &view).await.unwrap(),
             Some(ChatRunOutcome::Finished)
         );
+        drop(pin);
     }
 
     #[cfg(feature = "test-support")]
     #[tokio::test]
     async fn retiring_activity_waits_for_handle_close_before_delete_and_recreate() {
-        let (root, store, view) = paged_activity_fixture();
+        tokio::task::LocalSet::new()
+            .run_until(check_retirement_before_delete())
+            .await;
+    }
+
+    #[cfg(feature = "test-support")]
+    async fn check_retirement_before_delete() {
+        let (root, store, view, pin) = paged_activity_fixture().await;
         let (held, resume) = hold_activity_between_pages(&store);
         let mut read = Box::pin(store.last_run_outcome("chat", &view));
         wait_until_activity_holds(held, read.as_mut()).await;
@@ -770,6 +816,7 @@ mod tests {
                 .to_string(),
             "Ledger activity read was retired"
         );
+        let _other_pin = store.pin_chat_for_test("other").await.unwrap();
         let other_view = store
             .initialize_current_view(
                 "other",
@@ -808,13 +855,13 @@ mod tests {
             None,
             "other chat keeps its captured head"
         );
-        store.checkpoint_for_handoff("chat").unwrap();
-        store.close_chat("chat").unwrap();
+        drop(pin);
+        store.close_chat_for_test("chat").await.unwrap();
         assert!(
             !root.path().join("chat/ledger.sqlite-wal").exists(),
             "no SQLite handle remains"
         );
-        store.delete_chat_unmanaged("chat").unwrap();
+        store.delete_chat_for_test("chat").await.unwrap();
         assert!(!root.path().join("chat").exists());
         assert!(store.last_run_outcome("chat", &view).await.is_err());
         assert!(
@@ -823,6 +870,7 @@ mod tests {
         );
         drop(other_guard);
 
+        let _pin = store.pin_chat_for_test("chat").await.unwrap();
         store
             .initialize_current_view(
                 "chat",
@@ -842,7 +890,14 @@ mod tests {
     #[cfg(feature = "test-support")]
     #[tokio::test]
     async fn sealing_activity_joins_dropped_reads_even_after_a_dropped_seal_waiter() {
-        let (root, store, view) = paged_activity_fixture();
+        tokio::task::LocalSet::new()
+            .run_until(check_seal_joins_dropped_reads())
+            .await;
+    }
+
+    #[cfg(feature = "test-support")]
+    async fn check_seal_joins_dropped_reads() {
+        let (root, store, view, pin) = paged_activity_fixture().await;
         let (held, resume) = hold_activity_between_pages(&store);
         let mut read = Box::pin(store.last_run_outcome("chat", &view));
         wait_until_activity_holds(held, read.as_mut()).await;
@@ -871,7 +926,8 @@ mod tests {
         tokio::time::timeout(ACTIVITY_TEST_TIMEOUT, seal)
             .await
             .expect("seal did not finish after releasing its reader");
-        store.close().unwrap();
+        drop(pin);
+        store.close_for_test().await.unwrap();
         assert!(!root.path().join("chat/ledger.sqlite-wal").exists());
     }
 
@@ -888,7 +944,14 @@ mod tests {
     #[cfg(all(feature = "test-support", target_os = "linux"))]
     #[tokio::test]
     async fn sealing_joins_dropped_readers_only_after_their_connections_close() {
-        let (root, store, view) = paged_activity_fixture();
+        tokio::task::LocalSet::new()
+            .run_until(check_seal_waits_for_connections())
+            .await;
+    }
+
+    #[cfg(all(feature = "test-support", target_os = "linux"))]
+    async fn check_seal_waits_for_connections() {
+        let (root, store, view, pin) = paged_activity_fixture().await;
         let ledger = std::fs::canonicalize(root.path().join("chat")).unwrap();
         let writer = open_ledger_descriptors(&ledger);
         let (held, resume) = hold_activity_between_pages(&store);
@@ -926,7 +989,8 @@ mod tests {
                 "a joined reader still owns a connection"
             );
         }
-        store.close().unwrap();
+        drop(pin);
+        store.close_for_test().await.unwrap();
         assert_eq!(open_ledger_descriptors(&ledger), 0);
     }
 }

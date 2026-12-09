@@ -189,9 +189,14 @@ impl ExecutionRuntimeApi for ProjectFaultRuntime {
     }
 }
 
-async fn project_fault_fixture(
-    repair: Option<oneshot::Receiver<()>>,
-) -> (Fixture, Rc<ProjectFaults>) {
+fn telegram_hooks(script: &Rc<RecordingTelegram>) -> ControllerTestHooks {
+    ControllerTestHooks {
+        telegram_transport: Some(script.transport()),
+        ..Default::default()
+    }
+}
+
+async fn project_fault_fixture(hooks: ControllerTestHooks) -> (Fixture, Rc<ProjectFaults>) {
     let root = tempfile::tempdir().unwrap();
     let mut config = config(root.path());
     config.auth_disabled = true;
@@ -203,13 +208,13 @@ async fn project_fault_fixture(
         .join("ledger.sqlite");
     let provider = Rc::new(Provider::default());
     let project = Rc::new(ProjectFaults::default());
-    let controller = start_with_repair_gate(
+    let controller = start_with_hooks(
         config,
         Rc::new(ProjectFaultRuntime {
             inner: Local::new(base.clone(), &provider),
             project: project.clone(),
         }),
-        repair,
+        hooks,
     )
     .await;
     let surface = controller.chats();
@@ -803,7 +808,11 @@ async fn publishes_pre_run_failures_through_list_snapshot_and_websocket_while_st
         .run_until(async {
             for from_agent in [true, false] {
                 let (release, held) = oneshot::channel();
-                let (fixture, project) = project_fault_fixture(Some(held)).await;
+                let hooks = ControllerTestHooks {
+                    metadata_repair_gate: Some(held),
+                    ..Default::default()
+                };
+                let (fixture, project) = project_fault_fixture(hooks).await;
                 timeout(WAIT, async {
                     let mut browser = browser(&fixture).await;
                     let repair = fixture.controller.chats().startup_tasks();
@@ -890,8 +899,8 @@ async fn notifies_after_a_direct_queued_or_offline_dispatch_fails_before_a_ledge
                 (false, false, true),
                 (true, false, true),
             ] {
-                let script = RecordingTelegram::install();
-                let (fixture, project) = project_fault_fixture(None).await;
+                let script = Rc::new(RecordingTelegram::default());
+                let (fixture, project) = project_fault_fixture(telegram_hooks(&script)).await;
                 if resuming {
                     fixture
                         .append(
@@ -968,8 +977,8 @@ async fn notifies_after_a_direct_queued_or_offline_dispatch_fails_before_a_ledge
 async fn notifies_on_direct_failure_while_an_unpaused_follow_up_waits_for_its_offline_executor() {
     LocalSet::new()
         .run_until(async {
-            let script = RecordingTelegram::install();
-            let (fixture, project) = project_fault_fixture(None).await;
+            let script = Rc::new(RecordingTelegram::default());
+            let (fixture, project) = project_fault_fixture(telegram_hooks(&script)).await;
             timeout(WAIT, async {
                 configure_telegram(&fixture, &script).await;
                 let (entered, started) = oneshot::channel();
@@ -1008,7 +1017,7 @@ async fn notifies_on_direct_failure_while_an_unpaused_follow_up_waits_for_its_of
 async fn publishes_unavailable_project_queue_warnings_as_operational_notices() {
     LocalSet::new()
         .run_until(async {
-            let (fixture, project) = project_fault_fixture(None).await;
+            let (fixture, project) = project_fault_fixture(ControllerTestHooks::default()).await;
             timeout(WAIT, async {
                 let mut browser = browser(&fixture).await;
                 let registry = fixture.controller.chats().registry();
@@ -1071,8 +1080,8 @@ async fn publishes_unavailable_project_queue_warnings_as_operational_notices() {
 #[tokio::test]
 async fn removes_a_validated_permission_without_a_terminal_after_one_attention_callback() {
     LocalSet::new().run_until(async {
-        let script = RecordingTelegram::install();
-        let fixture = Fixture::open(true).await;
+        let script = Rc::new(RecordingTelegram::default());
+        let fixture = Fixture::open_with_hooks(true, telegram_hooks(&script)).await;
         timeout(WAIT, async {
             configure_telegram(&fixture, &script).await;
             let mut browser = browser(&fixture).await;
@@ -1163,8 +1172,8 @@ async fn notifies_on_failure_without_dispatching_a_paused_queue_tail() {
             (FailurePoint::DuringDrain, true), (FailurePoint::DuringDrain, false),
             (FailurePoint::AfterDrain, true),
         ] {
-            let script = RecordingTelegram::install();
-            let (fixture, project) = project_fault_fixture(None).await;
+            let script = Rc::new(RecordingTelegram::default());
+            let (fixture, project) = project_fault_fixture(telegram_hooks(&script)).await;
             timeout(WAIT, async {
                 configure_telegram(&fixture, &script).await;
                 let execution = fixture.execution();
@@ -1291,8 +1300,8 @@ async fn offers_queued_steers_to_a_run_once_it_can_take_steering_input() {
 async fn notifies_once_after_a_direct_turn_and_its_queued_follow_up_using_committed_live_context() {
     LocalSet::new()
         .run_until(async {
-            let script = RecordingTelegram::install();
-            let fixture = Fixture::open(true).await;
+            let script = Rc::new(RecordingTelegram::default());
+            let fixture = Fixture::open_with_hooks(true, telegram_hooks(&script)).await;
             timeout(WAIT, async {
                 configure_telegram(&fixture, &script).await;
                 let direct = capture_resume(&fixture);

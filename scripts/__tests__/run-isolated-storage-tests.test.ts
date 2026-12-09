@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, test } from 'bun:test';
 import {
-  ISOLATED_STORAGE_TESTS, libraryTestExecutable, listedTests, passedExactlyOne, unlistedTests,
+  CI_TEST_PROFILE, ISOLATED_STORAGE_TESTS, libraryTestExecutable, listedTests, passedExactlyOne, unlistedTests,
 } from '../run-isolated-storage-tests.js';
 
 const artifact = (name: string, kind: string[], test: boolean, executable: string | null) =>
@@ -53,12 +53,12 @@ test('every planned test is an ignored test declared in its crate', () => {
   }
 });
 
-test('the native parity workflow runs the isolated tests after the release unit tests', () => {
+test('the native parity workflow runs the isolated tests after unit tests built on the same profile', () => {
   const workflow = Bun.YAML.parse(readFileSync(resolve(import.meta.dir, '../../.github/workflows/rust-parity.yml'), 'utf8')) as {
     jobs: Record<string, { steps: Array<{ run?: string }> }>;
   };
   const runs = workflow.jobs['rust-parity']!.steps.map(step => step.run?.trim());
-  const unit = runs.indexOf('cargo test --locked --release');
+  const unit = runs.indexOf(`cargo test --locked --profile ${CI_TEST_PROFILE}`);
   const isolated = runs.indexOf('bun scripts/run-isolated-storage-tests.ts');
   expect(unit).toBeGreaterThanOrEqual(0);
   expect(isolated).toBeGreaterThan(unit);

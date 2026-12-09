@@ -386,7 +386,7 @@ async fn refuses_a_pre_existing_target_that_is_not_this_operation_attempt() {
 
 async fn preseed_target_metadata(f: &Fixture) {
     let metadata = &f.controller.chats().execution.start_commands.metadata;
-    let target = if f.store.uses_managed_residency() {
+    let target = {
         let target = f.store.register_chat_key(TARGET).unwrap();
         assert!(
             f.store
@@ -395,9 +395,7 @@ async fn preseed_target_metadata(f: &Fixture) {
                 .unwrap()
                 .is_none()
         );
-        Some(target)
-    } else {
-        None
+        target
     };
     let source = ChatId::parse_str(CHAT).unwrap();
     if metadata.get_chat_metadata(&source).is_none() {
@@ -411,9 +409,7 @@ async fn preseed_target_metadata(f: &Fixture) {
             "Synthetic stale metadata",
         )
         .unwrap();
-    if let Some(target) = target {
-        f.store.delete_chat(&target).await.unwrap();
-    }
+    f.store.delete_chat(&target).await.unwrap();
 }
 
 async fn fails_while_inheriting_the_source_metadata(f: &Fixture) {
@@ -493,27 +489,39 @@ async fn deletes_the_prepared_ledger_when_seeding_fails_before_registering() {
         // The original title says "deletes", but its assertion preserves a ledger
         // that this attempt did not create.
         let root = f._root.path().join("workspace/transcript-ledgers");
-        let seed = TranscriptLedgerStore::new(&root.to_string_lossy(), Default::default()).unwrap();
+        let seed = Rc::new(
+            TranscriptLedgerStore::new_managed(&root.to_string_lossy(), Default::default())
+                .unwrap(),
+        );
         let existing = seed
-            .initialize_current_view(
-                TARGET,
-                InitializeViewInput {
-                    view_id: None,
-                    content_start_ordinal: 1,
-                    rows: &[],
-                },
-            )
+            .with_pin_for_test(TARGET, |pinned| {
+                pinned.initialize_current_view(
+                    TARGET,
+                    InitializeViewInput {
+                        view_id: None,
+                        content_start_ordinal: 1,
+                        rows: &[],
+                    },
+                )
+            })
+            .await
             .unwrap();
-        seed.close().unwrap();
+        seed.close_for_test().await.unwrap();
         refuses(f, input(), 409, "IDEMPOTENCY_CONFLICT").await;
         assert!(!f.controller.chats().registry().has_chat(TARGET));
-        let readback =
-            TranscriptLedgerStore::new(&root.to_string_lossy(), Default::default()).unwrap();
+        let readback = Rc::new(
+            TranscriptLedgerStore::new_managed(&root.to_string_lossy(), Default::default())
+                .unwrap(),
+        );
         assert_eq!(
-            readback.existing_current_view(TARGET).unwrap().unwrap(),
+            readback
+                .with_pin_for_test(TARGET, |pinned| pinned.current_view(TARGET))
+                .await
+                .unwrap()
+                .unwrap(),
             existing
         );
-        readback.close().unwrap();
+        readback.close_for_test().await.unwrap();
         assert_eq!(f.provider.start_count.get(), 0);
     })
     .await;

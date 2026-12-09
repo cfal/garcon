@@ -262,7 +262,7 @@ struct PermissionFixture {
 impl PermissionFixture {
     async fn open(workspace: &Path) -> Self {
         let fixture = Fixture::open(workspace).await;
-        fixture.initialize_empty_view();
+        fixture.initialize_empty_view().await;
         let Fixture {
             events,
             store,
@@ -637,7 +637,14 @@ async fn settles_stop_before_a_run_exists_and_fences_delayed_startup_from_its_su
             let receipt = pending_receipt(&fixture);
             timeout(WAIT, waiting).await.unwrap().unwrap();
             assert!(fixture.coordinator.owns_execution(CHAT));
-            assert!(fixture.store.existing_current_view(CHAT).unwrap().is_none());
+            assert!(
+                fixture
+                    .store
+                    .probe_current_view_for_test(CHAT)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
             assert_eq!(
                 fixture
                     .coordinator
@@ -676,7 +683,14 @@ async fn settles_stop_before_a_run_exists_and_fences_delayed_startup_from_its_su
                 record.interruption_reason(),
                 Some(&InterruptionReason::UserStop)
             );
-            assert!(fixture.store.existing_current_view(CHAT).unwrap().is_none());
+            assert!(
+                fixture
+                    .store
+                    .probe_current_view_for_test(CHAT)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
             assert!(
                 fixture
                     .events
@@ -709,7 +723,7 @@ async fn preserves_a_committed_receipt_when_stop_or_interrupt_precedes_terminal_
                     let _authority = fixture
                         .coordinator
                         .subscribe_run_ended_committed(fixture.ledger.as_ref());
-                    fixture.initialize_empty_view();
+                    fixture.initialize_empty_view().await;
                     fixture.accept_run().await;
                     let receipt = pending_receipt(&fixture);
                     fixture
@@ -817,7 +831,14 @@ async fn settles_stop_and_interrupt_during_pre_run_failure_settlement_and_fences
                     })
                 ));
                 assert!(record.public_terminal_at().is_none());
-                assert!(fixture.store.existing_current_view(CHAT).unwrap().is_none());
+                assert!(
+                    fixture
+                        .store
+                        .probe_current_view_for_test(CHAT)
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
                 if stop {
                     fixture.coordinator.stop_active_turn(CHAT).await.unwrap();
                 } else {
@@ -851,7 +872,14 @@ async fn settles_stop_and_interrupt_during_pre_run_failure_settlement_and_fences
                 fixture.wiring.wait_for_idle().await.unwrap();
                 assert!(fixture.coordinator.owns_execution(CHAT));
                 assert!(!successor.execution_admission.signal().is_cancelled());
-                assert!(fixture.store.existing_current_view(CHAT).unwrap().is_none());
+                assert!(
+                    fixture
+                        .store
+                        .probe_current_view_for_test(CHAT)
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
                 assert!(
                     fixture
                         .events
@@ -876,7 +904,7 @@ async fn captures_only_the_committed_final_response_before_terminal_settlement()
         .run_until(async {
             let workspace = tempfile::tempdir().unwrap();
             let fixture = Fixture::open(workspace.path()).await;
-            fixture.initialize_empty_view();
+            fixture.initialize_empty_view().await;
             fixture.accept_run().await;
             fixture.agents.events().track_turn(CHAT, &turn()).unwrap();
             let producer = fixture.ledger.open_producer(CHAT, "shell").unwrap();
@@ -915,7 +943,7 @@ async fn fences_queued_finished_and_failed_terminal_publication_after_newer_inpu
             for outcome in [RunOutcome::Finished, RunOutcome::Failed] {
                 let workspace = tempfile::tempdir().unwrap();
                 let fixture = Fixture::open(workspace.path()).await;
-                fixture.initialize_empty_view();
+                fixture.initialize_empty_view().await;
                 fixture.coordinator.reserve_direct_turn(CHAT, &identity()).unwrap();
                 let producer = begin_provider_run(&fixture);
                 let release = hold_publication(&fixture);
@@ -962,7 +990,7 @@ async fn fences_a_late_agent_or_queue_failure_after_command_settlement_waits() {
                 for change in ["successor", "working", "replacement", "accepted-input"] {
                     let workspace = tempfile::tempdir().unwrap();
                     let fixture = Fixture::open(workspace.path()).await;
-                    fixture.initialize_empty_view();
+                    fixture.initialize_empty_view().await;
                     fixture.accept_run().await;
                     let chat = chat_id(CHAT).unwrap();
                     let metadata = &fixture.wiring.deps.metadata;
@@ -1083,7 +1111,7 @@ async fn updates_preview_without_scheduling_a_duplicate_search_rebuild_for_trans
         .run_until(async {
             let workspace = tempfile::tempdir().unwrap();
             let fixture = Fixture::open(workspace.path()).await;
-            let view = fixture.initialize_empty_view();
+            let view = fixture.initialize_empty_view().await;
             let producer = begin_provider_run(&fixture);
             let release = hold_publication(&fixture);
             producer
@@ -1229,7 +1257,7 @@ async fn retains_each_cwd_failure_after_finished_and_failed_and_publishes_its_no
                     },
                     |coordinator, _| Rc::new(CoordinatorReservations(coordinator.clone())),
                 ).await;
-                let view = fixture.initialize_empty_view();
+                let view = fixture.initialize_empty_view().await;
                 fixture.accept_run().await;
                 fixture.coordinator.reserve_direct_turn(CHAT, &identity()).unwrap();
                 let producer = fixture.ledger.open_producer(CHAT, "shell").unwrap();
@@ -1299,11 +1327,16 @@ async fn retains_each_cwd_failure_after_finished_and_failed_and_publishes_its_no
                     assert!(notice < terminal && notice < idle, "{events:?}");
                     assert!(events.iter().all(|event| !matches!(event, ServerWsMessage::AgentRunFinished(_))));
                 }
-                fixture.ledger.close().unwrap();
-                let reopened = TranscriptLedgerStore::new(
+                fixture.pin.take();
+                fixture.ledger.drain_managed_for_shutdown().await.unwrap();
+                let reopened = Rc::new(TranscriptLedgerStore::new_managed(
                     &workspace.path().join("ledgers").to_string_lossy(), Default::default(),
-                ).unwrap();
-                assert_eq!(reopened.current_rows(CHAT).unwrap(), rows);
+                ).unwrap());
+                let reread = reopened
+                    .with_pin_for_test(CHAT, |pinned| pinned.current_rows(CHAT))
+                    .await
+                    .unwrap();
+                assert_eq!(reread, rows);
             }
         }
     }).await;
@@ -1342,7 +1375,7 @@ async fn preserves_a_successful_ledger_terminal_when_working_directory_settlemen
                 |coordinator, _| Rc::new(CoordinatorReservations(coordinator.clone())),
             )
             .await;
-            fixture.initialize_empty_view();
+            fixture.initialize_empty_view().await;
             fixture.accept_run().await;
             fixture
                 .coordinator

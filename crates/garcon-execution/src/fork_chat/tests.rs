@@ -52,7 +52,7 @@ struct FixtureLedger(Rc<TranscriptLedgerStore>);
 #[async_trait(?Send)]
 impl OwnershipLedger for FixtureLedger {
     async fn delete_chat(&self, chat_id: &str) -> ExecutionOperationResult<()> {
-        self.0.delete_chat_unmanaged(chat_id)
+        self.0.delete_chat_for_test(chat_id).await
     }
 }
 
@@ -239,7 +239,11 @@ fn fork_seeds_a_depth_limit_native_row_on_a_small_stack() {
                         })
                         .await
                         .unwrap();
-                    let rows = service.ledger.current_rows(TARGET).unwrap();
+                    let rows = service
+                        .ledger
+                        .with_pin_for_test(TARGET, |pinned| pinned.current_rows(TARGET))
+                        .await
+                        .unwrap();
                     let LedgerRowData::ProviderRow {
                         message: ChatMessage::ToolResult(result),
                     } = &rows.last().unwrap().data
@@ -330,7 +334,7 @@ pub(crate) async fn fixture(
     seed: bool,
 ) -> (ForkChatService, Rc<Sessions>, NewChatRegistryEntry) {
     let store = Rc::new(
-        TranscriptLedgerStore::new(
+        TranscriptLedgerStore::new_managed(
             root.join("ledger").to_str().unwrap(),
             garcon_ledger::store::TranscriptLedgerStoreOptions {
                 create_view_id: Some(Rc::new(|| transcript_view_id("target-view").unwrap())),
@@ -392,25 +396,28 @@ pub(crate) async fn fixture(
     }
     if seed {
         store
-            .initialize_current_view(
-                SOURCE,
-                InitializeViewInput {
-                    view_id: Some(transcript_view_id("source-view").unwrap()),
-                    content_start_ordinal: 2,
-                    rows: &[
-                        assistant("Earlier binding", "old-position"),
-                        assistant("Source reply", "source-position"),
-                        LedgerRowDraft {
-                            at: AT.into(),
-                            provider_meta: None,
-                            data: LedgerRowData::Notice {
-                                message: "Synthetic diagnostic".into(),
-                                detail: LedgerNoticeDetail::Other(json!({}).into()),
+            .with_pin_for_test(SOURCE, |pinned| {
+                pinned.initialize_current_view(
+                    SOURCE,
+                    InitializeViewInput {
+                        view_id: Some(transcript_view_id("source-view").unwrap()),
+                        content_start_ordinal: 2,
+                        rows: &[
+                            assistant("Earlier binding", "old-position"),
+                            assistant("Source reply", "source-position"),
+                            LedgerRowDraft {
+                                at: AT.into(),
+                                provider_meta: None,
+                                data: LedgerRowData::Notice {
+                                    message: "Synthetic diagnostic".into(),
+                                    detail: LedgerNoticeDetail::Other(json!({}).into()),
+                                },
                             },
-                        },
-                    ],
-                },
-            )
+                        ],
+                    },
+                )
+            })
+            .await
             .unwrap();
     }
     (
@@ -472,13 +479,20 @@ async fn managed_fork_removes_a_failed_seed_before_retrying_the_same_chat_id() {
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!(service.ledger.high_watermark(TARGET).unwrap().ordinal, 501);
+            assert_eq!(
+                service
+                    .ledger
+                    .with_pin_for_test(TARGET, |pinned| pinned.high_watermark(TARGET))
+                    .await
+                    .unwrap()
+                    .ordinal,
+                501
+            );
         })
         .await;
 }
 
 #[tokio::test]
-#[ignore = "requires managed seeding from unit 9"]
 async fn fork_promotes_the_seed_and_removes_it_if_cancelled_before_registration() {
     LocalSet::new()
         .run_until(async {
@@ -572,7 +586,7 @@ async fn tlv5_preamble_04_native_forks_refuse_unproven_prefixes_and_retry_after_
             ] {
                 let root = tempfile::tempdir().unwrap();
                 let (service, sessions, source) = fixture(root.path(), ForkMode::Native, true).await;
-                let view = service.ledger.current_view(SOURCE).unwrap().unwrap();
+                let view = service.ledger.with_pin_for_test(SOURCE, |pinned| pinned.current_view(SOURCE)).await.unwrap().unwrap();
                 let Some(ChatMessage::User(user)) = parse_chat_message(&json!({
                     "type": "user-message", "timestamp": AT, "content": "Visible source prompt",
                 })).unwrap() else { panic!("expected a user input") };
@@ -593,8 +607,8 @@ async fn tlv5_preamble_04_native_forks_refuse_unproven_prefixes_and_retry_after_
                     LedgerRowData::UserInput { detail: input },
                     LedgerRowData::RunEnded { outcome: RunOutcome::Finished, origin: RunOrigin::Provider, error: None },
                 ].map(|data| LedgerRowDraft { at: AT.into(), provider_meta: None, data });
-                service.ledger.append(SOURCE, &view.view_id, &drafts).unwrap();
-                let original = service.ledger.current_rows(SOURCE).unwrap();
+                service.ledger.with_pin_for_test(SOURCE, |pinned| pinned.append(SOURCE, &view.view_id, &drafts)).await.unwrap();
+                let original = service.ledger.with_pin_for_test(SOURCE, |pinned| pinned.current_rows(SOURCE)).await.unwrap();
                 let target = parse_chat_id(&json!(TARGET)).unwrap();
                 let token = CancellationToken::new();
                 let fork = || service.create(ForkChatInput {
@@ -611,8 +625,8 @@ async fn tlv5_preamble_04_native_forks_refuse_unproven_prefixes_and_retry_after_
                 let domain = as_domain_error(error.as_ref()).unwrap();
                 assert_eq!((domain.code, domain.status, domain.retryable), (expected_code, status, retryable), "{name}: {error}");
                 assert!(service.registry.get_chat(TARGET).is_none(), "{name}");
-                assert!(service.ledger.current_view(TARGET).unwrap().is_none(), "{name}");
-                assert_eq!(service.ledger.current_rows(SOURCE).unwrap(), original, "{name}");
+                assert!(service.ledger.probe_current_view_for_test(TARGET).await.unwrap().is_none(), "{name}");
+                assert_eq!(service.ledger.with_pin_for_test(SOURCE, |pinned| pinned.current_rows(SOURCE)).await.unwrap(), original, "{name}");
                 assert_eq!(sessions.calls.borrow().last().unwrap(), &json!({
                     "discard": "forked-session", "instance": "fork-fixture",
                 }));
@@ -620,7 +634,7 @@ async fn tlv5_preamble_04_native_forks_refuse_unproven_prefixes_and_retry_after_
                 sessions.native_user_prompts.set(Some(vec![native_prompt.clone()]));
                 let forked = fork().await.unwrap();
                 assert_eq!(forked.agent_session_id.as_deref(), Some("forked-session"), "{name}");
-                let rows = service.ledger.current_rows(TARGET).unwrap();
+                let rows = service.ledger.with_pin_for_test(TARGET, |pinned| pinned.current_rows(TARGET)).await.unwrap();
                 let pair = rows.windows(2).find(|pair| matches!(
                     pair[0].data, LedgerRowData::Notice { detail: LedgerNoticeDetail::Other(ref detail), .. }
                         if detail["type"] == "preamble-application"
@@ -677,7 +691,7 @@ async fn tlv5_a15_a_crash_after_native_materialization_does_not_journal_an_unreg
             assert!(!root.path().join("agent-ownership-journal.json").exists());
             let (reopened, _, _) = fixture(root.path(), ForkMode::Native, false).await;
             assert!(reopened.registry.get_chat(TARGET).is_none());
-            assert!(reopened.ledger.current_view(TARGET).unwrap().is_none());
+            assert!(reopened.ledger.probe_current_view_for_test(TARGET).await.unwrap().is_none());
             assert_eq!(
                 std::fs::read_to_string(root.path().join(CRASH_ARTIFACT)).unwrap(),
                 "forked-session"
@@ -716,13 +730,18 @@ async fn tlv5_fork_03_seeds_from_the_forked_native_session_instead_of_source_row
             assert_eq!(
                 service
                     .ledger
-                    .current_view(TARGET)
+                    .with_pin_for_test(TARGET, |pinned| pinned.current_view(TARGET))
+                    .await
                     .unwrap()
                     .unwrap()
                     .content_start_ordinal,
                 2
             );
-            let rows = service.ledger.current_rows(TARGET).unwrap();
+            let rows = service
+                .ledger
+                .with_pin_for_test(TARGET, |pinned| pinned.current_rows(TARGET))
+                .await
+                .unwrap();
             assert_eq!(rows.len(), 3);
             assert!(rows[0].provider_meta.is_none());
             assert!(matches!(rows[1].data, LedgerRowData::Session { .. }));
@@ -740,7 +759,8 @@ async fn tlv5_fork_03_seeds_from_the_forked_native_session_instead_of_source_row
             assert!(
                 service
                     .ledger
-                    .existing_current_view(TARGET)
+                    .probe_current_view_for_test(TARGET)
+                    .await
                     .unwrap()
                     .is_none()
             );
@@ -755,12 +775,19 @@ async fn tlv5_fork_01_hands_the_facet_the_uncorrelated_row_not_an_older_position
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let (service, sessions, source) = fixture(root.path(), ForkMode::Native, true).await;
-            let watermark = service.ledger.high_watermark(SOURCE).unwrap();
+            let watermark = service
+                .ledger
+                .with_pin_for_test(SOURCE, |pinned| pinned.high_watermark(SOURCE))
+                .await
+                .unwrap();
             let mut uncorrelated = assistant("Uncorrelated reply", "unused");
             uncorrelated.provider_meta = None;
             service
                 .ledger
-                .append(SOURCE, &watermark.view_id, &[uncorrelated])
+                .with_pin_for_test(SOURCE, |pinned| {
+                    pinned.append(SOURCE, &watermark.view_id, &[uncorrelated])
+                })
+                .await
                 .unwrap();
             service
                 .create(ForkChatInput {
@@ -813,7 +840,8 @@ async fn tlv5_adopt_08_discards_a_native_fork_when_its_selected_history_cannot_b
             assert!(
                 service
                     .ledger
-                    .existing_current_view(TARGET)
+                    .probe_current_view_for_test(TARGET)
+                    .await
                     .unwrap()
                     .is_none()
             );
@@ -821,7 +849,8 @@ async fn tlv5_adopt_08_discards_a_native_fork_when_its_selected_history_cannot_b
         .await;
 }
 
-async fn stored_target(store: &TranscriptLedgerStore) -> String {
+async fn stored_target(store: &Rc<TranscriptLedgerStore>) -> String {
+    let _pin = store.pin_chat_for_test(TARGET).await.unwrap();
     let view = store.current_view(TARGET).unwrap();
     let watermark = store.high_watermark(TARGET).unwrap();
     store
@@ -906,7 +935,7 @@ async fn tlv5_fork_05_builds_the_target_ledger_before_registration_and_matches_b
                 );
                 assert_eq!(stored_target(&service.ledger).await, expected);
                 service.registry.flush().await.unwrap();
-                service.ledger.close().unwrap();
+                service.ledger.close_for_test().await.unwrap();
                 drop(service);
 
                 let (reopened, _, _) = fixture(root.path(), mode, false).await;
@@ -958,7 +987,15 @@ async fn tlv5_fork_02_and_04_require_handoff_fork_consent_and_discard_on_cancell
                             *sessions.calls.borrow(),
                             [json!({"fork":null,"providerMeta":null})]
                         );
-                        assert_eq!(service.ledger.high_watermark(TARGET).unwrap().ordinal, 2);
+                        assert_eq!(
+                            service
+                                .ledger
+                                .with_pin_for_test(TARGET, |pinned| pinned.high_watermark(TARGET))
+                                .await
+                                .unwrap()
+                                .ordinal,
+                            2
+                        );
                     }
                     (ForkMode::CancelAfterFork, false, Err(error)) => {
                         assert!(error.is::<garcon_base::keyed_lock::LockAborted>());

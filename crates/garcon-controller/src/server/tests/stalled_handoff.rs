@@ -35,7 +35,7 @@ use garcon_execution::{
 };
 use garcon_interface::{execution_runtime::ExecutionRuntimeApi, resources::ExecutorResult};
 use garcon_js::OptionalNullable;
-use garcon_ledger::store::{InitializeViewInput, TranscriptLedgerStore};
+use garcon_ledger::store::InitializeViewInput;
 use serde_json::json;
 use tokio::{sync::Notify, task::LocalSet};
 
@@ -46,7 +46,6 @@ use crate::server::rollback_fixture::DisposeProbe;
 
 struct StalledReopen {
     entered: Notify,
-    managed: bool,
 }
 
 impl StalledReopen {
@@ -72,15 +71,10 @@ impl Sink for ShutdownLog {
 #[async_trait(?Send)]
 impl HandoffRuntimePorts for StalledReopen {
     async fn reopen_producer(&self, _: &str) -> ExecutorResult<()> {
-        if self.managed {
-            Ok(())
-        } else {
-            self.stall().await
-        }
+        Ok(())
     }
 
     async fn on_committed(&self, _: &str) -> ExecutorResult<()> {
-        assert!(self.managed, "A stalled producer never finishes reopening");
         // The real reopen is synchronous; a managed stall must not invent a live writer pin.
         self.stall().await
     }
@@ -97,12 +91,6 @@ async fn pending_handoff(controller: &Controller) -> (Rc<AgentHandoffService>, R
     seed_handoff(controller, "1795810498301000").await;
     let runtime = Rc::new(StalledReopen {
         entered: Notify::new(),
-        managed: controller
-            .chats()
-            .execution
-            .start_commands
-            .transcript_store
-            .uses_managed_residency(),
     });
     (handoff_service(controller, &runtime), runtime)
 }
@@ -126,11 +114,9 @@ async fn seed_handoff(controller: &Controller, chat: &str) {
     entry.entry.agent_ownership_epoch = "source-epoch".into();
     registry.add_chat(entry).unwrap();
     registry.flush().await.unwrap();
-    let pin = if store.uses_managed_residency() {
+    let pin = {
         let key = store.register_chat_key(&chat).unwrap();
-        Some(store.ensure_open_pinned(&key).await.unwrap())
-    } else {
-        None
+        store.ensure_open_pinned(&key).await.unwrap()
     };
     store
         .initialize_current_view(
@@ -296,7 +282,7 @@ async fn tlv5_handoff_05_recovers_a_peer_while_the_first_chat_is_parked_reopenin
 async fn shutdown_disposes_local_when_producer_recovery_stalls() {
     LocalSet::new()
         .run_until(async {
-            for (managed, startup) in [(false, true), (false, false), (true, true), (true, false)] {
+            for startup in [true, false] {
                 let root = tempfile::tempdir().unwrap();
                 let config = config(root.path());
                 let lock = Path::new(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
@@ -308,14 +294,10 @@ async fn shutdown_disposes_local_when_producer_recovery_stalls() {
                     ShutdownLog(background_expired.clone()),
                 );
                 let runtime_local = local.clone();
-                let mut resources = ControllerResources::default();
-                if !managed {
-                    resources.startup_observer.store_constructor = Some(Box::new(TranscriptLedgerStore::new));
-                }
                 let mut controller = Controller::start_with_resources(
                     config,
                     async move |_| Ok(Some(runtime_local as Rc<dyn ExecutionRuntimeApi>)),
-                    resources,
+                    ControllerResources::default(),
                     Rc::new(logger),
                     bind_listener,
                 )
@@ -341,12 +323,11 @@ async fn shutdown_disposes_local_when_producer_recovery_stalls() {
                 } else {
                     tokio::task::spawn_local(recovery);
                 }
-                assert_eq!(runtime.managed, managed);
                 tokio::time::timeout(Duration::from_secs(3), runtime.entered.notified())
                     .await
                     .expect("producer recovery did not start");
                 let orders = controller.chats().order_tasks().clone();
-                let closed = controller.resources.closed.clone();
+                let closed = controller.resources.test.closed.clone();
                 let listener = controller.listener.task.abort_handle();
                 let started = Instant::now();
                 let mut shutdown = std::pin::pin!(controller.shutdown());

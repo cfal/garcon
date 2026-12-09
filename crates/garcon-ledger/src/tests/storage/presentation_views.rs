@@ -30,10 +30,12 @@ const AT: &str = "2026-11-28T09:00:00.000Z";
 
 #[tokio::test]
 async fn keeps_preamble_applications_visible_but_outside_conversational_folds() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
     let root = tempfile::tempdir().unwrap();
     let store = store(root.path());
     let view = transcript_view_id("preamble-view").unwrap();
-    initialize(&store, "ledger", view.as_str(), &[]);
+    let _pin = initialize(&store, "ledger", view.as_str(), &[]).await;
     let ledger = TranscriptLedgerService::new(store.clone(), Default::default());
     let preamble_id = "3502b645-222b-49d2-ac39-1c91f9fb1174";
     let private_body = "synthetic private body";
@@ -118,20 +120,24 @@ async fn keeps_preamble_applications_visible_but_outside_conversational_folds() 
             {"ordinal":2, "kind":"message", "category":"conversation", "message":public_prompt},
         ])
     );
+})
+        .await;
 }
 
 // TLV5-REPLAY.04: Presentation can hide rows without changing raw coverage.
 #[tokio::test]
 async fn a_stored_non_tool_use_permission_preserves_raw_page_and_replay_progress() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
     let root = tempfile::tempdir().unwrap();
     let store = store(root.path());
     let view = transcript_view_id("malformed-stored-permission").unwrap();
-    initialize(
+    let _pin = initialize(
         &store,
         "ledger",
         view.as_str(),
         &[notice("Before"), notice("placeholder"), notice("After")],
-    );
+    ).await;
     let writer = Connection::open(root.path().join("ledger/ledger.sqlite")).unwrap();
     let payload = r#"{"providerMeta":null,"value":{"kind":"requested","incarnation":"11111111-1111-4111-8111-111111111111","requestedTool":{"type":"tool-result","timestamp":"2026-11-28T09:00:00.000Z","toolId":"synthetic-tool","content":"synthetic result"},"options":[{"id":"allow","label":"Allow"}]}}"#;
     writer.execute("UPDATE transcript_rows SET kind = 'permission-requested', payload_json = ? WHERE ordinal = 2", [payload]).unwrap();
@@ -212,10 +218,13 @@ async fn a_stored_non_tool_use_permission_preserves_raw_page_and_replay_progress
     assert_eq!(exported.entries.len(), 2);
     assert_eq!(exported.omitted[0].count, 0);
     assert_eq!(store.high_watermark("ledger").unwrap().ordinal, watermark);
+})
+        .await;
 }
 
-fn native_folds(root: &Path) -> serde_json::Value {
+async fn native_folds(root: &Path) -> serde_json::Value {
     let store = store(root);
+    let pin = store.pin_chat_for_test("ledger").await.unwrap();
     let view_id = transcript_view_id("fold-view").unwrap();
     let edges = store.preview_edges("ledger", &view_id).unwrap();
     assert_eq!(edges.first_omitted_head_ordinal, Some(3));
@@ -251,61 +260,66 @@ fn native_folds(root: &Path) -> serde_json::Value {
         "Rust presentation plus JSON (20,000 notices): {:.2} ms",
         start.elapsed().as_secs_f64() * 1000.0
     );
-    store.close().unwrap();
+    drop(pin);
+    store.close_for_test().await.unwrap();
     serde_json::json!({"edges":edges,"preview":preview,"frozen":frozen,"exported":exported,"wideBytes":wide.len()})
 }
 
 // Store-level evidence for TLV5-L01.02-CORE-EXPORT-01 (bounded fixture).
-#[test]
-fn read_folds_match_bun_on_ledgers_from_both_writers() {
-    let expected: serde_json::Value = garcon_js::json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/fold-store-oracle-write.json"
-    )))
-    .unwrap();
+#[tokio::test]
+async fn read_folds_match_bun_on_ledgers_from_both_writers() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let expected: serde_json::Value = garcon_js::json::from_str(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/fold-store-oracle-write.json"
+            )))
+            .unwrap();
 
-    let native = tempfile::tempdir().unwrap();
-    let writer = store(native.path());
-    let mut rows: Vec<_> = (0..70).map(|i| notice(&format!("Synthetic {i}"))).collect();
-    let provider = |message| LedgerRowDraft {
-        at: AT.into(),
-        provider_meta: None,
-        data: LedgerRowData::ProviderRow { message },
-    };
-    let user = |content: String| {
-        ChatMessage::User(UserMessage {
-            timestamp: AT.into(),
-            content,
-            images: None,
-            metadata: None,
-            presentation: None,
+            let native = tempfile::tempdir().unwrap();
+            let writer = store(native.path());
+            let mut rows: Vec<_> = (0..70).map(|i| notice(&format!("Synthetic {i}"))).collect();
+            let provider = |message| LedgerRowDraft {
+                at: AT.into(),
+                provider_meta: None,
+                data: LedgerRowData::ProviderRow { message },
+            };
+            let user = |content: String| {
+                ChatMessage::User(UserMessage {
+                    timestamp: AT.into(),
+                    content,
+                    images: None,
+                    metadata: None,
+                    presentation: None,
+                })
+            };
+            let assistant = |content: String| {
+                ChatMessage::Assistant(AssistantMessage {
+                    timestamp: AT.into(),
+                    content,
+                    questions: None,
+                })
+            };
+            let omitted = "\u{754c}".repeat(24_000);
+            rows[0] = provider(user("first".into()));
+            rows[2] = provider(user(omitted.clone()));
+            rows[67] = provider(assistant("last bounded".into()));
+            rows[68] = provider(assistant(omitted));
+            rows[69] = LedgerRowDraft {
+                at: AT.into(),
+                provider_meta: None,
+                data: LedgerRowData::RunEnded {
+                    origin: RunOrigin::Core,
+                    outcome: RunOutcome::Failed,
+                    error: Some(AgentRunFailureDetail {
+                        code: "SYNTHETIC".into(),
+                        message: Some("failure".into()),
+                    }),
+                },
+            };
+            drop(initialize(&writer, "ledger", "fold-view", &rows).await);
+            writer.close_for_test().await.unwrap();
+            assert_eq!(native_folds(native.path()).await, expected);
         })
-    };
-    let assistant = |content: String| {
-        ChatMessage::Assistant(AssistantMessage {
-            timestamp: AT.into(),
-            content,
-            questions: None,
-        })
-    };
-    let omitted = "\u{754c}".repeat(24_000);
-    rows[0] = provider(user("first".into()));
-    rows[2] = provider(user(omitted.clone()));
-    rows[67] = provider(assistant("last bounded".into()));
-    rows[68] = provider(assistant(omitted));
-    rows[69] = LedgerRowDraft {
-        at: AT.into(),
-        provider_meta: None,
-        data: LedgerRowData::RunEnded {
-            origin: RunOrigin::Core,
-            outcome: RunOutcome::Failed,
-            error: Some(AgentRunFailureDetail {
-                code: "SYNTHETIC".into(),
-                message: Some("failure".into()),
-            }),
-        },
-    };
-    initialize(&writer, "ledger", "fold-view", &rows);
-    writer.close().unwrap();
-    assert_eq!(native_folds(native.path()), expected);
+        .await;
 }

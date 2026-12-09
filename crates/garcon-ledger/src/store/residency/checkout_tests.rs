@@ -24,7 +24,7 @@ async fn dropping_a_prospect_after_admission_seals_does_not_start_a_transfer() {
             drop(pin);
             let checkout = store.begin_drain_checkout(&drain, &key).unwrap();
             let (checkout, entry) = store.take_reserved_writer(checkout).await.unwrap();
-            let opener = store.opener().unwrap();
+            let opener = store.opener();
             store
                 .close_taken_writer(&opener, key, &checkout, entry, CloseStaging::Preserve)
                 .await
@@ -60,7 +60,6 @@ async fn passive_checkpoint_failure_does_not_leave_a_close_fence() {
         let entry = store.take_entry(&ticket).unwrap().unwrap();
         let outcome = store
             .opener()
-            .unwrap()
             .close_off_loop(key.clone(), entry)
             .outcome()
             .await;
@@ -98,7 +97,7 @@ async fn explicit_retry_clears_only_its_failed_physical_close_fence() {
                     .unwrap_err();
             }
             drop(pin);
-            let opener = store.opener().unwrap();
+            let opener = store.opener();
             let eviction = store.try_begin_idle_checkout(&key).unwrap().unwrap();
             let entry = store.take_entry(&eviction).unwrap().unwrap();
             let outcome = opener.close_off_loop(key.clone(), entry).outcome().await;
@@ -189,7 +188,7 @@ async fn a_partial_reset_rekeys_only_the_writers_proven_closed() {
         let mut stale_b = std::pin::pin!(store.ensure_open_pinned(&b));
         assert!(futures::poll!(stale_b.as_mut()).is_pending());
         store.wait_for_ledger_transfers(&reset).await.unwrap();
-        let opener = store.opener().unwrap();
+        let opener = store.opener();
         let mut failure = None;
         for key in store.ledger_drain_keys(&reset).unwrap() {
             let ticket = store.begin_drain_checkout(&reset, &key).unwrap();
@@ -319,7 +318,7 @@ async fn partial_reset_drops_fences_only_for_pruned_prospective_slots() {
         let reset = store.begin_ledger_drain(DrainMode::Reset).unwrap();
         let ticket = store.begin_drain_checkout(&reset, &retained).unwrap();
         let writer = store.take_entry(&ticket).unwrap().unwrap();
-        let opener = store.opener().unwrap();
+        let opener = store.opener();
         let outcome = opener
             .close_off_loop(retained.clone(), writer)
             .outcome()
@@ -358,12 +357,7 @@ async fn an_empty_taken_stage_checkout_can_settle_without_losing_a_pending_delet
             .unwrap();
         {
             let mut state = store.state.borrow_mut();
-            let slot = state
-                .connections
-                .managed_mut()
-                .unwrap()
-                .slot_mut(&key)
-                .unwrap();
+            let slot = state.connections.residency.slot_mut(&key).unwrap();
             slot.checkout_mut(&staging).unwrap().phase = CheckoutPhase::Taken { has_entry: false };
         }
         let delete = store.begin_checkout(&key, CheckoutReason::Delete).unwrap();
@@ -393,7 +387,6 @@ async fn a_taken_checkout_cannot_be_cancelled_or_finished_twice() {
         assert_eq!(error.downcast_ref(), Some(&Admission::Retired));
         let outcome = store
             .opener()
-            .unwrap()
             .close_off_loop(key.clone(), entry)
             .outcome()
             .await;
@@ -425,7 +418,7 @@ async fn a_lost_physical_close_neither_reopens_nor_allows_a_clean_store_drain() 
             drop(store.ensure_open_pinned(&key).await.unwrap());
             let ticket = store.begin_checkout(&key, CheckoutReason::Close).unwrap();
             let entry = store.take_entry(&ticket).unwrap().unwrap();
-            let opener = store.opener().unwrap();
+            let opener = store.opener();
             opener.panic_in_next_close();
             let lost = opener.close_off_loop(key.clone(), entry).outcome().await;
             assert!(matches!(lost, CloseOutcome::Lost(_)));

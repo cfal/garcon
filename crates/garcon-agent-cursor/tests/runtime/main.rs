@@ -3,6 +3,7 @@
 mod auth;
 mod integration;
 mod lifecycle;
+mod missing_binary;
 
 use std::{collections::BTreeMap, future::Future, path::PathBuf, rc::Rc, time::Duration};
 

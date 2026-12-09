@@ -24,7 +24,7 @@ use garcon_contract::{
     executors::effective_executor_id,
     model_catalog::ModelCatalogResponse,
 };
-use garcon_js::{clock::Clock, collation::Collation};
+use garcon_js::clock::Clock;
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -55,50 +55,36 @@ pub struct ModelCatalogSnapshot {
     pub created_at: i64,
 }
 
+/// Digests the catalog independently of the order its sources listed entries in.
 pub fn create_catalog_etag(body: &ModelCatalogResponse) -> ExecutionOperationResult<String> {
-    let collation = Collation::english();
     let mut body = body.clone();
     body.catalog
         .agents
-        .sort_by(|left, right| collation.compare(&left.id, &right.id));
+        .sort_by(|left, right| left.id.cmp(&right.id));
     for agent in &mut body.catalog.agents {
         agent
             .models
-            .sort_by(|left, right| collation.compare(&left.value, &right.value));
+            .sort_by(|left, right| left.value.cmp(&right.value));
     }
     body.catalog
         .api_providers
-        .sort_by(|left, right| collation.compare(&left.id, &right.id));
+        .sort_by(|left, right| left.id.cmp(&right.id));
     for provider in &mut body.catalog.api_providers {
         provider
             .endpoints
-            .sort_by(|left, right| collation.compare(&left.id, &right.id));
+            .sort_by(|left, right| left.id.cmp(&right.id));
         for endpoint in &mut provider.endpoints {
             endpoint
                 .models
-                .sort_by(|left, right| collation.compare(&left.value, &right.value));
+                .sort_by(|left, right| left.value.cmp(&right.value));
         }
     }
-    let canonical = stable_catalog_json(garcon_js::json::to_value(&body)?);
+    let canonical = canonical_catalog_json(garcon_js::json::to_value(&body)?);
     let digest = URL_SAFE_NO_PAD.encode(Sha256::digest(canonical.as_bytes()));
     Ok(format!(r#"W/"model-catalog:{digest}""#))
 }
 
-fn stable_catalog_json(mut value: Value) -> String {
-    let mut pending = vec![&mut value];
-    while let Some(item) = pending.pop() {
-        match item {
-            Value::Array(items) => pending.extend(items),
-            Value::Object(map) => {
-                // Assignment on the original's plain object does not create an own __proto__ key.
-                if let Some(discarded) = map.swap_remove("__proto__") {
-                    garcon_js::json::drop_value(discarded);
-                }
-                pending.extend(map.values_mut());
-            }
-            _ => {}
-        }
-    }
+fn canonical_catalog_json(value: Value) -> String {
     let canonical = garcon_js::json::stable_stringify(&value);
     garcon_js::json::drop_value(value);
     canonical
@@ -368,19 +354,19 @@ mod tests {
                 let expected = format!(
                     "{}{}{}",
                     r#"{"a":"#.repeat(outer_depth),
-                    "[{\"2\":false,\"10\":true,\"\u{10000}\":2,\"\u{e000}\":1},null]",
+                    "[{\"2\":false,\"10\":true,\"__proto__\":null,\"\u{10000}\":2,\"\u{e000}\":1},null]",
                     r#","z":0}"#.repeat(outer_depth),
                 );
-                assert_eq!(stable_catalog_json(from_str(&input).unwrap()), expected);
+                assert_eq!(canonical_catalog_json(from_str(&input).unwrap()), expected);
 
-                let discarded = format!(
+                let own_proto = format!(
                     r#"{{"__proto__":{}null{},"a":true}}"#,
                     r#"{"x":"#.repeat(MAX_JSON_DEPTH - 1),
                     "}".repeat(MAX_JSON_DEPTH - 1),
                 );
                 assert_eq!(
-                    stable_catalog_json(from_str(&discarded).unwrap()),
-                    r#"{"a":true}"#
+                    canonical_catalog_json(from_str(&own_proto).unwrap()),
+                    own_proto
                 );
             })
             .unwrap()

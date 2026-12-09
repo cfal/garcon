@@ -336,12 +336,8 @@ pub(crate) async fn commit_promptless_handoff(
     });
     guard.check(&coordinator.read_chat_execution_control(chat).await?)?;
     let read_signal = Some(TranscriptReadSignal::new(&signal));
-    if support.transcripts.uses_managed_residency() {
-        let key = support.transcripts.capture_chat_key(chat)?;
-        support.adoption.ensure(&key, read_signal).await?;
-    } else {
-        support.adoption.ensure_unmanaged(chat, read_signal).await?;
-    }
+    let key = support.transcripts.capture_chat_key(chat)?;
+    support.adoption.ensure(&key, read_signal).await?;
     let target = service
         .resolve_target(ResolveHandoffTarget {
             chat: &source,

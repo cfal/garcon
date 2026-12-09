@@ -305,11 +305,15 @@ impl CarryOverCompactionService {
                         stage,
                         error.as_ref(),
                     );
-                    last_failure = error
-                        .downcast_ref::<CompactionSummaryError>()
-                        .map_or(Cow::Borrowed(QUERY_FAILURE), |summary| {
-                            Cow::Owned(summary.to_string())
-                        });
+                    last_failure = if is_timeout_error(error.as_ref()) {
+                        Cow::Borrowed("The operation timed out.")
+                    } else {
+                        error
+                            .downcast_ref::<CompactionSummaryError>()
+                            .map_or(Cow::Borrowed(QUERY_FAILURE), |summary| {
+                                Cow::Owned(summary.to_string())
+                            })
+                    };
                 }
             }
         }

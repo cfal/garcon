@@ -30,7 +30,7 @@ async fn every_workspace_route_has_an_admission_disposition() {
             let (root, _, mut controller) = start_with_http_chats(&[]).await;
             // Both listeners use the inventoried application routes. The private listener's
             // own read-only context is not a workspace route and refuses requests at quiesce.
-            let inventory = std::mem::take(&mut controller.resources.workspace_route_inventory);
+            let inventory = std::mem::take(&mut controller.resources.test.workspace_route_inventory);
             let observed: std::collections::BTreeSet<_> = inventory
                 .iter()
                 .filter(|(_, writing)| !writing)
@@ -74,6 +74,7 @@ async fn mounts_every_canonical_browser_route() {
             let (_root, _, controller) = start_with_http_chats(&[]).await;
             let mounted: std::collections::BTreeSet<_> = controller
                 .resources
+                .test
                 .workspace_route_inventory
                 .iter()
                 .map(|(route, _)| route.as_str())
@@ -256,7 +257,7 @@ async fn assert_parked_write_keeps_lease(
                 .unwrap();
             wait_for_held_rename(&mut client, &mut rename).await;
             let lock = workspace.join(WORKSPACE_LOCK_NAME);
-            let closed = controller.resources.closed.clone();
+            let closed = controller.resources.test.closed.clone();
             let controller = controller.with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
             let mut shutdown = Box::pin(controller.shutdown());
             tokio::time::pause();
@@ -394,4 +395,163 @@ async fn shutdown_refuses_app_settings_body_released_after_chat_disposal() {
         json!({"paths": {"lastDir": "/late"}}),
     )
     .await;
+}
+
+#[tokio::test]
+async fn shutdown_keeps_the_sealed_listener_answering_while_a_held_write_delays_chat_disposal() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, workspace, controller) = start_with_http_chats(&[CHAT, PARENT]).await;
+            let lock = workspace.join(WORKSPACE_LOCK_NAME);
+            let closed = controller.resources.test.closed.clone();
+            let http_stop = controller.listener.stop.clone();
+            let mut rename = hold_rename(&workspace.join("chats.json"), 0);
+            let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+            let mut admitted = TcpStream::connect(address).await.unwrap();
+            let body = json!({"chatId": CHAT, "parentChatId": PARENT}).to_string();
+            admitted
+                .write_all(
+                    format!(
+                        "PUT /fixture/api/v1/chats/parent HTTP/1.1\r\nHost: localhost\r\n\
+                         Content-Type: application/json\r\nContent-Length: {}\r\n\
+                         Connection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            wait_for_held_rename(&mut admitted, &mut rename).await;
+
+            let shutdown = tokio::task::spawn_local(controller.shutdown());
+            // Executor change cleanup is the last phase before chat disposal, which
+            // the held rename now blocks.
+            timeout(TEST_SHUTDOWN_TIMEOUT, async {
+                while !closed.borrow().contains(&"executor_changes") {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            assert!(
+                !http_stop.is_cancelled(),
+                "the listener stopped before chat disposal"
+            );
+            let mut late = TcpStream::connect(address)
+                .await
+                .expect("the listener must stay bound while chat disposal drains");
+            late.write_all(
+                format!(
+                    "PUT /fixture/api/v1/chats/parent HTTP/1.1\r\nHost: localhost\r\n\
+                     Content-Type: application/json\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+            let mut response = String::new();
+            timeout(TEST_SHUTDOWN_TIMEOUT, late.read_to_string(&mut response))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_shutdown_reply(&response);
+            assert!(!closed.borrow().contains(&"chats"));
+            assert!(lock.exists());
+
+            rename.release.send(Ok(())).unwrap();
+            let mut reply = String::new();
+            let _ = admitted.read_to_string(&mut reply).await;
+            timeout(TEST_SHUTDOWN_TIMEOUT, shutdown)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let saved: Value = garcon_js::json::from_slice(
+                &tokio::fs::read(workspace.join("chats.json")).await.unwrap(),
+            )
+            .unwrap();
+            assert_eq!(saved["sessions"][CHAT]["parentChatId"], PARENT);
+            let closed = closed.borrow();
+            let at = |name| closed.iter().position(|phase| *phase == name).unwrap();
+            assert!(at("chats") < at("listener"), "{closed:?}");
+            assert!(!lock.exists());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn shutdown_joins_transcript_rendering_after_the_listener_drains() {
+    use garcon_chats::transcript_export::{
+        TranscriptExportChatMetadata, TranscriptExportDocumentRequest,
+    };
+    use garcon_contract::{chat_export_contracts::TranscriptExportFormat, chat_id::ChatId};
+
+    let export = || TranscriptExportDocumentRequest {
+        chat: TranscriptExportChatMetadata {
+            id: ChatId::parse_str(CHAT).unwrap(),
+            title: "Synthetic export".into(),
+            agent_id: "codex".into(),
+            model: None,
+        },
+        transcript_view_id: "synthetic-view".into(),
+        last_ordinal: 0,
+        generated_at: "2026-01-01T00:00:00.000Z".into(),
+        format: TranscriptExportFormat::Markdown,
+        exclusions: Vec::new(),
+    };
+    LocalSet::new()
+        .run_until(async {
+            let (_root, workspace, mut controller) = start_with_http_chats(&[]).await;
+            let lock = workspace.join(WORKSPACE_LOCK_NAME);
+            let closed = controller.resources.test.closed.clone();
+            let rendering = controller.chats().transcript_rendering_for_test();
+            // Hold the real web listener open past chat disposal, as connections it
+            // admitted would while they finish.
+            let http_stop = std::mem::take(&mut controller.listener.stop);
+            let shutdown = tokio::task::spawn_local(controller.shutdown());
+            timeout(TEST_SHUTDOWN_TIMEOUT, async {
+                while !closed.borrow().contains(&"chats") {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            let rendered = rendering
+                .render_transcript_export(export(), Vec::new(), None)
+                .await;
+            assert!(
+                rendered.is_ok(),
+                "rendering closed before the listener drained: {rendered:?}"
+            );
+            assert!(!closed.borrow().contains(&"transcript rendering"));
+            assert!(lock.exists());
+
+            http_stop.cancel();
+            timeout(TEST_SHUTDOWN_TIMEOUT, shutdown)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert!(
+                rendering
+                    .render_transcript_export(export(), Vec::new(), None)
+                    .await
+                    .is_err()
+            );
+            let closed = closed.borrow();
+            let at = |name| closed.iter().position(|phase| *phase == name).unwrap();
+            assert!(at("chats") < at("listener"), "{closed:?}");
+            assert!(at("listener") < at("transcript rendering"), "{closed:?}");
+            assert!(
+                at("cli listener") < at("transcript rendering"),
+                "{closed:?}"
+            );
+            for later in ["workspace writes drain", "features", "tickets"] {
+                assert!(at("transcript rendering") < at(later), "{closed:?}");
+            }
+            assert!(!lock.exists());
+        })
+        .await;
 }

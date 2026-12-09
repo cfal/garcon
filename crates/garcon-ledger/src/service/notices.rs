@@ -238,8 +238,11 @@ mod tests {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let store = Rc::new(
-                    TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default())
-                        .unwrap(),
+                    TranscriptLedgerStore::new_managed(
+                        root.path().to_str().unwrap(),
+                        Default::default(),
+                    )
+                    .unwrap(),
                 );
                 let service = TranscriptLedgerService::new(
                     store.clone(),
@@ -255,6 +258,7 @@ mod tests {
                         detail: LedgerNoticeDetail::Other(serde_json::json!({}).into()),
                     },
                 };
+                let pin = store.pin_chat_for_test("chat").await.unwrap();
                 store
                     .initialize_current_view(
                         "chat",
@@ -265,17 +269,19 @@ mod tests {
                         },
                     )
                     .unwrap();
-                store
-                    .stage_view(
+                drop(pin);
+                let mut staged = store
+                    .stage_view_for_test(
                         "chat",
                         StageViewInput {
-                            view_id: replacement.clone(),
+                            view_id: replacement,
                             content_start_ordinal: 1,
                             rows: &[],
                         },
                     )
                     .await
                     .unwrap();
+                let pin = store.pin_chat_for_test("chat").await.unwrap();
 
                 let pending = service.append_carryover_notice_in_steps(
                     "chat",
@@ -301,7 +307,7 @@ mod tests {
                 let mut pending = std::pin::pin!(pending);
                 assert!(futures::poll!(pending.as_mut()).is_pending());
                 service
-                    .replace_current_view("chat", &view, &replacement)
+                    .replace_managed_current_view(&mut staged, &pin)
                     .unwrap();
                 let error = pending.await.unwrap_err();
                 assert!(matches!(

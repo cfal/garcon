@@ -223,11 +223,10 @@ impl PermissionState {
         &mut self,
         claim: &Rc<PermissionResolutionClaim>,
         active_run: Option<&str>,
-        current_view: Option<&TranscriptViewId>,
+        current_view: impl FnOnce() -> LedgerResult<Option<TranscriptViewId>>,
     ) -> LedgerResult<()> {
         if !self.knows_claim(claim)
             || active_run != Some(&claim.run_id)
-            || current_view != Some(&claim.view_id)
             || !self
                 .active
                 .get(&claim.chat_id)
@@ -236,6 +235,7 @@ impl PermissionState {
                     permission.claim_id.as_deref() == Some(&claim.claim_id)
                         && permission.run_id == claim.run_id
                 })
+            || current_view()?.as_ref() != Some(&claim.view_id)
         {
             return Err(LedgerError::PermissionNotActionable.into());
         }
@@ -365,15 +365,11 @@ impl TranscriptLedgerService {
     pub fn claim_permission_resolution_with_pin(
         &self,
         action: &ChatTransientControlAction,
-    ) -> LedgerResult<(Rc<PermissionResolutionClaim>, Option<Rc<LedgerPin>>)> {
+    ) -> LedgerResult<(Rc<PermissionResolutionClaim>, Rc<LedgerPin>)> {
         // The run already authorizes warm access; the delivery can outlive Stop and its pin.
         let pin = self
-            .has_managed_lifecycle()
-            .then(|| {
-                self.active_run_pin(&action.chat_id, &action.run_id)
-                    .ok_or(LedgerError::PermissionNotActionable)
-            })
-            .transpose()?;
+            .active_run_pin(&action.chat_id, &action.run_id)
+            .ok_or(LedgerError::PermissionNotActionable)?;
         let claim = self.claim_permission_resolution(action)?;
         Ok((claim, pin))
     }
@@ -413,12 +409,11 @@ impl TranscriptLedgerService {
         claim: &Rc<PermissionResolutionClaim>,
         decision: PermissionDecisionPayload,
     ) -> LedgerResult<LedgerRow> {
-        let current = self.current_view_id(&claim.chat_id)?;
         let active_run = self.active_run_id(&claim.chat_id);
         self.producers.permissions.borrow_mut().begin_completion(
             claim,
             active_run.as_deref(),
-            current.as_ref(),
+            || self.current_view_id(&claim.chat_id),
         )?;
         let row = self.append_one(
             &claim.chat_id,

@@ -94,6 +94,33 @@ if grep -Eq '^\s*[1-9][0-9]* skip\s*$' "$log"; then exit 1; fi
         GARCON_TEST_RUST_EXECUTOR_BINARY: `${workspace}/${binaries}/garcon-executor`,
       },
     }),
+    run('Verify executor continuity on the standalone controller in both dial directions', String.raw`set -euo pipefail
+test "$GARCON_TEST_CONTROLLER:$GARCON_TEST_WORKER" = rust:rust
+sha256sum "$GARCON_TEST_RUST_CONTROLLER_BINARY" "$GARCON_TEST_RUST_EXECUTOR_BINARY" "$GARCON_TEST_RUST_CLI_BINARY"
+suites=(
+  tests/server/executor-rpc-continuity.test.ts
+  tests/server/executor-scripted-permission-reconnect.test.ts
+  tests/server/executor-scripted-steer-reconnect.test.ts
+  tests/server/executor-queue-reconnect.test.ts
+  tests/server/executor-restart.test.ts
+  tests/server/executor-bulk-reconnect.test.ts
+  tests/server/executor-scripted-worker-replacement.test.ts
+)
+for lane in remote-controller-dials remote-executor-dials; do
+  log="$RUNNER_TEMP/standalone-continuity-$lane.log"
+  bun test --max-concurrency=1 "${'${suites[@]}'}" -t "\($lane\)$" 2>&1 | tee "$log"
+  grep -Eq '^\s*12 pass\s*$' "$log"
+  if grep -Eq '^\s*[1-9][0-9]* skip\s*$' "$log"; then exit 1; fi
+done
+`, {
+      'working-directory': 'integration-tests',
+      env: {
+        GARCON_TEST_CONTROLLER: 'rust', GARCON_TEST_WORKER: 'rust',
+        GARCON_TEST_RUST_CONTROLLER_BINARY: `${workspace}/${binaries}/garcon-controller`,
+        GARCON_TEST_RUST_EXECUTOR_BINARY: `${workspace}/${binaries}/garcon-executor`,
+        GARCON_TEST_RUST_CLI_BINARY: `${workspace}/${binaries}/garcon-cli`,
+      },
+    }),
     run('Install the x86-64 musl toolchain', [
       'sudo apt-get update', 'sudo apt-get install -y --no-install-recommends build-essential musl-tools binutils file',
       'rustup target add --toolchain 1.99.1 x86_64-unknown-linux-musl', '',
@@ -127,6 +154,33 @@ bun scripts/smoke-rust-processes.js ${binaries} --static-executor "$binary"
     }, { if: "failure() && steps.replay_native.outcome == 'failure'" }),
     run('Check the committed native replay report', 'diff -u parity/replay-report-native.md "$RUNNER_TEMP/replay-native.md"'),
   ]);
+}
+
+const codeModeReleaseStep = {
+  name: 'Test deep Code Mode programs on the release stack budgets',
+  shell: 'bash',
+  run: String.raw`set -o pipefail
+cargo test --locked --release -p garcon-agent-codex --lib code_mode_command_parser | tee "$RUNNER_TEMP/code-mode-lib.log"
+grep -q '^test result: ok\. 28 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/code-mode-lib.log"
+cargo test --locked --release -p garcon-agent-codex --test cases code_mode_command_parser | tee "$RUNNER_TEMP/code-mode-cases.log"
+grep -q '^test result: ok\. 10 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/code-mode-cases.log"
+`,
+};
+
+// Every Rust Parity test command runs on ci-test except the Code Mode stack
+// tests, whose production stack budgets differ when debug assertions are on.
+function expectParityTestProfiles(steps) {
+  const build = steps.findIndex(step => step.run === 'cargo build --locked --release --workspace');
+  expect(build).toBeGreaterThanOrEqual(0);
+  expect(steps[build + 1]).toEqual(codeModeReleaseStep);
+  const commands = steps.filter(step => step.name !== codeModeReleaseStep.name).flatMap(step =>
+    (step.run ?? '').split('\n').filter(line => /^\s*cargo test\b/.test(line)).map(line => ({ step, line })));
+  expect(commands.length).toBeGreaterThan(0);
+  for (const { step, line } of commands) {
+    expect(step['working-directory']).toBeUndefined();
+    expect(line).toMatch(/ --profile ci-test(?: |$)/);
+    expect(line).not.toMatch(/ --release(?: |$)/);
+  }
 }
 
 describe('Rust packaging', () => {
@@ -184,6 +238,7 @@ describe('Rust packaging', () => {
     const manifest = Bun.TOML.parse(await Bun.file(path.join(repoRoot, 'Cargo.toml')).text());
     expect(manifest.profile).toEqual({
       [shippedRustProfile]: { inherits: 'release', lto: 'thin', 'codegen-units': 1, panic: 'unwind' },
+      'ci-test': { inherits: 'release', 'debug-assertions': true, 'overflow-checks': true },
     });
   });
 
@@ -204,16 +259,28 @@ describe('Rust packaging', () => {
     }
   });
 
-  test('Rust Parity runs release workspace tests without differential replay', async () => {
+  test('Rust Parity runs workspace tests on the overflow-checked CI profile without differential replay', async () => {
     const parity = await readWorkflow('rust-parity');
     const steps = parity.jobs['rust-parity'].steps;
-    const tests = steps.filter((step) => step.run?.startsWith('cargo test'));
-    expect(tests.length).toBeGreaterThan(0);
-    for (const step of tests) {
-      expect(step['working-directory']).toBeUndefined();
-      expect(step.run).toMatch(/ --release(?: |$)/);
-    }
+    expectParityTestProfiles(steps);
     expect(steps.map(step => step.run ?? '').join('\n')).not.toMatch(/unit replay-all|known-differences-inventory/);
+  });
+
+  test.each([
+    ['drops the release Code Mode stack step', steps => steps.filter(step => step.name !== codeModeReleaseStep.name)],
+    ['runs the Code Mode stack step on ci-test', steps => steps.map(step => step.name === codeModeReleaseStep.name
+      ? { ...step, run: step.run.replaceAll('--release', '--profile ci-test') } : step)],
+    ['runs the Code Mode stack step before the release build', steps => {
+      const step = steps.find(({ name }) => name === codeModeReleaseStep.name);
+      return [step, ...steps.filter(other => other !== step)];
+    }],
+    ['runs the workspace unit tests on release', steps => steps.map(step => step.run === 'cargo test --locked --profile ci-test'
+      ? { ...step, run: 'cargo test --locked --release' } : step)],
+  ])('rejects a Rust Parity workflow that %s', async (_, plant) => {
+    const steps = (await readWorkflow('rust-parity')).jobs['rust-parity'].steps;
+    const planted = plant(steps);
+    expect(planted).not.toEqual(steps);
+    expect(() => expectParityTestProfiles(planted)).toThrow();
   });
 
   test('PR distribution validation uses only verified same-run inputs and builds just the test probe', async () => {
@@ -245,6 +312,7 @@ describe('Rust packaging', () => {
     'Test independent native CLI restarts in both dial directions',
     'Verify remote provider credential release on the shipped controller and executor',
     'Verify executor capabilities without Local in both dial directions',
+    'Verify executor continuity on the standalone controller in both dial directions',
     'Upload the static Linux executor',
     'Replay recordings against the native controller',
     'Upload native replay failure evidence',

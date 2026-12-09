@@ -1,6 +1,217 @@
 # Benchmarks
 
-Compare Bun and Rust within each session only. The earlier run and the lift candidate used different machines.
+The first section is the current baseline: the shipped `dist` native server, measured with `bun run rust:bench` ([`parity/bench.ts`](../../parity/bench.ts)) on an otherwise idle host. The 2026-12-01 sections below are historical. They compared the now-frozen Bun original, release-profile native builds and the former front door within each session, on different machines, and remain for provenance; compare numbers across sessions only with the caveats each section states.
+
+## Shipped Dist Baseline (2026-12-08, 8 vCPUs)
+
+### Method
+
+- `8cba9815727e38b735a397cd75f45c52c7738851`: Hetzner `ccx33`, AMD EPYC-Milan Processor, 8 vCPUs (4 cores, 2 threads each), 30.6 GiB RAM, no swap, Ubuntu 24.04.5 LTS, Linux 6.8.0-155-generic, ext4 root holding `/tmp` and the workspace, Bun 1.4.3, rustc 1.99.1 (58cf8f9c3 2026-10-13).
+- Binaries come from `cargo build --locked --profile dist -p garcon-server -p garcon-controller -p garcon-executor -p garcon-cli -p garcon-bench`. `dist` inherits `release` with `lto = "thin"`, `codegen-units = 1` and `panic = "unwind"`, keeps the symbol table, and uses the system allocator and default CPU target. The clean parallel build with warm downloads took 5:59 at 662% CPU, and its largest process peaked at 3.53 GiB RSS. The web build is the production `bun run build`.
+- Storage is [ADR-035](DECISIONS.md#adr-035-bounded-synchronous-controller-storage) managed storage, the production default since [#1208](https://github.com/cfal/garcon/pull/1208): per-chat ledger residency with off-loop cold open, close, eviction and staging; a warm loop writer with `wal_autocheckpoint = 0` and `busy_timeout = 0`, checkpointed by coalesced off-loop `PASSIVE` passes; and `tickets.sqlite` and the pull-request-review store on dedicated worker threads.
+- The driver ran with its defaults: core rounds, then workload rounds, 3 repetitions each, HTTP and ping windows of 5 s after 2 s warm-up, and a 60 s idle window. Each server uses isolated directories, authentication enabled and the production web build. Clients share the host CPUs with the server. HTTP uses one persistent connection per client and drains the body. WebSocket clients send the next ping only after its matching application pong.
+- CPU is user plus system time of the server process tree (including children reaped by their parents), sampled at the measurement boundaries in 10 ms kernel ticks. RSS sums resident bytes across the tree and can count shared pages more than once.
+- Assets: 1,832.5 KiB largest JS and 4.6 KiB CSS. Paging selects 100 rows at the tail and at ordinals 901 through 1,000 of an identical 10,000-row ledger.
+- Rates use the median run, p50 rows the median of per-run p50s, and peak RSS the highest sample. Each row's runs stayed within 5% of its median rate except Append (14.7%), fan-out to 1 and 64 sockets (13.5% and 10.8%), Direct streaming (9.8%), the single-client large identity asset (6.9%), settings write (6.5%) and the remote bulk read (6.1%).
+
+Apart from a once-per-second load-average sampler and two progress reads over SSH, no other job ran on the host during a round. Core round 1 started 3.5 minutes after the build finished, so its 5- and 15-minute averages still include the build; later rounds started immediately after the previous one, so their averages reflect the driver and server themselves. Start load averages below are 1 / 5 / 15 minutes.
+
+| Phase | Round 1 | Round 2 | Round 3 |
+| --- | ---: | ---: | ---: |
+| Core | 0.13 / 2.14 / 1.70 | 1.41 / 1.69 / 1.60 | 1.45 / 1.53 / 1.54 |
+| Workloads | 1.58 / 1.48 / 1.50 | 1.88 / 1.56 / 1.53 | 2.05 / 1.63 / 1.55 |
+
+### What Changed Since 2026-12-01
+
+The lift-candidate host had the same CPU model and vCPU count, but this is a different VM on kernel 6.8.0-155 rather than 6.8.0-151, the driver now measures only the native server with 5 s windows after 2 s warm-up rather than 3 s after 1 s, and 107 commits separate `5310f858e5` from `8cba981572`. The comparisons below use that session's release-profile "Rust native" rows. They cannot isolate any single change, and differences of a few percent are within what a different VM can explain. The large differences are far outside the run-to-run range of either session.
+
+- **Structure:** shipped binaries use the `dist` profile (thin LTO, one codegen unit) chosen from the release-profile comparison below. ADR-035 landed in [#1203](https://github.com/cfal/garcon/pull/1203), [#1204](https://github.com/cfal/garcon/pull/1204) and [#1208](https://github.com/cfal/garcon/pull/1208): bounded transcript scans, managed residency, the warm-writer policy and off-loop checkpoints. The tickets and pull-request-review databases moved to worker threads ([#1197](https://github.com/cfal/garcon/pull/1197), [#1198](https://github.com/cfal/garcon/pull/1198)), the Shell provider's SQLite store and provider `PATH` probes moved off the loop ([#1210](https://github.com/cfal/garcon/pull/1210)), post-legacy loop byte caps and stepped JSONL forks landed in [#1239](https://github.com/cfal/garcon/pull/1239), and the unmanaged ledger was removed in [#1242](https://github.com/cfal/garcon/pull/1242).
+- **Ledger writes and fan-out:** appending one ledger row rose from 593.96 to 3,132.07 ops/s (p50 1.51 to 0.29 ms). Fan-out rose from 323.29 to 3,650.87 rows/s at one socket, 228.75 to 1,897.21 at 16 and 136.31 to 670.29 at 64; the last subscriber now sees a row within the ledger timestamp's millisecond at p50 for 1 and 16 sockets.
+- **Turns:** Direct short turns rose from 59.20 to 92.29 turns/s at one chat, 74.69 to 167.25 at 8 and 69.12 to 135.50 at 32. Shell short turns rose from 39.48 to 51.61, 41.64 to 112.79 and 36.60 to 79.32. Direct streaming rose from 92,064 to 130,155 model chunks/s.
+- **Long chats:** Reload of 10,000 rows took 176.91 versus 250.76 ms at p50, Fork 110.51 versus 138.22 ms and Markdown export 51.39 versus 60.82 ms. The probe socket's median p99 fell from 18.65 to 9.91 ms during Reload and from 13.34 to 3.34 ms during Fork; the largest observed ping in any long-chat workload was 10.19 ms.
+- **Settings, search and HTTP:** settings read 5,364.50 versus 1,993.72 ops/s, settings write 814.88 versus 476.94 and indexed search 3,224.39 versus 2,380.79. At 16 clients the large identity asset served 3,721 versus 2,703 requests/s, the large gzip asset 11,861 versus 8,785, the 1,000-chat list 548 versus 404 and the newest transcript page 3,847 versus 3,072. The single-client 1,000-chat list stayed level (284 versus 272).
+- **Remote executor:** with both sides native, the 2 MiB bulk read delivered 102.28 versus 84.64 MB/s and sustained PTY output 120.00 versus 95.95 MB/s.
+- **Process:** ready took 20.2 versus 24.6 ms at p50, post-load shutdown 9.5 versus 12.0 ms, and idle RSS was 38.3 versus 42.7 MiB (36.69 MiB for the thin-LTO build in the release-profile comparison).
+- **Memory regression:** peak RSS during the turn workloads rose from 95.6 to 295.6 MiB, while the long-chat peak stayed level (125.3 versus 125.8 MiB). [Turn-Phase Memory](#turn-phase-memory) traces it to per-chat ledger connections that stay open.
+- **Binaries:** `garcon-server` is 94.33 MiB and `garcon-executor` 49.43 MiB, against 87.57 and 47.32 MiB for the thin-LTO build of `5310f858e5`; the profile is the same, so the growth comes from source and dependency changes.
+
+### A. Process
+
+| Configuration | Ready p50 / p99 (ms) | Ready/s | Ready CPU (ms) | Post-load shutdown p50 / p99 (ms) | Shutdown/s | Idle CPU (ms / window) | Idle RSS (MiB) | RSS after HTTP (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust native | 20.2 / 23.4 | 49.4 | 0.00 | 9.5 / 10.8 | 105.8 | 30.00 / 60 s | 38.3 | 48.3 |
+
+Ready CPU is sampled in 10 ms ticks; all three startups finished within one tick.
+
+| Configuration | After streaming turns (MiB) | Peak during turns (MiB) | After ledger append (MiB) | Peak during long-chat ops (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Rust native | 294.5 | 295.6 | 125.1 | 125.3 |
+
+After-load RSS is the median at the end of the named workload. Peak is the maximum sampled sum across the turn or long-chat phase (25 ms polls plus endpoints); shorter spikes may be missed.
+
+Startup runs start fresh processes without dropping the host page cache. Login is outside startup timing. Ready/s and shutdown/s are reciprocal latencies, not concurrent process launch rates. With three samples, process p99 is the largest observed value, not a tail estimate.
+
+| Executable (`dist`, symbols kept) | MiB |
+| --- | ---: |
+| garcon-server | 94.33 |
+| garcon-controller | 57.46 |
+| garcon-executor | 49.43 |
+| garcon-cli | 7.84 |
+
+The production web build is 18.87 MiB.
+
+### B. HTTP
+
+| Scenario | Clients | Configuration | Requests/s | MB/s | p50 (ms) | p99 (ms) | CPU/op (us) | RSS (MiB) |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| large asset, gzip | 1 | Rust native | 7,062 | 3,610.4 | 0.139 | 0.175 | 130.8 | 41.6 |
+| large asset, identity | 1 | Rust native | 2,993 | 5,615.8 | 0.318 | 0.433 | 328.8 | 41.6 |
+| small asset, gzip | 1 | Rust native | 13,253 | 16.8 | 0.073 | 0.089 | 56.7 | 41.8 |
+| small asset, identity | 1 | Rust native | 13,826 | 65.7 | 0.070 | 0.086 | 57.0 | 41.8 |
+| auth status | 1 | Rust native | 32,000 | 2.1 | 0.030 | 0.040 | 17.7 | 42.1 |
+| chat list, 0 chats | 1 | Rust native | 15,929 | 1.1 | 0.061 | 0.078 | 44.3 | 43.2 |
+| chat list, 10 chats | 1 | Rust native | 9,708 | 6.2 | 0.101 | 0.123 | 83.8 | 44.0 |
+| chat list, 1000 chats | 1 | Rust native | 284 | 2.7 | 3.50 | 4.53 | 3,483.8 | 45.0 |
+| transcript page, newest | 1 | Rust native | 3,052 | 86.3 | 0.326 | 0.368 | 310.0 | 45.2 |
+| transcript page, deep | 1 | Rust native | 3,024 | 84.9 | 0.328 | 0.377 | 313.5 | 45.3 |
+| large asset, gzip | 16 | Rust native | 11,861 | 6,063.8 | 1.33 | 1.57 | 116.8 | 43.9 |
+| large asset, identity | 16 | Rust native | 3,721 | 6,982.6 | 4.27 | 4.78 | 302.1 | 43.9 |
+| small asset, gzip | 16 | Rust native | 51,896 | 65.6 | 0.291 | 0.457 | 50.8 | 44.4 |
+| small asset, identity | 16 | Rust native | 52,342 | 248.6 | 0.288 | 0.451 | 50.6 | 44.5 |
+| auth status | 16 | Rust native | 86,416 | 5.6 | 0.182 | 0.204 | 11.5 | 44.9 |
+| chat list, 0 chats | 16 | Rust native | 49,121 | 3.5 | 0.304 | 0.501 | 32.2 | 48.3 |
+| chat list, 10 chats | 16 | Rust native | 23,722 | 15.1 | 0.617 | 1.13 | 68.6 | 45.9 |
+| chat list, 1000 chats | 16 | Rust native | 548 | 5.1 | 24.30 | 51.33 | 2,448.0 | 58.4 |
+| transcript page, newest | 16 | Rust native | 3,847 | 108.8 | 3.69 | 7.34 | 307.8 | 46.6 |
+| transcript page, deep | 16 | Rust native | 3,860 | 108.4 | 3.73 | 7.46 | 303.1 | 46.7 |
+
+### C. WebSocket Ping
+
+| Scenario | Clients | Configuration | Requests/s | MB/s | p50 (ms) | p99 (ms) | CPU/op (us) | RSS (MiB) |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| WebSocket ping | 1 | Rust native | 32,898 | 6.9 | 0.028 | 0.040 | 16.8 | 49.0 |
+| WebSocket ping | 16 | Rust native | 95,219 | 19.8 | 0.163 | 0.208 | 10.5 | 49.1 |
+| WebSocket ping | 64 | Rust native | 88,540 | 18.4 | 0.707 | 1.34 | 11.3 | 50.0 |
+
+### Stateful Workloads
+
+- The Bun benchmark driver uses the integration-test HTTP/WebSocket client for stateful operations. It warms each workload with one concurrent round, then drives a fixed number of successful operations; JSON parsing and socket receipt are included in client latency. Wall time for throughput includes validation.
+- The long-operation fixture uses a Direct chat rebuilt from 10,000 synthetic native rows. Reload, fork and export use that source; append and fan-out then grow it. Search waits for the index and a known hit before sampling.
+- Fan-out has one writer and measures from the ledger timestamp assigned before append (millisecond resolution) to the last subscribed client observing the row. It includes the append and does not start at commit. Turn latency is from POST dispatch to receipt of the correlated terminal; a turn counts only if both POST and terminal succeeded.
+- The remote controller and worker share the host and connect over loopback. CPU and resident memory include both process trees. File reads use identity encoding and wait for bulk readiness. The terminal workload issues 16 consecutive 1 MiB transfers, each gated on receipt of the complete preceding transfer.
+
+### B. Settings and Search
+
+| Scenario | Clients | Configuration | Ops/run | Ops/s | MB/s | p50 (ms) | p99 (ms) | CPU/op (us) | RSS (MiB) |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Settings read | 1 | Rust native | 256 | 5,364.50 | 0.00 | 0.18 | 0.36 | 195.31 | 43.81 |
+| Settings write (change pin position) | 1 | Rust native | 128 | 814.88 | 0.00 | 1.21 | 1.44 | 703.13 | 43.90 |
+| Indexed transcript search | 1 | Rust native | 256 | 3,224.39 | 0.00 | 0.30 | 0.45 | 234.38 | 129.03 |
+
+### C. WebSocket Fan-out
+
+| Scenario | Clients | Configuration | Ops/run | Ops/s | MB/s | p50 (ms) | p99 (ms) | CPU/op (us) | RSS (MiB) |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Pre-append ledger timestamp to last subscriber | 1 | Rust native | 256 | 3,650.87 | 0.00 | 0.00 | 1.00 | 234.38 | 129.11 |
+| Pre-append ledger timestamp to last subscriber | 16 | Rust native | 256 | 1,897.21 | 0.00 | 0.00 | 1.00 | 468.75 | 129.11 |
+| Pre-append ledger timestamp to last subscriber | 64 | Rust native | 256 | 670.29 | 0.00 | 1.00 | 2.00 | 1,367.19 | 129.11 |
+
+A p50 of 0.00 ms means the last subscriber observed the row within the millisecond of its ledger timestamp.
+
+### D. Provider-free Turns
+
+| Scenario | Clients | Configuration | Ops/run | Ops/s | MB/s | p50 (ms) | p99 (ms) | CPU/op (us) | RSS (MiB) |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Shell short turn | 1 | Rust native | 128 | 51.61 | 0.00 | 19.17 | 26.07 | 10,390.63 | 79.81 |
+| Shell short turn | 8 | Rust native | 128 | 112.79 | 0.00 | 69.78 | 87.01 | 14,687.50 | 115.82 |
+| Shell short turn | 32 | Rust native | 192 | 79.32 | 0.00 | 396.80 | 469.29 | 18,802.08 | 172.35 |
+| Direct short turn | 1 | Rust native | 128 | 92.29 | 0.00 | 10.24 | 13.25 | 7,265.63 | 202.64 |
+| Direct short turn | 8 | Rust native | 128 | 167.25 | 0.00 | 33.50 | 46.35 | 8,046.88 | 236.61 |
+| Direct short turn | 32 | Rust native | 192 | 135.50 | 0.00 | 132.42 | 206.50 | 9,739.58 | 293.76 |
+| Direct streaming turn | 1 | Rust native | 6 | 43.38 | 0.00 | 22.55 | 24.39 | 20,000.00 | 294.52 |
+
+#### Streaming Throughput
+
+| Configuration | Model chunks/s | Durable assistant rows/s | Broadcast assistant rows/s | CPU/assistant row (us) |
+| --- | ---: | ---: | ---: | ---: |
+| Rust native | 130,154.84 | 43.38 | 43.38 | 20,000.00 |
+
+The streaming workload sends 3,000 model text deltas per turn and checks the coalesced assistant row in the socket and ledger. The after-turn RSS snapshot is from the end of this streaming workload, not the 32-chat Direct short-turn workload. A p99 over fewer than 100 operations is the sample maximum. Every turn starts a new chat, and the RSS column grows with the number of chats started; see [Turn-Phase Memory](#turn-phase-memory).
+
+### E. Long-chat Operations
+
+| Scenario | Clients | Configuration | Ops/run | Ops/s | MB/s | p50 (ms) | p99 (ms) | CPU/op (us) | RSS (MiB) |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Reload 10,000 rows | 1 | Rust native | 12 | 5.59 | 0.00 | 176.91 | 185.62 | 205,000.00 | 79.86 |
+| Fork 10,000 rows | 1 | Rust native | 12 | 9.12 | 0.00 | 110.51 | 113.95 | 114,166.67 | 118.50 |
+| Export 10,000 rows (Markdown) | 1 | Rust native | 12 | 19.48 | 47.37 | 51.39 | 54.85 | 46,666.67 | 124.94 |
+| Append one ledger row | 1 | Rust native | 512 | 3,132.07 | 0.00 | 0.29 | 2.21 | 292.97 | 125.13 |
+
+
+### F. Long-chat Responsiveness
+
+One separate browser socket probes at roughly 100 Hz while each measured workload runs; the CPU samples include this traffic. The table uses the median of run p99s and the largest observed round trip, not a pooled percentile.
+
+| Scenario | Configuration | Median p99 (ms) | Maximum (ms) | Pings across runs | Stall lines |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Reload 10,000 rows | Rust native | 9.91 | 10.19 | 547 | 0 |
+| Fork 10,000 rows | Rust native | 3.34 | 4.52 | 358 | 0 |
+| Export 10,000 rows (Markdown) | Rust native | 2.63 | 2.99 | 175 | 0 |
+| Append one ledger row | Rust native | 1.21 | 2.24 | 50 | 0 |
+
+### G. Remote Executor, Controller Dials
+
+| Scenario | Clients | Configuration | Ops/run | Ops/s | MB/s | p50 (ms) | p99 (ms) | CPU/op (us) | RSS (MiB) |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Bulk lane file read, 2 MiB | 1 | Rust native + Rust worker | 24 | 48.77 | 102.28 | 20.45 | 23.10 | 23,333.33 | 112.57 |
+| Sustained remote PTY output, 1 MiB per transfer | 1 | Rust native + Rust worker | 16 | 114.44 | 120.00 | 8.65 | 10.09 | 20,625.00 | 117.11 |
+
+### Turn-Phase Memory
+
+The turn workloads start 902 measured and 83 warm-up chats in one server. RSS grows with that count: 79.8 MiB after the single-chat Shell workload and 293.8 MiB after the 32-chat Direct workload. A separate `dist` server on the same host started 1,200 Shell chats, eight at a time, and read `/proc/<pid>/status` and `/proc/<pid>/fd` every 200 chats:
+
+| Chats started | RSS (MiB) | Anonymous (MiB) | File-backed (MiB) | Open per-chat ledger descriptors |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 42.5 | 3.8 | 38.7 | 0 |
+| 200 | 99.2 | 49.6 | 49.5 | 600 |
+| 600 | 196.2 | 134.0 | 62.2 | 1,800 |
+| 1,200 | 342.4 | 261.3 | 81.2 | 3,600 |
+| 1,200, after 20 s idle | 342.3 | 261.1 | 81.2 | 3,600 |
+
+- Every chat started keeps its `transcript-ledgers/<chat>/ledger.sqlite`, `-wal` and `-shm` open: three descriptors and about 0.25 MiB of RSS per chat, mostly anonymous. Thirty chats' ledgers were all still open 65 s after the last browser socket closed. The managed store's idle-writer cap (`DEFAULT_CONNECTION_CACHE_SIZE`, 10) did not bound them in either run.
+- `MALLOC_ARENA_MAX=2` changed the 1,200-chat RSS from 342.4 to 332.9 MiB, so allocator arenas are not the cause.
+- The server does not raise `RLIMIT_NOFILE`. Bun raises its own soft limit, and servers it spawns, including the benchmark's, inherit the raised limit. Started under the host's default 1,024 soft limit, the server completed 331 Shell turns and failed the 332nd with `Working directory not captured: Too many open files (os error 24)`.
+
+### Profile-Gated Hypotheses
+
+The roadmap held four optimizations until a `dist` profile justified them. Each was profiled on a separate `dist` server on the same host after the benchmark rounds, with the benchmark's own 10,000-row Direct chat and append fixtures: 30 Reloads, 30 Forks, and 256 appends with 1 and 64 subscribed sockets. Timings come from a run without a profiler. `perf record -F 997 --call-graph dwarf,8192 -p <server>` (perf 6.8.12) sampled a second run; a share below is the fraction of the server's on-CPU samples, across all its threads, whose stack contains the named frame. The loop thread took about two thirds of Reload and Fork samples and 77% of fan-out samples.
+
+| Candidate | Baseline | Profile | Decision |
+| --- | --- | --- | --- |
+| Single-pass preview fold on 10,000-row Reload | 176.91 ms p50, 205 ms of server CPU per Reload, probe p99 9.91 ms | The commit consumer's metadata rescan (`LedgerMetadataSource::replace_metadata` reading pages back) is 10.6% and the preview fold itself 0.9%. Staging the replacement view is 19.1%, bulk deletion of staged rows (`delete_staging_batch`) 13.0%, and the first read of the current rows 11.0%. | Dropped. Removing the rescan saves at most about 22 ms of CPU per Reload, a manual action that already keeps the loop responsive. |
+| Single-pass decode on 10,000-row Fork | 110.51 ms p50, 114 ms of server CPU per Fork, probe p99 3.34 ms | `codec::decode_row` is 29.1%: building the normalized JSON tree 16.8%, typed decoding 7.6% and dropping the tree 5.8%. Re-encoding rows for the new chat is 15.7% and the WAL checkpoint 8.3%. | Dropped. A single pass could remove at most the tree build and drop, about 26 ms of CPU per Fork. Any rework of the parse belongs with the lone-surrogate boundary policy item in [TODO.md](TODO.md). |
+| Shared WebSocket frame compression at 64 subscribers | 670.29 rows/s and 1,367 us of server CPU per 100-byte row; append to last subscriber p50 1.41 ms in the probe | Per-peer compression (`yawc` streaming `compress`) is 50.0% and socket writes 19.4%. In a flat profile of the large-row run below, dominated by 16 and 60 KB rows, `zlib_rs` deflate is 78% of server CPU. | Kept. Its cost scales with subscribers and frame bytes; see below. |
+| Parent-handle resolution for Git comparisons with more than 100 files | Working-tree snapshot against `HEAD`, p50 of 20: 150 untracked files 139.92 ms, 150 modified tracked files 105.94 ms; at 1,000 files 399.75 and 250.95 ms | Untracked files cost 34 ms more at 150 and 149 ms more at 1,000, although Git does less work for them: sequential `status` and two `diff` runs took 4.7 versus 17.6 ms at 150 files. The serial per-file inspection is therefore about 0.2 to 0.3 ms per untracked file, on top of a floor of about 95 ms in the Git summary phase (`server-timing`) already present at 50 files. | Dropped. Path resolution is only part of the per-file work, and the whole pass is about 35 to 50 ms at 150 untracked files. |
+
+Large rows move compression from a share of a small cost to most of the loop's time. Appending 128 notice rows to one chat with a probe socket pinging every 5 ms:
+
+| Row bytes | Subscribers | Rows/s | Last-subscriber p50 (ms) | Server CPU per row (ms) | Probe p99 / max (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 1 | 2,807.3 | 0.28 | 0.31 | 0.50 / 0.50 |
+| 100 | 64 | 527.8 | 1.64 | 1.72 | 2.14 / 2.14 |
+| 16,000 | 1 | 1,181.3 | 0.65 | 0.78 | 0.76 / 0.76 |
+| 16,000 | 64 | 97.9 | 9.93 | 10.16 | 7.16 / 8.33 |
+| 60,000 | 1 | 586.3 | 1.33 | 1.72 | 1.66 / 1.66 |
+| 60,000 | 64 | 40.7 | 24.09 | 24.53 | 23.67 / 25.44 |
+
+A 60 KB row costs about 0.36 ms of loop CPU per additional subscriber. At 64 subscribers the probe reached a 23.67 ms p99 and a 25.44 ms maximum, close to the 25 ms p99 bound of ADR-035's serving gate (a different probe). Every subscriber receives identical bytes, so compressing once per message would remove most of that cost; it requires per-message rather than per-connection deflate state. With a few sockets the cost stays small, and the benchmark's 64-socket row uses 100-byte rows, so the gain is for large rows broadcast to many sockets.
+
+### Scope Checks
+
+- All 69 HTTP and ping samples (23 scenarios, 3 rounds) completed with zero request errors, and all 57 workload samples (19 workloads, 3 rounds) completed with no omissions.
+- No workload sample logged an event-loop stall line, and neither did the timing, large-row fan-out and memory probe servers.
+- All six remote batches contained both the controller and worker root PIDs at both accounting endpoints.
+- The profiling and diagnostic runs used separate servers after the rounds; none of their samples enter the tables above Turn-Phase Memory.
 
 ## Release Profiles (2026-12-01, 8 vCPUs)
 

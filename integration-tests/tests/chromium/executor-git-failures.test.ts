@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { expect as browserExpect } from 'playwright/test';
+import { expect as browserExpect, type Page, type Request, type Response as PageResponse } from 'playwright/test';
 import { chmod, copyFile, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withChromiumFixture, type ChromiumFixture } from '../../support/chromium-fixture.js';
@@ -34,6 +34,49 @@ async function connectReviewRepository(fixture: ChromiumFixture) {
 
 function assertOnlyExpectedHttpErrors(fixture: ChromiumFixture, failures: number) {
   fixture.consumeExpectedBrowserErrors(Array(failures).fill('console.error: Failed to load resource: the server responded with a status of 503 (Service Unavailable)'));
+}
+
+interface PathValidationRefusal {
+  status: number;
+  errorCode: unknown;
+}
+
+// New Chat revalidates its path 300 ms after every executor state change, so how many of those
+// validations meet the unavailable executor depends on reconnect timing.
+function watchPathValidations(page: Page) {
+  const isValidation = (request: Request) => new URL(request.url()).pathname === '/api/v1/chats/validate-start';
+  const inFlight = new Set<Request>();
+  const refusals: Promise<PathValidationRefusal>[] = [];
+  const onRequest = (request: Request) => { if (isValidation(request)) inFlight.add(request); };
+  const onSettled = (request: Request) => { inFlight.delete(request); };
+  const onResponse = (response: PageResponse) => {
+    if (!isValidation(response.request()) || response.ok()) return;
+    const status = response.status();
+    // An unreadable or non-object body fails the refusal comparison instead of rejecting unobserved.
+    refusals.push(response.json().then(
+      (body: unknown) => ({ status, errorCode: typeof body === 'object' && body !== null ? (body as { errorCode?: unknown }).errorCode : body }),
+      (error: unknown) => ({ status, errorCode: `unreadable body: ${String(error)}` }),
+    ));
+  };
+  page.on('request', onRequest);
+  page.on('requestfinished', onSettled);
+  page.on('requestfailed', onSettled);
+  page.on('response', onResponse);
+  const stop = () => {
+    page.off('request', onRequest);
+    page.off('requestfinished', onSettled);
+    page.off('requestfailed', onSettled);
+    page.off('response', onResponse);
+  };
+  return {
+    stop,
+    // Resolves the refused validations once none is in flight, and stops watching.
+    async drain(): Promise<PathValidationRefusal[]> {
+      await browserExpect.poll(() => inFlight.size).toBe(0);
+      stop();
+      return Promise.all(refusals);
+    },
+  };
 }
 
 test('uncertain push reports its captured executor after disconnection without replay', async () => {
@@ -135,71 +178,79 @@ test('worktree creation blocks Refresh and reports uncertainty after dialog disc
 }, 120_000);
 
 test('repository reconnect preserves the worktree result and filter focus', async () => {
-  await withChromiumFixture('worktree-reconnect-error-focus', async ({ page, integration, consumeExpectedBrowserErrors }) => {
+  await withChromiumFixture('worktree-reconnect-error-focus', async fixture => {
+    const { page, integration, failedResponses } = fixture;
     const { client } = integration;
     const project = integration.executionDirs.project;
     const setEnabled = (enabled: boolean) => client.patch(`/api/v1/executors/${client.executorId}`, { enabled });
     await initializeFixtureRepository(project);
-    // New Chat also requests a preamble preview while the repository executor is disconnected.
-    await page.route('**/api/v1/preambles/selection-preview', route => {
-      const { executorId, projectPath } = route.request().postDataJSON();
-      return route.fulfill({ json: {
-        success: true, executorId, canonicalProjectPath: projectPath, orderedPreambleIds: [],
-        projection: { catalogRevision: 0, eligiblePreambles: [], unavailable: [] },
-      } satisfies PreambleSelectionPreviewResponse });
-    });
-    await page.goto(integration.garcon.baseUrl);
-    await page.getByRole('button', { name: 'New Chat', exact: true }).first().click();
-    await page.getByRole('dialog').locator('[data-executor-picker]').click();
-    await page.getByRole('menuitemradio', { name: 'Integration worker', exact: true }).click();
-    const input = page.locator('#project-path-input');
-    await input.fill(project);
-    await page.locator('[data-slot="project-path-field"] .text-status-success-foreground').waitFor();
-    await input.press('Enter');
-    await page.getByRole('button', { name: 'Select a different worktree' }).click();
-    const newWorktree = page.getByRole('button', { name: 'New worktree', exact: true });
-    await newWorktree.click();
-    const create = page.getByRole('dialog', { name: 'New worktree', exact: true });
-    const name = create.getByRole('textbox', { name: /branch name/i });
-    const submit = create.getByRole('button', { name: 'Create worktree', exact: true });
-    const message = 'Worktree outcome unknown; inspect the repository.';
-    const dispatched = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    let creates = 0;
-    await page.route('**/api/v1/git/worktrees/create', async route => {
-      creates++;
-      dispatched.resolve();
-      await release.promise;
-      await route.fulfill({ status: 503, json: { error: message, errorCode: 'GIT_MUTATION_OUTCOME_UNKNOWN' } });
-    });
-    const alert = create.getByRole('alert').filter({ hasText: message });
+    const pathValidations = watchPathValidations(page);
     try {
-      await name.fill('keyboard-reconnect');
-      await submit.focus();
-      await submit.press('Enter');
-      await dispatched.promise;
-      await setEnabled(false);
-      await create.getByText('Executor unavailable').waitFor();
-      release.resolve();
-      await browserExpect(alert).toBeVisible();
+      // New Chat also requests a preamble preview while the repository executor is disconnected.
+      await page.route('**/api/v1/preambles/selection-preview', route => {
+        const { executorId, projectPath } = route.request().postDataJSON();
+        return route.fulfill({ json: {
+          success: true, executorId, canonicalProjectPath: projectPath, orderedPreambleIds: [],
+          projection: { catalogRevision: 0, eligiblePreambles: [], unavailable: [] },
+        } satisfies PreambleSelectionPreviewResponse });
+      });
+      await page.goto(integration.garcon.baseUrl);
+      await page.getByRole('button', { name: 'New Chat', exact: true }).first().click();
+      await page.getByRole('dialog').locator('[data-executor-picker]').click();
+      await page.getByRole('menuitemradio', { name: 'Integration worker', exact: true }).click();
+      const input = page.locator('#project-path-input');
+      await input.fill(project);
+      await page.locator('[data-slot="project-path-field"] .text-status-success-foreground').waitFor();
+      await input.press('Enter');
+      await page.getByRole('button', { name: 'Select a different worktree' }).click();
+      const newWorktree = page.getByRole('button', { name: 'New worktree', exact: true });
+      await newWorktree.click();
+      const create = page.getByRole('dialog', { name: 'New worktree', exact: true });
+      const name = create.getByRole('textbox', { name: /branch name/i });
+      const submit = create.getByRole('button', { name: 'Create worktree', exact: true });
+      const message = 'Worktree outcome unknown; inspect the repository.';
+      const dispatched = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      let creates = 0;
+      await page.route('**/api/v1/git/worktrees/create', async route => {
+        creates++;
+        dispatched.resolve();
+        await release.promise;
+        await route.fulfill({ status: 503, json: { error: message, errorCode: 'GIT_MUTATION_OUTCOME_UNKNOWN' } });
+      });
+      const alert = create.getByRole('alert').filter({ hasText: message });
+      try {
+        await name.fill('keyboard-reconnect');
+        await submit.focus();
+        await submit.press('Enter');
+        await dispatched.promise;
+        await setEnabled(false);
+        await create.getByText('Executor unavailable').waitFor();
+        release.resolve();
+        await browserExpect(alert).toBeVisible();
+        await browserExpect(submit).toBeFocused();
+      } finally { release.resolve(); }
+      await setEnabled(true);
+      await browserExpect(submit).toBeEnabled({ timeout: 30_000 });
       await browserExpect(submit).toBeFocused();
-    } finally { release.resolve(); }
-    await setEnabled(true);
-    await browserExpect(submit).toBeEnabled({ timeout: 30_000 });
-    await browserExpect(submit).toBeFocused();
-    const errorRetained = await alert.isVisible();
-    await create.getByRole('button', { name: 'Back', exact: true }).click();
-    const filter = page.getByRole('combobox', { name: 'Filter worktrees' });
-    await browserExpect(filter).toBeFocused();
-    await filter.fill('main');
-    await setEnabled(false);
-    await page.getByRole('dialog', { name: 'Select worktree' }).getByText('Executor unavailable').waitFor();
-    await setEnabled(true);
-    await browserExpect(newWorktree).toBeEnabled({ timeout: 30_000 });
-    expect(await filter.inputValue()).toBe('main');
-    const filterFocused = await filter.evaluate(element => document.activeElement === element);
-    consumeExpectedBrowserErrors(['console.error: Failed to load resource: the server responded with a status of 503 (Service Unavailable)']);
-    expect({ errorRetained, filterFocused, creates }).toEqual({ errorRetained: true, filterFocused: true, creates: 1 });
+      const errorRetained = await alert.isVisible();
+      await create.getByRole('button', { name: 'Back', exact: true }).click();
+      const filter = page.getByRole('combobox', { name: 'Filter worktrees' });
+      await browserExpect(filter).toBeFocused();
+      await filter.fill('main');
+      await setEnabled(false);
+      await page.getByRole('dialog', { name: 'Select worktree' }).getByText('Executor unavailable').waitFor();
+      await setEnabled(true);
+      await browserExpect(newWorktree).toBeEnabled({ timeout: 30_000 });
+      expect(await filter.inputValue()).toBe('main');
+      const filterFocused = await filter.evaluate(element => document.activeElement === element);
+      const refused = await pathValidations.drain();
+      expect(refused).toEqual(refused.map(() => ({ status: 503, errorCode: 'EXECUTOR_UNAVAILABLE' })));
+      expect(failedResponses.filter(response => !response.includes('/api/v1/chats/validate-start?')))
+        .toEqual([`503 POST ${integration.garcon.baseUrl}/api/v1/git/worktrees/create`]);
+      assertOnlyExpectedHttpErrors(fixture, 1 + refused.length);
+      expect({ errorRetained, filterFocused, creates }).toEqual({ errorRetained: true, filterFocused: true, creates: 1 });
+    } finally { pathValidations.stop(); }
   }, undefined, remoteOptions);
 }, 120_000);
 

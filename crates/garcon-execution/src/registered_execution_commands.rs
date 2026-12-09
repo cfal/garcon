@@ -125,9 +125,10 @@ mod tests {
     async fn queued_receipt_commits_and_reaches_ledger_fanout() {
         tokio::task::LocalSet::new().run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let store = Rc::new(TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default()).unwrap());
+            let store = Rc::new(TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default()).unwrap());
             let chat = "1783725900000000";
             let view_id = transcript_view_id("captured-view").unwrap();
+            let pin = store.pin_chat_for_test(chat).await.unwrap();
             store.initialize_current_view(chat, InitializeViewInput {
                 view_id: Some(view_id.clone()), content_start_ordinal: 1, rows: &[],
             }).unwrap();
@@ -158,8 +159,8 @@ mod tests {
             assert_eq!(rows[0].at, "2026-11-28T12:34:56.000Z");
             tokio::task::yield_now().await;
             assert!(matches!(&*seen.borrow()[0], TranscriptCommitEvent::Rows { rows: published, .. } if published == &rows));
-            drop(stop);
-            service.close().unwrap();
+            drop((stop, pin));
+            service.drain_managed_for_shutdown().await.unwrap();
         }).await;
     }
 }

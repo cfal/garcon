@@ -1,8 +1,10 @@
 #!/bin/sh
 cd "$(dirname "$0")" || exit 1
 printf '%s\n' "$1" >> calls
+# The wait outlasts every test bound, so only the test releases a held probe;
+# the cap only reaps one orphaned by a killed run.
 wait_for_release() {
-  for _ in $(seq 1 200); do
+  for _ in $(seq 1 1500); do
     test -f hold || return 0
     sleep 0.01
   done

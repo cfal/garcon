@@ -6,7 +6,7 @@ use std::{
 
 use garcon_base::{
     event_loop_stalls::ActivityTracker,
-    log::{Logger, ScopedLogger, create_logger},
+    log::{ScopedLogger, create_logger},
 };
 use garcon_contract::{
     chat_message_coercion::ChatContentMode,
@@ -16,28 +16,24 @@ use garcon_contract::{
 use garcon_js::{
     clock::{Clock, SystemClock, to_iso_string},
     is_safe_integer,
-    path::native,
 };
 use indexmap::IndexMap;
 use rusqlite::params;
 
 use crate::{
     codec::{cli_row_fingerprint, parse_ledger_cli_row_notice_detail},
-    connection_entry::{ConnectionCloseAttempt, ConnectionEntry},
-    connection_setup::{
-        LedgerSynchronous, close_connection, open_connection, rehydrate_connection,
-    },
+    connection_entry::ConnectionEntry,
+    connection_setup::{LedgerSynchronous, rehydrate_connection},
     contracts::{
         AppendChatRowRequest, AppendChatRowResult, AppendInputRequest,
         AppendSelectionChangeNoticeResult, InputComposition, LedgerNoticeDetail,
         LedgerPreambleSelectionChangedNoticeDetail, LedgerRow, LedgerRowData, LedgerRowDraft,
         LedgerUserInputDetail, PREAMBLES_UPDATED_MESSAGE, TranscriptNativeActivityState,
-        TranscriptPage, TranscriptView, TranscriptViewId, TranscriptViewStatus, transcript_view_id,
+        TranscriptPage, TranscriptView, TranscriptViewId, transcript_view_id,
     },
     errors::{LedgerCodecError, LedgerError},
     failure_fences::{LedgerFailureFences, SharedLedgerFailure},
-    file_stat::stat_size_if_exists,
-    input_composition::{ResendCache, compose_input_prompt, read_resend_candidates},
+    input_composition::{compose_input_prompt, read_resend_candidates},
     input_submission::{matching_input_submission, read_submission},
     native_activity_query::read_provider_activity_watermark,
     preamble_application::{has_preamble_boundary_proof, prepare_preamble_input},
@@ -66,6 +62,8 @@ mod residency;
 mod retirement;
 #[cfg(feature = "test-support")]
 mod storage_gate_support;
+#[cfg(any(test, feature = "test-support"))]
+mod test_fixtures;
 pub use anchors::{TranscriptReadSignal, TranscriptWatermark};
 pub use bulk::{ManagedStagedView, StageViewInput};
 #[cfg(feature = "test-support")]
@@ -129,12 +127,8 @@ impl TranscriptLedgerStore {
         (self.create_view_id)()
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn new(root_directory: &str, options: TranscriptLedgerStoreOptions) -> LedgerResult<Self> {
-        Self::new_inner(root_directory, options)
-    }
-
-    fn new_inner(
+    /// Constructs a store whose writers are opened, retired and closed by managed residency.
+    pub fn new_managed(
         root_directory: &str,
         options: TranscriptLedgerStoreOptions,
     ) -> LedgerResult<Self> {
@@ -153,18 +147,18 @@ impl TranscriptLedgerStore {
                 None => Rc::new(|| Ok(transcript_view_id(&uuid::Uuid::new_v4().to_string())?)),
             };
         let staging = Rc::new(StagingViews::default());
+        let residency = residency::Residency::open(&root_directory, options.synchronous, &staging)?;
         Ok(Self {
             state: RefCell::new(StoreState {
                 connections: ConnectionCache {
                     root_directory,
                     staging: staging.clone(),
                     cache_size,
-                    synchronous: options.synchronous,
                     activity_tracker: options.activity_tracker,
                     entries: IndexMap::new(),
                     failed_close: IndexMap::new(),
                     open_failures: IndexMap::new(),
-                    residency: None,
+                    residency,
                 },
                 fences: LedgerFailureFences::default(),
             }),
@@ -192,87 +186,19 @@ impl TranscriptLedgerStore {
 
     pub fn existing_current_view(&self, chat_id: &str) -> LedgerResult<Option<TranscriptView>> {
         validate_chat_directory_name(chat_id)?;
+        let state = self.state.borrow();
+        let cache = &state.connections;
+        self.require_open()?;
+        cache.residency.require_admitting()?;
+        let slot = cache.residency.live_chat(chat_id)?;
+        if let Some(failure) = state
+            .fences
+            .read_failure(chat_id)
+            .or_else(|| cache.open_failure(chat_id))
         {
-            let state = self.state.borrow();
-            let cache = &state.connections;
-            if let Some(residency) = &cache.residency {
-                self.require_open()?;
-                residency.require_admitting()?;
-                let slot = residency.live_chat(chat_id)?;
-                if let Some(failure) = state
-                    .fences
-                    .read_failure(chat_id)
-                    .or_else(|| cache.open_failure(chat_id))
-                {
-                    return Err(failure);
-                }
-                return slot.existing_view();
-            }
-            if !cache.entries.contains_key(chat_id)
-                && !cache.open_failures.contains_key(chat_id)
-                && !state.fences.has_read_failure(chat_id)
-            {
-                let database_path =
-                    native::join(&[&cache.root_directory, chat_id, "ledger.sqlite"]);
-                if stat_size_if_exists(&database_path)?.unwrap_or(0) == 0 {
-                    return Ok(None);
-                }
-            }
+            return Err(failure);
         }
-        self.current_view(chat_id)
-    }
-
-    pub fn initialize_current_view(
-        &self,
-        chat_id: &str,
-        input: InitializeViewInput<'_>,
-    ) -> LedgerResult<TranscriptView> {
-        validate_content_start_ordinal(input.content_start_ordinal, input.rows.len())?;
-        let view_id = match input.view_id {
-            Some(view_id) => view_id,
-            None => (self.create_view_id)()?,
-        };
-        let encoded = encode_drafts(input.rows)?;
-        let rows = materialize_rows(&view_id, &encoded, 1)?;
-        self.write(chat_id, |entry| {
-            if let Some(current) = &entry.current {
-                return Ok(current.clone());
-            }
-            let created_at = (self.now)()?;
-            with_warm_writer_io(entry, || {
-                run_transaction(&entry.db, || {
-                    entry
-                        .db
-                        .prepare_cached(
-                            "
-          INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
-          VALUES (?, 'current', ?, ?)
-        ",
-                        )
-                        .map_err(as_error)?
-                        .execute(params![
-                            view_id.as_str(),
-                            created_at,
-                            bind_ordinal(input.content_start_ordinal)
-                        ])
-                        .map_err(as_error)?;
-                    insert_encoded_rows(&entry.db, &view_id, &encoded, 1)
-                })
-            })?;
-            let view = TranscriptView {
-                view_id,
-                status: TranscriptViewStatus::Current,
-                created_at,
-                content_start_ordinal: input.content_start_ordinal,
-            };
-            entry.current = Some(view.clone());
-            entry.next_ordinal = input.rows.len() as u64 + 1;
-            let mut cache = ResendCache::new_view(&view.view_id);
-            cache.record(&view.view_id, &rows);
-            *entry.memory.resend.get_mut() = cache;
-            Self::record_checkpoint_commit(entry, || encoded_payload_bytes(&encoded));
-            Ok(view)
-        })
+        slot.existing_view()
     }
 
     pub fn append(
@@ -652,10 +578,7 @@ impl TranscriptLedgerStore {
                 connections,
                 fences,
             } = &mut *self.state.borrow_mut();
-            let checkpoint_allowed = connections
-                .residency
-                .as_ref()
-                .is_some_and(|r| r.require_admitting().is_ok());
+            let checkpoint_allowed = connections.residency.require_admitting().is_ok();
             let mut due = None;
             let result = fences.write(
                 chat_id,
@@ -695,12 +618,11 @@ struct ConnectionCache {
     root_directory: String,
     staging: Rc<StagingViews>,
     cache_size: usize,
-    synchronous: LedgerSynchronous,
     activity_tracker: Option<Rc<ActivityTracker>>,
     entries: IndexMap<String, ConnectionEntry>,
     failed_close: IndexMap<String, ConnectionEntry>,
     open_failures: IndexMap<String, SharedLedgerFailure>,
-    residency: Option<residency::Residency>,
+    residency: residency::Residency,
 }
 
 impl ConnectionCache {
@@ -708,100 +630,14 @@ impl ConnectionCache {
         if let Some(failure) = self.open_failure(chat_id) {
             return Err(failure);
         }
-        if self.residency.is_some() {
-            return self.available_pinned(chat_id);
-        }
-        if let Err(error) = self.ensure_connection(chat_id) {
-            let failure = SharedLedgerFailure::new(error);
-            self.open_failures.insert(chat_id.into(), failure.clone());
-            return Err(failure.fenced(chat_id));
-        }
-        // INFALLIBLE: ensure_connection inserts or touches this entry with a positive cache size.
-        Ok(self
-            .entries
-            .get_mut(chat_id)
-            .expect("available connection was just inserted"))
+        self.available_pinned(chat_id)
     }
 
     fn open_failure(&self, chat_id: &str) -> Option<Box<dyn std::error::Error>> {
         self.residency
-            .as_ref()
-            .and_then(|residency| residency.close_failure(chat_id))
+            .close_failure(chat_id)
             .or_else(|| self.open_failures.get(chat_id))
             .map(|failure| failure.fenced(chat_id))
-    }
-
-    fn ensure_connection(&mut self, chat_id: &str) -> LedgerResult<()> {
-        validate_chat_directory_name(chat_id)?;
-        if let Some((key, entry)) = self.entries.shift_remove_entry(chat_id) {
-            self.entries.insert(key, entry);
-            return Ok(());
-        }
-        let finish = self
-            .activity_tracker
-            .as_ref()
-            .map(|tracker| tracker.track_activity("ledger open"));
-        let opened = open_connection(
-            &self.root_directory,
-            chat_id,
-            self.synchronous,
-            &self.staging.retained(chat_id),
-        );
-        if let Some(finish) = finish {
-            finish();
-        }
-        self.entries.insert(chat_id.into(), opened?);
-        while self.entries.len() > self.cache_size {
-            let Some((id, entry)) = self.entries.shift_remove_index(0) else {
-                break;
-            };
-            #[cfg(feature = "test-support")]
-            let closed =
-                self.close_entry_observed(entry, crate::storage_gate::IoKind::EvictionClose);
-            #[cfg(not(feature = "test-support"))]
-            let closed = self.close_entry(entry);
-            if let Err(error) = closed {
-                LOGGER.error(&format!(
-                    "Ledger connection eviction failed; chat is fenced {id} {error}"
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    fn close_entry(&mut self, entry: ConnectionEntry) -> LedgerResult<()> {
-        let chat_id = entry.chat_id.clone();
-        match close_connection(entry) {
-            ConnectionCloseAttempt::Closed { checkpoint_failure } => {
-                self.failed_close.shift_remove(&chat_id);
-                if let Some(error) = checkpoint_failure {
-                    LOGGER.warn(&format!(
-                        "Passive checkpoint failed on ledger close {chat_id} {error}"
-                    ));
-                }
-                Ok(())
-            }
-            ConnectionCloseAttempt::Failed { entry, failure } => {
-                self.failed_close.insert(chat_id.clone(), *entry);
-                self.open_failures
-                    .insert(chat_id, SharedLedgerFailure::new(Box::new(failure.clone())));
-                Err(Box::new(failure))
-            }
-        }
-    }
-
-    #[cfg(feature = "test-support")]
-    fn close_entry_observed(
-        &mut self,
-        entry: ConnectionEntry,
-        kind: crate::storage_gate::IoKind,
-    ) -> LedgerResult<()> {
-        let io = crate::storage_gate::enter_io(kind, &entry.db);
-        let result = self.close_entry(entry);
-        if let Some(io) = io {
-            io.finish(result.is_ok());
-        }
-        result
     }
 }
 
@@ -865,25 +701,14 @@ fn append_notice(
     let ordinal = entry.next_ordinal;
     let mut rows = materialize_rows(view_id, encoded, ordinal)?;
     let append = || {
-        #[cfg(feature = "test-support")]
-        let timing = if entry.memory.checkpoint_key.is_none() {
-            crate::storage_gate::enter_io(crate::storage_gate::IoKind::WarmWriter, &entry.db)
-        } else {
-            None
-        };
-        let result = with_warm_writer_io(entry, || {
+        with_warm_writer_io(entry, || {
             run_transaction(&entry.db, || {
                 insert_encoded_rows(&entry.db, view_id, encoded, ordinal)
             })
-        });
-        #[cfg(feature = "test-support")]
-        if let Some(timing) = timing {
-            timing.finish(result.is_ok());
-        }
-        result
+        })
     };
     #[cfg(feature = "test-support")]
-    crate::storage_gate::around_append(&entry.db, &rows[0], append)?;
+    crate::storage_gate::around_append(&rows[0], append)?;
     #[cfg(not(feature = "test-support"))]
     append()?;
     entry.next_ordinal += 1;
@@ -907,14 +732,12 @@ mod close_tests {
         },
     };
 
-    use garcon_base::errors::DiagnosticError;
     use rusqlite::{
         Connection,
         hooks::{AuthAction, AuthContext, Authorization},
     };
 
     use super::*;
-    use crate::{errors::safe_fence_diagnostic, sqlite_operations::SqliteError};
 
     pub(super) fn hold_statement(
         store: &TranscriptLedgerStore,
@@ -958,17 +781,6 @@ mod close_tests {
         (attempts, path)
     }
 
-    fn cache_of_one(root: &tempfile::TempDir) -> TranscriptLedgerStore {
-        TranscriptLedgerStore::new(
-            root.path().to_str().unwrap(),
-            TranscriptLedgerStoreOptions {
-                connection_cache_size: Some(1),
-                ..Default::default()
-            },
-        )
-        .unwrap()
-    }
-
     fn initialize(store: &TranscriptLedgerStore, chat: &str) -> TranscriptView {
         store
             .initialize_current_view(
@@ -993,319 +805,101 @@ mod close_tests {
         }
     }
 
-    #[test]
-    fn tlv5_test_07_ledger_eviction_and_close_return_connections_to_baseline() {
-        let root = tempfile::tempdir().unwrap();
-        let store = TranscriptLedgerStore::new(
-            root.path().to_str().unwrap(),
-            TranscriptLedgerStoreOptions {
-                connection_cache_size: Some(2),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-
-        for round in 0..4 {
-            let chats = ["cached", "evicted", "new"].map(|role| format!("{role}-{round}"));
-            let mut expected = Vec::new();
-            for (index, chat) in chats.iter().enumerate() {
-                if index == 2 {
-                    assert!(store.current_view(&chats[0]).unwrap().is_some());
-                }
-                let view = initialize(&store, chat);
-                let rows = store
-                    .append(chat, &view.view_id, &[notice_draft(chat)])
-                    .unwrap();
-                let (checkpoints, database) =
-                    observe_checkpoints(&store, chat, "PASSIVE", Authorization::Allow);
-                let wal = database.with_file_name("ledger.sqlite-wal");
-                assert!(wal.exists(), "{chat}");
-                expected.push((rows, checkpoints, wal));
-            }
-
-            let (entries, failed_close) = {
-                let state = store.state.borrow();
-                let cache = &state.connections;
-                (
-                    cache.entries.keys().cloned().collect::<Vec<_>>(),
-                    cache.failed_close.len(),
-                )
-            };
-            assert_eq!(entries, [chats[0].clone(), chats[2].clone()]);
-            assert_eq!(failed_close, 0);
-            assert_eq!(expected[1].1.load(Ordering::Relaxed), 1);
-            assert!(
-                !expected[1].2.exists(),
-                "evicted SQLite handle is still open"
-            );
-            assert_eq!(expected[0].1.load(Ordering::Relaxed), 0);
-            assert_eq!(expected[2].1.load(Ordering::Relaxed), 0);
-
-            store.close_chat(&chats[0]).unwrap();
-            assert_eq!(expected[0].1.load(Ordering::Relaxed), 1);
-            assert!(
-                !expected[0].2.exists(),
-                "explicitly closed SQLite handle is still open"
-            );
-            assert_eq!(expected[2].1.load(Ordering::Relaxed), 0);
-            store.close().unwrap();
-            {
-                let state = store.state.borrow();
-                assert!(state.connections.entries.is_empty());
-                assert!(state.connections.failed_close.is_empty());
-            }
-
-            let reopened = cache_of_one(&root);
-            for (chat, (rows, checkpoints, wal)) in chats.iter().zip(expected) {
-                assert_eq!(checkpoints.load(Ordering::Relaxed), 1, "{chat}");
-                assert!(!wal.exists(), "{chat}");
-                assert_eq!(reopened.current_rows(chat).unwrap(), rows, "{chat}");
-            }
-            reopened.close().unwrap();
-        }
-    }
-
-    #[test]
-    fn close_errors_remain_concrete_and_the_chat_keeps_its_fence() {
-        for close_all in [false, true] {
-            let root = tempfile::tempdir().unwrap();
-            let store = TranscriptLedgerStore::new(
+    fn managed_with_cache(root: &tempfile::TempDir, size: usize) -> Rc<TranscriptLedgerStore> {
+        Rc::new(
+            TranscriptLedgerStore::new_managed(
                 root.path().to_str().unwrap(),
-                TranscriptLedgerStoreOptions::default(),
+                TranscriptLedgerStoreOptions {
+                    connection_cache_size: Some(size),
+                    ..Default::default()
+                },
             )
-            .unwrap();
-            let statement = hold_statement(&store, "test");
-            let result = if close_all {
-                store.close()
-            } else {
-                store.close_chat("test")
-            };
-            drop(statement);
-            let error = result.unwrap_err();
-            let sqlite = error
-                .downcast_ref::<SqliteError>()
-                .expect("close returns its SQLite failure");
-            assert_eq!(sqlite.diagnostic_metadata().code, Some("SQLITE_BUSY"));
-            let fenced = store.read("test", |_| Ok(())).unwrap_err();
-            assert_eq!(
-                safe_fence_diagnostic(fenced.as_ref()).cause_code,
-                "SQLITE_BUSY"
-            );
-            store.close().unwrap();
-        }
-    }
-
-    #[test]
-    fn tlv5_l11_04_store_unit_01_attributes_an_eviction_close_failure_and_retries_that_handle_on_shutdown()
-     {
-        let root = tempfile::tempdir().unwrap();
-        let store = cache_of_one(&root);
-        let victim = initialize(&store, "evicted");
-        let statement = hold_statement(&store, "evicted");
-        let healthy = initialize(&store, "healthy");
-
-        assert_eq!(store.current_view("healthy").unwrap(), Some(healthy));
-        let error = store.current_view("evicted").unwrap_err();
-        assert_eq!(
-            safe_fence_diagnostic(error.as_ref()).cause_code,
-            "SQLITE_BUSY"
-        );
-        assert!(
-            store
-                .state
-                .borrow()
-                .connections
-                .failed_close
-                .contains_key("evicted")
-        );
-
-        // The pending statement proves that shutdown actually retries the old connection.
-        let retry = store.close().unwrap_err();
-        assert_eq!(
-            retry
-                .downcast_ref::<SqliteError>()
-                .unwrap()
-                .diagnostic_metadata()
-                .code,
-            Some("SQLITE_BUSY")
-        );
-        drop(statement);
-        store.close().unwrap();
-        assert!(store.state.borrow().connections.failed_close.is_empty());
-        assert_eq!(store.current_view("evicted").unwrap(), Some(victim));
-    }
-
-    #[test]
-    fn retries_an_evicted_handle_when_that_chat_is_explicitly_closed() {
-        let root = tempfile::tempdir().unwrap();
-        let store = cache_of_one(&root);
-        initialize(&store, "evicted");
-        let held = hold_statement(&store, "evicted");
-        let (attempts, _) = observe_checkpoints(&store, "evicted", "PASSIVE", Authorization::Allow);
-        let healthy = initialize(&store, "healthy");
-
-        assert_eq!(attempts.load(Ordering::Relaxed), 1);
-        assert!(store.current_view("evicted").is_err());
-        drop(held);
-        store.close_chat("evicted").unwrap();
-        assert_eq!(attempts.load(Ordering::Relaxed), 2);
-        store.close_chat("evicted").unwrap();
-        assert_eq!(attempts.load(Ordering::Relaxed), 2);
-        assert_eq!(store.current_view("healthy").unwrap(), Some(healthy));
+            .unwrap(),
+        )
     }
 
     #[tokio::test]
-    async fn does_not_delete_a_chat_directory_until_its_evicted_handle_closes() {
-        let root = tempfile::tempdir().unwrap();
-        let store = cache_of_one(&root);
-        initialize(&store, "evicted");
-        let held = hold_statement(&store, "evicted");
-        let (attempts, path) =
-            observe_checkpoints(&store, "evicted", "PASSIVE", Authorization::Allow);
-        let healthy = initialize(&store, "healthy");
+    async fn tlv5_test_07_ledger_eviction_and_close_return_connections_to_baseline() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let store = managed_with_cache(&root, 2);
+                for round in 0..4 {
+                    let chats = ["cached", "evicted", "new"].map(|role| format!("{role}-{round}"));
+                    let mut expected = Vec::new();
+                    for (index, chat) in chats.iter().enumerate() {
+                        if index == 2 {
+                            // Touching the first writer leaves the second least recently used.
+                            let touched = store.with_installed_pin_for_test(&chats[0], |store| {
+                                store.current_view(&chats[0])
+                            });
+                            assert!(touched.unwrap().is_some());
+                        }
+                        let pin = store.pin_chat_for_test(chat).await.unwrap();
+                        let view = initialize(&store, chat);
+                        let rows = store
+                            .append(chat, &view.view_id, &[notice_draft(chat)])
+                            .unwrap();
+                        let (checkpoints, database) =
+                            observe_checkpoints(&store, chat, "PASSIVE", Authorization::Allow);
+                        let wal = database.with_file_name("ledger.sqlite-wal");
+                        assert!(wal.exists(), "{chat}");
+                        drop(pin);
+                        expected.push((rows, checkpoints, wal));
+                    }
 
-        assert_eq!(attempts.load(Ordering::Relaxed), 1);
-        let error = store.delete_chat_unmanaged("evicted").unwrap_err();
-        assert_eq!(
-            error
-                .downcast_ref::<SqliteError>()
-                .unwrap()
-                .diagnostic_metadata()
-                .code,
-            Some("SQLITE_BUSY")
-        );
-        assert_eq!(attempts.load(Ordering::Relaxed), 2);
-        assert!(path.is_file());
-        assert_eq!(store.current_view("healthy").unwrap(), Some(healthy));
+                    // Three unpinned writers exceed the cache of two. The idle
+                    // trim retires exactly the least recently used one.
+                    let candidate = store.idle_eviction_candidate().unwrap();
+                    assert_eq!(candidate.chat_id(), chats[1]);
+                    store.evict_if_idle(&candidate).await.unwrap();
+                    assert!(store.idle_eviction_candidate().is_none());
+                    let (entries, failed_close) = {
+                        let state = store.state.borrow();
+                        let cache = &state.connections;
+                        (
+                            cache.entries.keys().cloned().collect::<Vec<_>>(),
+                            cache.failed_close.len(),
+                        )
+                    };
+                    assert_eq!(entries, [chats[0].clone(), chats[2].clone()]);
+                    assert_eq!(failed_close, 0);
+                    assert_eq!(expected[1].1.load(Ordering::Relaxed), 1);
+                    assert!(
+                        !expected[1].2.exists(),
+                        "evicted SQLite handle is still open"
+                    );
+                    assert_eq!(expected[0].1.load(Ordering::Relaxed), 0);
+                    assert_eq!(expected[2].1.load(Ordering::Relaxed), 0);
 
-        drop(held);
-        store.delete_chat_unmanaged("evicted").unwrap();
-        assert_eq!(attempts.load(Ordering::Relaxed), 3);
-        assert!(!root.path().join("evicted").exists());
-    }
+                    store.close_chat_for_test(&chats[0]).await.unwrap();
+                    assert_eq!(expected[0].1.load(Ordering::Relaxed), 1);
+                    assert!(
+                        !expected[0].2.exists(),
+                        "explicitly closed SQLite handle is still open"
+                    );
+                    assert_eq!(expected[2].1.load(Ordering::Relaxed), 0);
+                    store.close_chat_for_test(&chats[2]).await.unwrap();
+                    {
+                        let state = store.state.borrow();
+                        assert!(state.connections.entries.is_empty());
+                        assert!(state.connections.failed_close.is_empty());
+                    }
 
-    #[test]
-    fn read_fences_a_handoff_checkpoint_query_failure() {
-        let root = tempfile::tempdir().unwrap();
-        let store = cache_of_one(&root);
-        let view = initialize(&store, "failed");
-        store
-            .append("failed", &view.view_id, &[notice_draft("first")])
-            .unwrap();
-        let (attempts, _) = observe_checkpoints(&store, "failed", "FULL", Authorization::Deny);
-
-        let error = store.checkpoint_for_handoff("failed").unwrap_err();
-        assert_eq!(
-            safe_fence_diagnostic(error.as_ref()).cause_code,
-            "SQLITE_AUTH"
-        );
-        assert_eq!(attempts.load(Ordering::Relaxed), 1);
-        let healthy = initialize(&store, "healthy");
-        assert_eq!(store.current_view("healthy").unwrap(), Some(healthy));
-        assert!(store.current_rows("failed").is_err());
-        assert!(store.checkpoint_for_handoff("failed").is_err());
-        assert_eq!(attempts.load(Ordering::Relaxed), 1);
-    }
-
-    #[test]
-    fn rejects_an_incomplete_handoff_checkpoint_without_fencing_the_ledger() {
-        let root = tempfile::tempdir().unwrap();
-        let store = cache_of_one(&root);
-        let view = initialize(&store, "chat");
-        store
-            .append("chat", &view.view_id, &[notice_draft("first")])
-            .unwrap();
-        let (attempts, path) = observe_checkpoints(&store, "chat", "FULL", Authorization::Allow);
-        store
-            .read("chat", |entry| {
-                entry.db.busy_timeout(std::time::Duration::ZERO)?;
-                Ok(())
+                    let reopened = managed_with_cache(&root, 1);
+                    for (chat, (rows, checkpoints, wal)) in chats.iter().zip(expected) {
+                        assert_eq!(checkpoints.load(Ordering::Relaxed), 1, "{chat}");
+                        assert!(!wal.exists(), "{chat}");
+                        let reread = reopened
+                            .with_pin_for_test(chat, |pinned| pinned.current_rows(chat))
+                            .await
+                            .unwrap();
+                        assert_eq!(reread, rows, "{chat}");
+                    }
+                    reopened.close_for_test().await.unwrap();
+                }
+                store.close_for_test().await.unwrap();
             })
-            .unwrap();
-        let first = store.checkpoint_for_handoff("chat").unwrap();
-        assert_eq!(first.ordinal, 1);
-
-        let reader = Connection::open(path).unwrap();
-        reader.execute_batch("BEGIN").unwrap();
-        let count = || {
-            reader
-                .query_row("SELECT count(*) FROM transcript_rows", [], |row| {
-                    row.get::<_, i64>(0)
-                })
-                .unwrap()
-        };
-        assert_eq!(count(), 1);
-        store
-            .append("chat", &view.view_id, &[notice_draft("second")])
-            .unwrap();
-        assert_eq!(count(), 1);
-        let error = store.checkpoint_for_handoff("chat").unwrap_err();
-        assert!(
-            matches!(error.downcast_ref::<LedgerError>(), Some(LedgerError::IncompleteCheckpoint { busy_frames: 1, log_frames, checkpointed_frames }) if log_frames > checkpointed_frames)
-        );
-        assert_eq!(attempts.load(Ordering::Relaxed), 2);
-        assert_eq!(store.current_rows("chat").unwrap().len(), 2);
-        store
-            .append("chat", &view.view_id, &[notice_draft("third")])
-            .unwrap();
-
-        reader.execute_batch("ROLLBACK").unwrap();
-        let checkpoint = store.checkpoint_for_handoff("chat").unwrap();
-        assert_eq!(checkpoint.view_id, view.view_id);
-        assert_eq!(checkpoint.ordinal, 3);
-        assert_eq!(checkpoint.log_frames, checkpoint.checkpointed_frames);
-        assert_eq!(attempts.load(Ordering::Relaxed), 3);
-    }
-
-    #[test]
-    fn tlv5_l11_06_store_unit_01_does_not_fence_an_evicted_chat_after_a_passive_checkpoint_failure()
-    {
-        let root = tempfile::tempdir().unwrap();
-        let store = cache_of_one(&root);
-        let victim = initialize(&store, "evicted");
-        store
-            .append(
-                "evicted",
-                &victim.view_id,
-                &[notice_draft("before eviction")],
-            )
-            .unwrap();
-        let attempts = deny_passive_checkpoint(&store, "evicted");
-        let healthy = initialize(&store, "healthy");
-
-        assert_eq!(attempts.load(Ordering::Relaxed), 1);
-        assert_eq!(store.current_view("healthy").unwrap(), Some(healthy));
-        store
-            .append(
-                "evicted",
-                &victim.view_id,
-                &[notice_draft("after eviction")],
-            )
-            .unwrap();
-        let rows = store.current_rows("evicted").unwrap();
-        assert_eq!(rows.len(), 2);
-        for (i, message) in ["before eviction", "after eviction"]
-            .into_iter()
-            .enumerate()
-        {
-            let row = &rows[i];
-            assert_eq!((&row.view_id, row.ordinal), (&victim.view_id, i as u64 + 1));
-            assert!(
-                matches!(&row.data, LedgerRowData::Notice { message: actual, .. } if actual == message)
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn tlv5_l11_06_store_unit_02_completes_chat_deletion_after_a_passive_checkpoint_failure()
-    {
-        let root = tempfile::tempdir().unwrap();
-        let store = cache_of_one(&root);
-        initialize(&store, "deleted");
-        let attempts = deny_passive_checkpoint(&store, "deleted");
-
-        store.delete_chat_unmanaged("deleted").unwrap();
-        assert_eq!(attempts.load(Ordering::Relaxed), 1);
-        assert!(!root.path().join("deleted").exists());
+            .await;
     }
 }

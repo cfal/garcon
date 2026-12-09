@@ -165,7 +165,7 @@ mod tests {
         LocalSet::new().run_until(async {
             let workspace = tempfile::tempdir().unwrap();
             let root = workspace.path().to_str().unwrap();
-            let store = Rc::new(TranscriptLedgerStore::new(root, Default::default()).unwrap());
+            let store = Rc::new(TranscriptLedgerStore::new_managed(root, Default::default()).unwrap());
             let ledger = Rc::new(TranscriptLedgerService::new(store.clone(), Default::default()));
             let settings = SettingsStore::open(root, Default::default()).await.unwrap();
             let view = transcript_view_id("fixture-view").unwrap();
@@ -175,10 +175,11 @@ mod tests {
                     timestamp: "2026-01-01T00:00:00.000Z".into(), content: content.into(), questions: None,
                 }) },
             };
-            store.initialize_current_view("fixture", InitializeViewInput {
+            store.seed_view_for_test("fixture", InitializeViewInput {
                 view_id: Some(view.clone()), content_start_ordinal: 1,
                 rows: &[draft("keep this"), draft("do not resend this")],
-            }).unwrap();
+            }).await.unwrap();
+            let _pin = store.pin_chat_for_test("fixture").await.unwrap();
             let launch = CarryoverLaunchContext::new(ledger, settings, Rc::default(), Rc::default(), Rc::new(UnusedGeneration), Rc::new(|_, _, _, _| Ok(())));
             let outcome = launch.create_carried_context(CreateCarriedContextInput {
                 on_compaction_started: None, chat_id: "fixture", agent_id: "codex", executor_id: None,

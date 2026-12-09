@@ -82,7 +82,7 @@ impl Eligibility {
 }
 
 struct Attempt {
-    key: Option<LedgerKey>,
+    key: LedgerKey,
     eligibility: Eligibility,
     cancellation: CancellationToken,
 }
@@ -104,24 +104,7 @@ impl NativeTranscriptActivity {
         }))
     }
     fn begin_activation(&self, chat_id: &str) {
-        let store = &self.0.options.store;
-        if !store.uses_managed_residency() {
-            let activity = self.0.clone();
-            let Some((attempt, probe)) =
-                activity.admit(chat_id, None, activity.read_eligibility(chat_id))
-            else {
-                return;
-            };
-            let deadline = Instant::now() + PROBE_TIMEOUT;
-            let chat_id = chat_id.to_owned();
-            tokio::task::spawn_local(async move {
-                activity
-                    .finish_check(&chat_id, attempt, probe, deadline)
-                    .await;
-            });
-            return;
-        }
-        let Ok(key) = store.capture_chat_key(chat_id) else {
+        let Ok(key) = self.0.options.store.capture_chat_key(chat_id) else {
             return;
         };
         let chat_id = chat_id.to_owned();
@@ -139,11 +122,7 @@ impl NativeActivityCheck for NativeTranscriptActivity {
     }
 
     fn schedule_activation_check(self: Rc<Self>, chat_id: String) {
-        if self.0.options.store.uses_managed_residency() {
-            self.begin_activation(&chat_id);
-        } else {
-            tokio::task::spawn_local(async move { self.begin_activation(&chat_id) });
-        }
+        self.begin_activation(&chat_id);
     }
 }
 
@@ -165,7 +144,7 @@ impl Activity {
                 return;
             }
         };
-        if let Some((attempt, probe)) = self.admit(chat_id, Some(key), eligible) {
+        if let Some((attempt, probe)) = self.admit(chat_id, key, eligible) {
             self.finish_check(chat_id, attempt, probe, deadline).await;
         }
     }
@@ -173,7 +152,7 @@ impl Activity {
     fn admit(
         &self,
         chat_id: &str,
-        key: Option<LedgerKey>,
+        key: LedgerKey,
         eligible: ExecutorResult<Option<(Eligibility, Rc<dyn AgentNativeActivityProbe>)>>,
     ) -> Option<(Rc<Attempt>, Rc<dyn AgentNativeActivityProbe>)> {
         let (eligibility, probe) = match eligible {
@@ -336,15 +315,11 @@ impl Activity {
             );
             return Ok(());
         };
-        let current = if let Some(key) = attempt.key.as_ref() {
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => return Ok(()),
-                () = sleep_until(deadline) => return Ok(()),
-                current = self.eligibility(chat_id, key) => current?,
-            }
-        } else {
-            self.read_eligibility(chat_id)?
+        let current = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Ok(()),
+            () = sleep_until(deadline) => return Ok(()),
+            current = self.eligibility(chat_id, &attempt.key) => current?,
         };
         let Some((current, _)) = current else {
             return Ok(());
@@ -502,13 +477,24 @@ mod tests {
         let notices = Rc::new(RefCell::new(Vec::new()));
         let (send, probes) = mpsc::unbounded_channel();
         let probe: Rc<dyn AgentNativeActivityProbe> = Rc::new(Probe(send));
+        let ledgers = directory.path().join("ledgers");
+        TranscriptLedgerStore::seed_on_disk_for_test(
+            &ledgers.to_string_lossy(),
+            Default::default(),
+            CHAT,
+            garcon_ledger::store::InitializeViewInput {
+                view_id: Some(transcript_view_id("view").unwrap()),
+                content_start_ordinal: 1,
+                rows: &[],
+            },
+        )
+        .await
+        .unwrap();
         let store = Rc::new(
-            TranscriptLedgerStore::new(
-                &directory.path().join("ledgers").to_string_lossy(),
-                Default::default(),
-            )
-            .unwrap(),
+            TranscriptLedgerStore::new_managed(&ledgers.to_string_lossy(), Default::default())
+                .unwrap(),
         );
+        store.register_chat_key(CHAT).unwrap();
         let service = NativeTranscriptActivity::new(NativeTranscriptActivityOptions {
             registry: registry.clone(),
             store,

@@ -34,10 +34,10 @@ struct Adoption {
 impl TranscriptSearchAdoption for Adoption {
     async fn ensure(
         &self,
-        chat_id: &str,
-        _: Option<&LedgerKey>,
+        key: &LedgerKey,
         signal: &CancellationToken,
     ) -> ExecutorResult<TranscriptView> {
+        let chat_id = key.chat_id();
         self.calls.borrow_mut().push(chat_id.into());
         self.started.notify_one();
         tokio::select! {
@@ -49,7 +49,7 @@ impl TranscriptSearchAdoption for Adoption {
                         code: Some("EXECUTOR_UNAVAILABLE".into()),
                     }.into());
                 }
-                Ok(seed(&self.store, chat_id, &[message("syntheticmarker legacy")]))
+                Ok(seed(&self.store, chat_id, &[message("syntheticmarker legacy")]).await)
             },
             () = signal.cancelled() => Err(NamedError { name: "AbortError".into(), message: "Aborted".into(), code: None }.into()),
         }
@@ -66,17 +66,10 @@ struct Fixture {
 
 impl Fixture {
     fn new(ids: &[&str]) -> Self {
-        Self::with_store(ids, TranscriptLedgerStore::new)
-    }
-
-    fn with_store(
-        ids: &[&str],
-        open: fn(&str, TranscriptLedgerStoreOptions) -> ExecutorResult<TranscriptLedgerStore>,
-    ) -> Self {
         let workspace = tempfile::tempdir().unwrap();
         let activities = Rc::<ActivityTracker>::default();
         let store = Rc::new(
-            open(
+            TranscriptLedgerStore::new_managed(
                 workspace.path().join("ledgers").to_str().unwrap(),
                 TranscriptLedgerStoreOptions {
                     activity_tracker: Some(activities.clone()),
@@ -85,6 +78,9 @@ impl Fixture {
             )
             .unwrap(),
         );
+        for id in ids {
+            store.register_chat_key(id).unwrap();
+        }
         let ledger = Rc::new(TranscriptLedgerService::new(
             store.clone(),
             Default::default(),
@@ -168,9 +164,13 @@ fn message(content: &str) -> LedgerRowDraft {
     }
 }
 
-fn seed(store: &TranscriptLedgerStore, chat_id: &str, rows: &[LedgerRowDraft]) -> TranscriptView {
+async fn seed(
+    store: &Rc<TranscriptLedgerStore>,
+    chat_id: &str,
+    rows: &[LedgerRowDraft],
+) -> TranscriptView {
     store
-        .initialize_current_view(
+        .seed_view_for_test(
             chat_id,
             InitializeViewInput {
                 view_id: Some(transcript_view_id(&format!("view-{chat_id}")).unwrap()),
@@ -178,11 +178,14 @@ fn seed(store: &TranscriptLedgerStore, chat_id: &str, rows: &[LedgerRowDraft]) -
                 rows,
             },
         )
+        .await
         .unwrap()
 }
 
-#[test]
-fn does_not_index_preamble_application_notices_or_their_titles() {
+#[tokio::test]
+async fn does_not_index_preamble_application_notices_or_their_titles() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
     let fixture = Fixture::new(&["first"]);
     seed(
         &fixture.store,
@@ -202,80 +205,103 @@ fn does_not_index_preamble_application_notices_or_their_titles() {
             },
             message("Synthetic visible answer"),
         ],
-    );
-    let rows = searchable_rows(fixture.store.current_rows("first").unwrap());
+    )
+    .await;
+    let rows = searchable_rows(fixture.store.with_pin_for_test("first", |pinned| pinned.current_rows("first")).await.unwrap());
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].ordinal, 2);
     assert_eq!(rows[0].row.body, "Synthetic visible answer");
+})
+        .await;
 }
 
 #[tokio::test]
 async fn tlv5_adopt_05_preserves_quarantine_in_frozen_history_but_not_context_search_or_preview() {
-    use garcon_ledger::projection::{frozen_conversation_drafts, preview_messages};
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            use garcon_ledger::projection::{frozen_conversation_drafts, preview_messages};
 
-    let fixture = Fixture::new(&["first"]);
-    let quarantine = LedgerRowDraft {
-        at: AT.into(),
-        provider_meta: None,
-        data: LedgerRowData::Notice {
-            message: "Some earlier chat history could not be migrated.".into(),
-            detail: LedgerNoticeDetail::Other(
-                json!({
-                    "type": "carryover-migration-quarantine",
-                    "artifactId": "synthetic-artifact",
-                    "errorCode": "CARRYOVER_PARSE_FAILED",
-                })
-                .into(),
-            ),
-        },
-    };
-    let view = seed(
-        &fixture.store,
-        "first",
-        &[
-            message("Synthetic visible answer"),
-            LedgerRowDraft {
+            let fixture = Fixture::new(&["first"]);
+            let quarantine = LedgerRowDraft {
                 at: AT.into(),
                 provider_meta: None,
                 data: LedgerRowData::Notice {
-                    message: "Ordinary durable notice".into(),
-                    detail: LedgerNoticeDetail::Other(json!({"type": "ordinary-notice"}).into()),
+                    message: "Some earlier chat history could not be migrated.".into(),
+                    detail: LedgerNoticeDetail::Other(
+                        json!({
+                            "type": "carryover-migration-quarantine",
+                            "artifactId": "synthetic-artifact",
+                            "errorCode": "CARRYOVER_PARSE_FAILED",
+                        })
+                        .into(),
+                    ),
                 },
-            },
-            quarantine.clone(),
-        ],
-    );
-    let rows = fixture.store.current_rows("first").unwrap();
-    let frozen = frozen_conversation_drafts(&rows);
-    assert_eq!(frozen.len(), 2);
-    assert_eq!(frozen[0].data, rows[0].data);
-    assert_eq!(frozen[1].data, quarantine.data);
+            };
+            let view = seed(
+                &fixture.store,
+                "first",
+                &[
+                    message("Synthetic visible answer"),
+                    LedgerRowDraft {
+                        at: AT.into(),
+                        provider_meta: None,
+                        data: LedgerRowData::Notice {
+                            message: "Ordinary durable notice".into(),
+                            detail: LedgerNoticeDetail::Other(
+                                json!({"type": "ordinary-notice"}).into(),
+                            ),
+                        },
+                    },
+                    quarantine.clone(),
+                ],
+            )
+            .await;
+            let rows = fixture
+                .store
+                .with_pin_for_test("first", |pinned| pinned.current_rows("first"))
+                .await
+                .unwrap();
+            let frozen = frozen_conversation_drafts(&rows);
+            assert_eq!(frozen.len(), 2);
+            assert_eq!(frozen[0].data, rows[0].data);
+            assert_eq!(frozen[1].data, quarantine.data);
 
-    let context = fixture
-        .controller
-        .deps
-        .ledger
-        .carryover_messages("first", &Default::default(), None)
-        .await
-        .unwrap();
-    let LedgerRowData::ProviderRow { message: answer } = &rows[0].data else {
-        panic!("Expected a provider answer");
-    };
-    assert_eq!(context.as_slice(), std::slice::from_ref(answer));
+            let _pin = fixture.store.pin_chat_for_test("first").await.unwrap();
+            let context = fixture
+                .controller
+                .deps
+                .ledger
+                .carryover_messages("first", &Default::default(), None)
+                .await
+                .unwrap();
+            let LedgerRowData::ProviderRow { message: answer } = &rows[0].data else {
+                panic!("Expected a provider answer");
+            };
+            assert_eq!(context.as_slice(), std::slice::from_ref(answer));
 
-    let edges = fixture.store.preview_edges("first", &view.view_id).unwrap();
-    let preview = preview_messages(&edges).unwrap();
-    assert_eq!(&preview.first, answer);
-    assert_eq!(&preview.last, answer);
+            let edges = fixture
+                .store
+                .with_pin_for_test("first", |pinned| {
+                    pinned.preview_edges("first", &view.view_id)
+                })
+                .await
+                .unwrap();
+            let preview = preview_messages(&edges).unwrap();
+            assert_eq!(&preview.first, answer);
+            assert_eq!(&preview.last, answer);
 
-    let search = searchable_rows(rows);
-    assert_eq!(search.len(), 1);
-    assert_eq!(search[0].ordinal, 1);
-    assert_eq!(search[0].row.body, "Synthetic visible answer");
+            let search = searchable_rows(rows);
+            assert_eq!(search.len(), 1);
+            assert_eq!(search[0].ordinal, 1);
+            assert_eq!(search[0].row.body, "Synthetic visible answer");
+        })
+        .await;
 }
 
-#[test]
-fn keeps_discovery_inter_agent_and_cli_audit_rows_out_of_search() {
+#[tokio::test]
+async fn keeps_discovery_inter_agent_and_cli_audit_rows_out_of_search() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
     let f = Fixture::new(&["first"]);
     let mut drafts = vec![message("Synthetic repeated answer")];
     drafts.extend([
@@ -320,8 +346,8 @@ fn keeps_discovery_inter_agent_and_cli_audit_rows_out_of_search() {
         },
     });
     drafts.push(message("Synthetic repeated answer"));
-    seed(&f.store, "first", &drafts);
-    let searchable = searchable_rows(f.store.current_rows("first").unwrap());
+    seed(&f.store, "first", &drafts).await;
+    let searchable = searchable_rows(f.store.with_pin_for_test("first", |pinned| pinned.current_rows("first")).await.unwrap());
     assert_eq!(
         searchable
             .iter()
@@ -332,6 +358,8 @@ fn keeps_discovery_inter_agent_and_cli_audit_rows_out_of_search() {
             (13, "Synthetic repeated answer")
         ]
     );
+})
+        .await;
 }
 
 #[tokio::test]
@@ -341,7 +369,7 @@ async fn startup_backfills_sequentially_without_query_side_adoption_and_only_ind
         .run_until(async {
             tokio::time::timeout(Duration::from_secs(15), async {
                 let f = Fixture::new(&["first", "legacy"]);
-                let first = seed(&f.store, "first", &[message("syntheticmarker first")]);
+                let first = seed(&f.store, "first", &[message("syntheticmarker first")]).await;
                 f.controller.initialize(true).await.unwrap();
                 f.adoption.started.notified().await;
                 let before = f
@@ -443,7 +471,7 @@ async fn search_http_keeps_healthy_hits_when_managed_ledger_views_are_unavailabl
     LocalSet::new()
         .run_until(async {
             tokio::time::timeout(Duration::from_secs(15), async {
-                let f = Fixture::with_store(&CHATS, TranscriptLedgerStore::new_managed);
+                let f = Fixture::new(&CHATS);
                 let registry = ChatRegistry::open(f._workspace.path()).await.unwrap();
                 for chat in CHATS {
                     registry
@@ -606,18 +634,21 @@ async fn append_uses_the_committed_frontier_and_reopen_reuses_the_durable_index(
         .run_until(async {
             tokio::time::timeout(Duration::from_secs(15), async {
                 let f = Fixture::new(&["first"]);
-                let initial = seed(&f.store, "first", &[message("syntheticmarker first")]);
+                let initial = seed(&f.store, "first", &[message("syntheticmarker first")]).await;
                 f.controller.start().await.unwrap();
                 let resync = f.controller.resync_tail.borrow().clone().unwrap();
                 resync.wait().await;
                 for suffix in ["second", "third"] {
                     let rows = f
                         .store
-                        .append(
-                            "first",
-                            &initial.view_id,
-                            &[message(&format!("syntheticmarker {suffix}"))],
-                        )
+                        .with_pin_for_test("first", |pinned| {
+                            pinned.append(
+                                "first",
+                                &initial.view_id,
+                                &[message(&format!("syntheticmarker {suffix}"))],
+                            )
+                        })
+                        .await
                         .unwrap();
                     f.controller.on_commit(&TranscriptCommitEvent::Rows {
                         chat_id: "first".into(),
@@ -700,7 +731,8 @@ async fn sequential_appends_remain_linear_in_appended_rows() {
                         &(1..=prefix_rows)
                             .map(|ordinal| message(&format!("Synthetic prefix {ordinal}")))
                             .collect::<Vec<_>>(),
-                    );
+                    )
+                    .await;
                     f.controller.start().await.unwrap();
                     let index = rusqlite::Connection::open_with_flags(
                         f._workspace
@@ -741,7 +773,13 @@ async fn sequential_appends_remain_linear_in_appended_rows() {
                         let rows = (0..APPENDED)
                             .map(|index| message(&format!("Synthetic suffix {round} {index}")))
                             .collect::<Vec<_>>();
-                        let rows = f.store.append("linear", &view.view_id, &rows).unwrap();
+                        let rows = f
+                            .store
+                            .with_pin_for_test("linear", |pinned| {
+                                pinned.append("linear", &view.view_id, &rows)
+                            })
+                            .await
+                            .unwrap();
                         f.controller.on_commit(&TranscriptCommitEvent::Rows {
                             chat_id: "linear".into(),
                             view_id: view.view_id.clone(),
@@ -891,7 +929,9 @@ async fn readiness_retries_failed_adoption_after_the_outstanding_attempt_settles
                 let result = f.search(&[TARGET], None).await.unwrap();
                 assert_eq!(result.index.failed_chat_count, 0);
                 assert_eq!(result.results[0].chat_id, TARGET);
-                f.controller.source_available(TARGET, None).await;
+                f.controller
+                    .source_available(TARGET, &f.store.capture_chat_key(TARGET).unwrap())
+                    .await;
                 assert_eq!(f.adoption.calls.borrow().len(), 2);
                 f.controller.close(CLOSE_TIMEOUT).await.unwrap();
             })
@@ -935,9 +975,10 @@ async fn search_catalog(case: SearchCase, state: &str, phases: &mut WatchdogPhas
             message("syntheticmarker bravo"),
             message("unrelated text"),
         ],
-    );
+    )
+    .await;
     phases.enter("seed second ledger (cold open and initial rows)");
-    seed(&f.store, "second", &[message("syntheticmarker charlie")]);
+    seed(&f.store, "second", &[message("syntheticmarker charlie")]).await;
     let signal = CancellationToken::new();
     match state {
         "closed" => {

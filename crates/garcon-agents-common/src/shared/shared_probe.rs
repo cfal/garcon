@@ -37,6 +37,15 @@ impl<T> Clone for SharedProbe<T> {
     }
 }
 
+#[cfg(feature = "test-support")]
+impl<T> SharedProbe<T> {
+    /// Counts the live handles to this probe: its in-flight entry and each
+    /// caller still waiting on it.
+    pub fn handles(&self) -> usize {
+        self.0.strong_count().unwrap_or_default()
+    }
+}
+
 impl<T: Clone> Future for SharedProbe<T> {
     type Output = ExecutorResult<T>;
 

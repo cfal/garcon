@@ -1,11 +1,9 @@
-//! The failure `Bun.spawn` reports for an executable it cannot find.
+//! The failure reported for a provider executable that cannot be launched.
 //!
-//! No TypeScript file is ported here. The original starts every provider CLI
-//! through Bun, so the text of a failed launch is Bun's and reaches users
-//! through auth labels, discovery errors, and run failures. The behavior is
-//! the one Bun 1.4.3 showed on Linux as an unprivileged user;
-//! `tests/spawn_failure_oracle.rs` replays the same launches against this
-//! module.
+//! The text of a failed launch reaches users through auth labels, discovery
+//! errors, and run failures. `tests/integration/spawn_failure_oracle.rs` pins the rules
+//! below on synthetic Unix PATH layouts, run as an unprivileged user, with the
+//! expected codes and messages in `tests/cases/spawn-failure/matrix.jsonl`.
 //!
 //! - A name without a separator is searched on PATH as `which` searches it,
 //!   before the working directory is entered. A failed search is `ENOENT`
@@ -29,8 +27,8 @@ struct LaunchDiagnostic {
 }
 
 /// The failure to report for a process that could not be started with
-/// `binary`: the one Bun reports for an executable it cannot find or run, or
-/// `error` unchanged. A translated error keeps the original OS error as its source.
+/// `binary`: the module's diagnostic for an executable it cannot find or run,
+/// or `error` unchanged. A translated error keeps the original OS error as its source.
 pub fn spawn_failure(binary: impl AsRef<OsStr>, error: io::Error) -> io::Error {
     let path = std::env::var_os("PATH");
     spawn_failure_in(binary, path.as_deref(), error)

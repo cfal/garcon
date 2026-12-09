@@ -70,14 +70,9 @@ impl AcceptedInputTranscriptPort for RegisteredInputTranscript {
         if !self.chats.has_chat(chat_id) {
             return Ok(false);
         }
-        let _pin = if self.service.has_managed_lifecycle() {
-            let key = self.service.capture_chat_key(chat_id)?;
-            let Some(pin) = self.service.probe_existing_pinned(&key).await? else {
-                return Ok(false);
-            };
-            Some(pin)
-        } else {
-            None
+        let key = self.service.capture_chat_key(chat_id)?;
+        let Some(_pin) = self.service.probe_existing_pinned(&key).await? else {
+            return Ok(false);
         };
         let Some(current) = self.store.existing_current_view(chat_id)? else {
             return Ok(false);
@@ -99,15 +94,9 @@ impl AcceptedInputTranscriptPort for RegisteredInputTranscript {
                 &format!("chat:{chat_id}"),
                 || async {
                     self.require_chat(chat_id)?;
-                    let key = self.service.capture_chat_key_if_managed(chat_id)?;
-                    let view = match &key {
-                        Some(key) => self.adoption.ensure(key, None).await?,
-                        None => self.adoption.ensure_unmanaged(chat_id, None).await?,
-                    };
-                    let _pin = self
-                        .service
-                        .ensure_open_pinned_if_managed(key.as_ref())
-                        .await?;
+                    let key = self.service.capture_chat_key(chat_id)?;
+                    let view = self.adoption.ensure(&key, None).await?;
+                    let _pin = self.service.ensure_open_pinned(&key).await?;
                     self.validate(chat_id, identified.options)?;
                     self.commit(chat_id, message, identified.options, view.view_id, false)
                         .map(|result| AcceptedInputTranscriptResult {

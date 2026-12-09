@@ -51,7 +51,20 @@ pub struct PullRequestReviewsDeps {
 pub struct PreparedPullRequestReviews(Option<Rc<ReviewStorage>>);
 
 pub async fn prepare_reviews(workspace: &Path, now_ms: i64) -> PreparedPullRequestReviews {
-    let store = match ReviewStorage::open(workspace, now_ms).await {
+    prepared_reviews(ReviewStorage::open(workspace, now_ms).await)
+}
+
+#[cfg(test)]
+pub async fn prepare_reviews_with_test_options(
+    workspace: &Path,
+    now_ms: i64,
+    options: garcon_stores::pull_request_reviews::store::ReviewStoreTestOptions,
+) -> PreparedPullRequestReviews {
+    prepared_reviews(ReviewStorage::open_with_test_options(workspace, now_ms, options).await)
+}
+
+fn prepared_reviews(opened: ExecutorResult<Rc<ReviewStorage>>) -> PreparedPullRequestReviews {
+    let store = match opened {
         Ok(store) => Some(store),
         Err(error) => {
             create_logger("pull-request-reviews").warn(&format!(

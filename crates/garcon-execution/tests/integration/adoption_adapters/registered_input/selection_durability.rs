@@ -117,7 +117,7 @@ async fn check_interleaving(uncertain: bool, kind: AdmissionKind) {
         barrier: RefCell::default(),
         uncertain,
     });
-    let (root, mut adapter, _) = fixture_with_registry(
+    let (root, mut adapter, _, _pin) = fixture_with_registry(
         "queued",
         None,
         ChatRegistryOptions {

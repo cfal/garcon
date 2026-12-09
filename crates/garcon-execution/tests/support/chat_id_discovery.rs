@@ -32,11 +32,12 @@ async fn exercise_discovery() {
     let (execution, ports) = fixture("control-unsupported");
     let root = tempfile::tempdir().unwrap();
     let store = Rc::new(
-        TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default()).unwrap(),
+        TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default())
+            .unwrap(),
     );
     let view = transcript_view_id(VIEW).unwrap();
     store
-        .initialize_current_view(
+        .seed_view_for_test(
             CHAT,
             InitializeViewInput {
                 view_id: Some(view.clone()),
@@ -44,6 +45,7 @@ async fn exercise_discovery() {
                 rows: &[],
             },
         )
+        .await
         .unwrap();
     let service = Rc::new(TranscriptLedgerService::new(
         store.clone(),
@@ -83,7 +85,13 @@ async fn exercise_discovery() {
         .unwrap();
     assert!(execution.owns_execution(CHAT));
     assert_eq!(*ports.effects.borrow(), [json!(["steer"])]);
-    assert!(store.current_rows(CHAT).unwrap().is_empty());
+    assert!(
+        store
+            .with_pin_for_test(CHAT, |pinned| pinned.current_rows(CHAT))
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     execution
         .on_agent_turn_terminal(
@@ -105,7 +113,10 @@ async fn exercise_discovery() {
         effects,
         [json!(["steer"]), json!(["run", disclosure, fallback, VIEW])]
     );
-    let rows = store.current_rows(CHAT).unwrap();
+    let rows = store
+        .with_pin_for_test(CHAT, |pinned| pinned.current_rows(CHAT))
+        .await
+        .unwrap();
     assert!(
         matches!(rows.as_slice(), [row] if matches!(&row.data, LedgerRowData::Notice { detail, .. }
             if serde_json::to_value(detail).unwrap()["type"] == "chat-id-disclosure")),

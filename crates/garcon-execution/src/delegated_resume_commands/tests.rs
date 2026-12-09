@@ -39,14 +39,7 @@ impl TranscriptViewAdoption for Adopter {
         key: &'a garcon_ledger::store::LedgerKey,
         signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, ExecutionOperationResult<TranscriptView>> {
-        self.ensure_unmanaged(key.chat_id(), signal)
-    }
-
-    fn ensure_unmanaged<'a>(
-        &'a self,
-        chat: &'a str,
-        signal: Option<TranscriptReadSignal<'a>>,
-    ) -> LocalBoxFuture<'a, ExecutionOperationResult<TranscriptView>> {
+        let chat = key.chat_id();
         Box::pin(async move {
             assert_eq!(chat, CHILD);
             self.calls.set(self.calls.get() + 1);
@@ -85,6 +78,7 @@ async fn fixture(
     Rc<TranscriptLedgerStore>,
     Rc<Adopter>,
     TranscriptViewId,
+    garcon_ledger::store::LedgerPin,
 ) {
     let chats = ChatRegistry::open(path).await.unwrap();
     for id in [PARENT, CHILD] {
@@ -103,8 +97,11 @@ async fn fixture(
         }
         chats.add_chat(entry).unwrap();
     }
-    let transcripts =
-        Rc::new(TranscriptLedgerStore::new(path.to_str().unwrap(), Default::default()).unwrap());
+    let transcripts = Rc::new(
+        TranscriptLedgerStore::new_managed(path.to_str().unwrap(), Default::default()).unwrap(),
+    );
+    transcripts.register_chat_key(CHILD).unwrap();
+    let pin = transcripts.pin_chat_for_test(PARENT).await.unwrap();
     let parent = transcripts
         .initialize_current_view(
             PARENT,
@@ -128,7 +125,7 @@ async fn fixture(
         now: Rc::new(|| 0.0),
         tasks: Default::default(),
     };
-    (support, transcripts, adoption, parent.view_id)
+    (support, transcripts, adoption, parent.view_id, pin)
 }
 
 fn request(view: &TranscriptViewId) -> AgentResumeRequest<'_> {
@@ -147,13 +144,13 @@ async fn rejects_unauthorized_or_stale_resume_before_adoption() {
     LocalSet::new().run_until(async {
         for (delegated, expected) in [(false, ErrorCode::AGENT_RESUME_NOT_DELEGATED), (true, ErrorCode::STALE_TRANSCRIPT_VIEW)] {
             let root = tempfile::tempdir().unwrap();
-            let (support, transcripts, adoption, _) = fixture(root.path(), delegated, Adoption::Current).await;
+            let (support, transcripts, adoption, _, _pin) = fixture(root.path(), delegated, Adoption::Current).await;
             let stale = transcript_view_id(CHILD_VIEW).unwrap();
             let result = prepare_resume(&support, &transcripts, request(&stale), &CancellationToken::new()).await;
             let failure = resume_failure(result.unwrap_err());
             assert!(matches!(failure.kind, AgentResumeFailureKind::DomainOrValidation(code) if code == expected));
             assert_eq!(adoption.calls.get(), 0);
-            assert!(transcripts.existing_current_view(CHILD).unwrap().is_none());
+            assert!(transcripts.probe_current_view_for_test(CHILD).await.unwrap().is_none());
         }
     }).await;
 }
@@ -162,7 +159,7 @@ async fn rejects_unauthorized_or_stale_resume_before_adoption() {
 async fn resumes_with_only_the_childs_adopted_view_and_exact_direct_input() {
     LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
-        let (support, transcripts, adoption, view) = fixture(root.path(), true, Adoption::Current).await;
+        let (support, transcripts, adoption, view, _pin) = fixture(root.path(), true, Adoption::Current).await;
         let prepared = prepare_resume(&support, &transcripts, request(&view), &CancellationToken::new()).await.unwrap();
         assert_eq!(serde_json::to_value(prepared).unwrap(), json!({
             "chatId": CHILD, "transcriptViewId": CHILD_VIEW, "command": "Fixture follow-up.", "images": [],
@@ -176,7 +173,7 @@ async fn resumes_with_only_the_childs_adopted_view_and_exact_direct_input() {
 async fn distinguishes_failed_and_cancelled_adoption_from_shared_admission_errors() {
     LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
-        let (support, transcripts, _, view) = fixture(root.path(), true, Adoption::Unavailable).await;
+        let (support, transcripts, _, view, _pin) = fixture(root.path(), true, Adoption::Unavailable).await;
         let error = prepare_resume(&support, &transcripts, request(&view), &CancellationToken::new()).await.unwrap_err();
         let failure = resume_failure(error);
         assert!(matches!(failure.kind, AgentResumeFailureKind::Preparation));
@@ -184,7 +181,7 @@ async fn distinguishes_failed_and_cancelled_adoption_from_shared_admission_error
         assert_eq!(failure.cause.source().unwrap().to_string(), "fixture history unavailable");
 
         let root = tempfile::tempdir().unwrap();
-        let (support, transcripts, adoption, view) = fixture(root.path(), true, Adoption::WaitForAbort).await;
+        let (support, transcripts, adoption, view, _pin) = fixture(root.path(), true, Adoption::WaitForAbort).await;
         let parent_key = format!("chat:{PARENT}");
         let child_key = format!("chat:{CHILD}");
         let keys = [parent_key.as_str(), child_key.as_str()];
@@ -194,7 +191,7 @@ async fn distinguishes_failed_and_cancelled_adoption_from_shared_admission_error
             let stop = async { adoption.entered.notified().await; signal.cancel(); };
             let (result, ()) = tokio::join!(work, stop);
             assert!(result.unwrap_err().is::<LockAborted>());
-            assert!(transcripts.existing_current_view(CHILD).unwrap().is_none());
+            assert!(transcripts.probe_current_view_for_test(CHILD).await.unwrap().is_none());
             support.chat_mutation_lock.run_exclusive_many(&keys, || async {}).await;
         }).await.unwrap();
 

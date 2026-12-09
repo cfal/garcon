@@ -460,4 +460,61 @@ mod tests {
             1
         );
     }
+
+    #[tokio::test]
+    async fn index_reads_and_page_stats_hold_page_custody() {
+        let workspace = tempfile::tempdir().unwrap();
+        let store = CarryOverTranscriptStore::new(workspace.path(), Default::default());
+        store.initialize().await.unwrap();
+        let id = "11111111-1111-4111-8111-111111111111";
+        let prepared = store
+            .prepare_segment(PrepareCarryOverSegmentRequest {
+                operation_id: "synthetic",
+                id,
+                seed_sanitation: SeedSanitationOutcome::NotApplicable,
+                messages: vec![ChatMessage::User(UserMessage {
+                    timestamp: "2026-01-01T00:00:00.000Z".into(),
+                    content: "Synthetic ask".into(),
+                    images: None,
+                    metadata: None,
+                    presentation: None,
+                })],
+                signal: None,
+            })
+            .await
+            .unwrap();
+        prepared.commit().await.unwrap();
+        let reference = CarryOverSegmentRef {
+            id: id.into(),
+            agent_id: "synthetic-agent".into(),
+            model: String::new(),
+            captured_at: "1970-01-01T00:00:00.000Z".into(),
+            stored_message_count: 1,
+            visible_message_count: 1,
+            trailing_handoff: None,
+        };
+
+        store.remove_cached(id);
+        let rename = store.0.page_handles.clone().write_owned().await;
+        let mut index = Box::pin(store.read_index(id));
+        assert!(futures::poll!(&mut index).is_pending());
+        drop(rename);
+        index.await.unwrap();
+        let rename = store.0.page_handles.clone().write_owned().await;
+        let mut stats = Box::pin(store.assert_available(std::slice::from_ref(&reference), None));
+        assert!(futures::poll!(&mut stats).is_pending());
+        drop(rename);
+        stats.await.unwrap();
+
+        store.drain_page_reads().await;
+        assert!(
+            store
+                .assert_available(std::slice::from_ref(&reference), None)
+                .await
+                .unwrap_err()
+                .is::<LockAborted>()
+        );
+        store.remove_cached(id);
+        assert!(store.read_index(id).await.unwrap_err().is::<LockAborted>());
+    }
 }

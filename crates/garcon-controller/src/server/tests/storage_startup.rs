@@ -78,7 +78,7 @@ async fn startup_repair_gate_belongs_to_the_controller_being_started() {
             let other_root = tempfile::tempdir().unwrap();
             let (release, hold) = oneshot::channel();
             let mut resources = ControllerResources::default();
-            resources.startup_observer.repair = Some(hold);
+            resources.test.metadata_repair_gate = Some(hold);
 
             let other = Controller::start_without_local(config(other_root.path()))
                 .await
@@ -113,11 +113,11 @@ async fn failed_chat_surface_start_drains_metadata_before_releasing_the_lease() 
             let (resume, wait) = oneshot::channel();
             let (closed, reached) = oneshot::channel();
             let mut resources = ControllerResources::default();
-            resources.startup_observer.metadata_close = Some(StartupMetadataCloseGate {
+            resources.test.chat_surface.metadata_close = Some(StartupMetadataCloseGate {
                 resume: wait,
                 closed,
             });
-            let outer_cleanup = resources.closed.clone();
+            let outer_cleanup = resources.test.closed.clone();
 
             let other_root = tempfile::tempdir().unwrap();
             let other = Controller::start_with_resources(
@@ -196,8 +196,8 @@ async fn dropped_or_failed_setup_drops_both_startup_gates() {
                 let (resume, wait) = oneshot::channel();
                 let (closed, mut reached) = oneshot::channel();
                 let mut resources = ControllerResources::default();
-                resources.startup_observer.repair = Some(repair);
-                resources.startup_observer.metadata_close = Some(StartupMetadataCloseGate {
+                resources.test.metadata_repair_gate = Some(repair);
+                resources.test.chat_surface.metadata_close = Some(StartupMetadataCloseGate {
                     resume: wait,
                     closed,
                 });

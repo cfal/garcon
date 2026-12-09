@@ -22,7 +22,6 @@ mod scheduled_start;
 mod storage_decision_gate;
 mod tickets;
 mod transcript_publication;
-mod unmanaged_read_paths;
 
 use std::{
     cell::{Cell, RefCell},
@@ -86,7 +85,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{config::ServerConfig, test_support::WatchdogPhases};
 
-use super::{Controller, ControllerResources, bind_listener, config};
+use super::{Controller, ControllerResources, ControllerTestHooks, bind_listener, config};
 use provider::{AGENT, Local, MODEL, Provider, session, settings};
 
 const CHAT: &str = "1111111111111111";
@@ -95,11 +94,8 @@ const RESULT_AT: &str = "2030-01-01T00:01:00.000Z";
 const WAIT: Duration = Duration::from_secs(10);
 const START: &str = "<garcon-start-agent ref=\"task\" agent=\"test\" model=\"synthetic-model\" title=\"Synthetic task\">Synthetic task.</garcon-start-agent>";
 
-fn fixture_writer(store: &TranscriptLedgerStore, chat: &str) -> LedgerResult<Option<LedgerPin>> {
-    store
-        .uses_managed_residency()
-        .then(|| store.pin_installed(&store.capture_chat_key(chat)?))
-        .transpose()
+fn fixture_writer(store: &TranscriptLedgerStore, chat: &str) -> LedgerResult<LedgerPin> {
+    store.pin_installed(&store.capture_chat_key(chat)?)
 }
 
 fn fixture_rows(store: &TranscriptLedgerStore, chat: &str) -> LedgerResult<Vec<LedgerRow>> {
@@ -115,22 +111,14 @@ fn fixture_watermark(
     store.high_watermark(chat)
 }
 
-async fn seed_fixture_writer(store: &Rc<TranscriptLedgerStore>, chat: &str) -> Option<LedgerPin> {
-    if store.uses_managed_residency() {
-        let key = store.register_chat_key(chat).unwrap();
-        Some(store.ensure_open_pinned(&key).await.unwrap())
-    } else {
-        None
-    }
+async fn seed_fixture_writer(store: &Rc<TranscriptLedgerStore>, chat: &str) -> LedgerPin {
+    let key = store.register_chat_key(chat).unwrap();
+    store.ensure_open_pinned(&key).await.unwrap()
 }
 
-async fn probe_fixture_writer(store: &Rc<TranscriptLedgerStore>, chat: &str) -> Option<LedgerPin> {
-    if store.uses_managed_residency() {
-        let key = store.capture_chat_key(chat).unwrap();
-        Some(store.probe_existing_pinned(&key).await.unwrap().unwrap())
-    } else {
-        None
-    }
+async fn probe_fixture_writer(store: &Rc<TranscriptLedgerStore>, chat: &str) -> LedgerPin {
+    let key = store.capture_chat_key(chat).unwrap();
+    store.probe_existing_pinned(&key).await.unwrap().unwrap()
 }
 
 async fn start_with_repair_gate(
@@ -138,17 +126,21 @@ async fn start_with_repair_gate(
     local: Rc<dyn ExecutionRuntimeApi>,
     repair: Option<oneshot::Receiver<()>>,
 ) -> Controller {
-    let mut resources = ControllerResources::default();
-    resources.startup_observer.repair = repair;
-    Controller::start_with_resources(
-        config,
-        async move |_| Ok(Some(local)),
-        resources,
-        Rc::new(create_logger("server")),
-        bind_listener,
-    )
-    .await
-    .unwrap()
+    let hooks = ControllerTestHooks {
+        metadata_repair_gate: repair,
+        ..Default::default()
+    };
+    start_with_hooks(config, local, hooks).await
+}
+
+async fn start_with_hooks(
+    config: ServerConfig,
+    local: Rc<dyn ExecutionRuntimeApi>,
+    hooks: ControllerTestHooks,
+) -> Controller {
+    Controller::start_with_test_hooks(config, Some(local), hooks)
+        .await
+        .unwrap()
 }
 
 struct Fixture {
@@ -164,6 +156,18 @@ struct Fixture {
 impl Fixture {
     async fn open(with_session: bool) -> Self {
         Self::open_using(with_session, Rc::new(Provider::default())).await
+    }
+
+    async fn open_with_hooks(with_session: bool, hooks: ControllerTestHooks) -> Self {
+        Self::open_with_resources(
+            tempfile::tempdir().unwrap(),
+            with_session,
+            Rc::new(Provider::default()),
+            None,
+            None,
+            ControllerResources::with_test_hooks(hooks),
+        )
+        .await
     }
 
     async fn open_using(with_session: bool, provider: Rc<Provider>) -> Self {
@@ -276,20 +280,14 @@ impl Fixture {
         let commands = &surface.execution.start_commands;
         let store = commands.transcript_store.clone();
         let ledger = commands.transcript_service.clone();
-        let key = store
-            .uses_managed_residency()
-            .then(|| store.register_chat_key(CHAT).unwrap());
+        let key = store.register_chat_key(CHAT).unwrap();
         let registry = surface.registry();
         registry.add_chat(entry).unwrap();
         registry.flush().await.unwrap();
         if let Some(phases) = phases {
             phases.enter("seed fixture ledger (cold open and initial rows)");
         }
-        let _pin = if let Some(key) = &key {
-            Some(store.ensure_open_pinned(key).await.unwrap())
-        } else {
-            None
-        };
+        let _pin = store.ensure_open_pinned(&key).await.unwrap();
         let view = store
             .initialize_current_view(
                 CHAT,
@@ -345,32 +343,28 @@ impl Fixture {
     }
 
     fn assert_no_view(&self, chat: &str) {
-        if self.store.uses_managed_residency() {
-            // An unregistered target cannot be probed through the managed store.
-            // Read disk directly so a missing slot cannot hide an orphaned view.
-            let path = self
-                ._root
-                .path()
-                .join("workspace/transcript-ledgers")
-                .join(chat)
-                .join("ledger.sqlite");
-            if path.try_exists().unwrap() {
-                let connection = rusqlite::Connection::open_with_flags(
-                    path,
-                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        // An unregistered target cannot be probed through the managed store.
+        // Read disk directly so a missing slot cannot hide an orphaned view.
+        let path = self
+            ._root
+            .path()
+            .join("workspace/transcript-ledgers")
+            .join(chat)
+            .join("ledger.sqlite");
+        if path.try_exists().unwrap() {
+            let connection = rusqlite::Connection::open_with_flags(
+                path,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .unwrap();
+            let views: i64 = connection
+                .query_row(
+                    "SELECT count(*) FROM transcript_views WHERE status = 'current'",
+                    [],
+                    |row| row.get(0),
                 )
                 .unwrap();
-                let views: i64 = connection
-                    .query_row(
-                        "SELECT count(*) FROM transcript_views WHERE status = 'current'",
-                        [],
-                        |row| row.get(0),
-                    )
-                    .unwrap();
-                assert_eq!(views, 0, "unexpected current view for {chat}");
-            }
-        } else {
-            assert!(self.store.existing_current_view(chat).unwrap().is_none());
+            assert_eq!(views, 0, "unexpected current view for {chat}");
         }
     }
 
@@ -388,13 +382,9 @@ impl Fixture {
     }
 
     async fn remove_fixture_view(&self, chat: &str) {
-        if self.store.uses_managed_residency() {
-            let key = self.store.capture_chat_key(chat).unwrap();
-            self.store.delete_chat(&key).await.unwrap();
-            self.store.register_chat_key(chat).unwrap();
-        } else {
-            self.store.delete_chat_unmanaged(chat).unwrap();
-        }
+        let key = self.store.capture_chat_key(chat).unwrap();
+        self.store.delete_chat(&key).await.unwrap();
+        self.store.register_chat_key(chat).unwrap();
     }
 
     fn checkpoint_fixture_prefix(&self) {
@@ -410,23 +400,17 @@ impl Fixture {
     }
 
     async fn replace_view(&self, input: StageViewInput<'_>) -> LedgerResult<TranscriptView> {
-        if self.store.uses_managed_residency() {
-            let key = self.store.capture_chat_key(CHAT)?;
-            let mut staged = self
-                .store
-                .stage_view_for_key(&key, &self.view, input, None)
-                .await?;
-            let pin = self
-                .store
-                .probe_existing_pinned(&key)
-                .await?
-                .ok_or("Fixture writer is missing after staging")?;
-            self.ledger.replace_managed_current_view(&mut staged, &pin)
-        } else {
-            let staged = self.store.stage_view(CHAT, input).await?;
-            self.ledger
-                .replace_current_view(CHAT, &self.view, &staged.view_id)
-        }
+        let key = self.store.capture_chat_key(CHAT)?;
+        let mut staged = self
+            .store
+            .stage_view_for_key(&key, &self.view, input, None)
+            .await?;
+        let pin = self
+            .store
+            .probe_existing_pinned(&key)
+            .await?
+            .ok_or("Fixture writer is missing after staging")?;
+        self.ledger.replace_managed_current_view(&mut staged, &pin)
     }
 
     fn publish(&self, content: &str) {
@@ -886,11 +870,7 @@ async fn reload_preserves_original_request_addresses_and_trailing_result_evidenc
                 assert!(notices.as_array().unwrap().iter().any(|entry| entry["message"]["detail"] == *detail && entry["message"]["title"] == *title), "missing imported command outcome {detail}");
             }
             assert!(!notices.to_string().contains("nativeResultInput"));
-            if fixture.store.uses_managed_residency() {
-                fixture.ledger.close_managed_chat(CHAT).await.unwrap();
-            } else {
-                fixture.store.close_chat(CHAT).unwrap();
-            }
+            fixture.ledger.close_managed_chat(CHAT).await.unwrap();
             {
                 let _pin = probe_fixture_writer(&fixture.store, CHAT).await;
                 assert_eq!(fixture.ledger.native_activity_state(CHAT).unwrap().provider_watermark.unwrap().at, RESULT_AT);

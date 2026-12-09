@@ -213,7 +213,8 @@ describe('diskSnapshot', () => {
     const two = 'workspace/sessions/{{uuid2}}.sqlite';
     expect([files[one]?.tables?.example[0], files[two]?.tables?.example[0]])
       .toEqual(bound ? [['one'], ['two']] : expect.arrayContaining([['one'], ['two']]));
-    expect(files['workspace/unrelated-{{uuid}}.txt']).toBeDefined();
+    // The UUIDs that alone tell paths apart come first; the rest follow in the order paths sort.
+    expect(files['workspace/unrelated-{{uuid3}}.txt']).toBeDefined();
     if (bound) expect(files['workspace/chats.json']).toMatchObject({
       value: { sessions: { first: { agentSessionId: '{{uuid1}}' }, second: { agentSessionId: '{{uuid2}}' } } },
     });
@@ -222,6 +223,43 @@ describe('diskSnapshot', () => {
       name: DISK_SNAPSHOT, capture: await make(leftId, rightId, false),
     }], golden.scenario);
     expect(replay.cases[0]?.difference).not.toBeNull();
+  });
+
+  test('numbers UUIDs in one sequence per snapshot, by where they sort and not by their values', async () => {
+    const low = '00000000-0000-4000-8000-000000000001';
+    const high = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    const lowRow = '00000000-0000-4000-8000-000000000002';
+    const highRow = 'fffffffe-ffff-4fff-8fff-ffffffffffff';
+    const make = async (one: string, two: string, rows: [string, string], selected: string) => {
+      const dirs = await directories();
+      // The file of `two` sorts first without its UUID, whichever way the UUIDs sort.
+      await mkdir(join(dirs.workspaceDir, 'a'));
+      await write(join(dirs.workspaceDir, 'a', `${one}.json`), JSON.stringify({ name: 'one' }));
+      await write(join(dirs.workspaceDir, 'a', `${two}-backup.json`), JSON.stringify({ name: 'two' }));
+      // SQLite returns these rows in the order of their UUIDs.
+      const db = new Database(join(dirs.workspaceDir, 'state.sqlite'));
+      db.exec('CREATE TABLE items (id TEXT PRIMARY KEY, name TEXT) WITHOUT ROWID');
+      for (const [id, name] of [[rows[0], 'one'], [rows[1], 'two']]) db.query('INSERT INTO items VALUES (?, ?)').run(id, name);
+      db.close();
+      await write(join(dirs.workspaceDir, 'z-selected.txt'), selected);
+      return diskSnapshot(dirs, diskNormalizer({
+        dirs: { ...dirs, projectDir: join(dirs.root, 'project'), homeDir: join(dirs.root, 'home') },
+        origin: 'http://127.0.0.1:1', port: '1', token: '', credentials: { username: 'parity', password: '' }, fixture: [],
+      }));
+    };
+    const recorded = await make(low, high, [lowRow, highRow], low) as { files: Record<string, { value?: Json; tables?: Json }> };
+    expect(await make(high, low, [highRow, lowRow], high)).toEqual(recorded);
+    expect(recorded.files['workspace/a/{{uuid1}}-backup.json']?.value).toEqual({ name: 'two' });
+    expect(recorded.files['workspace/a/{{uuid2}}.json']?.value).toEqual({ name: 'one' });
+    expect(recorded.files['workspace/state.sqlite']?.tables).toEqual({ items: [['{{uuid3}}', 'one'], ['{{uuid4}}', 'two']] });
+    expect(recorded.files['workspace/z-selected.txt']?.value).toBe('{{uuid2}}');
+
+    const golden = { scenario: 'uuid-order', cases: [{ name: DISK_SNAPSHOT, expected: recorded as unknown as Json, noise: [] }] };
+    // A selection that names the file of `two` instead fails, whichever UUIDs the run made.
+    const replayed = compareScenario(golden, [{
+      name: DISK_SNAPSHOT, capture: await make(high, low, [highRow, lowRow], low),
+    }], golden.scenario).cases[0]?.difference;
+    expect(replayed).toMatchObject({ path: '$.files["workspace/z-selected.txt"].value', expected: '"{{uuid2}}"', actual: '"{{uuid1}}"' });
   });
 });
 

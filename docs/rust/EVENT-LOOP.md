@@ -64,7 +64,7 @@ external reader can grow a chat's WAL.
 
 ## Choosing The Primitive
 
-`TranscriptLedgerStore::new_managed` is the production constructor, so the table
+`TranscriptLedgerStore::new_managed` is the store constructor, so the table
 assumes managed residency.
 
 | Work | Owner | Where it runs |
@@ -166,23 +166,26 @@ No transcript scan may walk the whole history on the serving loop.
   `ConnectionEntry.memory.resend`: the window since the last stopping row and
   the eight most recent closed windows. A hit returns the exact candidates with
   no SQL. A managed open fills it off the loop; every committed append records
-  into it.
+  into it. Seeding and view replacement install a cache built from the rows they
+  commit, and a rehydration keeps the cache when the view and next ordinal are
+  unchanged.
 - A stopping row is a provider row that is not presentation-only, a
   `PermissionRequested` row, or a `RunEnded` row other than `Interrupted`. The
   candidates are the non-literal user inputs since that row, in ascending
   ordinal order.
 
 An uncached read keeps the exact scan instead of truncating. After a failed or
-skipped hydration, a rehydration or a view replacement, or for a watermark older
-than the retained windows, the backwards SQL scan decodes every row it visits up
-to the stopping row and fails closed on a corrupt row, installing the same read
-or write fence as before. A corrupt row never fails an open; the next resend or
-compose read that reaches it fails inside that fence.
+skipped hydration, a rehydration that finds a different view or next ordinal, or
+for a watermark older than the retained windows, the backwards SQL scan decodes
+every row it visits up to the stopping row and fails closed on a corrupt row,
+installing the same read or write fence as before. A corrupt row never fails an
+open; the next resend or compose read that reaches it fails inside that fence.
 
 One difference is disclosed: while a connection stays warm, external on-disk
 corruption of a row the cache already skipped is not decoded again on a cache
-hit. It is detected after a cold reopen, on a page or replay read, on an
-uncached watermark read, or on rehydration.
+hit. It is detected after a cold reopen, on a page or replay read, or on an
+uncached watermark read. Rehydration is not a detection point, because it keeps
+an unchanged view's cache.
 
 ### External Locks And WAL Growth
 
@@ -190,6 +193,17 @@ In-process handles never contend with the warm writer: it is the sole writer, a
 background checkpoint is `PASSIVE` only, and the activity connection is
 read-only. Any `SQLITE_BUSY` or `422` under normal in-process concurrency is a
 defect, not contention, and a stop.
+
+A reader alone can still take the WAL write lock: SQLite reads the WAL-index
+header without a lock, and a reader that finds it torn by a commit in progress
+takes the write lock for a moment to read it again (`walIndexReadHdr`). A warm
+write that begins inside that moment fails at once. The background checkpoint
+and activity connections therefore open through the off-loop VFS
+(`crates/garcon-ledger/src/off_loop_connection.rs`), which wraps the default VFS
+and refuses them the write lock, so SQLite retries their read instead. Such a
+handle cannot run WAL recovery, so it opens only while the chat's warm writer is
+installed. An external reader is not wrapped and can fence a warm write the same
+way an external writer does.
 
 An external writer lock is refused instead of waited for. An external
 `BEGIN IMMEDIATE` makes a warm write fail at once with a write fence and a
@@ -212,8 +226,10 @@ in this order:
 
 1. Seal admission: workspace writes close, executors quiesce, handoffs stop,
    scheduled prompts and workspace features stop, and browser sockets drain.
-2. Drain executor configuration and mutations, dispose the chat surface with its
-   flushes, close executor sockets, and stop the web and CLI listeners.
+2. Drain executor configuration and mutations, dispose the chat surface with
+   its flushes while the sealed web listener keeps refusing new workspace
+   writes with `503`, close executor sockets, stop the web and CLI listeners,
+   and then close and join the transcript rendering worker.
 3. Drain and seal each store owner, wait for admitted HTTP workspace writes,
    close workspace features and tickets, and wait for every persistence owner
    and flush. The ticket worker joins its thread here.

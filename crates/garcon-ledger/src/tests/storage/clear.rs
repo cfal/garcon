@@ -18,7 +18,7 @@ use crate::{
     sqlite_operations::LedgerResult,
     store::{
         InitializeViewInput, TranscriptLedgerStore, TranscriptLedgerStoreOptions,
-        TranscriptReadSignal,
+        TranscriptReadSignal, TranscriptWatermark,
     },
     view_mutation::{ReleaseTranscriptSnapshot, TranscriptMutationExecution},
     view_reader::TranscriptViewAdoption,
@@ -87,14 +87,6 @@ impl TranscriptViewAdoption for AdoptExisting {
             let pin = self.0.probe_existing_pinned(key).await?.unwrap();
             Ok(self.0.current_view_for_pin(key, &pin)?.unwrap())
         })
-    }
-
-    fn ensure_unmanaged<'a>(
-        &'a self,
-        chat: &'a str,
-        _: Option<TranscriptReadSignal<'a>>,
-    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
-        Box::pin(ready(Ok(self.0.current_view(chat).unwrap().unwrap())))
     }
 }
 
@@ -192,22 +184,9 @@ struct Fixture {
 }
 
 pub(super) fn store(root: &Path, replacement: &str) -> Rc<TranscriptLedgerStore> {
-    store_with_mode(root, replacement, false)
-}
-
-pub(super) fn store_with_mode(
-    root: &Path,
-    replacement: &str,
-    managed: bool,
-) -> Rc<TranscriptLedgerStore> {
     let replacement = transcript_view_id(replacement).unwrap();
-    let new = if managed {
-        TranscriptLedgerStore::new_managed
-    } else {
-        TranscriptLedgerStore::new
-    };
     Rc::new(
-        new(
+        TranscriptLedgerStore::new_managed(
             root.to_str().unwrap(),
             TranscriptLedgerStoreOptions {
                 now: Some(Rc::new(|| Ok(AT.into()))),
@@ -219,15 +198,13 @@ pub(super) fn store_with_mode(
     )
 }
 
-fn fixture(root: &Path) -> Fixture {
-    fixture_with_replacement(root, REPLACEMENT)
+async fn fixture(root: &Path) -> Fixture {
+    fixture_with_replacement(root, REPLACEMENT).await
 }
 
-fn fixture_with_replacement(root: &Path, replacement: &str) -> Fixture {
-    fixture_on(store(root, replacement))
-}
-
-fn fixture_on(store: Rc<TranscriptLedgerStore>) -> Fixture {
+async fn fixture_with_replacement(root: &Path, replacement: &str) -> Fixture {
+    let store = store(root, replacement);
+    let _pin = store.pin_chat_for_test(CHAT).await.unwrap();
     store
         .initialize_current_view(
             CHAT,
@@ -292,8 +269,13 @@ fn fixture_on(store: Rc<TranscriptLedgerStore>) -> Fixture {
     }
 }
 
-fn request(store: &TranscriptLedgerStore, target: ClearChatTarget) -> ClearChatRequest {
-    let head = store.high_watermark(CHAT).unwrap();
+async fn head(store: &Rc<TranscriptLedgerStore>) -> TranscriptWatermark {
+    let _pin = store.pin_chat_for_test(CHAT).await.unwrap();
+    store.high_watermark(CHAT).unwrap()
+}
+
+async fn request(store: &Rc<TranscriptLedgerStore>, target: ClearChatTarget) -> ClearChatRequest {
+    let head = head(store).await;
     ClearChatRequest {
         chat_id: parse_chat_id(&json!(CHAT)).unwrap(),
         target,
@@ -312,12 +294,9 @@ async fn managed_clear_stages_without_its_source_pin_and_restores_the_exact_view
                 (ClearChatTarget::BeforeMessage { ordinal: 6 }, true),
             ] {
                 let root = tempfile::tempdir().unwrap();
-                let store = store_with_mode(root.path(), REPLACEMENT, true);
-                let key = store.register_chat_key(CHAT).unwrap();
-                let pin = store.ensure_open_pinned(&key).await.unwrap();
-                let f = fixture_on(store);
-                let request = request(&f.store, target);
-                drop(pin);
+                let f = fixture(root.path()).await;
+                let key = f.store.capture_chat_key(CHAT).unwrap();
+                let request = request(&f.store, target).await;
                 let signal = CancellationToken::new();
                 if cancel {
                     let signal = signal.clone();
@@ -355,12 +334,13 @@ async fn managed_clear_stages_without_its_source_pin_and_restores_the_exact_view
         .await;
 }
 
-pub(super) async fn snapshot(store: &TranscriptLedgerStore) -> String {
+pub(super) async fn snapshot(store: &Rc<TranscriptLedgerStore>) -> String {
     #[derive(Serialize)]
     struct Snapshot {
         view: TranscriptView,
         rows: Vec<StoredLedgerRow>,
     }
+    let pin = store.pin_chat_for_test(CHAT).await.unwrap();
     let head = store.high_watermark(CHAT).unwrap();
     let snapshot = Snapshot {
         view: store.current_view(CHAT).unwrap().unwrap(),
@@ -369,40 +349,8 @@ pub(super) async fn snapshot(store: &TranscriptLedgerStore) -> String {
             .await
             .unwrap(),
     };
-    store.close().unwrap();
+    drop(pin);
     serde_json::to_string(&snapshot).unwrap()
-}
-
-#[tokio::test]
-async fn clear_replaces_the_view_and_reopens_the_producer_on_an_unmanaged_store() {
-    LocalSet::new()
-        .run_until(async {
-            let root = tempfile::tempdir().unwrap();
-            let f = fixture(root.path());
-            assert!(!f.ledger.has_managed_lifecycle());
-            let old = f.ledger.open_producer(CHAT, "shell").unwrap();
-            let response = f
-                .clear
-                .clear(
-                    request(&f.store, ClearChatTarget::All),
-                    CancellationToken::new(),
-                )
-                .await
-                .unwrap();
-            assert_eq!(response.transcript_view_id, REPLACEMENT);
-            assert_eq!(
-                f.store
-                    .current_view(CHAT)
-                    .unwrap()
-                    .unwrap()
-                    .view_id
-                    .as_str(),
-                REPLACEMENT
-            );
-            assert!(old.closed());
-            assert_eq!(f.reopened.get(), 1);
-        })
-        .await;
 }
 
 #[tokio::test]
@@ -432,22 +380,24 @@ async fn clear_all_and_clear_before_match_bun_payload_bytes_on_ledgers_from_both
                 let decoded: Value = from_slice(expected.as_bytes()).unwrap();
                 let replacement = decoded["view"]["viewId"].as_str().unwrap();
                 let port = tempfile::tempdir().unwrap();
-                let f = fixture_with_replacement(port.path(), replacement);
+                let f = fixture_with_replacement(port.path(), replacement).await;
                 let response = f
                     .clear
-                    .clear(request(&f.store, target), CancellationToken::new())
+                    .clear(request(&f.store, target).await, CancellationToken::new())
                     .await
                     .unwrap();
                 assert_eq!(response.transcript_view_id, replacement);
                 assert!(f.registry.pending.borrow().is_none());
                 assert_eq!(f.registry.flushes.get(), 1);
+                let pin = f.store.pin_chat_for_test(CHAT).await.unwrap();
                 let rows = f.store.current_rows(CHAT).unwrap();
+                drop(pin);
                 let evidence = collect_preamble_history_evidence(&rows).unwrap();
                 assert_eq!(evidence.len(), 2);
                 assert!(evidence[0].requires_native_occurrence);
                 assert!(!evidence[1].requires_native_occurrence);
                 assert_eq!(snapshot(&f.store).await, expected, "{mode}");
-                f.store.close().unwrap();
+                f.ledger.drain_managed_for_shutdown().await.unwrap();
                 assert_eq!(
                     snapshot(&store(port.path(), replacement)).await,
                     expected,
@@ -464,8 +414,8 @@ async fn clear_refuses_ownership_before_reservation_and_rechecks_queue_and_water
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let f = fixture(root.path());
-            let confirmation = request(&f.store, ClearChatTarget::All);
+            let f = fixture(root.path()).await;
+            let confirmation = request(&f.store, ClearChatTarget::All).await;
             f.transferring.set(true);
             let failure = f
                 .clear
@@ -491,10 +441,7 @@ async fn clear_refuses_ownership_before_reservation_and_rechecks_queue_and_water
                 as_domain_error(failure.as_ref()).unwrap().code,
                 ErrorCode::CHAT_RUNNING
             );
-            assert_eq!(
-                f.store.high_watermark(CHAT).unwrap().view_id.as_str(),
-                SOURCE
-            );
+            assert_eq!(head(&f.store).await.view_id.as_str(), SOURCE);
             assert_eq!(f.reopened.get(), 1);
             f.execution.pending.set(false);
 
@@ -512,10 +459,7 @@ async fn clear_refuses_ownership_before_reservation_and_rechecks_queue_and_water
                 as_domain_error(failure.as_ref()).unwrap().code,
                 ErrorCode::STALE_TRANSCRIPT_VIEW
             );
-            assert_eq!(
-                f.store.high_watermark(CHAT).unwrap().view_id.as_str(),
-                SOURCE
-            );
+            assert_eq!(head(&f.store).await.view_id.as_str(), SOURCE);
             assert_eq!(f.reopened.get(), 2);
             assert_eq!(f.execution.released.get(), 2);
         })
@@ -541,13 +485,13 @@ async fn assert_unknown_after_promotion(reopen_fails: bool, release_fails: bool,
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let f = fixture(root.path());
+            let f = fixture(root.path()).await;
             f.reopen_fails.set(reopen_fails);
             f.execution.release_fails.set(release_fails);
             let failure = f
                 .clear
                 .clear(
-                    request(&f.store, ClearChatTarget::All),
+                    request(&f.store, ClearChatTarget::All).await,
                     CancellationToken::new(),
                 )
                 .await
@@ -556,13 +500,11 @@ async fn assert_unknown_after_promotion(reopen_fails: bool, release_fails: bool,
             assert_eq!(failure.code, ErrorCode::TRANSCRIPT_CLEAR_OUTCOME_UNKNOWN);
             assert!(!failure.retryable);
             assert_eq!(failure.cause.as_ref().unwrap().to_string(), cause);
-            assert_eq!(
-                f.store.high_watermark(CHAT).unwrap().view_id.as_str(),
-                REPLACEMENT
-            );
+            assert_eq!(head(&f.store).await.view_id.as_str(), REPLACEMENT);
             assert_eq!(f.reopened.get(), 1);
             assert_eq!(f.execution.released.get(), 1);
-            f.store.close_chat(CHAT).unwrap();
+            f.ledger.close_managed_chat(CHAT).await.unwrap();
+            let _pin = f.store.pin_chat_for_test(CHAT).await.unwrap();
             let after_reopen = f.store.high_watermark(CHAT).unwrap();
             assert_eq!(after_reopen.view_id.as_str(), REPLACEMENT);
             assert!(
@@ -581,7 +523,7 @@ async fn preserves_history_and_reopens_publication_after_flush_failure() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let f = fixture(root.path());
+            let f = fixture(root.path()).await;
             let original_producer = f.ledger.open_producer(CHAT, "shell").unwrap();
             let before = snapshot(&f.store).await;
             f.registry.flush_hook.replace(Some(Box::new(|| {
@@ -590,7 +532,7 @@ async fn preserves_history_and_reopens_publication_after_flush_failure() {
             let error = f
                 .clear
                 .clear(
-                    request(&f.store, ClearChatTarget::All),
+                    request(&f.store, ClearChatTarget::All).await,
                     CancellationToken::new(),
                 )
                 .await
@@ -610,7 +552,7 @@ async fn preserves_history_and_reopens_publication_after_flush_failure() {
             assert!(
                 f.clear
                     .clear(
-                        request(&f.store, ClearChatTarget::All),
+                        request(&f.store, ClearChatTarget::All).await,
                         CancellationToken::new()
                     )
                     .await
@@ -625,7 +567,7 @@ async fn dropping_clear_waiter_keeps_the_lock_and_releases_only_after_cancellati
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let f = fixture(root.path());
+            let f = fixture(root.path()).await;
             let (entered, held) = oneshot::channel();
             let (continue_clear, finished) = oneshot::channel();
             f.registry.flush_hook.replace(Some(Box::new(move || {
@@ -636,10 +578,8 @@ async fn dropping_clear_waiter_keeps_the_lock_and_releases_only_after_cancellati
                 })
             })));
             let signal = CancellationToken::new();
-            let mut pending = Box::pin(
-                f.clear
-                    .clear(request(&f.store, ClearChatTarget::All), signal.clone()),
-            );
+            let confirmation = request(&f.store, ClearChatTarget::All).await;
+            let mut pending = Box::pin(f.clear.clear(confirmation, signal.clone()));
             assert!(futures::poll!(&mut pending).is_pending());
             drop(pending);
             held.await.unwrap();
@@ -655,10 +595,7 @@ async fn dropping_clear_waiter_keeps_the_lock_and_releases_only_after_cancellati
             waiter.await.unwrap();
             assert_eq!(f.execution.released.get(), 1);
             assert_eq!(f.reopened.get(), 1);
-            assert_eq!(
-                f.store.high_watermark(CHAT).unwrap().view_id.as_str(),
-                SOURCE
-            );
+            assert_eq!(head(&f.store).await.view_id.as_str(), SOURCE);
         })
         .await;
 }

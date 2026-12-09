@@ -56,7 +56,7 @@ pub struct TranscriptRunRef {
 
 pub(super) struct ActiveRun {
     id: String,
-    pin: Option<Rc<LedgerPin>>,
+    pin: Rc<LedgerPin>,
 }
 
 pub(super) struct ProducerState {
@@ -132,25 +132,8 @@ impl TranscriptLedgerService {
         self.store.capture_chat_key(chat)
     }
 
-    pub fn capture_chat_key_if_managed(&self, chat: &str) -> LedgerResult<Option<LedgerKey>> {
-        self.has_managed_lifecycle()
-            .then(|| self.capture_chat_key(chat))
-            .transpose()
-    }
-
     pub async fn ensure_open_pinned(&self, key: &LedgerKey) -> LedgerResult<LedgerPin> {
         self.store.ensure_open_pinned(key).await
-    }
-
-    pub async fn ensure_open_pinned_if_managed(
-        &self,
-        key: Option<&LedgerKey>,
-    ) -> LedgerResult<Option<LedgerPin>> {
-        if let Some(key) = key {
-            self.ensure_open_pinned(key).await.map(Some)
-        } else {
-            Ok(None)
-        }
     }
 
     pub async fn probe_existing_pinned(&self, key: &LedgerKey) -> LedgerResult<Option<LedgerPin>> {
@@ -159,12 +142,6 @@ impl TranscriptLedgerService {
 
     pub fn pin_installed(&self, key: &LedgerKey) -> LedgerResult<LedgerPin> {
         self.store.pin_installed(key)
-    }
-
-    pub fn pin_installed_if_managed(&self, chat_id: &str) -> LedgerResult<Option<LedgerPin>> {
-        self.has_managed_lifecycle()
-            .then(|| self.pin_installed(&self.capture_chat_key(chat_id)?))
-            .transpose()
     }
 
     pub fn subscribe_session_committed(&self, listener: Rc<SessionCommitListener>) -> Subscription {
@@ -190,8 +167,8 @@ impl TranscriptLedgerService {
         if owner_agent_id.is_empty() {
             return Err(type_error("Producer owner agent ID is required"));
         }
-        let pin = self.pin_installed_if_managed(chat_id)?.map(Rc::new);
-        let publishing_pin = pin.as_ref().map(Rc::downgrade);
+        let pin = Rc::new(self.pin_installed(&self.capture_chat_key(chat_id)?)?);
+        let publishing_pin = Rc::downgrade(&pin);
         let view_id = self
             .store
             .current_view(chat_id)?
@@ -220,10 +197,7 @@ impl TranscriptLedgerService {
                     if !service.current_producer(&chat, lease) {
                         return Err(TranscriptSinkClosedError.into());
                     }
-                    let _pin = publishing_pin
-                        .as_ref()
-                        .map(|pin| pin.upgrade().ok_or(TranscriptSinkClosedError))
-                        .transpose()?;
+                    let _pin = publishing_pin.upgrade().ok_or(TranscriptSinkClosedError)?;
                     match service.publish(&chat, &view_id, &owner, event, settled) {
                         Err(error) if is_fenced(error.as_ref()) => {
                             if let Some(run_id) = service.active_run_id(&chat) {
@@ -285,7 +259,7 @@ impl TranscriptLedgerService {
                 "Transcript run is already active for {chat_id}"
             )));
         }
-        let pin = self.pin_installed_if_managed(chat_id)?.map(Rc::new);
+        let pin = Rc::new(self.pin_installed(&self.capture_chat_key(chat_id)?)?);
         self.producers.permissions.borrow_mut().clear_chat(chat_id);
         active.insert(
             chat_id.into(),
@@ -311,7 +285,7 @@ impl TranscriptLedgerService {
             .borrow()
             .get(chat_id)
             .filter(|run| run.id == run_id)
-            .and_then(|run| run.pin.clone())
+            .map(|run| run.pin.clone())
     }
 
     pub fn is_run_active(&self, chat_id: &str, expected_run: Option<&str>) -> bool {

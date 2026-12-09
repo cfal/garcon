@@ -27,7 +27,7 @@ use garcon_ledger::sqlite_operations::LedgerResult;
 use garcon_stores::tickets::{
     contracts::{TicketAuthority, markup_ticket_context},
     service::{TicketService, TicketServiceOptions},
-    setup::{TicketRuntime, initialize_tickets, use_store_options_for_next_open},
+    setup::{TicketRuntime, prepare_tickets_with_options},
     store::TicketStoreOptions,
 };
 use tokio::sync::{Notify, mpsc};
@@ -46,9 +46,7 @@ const EXPLICIT: &str = r#"<garcon-ticket-create ref="explicit">{"title":"Synthet
 async fn held_ticket_commit_leaves_other_requests_live_and_publishes_after_disconnect() {
     use super::super::{seed_ticket_chat, ticket_exchange};
     use super::transcript_publication::Browser;
-    use garcon_stores::tickets::{
-        setup::use_store_options_for_next_open, store::TicketStoreOptions,
-    };
+    use garcon_stores::tickets::store::TicketStoreOptions;
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -65,7 +63,7 @@ async fn held_ticket_commit_leaves_other_requests_live_and_publishes_after_disco
             let (release, released) = std::sync::mpsc::sync_channel(1);
             let entered = RefCell::new(Some(entered));
             let active = Arc::new(AtomicBool::new(false));
-            let _options = use_store_options_for_next_open(TicketStoreOptions {
+            let ticket_store = TicketStoreOptions {
                 before_commit: Some(Box::new({
                     let active = active.clone();
                     move || {
@@ -81,8 +79,17 @@ async fn held_ticket_commit_leaves_other_requests_live_and_publishes_after_disco
                     }
                 })),
                 ..Default::default()
-            });
-            let controller = Controller::start_without_local(options).await.unwrap();
+            };
+            let controller = Controller::start_with_test_hooks(
+                options,
+                None,
+                ControllerTestHooks {
+                    ticket_store,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
             let mut first = Browser::connect(&controller).await;
             let mut second = Browser::connect(&controller).await;
             let address = controller.address;
@@ -151,9 +158,7 @@ async fn shutdown_keeps_the_workspace_lease_under_an_admitted_private_cli_ticket
         acquire_workspace_lease,
     };
     use garcon_contract::server_runtime::CLI_SERVER_INSTANCE_HEADER;
-    use garcon_stores::tickets::{
-        setup::use_store_options_for_next_open, store::TicketStoreOptions,
-    };
+    use garcon_stores::tickets::store::TicketStoreOptions;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     LocalSet::new()
@@ -167,7 +172,7 @@ async fn shutdown_keeps_the_workspace_lease_under_an_admitted_private_cli_ticket
             let (entered, held) = oneshot::channel();
             let (release, released) = std::sync::mpsc::sync_channel(1);
             let entered = RefCell::new(Some(entered));
-            let _options = use_store_options_for_next_open(TicketStoreOptions {
+            let ticket_store = TicketStoreOptions {
                 before_commit: Some(Box::new({
                     let lock = lock.clone();
                     move || {
@@ -178,8 +183,17 @@ async fn shutdown_keeps_the_workspace_lease_under_an_admitted_private_cli_ticket
                     }
                 })),
                 ..Default::default()
-            });
-            let controller = Controller::start_without_local(options).await.unwrap();
+            };
+            let controller = Controller::start_with_test_hooks(
+                options,
+                None,
+                ControllerTestHooks {
+                    ticket_store,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
             let boot = ticket_exchange(controller.address, "GET", "/tickets/bootstrap", "").await;
             let store = garcon_js::json::parse(boot.split_once("\r\n\r\n").unwrap().1).unwrap();
             let input = json!({
@@ -376,9 +390,14 @@ impl Tickets {
                 move || enabled.get()
             }),
         };
-        let store_options = use_store_options_for_next_open(store);
-        let runtime = tickets_runtime(&server, &context, &fail_invalidations, &invalidations).await;
-        drop(store_options);
+        let runtime = tickets_runtime(
+            &server,
+            &context,
+            &fail_invalidations,
+            &invalidations,
+            store,
+        )
+        .await;
         let controller = bind(&server, &context, &runtime);
         let probes = Rc::new(Probes {
             paths: RefCell::default(),
@@ -489,6 +508,7 @@ impl Tickets {
             &self.context,
             &self.fail_invalidations,
             &self.invalidations,
+            TicketStoreOptions::default(),
         )
         .await;
         self.controller = bind(&self.server, &self.context, &self.runtime);
@@ -591,14 +611,15 @@ async fn tickets_runtime(
     context: &AgentCommandContext,
     fail: &Rc<Cell<bool>>,
     invalidations: &Rc<Cell<usize>>,
+    store: TicketStoreOptions,
 ) -> Rc<TicketRuntime> {
     let directory = server._root.path().join("ticket-commands");
     std::fs::create_dir_all(&directory).unwrap();
     let (fail, invalidations) = (fail.clone(), invalidations.clone());
     Rc::new(
-        initialize_tickets(
-            &directory,
-            TicketServiceOptions {
+        prepare_tickets_with_options(&directory, store)
+            .await
+            .bind(TicketServiceOptions {
                 chat_exists: context.replies.chat_exists.clone(),
                 commands_enabled: context.is_enabled.clone(),
                 clock: context.replies.clock.clone(),
@@ -610,9 +631,7 @@ async fn tickets_runtime(
                         Ok(())
                     }
                 })),
-            },
-        )
-        .await,
+            }),
     )
 }
 
@@ -665,7 +684,14 @@ async fn assert_ticket_feedback_waits_for_the_next_turn(rejection: bool) {
         },
         is_enabled: Rc::new(|| true),
     };
-    let runtime = tickets_runtime(&server, &context, &Rc::default(), &Rc::default()).await;
+    let runtime = tickets_runtime(
+        &server,
+        &context,
+        &Rc::default(),
+        &Rc::default(),
+        TicketStoreOptions::default(),
+    )
+    .await;
     let commands = bind(&server, &context, &runtime);
     let rejections = AgentCommandRejections::new(
         context.replies.clone(),

@@ -11,12 +11,7 @@ use garcon_contract::{
     ws_events::{ServerWsMessage, TranscriptSearchStatusMessage, parse_server_ws_message},
 };
 use garcon_stores::{
-    pull_request_reviews::store::{
-        ReviewStoreTestOptions, use_store_options_for_next_open as hold_review_open,
-    },
-    tickets::{
-        setup::use_store_options_for_next_open as hold_ticket_open, store::TicketStoreOptions,
-    },
+    pull_request_reviews::store::ReviewStoreTestOptions, tickets::store::TicketStoreOptions,
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -27,7 +22,10 @@ use tokio::{
 };
 
 use super::config;
-use crate::{config::ServerConfig, server::Controller};
+use crate::{
+    config::ServerConfig,
+    server::{Controller, ControllerTestHooks},
+};
 
 const SEARCH_STATUS: &str = TranscriptSearchStatusMessage::TYPE;
 const PING: &[u8] = br#"{"type":"ws-ping","clientRequestId":"probe","sentAt":1}"#;
@@ -208,27 +206,26 @@ async fn start_with_held_database_open(
         held.recv_timeout(bound)?;
         Ok(())
     };
-    let _ticket_options;
-    let _review_options;
+    let mut hooks = ControllerTestHooks::default();
     match database {
         HeldDatabase::Tickets => {
-            _ticket_options = hold_ticket_open(TicketStoreOptions {
+            hooks.ticket_store = TicketStoreOptions {
                 after_database_open: Some(Box::new(hold)),
                 ..Default::default()
-            });
+            };
         }
         HeldDatabase::Reviews => {
-            _review_options = hold_review_open(ReviewStoreTestOptions {
+            hooks.review_store = ReviewStoreTestOptions {
                 after_database_open: Some(Box::new(hold)),
                 ..Default::default()
-            });
+            };
         }
     }
     // Keep Tokio's clock from auto-advancing until the first browser is attached.
     let (address, target) = oneshot::channel();
     let browser =
         tokio::task::spawn_blocking(move || open_browser_socket(target.blocking_recv().unwrap()));
-    let startup = tokio::task::spawn_local(Controller::start_without_local(config));
+    let startup = tokio::task::spawn_local(Controller::start_with_test_hooks(config, None, hooks));
     tokio::task::spawn_blocking(move || opening.recv_timeout(bound))
         .await
         .unwrap()

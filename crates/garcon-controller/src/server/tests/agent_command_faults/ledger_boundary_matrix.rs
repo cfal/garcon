@@ -229,14 +229,12 @@ async fn tlv5_chat_row_04_the_mounted_append_refuses_the_current_view_during_pen
             let (status, _, admitted) = append("before-handoff").await;
             assert_eq!(status, 200, "{admitted}");
             let before = f.rows(CHAT).unwrap();
-            let watermark = if f.store.uses_managed_residency() {
+            let watermark = {
                 let key = f.store.capture_chat_key(CHAT).unwrap();
                 f.store
                     .checkpoint_managed_for_handoff(&key, f.watermark(CHAT).unwrap())
                     .await
                     .unwrap()
-            } else {
-                f.store.checkpoint_for_handoff(CHAT).unwrap()
             };
             let mut agent_settings = settings();
             agent_settings.owner_id = "codex".into();

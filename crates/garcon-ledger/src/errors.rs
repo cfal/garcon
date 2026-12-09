@@ -153,12 +153,12 @@ pub fn safe_fence_diagnostic(error: &(dyn Error + 'static)) -> SafeFenceDiagnost
     };
     let metadata = cause.map(cause_metadata);
     SafeFenceDiagnostic {
-        cause_name: safe_field(metadata.map(|m| m.name), u8::is_ascii_alphabetic, |b| {
-            b.is_ascii_alphanumeric()
-        }),
-        cause_code: safe_field(metadata.and_then(|m| m.code), u8::is_ascii_uppercase, |b| {
-            b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_'
-        }),
+        cause_name: safe_name(metadata.map(|m| m.name))
+            .unwrap_or(UNKNOWN_FIELD)
+            .into(),
+        cause_code: safe_code(metadata.and_then(|m| m.code))
+            .unwrap_or(UNKNOWN_FIELD)
+            .into(),
     }
 }
 
@@ -173,19 +173,11 @@ pub fn transcript_failure_metadata<'a>(error: &'a (dyn Error + 'static)) -> Erro
     if let Some(error) = error.downcast_ref::<AgentIntegrationError>() {
         return ErrorMetadata::coded("AgentIntegrationError", error.code.as_str());
     }
-    if let Some(error) = error.downcast_ref::<LedgerError>() {
-        return error.diagnostic_metadata();
+    let metadata = cause_metadata(error);
+    ErrorMetadata {
+        name: safe_name(Some(metadata.name)).unwrap_or("UnknownError"),
+        code: safe_code(metadata.code),
     }
-    if let Some(error) = error.downcast_ref::<SqliteError>() {
-        return error.diagnostic_metadata();
-    }
-    if let Some(error) = error.downcast_ref::<QueryFailure>() {
-        return transcript_failure_metadata(error.0.as_ref());
-    }
-    if error.is::<std::io::Error>() {
-        return error_metadata(error);
-    }
-    ErrorMetadata::named("UnknownError")
 }
 
 fn cause_metadata<'a>(cause: &'a (dyn Error + 'static)) -> ErrorMetadata<'a> {
@@ -231,19 +223,30 @@ fn cause_metadata<'a>(cause: &'a (dyn Error + 'static)) -> ErrorMetadata<'a> {
     error_metadata(cause)
 }
 
-fn safe_field(
+const UNKNOWN_FIELD: &str = "UNKNOWN";
+
+fn safe_name(value: Option<&str>) -> Option<&str> {
+    safe_identifier(value, u8::is_ascii_alphabetic, |b| {
+        b.is_ascii_alphanumeric()
+    })
+}
+
+fn safe_code(value: Option<&str>) -> Option<&str> {
+    safe_identifier(value, u8::is_ascii_uppercase, |b| {
+        b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_'
+    })
+}
+
+fn safe_identifier(
     value: Option<&str>,
     first: impl Fn(&u8) -> bool,
     rest: impl Fn(u8) -> bool,
-) -> String {
-    value
-        .filter(|value| {
-            value.len() <= 64
-                && value.as_bytes().first().is_some_and(first)
-                && value.bytes().skip(1).all(rest)
-        })
-        .unwrap_or("UNKNOWN")
-        .into()
+) -> Option<&str> {
+    value.filter(|value| {
+        value.len() <= 64
+            && value.as_bytes().first().is_some_and(first)
+            && value.bytes().skip(1).all(rest)
+    })
 }
 
 #[cfg(test)]
@@ -295,5 +298,78 @@ mod tests {
             assert_eq!(error.diagnostic_metadata().name, *name, "{error:?}");
             assert_eq!(error.is_domain_error(), *name == "TypeError", "{error:?}");
         }
+    }
+
+    #[test]
+    fn transcript_failure_metadata_keeps_typed_ledger_identifiers_through_wrappers() {
+        let undecodable = || -> Box<dyn Error> {
+            Box::new(UndecodableLedgerRowError {
+                cause: LedgerCodecError::Type("SYNTHETIC_PRIVATE_ROW".into()),
+            })
+        };
+        let cases: [(Box<dyn Error>, &str, Option<&str>); 5] = [
+            (
+                Box::new(TransactionFailure {
+                    cause: undecodable(),
+                    rollback_failure: "SYNTHETIC_PRIVATE_ROLLBACK".into(),
+                }),
+                "UndecodableLedgerRowError",
+                Some(UNDECODABLE_LEDGER_ROW),
+            ),
+            (
+                Box::new(SharedLedgerFailure::new(Box::new(
+                    TranscriptSinkClosedError,
+                ))),
+                "TranscriptSinkClosedError",
+                None,
+            ),
+            (
+                undecodable(),
+                "UndecodableLedgerRowError",
+                Some(UNDECODABLE_LEDGER_ROW),
+            ),
+            (
+                Box::new(TranscriptSinkClosedError),
+                "TranscriptSinkClosedError",
+                None,
+            ),
+            (
+                Box::new(LedgerCodecError::MalformedStoredJson(
+                    parse_stored_json("{", "Ledger payload").unwrap_err(),
+                )),
+                "MalformedStoredJsonError",
+                None,
+            ),
+        ];
+        for (error, name, code) in &cases {
+            let metadata = transcript_failure_metadata(error.as_ref());
+            assert_eq!((metadata.name, metadata.code), (*name, *code), "{error:?}");
+        }
+    }
+
+    #[test]
+    fn transcript_failure_metadata_drops_untyped_or_unsafe_identifiers() {
+        let erased: Box<dyn Error> = "SYNTHETIC_PRIVATE_MESSAGE".into();
+        let metadata = transcript_failure_metadata(erased.as_ref());
+        assert_eq!((metadata.name, metadata.code), ("Error", None));
+
+        let unsafe_identifiers = garcon_interface::diagnostics::NamedError {
+            name: "Synthetic private name".into(),
+            message: "SYNTHETIC_PRIVATE_MESSAGE".into(),
+            code: Some("synthetic-private-code".into()),
+        };
+        let metadata = transcript_failure_metadata(&unsafe_identifiers);
+        assert_eq!((metadata.name, metadata.code), ("UnknownError", None));
+
+        let safe_identifiers = garcon_interface::diagnostics::NamedError {
+            name: "SyntheticNamedError".into(),
+            message: "SYNTHETIC_PRIVATE_MESSAGE".into(),
+            code: Some("SYNTHETIC_CODE".into()),
+        };
+        let metadata = transcript_failure_metadata(&safe_identifiers);
+        assert_eq!(
+            (metadata.name, metadata.code),
+            ("SyntheticNamedError", Some("SYNTHETIC_CODE"))
+        );
     }
 }

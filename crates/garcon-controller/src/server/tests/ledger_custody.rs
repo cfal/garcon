@@ -1,4 +1,4 @@
-//! Workspace lease custody at controller shutdown in both ledger modes.
+//! Workspace lease custody at controller shutdown.
 //! A separate OS process claims the workspace while the outgoing controller lives.
 
 use std::{
@@ -9,14 +9,13 @@ use std::{
 
 use garcon_base::{
     json_file_store::testing::hold_rename,
-    log::create_logger,
     workspace_lease::{AcquireWorkspaceLeaseError, WorkspaceLeaseOptions, acquire_workspace_lease},
 };
 use garcon_ledger::{
     contracts::{
         LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, RunOrigin, RunOutcome, TranscriptViewId,
     },
-    store::{ActivityReadFault, InitializeViewInput, TranscriptLedgerStore},
+    store::{ActivityReadFault, InitializeViewInput},
 };
 use rusqlite::{Connection, OpenFlags};
 use tokio::{
@@ -27,7 +26,7 @@ use tokio::{
     time::{Duration, timeout},
 };
 
-use super::{Controller, ControllerResources, bind_listener, config};
+use super::{Controller, config};
 
 const AT: &str = "2030-01-01T00:00:00.000Z";
 const CHAT: &str = "1787000000000021";
@@ -40,49 +39,10 @@ const SETTLE: Duration = Duration::from_secs(3);
 /// One activity page. A reader held after it owns an open connection.
 const PAGE_ROWS: usize = 256;
 
-#[derive(Clone, Copy)]
-enum Mode {
-    DefaultManaged,
-    ExplicitUnmanaged,
-}
+const NOT_DRAINED: &str = "Managed ledger is not physically drained";
 
-impl Mode {
-    async fn start(self, root: &Path) -> Controller {
-        let controller = match self {
-            Self::DefaultManaged => Controller::start_without_local(config(root)).await,
-            Self::ExplicitUnmanaged => {
-                let mut resources = ControllerResources::default();
-                resources.startup_observer.store_constructor =
-                    Some(Box::new(TranscriptLedgerStore::new));
-                Controller::start_with_resources(
-                    config(root),
-                    async |_| Ok(None),
-                    resources,
-                    std::rc::Rc::new(create_logger("server")),
-                    bind_listener,
-                )
-                .await
-            }
-        }
-        .unwrap();
-        assert_eq!(
-            controller
-                .chats()
-                .execution
-                .start_commands
-                .transcript_store
-                .uses_managed_residency(),
-            matches!(self, Self::DefaultManaged),
-        );
-        controller
-    }
-
-    fn not_drained(self) -> &'static str {
-        match self {
-            Self::DefaultManaged => "Managed ledger is not physically drained",
-            Self::ExplicitUnmanaged => "Unmanaged ledger is not physically drained",
-        }
-    }
+async fn start(root: &Path) -> Controller {
+    Controller::start_without_local(config(root)).await.unwrap()
 }
 
 struct Ledger {
@@ -100,23 +60,10 @@ struct Decision {
 
 #[tokio::test]
 async fn shutdown_keeps_the_lease_while_a_cancelled_reader_is_live() {
-    cancelled_reader(
-        Mode::DefaultManaged,
-        "shutdown_keeps_the_lease_while_a_cancelled_reader_is_live",
-    )
-    .await;
+    cancelled_reader("shutdown_keeps_the_lease_while_a_cancelled_reader_is_live").await;
 }
 
-#[tokio::test]
-async fn unmanaged_shutdown_keeps_the_lease_while_a_cancelled_reader_is_live() {
-    cancelled_reader(
-        Mode::ExplicitUnmanaged,
-        "unmanaged_shutdown_keeps_the_lease_while_a_cancelled_reader_is_live",
-    )
-    .await;
-}
-
-async fn cancelled_reader(mode: Mode, name: &str) {
+async fn cancelled_reader(name: &str) {
     LocalSet::new()
         .run_until(async {
             if let Some(workspace) = std::env::var_os(CLAIMANT) {
@@ -124,7 +71,7 @@ async fn cancelled_reader(mode: Mode, name: &str) {
                 return;
             }
             let root = tempfile::tempdir().unwrap();
-            let controller = mode.start(root.path()).await;
+            let controller = start(root.path()).await;
             let test = test_name(name);
             let ledger = Ledger::seed(&controller, paged_rows()).await;
             let store = controller
@@ -135,11 +82,9 @@ async fn cancelled_reader(mode: Mode, name: &str) {
                 .clone();
             let writer = ledger_descriptors(std::process::id(), &ledger.file);
             let read_outcome = || async {
-                let _pin = if store.uses_managed_residency() {
+                let _pin = {
                     let key = store.capture_chat_key(CHAT).unwrap();
-                    Some(store.pin_installed(&key).unwrap())
-                } else {
-                    None
+                    store.pin_installed(&key).unwrap()
                 };
                 store.last_run_outcome(CHAT, &ledger.view).await
             };
@@ -167,7 +112,7 @@ async fn cancelled_reader(mode: Mode, name: &str) {
 
             let mut queued = Box::pin(read_outcome());
             assert!(futures::poll!(queued.as_mut()).is_pending());
-            let closed = controller.resources.closed.clone();
+            let closed = controller.resources.test.closed.clone();
             let mut shutdown = tokio::task::spawn_local(controller.shutdown());
             let retired = timeout(WAIT, queued)
                 .await
@@ -225,23 +170,10 @@ async fn cancelled_reader(mode: Mode, name: &str) {
 
 #[tokio::test]
 async fn joined_flush_failure_releases_the_lease_to_a_successor_process() {
-    joined_flush_failure(
-        Mode::DefaultManaged,
-        "joined_flush_failure_releases_the_lease_to_a_successor_process",
-    )
-    .await;
+    joined_flush_failure("joined_flush_failure_releases_the_lease_to_a_successor_process").await;
 }
 
-#[tokio::test]
-async fn unmanaged_joined_flush_failure_releases_the_lease_to_a_successor_process() {
-    joined_flush_failure(
-        Mode::ExplicitUnmanaged,
-        "unmanaged_joined_flush_failure_releases_the_lease_to_a_successor_process",
-    )
-    .await;
-}
-
-async fn joined_flush_failure(mode: Mode, name: &str) {
+async fn joined_flush_failure(name: &str) {
     LocalSet::new()
         .run_until(async {
             if let Some(workspace) = std::env::var_os(CLAIMANT) {
@@ -249,7 +181,7 @@ async fn joined_flush_failure(mode: Mode, name: &str) {
                 return;
             }
             let root = tempfile::tempdir().unwrap();
-            let controller = mode.start(root.path()).await;
+            let controller = start(root.path()).await;
             let test = test_name(name);
             let ledger = Ledger::seed(&controller, vec![terminal()]).await;
             controller.chats().registry().flush().await.unwrap();
@@ -268,7 +200,7 @@ async fn joined_flush_failure(mode: Mode, name: &str) {
             let error = timeout(WAIT, shutdown).await.unwrap().unwrap().unwrap_err();
             assert!(error.to_string().contains("chats.json"), "{error}");
             assert!(
-                !error.to_string().starts_with(mode.not_drained()),
+                !error.to_string().starts_with(NOT_DRAINED),
                 "a joined flush failure must not withhold the lease: {error}"
             );
             assert_eq!(
@@ -288,27 +220,14 @@ async fn joined_flush_failure(mode: Mode, name: &str) {
 
 #[tokio::test]
 async fn refused_writer_close_withholds_the_lease_until_process_exit() {
-    refused_close(
-        Mode::DefaultManaged,
-        "refused_writer_close_withholds_the_lease_until_process_exit",
-    )
-    .await;
+    refused_close("refused_writer_close_withholds_the_lease_until_process_exit").await;
 }
 
-#[tokio::test]
-async fn unmanaged_refused_writer_close_withholds_the_lease_until_process_exit() {
-    refused_close(
-        Mode::ExplicitUnmanaged,
-        "unmanaged_refused_writer_close_withholds_the_lease_until_process_exit",
-    )
-    .await;
-}
-
-async fn refused_close(mode: Mode, name: &str) {
+async fn refused_close(name: &str) {
     LocalSet::new()
         .run_until(async {
             if let Some(root) = std::env::var_os(OUTGOING) {
-                outgoing(mode, Path::new(&root)).await;
+                outgoing(Path::new(&root)).await;
                 return;
             }
             let root = tempfile::tempdir().unwrap();
@@ -352,7 +271,7 @@ async fn refused_close(mode: Mode, name: &str) {
             );
             assert!(child.try_wait().unwrap().is_none());
             assert!(held > 0, "the refused writer is no longer open");
-            assert!(reported.starts_with(mode.not_drained()), "{reported}");
+            assert!(reported.starts_with(NOT_DRAINED), "{reported}");
             assert!(reported.contains("unfinalized statements"), "{reported}");
 
             input.write_all(b"exit\n").await.unwrap();
@@ -380,11 +299,9 @@ impl Ledger {
     async fn seed(controller: &Controller, rows: Vec<LedgerRowDraft>) -> Self {
         let workspace = controller.lease.workspace_dir().to_owned();
         let store = &controller.chats().execution.start_commands.transcript_store;
-        let _pin = if store.uses_managed_residency() {
+        let _pin = {
             let key = store.register_chat_key(CHAT).unwrap();
-            Some(store.ensure_open_pinned(&key).await.unwrap())
-        } else {
-            None
+            store.ensure_open_pinned(&key).await.unwrap()
         };
         let view = store
             .initialize_current_view(
@@ -607,8 +524,8 @@ async fn claimant(workspace: &Path) {
 
 /// The undrained outgoing controller. Its refused writer must keep the lease
 /// until this process exits.
-async fn outgoing(mode: Mode, root: &Path) {
-    let controller = mode.start(root).await;
+async fn outgoing(root: &Path) {
+    let controller = start(root).await;
     Ledger::seed(&controller, vec![terminal()]).await;
     let store = controller
         .chats()
@@ -618,11 +535,9 @@ async fn outgoing(mode: Mode, root: &Path) {
         .clone();
     // An unfinalized statement makes SQLite refuse the writer's close.
     let _statement = {
-        let _pin = if store.uses_managed_residency() {
+        let _pin = {
             let key = store.capture_chat_key(CHAT).unwrap();
-            Some(store.probe_existing_pinned(&key).await.unwrap().unwrap())
-        } else {
-            None
+            store.probe_existing_pinned(&key).await.unwrap().unwrap()
         };
         store.hold_writer_statement_for_test(CHAT).unwrap()
     };

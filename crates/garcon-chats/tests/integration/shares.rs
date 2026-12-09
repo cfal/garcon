@@ -30,16 +30,23 @@ const AT: &str = "2026-11-28T09:00:00.000Z";
 const VIEW: &str = "share-view";
 const SHELL: &str = "<html><head><title>Old</title><meta name=\"apple-mobile-web-app-title\" content=\"Old\" /></head><body class=\"fixture\"></body></html>";
 
-fn ledger(root: &Path) -> TranscriptLedgerStore {
-    TranscriptLedgerStore::new(root.join("ledgers").to_str().unwrap(), Default::default()).unwrap()
+fn ledger(root: &Path) -> Rc<TranscriptLedgerStore> {
+    Rc::new(
+        TranscriptLedgerStore::new_managed(
+            root.join("ledgers").to_str().unwrap(),
+            Default::default(),
+        )
+        .unwrap(),
+    )
 }
 
-fn write(root: &Path) {
-    write_rows(root, 4);
+async fn write(root: &Path) {
+    write_rows(root, 4).await;
 }
 
-fn write_rows(root: &Path, count: usize) {
+async fn write_rows(root: &Path, count: usize) {
     let store = ledger(root);
+    let store_pin = store.pin_chat_for_test(CHAT).await.unwrap();
     let messages = [
         json!({"type":"user-message","content":"synthetic input"}),
         json!({"type":"command-output","commandId":"synthetic","channel":"stdout","format":"plain","content":"output","context":{"executorId":"local","projectPath":"/private-fixture"},"offset":0}),
@@ -62,17 +69,20 @@ fn write_rows(root: &Path, count: usize) {
             },
         )
         .unwrap();
-    store.close().unwrap();
+    drop(store_pin);
+    store.close_for_test().await.unwrap();
 }
 
 async fn stored_rows(root: &Path) -> Vec<StoredLedgerRow> {
     let store = ledger(root);
+    let store_pin = store.pin_chat_for_test(CHAT).await.unwrap();
     let head = store.high_watermark(CHAT).unwrap();
     let rows = store
         .with_stored_rows_through(CHAT, &head, |rows| ready(Ok(rows)), None)
         .await
         .unwrap();
-    store.close().unwrap();
+    drop(store_pin);
+    store.close_for_test().await.unwrap();
     rows
 }
 
@@ -104,8 +114,11 @@ async fn publish_for(store: &ShareStore, chat_id: &str, rows: &[StoredLedgerRow]
 
 #[tokio::test]
 async fn retains_the_title_only_preamble_application_in_a_share_snapshot() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
     let root = tempfile::tempdir().unwrap();
     let source = ledger(root.path());
+    let source_pin = source.pin_chat_for_test(CHAT).await.unwrap();
     let detail = json!({"type":"preamble-application", "preambles":[{
         "id":"3502b645-222b-49d2-ac39-1c91f9fb1174", "title":"Synthetic conventions"
     }]});
@@ -126,7 +139,8 @@ async fn retains_the_title_only_preamble_application_in_a_share_snapshot() {
             },
         )
         .unwrap();
-    source.close().unwrap();
+    drop(source_pin);
+    source.close_for_test().await.unwrap();
 
     let renderer = Rc::new(TranscriptRenderingWorker::new());
     let shares = ShareStore::new(root.path(), ShareStoreOptions::new(renderer.clone()));
@@ -150,104 +164,118 @@ async fn retains_the_title_only_preamble_application_in_a_share_snapshot() {
         json!({"type":"transcript-notice", "timestamp":AT, "content":"Preambles applied", "detail":detail})
     );
     renderer.close();
+})
+        .await;
 }
 
 #[tokio::test]
 async fn does_not_cache_snapshots_exceeding_the_byte_budget() {
-    let root = tempfile::tempdir().unwrap();
-    write(root.path());
-    let mut options = ShareStoreOptions::new(Rc::new(TranscriptRenderingWorker::new()));
-    options.cache_bytes = 1;
-    let store = ShareStore::new(root.path(), options);
-    store.init().await.unwrap();
-    let token = publish_for(&store, CHAT, &stored_rows(root.path()).await).await;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            write(root.path()).await;
+            let mut options = ShareStoreOptions::new(Rc::new(TranscriptRenderingWorker::new()));
+            options.cache_bytes = 1;
+            let store = ShareStore::new(root.path(), options);
+            store.init().await.unwrap();
+            let token = publish_for(&store, CHAT, &stored_rows(root.path()).await).await;
 
-    let first = store.get_messages(&token, None).await.unwrap().unwrap();
-    let second = store.get_messages(&token, None).await.unwrap().unwrap();
-    assert!(!first.messages.is_empty());
-    assert_eq!(first.messages, second.messages);
-    assert!(!Arc::ptr_eq(&first, &second));
+            let first = store.get_messages(&token, None).await.unwrap().unwrap();
+            let second = store.get_messages(&token, None).await.unwrap().unwrap();
+            assert!(!first.messages.is_empty());
+            assert_eq!(first.messages, second.messages);
+            assert!(!Arc::ptr_eq(&first, &second));
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn evicts_least_recently_read_snapshots_when_their_combined_bytes_exceed_the_budget() {
-    let root = tempfile::tempdir().unwrap();
-    write(root.path());
-    let rows = stored_rows(root.path()).await;
-    let rendering = Rc::new(TranscriptRenderingWorker::new());
-    let writer = ShareStore::new(root.path(), ShareStoreOptions::new(rendering.clone()));
-    writer.init().await.unwrap();
-    let a = publish_for(&writer, CHAT, &rows).await;
-    let b = publish_for(&writer, "1795856400000001", &rows).await;
-    let c = publish_for(&writer, "1795856400000002", &rows).await;
-    let clock = Rc::new(ManualClock::new(0));
-    let mut options = ShareStoreOptions::new(rendering);
-    // Two equal ASCII snapshots fit their UTF-16 cache budget; three do not.
-    let snapshot_bytes = root
-        .path()
-        .join("shares")
-        .join(format!("{a}.ndjson"))
-        .metadata()
-        .unwrap()
-        .len();
-    options.cache_bytes = 5 * usize::try_from(snapshot_bytes).unwrap();
-    options.clock = clock.clone();
-    let store = ShareStore::new(root.path(), options);
-    store.init().await.unwrap();
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            write(root.path()).await;
+            let rows = stored_rows(root.path()).await;
+            let rendering = Rc::new(TranscriptRenderingWorker::new());
+            let writer = ShareStore::new(root.path(), ShareStoreOptions::new(rendering.clone()));
+            writer.init().await.unwrap();
+            let a = publish_for(&writer, CHAT, &rows).await;
+            let b = publish_for(&writer, "1795856400000001", &rows).await;
+            let c = publish_for(&writer, "1795856400000002", &rows).await;
+            let clock = Rc::new(ManualClock::new(0));
+            let mut options = ShareStoreOptions::new(rendering);
+            // Two equal ASCII snapshots fit their UTF-16 cache budget; three do not.
+            let snapshot_bytes = root
+                .path()
+                .join("shares")
+                .join(format!("{a}.ndjson"))
+                .metadata()
+                .unwrap()
+                .len();
+            options.cache_bytes = 5 * usize::try_from(snapshot_bytes).unwrap();
+            options.clock = clock.clone();
+            let store = ShareStore::new(root.path(), options);
+            store.init().await.unwrap();
 
-    let first_a = store.get_messages(&a, None).await.unwrap().unwrap();
-    clock.advance(1);
-    let first_b = store.get_messages(&b, None).await.unwrap().unwrap();
-    clock.advance(1);
-    let accessed_a = store.get_messages(&a, None).await.unwrap().unwrap();
-    assert!(Arc::ptr_eq(&first_a, &accessed_a));
-    clock.advance(1);
-    let first_c = store.get_messages(&c, None).await.unwrap().unwrap();
-    assert!(Arc::ptr_eq(
-        &first_c,
-        &store.get_messages(&c, None).await.unwrap().unwrap()
-    ));
-    assert!(Arc::ptr_eq(
-        &first_a,
-        &store.get_messages(&a, None).await.unwrap().unwrap()
-    ));
-    let reread_b = store.get_messages(&b, None).await.unwrap().unwrap();
-    assert!(!Arc::ptr_eq(&first_b, &reread_b));
-    assert_eq!(first_b.messages, reread_b.messages);
+            let first_a = store.get_messages(&a, None).await.unwrap().unwrap();
+            clock.advance(1);
+            let first_b = store.get_messages(&b, None).await.unwrap().unwrap();
+            clock.advance(1);
+            let accessed_a = store.get_messages(&a, None).await.unwrap().unwrap();
+            assert!(Arc::ptr_eq(&first_a, &accessed_a));
+            clock.advance(1);
+            let first_c = store.get_messages(&c, None).await.unwrap().unwrap();
+            assert!(Arc::ptr_eq(
+                &first_c,
+                &store.get_messages(&c, None).await.unwrap().unwrap()
+            ));
+            assert!(Arc::ptr_eq(
+                &first_a,
+                &store.get_messages(&a, None).await.unwrap().unwrap()
+            ));
+            let reread_b = store.get_messages(&b, None).await.unwrap().unwrap();
+            assert!(!Arc::ptr_eq(&first_b, &reread_b));
+            assert_eq!(first_b.messages, reread_b.messages);
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn rejects_paged_snapshots_with_a_truncated_message_count() {
-    let root = tempfile::tempdir().unwrap();
-    write(root.path());
-    let store = ShareStore::new(
-        root.path(),
-        ShareStoreOptions::new(Rc::new(TranscriptRenderingWorker::new())),
-    );
-    store.init().await.unwrap();
-    let token = publish_for(&store, CHAT, &stored_rows(root.path()).await).await;
-    let path = root.path().join("shares").join(format!("{token}.ndjson"));
-    let snapshot = std::fs::read_to_string(&path).unwrap();
-    let body = snapshot.trim_end_matches('\n');
-    let (shorter, _) = body.rsplit_once('\n').unwrap();
-    for invalid in [shorter, &format!("{body}\n{{}}")] {
-        std::fs::write(&path, invalid).unwrap();
-        assert!(
-            store
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            write(root.path()).await;
+            let store = ShareStore::new(
+                root.path(),
+                ShareStoreOptions::new(Rc::new(TranscriptRenderingWorker::new())),
+            );
+            store.init().await.unwrap();
+            let token = publish_for(&store, CHAT, &stored_rows(root.path()).await).await;
+            let path = root.path().join("shares").join(format!("{token}.ndjson"));
+            let snapshot = std::fs::read_to_string(&path).unwrap();
+            let body = snapshot.trim_end_matches('\n');
+            let (shorter, _) = body.rsplit_once('\n').unwrap();
+            for invalid in [shorter, &format!("{body}\n{{}}")] {
+                std::fs::write(&path, invalid).unwrap();
+                assert!(
+                    store
+                        .get_messages(&token, Some(&|_| 0..1))
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
+            }
+
+            std::fs::write(&path, snapshot).unwrap();
+            let page = store
                 .get_messages(&token, Some(&|_| 0..1))
                 .await
                 .unwrap()
-                .is_none()
-        );
-    }
-
-    std::fs::write(&path, snapshot).unwrap();
-    let page = store
-        .get_messages(&token, Some(&|_| 0..1))
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(page.messages.len(), 1);
+                .unwrap();
+            assert_eq!(page.messages.len(), 1);
+        })
+        .await;
 }
 
 async fn render(root: &Path) -> Value {
@@ -322,122 +350,134 @@ async fn render(root: &Path) -> Value {
 
 #[tokio::test]
 async fn share_artifacts_match_bun_on_ledgers_from_both_writers() {
-    let original = tempfile::tempdir().unwrap();
-    let dir = original.path().join("ledgers").join(CHAT);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("ledger.sqlite"),
-        include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/shares-ledger.sqlite"
-        )),
-    )
-    .unwrap();
-    let expected: Value = garcon_js::json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/shares-write.json"
-    )))
-    .unwrap();
-    assert_eq!(render(original.path()).await, expected);
-    let native = tempfile::tempdir().unwrap();
-    write(native.path());
-    assert_eq!(render(native.path()).await, expected);
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let original = tempfile::tempdir().unwrap();
+            let dir = original.path().join("ledgers").join(CHAT);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("ledger.sqlite"),
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/shares-ledger.sqlite"
+                )),
+            )
+            .unwrap();
+            let expected: Value = garcon_js::json::from_str(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/shares-write.json"
+            )))
+            .unwrap();
+            assert_eq!(render(original.path()).await, expected);
+            let native = tempfile::tempdir().unwrap();
+            write(native.path()).await;
+            assert_eq!(render(native.path()).await, expected);
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn both_stores_read_the_others_artifacts_and_revoke_without_the_ledger() {
-    let root = tempfile::tempdir().unwrap();
-    write(root.path());
-    let token = "synthetic_placeholder_share_link";
-    let shares = root.path().join("shares");
-    std::fs::create_dir(&shares).unwrap();
-    std::fs::write(
-        root.path().join("shared-chats.json"),
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/shares-published-index.json"
-        )),
-    )
-    .unwrap();
-    std::fs::write(
-        shares.join(format!("{token}.ndjson")),
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/shares-published-snapshot.ndjson"
-        ))
-        .trim_end_matches('\n'),
-    )
-    .unwrap();
-    std::fs::write(
-        shares.join(format!("{token}.txt")),
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/shares-published-text.txt"
-        ))
-        .trim_end_matches('\n'),
-    )
-    .unwrap();
-    let store = ShareStore::new(
-        root.path(),
-        ShareStoreOptions::new(Rc::new(TranscriptRenderingWorker::new())),
-    );
-    store.init().await.unwrap();
-    assert_eq!(
-        store
-            .get_header(token)
-            .await
-            .unwrap()
-            .unwrap()
-            .frozen_message_count,
-        Some(2)
-    );
-    let selected = store
-        .get_messages(token, Some(&|_| 1..3))
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(selected.messages.len(), 2);
-    assert!(selected.messages[1].contains("withheld"));
-    let entry = store
-        .publish(
-            CHAT,
-            publication(4),
-            render_share_rows(stored_rows(root.path()).await),
-            None,
-        )
-        .await
-        .unwrap();
-    assert_eq!(entry.share_token, token);
-    std::fs::remove_dir_all(root.path().join("ledgers")).unwrap();
-    let expected: Value = garcon_js::json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/shares-published-page.json"
-    )))
-    .unwrap();
-    let reopened = ShareStore::new(
-        root.path(),
-        ShareStoreOptions::new(Rc::new(TranscriptRenderingWorker::new())),
-    );
-    reopened.init().await.unwrap();
-    let page = reopened
-        .get_messages(token, Some(&|_| 1..3))
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(expected["page"]["messages"], json!(page.messages));
-    assert_eq!(page.messages, selected.messages);
-    assert_eq!(
-        std::fs::read_to_string(reopened.get_text_path(token).await.unwrap().unwrap()).unwrap(),
-        expected["text"].as_str().unwrap()
-    );
-    assert!(store.revoke_share_by_chat_id(CHAT).await.unwrap());
-    assert!(store.get_text_path(token).await.unwrap().is_none());
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            write(root.path()).await;
+            let token = "synthetic_placeholder_share_link";
+            let shares = root.path().join("shares");
+            std::fs::create_dir(&shares).unwrap();
+            std::fs::write(
+                root.path().join("shared-chats.json"),
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/shares-published-index.json"
+                )),
+            )
+            .unwrap();
+            std::fs::write(
+                shares.join(format!("{token}.ndjson")),
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/shares-published-snapshot.ndjson"
+                ))
+                .trim_end_matches('\n'),
+            )
+            .unwrap();
+            std::fs::write(
+                shares.join(format!("{token}.txt")),
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/shares-published-text.txt"
+                ))
+                .trim_end_matches('\n'),
+            )
+            .unwrap();
+            let store = ShareStore::new(
+                root.path(),
+                ShareStoreOptions::new(Rc::new(TranscriptRenderingWorker::new())),
+            );
+            store.init().await.unwrap();
+            assert_eq!(
+                store
+                    .get_header(token)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .frozen_message_count,
+                Some(2)
+            );
+            let selected = store
+                .get_messages(token, Some(&|_| 1..3))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(selected.messages.len(), 2);
+            assert!(selected.messages[1].contains("withheld"));
+            let entry = store
+                .publish(
+                    CHAT,
+                    publication(4),
+                    render_share_rows(stored_rows(root.path()).await),
+                    None,
+                )
+                .await
+                .unwrap();
+            assert_eq!(entry.share_token, token);
+            std::fs::remove_dir_all(root.path().join("ledgers")).unwrap();
+            let expected: Value = garcon_js::json::from_str(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/shares-published-page.json"
+            )))
+            .unwrap();
+            let reopened = ShareStore::new(
+                root.path(),
+                ShareStoreOptions::new(Rc::new(TranscriptRenderingWorker::new())),
+            );
+            reopened.init().await.unwrap();
+            let page = reopened
+                .get_messages(token, Some(&|_| 1..3))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(expected["page"]["messages"], json!(page.messages));
+            assert_eq!(page.messages, selected.messages);
+            assert_eq!(
+                std::fs::read_to_string(reopened.get_text_path(token).await.unwrap().unwrap())
+                    .unwrap(),
+                expected["text"].as_str().unwrap()
+            );
+            assert!(store.revoke_share_by_chat_id(CHAT).await.unwrap());
+            assert!(store.get_text_path(token).await.unwrap().is_none());
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn tlv5_chat_row_07_preserves_the_exact_published_cli_row_and_its_origin() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
     let root = tempfile::tempdir().unwrap();
     let source = ledger(root.path());
+    let source_pin = source.pin_chat_for_test(CHAT).await.unwrap();
     let view = transcript_view_id(VIEW).unwrap();
     source
         .initialize_current_view(
@@ -471,7 +511,8 @@ async fn tlv5_chat_row_07_preserves_the_exact_published_cli_row_and_its_origin()
         )
         .unwrap();
     assert_eq!(row.row.ordinal, 1);
-    source.close().unwrap();
+    drop(source_pin);
+    source.close_for_test().await.unwrap();
 
     let open_store = || {
         ShareStore::new(
@@ -520,10 +561,14 @@ async fn tlv5_chat_row_07_preserves_the_exact_published_cli_row_and_its_origin()
     assert!(text.contains(&format!(
         "[CLI Custom \u{2014} Synthetic deployment] {AT}\n{content}"
     )));
+})
+        .await;
 }
 
 #[tokio::test]
 async fn legacy_share_is_rendered_again_before_any_public_read() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
     let root = tempfile::tempdir().unwrap();
     let legacy = json!({
         "version": 1,
@@ -556,87 +601,97 @@ async fn legacy_share_is_rendered_again_before_any_public_read() {
     assert!(!root.path().join("shares/fixture.json").exists());
     let text = store.get_text_path("fixture").await.unwrap().unwrap();
     assert!(std::fs::read_to_string(text).unwrap().contains("\npublic"));
+})
+        .await;
 }
 
 #[tokio::test]
 async fn a_failed_index_rename_does_not_publish_or_revoke_a_share_in_memory() {
-    let root = tempfile::tempdir().unwrap();
-    write(root.path());
-    let store = ShareStore::new(
-        root.path(),
-        ShareStoreOptions::new(Rc::new(TranscriptRenderingWorker::new())),
-    );
-    store.init().await.unwrap();
-    let path = root.path().join("shared-chats.json");
-    std::fs::create_dir(&path).unwrap();
-    assert!(
-        store
-            .publish(
-                CHAT,
-                publication(4),
-                render_share_rows(stored_rows(root.path()).await),
-                None
-            )
-            .await
-            .is_err()
-    );
-    assert!(store.get_entry_by_chat_id(CHAT).unwrap().is_none());
-    std::fs::remove_dir(&path).unwrap();
-    let entry = store
-        .publish(
-            CHAT,
-            publication(4),
-            render_share_rows(stored_rows(root.path()).await),
-            None,
-        )
-        .await
-        .unwrap();
-    std::fs::remove_file(&path).unwrap();
-    std::fs::create_dir(&path).unwrap();
-    assert!(store.revoke_share_by_chat_id(CHAT).await.is_err());
-    assert_eq!(store.get_entry_by_chat_id(CHAT).unwrap().unwrap(), entry);
-    assert!(
-        store
-            .get_text_path(&entry.share_token)
-            .await
-            .unwrap()
-            .unwrap()
-            .exists()
-    );
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            write(root.path()).await;
+            let store = ShareStore::new(
+                root.path(),
+                ShareStoreOptions::new(Rc::new(TranscriptRenderingWorker::new())),
+            );
+            store.init().await.unwrap();
+            let path = root.path().join("shared-chats.json");
+            std::fs::create_dir(&path).unwrap();
+            assert!(
+                store
+                    .publish(
+                        CHAT,
+                        publication(4),
+                        render_share_rows(stored_rows(root.path()).await),
+                        None
+                    )
+                    .await
+                    .is_err()
+            );
+            assert!(store.get_entry_by_chat_id(CHAT).unwrap().is_none());
+            std::fs::remove_dir(&path).unwrap();
+            let entry = store
+                .publish(
+                    CHAT,
+                    publication(4),
+                    render_share_rows(stored_rows(root.path()).await),
+                    None,
+                )
+                .await
+                .unwrap();
+            std::fs::remove_file(&path).unwrap();
+            std::fs::create_dir(&path).unwrap();
+            assert!(store.revoke_share_by_chat_id(CHAT).await.is_err());
+            assert_eq!(store.get_entry_by_chat_id(CHAT).unwrap().unwrap(), entry);
+            assert!(
+                store
+                    .get_text_path(&entry.share_token)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .exists()
+            );
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn persists_revocation_before_snapshot_cleanup_can_fail() {
-    let root = tempfile::tempdir().unwrap();
-    write(root.path());
-    let rendering = Rc::new(TranscriptRenderingWorker::new());
-    let store = ShareStore::new(root.path(), ShareStoreOptions::new(rendering.clone()));
-    store.init().await.unwrap();
-    let token = publish_for(&store, CHAT, &stored_rows(root.path()).await).await;
-    assert!(store.get_messages(&token, None).await.unwrap().is_some());
-    let text = store.get_text_path(&token).await.unwrap().unwrap();
-    let snapshot = text.with_extension("ndjson");
-    std::fs::remove_file(&snapshot).unwrap();
-    std::fs::create_dir(&snapshot).unwrap();
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            write(root.path()).await;
+            let rendering = Rc::new(TranscriptRenderingWorker::new());
+            let store = ShareStore::new(root.path(), ShareStoreOptions::new(rendering.clone()));
+            store.init().await.unwrap();
+            let token = publish_for(&store, CHAT, &stored_rows(root.path()).await).await;
+            assert!(store.get_messages(&token, None).await.unwrap().is_some());
+            let text = store.get_text_path(&token).await.unwrap().unwrap();
+            let snapshot = text.with_extension("ndjson");
+            std::fs::remove_file(&snapshot).unwrap();
+            std::fs::create_dir(&snapshot).unwrap();
 
-    assert!(store.revoke_share_by_chat_id(CHAT).await.is_err());
-    assert!(snapshot.is_dir());
-    assert!(text.is_file());
-    assert!(store.get_entry_by_chat_id(CHAT).unwrap().is_none());
-    assert!(store.get_messages(&token, None).await.unwrap().is_none());
-    assert!(store.get_text_path(&token).await.unwrap().is_none());
+            assert!(store.revoke_share_by_chat_id(CHAT).await.is_err());
+            assert!(snapshot.is_dir());
+            assert!(text.is_file());
+            assert!(store.get_entry_by_chat_id(CHAT).unwrap().is_none());
+            assert!(store.get_messages(&token, None).await.unwrap().is_none());
+            assert!(store.get_text_path(&token).await.unwrap().is_none());
 
-    let restarted = ShareStore::new(root.path(), ShareStoreOptions::new(rendering));
-    restarted.init().await.unwrap();
-    assert!(restarted.get_entry_by_chat_id(CHAT).unwrap().is_none());
-    assert!(
-        restarted
-            .get_messages(&token, None)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(restarted.get_text_path(&token).await.unwrap().is_none());
+            let restarted = ShareStore::new(root.path(), ShareStoreOptions::new(rendering));
+            restarted.init().await.unwrap();
+            assert!(restarted.get_entry_by_chat_id(CHAT).unwrap().is_none());
+            assert!(
+                restarted
+                    .get_messages(&token, None)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(restarted.get_text_path(&token).await.unwrap().is_none());
+        })
+        .await;
 }
 
 #[cfg(unix)]
@@ -648,85 +703,97 @@ fn permissions(path: &Path) -> u32 {
 #[cfg(unix)]
 #[tokio::test]
 async fn stores_the_share_index_snapshot_and_plain_text_with_owner_only_permissions() {
-    let root = tempfile::tempdir().unwrap();
-    write(root.path());
-    let store = ShareStore::new(
-        root.path(),
-        ShareStoreOptions::new(Rc::new(TranscriptRenderingWorker::new())),
-    );
-    store.init().await.unwrap();
-    let token = publish_for(&store, CHAT, &stored_rows(root.path()).await).await;
-    let text = store.get_text_path(&token).await.unwrap().unwrap();
-    assert_eq!(permissions(&root.path().join("shares")), 0o700);
-    for path in [
-        root.path().join("shared-chats.json"),
-        text.with_extension("ndjson"),
-        text,
-    ] {
-        assert_eq!(permissions(&path), 0o600, "{}", path.display());
-    }
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            write(root.path()).await;
+            let store = ShareStore::new(
+                root.path(),
+                ShareStoreOptions::new(Rc::new(TranscriptRenderingWorker::new())),
+            );
+            store.init().await.unwrap();
+            let token = publish_for(&store, CHAT, &stored_rows(root.path()).await).await;
+            let text = store.get_text_path(&token).await.unwrap().unwrap();
+            assert_eq!(permissions(&root.path().join("shares")), 0o700);
+            for path in [
+                root.path().join("shared-chats.json"),
+                text.with_extension("ndjson"),
+                text,
+            ] {
+                assert_eq!(permissions(&path), 0o600, "{}", path.display());
+            }
+        })
+        .await;
 }
 
 #[cfg(unix)]
 #[tokio::test]
 async fn repairs_permissions_on_an_existing_share_index_directory_and_snapshot() {
-    use std::os::unix::fs::PermissionsExt;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            use std::os::unix::fs::PermissionsExt;
 
-    let root = tempfile::tempdir().unwrap();
-    write(root.path());
-    let rendering = Rc::new(TranscriptRenderingWorker::new());
-    let store = ShareStore::new(root.path(), ShareStoreOptions::new(rendering.clone()));
-    store.init().await.unwrap();
-    let token = publish_for(&store, CHAT, &stored_rows(root.path()).await).await;
-    let directory = root.path().join("shares");
-    let index = root.path().join("shared-chats.json");
-    let snapshot = directory.join(format!("{token}.ndjson"));
-    for (path, mode) in [(&directory, 0o755), (&index, 0o644), (&snapshot, 0o644)] {
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
-    }
+            let root = tempfile::tempdir().unwrap();
+            write(root.path()).await;
+            let rendering = Rc::new(TranscriptRenderingWorker::new());
+            let store = ShareStore::new(root.path(), ShareStoreOptions::new(rendering.clone()));
+            store.init().await.unwrap();
+            let token = publish_for(&store, CHAT, &stored_rows(root.path()).await).await;
+            let directory = root.path().join("shares");
+            let index = root.path().join("shared-chats.json");
+            let snapshot = directory.join(format!("{token}.ndjson"));
+            for (path, mode) in [(&directory, 0o755), (&index, 0o644), (&snapshot, 0o644)] {
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+            }
 
-    let fresh = ShareStore::new(root.path(), ShareStoreOptions::new(rendering));
-    fresh.init().await.unwrap();
-    assert_eq!(permissions(&directory), 0o700);
-    assert_eq!(permissions(&index), 0o600);
-    assert!(
-        fresh
-            .get_messages(&token, Some(&|_| 0..1))
-            .await
-            .unwrap()
-            .is_some()
-    );
-    assert_eq!(permissions(&snapshot), 0o600);
+            let fresh = ShareStore::new(root.path(), ShareStoreOptions::new(rendering));
+            fresh.init().await.unwrap();
+            assert_eq!(permissions(&directory), 0o700);
+            assert_eq!(permissions(&index), 0o600);
+            assert!(
+                fresh
+                    .get_messages(&token, Some(&|_| 0..1))
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
+            assert_eq!(permissions(&snapshot), 0o600);
+        })
+        .await;
 }
 
 #[tokio::test]
 #[ignore = "release-only 30,000-row render; run with --include-ignored"]
 async fn long_share_render_matches_bun() {
-    let root = tempfile::tempdir().unwrap();
-    write_rows(root.path(), 30_000);
-    let actual = render(root.path()).await;
-    for (field, expected) in [
-        (
-            "snapshot",
-            "cee2806f4cad5a1beaab4e911e3170496a4d51df2e8c9d6c9e7ae173877526db",
-        ),
-        (
-            "text",
-            "2a69ca1fb1f120850f9748e898f5e180c3c72256ba0cb8c295e90e9cdb541924",
-        ),
-        (
-            "html",
-            "c6d392ba5c767cdb898d9fb7669946c57d90cdd07af8f279cc9b2df398fd5bbe",
-        ),
-        (
-            "standalone",
-            "a1f77c3456803c70c76eaaa09c61b2e32d407df520e14e867ed9079c72e1ee0e",
-        ),
-    ] {
-        assert_eq!(
-            format!("{:x}", Sha256::digest(actual[field].as_str().unwrap())),
-            expected,
-            "{field}"
-        );
-    }
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            write_rows(root.path(), 30_000).await;
+            let actual = render(root.path()).await;
+            for (field, expected) in [
+                (
+                    "snapshot",
+                    "cee2806f4cad5a1beaab4e911e3170496a4d51df2e8c9d6c9e7ae173877526db",
+                ),
+                (
+                    "text",
+                    "2a69ca1fb1f120850f9748e898f5e180c3c72256ba0cb8c295e90e9cdb541924",
+                ),
+                (
+                    "html",
+                    "c6d392ba5c767cdb898d9fb7669946c57d90cdd07af8f279cc9b2df398fd5bbe",
+                ),
+                (
+                    "standalone",
+                    "a1f77c3456803c70c76eaaa09c61b2e32d407df520e14e867ed9079c72e1ee0e",
+                ),
+            ] {
+                assert_eq!(
+                    format!("{:x}", Sha256::digest(actual[field].as_str().unwrap())),
+                    expected,
+                    "{field}"
+                );
+            }
+        })
+        .await;
 }

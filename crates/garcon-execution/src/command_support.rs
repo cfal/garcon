@@ -77,12 +77,8 @@ impl CommandSupport {
         &self,
         chat_id: &str,
     ) -> ExecutionOperationResult<TranscriptView> {
-        if self.transcripts.uses_managed_residency() {
-            let key = self.transcripts.capture_chat_key(chat_id)?;
-            self.adoption.ensure(&key, None).await
-        } else {
-            self.adoption.ensure_unmanaged(chat_id, None).await
-        }
+        let key = self.transcripts.capture_chat_key(chat_id)?;
+        self.adoption.ensure(&key, None).await
     }
 
     pub(crate) async fn with_chat_mutation_lock<T: 'static, F, Fut>(
@@ -195,19 +191,14 @@ pub(crate) async fn assert_question_reply(
     if input.reply.is_none() {
         return Ok(());
     }
-    let managed = transcripts.uses_managed_residency();
-    let pin = if managed {
-        assert_question_owner(chats, &input)?;
-        let key = transcripts.capture_chat_key(input.chat_id)?;
-        transcripts.probe_existing_pinned(&key).await?
-    } else {
-        None
-    };
+    assert_question_owner(chats, &input)?;
+    let key = transcripts.capture_chat_key(input.chat_id)?;
+    let pin = transcripts.probe_existing_pinned(&key).await?;
     assert_question_reply_with(
         chats,
         input,
         |chat| {
-            if !managed || pin.is_some() {
+            if pin.is_some() {
                 transcripts.current_view(chat)
             } else {
                 Ok(None)

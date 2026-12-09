@@ -41,13 +41,14 @@ async fn scheduled_title_and_registration_are_durable_before_dispatch_and_compen
             let workspace = root.path().to_str().unwrap();
             let chats = ChatRegistry::open(root.path()).await.unwrap();
             let settings = SettingsStore::open(workspace, Default::default()).await.unwrap();
-            let transcripts = Rc::new(TranscriptLedgerStore::new(workspace, Default::default()).unwrap());
+            let transcripts = Rc::new(TranscriptLedgerStore::new_managed(workspace, Default::default()).unwrap());
             let metadata = MetadataIndex::open(
                 chats.clone(),
                 Rc::new(garcon_chats::metadata_store::ledger_transcript_source::LedgerMetadataSource::new(transcripts.clone())),
                 Default::default(),
             ).await;
             let id = garcon_contract::chat_id::parse_chat_id(&json!("1783725900000000")).unwrap();
+            let target = transcripts.reserve_prospective_chat(&id).await.unwrap();
             let preparation = StartPreparation {
                 chats: chats.clone(),
                 remove_failed_start: Rc::new({
@@ -74,7 +75,7 @@ async fn scheduled_title_and_registration_are_durable_before_dispatch_and_compen
                 origin: ChatStartOrigin::Scheduled,
                 command: "synthetic prompt".into(),
                 snapshot: None,
-                target: None,
+                target,
                 signal: None,
                 registered: Cell::new(false),
                 ledger_custody: Cell::new(StartLedgerCustody::Unowned),
@@ -99,14 +100,14 @@ async fn scheduled_title_and_registration_are_durable_before_dispatch_and_compen
             assert_eq!(written.chat_name(&id).as_deref(), Some("Synthetic title"));
             assert_eq!(written.snapshot().normal_chat_ids, [id.to_string()]);
 
-            let failed_view = preparation.transcript_store.initialize_current_view(
+            let failed_view = preparation.transcript_store.with_pin_for_test(&id, |pinned| pinned.initialize_current_view(
                 &id,
                 garcon_ledger::store::InitializeViewInput {
                     view_id: None,
                     content_start_ordinal: 1,
                     rows: &[],
                 },
-            ).unwrap();
+            )).await.unwrap();
             preparation.compensate().await.unwrap();
             let persisted = ChatRegistry::open(root.path()).await.unwrap();
             let written = SettingsStore::open(workspace, Default::default()).await.unwrap();
@@ -114,22 +115,21 @@ async fn scheduled_title_and_registration_are_durable_before_dispatch_and_compen
             assert!(written.chat_name(&id).is_none());
             assert!(written.snapshot().normal_chat_ids.is_empty());
             assert!(!root.path().join(id.as_ref()).join("ledger.sqlite").exists());
-            let fresh = preparation.transcript_store.initialize_current_view(
+            let fresh = preparation.transcript_store.with_pin_for_test(&id, |pinned| pinned.initialize_current_view(
                 &id,
                 garcon_ledger::store::InitializeViewInput {
                     view_id: None,
                     content_start_ordinal: 1,
                     rows: &[],
                 },
-            ).unwrap();
+            )).await.unwrap();
             assert_ne!(failed_view.view_id, fresh.view_id);
-            preparation.transcript_service.drain_unmanaged_for_shutdown().await.unwrap();
+            preparation.transcript_service.drain_managed_for_shutdown().await.unwrap();
         })
         .await;
 }
 
 #[tokio::test]
-#[ignore = "requires managed seeding from unit 9"]
 async fn snapshot_start_promotes_the_seed_and_compensates_cancelled_registration() {
     tokio::task::LocalSet::new().run_until(async {
         for cancelled in [false, true] {
@@ -167,7 +167,7 @@ async fn snapshot_start_promotes_the_seed_and_compensates_cancelled_registration
                 origin: ChatStartOrigin::AgentCommand,
                 command: "Synthetic snapshot".into(),
                 snapshot: None,
-                target: Some(target),
+                target,
                 signal: None,
                 registered: Cell::new(false),
                 ledger_custody: Cell::new(StartLedgerCustody::Unowned),

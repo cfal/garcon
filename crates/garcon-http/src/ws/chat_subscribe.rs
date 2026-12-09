@@ -83,10 +83,7 @@ impl ChatSubscriptions for ChatSubscribeHandler {
                 )
                 .await?;
             let candidates = if self.processing.phase(chat_id).is_none() {
-                let _pin = self
-                    .reader
-                    .pin_current_view(key.as_ref(), chat_id, &view, None)
-                    .await?;
+                let _pin = self.reader.pin_current_view(&key, &view, None).await?;
                 if self.processing.phase(chat_id).is_none() {
                     (self.resend_candidates)(chat_id)?
                 } else {
@@ -374,95 +371,90 @@ mod tests {
 
     #[tokio::test]
     async fn suppresses_resend_candidates_while_the_chat_is_processing() {
-        use std::cell::Cell;
-        use std::future::ready;
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                use std::cell::Cell;
+                use std::future::ready;
 
-        use futures::future::LocalBoxFuture;
-        use garcon_chats::{
-            chat_processing_activity::{RunningChatSource, TurnReservationSource},
-            chat_transient_feed::ChatTransientFeedStore,
-            store::ChatRegistry,
-        };
-        use garcon_ledger::{
-            contracts::{
-                LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, TranscriptView,
-                transcript_view_id,
-            },
-            errors::LedgerError,
-            sqlite_operations::LedgerResult,
-            store::{InitializeViewInput, TranscriptLedgerStore, TranscriptReadSignal},
-            view_reader::{TranscriptViewAdoption, TranscriptViewReader},
-        };
-        use serde_json::json;
+                use futures::future::LocalBoxFuture;
+                use garcon_chats::{
+                    chat_processing_activity::{RunningChatSource, TurnReservationSource},
+                    chat_transient_feed::ChatTransientFeedStore,
+                    store::ChatRegistry,
+                };
+                use garcon_ledger::{
+                    contracts::{
+                        LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, TranscriptView,
+                        transcript_view_id,
+                    },
+                    errors::LedgerError,
+                    sqlite_operations::LedgerResult,
+                    store::{InitializeViewInput, TranscriptLedgerStore, TranscriptReadSignal},
+                    view_reader::{TranscriptViewAdoption, TranscriptViewReader},
+                };
+                use serde_json::json;
 
-        const CHAT: &str = "1000000000000001";
-        const VIEW: &str = "subscribe-view";
-        const REQUEST: &str = "req-sub-running";
+                const CHAT: &str = "1000000000000001";
+                const VIEW: &str = "subscribe-view";
+                const REQUEST: &str = "req-sub-running";
 
-        struct ExistingView(Rc<TranscriptLedgerStore>);
+                struct ExistingView(Rc<TranscriptLedgerStore>);
 
-        impl TranscriptViewAdoption for ExistingView {
-            fn ensure<'a>(
-                &'a self,
-                key: &'a garcon_ledger::store::LedgerKey,
-                signal: Option<TranscriptReadSignal<'a>>,
-            ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
-                self.ensure_unmanaged(key.chat_id(), signal)
-            }
-
-            fn ensure_unmanaged<'a>(
-                &'a self,
-                chat_id: &'a str,
-                signal: Option<TranscriptReadSignal<'a>>,
-            ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
-                Box::pin(ready((|| {
-                    if let Some(signal) = signal {
-                        signal.check()?;
+                impl TranscriptViewAdoption for ExistingView {
+                    fn ensure<'a>(
+                        &'a self,
+                        key: &'a garcon_ledger::store::LedgerKey,
+                        signal: Option<TranscriptReadSignal<'a>>,
+                    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+                        let chat_id = key.chat_id();
+                        Box::pin(ready((|| {
+                            if let Some(signal) = signal {
+                                signal.check()?;
+                            }
+                            self.0.existing_current_view(chat_id)?.ok_or_else(|| {
+                                LedgerError::ViewNotInitialized {
+                                    chat_id: chat_id.into(),
+                                }
+                                .into()
+                            })
+                        })()))
                     }
-                    self.0.existing_current_view(chat_id)?.ok_or_else(|| {
-                        LedgerError::ViewNotInitialized {
-                            chat_id: chat_id.into(),
-                        }
-                        .into()
-                    })
-                })()))
-            }
-        }
+                }
 
-        struct Processing(bool);
+                struct Processing(bool);
 
-        impl RunningChatSource for Processing {
-            fn is_chat_running(&self, chat: &str) -> bool {
-                assert_eq!(chat, CHAT);
-                self.0
-            }
+                impl RunningChatSource for Processing {
+                    fn is_chat_running(&self, chat: &str) -> bool {
+                        assert_eq!(chat, CHAT);
+                        self.0
+                    }
 
-            fn get_running_chat_ids_snapshot(&self) -> Vec<String> {
-                unreachable!()
-            }
-        }
+                    fn get_running_chat_ids_snapshot(&self) -> Vec<String> {
+                        unreachable!()
+                    }
+                }
 
-        impl TurnReservationSource for Processing {
-            fn is_chat_turn_reserved(&self, _: &str) -> bool {
-                false
-            }
+                impl TurnReservationSource for Processing {
+                    fn is_chat_turn_reserved(&self, _: &str) -> bool {
+                        false
+                    }
 
-            fn get_turn_reserved_chat_ids(&self) -> Vec<String> {
-                unreachable!()
-            }
+                    fn get_turn_reserved_chat_ids(&self) -> Vec<String> {
+                        unreachable!()
+                    }
 
-            fn is_chat_stop_in_flight(&self, _: &str) -> bool {
-                false
-            }
-        }
+                    fn is_chat_stop_in_flight(&self, _: &str) -> bool {
+                        false
+                    }
+                }
 
-        async fn subscribe(running: bool, reads: Rc<Cell<usize>>) -> Bytes {
-            let root = tempfile::tempdir().unwrap();
-            let workspace = root.path().join("workspace");
-            let ledger = root.path().join("ledger");
-            std::fs::create_dir_all(&workspace).unwrap();
-            std::fs::create_dir_all(&ledger).unwrap();
-            std::fs::write(
+                async fn subscribe(running: bool, reads: Rc<Cell<usize>>) -> Bytes {
+                    let root = tempfile::tempdir().unwrap();
+                    let workspace = root.path().join("workspace");
+                    let ledger = root.path().join("ledger");
+                    std::fs::create_dir_all(&workspace).unwrap();
+                    std::fs::create_dir_all(&ledger).unwrap();
+                    std::fs::write(
                 workspace.join("chats.json"),
                 json!({"version":6,"sessions":{(CHAT):{
                     "agentId":"shell","agentOwnershipEpoch":"fixture-epoch","agentSettingsById":{},
@@ -472,79 +464,89 @@ mod tests {
                 .to_string(),
             )
             .unwrap();
-            let store = Rc::new(
-                TranscriptLedgerStore::new(ledger.to_str().unwrap(), Default::default()).unwrap(),
-            );
-            store
-                .initialize_current_view(
-                    CHAT,
-                    InitializeViewInput {
-                        view_id: Some(transcript_view_id(VIEW).unwrap()),
-                        content_start_ordinal: 1,
-                        rows: &[LedgerRowDraft {
-                            at: "2026-11-28T09:00:00.000Z".into(),
-                            provider_meta: None,
-                            data: LedgerRowData::Notice {
-                                message: "Synthetic notice".into(),
-                                detail: LedgerNoticeDetail::Other(json!({}).into()),
+                    let store = Rc::new(
+                        TranscriptLedgerStore::new_managed(
+                            ledger.to_str().unwrap(),
+                            Default::default(),
+                        )
+                        .unwrap(),
+                    );
+                    store
+                        .seed_view_for_test(
+                            CHAT,
+                            InitializeViewInput {
+                                view_id: Some(transcript_view_id(VIEW).unwrap()),
+                                content_start_ordinal: 1,
+                                rows: &[LedgerRowDraft {
+                                    at: "2026-11-28T09:00:00.000Z".into(),
+                                    provider_meta: None,
+                                    data: LedgerRowData::Notice {
+                                        message: "Synthetic notice".into(),
+                                        detail: LedgerNoticeDetail::Other(json!({}).into()),
+                                    },
+                                }],
                             },
-                        }],
-                    },
-                )
-                .unwrap();
-            let processing = Rc::new(Processing(running));
-            let handler = ChatSubscribeHandler {
-                registry: ChatRegistry::open(&workspace).await.unwrap(),
-                reader: Rc::new(TranscriptViewReader::new(
-                    store.clone(),
-                    Rc::new(ExistingView(store.clone())),
-                )),
-                processing: Rc::new(ChatProcessingActivity {
-                    running: processing.clone(),
-                    reservations: processing,
-                    is_chat_executor_reconnecting: Rc::new(|_| false),
-                }),
-                feeds: Rc::new(ChatTransientFeedStore::new("server-instance".into()).unwrap()),
-                resend_candidates: Rc::new(move |chat: &str| {
-                    assert_eq!(chat, CHAT);
-                    reads.set(reads.get() + 1);
-                    Ok(vec![ResendCandidate {
-                        ordinal: Number(1.0),
-                        content: "hello".into(),
-                        attachment_names: vec![],
-                    }])
-                }),
-            };
-            let request = ChatSubscribeRequest::new(
-                Some(REQUEST.into()),
-                Some(CHAT.into()),
-                VIEW.into(),
-                1,
-                None,
-            );
-            let reply = handler.subscribe(&request, REQUEST, CHAT).await;
-            store.close().unwrap();
-            reply.unwrap()
-        }
+                        )
+                        .await
+                        .unwrap();
+                    let processing = Rc::new(Processing(running));
+                    let handler = ChatSubscribeHandler {
+                        registry: ChatRegistry::open(&workspace).await.unwrap(),
+                        reader: Rc::new(TranscriptViewReader::new(
+                            store.clone(),
+                            Rc::new(ExistingView(store.clone())),
+                        )),
+                        processing: Rc::new(ChatProcessingActivity {
+                            running: processing.clone(),
+                            reservations: processing,
+                            is_chat_executor_reconnecting: Rc::new(|_| false),
+                        }),
+                        feeds: Rc::new(
+                            ChatTransientFeedStore::new("server-instance".into()).unwrap(),
+                        ),
+                        resend_candidates: Rc::new(move |chat: &str| {
+                            assert_eq!(chat, CHAT);
+                            reads.set(reads.get() + 1);
+                            Ok(vec![ResendCandidate {
+                                ordinal: Number(1.0),
+                                content: "hello".into(),
+                                attachment_names: vec![],
+                            }])
+                        }),
+                    };
+                    let request = ChatSubscribeRequest::new(
+                        Some(REQUEST.into()),
+                        Some(CHAT.into()),
+                        VIEW.into(),
+                        1,
+                        None,
+                    );
+                    let reply = handler.subscribe(&request, REQUEST, CHAT).await;
+                    store.close_for_test().await.unwrap();
+                    reply.unwrap()
+                }
 
-        for (running, candidate_reads, candidates) in [
-            (true, 0, json!([])),
-            (
-                false,
-                1,
-                json!([{"ordinal":1,"content":"hello","attachmentNames":[]}]),
-            ),
-        ] {
-            let reads = Rc::new(Cell::new(0));
-            let reply: Value =
-                garcon_js::json::from_slice(&subscribe(running, reads.clone()).await).unwrap();
-            assert_eq!(reply["type"], "chat-subscribed");
-            assert_eq!(reply["clientRequestId"], REQUEST);
-            assert_eq!(
-                reply["resendCandidates"], candidates,
-                "processing: {running}"
-            );
-            assert_eq!(reads.get(), candidate_reads, "processing: {running}");
-        }
+                for (running, candidate_reads, candidates) in [
+                    (true, 0, json!([])),
+                    (
+                        false,
+                        1,
+                        json!([{"ordinal":1,"content":"hello","attachmentNames":[]}]),
+                    ),
+                ] {
+                    let reads = Rc::new(Cell::new(0));
+                    let reply: Value =
+                        garcon_js::json::from_slice(&subscribe(running, reads.clone()).await)
+                            .unwrap();
+                    assert_eq!(reply["type"], "chat-subscribed");
+                    assert_eq!(reply["clientRequestId"], REQUEST);
+                    assert_eq!(
+                        reply["resendCandidates"], candidates,
+                        "processing: {running}"
+                    );
+                    assert_eq!(reads.get(), candidate_reads, "processing: {running}");
+                }
+            })
+            .await;
     }
 }

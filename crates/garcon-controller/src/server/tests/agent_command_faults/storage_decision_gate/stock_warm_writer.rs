@@ -19,7 +19,6 @@ pub(super) async fn capture(gate: &Gate<'_>, healthy_view: &str, capture: &mut L
 }
 
 async fn run(gate: &Gate<'_>, healthy_view: &str, save: impl FnMut(Value)) {
-    assert!(gate.store.uses_managed_residency());
     run_cell(
         gate,
         healthy_view,

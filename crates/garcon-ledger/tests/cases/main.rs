@@ -1,3 +1,4 @@
+mod architecture;
 mod codec_cases;
 mod imported_drafts_cases;
 mod preamble_history_cases;

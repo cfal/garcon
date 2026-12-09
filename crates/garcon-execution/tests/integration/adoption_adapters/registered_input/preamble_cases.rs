@@ -74,16 +74,18 @@ struct Fixture {
     _root: tempfile::TempDir,
     adapter: RegisteredInputTranscript,
     catalog: Rc<Catalog>,
+    _pin: garcon_ledger::store::LedgerPin,
 }
 
 impl Fixture {
     async fn new() -> Self {
         let catalog = Rc::new(Catalog::default());
-        let (_root, adapter, _) = fixture("queued", Some(catalog.clone())).await;
+        let (_root, adapter, _, _pin) = fixture("queued", Some(catalog.clone())).await;
         Self {
             _root,
             adapter,
             catalog,
+            _pin,
         }
     }
 
@@ -379,7 +381,7 @@ async fn rejects_an_unsafe_selected_order_before_the_ledger_commits() {
 async fn checks_input_identity_without_executor_inventory() {
     LocalSet::new()
         .run_until(async {
-            let (_root, mut adapter, _) = fixture("literal", None).await;
+            let (_root, mut adapter, _, _pin) = fixture("literal", None).await;
             let (message, options) = input("accepted", "finished input");
             assert!(
                 adapter
@@ -433,7 +435,7 @@ async fn assigns_literal_input_format_from_the_effective_selection_not_caller_me
                 ("notes-markdown", InputFormat::Markdown),
                 ("sh", InputFormat::Plain),
             ] {
-                let (_root, adapter, _) = fixture("literal", None).await;
+                let (_root, adapter, _, _pin) = fixture("literal", None).await;
                 let (mut message, mut options) = input("accepted", "literal input");
                 options.model = Some(model.into());
                 message.metadata.get_or_insert_default().content_format =

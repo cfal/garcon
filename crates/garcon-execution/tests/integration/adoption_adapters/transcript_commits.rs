@@ -31,10 +31,10 @@ const RUN: &str = "synthetic-run";
 async fn an_abandoned_run_delivers_transcript_unavailable_to_failure_listeners() {
     LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
-        let store = Rc::new(TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default()).unwrap());
-        store.initialize_current_view(CHAT, InitializeViewInput {
+        let store = Rc::new(TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default()).unwrap());
+        store.seed_view_for_test(CHAT, InitializeViewInput {
             view_id: Some(transcript_view_id("synthetic-view").unwrap()), content_start_ordinal: 1, rows: &[],
-        }).unwrap();
+        }).await.unwrap();
         let ledger = Rc::new(TranscriptLedgerService::new(store, Default::default()));
         let directory = Rc::new(AgentDirectory::new(Rc::new(SourceDirectory { integration: None, effects: Effects::default() })));
         let logger = Rc::new(create_logger("test"));
@@ -68,7 +68,7 @@ async fn an_abandoned_run_delivers_transcript_unavailable_to_failure_listeners()
         assert_eq!(failure, (CHAT.into(), "Transcript storage failed. Check server storage and restart the server before continuing this chat.".into(), "TRANSCRIPT_UNAVAILABLE".into(), Some(RUN.into())));
         assert!(registry.events().get_active_turn(CHAT).is_none());
         drop(off);
-        ledger.close().unwrap();
+        ledger.drain_managed_for_shutdown().await.unwrap();
     }).await;
 }
 
@@ -76,10 +76,10 @@ async fn an_abandoned_run_delivers_transcript_unavailable_to_failure_listeners()
 async fn committed_terminal_waits_for_transcript_fanout_and_command_result() {
     LocalSet::new().run_until(tokio::time::timeout(Duration::from_secs(5), async {
         let root = tempfile::tempdir().unwrap();
-        let store = Rc::new(TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default()).unwrap());
-        store.initialize_current_view(CHAT, InitializeViewInput {
+        let store = Rc::new(TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default()).unwrap());
+        store.seed_view_for_test(CHAT, InitializeViewInput {
             view_id: Some(transcript_view_id("synthetic-view").unwrap()), content_start_ordinal: 1, rows: &[],
-        }).unwrap();
+        }).await.unwrap();
         let ledger = Rc::new(TranscriptLedgerService::new(store, Default::default()));
         let directory = Rc::new(AgentDirectory::new(Rc::new(SourceDirectory { integration: None, effects: Effects::default() })));
         let logger = Rc::new(create_logger("test"));
@@ -156,6 +156,6 @@ async fn committed_terminal_waits_for_transcript_fanout_and_command_result() {
         assert_eq!(*trace.borrow(), ["terminal-marked", "fanout-entered", "chat-messages", "next-transcript-listener", "agent-run-finished"]);
         drop(off);
         drop(off_terminal);
-        ledger.close().unwrap();
+        ledger.drain_managed_for_shutdown().await.unwrap();
     })).await.unwrap();
 }

@@ -29,10 +29,7 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_js::{SystemClock, json};
 use garcon_stores::{
     settings::{SettingsStore, SettingsStoreOptions},
-    telegram_settings_store::{
-        TelegramSettingsStore,
-        testing::{WriteGate, gate_next_store},
-    },
+    telegram_settings_store::testing::{WriteGate, open_gated},
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -123,11 +120,14 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("config");
         let gate = Rc::new(WriteGate::default());
-        gate_next_store(Rc::clone(&gate));
         let telegram = Rc::new(
-            TelegramSettingsStore::open(&config.to_string_lossy(), Rc::new(SystemClock))
-                .await
-                .unwrap(),
+            open_gated(
+                &config.to_string_lossy(),
+                Rc::new(SystemClock),
+                Rc::clone(&gate),
+            )
+            .await
+            .unwrap(),
         );
         let settings = SettingsStore::open(
             &root.path().join("workspace").to_string_lossy(),

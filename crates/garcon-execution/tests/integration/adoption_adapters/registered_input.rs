@@ -22,7 +22,7 @@ use garcon_ledger::{
     contracts::{LedgerRowData, TranscriptView, transcript_view_id},
     service::TranscriptLedgerService,
     sqlite_operations::LedgerResult,
-    store::{InitializeViewInput, TranscriptLedgerStore, TranscriptReadSignal},
+    store::{InitializeViewInput, LedgerPin, TranscriptLedgerStore, TranscriptReadSignal},
     view_reader::TranscriptViewAdoption,
 };
 
@@ -50,19 +50,16 @@ impl TranscriptViewAdoption for Adoption {
     fn ensure<'a>(
         &'a self,
         key: &'a garcon_ledger::store::LedgerKey,
-        signal: Option<TranscriptReadSignal<'a>>,
-    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
-        self.ensure_unmanaged(key.chat_id(), signal)
-    }
-
-    fn ensure_unmanaged<'a>(
-        &'a self,
-        chat: &'a str,
         _: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
         Box::pin(async {
             self.1.borrow_mut().push("adopt");
-            Ok(self.0.current_view(chat)?.expect("test view"))
+            let pin = self
+                .0
+                .probe_existing_pinned(key)
+                .await?
+                .expect("test ledger");
+            Ok(self.0.current_view_for_pin(key, &pin)?.expect("test view"))
         })
     }
 }
@@ -112,7 +109,12 @@ fn boundary() -> PendingPreambleBoundary {
 async fn fixture(
     scenario: &str,
     preambles: Option<Rc<dyn InputPreambleSelection>>,
-) -> (tempfile::TempDir, RegisteredInputTranscript, Effects) {
+) -> (
+    tempfile::TempDir,
+    RegisteredInputTranscript,
+    Effects,
+    LedgerPin,
+) {
     fixture_with_registry(scenario, preambles, Default::default()).await
 }
 
@@ -120,14 +122,20 @@ async fn fixture_with_registry(
     scenario: &str,
     preambles: Option<Rc<dyn InputPreambleSelection>>,
     registry_options: garcon_chats::store::ChatRegistryOptions,
-) -> (tempfile::TempDir, RegisteredInputTranscript, Effects) {
+) -> (
+    tempfile::TempDir,
+    RegisteredInputTranscript,
+    Effects,
+    LedgerPin,
+) {
     let root = tempfile::tempdir().unwrap();
     let chats = ChatRegistry::open_with_options(root.path(), registry_options)
         .await
         .unwrap();
     let ledger_root = root.path().join("ledger");
     let store = Rc::new(
-        TranscriptLedgerStore::new(ledger_root.to_str().unwrap(), Default::default()).unwrap(),
+        TranscriptLedgerStore::new_managed(ledger_root.to_str().unwrap(), Default::default())
+            .unwrap(),
     );
     let service = Rc::new(TranscriptLedgerService::new(
         store.clone(),
@@ -147,6 +155,9 @@ async fn fixture_with_registry(
     chat.entry.pending_preamble_boundary =
         matches!(scenario, "boundary" | "slash" | "repair" | "literal").then(boundary);
     chats.add_chat(chat).unwrap();
+    // Registered input reads its transcript synchronously under a writer pin
+    // its caller holds, as the queue drainer does, also when no view exists.
+    let pin = store.pin_chat_for_test(CHAT).await.unwrap();
     if scenario != "missing-view" {
         store
             .initialize_current_view(
@@ -196,11 +207,11 @@ async fn fixture_with_registry(
         preambles: preambles.unwrap_or_else(|| Rc::new(Preambles(effects.clone()))),
         selection_admission_lock: Rc::default(),
     };
-    (root, adapter, effects)
+    (root, adapter, effects, pin)
 }
 
 async fn trace(scenario: &str) -> Value {
-    let (_root, adapter, effects) = fixture(scenario, None).await;
+    let (_root, adapter, effects, pin) = fixture(scenario, None).await;
     let (chats, store, service) = (&adapter.chats, &adapter.store, &adapter.service);
     let options = UserInputAdmissionOptions {
         client_request_id: Some("synthetic-request".into()),
@@ -279,11 +290,13 @@ async fn trace(scenario: &str) -> Value {
     .await;
     let error = result.err().map(|error| json!({"name":error_metadata(error.as_ref()).name,
         "message":error.to_string(), "code":as_domain_error(error.as_ref()).map(|error| error.code.as_str())}));
-    let rows = store
-        .existing_current_view(CHAT)
-        .unwrap()
-        .map(|_| store.current_rows(CHAT).unwrap())
-        .unwrap_or_default();
+    let rows = match store.probe_current_view_for_test(CHAT).await.unwrap() {
+        Some(_) => store
+            .with_pin_for_test(CHAT, |pinned| pinned.current_rows(CHAT))
+            .await
+            .unwrap(),
+        None => Vec::new(),
+    };
     let metadata = rows.iter().find_map(|row| match &row.data {
         LedgerRowData::UserInput { detail } => detail.message.metadata.as_ref(),
         _ => None,
@@ -294,7 +307,8 @@ async fn trace(scenario: &str) -> Value {
         "pending":chats.get_chat(CHAT).unwrap().pending_preamble_boundary,
         "mode":metadata.and_then(|meta| meta.content_mode),"format":metadata.and_then(|meta| meta.content_format),
         "prepared":prepared.as_ref().map(|input| &input.provider_prefix)});
-    service.close().unwrap();
+    drop(pin);
+    service.drain_managed_for_shutdown().await.unwrap();
     chats.flush().await.unwrap();
     result
 }
@@ -303,7 +317,7 @@ async fn trace(scenario: &str) -> Value {
 async fn managed_queued_input_returns_only_the_inserted_submission_view() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let (root, mut adapter, _) = fixture("missing-view", None).await;
+            let (root, mut adapter, _, _) = fixture("missing-view", None).await;
             let path = root.path().join("managed-ledger");
             adapter.store = Rc::new(
                 TranscriptLedgerStore::new_managed(path.to_str().unwrap(), Default::default())

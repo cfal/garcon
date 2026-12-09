@@ -14,7 +14,7 @@ mod startup_events;
 
 pub(crate) use startup::{ChatSurfaceOptions, StartedChatSurface, start_chat_surface};
 #[cfg(test)]
-pub(crate) use startup::{StartupMetadataCloseGate, StartupObserver};
+pub(crate) use startup::{ChatSurfaceTestHooks, StartupMetadataCloseGate};
 
 use std::{collections::HashSet, path::Path, rc::Rc};
 
@@ -117,12 +117,6 @@ impl ChatReadStorage {
             #[cfg(test)]
             store_constructor,
         )?;
-        // Managed cleanup starts only after startup registers ledger custody.
-        if !transcript.service.has_managed_lifecycle() {
-            transcript
-                .remove_unregistered_chat_directories(&registry)
-                .await?;
-        }
         Ok(Self {
             registry,
             settings,
@@ -401,9 +395,7 @@ impl ChatReadStartup {
                         let view = transcript_view_id(&view)?;
                         let signal = TranscriptReadSignal::new(&cancellation);
                         signal.check()?;
-                        let _pin = reader
-                            .pin_current_view(key.as_ref(), &chat_id, &view, Some(signal))
-                            .await?;
+                        let _pin = reader.pin_current_view(&key, &view, Some(signal)).await?;
                         if processing.phase(&chat_id).is_none() {
                             resend_candidates(&chat_id)
                         } else {
@@ -695,9 +687,7 @@ impl MetadataOutcomeReader for LedgerOutcomes {
         chat_id: &ChatId,
         transcript_view_id: &str,
     ) -> ExecutorResult<Option<ChatRunOutcome>> {
-        let Some(key) = self.0.capture_chat_key_if_managed(chat_id)? else {
-            return self.0.last_run_outcome(chat_id, transcript_view_id).await;
-        };
+        let key = self.0.capture_chat_key(chat_id)?;
         // The scan validates its view against the writer on both sides of the read.
         // Retirement cancels activity reads before waiting for their writer pins.
         let _pin = self.0.probe_existing_pinned(&key).await?.ok_or_else(|| {

@@ -106,8 +106,7 @@ use store_bootstrap::{
 
 #[cfg(test)]
 #[derive(Default)]
-pub(crate) struct StartupObserver {
-    pub repair: Option<tokio::sync::oneshot::Receiver<()>>,
+pub(crate) struct ChatSurfaceTestHooks {
     pub metadata_close: Option<StartupMetadataCloseGate>,
     pub store_constructor: Option<super::TranscriptStoreConstructor>,
 }
@@ -135,9 +134,7 @@ pub(crate) struct ChatSurfaceOptions<'a> {
     pub(crate) ledger_opened: Box<dyn FnOnce(Rc<TranscriptLedgerService>) + 'a>,
     pub(crate) bind_browser: Box<BindBrowser>,
     #[cfg(test)]
-    pub(crate) metadata_close_gate: Option<StartupMetadataCloseGate>,
-    #[cfg(test)]
-    pub(crate) store_constructor: Option<super::TranscriptStoreConstructor>,
+    pub(crate) test: ChatSurfaceTestHooks,
 }
 
 pub(crate) struct StartedChatSurface {
@@ -163,7 +160,7 @@ pub(crate) struct StartedChatSurface {
     carryover: Rc<CarryoverLifecycle>,
     metadata: Rc<MetadataIndex>,
     reader: Rc<TranscriptViewReader>,
-    artifacts: Rc<TranscriptArtifactRoutes>,
+    pub(crate) artifacts: Rc<TranscriptArtifactRoutes>,
     wiring: Rc<ServerEventWiring>,
     search: SearchSurface,
     event_subscriptions: [Subscription; 2],
@@ -202,9 +199,11 @@ pub(crate) async fn start_chat_surface(
         ledger_opened,
         bind_browser,
         #[cfg(test)]
-        metadata_close_gate,
-        #[cfg(test)]
-        store_constructor,
+            test:
+            ChatSurfaceTestHooks {
+                metadata_close: metadata_close_gate,
+                store_constructor,
+            },
     } = options;
     let artifacts = match TranscriptArtifactRoutes::open(
         workspace,
@@ -795,5 +794,12 @@ impl StartedChatSurface {
     ) -> impl Fn() -> (Rc<garcon_stores::shares::ShareStore>, TaskTracker) + use<> {
         let artifacts = self.artifacts.clone();
         move || artifacts.share_test_handles()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn transcript_rendering_for_test(
+        &self,
+    ) -> Rc<garcon_chats::transcript_rendering::TranscriptRenderingWorker> {
+        self.artifacts.rendering_for_test()
     }
 }

@@ -61,18 +61,13 @@ impl ChatRowService {
                 &format!("chat:{chat_id}"),
                 || async {
                     self.check_mutation(chat_id, signal)?;
-                    let _pin = if let Some(key) = &key {
-                        let pin = self.ledger.probe_existing_pinned(key).await;
-                        self.check_mutation(chat_id, signal)?;
-                        Some(
-                            pin.map_err(|error| self.map_transcript_error(error))?
-                                .ok_or_else(|| LedgerError::ViewNotInitialized {
-                                    chat_id: chat_id.into(),
-                                })?,
-                        )
-                    } else {
-                        None
-                    };
+                    let pin = self.ledger.probe_existing_pinned(&key).await;
+                    self.check_mutation(chat_id, signal)?;
+                    let _pin = pin
+                        .map_err(|error| self.map_transcript_error(error))?
+                        .ok_or_else(|| LedgerError::ViewNotInitialized {
+                            chat_id: chat_id.into(),
+                        })?;
                     let view_id = transcript_view_id(&input.transcript_view_id)?;
                     let result = self
                         .ledger
@@ -128,22 +123,16 @@ impl ChatRowService {
         &self,
         chat_id: &str,
         signal: &CancellationToken,
-    ) -> ExecutorResult<(Option<LedgerKey>, TranscriptView)> {
+    ) -> ExecutorResult<(LedgerKey, TranscriptView)> {
         self.require_chat(chat_id)?;
         let key = self
             .ledger
-            .capture_chat_key_if_managed(chat_id)
+            .capture_chat_key(chat_id)
             .map_err(|error| self.map_transcript_error(error))?;
         let read_signal = Some(TranscriptReadSignal::new(signal));
-        let view = match &key {
-            Some(key) => {
-                let adopted = self.adoption.ensure(key, read_signal).await;
-                self.require_chat(chat_id)?;
-                adopted
-            }
-            None => self.adoption.ensure_unmanaged(chat_id, read_signal).await,
-        }
-        .map_err(|error| self.map_transcript_error(error))?;
+        let adopted = self.adoption.ensure(&key, read_signal).await;
+        self.require_chat(chat_id)?;
+        let view = adopted.map_err(|error| self.map_transcript_error(error))?;
         Ok((key, view))
     }
 
@@ -255,16 +244,9 @@ mod tests {
         fn ensure<'a>(
             &'a self,
             key: &'a garcon_ledger::store::LedgerKey,
-            signal: Option<TranscriptReadSignal<'a>>,
-        ) -> LocalBoxFuture<'a, ExecutorResult<TranscriptView>> {
-            self.ensure_unmanaged(key.chat_id(), signal)
-        }
-
-        fn ensure_unmanaged<'a>(
-            &'a self,
-            chat: &'a str,
             _signal: Option<TranscriptReadSignal<'a>>,
         ) -> LocalBoxFuture<'a, ExecutorResult<TranscriptView>> {
+            let chat = key.chat_id();
             assert_eq!(chat, CHAT);
             ready(Ok(self.0.clone())).boxed_local()
         }
@@ -701,24 +683,17 @@ mod tests {
     async fn registered_row_with_no_database_keeps_the_uninitialized_error_without_managed_creation()
      {
         tokio::task::LocalSet::new().run_until(async {
-            for managed in [false, true] {
-                let directory = tempfile::tempdir().unwrap();
-                let registry = open_registry(directory.path()).await;
-                let root = directory.path().join("transcript-ledgers");
-                let open = if managed { TranscriptLedgerStore::new_managed } else { TranscriptLedgerStore::new };
-                let store = Rc::new(open(root.to_str().unwrap(), Default::default()).unwrap());
-                if managed {
-                    store.register_chat_key(CHAT).unwrap();
-                }
-                let service = row_service(directory.path(), registry, store, fixture_view(), Rc::new(ManualClock::new(1000))).await;
-                assert!(!root.join(CHAT).exists());
-                let error = service.add(row_input(), &CancellationToken::new()).await.unwrap_err();
-                assert!(matches!(error.downcast_ref::<LedgerError>(), Some(LedgerError::ViewNotInitialized { chat_id }) if chat_id == CHAT), "{error}");
-                if managed {
-                    assert!(!root.join(CHAT).exists(), "existing-only add created a directory");
-                    service.ledger.drain_managed_for_shutdown().await.unwrap();
-                }
-            }
+            let directory = tempfile::tempdir().unwrap();
+            let registry = open_registry(directory.path()).await;
+            let root = directory.path().join("transcript-ledgers");
+            let store = Rc::new(TranscriptLedgerStore::new_managed(root.to_str().unwrap(), Default::default()).unwrap());
+            store.register_chat_key(CHAT).unwrap();
+            let service = row_service(directory.path(), registry, store, fixture_view(), Rc::new(ManualClock::new(1000))).await;
+            assert!(!root.join(CHAT).exists());
+            let error = service.add(row_input(), &CancellationToken::new()).await.unwrap_err();
+            assert!(matches!(error.downcast_ref::<LedgerError>(), Some(LedgerError::ViewNotInitialized { chat_id }) if chat_id == CHAT), "{error}");
+            assert!(!root.join(CHAT).exists(), "existing-only add created a directory");
+            service.ledger.drain_managed_for_shutdown().await.unwrap();
         }).await;
     }
 
@@ -730,7 +705,7 @@ mod tests {
                 let directory = tempfile::tempdir().unwrap();
                 let registry = open_registry(directory.path()).await;
                 let store = Rc::new(
-                    TranscriptLedgerStore::new(
+                    TranscriptLedgerStore::new_managed(
                         &directory
                             .path()
                             .join("transcript-ledgers")
@@ -740,7 +715,7 @@ mod tests {
                     .unwrap(),
                 );
                 let current_view = store
-                    .initialize_current_view(
+                    .seed_view_for_test(
                         CHAT,
                         InitializeViewInput {
                             view_id: Some(transcript_view_id("fixture-view").unwrap()),
@@ -748,6 +723,7 @@ mod tests {
                             rows: &[],
                         },
                     )
+                    .await
                     .unwrap();
                 let clock = Rc::new(ManualClock::new(1000));
                 let service = row_service(
@@ -806,7 +782,11 @@ mod tests {
                         .unwrap_err()
                         .is::<LockAborted>()
                 );
-                assert_eq!(store.high_watermark(CHAT).unwrap().ordinal, 1);
+                let head = store
+                    .with_pin_for_test(CHAT, |pinned| pinned.high_watermark(CHAT))
+                    .await
+                    .unwrap();
+                assert_eq!(head.ordinal, 1);
             })
             .await;
     }

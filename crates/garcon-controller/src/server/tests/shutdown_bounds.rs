@@ -53,7 +53,7 @@ async fn returns_earlier_failures_after_running_later_drain_phases() {
             }
 
             // Records every resource the shutdown closes, in order.
-            let closed = controller.resources.closed.clone();
+            let closed = controller.resources.test.closed.clone();
             let error = timeout(Duration::from_secs(30), controller.shutdown())
                 .await
                 .expect("the bounded drain ends the wait")

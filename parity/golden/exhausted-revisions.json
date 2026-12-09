@@ -183,7 +183,7 @@
                 "content": "Original preamble text",
                 "createdAt": "{{timestamp}}",
                 "enabled": true,
-                "id": "{{uuid}}",
+                "id": "{{uuid1}}",
                 "scope": {
                   "type": "global"
                 },
@@ -354,7 +354,7 @@
                 "content": "Original preamble text",
                 "createdAt": "{{timestamp}}",
                 "enabled": true,
-                "id": "{{uuid}}",
+                "id": "{{uuid1}}",
                 "scope": {
                   "type": "global"
                 },
@@ -392,12 +392,12 @@
             "boards": [
               {
                 "columns": [],
-                "id": "{{uuid}}",
+                "id": "{{uuid1}}",
                 "name": "Original board"
               },
               {
                 "columns": [],
-                "id": "{{uuid}}",
+                "id": "{{uuid2}}",
                 "name": "Second board"
               }
             ],
@@ -532,12 +532,12 @@
               "boards": [
                 {
                   "columns": [],
-                  "id": "{{uuid}}",
+                  "id": "{{uuid1}}",
                   "name": "Original board"
                 },
                 {
                   "columns": [],
-                  "id": "{{uuid}}",
+                  "id": "{{uuid2}}",
                   "name": "Second board"
                 }
               ],
@@ -572,12 +572,12 @@
             "boards": [
               {
                 "columns": [],
-                "id": "{{uuid}}",
+                "id": "{{uuid1}}",
                 "name": "Original board"
               },
               {
                 "columns": [],
-                "id": "{{uuid}}",
+                "id": "{{uuid2}}",
                 "name": "Second board"
               }
             ],
@@ -844,7 +844,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": false,
-                "id": "{{uuid}}",
+                "id": "{{uuid1}}",
                 "prompt": "First prompt",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -865,7 +865,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": false,
-                "id": "{{uuid}}",
+                "id": "{{uuid2}}",
                 "prompt": "Second prompt",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -913,7 +913,7 @@
                 {
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid}}",
+                  "id": "{{uuid1}}",
                   "prompt": "Second prompt",
                   "schedule": {
                     "nextRunAt": "{{timestamp}}",
@@ -934,7 +934,7 @@
                 {
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid}}",
+                  "id": "{{uuid2}}",
                   "prompt": "First prompt",
                   "schedule": {
                     "nextRunAt": "{{timestamp}}",
@@ -983,7 +983,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": false,
-                "id": "{{uuid}}",
+                "id": "{{uuid1}}",
                 "prompt": "Second prompt",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -1004,7 +1004,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": false,
-                "id": "{{uuid}}",
+                "id": "{{uuid2}}",
                 "prompt": "First prompt",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -1206,7 +1206,7 @@
             "scheduledPrompt": {
               "createdAt": "{{timestamp}}",
               "enabled": true,
-              "id": "{{uuid}}",
+              "id": "{{uuid1}}",
               "prompt": "Schedule without a client revision",
               "schedule": {
                 "nextRunAt": "{{timestamp}}",
@@ -1224,7 +1224,7 @@
                 {
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid}}",
+                  "id": "{{uuid2}}",
                   "prompt": "Second prompt",
                   "schedule": {
                     "nextRunAt": "{{timestamp}}",
@@ -1245,7 +1245,7 @@
                 {
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
-                  "id": "{{uuid}}",
+                  "id": "{{uuid3}}",
                   "prompt": "First prompt",
                   "schedule": {
                     "nextRunAt": "{{timestamp}}",
@@ -1266,7 +1266,7 @@
                 {
                   "createdAt": "{{timestamp}}",
                   "enabled": true,
-                  "id": "{{uuid}}",
+                  "id": "{{uuid1}}",
                   "prompt": "Schedule without a client revision",
                   "schedule": {
                     "nextRunAt": "{{timestamp}}",
@@ -1310,7 +1310,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": false,
-                "id": "{{uuid}}",
+                "id": "{{uuid1}}",
                 "prompt": "Second prompt",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -1331,7 +1331,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": false,
-                "id": "{{uuid}}",
+                "id": "{{uuid2}}",
                 "prompt": "First prompt",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -1352,7 +1352,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": true,
-                "id": "{{uuid}}",
+                "id": "{{uuid3}}",
                 "prompt": "Schedule without a client revision",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -2297,7 +2297,7 @@
                 "content": "Original preamble text",
                 "createdAt": "{{timestamp}}",
                 "enabled": true,
-                "id": "{{uuid}}",
+                "id": "{{uuid1}}",
                 "scope": {
                   "type": "global"
                 },
@@ -2378,7 +2378,7 @@
                 "content": "Original preamble text",
                 "createdAt": "{{timestamp}}",
                 "enabled": true,
-                "id": "{{uuid}}",
+                "id": "{{uuid1}}",
                 "scope": {
                   "type": "global"
                 },
@@ -3030,7 +3030,7 @@
                 "content": "Original preamble text",
                 "createdAt": "{{timestamp}}",
                 "enabled": true,
-                "id": "{{uuid}}",
+                "id": "{{uuid1}}",
                 "scope": {
                   "type": "global"
                 },
@@ -3111,7 +3111,7 @@
                 "content": "Original preamble text",
                 "createdAt": "{{timestamp}}",
                 "enabled": true,
-                "id": "{{uuid}}",
+                "id": "{{uuid1}}",
                 "scope": {
                   "type": "global"
                 },
@@ -3240,12 +3240,12 @@
             "boards": [
               {
                 "columns": [],
-                "id": "{{uuid}}",
+                "id": "{{uuid1}}",
                 "name": "Original board"
               },
               {
                 "columns": [],
-                "id": "{{uuid}}",
+                "id": "{{uuid2}}",
                 "name": "Second board"
               }
             ],
@@ -3315,12 +3315,12 @@
             "boards": [
               {
                 "columns": [],
-                "id": "{{uuid}}",
+                "id": "{{uuid1}}",
                 "name": "Original board"
               },
               {
                 "columns": [],
-                "id": "{{uuid}}",
+                "id": "{{uuid2}}",
                 "name": "Second board"
               }
             ],
@@ -3961,12 +3961,12 @@
             "boards": [
               {
                 "columns": [],
-                "id": "{{uuid}}",
+                "id": "{{uuid1}}",
                 "name": "Original board"
               },
               {
                 "columns": [],
-                "id": "{{uuid}}",
+                "id": "{{uuid2}}",
                 "name": "Second board"
               }
             ],
@@ -4036,12 +4036,12 @@
             "boards": [
               {
                 "columns": [],
-                "id": "{{uuid}}",
+                "id": "{{uuid1}}",
                 "name": "Original board"
               },
               {
                 "columns": [],
-                "id": "{{uuid}}",
+                "id": "{{uuid2}}",
                 "name": "Second board"
               }
             ],
@@ -5281,7 +5281,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": false,
-                "id": "{{uuid}}",
+                "id": "{{uuid1}}",
                 "prompt": "Second prompt",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -5302,7 +5302,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": false,
-                "id": "{{uuid}}",
+                "id": "{{uuid2}}",
                 "prompt": "First prompt",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -5323,7 +5323,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": true,
-                "id": "{{uuid}}",
+                "id": "{{uuid3}}",
                 "prompt": "Schedule without a client revision",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -5405,7 +5405,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": false,
-                "id": "{{uuid}}",
+                "id": "{{uuid1}}",
                 "prompt": "Second prompt",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -5426,7 +5426,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": false,
-                "id": "{{uuid}}",
+                "id": "{{uuid2}}",
                 "prompt": "First prompt",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -5447,7 +5447,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": true,
-                "id": "{{uuid}}",
+                "id": "{{uuid3}}",
                 "prompt": "Schedule without a client revision",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -5684,7 +5684,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": false,
-                "id": "{{uuid}}",
+                "id": "{{uuid1}}",
                 "prompt": "Second prompt",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -5705,7 +5705,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": false,
-                "id": "{{uuid}}",
+                "id": "{{uuid2}}",
                 "prompt": "First prompt",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -5726,7 +5726,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": true,
-                "id": "{{uuid}}",
+                "id": "{{uuid3}}",
                 "prompt": "Schedule without a client revision",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -5808,7 +5808,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": false,
-                "id": "{{uuid}}",
+                "id": "{{uuid1}}",
                 "prompt": "Second prompt",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -5829,7 +5829,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": false,
-                "id": "{{uuid}}",
+                "id": "{{uuid2}}",
                 "prompt": "First prompt",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -5850,7 +5850,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": true,
-                "id": "{{uuid}}",
+                "id": "{{uuid3}}",
                 "prompt": "Schedule without a client revision",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -6711,7 +6711,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": false,
-                "id": "{{uuid}}",
+                "id": "{{uuid1}}",
                 "prompt": "Second prompt",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -6732,7 +6732,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": false,
-                "id": "{{uuid}}",
+                "id": "{{uuid2}}",
                 "prompt": "First prompt",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -6753,7 +6753,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": true,
-                "id": "{{uuid}}",
+                "id": "{{uuid3}}",
                 "prompt": "Schedule without a client revision",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -6835,7 +6835,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": false,
-                "id": "{{uuid}}",
+                "id": "{{uuid1}}",
                 "prompt": "Second prompt",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -6856,7 +6856,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": false,
-                "id": "{{uuid}}",
+                "id": "{{uuid2}}",
                 "prompt": "First prompt",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -6877,7 +6877,7 @@
               {
                 "createdAt": "{{timestamp}}",
                 "enabled": true,
-                "id": "{{uuid}}",
+                "id": "{{uuid3}}",
                 "prompt": "Schedule without a client revision",
                 "schedule": {
                   "nextRunAt": "{{timestamp}}",
@@ -6914,6 +6914,7 @@
       "expected": {
         "directories": {
           "config": "0700",
+          "config/.ipc": "0700",
           "workspace": "0700",
           "workspace/agent-data": "0755",
           "workspace/agent-data/shell": "0755",
@@ -6925,8 +6926,7 @@
           "workspace/carryover-transcripts/trash": "0700",
           "workspace/chat-canvases": "0700",
           "workspace/shares": "0700",
-          "workspace/transcript-ledgers": "0700",
-          "config/.ipc": "0700"
+          "workspace/transcript-ledgers": "0700"
         },
         "files": {
           "config/api-providers.json": {
@@ -7545,7 +7545,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid}}",
+                  "{{uuid1}}",
                   0
                 ]
               ],

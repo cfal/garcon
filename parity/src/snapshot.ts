@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { stableJsonStringify } from '../../contract/json.js';
 import type { ParityDirectories } from './environment.js';
-import type { DiskNormalizer } from './normalize.js';
+import { anyUuid, uuidNumbering, type DiskNormalizer, type NameUuid } from './normalize.js';
 import { isObject, type Json } from './wildcard.js';
 
 // What config/ and workspace/ hold once the server has stopped. A response
@@ -13,7 +13,8 @@ import { isObject, type Json } from './wildcard.js';
 // passes through `normalize` first, so a row is sorted by what the recording
 // shows, not by an identifier that differs from one run to the next.
 
-type Normalize = (value: Json) => Json;
+// Numbers the snapshot's unnamed UUIDs unless told to name them otherwise.
+type Normalize = (value: Json, nameUuid?: NameUuid) => Json;
 type SnapshotDirectories = Pick<ParityDirectories, 'root' | 'configDir' | 'workspaceDir'>;
 
 const SQLITE_MAGIC = Buffer.from('SQLite format 3\0', 'latin1');
@@ -35,15 +36,22 @@ function readDatabase(path: string, normalize: Normalize): Record<string, Json> 
   try {
     const schema = db.query('SELECT type, name, tbl_name AS "table", sql FROM sqlite_master').all() as Json[];
     const { user_version: userVersion } = db.query('PRAGMA user_version').get() as { user_version: number };
+    const normalizedSchema = normalize(schema) as Json[];
     const tables: Record<string, Json> = {};
     for (const row of schema as Array<Record<string, unknown>>) {
       if (row.type !== 'table') continue;
       const quoted = `"${String(row.name).replaceAll('"', '""')}"`;
+      const name = normalize(String(row.name)) as string;
+      // A table's UUIDs are numbered in the order its rows sort without them:
+      // SQLite may return rows in the order of a UUID key.
       const rows = (db.query(`SELECT * FROM ${quoted}`).all() as unknown[])
-        .map((cells) => JSON.stringify(normalize(Object.values(cells as object).map(cell))));
-      tables[normalize(String(row.name)) as string] = rows.sort().map((cells) => JSON.parse(cells) as Json);
+        .map((cells) => Object.values(cells as object).map(cell))
+        .map((cells) => [JSON.stringify(normalize(cells, anyUuid)), cells] as const)
+        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+        .map(([, cells]) => JSON.stringify(normalize(cells)));
+      tables[name] = rows.sort().map((cells) => JSON.parse(cells) as Json);
     }
-    return { userVersion, schema: normalize(schema) as Json[], tables };
+    return { userVersion, schema: normalizedSchema, tables };
   } finally {
     db.close();
   }
@@ -123,7 +131,7 @@ function findPathUuids(paths: string[], normalize: DiskNormalizer) {
   const ambiguous = new Set<string>();
   const candidates = paths.map(path => {
     const ids = new Set<string>();
-    const name = normalizedPath(path, normalize(path, id => { ids.add(id); return undefined; }));
+    const name = normalizedPath(path, normalize(path, id => { ids.add(id.toLowerCase()); return anyUuid(id); }));
     const prior = byName.get(name);
     if (prior) {
       for (const id of ids) ambiguous.add(id);
@@ -136,7 +144,7 @@ function findPathUuids(paths: string[], normalize: DiskNormalizer) {
   return { ambiguous, candidates };
 }
 
-async function boundSessionIds(workspaceDir: string, normalize: Normalize): Promise<string[]> {
+async function boundSessionIds(workspaceDir: string, normalize: DiskNormalizer): Promise<string[]> {
   const path = join(workspaceDir, 'chats.json');
   const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error;
@@ -147,20 +155,22 @@ async function boundSessionIds(workspaceDir: string, normalize: Normalize): Prom
   try { registry = JSON.parse(text) as Json; } catch { return []; }
   if (!isObject(registry) || !isObject(registry.sessions)) return [];
   const { sessions } = registry;
-  return Object.keys(sessions).map(key => [String(normalize(key)), key] as const).sort()
+  return Object.keys(sessions).map(key => [String(normalize(key, anyUuid)), key] as const).sort()
     .flatMap(([, key]) => {
       const chat = sessions[key];
-      return isObject(chat) && typeof chat.agentSessionId === 'string' ? [chat.agentSessionId] : [];
+      return isObject(chat) && typeof chat.agentSessionId === 'string' ? [chat.agentSessionId.toLowerCase()] : [];
     });
 }
 
-async function pathAliases(dirs: SnapshotDirectories, paths: string[], normalize: DiskNormalizer,
+// The UUIDs that alone tell two paths apart, which are numbered before any
+// other: the place a path sorts to cannot order its own UUID.
+async function ambiguousPathUuids(dirs: SnapshotDirectories, paths: string[], normalize: DiskNormalizer,
   capture: (path: string, index: number) => Promise<CapturedEntry>,
-): Promise<ReadonlyMap<string, string>> {
+): Promise<string[]> {
   const { ambiguous, candidates } = findPathUuids(paths, normalize);
-  const aliases = new Map<string, string>();
-  if (!ambiguous.size) return aliases;
-  const number = (id: string) => aliases.set(id, `{{uuid${aliases.size + 1}}}`);
+  const ordered: string[] = [];
+  if (!ambiguous.size) return ordered;
+  const number = (id: string) => ordered.push(id);
   // Compare bound sessions by stable chat identity, not by a random filename.
   for (const id of await boundSessionIds(dirs.workspaceDir, normalize)) {
     if (ambiguous.delete(id)) number(id);
@@ -178,7 +188,7 @@ async function pathAliases(dirs: SnapshotDirectories, paths: string[], normalize
   } else {
     for (const id of ambiguous) number(id);
   }
-  return aliases;
+  return ordered;
 }
 
 // Every file and directory under config/ and workspace/, by path from the parity root.
@@ -191,20 +201,28 @@ export async function diskSnapshot(dirs: SnapshotDirectories, normalize: DiskNor
   const paths = [...entries.keys()].sort();
   const scratch = await mkdtemp(join(tmpdir(), 'garcon-parity-sqlite-'));
   try {
-    const aliases = await pathAliases(dirs, paths, normalize, (path, index) =>
-      captureEntry(join(dirs.root, path), path, join(scratch, `identity-${index}`), entries, normalize));
-    const aliasOf = (id: string) => aliases.get(id);
-    const normalized: Normalize = aliases.size ? value => normalize(value, aliasOf) : normalize;
+    // The snapshot is one case, with one numbering of its unnamed UUIDs.
+    const numbering = uuidNumbering();
+    const normalized: Normalize = (value, nameUuid = numbering) => normalize(value, nameUuid);
+    const ambiguous = await ambiguousPathUuids(dirs, paths, normalize, (path, index) =>
+      captureEntry(join(dirs.root, path), path, join(scratch, `identity-${index}`), entries, value => normalize(value, anyUuid)));
+    for (const id of ambiguous) numbering(id);
+    const numberedFirst = new Set(ambiguous);
+    const sortName: NameUuid = id => (numberedFirst.has(id.toLowerCase()) ? numbering(id) : anyUuid(id));
     const names = new Map<string, string>();
     for (const path of paths) {
-      const name = normalizedPath(path, normalized(path));
+      const name = normalizedPath(path, normalize(path, sortName));
       const previous = names.get(name);
       if (previous !== undefined) {
         throw new Error(`Disk snapshot paths ${JSON.stringify(previous)} and ${JSON.stringify(path)} normalize to ${JSON.stringify(name)}`);
       }
       names.set(name, path);
     }
-    for (const [index, [name, path]] of [...names].entries()) {
+    // Paths are visited in the order they sort to without their other UUIDs,
+    // so where a UUID first appears does not depend on its value.
+    for (const [index, sorted] of [...names.keys()].sort().entries()) {
+      const path = names.get(sorted)!;
+      const name = normalizedPath(path, normalized(path));
       const captured = await captureEntry(join(dirs.root, path), path, join(scratch, String(index)), entries, normalized);
       if ('directoryMode' in captured) directories[name] = captured.directoryMode;
       else files[name] = captured.file;

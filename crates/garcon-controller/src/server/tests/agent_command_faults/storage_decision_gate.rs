@@ -75,11 +75,9 @@ impl Gate<'_> {
     }
 
     async fn seed(&self, chat: &str) -> TranscriptViewId {
-        let _setup_pin = if self.store.uses_managed_residency() {
+        let _setup_pin = {
             let key = self.store.register_chat_key(chat).unwrap();
-            Some(self.store.ensure_open_pinned(&key).await.unwrap())
-        } else {
-            None
+            self.store.ensure_open_pinned(&key).await.unwrap()
         };
         let mut entry = NewChatRegistryEntry::new(
             ChatId::parse_str(chat).unwrap(),
@@ -122,27 +120,19 @@ impl Gate<'_> {
     }
 
     async fn fixture_ordinal(&self, chat: &str) -> u64 {
-        let _pin = if self.store.uses_managed_residency() {
+        let _pin = {
             let key = self.store.capture_chat_key(chat).unwrap();
-            Some(
-                self.store
-                    .probe_existing_pinned(&key)
-                    .await
-                    .unwrap()
-                    .unwrap(),
-            )
-        } else {
-            None
+            self.store
+                .probe_existing_pinned(&key)
+                .await
+                .unwrap()
+                .unwrap()
         };
         self.store.high_watermark(chat).unwrap().ordinal
     }
 
     async fn close_fixture_writer(&self, chat: &str) {
-        if self.store.uses_managed_residency() {
-            self.ledger.close_managed_chat(chat).await.unwrap();
-        } else {
-            self.store.close_chat(chat).unwrap();
-        }
+        self.ledger.close_managed_chat(chat).await.unwrap();
     }
 }
 
@@ -249,104 +239,6 @@ fn metadata(root: &Path) -> Value {
         "filesystem": std::env::var("GARCON_GATE_FILESYSTEM").ok(),
         "sqliteDurability": "WAL/NORMAL",
     })
-}
-
-#[tokio::test]
-#[ignore = "opt-in comparative storage baseline"]
-async fn captures_storage_decision_gate() {
-    let output = std::env::var_os("GARCON_GATE_OUTPUT")
-        .expect("set GARCON_GATE_OUTPUT to the JSON artifact path");
-    let root = tempfile::tempdir().unwrap();
-    let diagnostic = std::env::var("GARCON_GATE_APPEND_WAL_TRACE").as_deref() == Ok("1");
-    let mut artifact = json!({
-        "schemaVersion": 1, "releaseBoundary": "before-unlock", "extendedServingGate": !diagnostic,
-        "appendCheckpointDiagnostic": diagnostic, "metadata": metadata(root.path()), "held_io": [],
-        "warm_latency": [], "warm_read": null, "memory": null,
-    });
-    let write = |value: &Value| {
-        std::fs::write(&output, serde_json::to_vec_pretty(value).unwrap()).unwrap();
-    };
-    let recorder = Recorder::install();
-    artifact["inlineControl"] = json!(null);
-    write(&artifact);
-    let result = std::panic::AssertUnwindSafe(LocalSet::new().run_until(async {
-        let _loop_marker = recorder.mark_controller_loop();
-        let logs = Logs::default();
-        let mut config = config(root.path());
-        config.project_base_path = root.path().to_str().unwrap().into();
-        let target = Rc::new(Provider::default());
-        let local = Local::new(
-            config.project_base_path.clone(),
-            &Rc::new(Provider::default()),
-        )
-        .with_agent(&target, "codex");
-        let controller = Controller::start_with_resources(
-            config,
-            async move |_| Ok(Some(Rc::new(local) as Rc<dyn ExecutionRuntimeApi>)),
-            ControllerResources::default(),
-            Rc::new(logs.clone()),
-            bind_listener,
-        )
-        .await
-        .unwrap();
-        let commands = &controller.chats().execution.start_commands;
-        let client = Client::register(controller.address).await;
-        let gate = Gate {
-            controller: &controller,
-            root: root.path(),
-            client,
-            logs,
-            recorder,
-            store: commands.transcript_store.clone(),
-            ledger: commands.transcript_service.clone(),
-        };
-        let view = gate.seed(HEALTHY_CHAT).await;
-        artifact["healthyProbe"] = json!({"chatId": HEALTHY_CHAT, "viewId": view.as_str()});
-        let idle = warm::idle(&gate, view.as_str()).await;
-        if diagnostic {
-            recorder.observe_appends(sqlite_observer::append_receipt);
-        }
-        held::run(&gate, view.as_str(), diagnostic, |trial| {
-            artifact["held_io"].as_array_mut().unwrap().push(trial);
-            write(&artifact);
-        })
-        .await;
-        artifact["held_io_summary"] = held::summarize(&artifact["held_io"]);
-        write(&artifact);
-        if diagnostic {
-            controller.shutdown().await.unwrap();
-            return;
-        }
-        let (read, loaded) = warm::run(&gate, |round| {
-            artifact["warm_latency"].as_array_mut().unwrap().push(round);
-            write(&artifact);
-        })
-        .await;
-        artifact["warm_read"] = read;
-        artifact["memory"] = json!({
-            "unit": "bytes", "scope": "controller and loopback driver in one test process",
-            "idleAfterWarmup": idle, "loadedAt64Sockets": loaded,
-            "loadedPeakRssBytes": loaded.iter().map(|cell| cell.peak_rss_bytes).max().unwrap(),
-        });
-        controller.shutdown().await.unwrap();
-    }))
-    .catch_unwind()
-    .await;
-    artifact["sqliteThreads"] = json!(recorder.sqlite_threads());
-    artifact["complete"] = json!(result.is_ok());
-    if let Err(ref panic) = result {
-        artifact["error"] = json!(
-            panic
-                .downcast_ref::<String>()
-                .map(String::as_str)
-                .or_else(|| panic.downcast_ref::<&str>().copied())
-                .unwrap_or("storage gate panicked")
-        );
-    }
-    write(&artifact);
-    if let Err(panic) = result {
-        std::panic::resume_unwind(panic);
-    }
 }
 
 #[tokio::test]

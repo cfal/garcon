@@ -52,7 +52,12 @@ impl DelegatedStopLifecycle for Effects {
 async fn fixture(
     path: &Path,
     delegated: bool,
-) -> (DelegatedStopCommands, Rc<Effects>, TranscriptViewId) {
+) -> (
+    DelegatedStopCommands,
+    Rc<Effects>,
+    TranscriptViewId,
+    garcon_ledger::store::LedgerPin,
+) {
     let chats = ChatRegistry::open(path).await.unwrap();
     for chat_id in [PARENT, CHILD] {
         let mut entry = NewChatRegistryEntry::new(
@@ -70,8 +75,10 @@ async fn fixture(
         }
         chats.add_chat(entry).unwrap();
     }
-    let transcripts =
-        Rc::new(TranscriptLedgerStore::new(path.to_str().unwrap(), Default::default()).unwrap());
+    let transcripts = Rc::new(
+        TranscriptLedgerStore::new_managed(path.to_str().unwrap(), Default::default()).unwrap(),
+    );
+    let pin = transcripts.pin_chat_for_test(PARENT).await.unwrap();
     let parent = transcripts
         .initialize_current_view(
             PARENT,
@@ -107,7 +114,7 @@ async fn fixture(
             }
         }),
     };
-    (commands, effects, parent.view_id)
+    (commands, effects, parent.view_id, pin)
 }
 
 fn request<'a>(
@@ -152,7 +159,7 @@ async fn refuses_delegated_stop_before_side_effects() {
                 (true, CHILD, false, true, None),
             ] {
                 let root = tempfile::tempdir().unwrap();
-                let (commands, effects, view) = fixture(root.path(), delegated).await;
+                let (commands, effects, view, _pin) = fixture(root.path(), delegated).await;
                 let stale_view = transcript_view_id(STALE_VIEW).unwrap();
                 if aborted {
                     effects.signal.cancel();
@@ -182,7 +189,7 @@ async fn stops_through_the_existing_lifecycle_and_keeps_admitted_removal_alive()
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let (commands, effects, view) = fixture(root.path(), true).await;
+            let (commands, effects, view, _pin) = fixture(root.path(), true).await;
             commands
                 .submit_agent_command_stop_locked(request(&view, CHILD, false), &effects.signal)
                 .await

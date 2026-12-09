@@ -237,11 +237,14 @@ impl Permission {
     async fn pending(fixture: &Fixture, native: &NativeProvider, uncertain: bool) -> Self {
         let integration = fixture.integration().await;
         let store = Rc::new(
-            TranscriptLedgerStore::new(&format!("{}/ledger", fixture.project), Default::default())
-                .unwrap(),
+            TranscriptLedgerStore::new_managed(
+                &format!("{}/ledger", fixture.project),
+                Default::default(),
+            )
+            .unwrap(),
         );
         store
-            .initialize_current_view(
+            .seed_view_for_test(
                 CHAT,
                 InitializeViewInput {
                     view_id: None,
@@ -249,6 +252,7 @@ impl Permission {
                     rows: &[],
                 },
             )
+            .await
             .unwrap();
         let ledger = Rc::new(TranscriptLedgerService::new(
             store.clone(),
@@ -394,7 +398,7 @@ impl Permission {
 
     fn rows(&self) -> Vec<LedgerRowData> {
         self.store
-            .current_rows(CHAT)
+            .with_installed_pin_for_test(CHAT, |pinned| pinned.current_rows(CHAT))
             .unwrap()
             .into_iter()
             .map(|row| row.data)

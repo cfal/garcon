@@ -86,65 +86,6 @@ fn rows(content: &str) -> AgentProducerEvent {
     }
 }
 
-#[tokio::test]
-async fn unmanaged_producer_commits_rows_permissions_and_terminal_without_residency() {
-    LocalSet::new()
-        .run_until(async {
-            let root = tempfile::tempdir().unwrap();
-            let store = store(root.path());
-            initialize(&store, CHAT, VIEW, &[]);
-            let service = Rc::new(TranscriptLedgerService::new(
-                store.clone(),
-                TranscriptLedgerServiceOptions {
-                    server_instance_id: Some(INSTANCE.into()),
-                    ..Default::default()
-                },
-            ));
-            assert!(!service.has_managed_lifecycle());
-
-            let lease = service.open_producer(CHAT, OWNER).unwrap();
-            assert_eq!(service.begin_run(CHAT, Some(RUN)).unwrap(), RUN);
-            lease.sink().publish(rows("Synthetic output")).unwrap();
-            lease
-                .sink()
-                .publish(permission(OCCURRENCE, OCCURRENCE))
-                .unwrap();
-            let (claim, pin) = service
-                .claim_permission_resolution_with_pin(&control(OCCURRENCE))
-                .unwrap();
-            assert!(pin.is_none());
-            let resolved = service
-                .complete_permission_resolution(
-                    &claim,
-                    PermissionDecisionPayload {
-                        allow: false,
-                        always_allow: None,
-                        response: None,
-                    },
-                )
-                .unwrap();
-            assert_eq!(resolved.ordinal, 3);
-            assert_eq!(service.interrupt_run(CHAT).unwrap().unwrap().ordinal, 4);
-            assert!(!service.is_run_active(CHAT, None));
-            let committed = store.current_rows(CHAT).unwrap();
-            assert_eq!(
-                committed
-                    .iter()
-                    .map(|row| row.data.kind())
-                    .collect::<Vec<_>>(),
-                [
-                    "provider-row",
-                    "permission-requested",
-                    "permission-resolved",
-                    "run-ended"
-                ]
-            );
-            service.close().unwrap();
-            assert!(lease.closed());
-        })
-        .await;
-}
-
 fn summarize(event: &TranscriptCommitEvent) -> Value {
     match event {
         TranscriptCommitEvent::Rows { rows, .. } => json!({
@@ -174,7 +115,7 @@ async fn native_fixture(root: &Path, write: bool) -> Value {
         let synchronous = Rc::new(RefCell::new(Vec::new()));
         let published = Rc::new(RefCell::new(Vec::new()));
         if write {
-            initialize(&store, CHAT, VIEW, &[]);
+            let pin = initialize(&store, CHAT, VIEW, &[]).await;
             let commands = synchronous.clone();
             let command_store = store.clone();
             let service = Rc::new(TranscriptLedgerService::new(store.clone(), TranscriptLedgerServiceOptions {
@@ -250,12 +191,15 @@ async fn native_fixture(root: &Path, write: bool) -> Value {
             garcon_base::event_loop::yield_to_event_loop().await;
             assert_eq!(store.high_watermark(CHAT).unwrap().ordinal, 9);
             assert_eq!(published.borrow().len(), 8);
-            service.close().unwrap();
+            drop(pin);
+            service.close_managed_chat(CHAT).await.unwrap();
             assert!(sink.publish(rows("after close")).unwrap_err().is::<TranscriptSinkClosedError>());
         }
+        let pin = store.pin_chat_for_test(CHAT).await.unwrap();
         let head = store.high_watermark(CHAT).unwrap();
         let rows = store.with_stored_rows_through(CHAT, &head, |rows| ready(Ok(rows)), None).await.unwrap();
-        store.close().unwrap();
+        drop(pin);
+        store.close_for_test().await.unwrap();
         #[derive(Serialize)]
         struct Stored { head: TranscriptWatermark, rows: Vec<StoredLedgerRow> }
         let stored = serde_json::to_string(&Stored { head, rows }).unwrap();
@@ -285,7 +229,7 @@ async fn an_open_lease_is_released_only_when_core_closes_it() {
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let store = store(root.path());
-            initialize(&store, CHAT, VIEW, &[]);
+            let _pin = initialize(&store, CHAT, VIEW, &[]).await;
             let service = Rc::new(TranscriptLedgerService::new(store, Default::default()));
             let notified = Rc::new(Cell::new(0));
             let observe = |lease: &ProducerLease| {
@@ -325,7 +269,7 @@ async fn stale_capabilities_and_prepared_input_cannot_cross_view_replacement() {
             let store = store(root.path());
             let view = transcript_view_id(VIEW).unwrap();
             let replacement = transcript_view_id("replacement").unwrap();
-            initialize(&store, CHAT, VIEW, &[]);
+            let pin = initialize(&store, CHAT, VIEW, &[]).await;
             let service = Rc::new(TranscriptLedgerService::new(
                 store.clone(),
                 TranscriptLedgerServiceOptions {
@@ -401,8 +345,10 @@ async fn stale_capabilities_and_prepared_input_cannot_cross_view_replacement() {
                     .downcast_ref(),
                 Some(LedgerError::PermissionNotActionable)
             ));
-            store
-                .stage_view(
+            service.close_producer(CHAT).unwrap();
+            drop(pin);
+            let mut staged = store
+                .stage_view_for_test(
                     CHAT,
                     StageViewInput {
                         view_id: replacement.clone(),
@@ -412,9 +358,11 @@ async fn stale_capabilities_and_prepared_input_cannot_cross_view_replacement() {
                 )
                 .await
                 .unwrap();
-            service
-                .replace_current_view(CHAT, &view, &replacement)
+            let pin = store.pin_chat_for_test(CHAT).await.unwrap();
+            let replaced = service
+                .replace_managed_current_view(&mut staged, &pin)
                 .unwrap();
+            assert_eq!(replaced.view_id, replacement);
             assert!(
                 service
                     .take_prepared_input(CHAT, Some("next-input-id"))
@@ -436,7 +384,8 @@ async fn stale_capabilities_and_prepared_input_cannot_cross_view_replacement() {
             let new_sink = service.open_producer(CHAT, OWNER).unwrap().sink();
             new_sink.publish(rows("new sink")).unwrap();
             assert_eq!(store.high_watermark(CHAT).unwrap().ordinal, 1);
-            service.close().unwrap();
+            drop(pin);
+            service.drain_managed_for_shutdown().await.unwrap();
         })
         .await;
 }
@@ -448,7 +397,7 @@ async fn retires_permission_controls_after_their_committed_request_and_before_an
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let store = store(root.path());
-            initialize(&store, CHAT, VIEW, &[]);
+            let pin = initialize(&store, CHAT, VIEW, &[]).await;
             let service = Rc::new(TranscriptLedgerService::new(
                 store.clone(),
                 TranscriptLedgerServiceOptions {
@@ -499,7 +448,8 @@ async fn retires_permission_controls_after_their_committed_request_and_before_an
             assert_eq!(store.high_watermark(CHAT).unwrap().ordinal, 1);
             garcon_base::event_loop::yield_to_event_loop().await;
             assert_eq!(*order.borrow(), ["permission", "retired", "abandoned"]);
-            service.close().unwrap();
+            drop(pin);
+            service.drain_managed_for_shutdown().await.unwrap();
         })
         .await;
 }

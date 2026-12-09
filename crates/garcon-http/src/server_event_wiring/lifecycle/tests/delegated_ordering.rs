@@ -28,6 +28,9 @@ async fn child_terminal_fans_out_the_parent_result_before_followup_child_idle() 
                     chat_id(PARENT).unwrap(), "shell".into(), "fixture-model".into(),
                     "/fixture".into(), ChatPreambleSelection { revision: 0, ordered_preamble_ids: vec![] },
                 )).unwrap();
+                fixture
+                    .pin
+                    .replace(Some(fixture.store.pin_chat_for_test(PARENT).await.unwrap()));
                 let view = fixture.store.initialize_current_view(PARENT, InitializeViewInput {
                     view_id: None, content_start_ordinal: 1, rows: &[],
                 }).unwrap().view_id;

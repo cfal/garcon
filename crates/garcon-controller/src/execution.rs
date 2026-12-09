@@ -467,7 +467,8 @@ impl ChatExecutionCoordinatorHost for CoordinatorHost {
         &self,
         chat_id: &str,
     ) -> ExecutionOperationResult<Option<garcon_execution::queue_drainer::QueueDrainLedger>> {
-        (self.ledger.uses_managed_residency() && self.chats.has_chat(chat_id))
+        self.chats
+            .has_chat(chat_id)
             .then(|| {
                 garcon_execution::queue_drainer::QueueDrainLedger::capture(
                     self.ledger.clone(),

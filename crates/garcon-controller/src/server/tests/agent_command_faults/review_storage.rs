@@ -13,10 +13,7 @@ use garcon_base::workspace_lease::{
 use garcon_http::routes::pull_request_reviews_worker::{PullRequestReviewRoutes, ReviewRequest};
 use garcon_stores::pull_request_reviews::{
     database::NormalPayload,
-    store::{
-        PullRequestReviewStore, ReviewStoreTestOptions, StoredRepository,
-        use_store_options_for_next_open,
-    },
+    store::{PullRequestReviewStore, ReviewStoreTestOptions, StoredRepository},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -54,7 +51,7 @@ async fn hold_review_update(root: &Path) -> HeldReviewWrite {
     let enter = Cell::new(Some(enter));
     let lock = workspace.join(WORKSPACE_LOCK_NAME);
     let active = Arc::new(AtomicBool::new(false));
-    let _hook = use_store_options_for_next_open(ReviewStoreTestOptions {
+    let review_store = ReviewStoreTestOptions {
         before_commit: Some(Box::new({
             let active = active.clone();
             move |tx| {
@@ -78,10 +75,19 @@ async fn hold_review_update(root: &Path) -> HeldReviewWrite {
             }
         })),
         ..Default::default()
-    });
+    };
     // The initial scan of the seeded repository fails without a Local executor.
     // Settle its invalidation before attaching the browsers for the later update.
-    let controller = Controller::start_without_local(options).await.unwrap();
+    let controller = Controller::start_with_test_hooks(
+        options,
+        None,
+        ControllerTestHooks {
+            review_store,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
     let address = controller.address;
     let mut boot = wait_for_boot_scan(&controller).await;
     let browsers = [
@@ -260,7 +266,7 @@ async fn provider_deletion_checks_both_review_references_until_a_detached_update
             let (release, released) = std::sync::mpsc::sync_channel(1);
             let (enter, entered) = oneshot::channel();
             let enter = Cell::new(Some(enter));
-            let _hook = use_store_options_for_next_open(ReviewStoreTestOptions {
+            let review_store = ReviewStoreTestOptions {
                 before_commit: Some(Box::new({
                     let new = new.clone();
                     move |tx| {
@@ -276,8 +282,17 @@ async fn provider_deletion_checks_both_review_references_until_a_detached_update
                     }
                 })),
                 ..Default::default()
-            });
-            let controller = Controller::start(options(), make_local()).await.unwrap();
+            };
+            let controller = Controller::start_with_test_hooks(
+                options(),
+                Some(make_local()),
+                ControllerTestHooks {
+                    review_store,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
             let boot = wait_for_boot_scan(&controller).await;
             let repo = &boot["repositories"][0];
             let mut target = repo["target"].clone();
@@ -355,7 +370,7 @@ async fn two_review_permissions_and_the_attention_listener_progress_while_storag
             let (release, released) = std::sync::mpsc::sync_channel(1);
             let (enter, entered) = oneshot::channel();
             let entry = Cell::new(Some(enter));
-            let _hook = use_store_options_for_next_open(ReviewStoreTestOptions {
+            let review_store = ReviewStoreTestOptions {
                 before_commit: Some(Box::new(move |tx| {
                     if tx.query_row(
                         "SELECT EXISTS(SELECT 1 FROM review_runs WHERE state = 'needs-input')",
@@ -367,11 +382,18 @@ async fn two_review_permissions_and_the_attention_listener_progress_while_storag
                     Ok(())
                 })),
                 ..Default::default()
-            });
+            };
             let provider = Rc::new(Provider::default());
-            let controller = Controller::start(options, Rc::new(Local::new(project, &provider)))
-                .await
-                .unwrap();
+            let controller = Controller::start_with_test_hooks(
+                options,
+                Some(Rc::new(Local::new(project, &provider))),
+                ControllerTestHooks {
+                    review_store,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
             wait_for_boot_scan(&controller).await;
             let mut first = Browser::connect(&controller).await;
             let mut second = Browser::connect(&controller).await;

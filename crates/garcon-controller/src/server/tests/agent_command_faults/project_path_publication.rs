@@ -27,7 +27,9 @@ fn native(path: &Path) -> AgentNativeSessionRef {
 }
 
 fn publish(ledger: &Rc<TranscriptLedgerService>, native_session: AgentNativeSessionRef) {
-    let _pin = ledger.pin_installed_if_managed(CHAT).unwrap();
+    let _pin = ledger
+        .pin_installed(&ledger.capture_chat_key(CHAT).unwrap())
+        .unwrap();
     let lease = ledger.open_producer(CHAT, AGENT).unwrap();
     lease
         .sink()
@@ -175,14 +177,11 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                 let surface = reopened.chats();
                 let store = &surface.execution.start_commands.transcript_store;
                 let adoption = surface.execution.runtime.adoption.as_ref();
-                if store.uses_managed_residency() {
-                    let key = store.capture_chat_key(CHAT).unwrap();
-                    TranscriptViewAdoption::ensure(adoption, &key, None)
-                        .await
-                        .unwrap();
-                } else {
-                    adoption.ensure_unmanaged(CHAT, None).await.unwrap();
-                }
+                let key = store.capture_chat_key(CHAT).unwrap();
+                TranscriptViewAdoption::ensure(adoption, &key, None)
+                    .await
+                    .unwrap();
+
                 reopened.chats().registry().flush().await.unwrap();
                 let disk = ChatRegistry::open(&workspace).await.unwrap();
                 let authoritative = if matches!(phase, Publication::BeforeCommit) {
