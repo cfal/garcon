@@ -222,14 +222,9 @@ async fn dispatch(
     let mark_submission = || progress.submission_started.set(true);
     match parsed.command {
         Command::Help => output.document(CLI_HELP).map_err(output_error)?,
-        Command::Version => {
-            let package: Value = garcon_js::json::from_str(include_str!("../../../package.json"))
-                .map_err(output_error)?;
-            let version = package["version"]
-                .as_str()
-                .ok_or_else(|| output_error(std::io::Error::other("package version is missing")))?;
-            output.result(version).map_err(output_error)?;
-        }
+        Command::Version => output
+            .result(env!("CARGO_PKG_VERSION"))
+            .map_err(output_error)?,
         Command::Schedule(mut command) => {
             if command.reads_definition_from_stdin {
                 let definition =

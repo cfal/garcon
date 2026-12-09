@@ -1,6 +1,6 @@
 [package]
 name = "garcon-contract"
-version = "0.0.0"
+version.workspace = true
 description = "Contracts shared by the Garcon server, worker, CLI, and web client; ports contract/."
 edition.workspace = true
 license.workspace = true

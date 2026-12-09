@@ -1,6 +1,6 @@
 [package]
 name = "garcon-runtime"
-version = "0.0.0"
+version.workspace = true
 description = "Executor-local runtime services."
 edition.workspace = true
 license.workspace = true

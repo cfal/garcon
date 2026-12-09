@@ -16,7 +16,7 @@ use futures::channel::oneshot;
 use futures::future::Shared;
 use garcon_base::log::create_logger;
 use garcon_base::panic_containment::{LoopPolicy, LoopStep, spawn_supervised_loop, test_fault};
-use garcon_js::json::{Opaque, parse, stringify};
+use garcon_js::json::{Opaque, stringify};
 use hmac::Mac;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -59,14 +59,10 @@ const STABLE_SESSION_MS: u64 = 10_000;
 const MAX_SOCKETS: usize = 4;
 
 static LINK_VERSION: LazyLock<String> = LazyLock::new(|| {
-    // INFALLIBLE: the release manifest is part of the build.
-    let manifest =
-        parse(include_str!("../../../package.json")).expect("the release manifest is JSON");
-    // INFALLIBLE: the workspace package always declares its version.
-    let version = manifest["version"]
-        .as_str()
-        .expect("the release manifest has a version");
-    format!("{version}+protocol.{EXECUTOR_PROTOCOL_REVISION}")
+    format!(
+        "{}+protocol.{EXECUTOR_PROTOCOL_REVISION}",
+        env!("CARGO_PKG_VERSION")
+    )
 });
 
 pub struct WebSocketLinkOptions {
