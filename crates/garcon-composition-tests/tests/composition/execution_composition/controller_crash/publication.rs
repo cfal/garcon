@@ -1,6 +1,7 @@
 use futures::FutureExt;
+use garcon_contract::chat_types::ChatMessage;
 use garcon_ledger::{
-    contracts::{LedgerRow, LedgerRowData},
+    contracts::{LedgerRow, LedgerRowData, RunOutcome},
     presentation::ledger_rows_to_transcript_messages,
 };
 use tokio::io::AsyncReadExt;
@@ -10,6 +11,7 @@ use super::{browser::Browser, model::Model, *};
 const FIRST: &str = "publication-row-n";
 const SECOND: &str = "publication-row-contender";
 const SENTINEL: &str = "publication-sentinel";
+const COMPLETION: &str = "Synthetic completion offered while row N is held";
 const STOP: &str = "/api/v1/chats/stop";
 
 #[tokio::test]
@@ -93,7 +95,7 @@ async fn check_publication(phase: &'static str, committed: bool) {
     // The synchronous gate blocks today's serving thread. These are transport
     // offers, not admissions; contenders can run only after release today.
     let second = offer_post(&controller, ROWS, &row(SECOND)).await;
-    held.finish("Synthetic completion offered while row N is held");
+    held.finish(COMPLETION);
     let stop = offer_post(
         &controller,
         STOP,
@@ -157,9 +159,7 @@ async fn check_publication(phase: &'static str, committed: bool) {
         })
         .await;
     }
-    // A row commits before it is published, so this read covers every captured
-    // event. The interrupted run's late provider row commits in observed order
-    // and may follow the sentinel.
+    // A row commits before it is published, so this read covers every captured event.
     let rows = read();
     let last = rows.last().map_or(0, |row| row.ordinal);
     let contender = ledger
@@ -179,9 +179,15 @@ async fn check_publication(phase: &'static str, committed: bool) {
             "missing SQLite row {id}"
         );
     }
+    let kinds = |rows: &[LedgerRow]| {
+        rows.iter()
+            .map(|row| (row.ordinal, row.data.kind()))
+            .collect::<Vec<_>>()
+    };
     assert!(
         last >= sentinel_ordinal && rows.iter().map(|row| row.ordinal).eq(1..=last),
-        "sparse SQLite ledger through {last}, sentinel {sentinel_ordinal}"
+        "sparse SQLite ledger through sentinel {sentinel_ordinal}: {:?}",
+        kinds(&rows)
     );
     let terminals = rows
         .iter()
@@ -193,6 +199,22 @@ async fn check_publication(phase: &'static str, committed: bool) {
     assert_eq!(terminals.len(), 1);
     let (terminal, outcome) = terminals[0];
     assert!(terminal > ordinal);
+    // A Stop ends the run at once, so the completion it raced can still commit,
+    // in observed order, after the sentinel. A finished run's output cannot.
+    let trailing = &rows[sentinel_ordinal as usize..];
+    let late_completion = |row: &LedgerRow| {
+        matches!(&row.data, LedgerRowData::ProviderRow {
+            message: ChatMessage::Assistant(message),
+        } if message.content == COMPLETION)
+    };
+    assert!(
+        match outcome {
+            RunOutcome::Interrupted => trailing.len() <= 1 && trailing.iter().all(late_completion),
+            _ => trailing.is_empty(),
+        },
+        "{outcome:?} run left rows after sentinel {sentinel_ordinal}: {:?}",
+        kinds(&rows)
+    );
     for (index, events) in streams.iter().enumerate() {
         let label = format!("{phase}, browser {}", index + 1);
         let mut frontier = baseline;

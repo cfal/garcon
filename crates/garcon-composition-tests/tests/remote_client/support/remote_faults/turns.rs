@@ -39,8 +39,10 @@ use garcon_interface::{
 };
 use garcon_js::{OptionalNullable, SystemClock};
 use garcon_ledger::{
-    contracts::{LedgerRowData, RunOrigin, RunOutcome, TranscriptView, TranscriptViewId},
-    service::{TranscriptCommitWork, TranscriptLedgerService},
+    contracts::{
+        LedgerRow, LedgerRowData, RunOrigin, RunOutcome, TranscriptView, TranscriptViewId,
+    },
+    service::{TranscriptCommitWork, TranscriptLedgerService, TranscriptNoticeInput},
     sqlite_operations::LedgerResult,
     store::{InitializeViewInput, LedgerKey, TranscriptLedgerStore, TranscriptReadSignal},
     view_reader::TranscriptViewAdoption,
@@ -257,18 +259,43 @@ impl Turns {
     }
 
     pub async fn rows(&self) -> Vec<LedgerRowData> {
+        self.ledger_rows()
+            .await
+            .into_iter()
+            .map(|row| row.data)
+            .collect()
+    }
+
+    pub async fn ledger_rows(&self) -> Vec<LedgerRow> {
         let _pin = self
             .store
             .probe_existing_pinned(&self.key)
             .await
             .unwrap()
             .expect("the fixture's original ledger must exist");
-        self.store
-            .current_rows(self.key.chat_id())
+        self.store.current_rows(self.key.chat_id()).unwrap()
+    }
+
+    /// Ends the active run in the ledger as an accepted Stop does.
+    pub fn interrupt(&self) {
+        assert!(self.ledger.interrupt_run(CHAT).unwrap().is_some());
+    }
+
+    pub async fn append_notice(&self, content: &str) -> LedgerRow {
+        let _pin = self
+            .store
+            .probe_existing_pinned(&self.key)
+            .await
             .unwrap()
-            .into_iter()
-            .map(|row| row.data)
-            .collect()
+            .expect("the fixture's original ledger must exist");
+        let view = self.store.current_view(CHAT).unwrap().unwrap().view_id;
+        let notice = TranscriptNoticeInput {
+            title: None,
+            content,
+            detail: None,
+            at: None,
+        };
+        self.ledger.append_notice(CHAT, &view, notice).unwrap()
     }
 
     pub fn store(&self) -> &Rc<TranscriptLedgerStore> {
