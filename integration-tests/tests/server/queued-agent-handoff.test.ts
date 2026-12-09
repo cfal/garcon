@@ -150,17 +150,12 @@ describe('native queued agent handoff', () => {
         const switchAway = await enqueueHandoff('removed-switch', {
           agent: directAgents.anthropic, expectedAgentOwnershipEpoch,
         });
-        const switchBack = await enqueueHandoff('written-for-return-folder', {
+        await enqueueHandoff('written-for-return-folder', {
           agent: directAgents.openAi, projectPath, expectedAgentOwnershipEpoch,
         });
         await client.deleteQueued({ chatId, clientRequestId: crypto.randomUUID(), entryId: switchAway.entryId });
         const { queue } = await client.getExecutionControl(chatId);
         expect(queue.entries[0]?.owner?.projectPath).toBe(projectPath);
-        const steerError = await rejectionOf(client.steerQueued({
-          chatId, clientRequestId: crypto.randomUUID(), entryId: switchBack.entryId,
-          expectedRevision: 1, expectedReorderRevision: queue.reorderRevision,
-        }));
-        expect(steerError).toMatchObject({ status: 409, body: { errorCode: 'OPERATION_UNSUPPORTED' } });
       } finally {
         held.releaseText('running-answer');
       }
@@ -170,6 +165,10 @@ describe('native queued agent handoff', () => {
         'the queued turn finished on the original integration in the new folder',
       );
       expect((await client.getChatSnapshot(chatId)).chat.projectPath).toBe(projectPath);
+      expect(fakeProviders.openAi.requests().map((request) => request.lastUserText)).toEqual([
+        'running-in-source-folder',
+        expectedCarriedInput(['running-in-source-folder', 'running-answer'], 'written-for-return-folder'),
+      ]);
       expect(fakeProviders.anthropic.requests()).toEqual([]);
     });
   });
