@@ -70,6 +70,7 @@ fn images(value: &Value) -> Result<Vec<AgentCommandImage>, CaseError> {
 
 fn submission(value: &Value) -> Result<StoredQueueSubmissionIdentity, CaseError> {
     Ok(StoredQueueSubmissionIdentity {
+        handoff: None,
         client_message_id: typed(&value["clientMessageId"])?,
         transcript_view_id: typed(&value["transcriptViewId"])?,
         excluded_resend_ordinals: optional(&value["excludedResendOrdinals"], |ordinals| {

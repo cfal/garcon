@@ -1,7 +1,7 @@
 //! Ports `legacy/server/controller/chat-execution/control-state.ts`.
 
 use garcon_contract::attachments::MAX_CHAT_ATTACHMENT_TOTAL_BYTES;
-use garcon_contract::chat_command_contracts::AgentHandoffTarget;
+use garcon_contract::chat_command_contracts::{AgentHandoffRequest, AgentHandoffTarget};
 use garcon_contract::chat_execution_control::ChatExecutionControlState;
 pub use garcon_contract::queue_state::MAX_RECENTLY_DISPATCHED_QUEUE_ENTRIES;
 use garcon_contract::queue_state::{
@@ -22,6 +22,8 @@ pub struct StoredQueueSubmissionIdentity {
     pub transcript_view_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub excluded_resend_ordinals: Option<Vec<Number>>,
+    #[serde(skip)]
+    pub handoff: Option<Box<AgentHandoffRequest>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

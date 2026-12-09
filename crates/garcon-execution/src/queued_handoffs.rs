@@ -92,14 +92,13 @@ impl QueuedHandoffs {
                 validation(ErrorCode::SESSION_NOT_FOUND, "Session not found", 404)
             })?;
         let entries = &control.entries;
-        if input.handoff.is_none()
-            && let Some(entry) = entries.iter().find(|entry| {
-                entry.submission.as_ref().is_some_and(|submission| {
-                    submission.client_message_id == input.client_message_id
-                        && submission.transcript_view_id == input.transcript_view_id
-                })
+        // A retry checks the original submission, not the destination implied by today's tail.
+        if let Some(entry) = entries.iter().find(|entry| {
+            entry.submission.as_ref().is_some_and(|submission| {
+                submission.client_message_id == input.client_message_id
+                    && submission.transcript_view_id == input.transcript_view_id
             })
-        {
+        }) {
             return Ok(entry.owner.as_deref().cloned().map(|entry| QueueOwnerPlan {
                 entry,
                 pin_inherited: None,
@@ -108,11 +107,6 @@ impl QueuedHandoffs {
         let preceding = entries
             .iter()
             .rev()
-            .filter(|entry| {
-                entry.submission.as_ref().is_none_or(|submission| {
-                    submission.client_message_id != input.client_message_id
-                })
-            })
             .find_map(|entry| entry.owner.as_deref());
         let durable = current_owner(&chat);
         let owner = match &input.handoff {

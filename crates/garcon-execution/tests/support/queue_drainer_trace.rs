@@ -451,6 +451,7 @@ async fn trace_observed(
                     .into(),
                     images: (spec["images"] == true).then(image).into_iter().collect(),
                     submission: Some(StoredQueueSubmissionIdentity {
+                        handoff: None,
                         client_message_id: "message-1".into(),
                         transcript_view_id: VIEW.into(),
                         excluded_resend_ordinals: Some(vec![Number(1.0), Number(3.0)]),

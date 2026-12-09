@@ -2455,13 +2455,16 @@ plan carryover or invoke compaction; the next explicit dispatch plans against it
 actual input and final target. Switching selections, including switching back,
 must not issue a compaction query. Compaction configuration or generation failures
 are reported on dispatch without reverting the committed target. When busy, a
-composer pick is attached to the next submission instead of committing immediately. Accepting the first queued switch pins existing
+composer pick is attached to the next submission instead of committing immediately.
+Accepting the first queued switch pins existing
 entries to the durable owner and pins the new entry to the destination. Further
 entries inherit the queue tail, so deleting or reordering entries cannot
 retarget their integration, executor or folder. A queued handoff returning to
 the current integration and executor still moves to its pinned folder if that
 folder differs from the current one. Without a queued switch, ordinary entries
-inherit the durable owner and omit explicit owner metadata.
+inherit the durable owner and omit explicit owner metadata. A retry of an
+existing queued input compares its original handoff request and does not
+re-resolve the destination against a changed queue.
 On reaching the head, an entry for another owner causes the drain to yield
 and commit the same promptless handoff under the chat mutation lock and
 transcript-snapshot reservation. The entry stays queued until that succeeds.

@@ -385,17 +385,21 @@ fn insert_queue_entry(
     let owner = plan.map(|plan| &plan.entry);
     let mut next = clone_stored_chat_execution_control(current);
     if let Some(identity) = submission
-        && let Some(submitted) = next.entries.iter().find(|entry| {
-            entry.submission.as_ref().is_some_and(|submitted| {
-                submitted.client_message_id == identity.client_message_id
-                    && submitted.transcript_view_id == identity.transcript_view_id
-            })
+        && let Some((entry, submitted)) = next.entries.iter().find_map(|entry| {
+            entry
+                .submission
+                .as_ref()
+                .filter(|submitted| {
+                    submitted.client_message_id == identity.client_message_id
+                        && submitted.transcript_view_id == identity.transcript_view_id
+                })
+                .map(|submitted| (entry, submitted))
         })
     {
-        if submitted.content != content
-            || submitted.raw_content.as_deref() != raw_content
-            || submitted.images != images
-            || submitted.owner.as_deref() != owner
+        if entry.content != content
+            || entry.raw_content.as_deref() != raw_content
+            || entry.images != images
+            || submitted.handoff != identity.handoff
         {
             return rejected(
                 current,
@@ -404,7 +408,7 @@ fn insert_queue_entry(
                 },
             );
         }
-        let value = mutation(submitted, true);
+        let value = mutation(entry, true);
         return accepted(next, value, false);
     }
     if let Some(applied) = find_applied_command(&next, command) {
