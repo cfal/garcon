@@ -1,0 +1,99 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { afterEach, expect, it, onTestFinished } from 'vitest';
+import { SidebarProjectCollapseStore } from '$lib/sidebar/projects/sidebar-project-collapse.svelte';
+import { chat, delegated } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
+import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence';
+import SidebarHost from './SidebarHost.svelte';
+
+afterEach(() => {
+	cleanup();
+	localStorage.removeItem(LOCAL_STORAGE_KEYS.sidebarProjectCollapse);
+});
+
+const working = { isProcessing: true, processingPhase: 'running' } as const;
+
+function row(container: HTMLElement, id: string): HTMLElement | null {
+	return container.querySelector<HTMLElement>(`[data-sidebar-virtual-row="${id}"]`);
+}
+
+it('hides idle delegates but keeps idle top-level chats', async () => {
+	const { container } = render(SidebarHost, {
+		chats: [
+			chat('parent'),
+			delegated('idle', 'parent'),
+			delegated('working', 'parent', working),
+			chat('solo'),
+		],
+		sidebarNestDelegatedChats: true,
+		sidebarHideIdleDelegatedChats: true,
+		autoLoadSavedSearches: false,
+	});
+	expect(row(container, 'parent')).toBeTruthy();
+	expect(row(container, 'solo')).toBeTruthy();
+	expect(row(container, 'working')).toBeTruthy();
+	expect(row(container, 'idle')).toBeNull();
+});
+
+it('disables the branch toggle when every delegated chat is hidden', async () => {
+	const projectCollapse = new SidebarProjectCollapseStore();
+	onTestFinished(() => projectCollapse.destroy());
+	const { container } = render(SidebarHost, {
+		chats: [chat('parent', working), delegated('child', 'parent')],
+		projectCollapse,
+		sidebarNestDelegatedChats: true,
+		sidebarHideIdleDelegatedChats: true,
+		autoLoadSavedSearches: false,
+	});
+	await fireEvent.click(
+		within(row(container, 'parent')!).getByRole('button', { name: 'Chat actions' }),
+	);
+	const collapse = await screen.findByRole('menuitem', { name: 'Collapse delegated chats' });
+	expect(collapse.getAttribute('aria-disabled')).toBe('true');
+	await fireEvent.click(collapse);
+	expect(projectCollapse.snapshot().collapsedProjectKeys).toEqual([]);
+});
+
+it('labels boundary moves as filtered only among delegated siblings', async () => {
+	const { container } = render(SidebarHost, {
+		chats: [
+			chat('parent'),
+			delegated('idle', 'parent'),
+			delegated('first', 'parent', working),
+			delegated('second', 'parent', working),
+			chat('peer'),
+		],
+		sidebarNestDelegatedChats: true,
+		sidebarHideIdleDelegatedChats: true,
+		autoLoadSavedSearches: false,
+	});
+	await fireEvent.click(
+		within(row(container, 'second')!).getByRole('button', { name: 'Chat actions' }),
+	);
+	expect(await screen.findByRole('menuitem', { name: 'First in filtered group' })).toBeTruthy();
+	await fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+	await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+	await fireEvent.click(
+		within(row(container, 'peer')!).getByRole('button', { name: 'Chat actions' }),
+	);
+	expect(await screen.findByRole('menuitem', { name: 'First in this group' })).toBeTruthy();
+});
+
+it('collapses an expanded-by-default branch on the first toggle', async () => {
+	const projectCollapse = new SidebarProjectCollapseStore();
+	onTestFinished(() => projectCollapse.destroy());
+	const { container } = render(SidebarHost, {
+		chats: [chat('parent'), delegated('child', 'parent', working)],
+		projectCollapse,
+		sidebarNestDelegatedChats: true,
+		sidebarHideIdleDelegatedChats: true,
+		collapseDelegatedChatsByDefault: true,
+		autoLoadSavedSearches: false,
+	});
+	expect(row(container, 'child')).toBeTruthy();
+	await fireEvent.click(
+		within(row(container, 'parent')!).getByRole('button', { name: 'Chat actions' }),
+	);
+	await fireEvent.click(await screen.findByRole('menuitem', { name: 'Collapse delegated chats' }));
+	await waitFor(() => expect(row(container, 'child')).toBeNull());
+	expect(projectCollapse.snapshot().collapsedProjectKeys).toEqual(['delegation:parent']);
+});

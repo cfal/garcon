@@ -76,6 +76,7 @@
 		...DEFAULT_SIDEBAR_DISPLAY_OPTIONS,
 		groupingFields: [],
 		nestDelegatedChats: false,
+		hideIdleDelegatedChats: false,
 		sortMode: 'manual' as const,
 		...displayOptionsInput,
 	});

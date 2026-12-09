@@ -45,6 +45,7 @@
 		sidebarGroupingFields?: SidebarGroupingSelection[];
 		sidebarNestDelegatedChats?: boolean;
 		sidebarSeparateArchivedBranches?: boolean;
+		sidebarHideIdleDelegatedChats?: boolean;
 		sidebarInactivityDuration?: SidebarInactivityDuration;
 		sidebarGroupNestedProjectPaths?: boolean;
 		sidebarChatItemLayout?: ChatItemLayout;
@@ -62,6 +63,7 @@
 		sidebarGroupingFields = [{ field: 'project', enabled: true }],
 		sidebarNestDelegatedChats = false,
 		sidebarSeparateArchivedBranches = false,
+		sidebarHideIdleDelegatedChats = false,
 		sidebarInactivityDuration = '3-days',
 		sidebarGroupNestedProjectPaths = false,
 		sidebarChatItemLayout = 'detailed',
@@ -145,6 +147,7 @@
 			sidebarGroupingFields = value.sidebarGroupingFields;
 			sidebarNestDelegatedChats = value.sidebarNestDelegatedChats;
 			sidebarSeparateArchivedBranches = value.sidebarSeparateArchivedBranches;
+			sidebarHideIdleDelegatedChats = value.sidebarHideIdleDelegatedChats;
 			sidebarInactivityDuration = value.sidebarInactivityDuration;
 			sidebarGroupNestedProjectPaths = value.sidebarGroupNestedProjectPaths;
 			sidebarChatItemLayout = value.sidebarChatItemLayout;
@@ -156,6 +159,9 @@
 		},
 		get sidebarSeparateArchivedBranches() {
 			return sidebarSeparateArchivedBranches;
+		},
+		get sidebarHideIdleDelegatedChats() {
+			return sidebarHideIdleDelegatedChats;
 		},
 		get sidebarGroupingFields() {
 			return sidebarGroupingFields;
@@ -175,8 +181,12 @@
 		get sidebarSearchResultSort() {
 			return sidebarSearchResultSort;
 		},
-		set(key: 'sidebarSearchResultSort', value: ChatSearchSort) {
-			if (key === 'sidebarSearchResultSort') sidebarSearchResultSort = value;
+		set(
+			key: 'sidebarSearchResultSort' | 'sidebarHideIdleDelegatedChats',
+			value: ChatSearchSort | boolean,
+		) {
+			if (key === 'sidebarHideIdleDelegatedChats') sidebarHideIdleDelegatedChats = value === true;
+			else if (key === 'sidebarSearchResultSort') sidebarSearchResultSort = value as ChatSearchSort;
 		},
 	} as never);
 	setMinuteClock({ currentTime: new Date('2025-01-02T00:00:00.000Z') } as never);
@@ -231,6 +241,8 @@
 		groupingFields: sidebarGroupingFields,
 		nestDelegatedChats: sidebarNestDelegatedChats,
 		separateArchivedBranches: sidebarSeparateArchivedBranches,
+		hideIdleDelegatedChats: sidebarHideIdleDelegatedChats,
+		selectedChatId,
 		currentTime: new Date('2025-01-02T00:00:00.000Z'),
 		inactivityDuration: sidebarInactivityDuration,
 		sortMode: 'manual' as const,

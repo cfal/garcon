@@ -12,6 +12,7 @@ import {
 } from '$lib/context';
 import { reorderChat, sortChatOrder } from '$lib/api/chats';
 import { SidebarOrderController } from '$lib/sidebar/display/sidebar-order-controller.svelte';
+import { hidesIdleDelegatedChats } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 import { sidebarOrderErrorMessage } from '../sidebar/sidebar-order-notifications';
 
 export function createAppShellSidebarOrder(): SidebarOrderController {
@@ -29,15 +30,25 @@ export function createAppShellSidebarOrder(): SidebarOrderController {
 			const groupByActivity = groupingFields.some(
 				({ field, enabled }) => field === 'activity' && enabled,
 			);
+			const nestDelegatedChats = localSettings.sidebarNestDelegatedChats;
+			const hideIdleDelegatedChats = localSettings.sidebarHideIdleDelegatedChats;
+			const matchingChatIds = sidebarSearch.activeQuery.trim()
+				? new Set(sidebarSearch.filteredChats.map((chat) => chat.id))
+				: undefined;
 			return {
 				allChats: sessions.orderedChats,
-				matchingChatIds: sidebarSearch.activeQuery.trim()
-					? new Set(sidebarSearch.filteredChats.map((chat) => chat.id))
-					: undefined,
+				matchingChatIds,
 				executorOrder: executors.executors.map((executor) => executor.id),
 				groupingFields,
-				nestDelegatedChats: localSettings.sidebarNestDelegatedChats,
+				nestDelegatedChats,
 				separateArchivedBranches: localSettings.sidebarSeparateArchivedBranches,
+				hideIdleDelegatedChats,
+				// Only idle delegate filtering reads selection, so searches and other layouts do not reproject on chat switches.
+				selectedChatId:
+					!matchingChatIds &&
+					hidesIdleDelegatedChats({ nestDelegatedChats, hideIdleDelegatedChats })
+						? sessions.selectedChatId
+						: null,
 				// Relative labels observe the clock independently of row ordering.
 				currentTime: groupByActivity
 					? minuteClock.currentTime

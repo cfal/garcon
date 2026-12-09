@@ -5,6 +5,7 @@ import { flushSync, tick } from 'svelte';
 import {
 	AppShellBreakpointWorkspace,
 	AppShellLocalSettingsState,
+	AppShellSelectionState,
 } from './AppShellBreakpointWorkspace.svelte.js';
 import { reduceWorkspaceLayout } from '$lib/workspace/workspace-layout.svelte.js';
 import { portableSingletonDescriptor } from '$lib/workspace/surface-types.js';
@@ -24,7 +25,7 @@ import { NavigationStore } from '$lib/stores/navigation';
 import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import type { SidebarSearchStore } from '$lib/sidebar/search/sidebar-search-store.svelte';
-import { chat } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
+import { chat, delegated } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
 import * as sidebarRows from '$lib/sidebar/display/sidebar-row-model';
 import { MinuteClockStore } from '$lib/stores/minute-clock.svelte';
 import { formatRelativeTimestamp } from '$lib/utils/relative-timestamp';
@@ -671,6 +672,43 @@ describe('AppShell responsive workspace binding', () => {
 		expect(rebuildsOnNextMinute()).toBe(0);
 		expect(order.projection).toBe(ungrouped);
 	});
+
+	const allChatIds = ['root', 'idle', 'selected'];
+	it.each([
+		['without a search', '', true, true, ['root'], ['root', 'selected'], 1],
+		['during a search', 'idle', true, true, ['root', 'idle'], ['root', 'idle'], 0],
+		['while idle delegates are shown', '', true, false, allChatIds, allChatIds, 0],
+		['without nesting', '', false, true, allChatIds, allChatIds, 0],
+	] as const)(
+		'tracks selection for hidden idle delegates only %s',
+		(_case, query, nest, hideIdle, initialChatIds, visibleChatIds, rebuilds) => {
+			const chats = [chat('root'), delegated('idle', 'root'), delegated('selected', 'root')];
+			installContext(chats);
+			const context = testContext.current!;
+			const search = context.sidebarSearch as {
+				activeQuery: string;
+				filteredChats: ChatSessionRecord[];
+			};
+			search.activeQuery = query;
+			search.filteredChats = query ? [chats[1]] : [];
+			const selection = new AppShellSelectionState();
+			Object.defineProperty(context.sessions, 'selectedChatId', {
+				get: () => selection.selectedChatId,
+			});
+			const settings = context.localSettings as AppShellLocalSettingsState;
+			settings.sidebarNestDelegatedChats = nest;
+			settings.sidebarHideIdleDelegatedChats = hideIdle;
+			const build = vi.spyOn(sidebarRows, 'buildSidebarChatListProjection');
+			const order = createAppShellSidebarOrder();
+			expect(order.projection.rowModel.visibleChatIds).toEqual(initialChatIds);
+			build.mockClear();
+			flushSync(() => {
+				selection.selectedChatId = 'selected';
+			});
+			expect(order.projection.rowModel.visibleChatIds).toEqual(visibleChatIds);
+			expect(build).toHaveBeenCalledTimes(rebuilds);
+		},
+	);
 
 	it('uses the shared backdrop for the mobile drawer and preserves dismissal', async () => {
 		const workspace = installContext();

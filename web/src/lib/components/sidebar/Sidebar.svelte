@@ -26,6 +26,7 @@
 	import { addTagToQuery } from '$shared/chat-filter-query';
 	import type { SidebarChatListProjection } from '../../sidebar/display/sidebar-row-model';
 	import { sidebarDisplayOptions } from '$lib/sidebar/display/sidebar-display-options';
+	import { sidebarCollapsesDelegatedChatsByDefault } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import type { SidebarSortMode } from '$lib/stores/local-settings.svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
@@ -168,6 +169,12 @@
 			chatFontScale: typographyScale('chat-list', localSettings.chatListFontSize),
 			sortMode: localSettings.sidebarSortMode,
 			pinnedInsertPosition: remoteSettings.snapshot?.ui?.pinnedInsertPosition ?? 'top',
+		}),
+	);
+	let collapseDelegatedChatsByDefault = $derived(
+		sidebarCollapsesDelegatedChatsByDefault({
+			...displayOptions,
+			collapseDelegatedChatsByDefault: localSettings.collapseDelegatedChatsByDefault,
 		}),
 	);
 	let visibleUnreadChatIds = $derived.by(() =>
@@ -455,7 +462,7 @@
 			isMultiSelected={(id) => selection.isSelected(id)}
 			{displayOptions}
 			onToggleProjectCollapsed={(key) =>
-				projectCollapse.toggle(key, localSettings.collapseDelegatedChatsByDefault)}
+				projectCollapse.toggle(key, collapseDelegatedChatsByDefault)}
 			onNewProjectChat={handleNewProjectChat}
 			actions={rowActions}
 			{newWindowEdges}
