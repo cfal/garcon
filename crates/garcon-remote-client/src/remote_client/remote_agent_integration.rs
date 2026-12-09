@@ -400,6 +400,10 @@ impl AgentPermissions for RemoteFacetClient {
 
 #[async_trait(?Send)]
 impl AgentCatalog for RemoteFacetClient {
+    fn generation(&self) -> Option<&AgentGenerationModel> {
+        self.manifest.generation.as_ref()
+    }
+
     async fn snapshot(&self, request: AgentCatalogRequest) -> ExecutorResult<AgentCatalogSnapshot> {
         let options = Some(ExecutorCallOptions {
             signal: Some(request.signal.clone()),

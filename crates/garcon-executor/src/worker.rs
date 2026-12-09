@@ -791,16 +791,22 @@ impl Worker {
     }
 }
 
+/// A cancelled resolution fails as an abort, which providers recognize, rather
+/// than as the link's undelivered or unknown outcome.
 async fn resolve_credential(
     connection: Option<Rc<ExecutorRpcConnection>>,
     request: ResolveIntegrationCredentialRequest,
 ) -> ExecutorResult<Option<AgentResolvedCredential>> {
+    if request.signal.is_cancelled() {
+        return Err(abort_error());
+    }
     let connection = connection.ok_or_else(|| {
         AgentCallError::new(
             AgentDeliveryOutcome::NotDispatched,
             "Executor controller is disconnected",
         )
     })?;
+    let signal = request.signal.clone();
     let value = connection
         .primary
         .call(
@@ -812,8 +818,11 @@ async fn resolve_credential(
                 ..Default::default()
             },
         )
-        .await
-        .map_err(own_rpc_error)?;
+        .await;
+    if signal.is_cancelled() {
+        return Err(abort_error());
+    }
+    let value = value.map_err(own_rpc_error)?;
     Ok(value
         .as_ref()
         .map(decode_opaque::<Option<AgentResolvedCredential>>)
@@ -1401,6 +1410,152 @@ mod tests {
             .await;
     }
 
+    /// A managed Local worker dialed into a controller link naming `named`.
+    struct ManagedPair {
+        worker: Rc<Worker>,
+        link: Rc<WebSocketLink>,
+        controller: Rc<WebSocketLink>,
+        connection: Rc<ExecutorRpcConnection>,
+        _sessions: [Subscription; 2],
+    }
+
+    impl ManagedPair {
+        async fn connect(root: &str, named: &str) -> Self {
+            let secret = create_executor_secret().unwrap();
+            let mut options = WebSocketLinkOptions::new(LinkRole::Worker, secret.clone());
+            options.no_tls = true;
+            let link = WebSocketLink::new(options).unwrap();
+            let worker = Worker::managed_local(
+                Rc::clone(&link),
+                ManagedLocalOptions {
+                    config_dir: root.into(),
+                    workspace_dir: root.into(),
+                    project_base_path: root.into(),
+                    user_shell: "/bin/sh".into(),
+                },
+            );
+            let worker_session = worker.on_session().unwrap();
+            let mut options = WebSocketLinkOptions::new(LinkRole::Controller, secret);
+            options.no_tls = true;
+            options.executor_id = Some(named.into());
+            let controller = WebSocketLink::new(options).unwrap();
+            let (send, mut recv) = mpsc::unbounded_channel();
+            let controller_session = controller
+                .on_session(Rc::new({
+                    let controller = Rc::downgrade(&controller);
+                    move |session| {
+                        let connection = ExecutorRpcConnection::new(
+                            controller.upgrade().unwrap(),
+                            session,
+                            Default::default(),
+                        )?;
+                        let _ = send.send(connection);
+                        Ok(())
+                    }
+                }))
+                .unwrap();
+            link.dial(&controller.listen(0, "127.0.0.1", None).await.unwrap())
+                .unwrap();
+            let connection = timeout(Duration::from_secs(5), recv.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            timeout(Duration::from_secs(5), connection.primary.transport.ready())
+                .await
+                .unwrap()
+                .unwrap();
+            Self {
+                worker,
+                link,
+                controller,
+                connection,
+                _sessions: [worker_session, controller_session],
+            }
+        }
+    }
+
+    fn credential_request(signal: CancellationToken) -> ResolveIntegrationCredentialRequest {
+        ResolveIntegrationCredentialRequest {
+            executor_id: LOCAL_EXECUTOR_ID.into(),
+            agent_id: "direct-openai-compatible".into(),
+            reference: serde_json::from_value(json!({
+                "kind": "api-provider-endpoint", "apiProviderId": "provider",
+                "endpointId": "endpoint", "revision": 1,
+            }))
+            .unwrap(),
+            signal,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_credential_resolution_fails_as_an_abort() {
+        LocalSet::new()
+            .run_until(async {
+                let project = tempfile::tempdir().unwrap();
+                let pair =
+                    ManagedPair::connect(project.path().to_str().unwrap(), LOCAL_EXECUTOR_ID).await;
+                let (received, mut calls) = mpsc::unbounded_channel();
+                pair.connection
+                    .primary
+                    .handle(Rc::new(move |call, _, _, _| {
+                        let _ = received.send(call.method.clone());
+                        Box::pin(std::future::pending())
+                    }));
+                pair.connection.activate().unwrap();
+                let current = || {
+                    pair.worker
+                        .serving
+                        .borrow()
+                        .as_ref()
+                        .map(|serving| serving.connection.clone())
+                };
+                timeout(Duration::from_secs(5), async {
+                    while current().is_none() {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .unwrap();
+
+                let aborted = |result: ExecutorResult<Option<AgentResolvedCredential>>| {
+                    result
+                        .err()
+                        .is_some_and(|error| garcon_base::errors::is_abort_error(error.as_ref()))
+                };
+                let cancelled = CancellationToken::new();
+                cancelled.cancel();
+                assert!(aborted(
+                    resolve_credential(current(), credential_request(cancelled.clone())).await
+                ));
+                // A disconnected worker still reports the abort first.
+                assert!(aborted(
+                    resolve_credential(None, credential_request(cancelled)).await
+                ));
+                assert!(calls.try_recv().is_err());
+
+                let signal = CancellationToken::new();
+                let pending = tokio::task::spawn_local(resolve_credential(
+                    current(),
+                    credential_request(signal.clone()),
+                ));
+                let method = timeout(Duration::from_secs(5), calls.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(method, method::CREDENTIALS_RESOLVE);
+                signal.cancel();
+                assert!(aborted(
+                    timeout(Duration::from_secs(5), pending)
+                        .await
+                        .unwrap()
+                        .unwrap()
+                ));
+                pair.controller.dispose().await;
+                pair.link.dispose().await;
+            })
+            .await;
+    }
+
     #[tokio::test]
     async fn managed_local_worker_serves_only_local_and_resolves_credentials_through_the_link() {
         LocalSet::new()
@@ -1408,49 +1563,13 @@ mod tests {
                 let project = tempfile::tempdir().unwrap();
                 let root = project.path().to_str().unwrap();
                 for named in [LOCAL_EXECUTOR_ID, "22222222-2222-4222-8222-222222222222"] {
-                    let secret = create_executor_secret().unwrap();
-                    let mut options = WebSocketLinkOptions::new(LinkRole::Worker, secret.clone());
-                    options.no_tls = true;
-                    let link = WebSocketLink::new(options).unwrap();
-                    let worker = Worker::managed_local(
-                        Rc::clone(&link),
-                        ManagedLocalOptions {
-                            config_dir: root.into(),
-                            workspace_dir: root.into(),
-                            project_base_path: root.into(),
-                            user_shell: "/bin/sh".into(),
-                        },
-                    );
-                    let _worker_session = worker.on_session().unwrap();
-                    let mut options = WebSocketLinkOptions::new(LinkRole::Controller, secret);
-                    options.no_tls = true;
-                    options.executor_id = Some(named.into());
-                    let controller = WebSocketLink::new(options).unwrap();
-                    let (send, mut recv) = mpsc::unbounded_channel();
-                    let _controller_session = controller
-                        .on_session(Rc::new({
-                            let controller = Rc::downgrade(&controller);
-                            move |session| {
-                                let connection = ExecutorRpcConnection::new(
-                                    controller.upgrade().unwrap(),
-                                    session,
-                                    Default::default(),
-                                )?;
-                                let _ = send.send(connection);
-                                Ok(())
-                            }
-                        }))
-                        .unwrap();
-                    link.dial(&controller.listen(0, "127.0.0.1", None).await.unwrap())
-                        .unwrap();
-                    let connection = timeout(Duration::from_secs(5), recv.recv())
-                        .await
-                        .unwrap()
-                        .unwrap();
-                    timeout(Duration::from_secs(5), connection.primary.transport.ready())
-                        .await
-                        .unwrap()
-                        .unwrap();
+                    let ManagedPair {
+                        worker,
+                        link,
+                        controller,
+                        connection,
+                        _sessions,
+                    } = ManagedPair::connect(root, named).await;
                     connection.primary.handle(Rc::new(|call, _, _, _| {
                         Box::pin(async move {
                             assert_eq!(call.method, method::CREDENTIALS_RESOLVE);
@@ -1478,16 +1597,7 @@ mod tests {
                         let current = worker.serving.borrow().as_ref().unwrap().connection.clone();
                         let credential = resolve_credential(
                             Some(current),
-                            ResolveIntegrationCredentialRequest {
-                                executor_id: LOCAL_EXECUTOR_ID.into(),
-                                agent_id: "direct-openai-compatible".into(),
-                                reference: serde_json::from_value(json!({
-                                    "kind": "api-provider-endpoint", "apiProviderId": "provider",
-                                    "endpointId": "endpoint", "revision": 1,
-                                }))
-                                .unwrap(),
-                                signal: CancellationToken::new(),
-                            },
+                            credential_request(CancellationToken::new()),
                         )
                         .await
                         .unwrap()

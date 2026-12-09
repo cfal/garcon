@@ -258,10 +258,9 @@ try {
   for (const { child, executable, log, output } of processes.reverse()) {
     if (child.exitCode === null) child.kill();
     await child.exited;
-    if (failed) {
-      await Promise.all(output);
-      console.error(`${executable}:\n${log.values().join('\n')}`);
-    }
+    // A managed Local worker inherits the controller's pipes; they close when it exits.
+    await Promise.all(output);
+    if (failed) console.error(`${executable}:\n${log.values().join('\n')}`);
   }
   await rm(root, { recursive: true, force: true });
 }

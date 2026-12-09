@@ -13,21 +13,8 @@ use serde::Serialize;
 
 pub const HELP_OPTIONS: &str = include_str!("help.txt");
 
-/// The binary whose invocations the help screen names.
-#[derive(Clone, Copy, Debug)]
-pub enum ServerBinary {
-    /// `garcon-server`, which also runs the worker as its `executor` subcommand.
-    Combined,
-    /// `garcon-controller`, which has neither a Local executor nor a worker subcommand.
-    ControllerOnly,
-}
-
-pub fn help_text(binary: ServerBinary) -> String {
-    let usage = match binary {
-        ServerBinary::Combined => "  garcon-server [options]\n  garcon-server executor --help\n",
-        ServerBinary::ControllerOnly => "  garcon-controller [options]\n",
-    };
-    format!("Garcon Server\n\nUsage:\n{usage}\n{HELP_OPTIONS}")
+pub fn help_text() -> String {
+    format!("Garcon Server\n\nUsage:\n  garcon-controller [options]\n\n{HELP_OPTIONS}")
 }
 
 /// The executor subcommand owns its help before the controller looks for flags.
@@ -66,6 +53,11 @@ pub struct ServerConfig {
     pub http_compression_enabled: bool,
     pub web_build_dir: String,
     pub rollback_carry_over_migration: bool,
+    // Launch options of the Rust controller; the recorded configuration has neither.
+    #[serde(skip)]
+    pub local_executor_enabled: bool,
+    #[serde(skip)]
+    pub executor_binary: Option<String>,
 }
 
 /// Process inputs used by the configuration parser. The original takes the
@@ -221,6 +213,13 @@ pub fn parse_server_config(
             |path| resolve_path(&cwd, path),
         ),
         rollback_carry_over_migration: has_flag(args, "--rollback-carryover-migration"),
+        local_executor_enabled: parse_local_executor_enabled(args, environment)?,
+        executor_binary: non_empty_value(
+            cli_value(args, CliValueFlag::ExecutorBinary)?
+                .or_else(|| environment.raw_value("GARCON_EXECUTOR_BINARY")),
+            "Invalid --executor-binary value: must be a non-empty file path.",
+        )?
+        .map(|path| resolve_path(&cwd, path)),
     })
 }
 
@@ -234,6 +233,7 @@ enum CliValueFlag {
     ProjectBaseDir,
     PublicUrl,
     BasePath,
+    ExecutorBinary,
 }
 
 impl CliValueFlag {
@@ -247,6 +247,7 @@ impl CliValueFlag {
             Self::ProjectBaseDir => ("--project-base-dir", "<directory>"),
             Self::PublicUrl => ("--public-url", "<url>"),
             Self::BasePath => ("--base-path", "<path>"),
+            Self::ExecutorBinary => ("--executor-binary", "<path>"),
         }
     }
 }
@@ -410,6 +411,23 @@ fn configured_home<'a>(
 
 fn resolve_path(cwd: &str, path: &str) -> String {
     native::resolve(cwd, &[path])
+}
+
+fn parse_local_executor_enabled(
+    args: &[String],
+    environment: &ConfigEnvironment<'_>,
+) -> Result<bool, ConfigError> {
+    match (
+        has_flag(args, "--with-local-executor"),
+        has_flag(args, "--without-local-executor"),
+    ) {
+        (true, true) => Err(ConfigError::Invalid(
+            "Choose only one of --with-local-executor or --without-local-executor.".into(),
+        )),
+        (true, false) => Ok(true),
+        (false, true) => Ok(false),
+        (false, false) => environment.boolean("GARCON_LOCAL_EXECUTOR", true),
+    }
 }
 
 fn parse_auth_disabled(

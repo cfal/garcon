@@ -139,6 +139,11 @@ async function smokeLocal(baseUrl: string, token: string, projectDir: string) {
   }
 }
 
+async function localAvailability(request: ReturnType<typeof requestFrom>) {
+  const { executors } = await requestJson<{ executors: Array<{ id: string; availability: string }> }>(request, '/api/v1/executors');
+  return executors.find(({ id }) => id === 'local')?.availability;
+}
+
 async function smokeAssets(install: string, request: ReturnType<typeof requestFrom>) {
   const web = join(install, 'web/build');
   const template = await readFile(join(web, 'index.html'), 'utf8');
@@ -220,6 +225,8 @@ async function smokeWeb(role: string, install: string, cwd: string) {
       const token = await fixtureAuthToken(baseUrl, credentials);
       const request = requestFrom(baseUrl, token);
       await smokeAssets(install, request);
+      // The controller starts the garcon-executor beside it as Local by default.
+      if (controller) assert.equal(await localAvailability(request), 'ready', 'The canary controller has no ready Local');
       const page = controller ? await smokePages(request) : await smokeLocal(baseUrl, token, project);
       return { token, page };
     });
@@ -228,6 +235,12 @@ async function smokeWeb(role: string, install: string, cwd: string) {
       const recovered = await requestJson<TranscriptPage>(request, `/api/v1/chats/messages?chatId=${chatId}&limit=100`);
       assert.deepEqual(recovered, first.page, 'Canary transcript changed after restart');
     });
+    if (controller) {
+      await withWebProcess([...command, '--without-local-executor'], cwd, env, async baseUrl => {
+        const request = requestFrom(baseUrl, first.token);
+        assert.equal(await localAvailability(request), 'offline', 'The canary controller started Local without it');
+      });
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -262,6 +275,7 @@ async function smokeExecutor(install: string, cwd: string) {
 
 export async function smokeCanaryRole(role: string, install: string, cwd: string) {
   checkStatic(join(install, 'bin', `garcon-${role}`));
+  if (role === 'controller') checkStatic(join(install, 'bin/garcon-executor'));
   const cli = join(install, 'bin/garcon-cli');
   checkStatic(cli);
   runSmokeCommand([cli, '--help'], { cwd, env: { PATH: '/usr/bin:/bin', HOME: cwd } });

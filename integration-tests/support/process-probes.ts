@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 
 export async function cpuSecondsOf(pid: number): Promise<number> {
   const stat = await readFile(`/proc/${pid}/stat`, 'utf8');
@@ -45,4 +45,19 @@ export function trackPeakRss(pid: number, intervalMs = 500): { stop(): Promise<n
       return loop;
     },
   };
+}
+
+/** Children named `garcon-executor` of any thread of `pid`: the controller's managed Local worker. */
+export async function managedLocalWorkers(pid: number): Promise<number[]> {
+  if (process.platform !== 'linux') {
+    throw new Error('Managed Local worker PIDs are only found through /proc on Linux');
+  }
+  const tasks = await readdir(`/proc/${pid}/task`).catch(() => []);
+  const children = await Promise.all(tasks.map(task => readFile(`/proc/${pid}/task/${task}/children`, 'utf8').catch(() => '')));
+  const workers: number[] = [];
+  for (const child of children.join(' ').split(/\s+/).filter(Boolean).map(Number)) {
+    const name = await readFile(`/proc/${child}/comm`, 'utf8').catch(() => '');
+    if (name.trim() === 'garcon-executor') workers.push(child);
+  }
+  return workers;
 }

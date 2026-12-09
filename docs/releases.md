@@ -134,9 +134,9 @@ Their performance can differ from glibc builds. Each archive includes
 
 - `garcon-server-linux_x86_64-<hash8>-musl.tar.gz`: `bin/garcon-server`, with an
   in-process Local executor, and `web/build/`.
-- `garcon-controller-linux_x86_64-<hash8>-musl.tar.gz`: `bin/garcon-controller`
-  and `web/build/`. It has no Local executor; connect at least one remote
-  executor to run agents.
+- `garcon-controller-linux_x86_64-<hash8>-musl.tar.gz`: `bin/garcon-controller`,
+  `bin/garcon-executor` for its managed Local executor, and `web/build/`. Start
+  it with `--without-local-executor` to run agents only on remote executors.
 - `garcon-executor-linux_x86_64-<hash8>-musl.tar.gz`: `bin/garcon-executor` and
   its checksum sidecar. Use it on a remote executor host. The included CLI can
   access the controller through the worker's local gateway when enabled.
