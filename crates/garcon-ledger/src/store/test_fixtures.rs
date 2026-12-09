@@ -123,6 +123,17 @@ impl TranscriptLedgerStore {
         self.ensure_open_pinned(&key).await
     }
 
+    /// The chats whose writer is installed, least recently used first.
+    pub fn installed_writers_for_test(&self) -> Vec<String> {
+        self.state
+            .borrow()
+            .connections
+            .entries
+            .keys()
+            .cloned()
+            .collect()
+    }
+
     /// Closes every writer and seals the store, as controller shutdown does.
     pub async fn close_for_test(self: &Rc<Self>) -> LedgerResult<()> {
         self.close_managed_for_shutdown().await

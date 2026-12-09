@@ -1074,7 +1074,7 @@ async fn does_not_persist_an_ownership_decision_when_the_ledger_is_write_fenced(
                     }),
                 },
             }];
-            let err = f.store.append(CHAT, &transcript_view_id(VIEW).unwrap(), &rows).unwrap_err();
+            let err = f.store.with_installed_pin_for_test(CHAT, |pinned| pinned.append(CHAT, &transcript_view_id(VIEW).unwrap(), &rows)).unwrap_err();
             assert!(matches!(err.downcast_ref::<LedgerError>(), Some(LedgerError::Fenced { .. })));
             assert_eq!(f.store.with_installed_pin_for_test(CHAT, |pinned| pinned.high_watermark(CHAT)).unwrap().ordinal, 1);
 

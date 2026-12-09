@@ -14,7 +14,7 @@ use garcon_contract::{
     agents::AgentModelOption,
     api_providers::{ApiProtocol, ApiProviderModelDiscoveryResponse},
     chat_modes::{PermissionMode, ThinkingMode},
-    chat_types::ToolUseChatMessage,
+    chat_types::{AssistantMessage, ChatMessage, ToolUseChatMessage},
     project_resolution::ProjectResolution,
     tickets::TicketProjectDefault,
 };
@@ -47,9 +47,9 @@ use garcon_interface::{
     },
     producer::{
         AgentEstablishedSession, AgentPermissionRespondRequest, AgentPermissionResponseCapability,
-        AgentPermissions, AgentProducerBindRequest, AgentProducerControlEvent, AgentProducerEvent,
-        AgentProducerNotification, AgentProducerNotificationEvent, AgentProducerPermission,
-        AgentProducers, AgentRequestedPermission, AgentRunOutcome,
+        AgentPermissions, AgentProducedRow, AgentProducerBindRequest, AgentProducerControlEvent,
+        AgentProducerEvent, AgentProducerNotification, AgentProducerNotificationEvent,
+        AgentProducerPermission, AgentProducers, AgentRequestedPermission, AgentRunOutcome,
     },
     resources::{
         AgentInstanceCallOptions, AgentPermissionResponseKind, AgentProducerBinding,
@@ -489,12 +489,30 @@ impl HeldRun {
         )
     }
 
-    pub(super) fn finish(self) -> ExecutorResult<()> {
+    /// Publishes provider output on the run's binding, also after its terminal.
+    pub(super) fn rows(&self, content: &str) -> ExecutorResult<()> {
+        publish(
+            &self.listeners,
+            &self.context,
+            AgentProducerNotificationEvent::Provider(AgentProducerEvent::Rows {
+                rows: vec![AgentProducedRow {
+                    message: ChatMessage::Assistant(AssistantMessage {
+                        timestamp: super::AT.into(),
+                        content: content.into(),
+                        questions: None,
+                    }),
+                    provider_meta: None,
+                }],
+            }),
+        )
+    }
+
+    pub(super) fn finish(&self) -> ExecutorResult<()> {
         self.finish_with(None)
     }
 
     pub(super) fn finish_with(
-        self,
+        &self,
         final_response: Option<garcon_interface::producer::AgentFinalResponse>,
     ) -> ExecutorResult<()> {
         publish(

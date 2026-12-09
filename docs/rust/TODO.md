@@ -44,11 +44,3 @@ use frozen Rust assertions; live client and wire peers still use Bun.
 - Extend Unix provider process-group cleanup with owned-child tests across
   remaining providers (Codex, OpenCode, Shell, Pi model discovery, Git, and
   `gh` already use process groups).
-- Close idle per-chat ledger connections under
-  [ADR-035](DECISIONS.md#adr-035-bounded-synchronous-controller-storage)
-  managed residency. Every chat started keeps `ledger.sqlite`, `-wal` and
-  `-shm` open despite the 10-writer idle cap: three descriptors and about
-  0.25 MiB RSS per chat, 342 MiB at 1,200 chats. Peak RSS during the
-  benchmark's turn workloads rose from 96 to 296 MiB, and under a 1,024 soft
-  `RLIMIT_NOFILE` the 332nd chat's turn failed with `EMFILE`
-  ([Turn-Phase Memory](BENCHMARKS.md#turn-phase-memory)).

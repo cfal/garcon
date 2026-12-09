@@ -5,6 +5,7 @@ mod anchor_views;
 mod bulk_views;
 mod carryover_service;
 mod clear;
+mod idle_residency;
 mod input_cases;
 mod native_activity;
 mod presentation_views;

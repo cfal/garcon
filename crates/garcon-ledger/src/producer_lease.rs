@@ -1,15 +1,17 @@
 use std::{
     cell::{Cell, RefCell},
+    future::ready,
     rc::Rc,
 };
 
+use futures::future::LocalBoxFuture;
 use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use garcon_interface::{
     producer::{AgentProducerEvent, AgentProducerSink},
     resources::ExecutorResult,
 };
 
-use crate::errors::TranscriptSinkClosedError;
+use crate::{errors::TranscriptSinkClosedError, service::LeaseWriter, store::LedgerPin};
 
 type Publish =
     dyn Fn(&ProducerLease, AgentProducerEvent, &mut dyn FnMut(ProducerWrite)) -> ExecutorResult<()>;
@@ -19,6 +21,16 @@ pub type ProducerClosedListener = dyn Fn() -> ExecutorResult<()>;
 pub enum ProducerWrite {
     Registered,
     NoOp,
+}
+
+/// Whether an event can be published inline under ADR-035 residency.
+pub enum WriterReadiness {
+    /// Publication commits inline. The pin, when present, keeps an idle
+    /// chat's writer installed until the caller drops it.
+    Ready(Option<LedgerPin>),
+    /// No run pins the chat and its writer is evicted or checked out, so the
+    /// caller warms it with `warm_writer` before publishing.
+    Cold,
 }
 
 /// The capability a transcript producer publishes through. Core closes it
@@ -34,6 +46,7 @@ pub struct ProducerLease {
     on_close: RefCell<Option<Box<OnClose>>>,
     listeners: ListenerSet<ProducerClosedListener>,
     close_subscriptions: RefCell<Vec<Subscription>>,
+    writer: Option<LeaseWriter>,
 }
 
 impl ProducerLease {
@@ -48,6 +61,7 @@ impl ProducerLease {
                 Ok(())
             },
             on_close,
+            None,
         )
     }
 
@@ -55,6 +69,7 @@ impl ProducerLease {
         publish: impl Fn(&Self, AgentProducerEvent, &mut dyn FnMut(ProducerWrite)) -> ExecutorResult<()>
         + 'static,
         on_close: impl FnOnce(&Self) -> ExecutorResult<()> + 'static,
+        writer: Option<LeaseWriter>,
     ) -> Rc<Self> {
         Rc::new(Self {
             closed: Cell::new(false),
@@ -62,6 +77,7 @@ impl ProducerLease {
             on_close: RefCell::new(Some(Box::new(on_close))),
             listeners: ListenerSet::default(),
             close_subscriptions: RefCell::default(),
+            writer,
         })
     }
 
@@ -71,6 +87,24 @@ impl ProducerLease {
 
     pub fn closed(&self) -> bool {
         self.closed.get()
+    }
+
+    /// Pins an idle chat's installed writer for one inline event, or reports
+    /// that it must be warmed first. A closed lease is ready to reject inline.
+    pub fn ready_writer(&self) -> WriterReadiness {
+        match &self.writer {
+            Some(writer) if !self.closed() => writer.readiness(),
+            _ => WriterReadiness::Ready(None),
+        }
+    }
+
+    /// Installs the chat's writer off the loop and pins it, waiting out a
+    /// maintenance checkout. Resolves to `None` when no ledger writer exists.
+    pub fn warm_writer(&self) -> LocalBoxFuture<'static, ExecutorResult<Option<LedgerPin>>> {
+        match &self.writer {
+            Some(writer) if !self.closed() => writer.warm(),
+            _ => Box::pin(ready(Ok(None))),
+        }
     }
 
     /// Reports the registered commit or proved no-op separately from errors

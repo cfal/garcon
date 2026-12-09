@@ -12,7 +12,10 @@ use garcon_contract::{
     project_resolution::ProjectResolution, ws_events::ChatProjectPathUpdatedPayload,
 };
 use garcon_interface::resources::ExecutorCallOptions;
-use garcon_ledger::{contracts::TranscriptViewId, store::in_ledger_callback};
+use garcon_ledger::{
+    contracts::TranscriptViewId,
+    store::{LedgerPin, in_ledger_callback},
+};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -31,8 +34,19 @@ pub struct WorkingDirectoryBinding {
     pub project_path: String,
 }
 
+/// Keeps the chat's writer installed across the synchronous failure notice.
+pub struct NoticeWriter(pub Option<LedgerPin>);
+
 #[async_trait(?Send)]
 pub trait WorkingDirectoryPorts {
+    /// Pins the chat's existing writer off the loop, or `None` when its
+    /// ledger is gone. A port whose notices bypass the ledger pins nothing.
+    async fn pin_notice_writer(
+        &self,
+        _chat_id: &str,
+    ) -> ExecutionOperationResult<Option<NoticeWriter>> {
+        Ok(Some(NoticeWriter(None)))
+    }
     fn get_chat(&self, chat_id: &str) -> Option<WorkingDirectoryBinding>;
     fn existing_view_id(&self, chat_id: &str)
     -> ExecutionOperationResult<Option<TranscriptViewId>>;
@@ -179,8 +193,15 @@ impl WorkingDirectorySettlementPort for WorkingDirectorySettler {
                 }
             };
             // An uncertain save can publish its candidate path without changing the owner or view.
-            if let Some((_, view_id)) = owned_binding()? {
-                // The exact producer is still live, so its pin covers this synchronous append.
+            // The idle writer may have been evicted while the directory was inspected, so a
+            // still-owned binding reopens it off the loop and is checked again once pinned.
+            let writer = match owned_binding()? {
+                Some(_) => self.ports.pin_notice_writer(chat_id).await?,
+                None => None,
+            };
+            if let Some(_writer) = writer
+                && let Some((_, view_id)) = owned_binding()?
+            {
                 in_ledger_callback(|| {
                     self.ports.append_failure_notice(
                         chat_id,

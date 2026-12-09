@@ -13,7 +13,7 @@ use garcon_interface::{
     resources::ExecutorResult,
 };
 use garcon_ledger::contracts::{LedgerNoticeDetail, LedgerRowData, RunOutcome};
-use garcon_ledger::storage_gate::Recorder;
+use garcon_ledger::{storage_gate::Recorder, store::LedgerAdmissionError};
 use serde_json::json;
 
 use crate::{
@@ -138,8 +138,12 @@ async fn tlv5_remote_02_overflow_commits_one_gap_before_retained_rows_and_preser
         assert_eq!(io_after.handle_drops_on_loop, io_before.handle_drops_on_loop);
         hold.release();
         let _pressure = opener.await.unwrap();
+        // The session lease outlives its run without pinning the idle writer.
         store.evict_if_idle(&source).await.unwrap();
-        drop(store.pin_installed(&source).unwrap());
+        assert_eq!(
+            store.pin_installed(&source).err().unwrap().downcast_ref(),
+            Some(&LedgerAdmissionError::NotInstalled)
+        );
 
         let rows = turns.rows().await;
         assert!(rows.starts_with(&prefix));
