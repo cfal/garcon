@@ -17,6 +17,7 @@
 		type UserMessageAlignment,
 	} from '$lib/stores/local-settings.svelte.js';
 	import { HOVER_CAPABLE_MEDIA_QUERY } from '$lib/layout/desktop-layout';
+	import { hidesIdleDelegatedChats } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import * as m from '$lib/paraglide/messages.js';
 	import { MediaQuery } from 'svelte/reactivity';
 	import ThemeSettingsCard from './ThemeSettingsCard.svelte';
@@ -26,6 +27,12 @@
 		description?: string;
 	}
 	const ls = getLocalSettings();
+	const collapseDefaultIgnored = $derived(
+		hidesIdleDelegatedChats({
+			nestDelegatedChats: ls.sidebarNestDelegatedChats,
+			hideIdleDelegatedChats: ls.sidebarHideIdleDelegatedChats,
+		}),
+	);
 	// Autohide reveals the sidebar on hover, so it cannot work without a hover-capable pointer.
 	const hoverCapability = new MediaQuery(HOVER_CAPABLE_MEDIA_QUERY);
 	const chatMaxWidthOptions: Array<{ value: ChatMaxWidth; label: () => string }> = [
@@ -124,6 +131,11 @@
 				m.settings_collapse_delegated_chats_by_default(),
 				ls.collapseDelegatedChatsByDefault,
 				() => ls.toggle('collapseDelegatedChatsByDefault'),
+				{
+					description: collapseDefaultIgnored
+						? m.settings_collapse_delegated_chats_ignored()
+						: undefined,
+				},
 			)}
 			{@render settingRow(
 				m.settings_autohide_sidebar(),

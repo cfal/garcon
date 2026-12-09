@@ -1,0 +1,227 @@
+import { describe, expect, it } from 'vitest';
+import { buildSidebarRowModel } from '../sidebar-row-model';
+import {
+	hidesIdleDelegatedChats,
+	sidebarChatIdsWithoutIdleDelegates,
+	sidebarCollapsesDelegatedChatsByDefault,
+} from '../sidebar-idle-delegated-chats';
+import { normalizeSidebarGroupingFields, type SidebarGroupingField } from '../sidebar-preferences';
+import type { SidebarVirtualChatRow } from '../sidebar-virtual-chat-list';
+import { chat, delegated, projectionInput } from './sidebar-fixtures';
+
+function selections(fields: readonly SidebarGroupingField[]) {
+	return normalizeSidebarGroupingFields(fields.map((field) => ({ field, enabled: true })));
+}
+
+const working = { isProcessing: true, processingPhase: 'running' } as const;
+
+function family() {
+	return [
+		chat('idle-root'),
+		delegated('working-child', 'idle-root', working),
+		delegated('idle-child', 'idle-root'),
+		delegated('idle-middle', 'idle-root'),
+		delegated('working-leaf', 'idle-middle', working),
+		chat('working-root', working),
+		delegated('idle-delegate', 'working-root'),
+		delegated('unread-child', 'working-root', { isUnread: true }),
+		chat('idle-peer'),
+	];
+}
+
+const hidingIdle = { groupingFields: selections([]), hideIdleDelegatedChats: true } as const;
+
+function chatRow(rows: readonly { type: string }[], id: string): SidebarVirtualChatRow | undefined {
+	return rows.find(
+		(row): row is SidebarVirtualChatRow =>
+			row.type === 'chat' && (row as SidebarVirtualChatRow).chat.id === id,
+	);
+}
+
+describe('sidebar idle delegated chat filtering', () => {
+	it('keeps every top-level chat and lists only active delegates', () => {
+		const model = buildSidebarRowModel(projectionInput(family(), hidingIdle));
+		expect(model.visibleChatIds).toEqual([
+			'idle-root',
+			'working-child',
+			'idle-middle',
+			'working-leaf',
+			'working-root',
+			'unread-child',
+			'idle-peer',
+		]);
+		expect(model.actionableChatIds).toEqual([
+			'idle-root',
+			'working-child',
+			'working-leaf',
+			'working-root',
+			'unread-child',
+			'idle-peer',
+		]);
+		expect(chatRow(model.rows, 'idle-root')).toMatchObject({
+			contextOnly: false,
+			branch: { descendants: 4, processing: 2 },
+		});
+		expect(chatRow(model.rows, 'idle-middle')).toMatchObject({
+			contextOnly: true,
+			reorderScopeIds: [],
+		});
+	});
+
+	it('treats promoted branches and missing-parent chats as top level', () => {
+		const chats = [
+			chat('root'),
+			delegated('archived-idle', 'root', { isArchived: true, orderGroup: 'archived' }),
+			delegated('orphan', 'missing'),
+		];
+		const separated = buildSidebarRowModel(
+			projectionInput(chats, { ...hidingIdle, separateArchivedBranches: true }),
+		);
+		expect(separated.visibleChatIds).toEqual(['root', 'orphan', 'archived-idle']);
+		const nested = buildSidebarRowModel(projectionInput(chats, hidingIdle));
+		expect(nested.visibleChatIds).toEqual(['root', 'orphan']);
+		const cycle = buildSidebarRowModel(
+			projectionInput([delegated('a', 'b'), delegated('b', 'a')], hidingIdle),
+		);
+		expect(cycle.visibleChatIds).toEqual(['a']);
+	});
+
+	it('keeps the selected delegate listed after its turn ends', () => {
+		const model = buildSidebarRowModel(
+			projectionInput(family(), { ...hidingIdle, selectedChatId: 'idle-delegate' }),
+		);
+		expect(model.visibleChatIds.slice(4)).toEqual([
+			'working-root',
+			'idle-delegate',
+			'unread-child',
+			'idle-peer',
+		]);
+		expect(chatRow(model.rows, 'idle-delegate')?.contextOnly).toBe(false);
+	});
+
+	it('keeps an idle selected delegate beneath idle delegated ancestors as context', () => {
+		const model = buildSidebarRowModel(
+			projectionInput([...family(), delegated('quiet-leaf', 'idle-delegate')], {
+				...hidingIdle,
+				selectedChatId: 'quiet-leaf',
+			}),
+		);
+		expect(model.visibleChatIds.slice(4)).toEqual([
+			'working-root',
+			'idle-delegate',
+			'quiet-leaf',
+			'unread-child',
+			'idle-peer',
+		]);
+		expect(chatRow(model.rows, 'idle-delegate')?.contextOnly).toBe(true);
+		expect(chatRow(model.rows, 'quiet-leaf')?.contextOnly).toBe(false);
+	});
+
+	it('applies only to the nested layout', () => {
+		const model = buildSidebarRowModel(
+			projectionInput(family(), { ...hidingIdle, nestDelegatedChats: false }),
+		);
+		expect(model.visibleChatIds).toHaveLength(family().length);
+		expect(
+			hidesIdleDelegatedChats({ nestDelegatedChats: false, hideIdleDelegatedChats: true }),
+		).toBe(false);
+	});
+
+	it('lets a search cover the full roster', () => {
+		const model = buildSidebarRowModel(
+			projectionInput(family(), { ...hidingIdle, matchingChatIds: new Set(['idle-child']) }),
+		);
+		expect(model.visibleChatIds).toEqual(['idle-root', 'idle-child']);
+		expect(model.actionableChatIds).toEqual(['idle-child']);
+	});
+
+	it('expands untouched branches but honors explicit collapses', () => {
+		const input = projectionInput(family(), {
+			...hidingIdle,
+			collapseDelegatedChatsByDefault: true,
+		});
+		expect(buildSidebarRowModel(input).visibleChatIds).toContain('working-leaf');
+		const collapsed = buildSidebarRowModel({
+			...input,
+			collapsedProjectKeys: new Set(['delegation:idle-root']),
+		});
+		expect(collapsed.visibleChatIds).toEqual([
+			'idle-root',
+			'working-root',
+			'unread-child',
+			'idle-peer',
+		]);
+		expect(chatRow(collapsed.rows, 'idle-root')?.branch).toMatchObject({
+			isCollapsed: true,
+			processing: 2,
+		});
+	});
+
+	it('counts listed chats in group headers and keeps headers collapsible', () => {
+		const chats = [
+			...family(),
+			chat('other', { projectPath: '/other' }),
+			delegated('other-idle', 'other', { projectPath: '/other' }),
+		];
+		const input = projectionInput(chats, {
+			...hidingIdle,
+			groupingFields: selections(['project']),
+		});
+		const model = buildSidebarRowModel(input);
+		const headers = model.rows.filter((row) => row.type === 'project-header');
+		expect(headers.map((row) => 'count' in row && row.count)).toEqual([1, 6]);
+		const collapsed = buildSidebarRowModel({
+			...input,
+			collapsedProjectKeys: new Set([headers[0].key]),
+		});
+		expect(collapsed.visibleChatIds).not.toContain('other');
+	});
+
+	it('offers branch toggles only where they change the listed rows', () => {
+		const chats = [chat('quiet-parent'), delegated('quiet-child', 'quiet-parent'), ...family()];
+		const model = buildSidebarRowModel(projectionInput(chats, hidingIdle));
+		expect(chatRow(model.rows, 'quiet-parent')?.branch).toMatchObject({
+			descendants: 1,
+			collapsible: false,
+		});
+		expect(chatRow(model.rows, 'working-root')?.branch?.collapsible).toBe(true);
+		const unfiltered = buildSidebarRowModel(
+			projectionInput(chats, { ...hidingIdle, hideIdleDelegatedChats: false }),
+		);
+		expect(chatRow(unfiltered.rows, 'quiet-parent')?.branch?.collapsible).toBe(true);
+		const search = buildSidebarRowModel(
+			projectionInput(chats, { ...hidingIdle, matchingChatIds: new Set(['quiet-child']) }),
+		);
+		expect(chatRow(search.rows, 'quiet-parent')?.branch?.collapsible).toBe(false);
+	});
+
+	it('limits the collapse default to layouts that show idle delegates', () => {
+		const base = { nestDelegatedChats: true, collapseDelegatedChatsByDefault: true };
+		expect(sidebarCollapsesDelegatedChatsByDefault(base)).toBe(true);
+		expect(sidebarCollapsesDelegatedChatsByDefault({ ...base, hideIdleDelegatedChats: true })).toBe(
+			false,
+		);
+		expect(
+			sidebarCollapsesDelegatedChatsByDefault({
+				...base,
+				nestDelegatedChats: false,
+				hideIdleDelegatedChats: true,
+			}),
+		).toBe(true);
+	});
+
+	it('selects top-level, working, unread, and selected chats', () => {
+		const topLevel = new Set(['idle-root', 'working-root', 'idle-peer']);
+		expect([
+			...sidebarChatIdsWithoutIdleDelegates(family(), (id) => topLevel.has(id), 'idle-child'),
+		]).toEqual([
+			'idle-root',
+			'working-child',
+			'idle-child',
+			'working-leaf',
+			'working-root',
+			'unread-child',
+			'idle-peer',
+		]);
+	});
+});

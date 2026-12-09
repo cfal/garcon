@@ -32,6 +32,7 @@ export class AppShellLocalSettingsState implements Pick<
 	| 'sidebarGroupNestedProjectPaths'
 	| 'sidebarNestDelegatedChats'
 	| 'sidebarSeparateArchivedBranches'
+	| 'sidebarHideIdleDelegatedChats'
 	| 'sidebarSortMode'
 	| 'set'
 > {
@@ -45,9 +46,14 @@ export class AppShellLocalSettingsState implements Pick<
 	sidebarGroupNestedProjectPaths = $state(false);
 	sidebarNestDelegatedChats = $state(false);
 	sidebarSeparateArchivedBranches = $state(false);
+	sidebarHideIdleDelegatedChats = $state(false);
 	sidebarSortMode = $state<SidebarSortMode>('manual');
 
 	set(): void {}
+}
+
+export class AppShellSelectionState {
+	selectedChatId = $state<string | null>(null);
 }
 
 export class AppShellBreakpointWorkspace implements Pick<

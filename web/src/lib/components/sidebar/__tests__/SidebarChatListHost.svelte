@@ -62,6 +62,7 @@
 		...DEFAULT_SIDEBAR_DISPLAY_OPTIONS,
 		groupingFields: [],
 		nestDelegatedChats: false,
+		hideIdleDelegatedChats: false,
 		sortMode: 'manual' as const,
 		...displayOptionsInput,
 	});
@@ -111,6 +112,8 @@
 		groupingFields: displayOptions.groupingFields,
 		nestDelegatedChats: displayOptions.nestDelegatedChats,
 		separateArchivedBranches: displayOptions.separateArchivedBranches,
+		hideIdleDelegatedChats: displayOptions.hideIdleDelegatedChats,
+		selectedChatId,
 		currentTime: new Date('2025-01-01T03:00:00.000Z'),
 		inactivityDuration: displayOptions.inactivityDuration,
 		sortMode: displayOptions.sortMode,

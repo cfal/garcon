@@ -102,6 +102,8 @@ export interface SidebarVirtualChatRow {
 	branch?: {
 		collapseKey: string;
 		isCollapsed: boolean;
+		/** False when toggling cannot change the listed rows: during search, or when a filter lists no descendants. */
+		collapsible: boolean;
 		descendants: number;
 		unread: number;
 		processing: number;

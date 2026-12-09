@@ -7,7 +7,12 @@ import { effectiveExecutorId } from '$shared/executors';
 import { normalizeProjectPath } from '$lib/utils/project-path';
 import { splitProjectPath } from '$lib/project-paths/compact-project-path';
 import { isSidebarChatInactive } from './chat-inactivity';
-import { buildSidebarDelegationForest } from './sidebar-delegation';
+import { buildSidebarDelegationForest, type SidebarDelegationForest } from './sidebar-delegation';
+import {
+	hidesIdleDelegatedChats,
+	sidebarChatIdsWithoutIdleDelegates,
+	sidebarCollapsesDelegatedChatsByDefault,
+} from './sidebar-idle-delegated-chats';
 import {
 	DELEGATION_KEY_PREFIX,
 	isSidebarKeyCollapsed,
@@ -39,11 +44,14 @@ const sections: SidebarChatSection[] = [
 
 export interface SidebarRowModelInput extends SidebarCollapseChoices {
 	allChats: readonly ChatSessionRecord[];
+	/** Search matches; a query lists matches from the full roster, so it supersedes idle delegate filtering. */
 	matchingChatIds?: ReadonlySet<string>;
 	orders: SidebarChatOrderMap;
 	groupingFields: readonly SidebarGroupingSelection[];
 	nestDelegatedChats: boolean;
 	separateArchivedBranches?: boolean;
+	hideIdleDelegatedChats?: boolean;
+	selectedChatId?: string | null;
 	currentTime: Date;
 	inactivityDuration: SidebarInactivityDuration;
 	sortMode: SidebarSortMode;
@@ -180,11 +188,27 @@ function childTreeScope(
 	return { parentDepth, delegationDepth, continuations };
 }
 
+/** Returns the chats a filter lists as rows, or undefined when every chat is listed. */
+function filteredChatIds(
+	input: SidebarRowModelInput,
+	forest: SidebarDelegationForest,
+): ReadonlySet<string> | undefined {
+	if (input.matchingChatIds) return input.matchingChatIds;
+	if (!hidesIdleDelegatedChats(input)) return undefined;
+	return sidebarChatIdsWithoutIdleDelegates(
+		input.allChats,
+		(id) => forest.branches.get(id)!.parentId === null,
+		input.selectedChatId,
+	);
+}
+
 export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowModel {
 	const byId = new Map(input.allChats.map((chat) => [chat.id, chat]));
 	const forest = buildSidebarDelegationForest(input.allChats, input);
-	const matches = input.matchingChatIds;
+	const searching = input.matchingChatIds !== undefined;
+	const matches = filteredChatIds(input, forest);
 	const filtered = matches !== undefined;
+	const collapseDelegatedChatsByDefault = sidebarCollapsesDelegatedChatsByDefault(input);
 	const matchCounts = new Map<string, number>();
 	if (matches) {
 		for (let index = forest.preorder.length - 1; index >= 0; index--) {
@@ -339,7 +363,7 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 				const ids = partitions.get(value)!;
 				const path = [...task.path, [field, value] as const];
 				const key = sidebarGroupCollapseKey(task.parentId, path);
-				const isCollapsed = !filtered && Boolean(input.collapsedProjectKeys?.has(key));
+				const isCollapsed = !searching && Boolean(input.collapsedProjectKeys?.has(key));
 				let ranges: { start: number; end: number }[] | undefined;
 				const containsChat = (id: string): boolean => {
 					const target = forest.branches.get(id);
@@ -409,6 +433,9 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 			const list = chatOrderGroupFor(chat);
 			const collapseKey = DELEGATION_KEY_PREFIX + id;
 			const contextOnly = matches !== undefined && !matches.has(id);
+			const listedDescendants = matches
+				? (matchCounts.get(id) ?? 0) - Number(matches.has(id))
+				: branch.descendants;
 			const row: SidebarVirtualChatRow = {
 				type: 'chat',
 				key: `chat:${id}`,
@@ -433,8 +460,9 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 					? {
 							collapseKey,
 							isCollapsed:
-								!filtered &&
-								isSidebarKeyCollapsed(collapseKey, input, input.collapseDelegatedChatsByDefault),
+								!searching &&
+								isSidebarKeyCollapsed(collapseKey, input, collapseDelegatedChatsByDefault),
+							collapsible: !searching && listedDescendants > 0,
 							descendants: branch.descendants,
 							unread: branch.unread - Number(chat.isUnread),
 							processing: branch.processing - Number(chat.isProcessing),

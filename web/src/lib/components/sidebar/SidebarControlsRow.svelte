@@ -3,6 +3,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import {
 		DropdownMenu,
+		DropdownMenuCheckboxItem,
 		DropdownMenuContent,
 		DropdownMenuGroup,
 		DropdownMenuGroupHeading,
@@ -40,6 +41,8 @@
 		onMarkAllRead?: () => void;
 		onTileWorkingChats?: () => void;
 		onSetSortMode?: (mode: SidebarSortMode) => void;
+		hideIdleDelegatedChats?: boolean;
+		onSetHideIdleDelegatedChats?: (hidden: boolean) => void;
 		onApplySidebarMenuSearch?: (query: string) => void;
 		onShowScheduledPrompts: () => void;
 		onShowPreambles: () => void;
@@ -61,6 +64,8 @@
 		onMarkAllRead,
 		onTileWorkingChats,
 		onSetSortMode,
+		hideIdleDelegatedChats = false,
+		onSetHideIdleDelegatedChats,
 		onApplySidebarMenuSearch,
 		onShowScheduledPrompts,
 		onShowPreambles,
@@ -186,6 +191,15 @@
 						</DropdownMenuRadioItem>
 					</DropdownMenuRadioGroup>
 				</DropdownMenuGroup>
+				{#if onSetHideIdleDelegatedChats}
+					<DropdownMenuSeparator />
+					<DropdownMenuCheckboxItem
+						checked={hideIdleDelegatedChats}
+						onCheckedChange={onSetHideIdleDelegatedChats}
+					>
+						{m.sidebar_hide_idle_delegated_chats()}
+					</DropdownMenuCheckboxItem>
+				{/if}
 				<DropdownMenuSeparator />
 				<DropdownMenuItem onclick={onShowScheduledPrompts}>
 					<CalendarClock class="h-3.5 w-3.5" />

@@ -28,6 +28,7 @@
 		DEFAULT_SIDEBAR_DISPLAY_OPTIONS,
 		type SidebarDisplayOptions,
 	} from '../../sidebar/display/sidebar-display-options';
+	import { hidesIdleDelegatedChats } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import {
 		SidebarOrderController,
 		type SidebarChatReorderRequest,
@@ -120,10 +121,11 @@
 	let reorderEnabled = $derived(
 		dragEnabled && displayOptions.sortMode === 'manual' && !reorder.busy,
 	);
+	function filteredMoveBoundaryLabels() {
+		return { first: m.sidebar_move_first_filtered(), last: m.sidebar_move_last_filtered() };
+	}
 	const moveBoundaryLabels = $derived.by(() => {
-		if (isFiltered) {
-			return { first: m.sidebar_move_first_filtered(), last: m.sidebar_move_last_filtered() };
-		}
+		if (isFiltered) return filteredMoveBoundaryLabels();
 		if (
 			displayOptions.nestDelegatedChats ||
 			displayOptions.groupingFields.some((field) => field.enabled)
@@ -132,6 +134,10 @@
 		}
 		return undefined;
 	});
+	// Hidden idle delegates narrow only delegated reorder scopes; top-level chats are always listed.
+	const delegatedMoveBoundaryLabels = $derived(
+		hidesIdleDelegatedChats(displayOptions) ? filteredMoveBoundaryLabels() : moveBoundaryLabels,
+	);
 	const indicatorIndex = $derived.by(() => {
 		if (!activeDrop) return -1;
 		let index = rows.findIndex((row) => row.type === 'chat' && row.chat.id === activeDrop!.chatId);
@@ -641,7 +647,7 @@
 						{displayOptions}
 						{dragEnabled}
 						reorderEnabled={reorderEnabled && row.reorderScopeIds.length > 1}
-						onToggleBranch={isFiltered ? undefined : onToggleProjectCollapsed}
+						onToggleBranch={onToggleProjectCollapsed}
 						isDragging={draggingChatId === row.chat.id}
 						onDragStart={startSidebarDrag}
 						onDragSourceUnmount={cancelUnmountedDragSource}
@@ -649,7 +655,7 @@
 						{newWindowEdges}
 						onMoveToBoundary={moveToBoundary}
 						onMoveAdjacent={moveAdjacent}
-						{moveBoundaryLabels}
+						moveBoundaryLabels={row.tree ? delegatedMoveBoundaryLabels : moveBoundaryLabels}
 						onSortChatOrder={displayOptions.sortMode === 'manual' && !reorder.busy
 							? onSortChatOrder
 							: undefined}
