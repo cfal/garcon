@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/operation-context.ts` (TypeScript reference).
+//! The context of a Git operation: its environment and cancellation.
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;

@@ -1,4 +1,4 @@
-//! Ports `server-agents/shell/src/output.ts` (TypeScript reference).
+//! The bounded tail of command output and the messages it produces.
 
 use std::collections::VecDeque;
 

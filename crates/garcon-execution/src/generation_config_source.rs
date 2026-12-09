@@ -1,4 +1,5 @@
-//! Ports `legacy/server/controller/settings/generation-config-source.ts`.
+//! The generation context: agent readiness, auth, and the model inventory that
+//! generation settings resolve against.
 
 use std::{collections::HashSet, error::Error, rc::Rc};
 

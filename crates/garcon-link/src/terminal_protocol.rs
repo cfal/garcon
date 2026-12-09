@@ -1,4 +1,4 @@
-//! Ports `legacy/server/remote/transport/terminal-protocol.ts`.
+//! Validation of terminal RPC requests and parsing of terminal notifications.
 
 use garcon_contract::terminal::{
     TerminalErrorCode, TerminalStreamServerMessage, parse_terminal_create_request,

@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/shared/shared-probe.ts` (TypeScript reference).
+//! Shares one in-flight probe among concurrent callers.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

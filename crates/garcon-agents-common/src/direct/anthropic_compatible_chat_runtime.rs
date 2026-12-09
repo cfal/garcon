@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/direct/anthropic-compatible-chat-runtime.ts` (TypeScript reference).
+//! The Anthropic-compatible Messages protocol for direct integrations.
 
 use std::time::Duration;
 

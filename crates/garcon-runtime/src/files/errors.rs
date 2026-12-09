@@ -1,4 +1,4 @@
-//! Ports `server/runtime/files/errors.ts` (TypeScript reference).
+//! Errors of the Files service.
 
 use std::error::Error;
 

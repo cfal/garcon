@@ -1,4 +1,5 @@
-//! Ports `contract/tickets.ts`.
+//! Tickets: statuses, resolutions, and fields, shared with
+//! `contract/tickets.ts`.
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize, Serializer};

@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/environment/executable-override.ts` (TypeScript reference).
+//! Resolves an executable override for a provider CLI.
 
 use garcon_js::path::{posix, win32};
 

@@ -1,4 +1,5 @@
-//! Ports `server/runtime/git/comparison-errors.ts` (TypeScript reference).
+//! Recognizes expected Git comparison failures, such as missing paths and
+//! unresolved revisions.
 
 use std::error::Error;
 

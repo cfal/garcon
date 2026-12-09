@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/lifecycle/process-input-failure.ts` (TypeScript reference).
+//! Reports a child's exit code after writing its prompt input failed.
 
 use std::{error::Error, future::Future, time::Duration};
 

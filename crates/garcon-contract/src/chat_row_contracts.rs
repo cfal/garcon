@@ -1,4 +1,5 @@
-//! Ports contract/chat-row-contracts.ts.
+//! Chat row requests and their limits, shared with
+//! `contract/chat-row-contracts.ts`.
 
 use garcon_js::{is_safe_integer, trim};
 use serde::Serialize;

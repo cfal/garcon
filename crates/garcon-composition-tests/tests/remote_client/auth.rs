@@ -1,4 +1,5 @@
-//! Native counterpart to legacy/server/remote/__tests__/auth-rpc.test.ts.
+//! Tests that agent auth status, login, and provider validation behave the same
+//! through Local and remote calls.
 
 use crate::{remote_fault_test, support::remote_faults};
 

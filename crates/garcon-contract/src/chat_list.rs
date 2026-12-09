@@ -1,4 +1,5 @@
-//! Ports `contract/chat-list.ts`.
+//! Chat list entries, order groups, and activity, shared with
+//! `contract/chat-list.ts`.
 
 use garcon_js::{OptionalNullable, is_safe_integer, json::as_number};
 use serde::Serialize;

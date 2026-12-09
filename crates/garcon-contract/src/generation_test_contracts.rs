@@ -1,4 +1,5 @@
-//! Ports `contract/generation-test-contracts.ts`.
+//! Generation test targets, shared with
+//! `contract/generation-test-contracts.ts`.
 
 use garcon_js::Number;
 use serde::{Deserialize, Serialize};

@@ -1,4 +1,4 @@
-//! Ports `contract/ws-events.ts`.
+//! WebSocket events, shared with `contract/ws-events.ts`.
 
 #[cfg(test)]
 mod tests;

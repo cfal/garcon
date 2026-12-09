@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/direct/single-query-options.ts` (TypeScript reference).
+//! Single query options and timeouts for direct integrations.
 
 use std::{future::Future, time::Duration};
 

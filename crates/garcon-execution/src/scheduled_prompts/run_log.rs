@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/scheduled-prompts/run-log.ts`.
+//! The run log of scheduled prompts.
 
 use std::{cell::RefCell, collections::VecDeque};
 

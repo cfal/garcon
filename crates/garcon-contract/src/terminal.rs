@@ -1,4 +1,4 @@
-//! Ports `contract/terminal.ts`.
+//! Terminal sessions, requests, and limits, shared with `contract/terminal.ts`.
 
 use std::fmt;
 use std::sync::LazyLock;

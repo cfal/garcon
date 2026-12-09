@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/agents/pi/session-projection.ts` (TypeScript reference).
+//! Projects Pi session entries into history.
 
 #[cfg(test)]
 mod tests;

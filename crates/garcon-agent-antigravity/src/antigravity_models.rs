@@ -1,4 +1,4 @@
-//! Ports `agents/antigravity/antigravity-models.ts`.
+//! Lists Antigravity models through the CLI.
 
 use std::{collections::HashSet, process::Stdio, rc::Rc, time::Duration};
 

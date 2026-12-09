@@ -1,4 +1,4 @@
-//! Ports contract/settings.ts.
+//! App settings, shared with `contract/settings.ts`.
 
 use garcon_js::{OptionalNullable, trim, utf16};
 use indexmap::IndexMap;

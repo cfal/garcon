@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/porcelain-status.ts` (TypeScript reference).
+//! Parses porcelain status entries and classifies their changes.
 
 use garcon_contract::git::GitChangeKind;
 use garcon_js::utf16;

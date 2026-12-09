@@ -1,4 +1,5 @@
-//! Ports `contract/transcript-projection.ts`.
+//! Transcript projection priorities and costs, shared with
+//! `contract/transcript-projection.ts`.
 
 use std::borrow::Cow;
 use std::collections::HashSet;

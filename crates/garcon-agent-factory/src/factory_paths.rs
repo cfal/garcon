@@ -1,4 +1,4 @@
-//! Ports `server-agents/factory/src/agents/factory/factory-paths.ts` (TypeScript reference).
+//! Paths of the Factory home, settings, and session discovery index.
 
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{path::native, trim};

@@ -1,4 +1,4 @@
-//! Ports `server-agents/factory/src/index.ts` (TypeScript reference).
+//! The Factory integration.
 
 pub mod config;
 mod execution;

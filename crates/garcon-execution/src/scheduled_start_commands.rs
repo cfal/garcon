@@ -1,4 +1,4 @@
-//! Ports the scheduled start entry point of `legacy/server/controller/commands/start-commands.ts`.
+//! The scheduled start entry point of the start commands.
 
 use std::rc::Rc;
 

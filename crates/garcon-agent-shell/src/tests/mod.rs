@@ -1,4 +1,4 @@
-//! Ports `server-agents/shell/src/__tests__/integration.test.ts` (TypeScript reference).
+//! Integration tests for the shell integration.
 
 #[cfg(unix)]
 mod store_parity;

@@ -1,4 +1,4 @@
-//! Ports the delegated stop and removal entry point in `session-commands.ts`.
+//! The delegated stop and removal entry point of the session commands.
 
 use std::rc::Rc;
 

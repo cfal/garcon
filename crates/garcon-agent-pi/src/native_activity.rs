@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/agents/pi/native-activity.ts` (TypeScript reference).
+//! Probes the native activity of Pi sessions.
 
 use std::rc::Rc;
 

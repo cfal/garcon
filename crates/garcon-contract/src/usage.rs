@@ -1,4 +1,4 @@
-//! Ports `contract/usage.ts`.
+//! Usage windows, buckets, and reports, shared with `contract/usage.ts`.
 
 use std::sync::LazyLock;
 

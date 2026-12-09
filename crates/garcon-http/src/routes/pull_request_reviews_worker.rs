@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/routes/pull-request-reviews.ts`.
+//! Pull request review routes.
 
 use std::rc::Rc;
 

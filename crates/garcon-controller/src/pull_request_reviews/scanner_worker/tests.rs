@@ -1,4 +1,5 @@
-//! Ports `legacy/server/controller/pull-request-reviews/__tests__/scanner.test.ts`.
+//! Tests for repository scans: deferred reads, scan slots, coalescing, and
+//! panics.
 
 use std::{
     cell::{Cell, RefCell},

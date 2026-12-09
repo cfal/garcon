@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/shared/idle-session-purger.ts` (TypeScript reference).
+//! Purges idle provider sessions on an interval.
 
 use std::cell::RefCell;
 use std::time::Duration;

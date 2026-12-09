@@ -1,4 +1,5 @@
-//! Ports `legacy/server-agents/interface/src/contracts/host.ts`.
+//! The host an integration receives: scoped storage, logging, environment, and
+//! credential and API provider access.
 
 use std::rc::Rc;
 

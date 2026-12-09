@@ -1,4 +1,4 @@
-//! Ports `server/remote/server/git-rpc-server.ts` (TypeScript reference).
+//! Serves Git and GitHub RPC calls on the worker.
 
 use std::rc::Rc;
 

@@ -1,4 +1,5 @@
-//! Ports `contract/file-contracts.ts`.
+//! File identities, revisions, and Files requests, shared with
+//! `contract/file-contracts.ts`.
 
 use std::sync::LazyLock;
 

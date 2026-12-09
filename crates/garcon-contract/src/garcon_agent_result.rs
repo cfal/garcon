@@ -1,4 +1,5 @@
-//! Ports `contract/garcon-agent-result.ts`.
+//! Garcon agent results and child output, shared with
+//! `contract/garcon-agent-result.ts`.
 
 use std::borrow::Cow;
 

@@ -1,4 +1,4 @@
-//! Ports `server-agents/shell/src/execution.ts` (TypeScript reference).
+//! The execution facet of the shell integration.
 
 use std::{
     cell::{Cell, RefCell},

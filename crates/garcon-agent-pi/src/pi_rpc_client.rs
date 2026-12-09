@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/agents/pi/pi-rpc-client.ts` (TypeScript reference).
+//! The client of the Pi RPC process: commands, responses, and errors.
 
 #[cfg(test)]
 mod tests;

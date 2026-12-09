@@ -1,4 +1,4 @@
-//! Ports `test/vectors.test.ts`, and replays the transcripts that
+//! Tests the handshake against fixed vectors, and replays the transcripts that
 //! `fixtures/record_flynn_noise.ts` records from the Go reference program the
 //! package ships for its own interop check: random keys and prologues, empty
 //! and maximum lengths, and counters crossing 255 and 256 in both directions.

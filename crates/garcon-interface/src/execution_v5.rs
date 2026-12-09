@@ -1,4 +1,5 @@
-//! Ports `legacy/server-agents/interface/src/contracts/execution-v5.ts`.
+//! The execution facet: start and resume requests, their context, and the
+//! handle of a submitted execution.
 
 use std::rc::Rc;
 

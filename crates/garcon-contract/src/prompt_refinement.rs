@@ -1,4 +1,5 @@
-//! Ports `contract/prompt-refinement.ts`.
+//! Prompt refinement requests and limits, shared with
+//! `contract/prompt-refinement.ts`.
 
 use garcon_js::{trim, utf16};
 use serde::{Deserialize, Serialize};

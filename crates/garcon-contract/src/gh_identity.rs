@@ -1,4 +1,5 @@
-//! Ports `contract/gh-identity.ts`.
+//! Recognition of GitHub repository and account identities, shared with
+//! `contract/gh-identity.ts`.
 
 use std::sync::LazyLock;
 

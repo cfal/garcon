@@ -1,4 +1,5 @@
-//! Ports `legacy/server/remote/transport/rpc.ts`.
+//! Request and reply RPC over a session transport, with handlers for producer,
+//! terminal, and bulk control messages.
 
 use garcon_base::subscription::Subscription;
 use std::cell::RefCell;

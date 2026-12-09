@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/quick-summary.ts` (TypeScript reference).
+//! The Git quick summary of a project.
 
 use std::cell::RefCell;
 

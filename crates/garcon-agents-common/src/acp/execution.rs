@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/acp/execution.ts` (TypeScript reference).
+//! The execution facet of an ACP integration.
 
 use std::cell::RefCell;
 use std::rc::Rc;

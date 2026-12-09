@@ -1,4 +1,4 @@
-//! Ports `turn-events.test.js`.
+//! Tests for turn events.
 
 use std::rc::Rc;
 

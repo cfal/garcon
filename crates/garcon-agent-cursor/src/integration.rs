@@ -1,4 +1,4 @@
-//! Ports `server-agents/cursor/src/index.ts` (TypeScript reference).
+//! The Cursor agent integration.
 
 use std::rc::Rc;
 

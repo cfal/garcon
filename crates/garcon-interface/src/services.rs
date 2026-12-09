@@ -1,4 +1,5 @@
-//! Ports `legacy/server-agents/interface/src/contracts/services.ts`.
+//! Agent service facets: readiness, catalogs, settings, auth, commands,
+//! steering, compaction, lifecycle, migration, and single queries.
 
 use std::rc::Rc;
 

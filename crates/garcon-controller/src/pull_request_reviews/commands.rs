@@ -1,4 +1,4 @@
-//! The two chat commands `runner.ts` asks of `ChatCommandService`, on the
+//! The two chat commands the review runner asks of `ChatCommandService`, on the
 //! workspace's start and session commands.
 
 use std::rc::Rc;

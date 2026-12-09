@@ -1,4 +1,5 @@
-//! Ports `legacy/server/remote/transport/rpc-protocol.ts`.
+//! The executor RPC protocol: its revision, method policies, and the payloads
+//! that cross the link.
 
 use garcon_contract::agent_integration::{
     AgentDescriptor, AgentSettingDescriptor, AgentSettingsEnvelope,

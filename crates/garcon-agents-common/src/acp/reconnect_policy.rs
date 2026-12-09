@@ -1,4 +1,5 @@
-//! Ports `server-agents/common/src/acp/reconnect-policy.ts` (TypeScript reference).
+//! Reconnects to an existing ACP session according to the agent's advertised
+//! capabilities.
 
 use garcon_interface::resources::ExecutorResult;
 use serde_json::{Map, Value};

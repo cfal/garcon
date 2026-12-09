@@ -1,4 +1,5 @@
-//! Ports `legacy/server-agents/interface/src/contracts/producer.ts`.
+//! What a producer publishes: transcript rows, established sessions, and
+//! permission requests.
 
 use std::{borrow::Cow, ops::RangeInclusive, rc::Rc};
 

@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/opencode.ts` (TypeScript reference).
+//! The OpenCode runtime: one `opencode serve` process shared by its sessions.
 
 use std::{
     cell::{Cell, RefCell},

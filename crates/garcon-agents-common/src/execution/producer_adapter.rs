@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/execution/producer-adapter.ts` (TypeScript reference).
+//! Adapts runtime events to the producer contract for each operation.
 
 use std::{
     cell::{Cell, RefCell},

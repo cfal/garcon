@@ -1,4 +1,5 @@
-//! Ports `contract/api-providers.ts`.
+//! API providers: their protocols and model discovery, shared with
+//! `contract/api-providers.ts`.
 
 use garcon_js::OptionalNullable;
 use indexmap::IndexMap;

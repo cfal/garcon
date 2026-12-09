@@ -1,4 +1,4 @@
-//! Ports `server-agents/amp/src/index.ts` (TypeScript reference).
+//! The Amp integration.
 
 pub mod amp_auth;
 pub mod amp_cli;

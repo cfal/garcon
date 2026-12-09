@@ -1,4 +1,4 @@
-//! Ports `contract/git-refs.ts`.
+//! Git ref kinds and sort keys, shared with `contract/git-refs.ts`.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

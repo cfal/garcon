@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/acp/agent-runtime.ts` (TypeScript reference).
+//! The ACP agent runtime: starts sessions and runs turns on an ACP agent.
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;

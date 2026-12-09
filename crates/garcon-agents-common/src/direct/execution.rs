@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/direct/execution.ts` (TypeScript reference).
+//! The execution facet of a direct integration.
 
 use std::cell::RefCell;
 use std::rc::Rc;

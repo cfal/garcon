@@ -1,4 +1,4 @@
-//! Ports `server-agents/factory/src/agents/factory/factory-models.ts` (TypeScript reference).
+//! The Factory model catalog.
 
 use std::{
     cell::{Cell, RefCell},

@@ -1,4 +1,4 @@
-//! Ports `server-agents/factory/src/agents/factory/factory-transcript-source.ts` (TypeScript reference).
+//! Reads Factory transcripts and resolves their native paths.
 
 use std::rc::Rc;
 

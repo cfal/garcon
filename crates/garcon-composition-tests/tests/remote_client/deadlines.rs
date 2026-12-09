@@ -1,4 +1,4 @@
-//! Native counterparts to legacy/server/remote/__tests__/remote-deadlines.test.ts.
+//! Tests remote call deadlines, offline facades, and single query cancellation.
 
 use crate::{remote_fault_test, support::remote_faults};
 

@@ -1,4 +1,4 @@
-//! Ports `contract/__tests__/chat-view-paging.test.js`.
+//! Tests chat view paging, mirroring `contract/__tests__/chat-view-paging.test.js`.
 
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
 use garcon_contract::chat_view::{

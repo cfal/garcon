@@ -1,4 +1,4 @@
-//! Ports `server/runtime/files/service.ts` (TypeScript reference).
+//! The executor Files service.
 
 use std::cell::Cell;
 use std::future::Future;

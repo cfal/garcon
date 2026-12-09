@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/request-control.ts` (TypeScript reference).
+//! Timeouts and cancellation for OpenCode requests.
 
 use std::error::Error;
 use std::future::Future;

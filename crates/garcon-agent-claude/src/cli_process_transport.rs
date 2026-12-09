@@ -208,8 +208,7 @@ thread_local! {
     static SUBPROCESS_SPAWN: RefCell<Option<Rc<SpawnOverride>>> = const { RefCell::new(None) };
 }
 
-/// Replaces process creation until the returned guard is dropped, as the
-/// original's tests replace `Bun.spawn`.
+/// Replaces process creation until the returned guard is dropped.
 #[cfg(all(test, unix))]
 pub(crate) fn override_subprocess_spawn(spawn: Rc<SpawnOverride>) -> impl Drop {
     struct Reset;

@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/routes/chat-parent.ts`.
+//! The chat parent route.
 
 use std::rc::Rc;
 

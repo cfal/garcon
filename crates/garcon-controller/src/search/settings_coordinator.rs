@@ -1,4 +1,5 @@
-//! Ports `legacy/server/controller/chats/search/settings-coordinator.ts`.
+//! Applies the transcript search setting: enables, disables, and rebuilds the
+//! index.
 
 use std::rc::Rc;
 

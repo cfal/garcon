@@ -1,4 +1,4 @@
-//! Ports `server/runtime/files/directory-creation.ts` (TypeScript reference).
+//! Creates a child directory in a project.
 
 use garcon_base::domain_error::DomainError;
 use garcon_contract::error_codes::ErrorCode;

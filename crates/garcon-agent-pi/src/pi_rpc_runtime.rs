@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/agents/pi/pi-rpc-runtime.ts` (TypeScript reference).
+//! The Pi runtime over the long-lived Pi RPC process.
 
 #[cfg(all(test, unix))]
 mod tests;

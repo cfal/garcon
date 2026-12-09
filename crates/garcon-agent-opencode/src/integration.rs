@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/index.ts` (TypeScript reference).
+//! The OpenCode agent integration and its lifecycle.
 
 use std::{cell::Cell, rc::Rc};
 

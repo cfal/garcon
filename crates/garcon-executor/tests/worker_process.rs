@@ -1,4 +1,5 @@
-//! Process-backed cases from worker-cli.test.ts, worker-lifecycle.test.ts and noise-tls.test.ts.
+//! Process tests for the worker: startup arguments, lifecycle, listeners, and
+//! TLS.
 
 #![cfg(unix)]
 

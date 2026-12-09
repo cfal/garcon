@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/questions.ts` (TypeScript reference).
+//! OpenCode question requests and their decisions.
 
 use std::{cell::RefCell, error::Error, rc::Rc};
 

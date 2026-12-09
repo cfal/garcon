@@ -1,4 +1,5 @@
-//! Ports `server/runtime/git/working-path-token.ts` (TypeScript reference).
+//! Tokens that capture the index and working tree state of a path, so a change
+//! between two captures can be detected.
 
 use futures::future::try_join_all;
 use garcon_interface::resources::ExecutorResult;

@@ -1,4 +1,4 @@
-//! Ports `server/runtime/files/directory-reader.ts` (TypeScript reference).
+//! Reads project directories: listings, breadcrumbs, and project file lists.
 
 use std::cmp::Ordering;
 use std::time::UNIX_EPOCH;

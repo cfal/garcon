@@ -1,4 +1,4 @@
-//! Ports `server-agents/amp/src/agents/amp/amp-cli.ts` (TypeScript reference).
+//! The Amp CLI runtime: threads, arguments, steering, and sessions.
 
 #[cfg(all(test, unix))]
 mod tests;

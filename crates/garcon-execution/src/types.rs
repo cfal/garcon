@@ -1,4 +1,4 @@
-//! State-facing and operation-facing contracts from the controller types.ts.
+//! State-facing and operation-facing contracts of chat execution.
 //!
 //! The coordinator module owns its options and event subscriptions. The
 //! composition root supplies the concrete owners and runs native-fork cleanup.

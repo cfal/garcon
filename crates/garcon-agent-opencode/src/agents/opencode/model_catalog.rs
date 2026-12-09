@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/model-catalog.ts` (TypeScript reference).
+//! Builds model options from OpenCode's configured and connected providers.
 
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_js::{

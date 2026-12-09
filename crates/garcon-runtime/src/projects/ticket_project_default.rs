@@ -1,4 +1,4 @@
-//! Ports `server/runtime/projects/ticket-project-default.ts` (TypeScript reference).
+//! Resolves the default project of a ticket.
 
 use std::ffi::OsString;
 use std::ops::AsyncFn;

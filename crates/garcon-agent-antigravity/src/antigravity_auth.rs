@@ -1,4 +1,4 @@
-//! Ports `agents/antigravity/antigravity-auth.ts`.
+//! Antigravity auth status, login, and the probes that read them.
 
 use std::{
     cell::RefCell, collections::HashMap, ffi::OsString, process::Stdio, rc::Rc, time::Duration,

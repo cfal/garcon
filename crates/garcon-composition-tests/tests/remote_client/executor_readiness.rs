@@ -1,4 +1,5 @@
-//! Native counterpart to legacy/server/controller/executors/__tests__/executor-readiness.test.ts.
+//! Tests executor readiness: the worker learns the controller identity and the
+//! remote waits for its lifecycle.
 
 use crate::{
     remote_fault_test,

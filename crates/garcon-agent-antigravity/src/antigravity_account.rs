@@ -1,4 +1,4 @@
-//! Ports `agents/antigravity/antigravity-account.ts`.
+//! The Antigravity account: its model catalog, auth, and login.
 
 use std::{cell::RefCell, rc::Rc};
 

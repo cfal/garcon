@@ -1,4 +1,5 @@
-//! Ports `legacy/server-agents/interface/src/contracts/execution.ts`.
+//! Execution facets around a running session: admission, configuration
+//! validation and updates, and project path updates.
 
 use async_trait::async_trait;
 use garcon_contract::{

@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/server-instance.ts` (TypeScript reference).
+//! Spawns an `opencode serve` instance with its environment and configuration.
 
 use std::{
     cell::{Cell, RefCell},

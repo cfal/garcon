@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/routes/telegram.ts`.
+//! Telegram token, recipient, and test routes.
 
 use std::{future::Future, rc::Rc};
 

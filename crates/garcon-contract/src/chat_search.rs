@@ -1,4 +1,5 @@
-//! Ports `contract/chat-search.ts`.
+//! Chat search requests and their limits, shared with
+//! `contract/chat-search.ts`.
 
 use std::collections::{HashSet, VecDeque};
 

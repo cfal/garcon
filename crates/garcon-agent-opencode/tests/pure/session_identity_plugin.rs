@@ -1,5 +1,5 @@
-//! Ports `session-identity-plugin.test.js` and
-//! `autocompaction-architecture.test.js`.
+//! Tests the session identity plugin configuration and the autocompaction
+//! architecture.
 
 use garcon_agent_opencode::agents::opencode::server_instance::{
     ServerEnvironment, build_open_code_server_env, merge_open_code_config_content,

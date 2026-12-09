@@ -1,4 +1,4 @@
-//! Ports `agents/cursor/run-single-query.ts`.
+//! Runs a Cursor single query.
 
 use std::rc::Rc;
 

@@ -1,4 +1,4 @@
-//! Ports `agents/cursor/cursor-acp-event-converter.ts`.
+//! Converts Cursor ACP events into chat messages.
 
 use std::{cell::RefCell, rc::Rc};
 

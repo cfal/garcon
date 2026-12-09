@@ -1,4 +1,4 @@
-//! Ports `server-agents/shell/src/source.ts` (TypeScript reference).
+//! Parses shell submissions and builds the shell invocation.
 
 use garcon_contract::chat_types::CommandOutputFormat;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};

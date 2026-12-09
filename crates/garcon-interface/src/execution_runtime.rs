@@ -1,4 +1,5 @@
-//! Ports `legacy/server-agents/interface/src/contracts/execution-runtime.ts`.
+//! The execution runtime contract each executor implements: its services,
+//! project inspection, and availability.
 
 use std::rc::Rc;
 

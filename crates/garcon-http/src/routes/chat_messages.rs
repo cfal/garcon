@@ -1,4 +1,4 @@
-//! Raw transcript history from `legacy/server/controller/routes/chats.ts`.
+//! The raw transcript history route.
 
 use std::rc::Rc;
 

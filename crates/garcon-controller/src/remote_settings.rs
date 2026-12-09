@@ -1,4 +1,4 @@
-//! Builds the controller's public settings snapshot, as in `remote-snapshot.ts`.
+//! Builds the controller's public settings snapshot.
 
 use std::rc::Rc;
 

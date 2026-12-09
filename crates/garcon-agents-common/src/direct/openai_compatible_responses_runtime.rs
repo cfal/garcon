@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/direct/openai-compatible-responses-runtime.ts` (TypeScript reference).
+//! The OpenAI-compatible Responses protocol for direct integrations.
 
 use std::time::Duration;
 

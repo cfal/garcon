@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/acp/event-converter.ts` (TypeScript reference).
+//! Converts ACP session updates and agent requests into Garcon runtime events.
 
 use std::borrow::Cow;
 use std::hash::BuildHasher;

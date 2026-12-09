@@ -1,4 +1,5 @@
-//! Ports `contract/share-types.ts`.
+//! Shared chat snapshots and share responses, shared with
+//! `contract/share-types.ts`.
 
 use garcon_js::json::Opaque;
 use serde::{Deserialize, Serialize};

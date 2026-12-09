@@ -1,4 +1,4 @@
-//! Native counterpart to integration-tests/tests/server/executor-git-prefetch-cancellation.test.ts.
+//! Tests that cancelled remote Git prefetches release their read admission.
 
 use crate::{remote_fault_test, support::remote_faults};
 

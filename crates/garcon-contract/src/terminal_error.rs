@@ -1,4 +1,4 @@
-//! Ports `contract/terminal-error.ts`.
+//! Terminal errors, shared with `contract/terminal-error.ts`.
 
 use crate::terminal::TerminalErrorCode;
 

@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/agents/pi/pi-models.ts` (TypeScript reference).
+//! Lists Pi models and serves the model catalog.
 
 use std::{
     cell::{Cell, RefCell},

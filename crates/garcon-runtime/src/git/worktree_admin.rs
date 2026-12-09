@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/worktree-admin.ts` (TypeScript reference).
+//! Reads worktree records from the repository's administrative files.
 
 use std::fs::Metadata;
 use std::io::{self, ErrorKind};

@@ -1,4 +1,4 @@
-//! Ports `contract/preambles.ts`.
+//! Preambles and their limits, shared with `contract/preambles.ts`.
 
 use std::{collections::HashSet, fmt, sync::LazyLock};
 

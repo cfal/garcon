@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/review-document-registry.ts` (TypeScript reference).
+//! The files a review document registers, from the workbench or a tree diff.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

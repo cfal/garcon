@@ -1,4 +1,5 @@
-//! Process counterparts to integration-tests/tests/server/cli-runtime-startup.test.ts.
+//! Process tests for controller startup failures: registry damage and the CLI
+//! listener.
 
 use std::{fs, io::ErrorKind, path::Path, process::Output, rc::Rc, time::Duration};
 

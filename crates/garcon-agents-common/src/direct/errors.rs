@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/direct/errors.ts` (TypeScript reference).
+//! Classifies errors from direct integrations.
 
 use std::error::Error;
 

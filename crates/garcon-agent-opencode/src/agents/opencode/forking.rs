@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/forking.ts` (TypeScript reference).
+//! Native forking of OpenCode sessions.
 
 use std::rc::Rc;
 

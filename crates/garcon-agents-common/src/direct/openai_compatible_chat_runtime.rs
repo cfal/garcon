@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/direct/openai-compatible-chat-runtime.ts` (TypeScript reference).
+//! The OpenAI-compatible Chat Completions protocol for direct integrations.
 
 use std::time::Duration;
 

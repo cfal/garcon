@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/endpoint-coordinator.ts` (TypeScript reference).
+//! Coordinates requests to the OpenCode server endpoint and their timeouts.
 
 use std::{
     cell::{Cell, RefCell},

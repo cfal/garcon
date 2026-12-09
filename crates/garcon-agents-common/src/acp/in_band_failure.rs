@@ -1,5 +1,3 @@
-//! Ports `server-agents/common/src/acp/in-band-failure.ts` (TypeScript reference).
-//!
 //! Agents such as Antigravity report some failures as a marked message chunk
 //! and then end the turn normally. The chunk counts as a failure only if
 //! nothing follows it before the turn ends; any further output means the

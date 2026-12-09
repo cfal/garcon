@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/interface/src/contracts/resources.ts`.
+//! Executor call options and the scopes and references of agent resources.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

@@ -1,5 +1,5 @@
-//! Native serving of the SPA's static assets: the `/_app/*`, `/icons/*`, and
-//! `/service-worker.js` routes of `legacy/server/controller/routes/static.ts`.
+//! Serves the SPA's static assets: the `/_app/*`, `/icons/*`, and
+//! `/service-worker.js` routes.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -90,7 +90,7 @@ pub(crate) fn cache_control(pathname: &str) -> Option<&'static str> {
         .then_some(REVALIDATE)
 }
 
-/// The original's `jsonError('Not found', 404)`.
+/// A JSON `Not found` error with status 404.
 pub fn not_found() -> BufferedResponse {
     let mut headers = HeaderMap::new();
     headers.insert(

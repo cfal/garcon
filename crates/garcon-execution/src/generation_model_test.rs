@@ -1,4 +1,5 @@
-//! Ports `legacy/server/controller/settings/generation-model-test.ts`.
+//! Tests the configured model of one generation target, such as chat titles or
+//! commit messages.
 
 use std::error::Error;
 

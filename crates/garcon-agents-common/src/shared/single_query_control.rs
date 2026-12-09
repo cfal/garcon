@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/shared/single-query-control.ts` (TypeScript reference).
+//! Isolation, working directory, and runtime options for single queries.
 
 use std::error::Error;
 use std::future::Future;

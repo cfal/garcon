@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/usage/usage-service.ts`.
+//! Reads usage summaries across executors.
 
 use std::{error::Error, future::pending, rc::Rc, time::Duration};
 

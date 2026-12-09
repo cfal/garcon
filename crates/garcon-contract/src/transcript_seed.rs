@@ -1,5 +1,5 @@
-//! Ports `contract/transcript-seed.ts`.
-//!
+//! Transcript seeds: their projection, sanitization, and summary, shared with
+//! `contract/transcript-seed.ts`.
 
 mod projection;
 mod sanitize;

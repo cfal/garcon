@@ -1,4 +1,4 @@
-//! Ports `contract/chat-filter-query.ts`.
+//! Chat filter queries, shared with `contract/chat-filter-query.ts`.
 
 use std::{collections::HashSet, sync::LazyLock};
 

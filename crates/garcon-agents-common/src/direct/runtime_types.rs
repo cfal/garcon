@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/direct/runtime-types.ts` (TypeScript reference).
+//! Requests and message roles of the direct runtimes.
 
 use std::rc::Rc;
 

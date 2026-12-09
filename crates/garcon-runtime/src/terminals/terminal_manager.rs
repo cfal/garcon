@@ -1,4 +1,4 @@
-//! Ports `server/runtime/terminals/terminal-manager.ts` (TypeScript reference).
+//! Manages terminals and their request results per principal.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};

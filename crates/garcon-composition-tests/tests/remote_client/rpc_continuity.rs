@@ -1,4 +1,4 @@
-//! Mirrors legacy/server/remote/transport/__tests__/rpc-continuity.test.ts.
+//! Tests journaled RPC continuity across session replacement.
 
 use crate::{remote_fault_test, support::remote_faults};
 

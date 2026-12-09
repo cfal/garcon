@@ -1,4 +1,4 @@
-//! Ports `server-agents/antigravity/src/config.ts` (TypeScript reference).
+//! Antigravity configuration: the binary, auth methods, and shutdown.
 
 use std::{collections::BTreeMap, error::Error, ffi::OsStr, io, path::PathBuf, rc::Rc};
 

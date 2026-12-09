@@ -179,9 +179,9 @@ async fn start_configured_local(
 fn run_process(config: ServerConfig) -> Result<(), Box<dyn Error>> {
     let runtime = build_server_runtime()?;
     let result = tokio::task::LocalSet::new().block_on(&runtime, run_until_shutdown(config));
-    // The original calls process.exit once its orderly shutdown returns
-    // (legacy/server/controller/server.ts:971), so a blocking read left behind by the
-    // teardown cannot hold the process open. Dropping the runtime waits for it.
+    // The process exits once its orderly shutdown returns, so a blocking read left
+    // behind by the teardown cannot hold it open. Dropping the runtime would wait
+    // for that read.
     runtime.shutdown_background();
     result
 }

@@ -1,4 +1,5 @@
-//! Ports `legacy/server/remote/transport/cli-admission.ts`.
+//! Admission for forwarded controller CLI requests, counted per executor and
+//! in total for each CLI pool.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;

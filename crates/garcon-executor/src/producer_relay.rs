@@ -1,4 +1,5 @@
-//! Ports `server/remote/server/producer-relay.ts` (TypeScript reference).
+//! The worker's producer relay, which retains producer notifications and launch
+//! outcomes so they resume on the next session.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;

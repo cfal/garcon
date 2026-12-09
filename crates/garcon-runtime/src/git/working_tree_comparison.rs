@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/working-tree-comparison.ts` (TypeScript reference).
+//! Summarizes untracked files within a budget.
 
 use garcon_contract::git::GIT_REVIEW_DOCUMENT_LIMITS;
 use garcon_interface::resources::ExecutorResult;

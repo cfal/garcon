@@ -1,4 +1,4 @@
-//! Native counterpart to integration-tests/tests/server/executor-terminal-pressure.test.ts.
+//! Tests terminal output under transport pressure and stalled readers.
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 

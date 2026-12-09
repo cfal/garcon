@@ -1,4 +1,4 @@
-// The provider run boundaries and permission titles of `cli-runtime.test.js`.
+// Tests provider run boundaries and permissions in the CLI runtime.
 
 use futures::FutureExt;
 use garcon_agents_common::execution::runtime_events::runtime_operation;

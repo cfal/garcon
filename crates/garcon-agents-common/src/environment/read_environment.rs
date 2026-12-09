@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/environment/read-environment.ts` (TypeScript reference).
+//! Reads environment variables, treating blank values as unset.
 
 use garcon_interface::{host::AgentEnvironmentReader, resources::ExecutorResult};
 use garcon_js::trim;

@@ -1,4 +1,4 @@
-//! Ports `legacy/server/remote/client/remote-files.ts`.
+//! The remote Files service over RPC.
 
 use std::rc::Rc;
 

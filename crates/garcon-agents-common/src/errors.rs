@@ -1,5 +1,4 @@
-//! Ports `server-agents/common/src/lib/errors.ts` (TypeScript reference). The directory is not a
-//! module of this crate, because `lib` names the crate root.
+//! Error message and error code helpers shared by integrations.
 
 use std::borrow::Cow;
 

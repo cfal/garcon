@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/direct/native-session.ts` (TypeScript reference).
+//! Loads and checks the native sessions of direct integrations.
 
 use std::error::Error;
 use std::future::Future;

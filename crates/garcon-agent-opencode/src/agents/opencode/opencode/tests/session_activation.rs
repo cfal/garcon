@@ -1,4 +1,5 @@
-//! Ports `server-agents/opencode/src/agents/opencode/__tests__/session-activation.test.js` (TypeScript reference).
+//! Tests session activation around admission, prompt dispatch, and start
+//! failures.
 
 use std::{
     cell::{Cell, RefCell},

@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/operation-routes.ts` (TypeScript reference).
+//! Routes OpenCode events to the operations that own them.
 
 use std::cell::{Cell, RefCell};
 use std::error::Error;

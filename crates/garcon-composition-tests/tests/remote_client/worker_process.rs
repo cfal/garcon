@@ -1,4 +1,4 @@
-//! Process counterparts to integration-tests/tests/server/execution-worker-process.test.ts.
+//! Process tests for worker shutdown and executor identity changes.
 
 use std::{
     cell::RefCell, os::unix::process::ExitStatusExt, path::Path, process::Stdio, rc::Rc,

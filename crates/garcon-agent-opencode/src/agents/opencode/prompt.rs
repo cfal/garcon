@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/prompt.ts` (TypeScript reference).
+//! Builds OpenCode prompt requests.
 
 use garcon_js::json::is_truthy;
 use serde_json::{Map, Value};

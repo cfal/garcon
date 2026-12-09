@@ -1,5 +1,5 @@
-//! Ports `legacy/server/controller/config.ts`. The resolved configuration is retained
-//! for the lifetime of the controller.
+//! Resolves the controller configuration, which is retained for the lifetime of
+//! the controller.
 
 use std::collections::BTreeMap;
 

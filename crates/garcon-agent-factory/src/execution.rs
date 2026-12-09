@@ -1,4 +1,4 @@
-//! Ports `server-agents/factory/src/agents/factory/execution.ts` (TypeScript reference).
+//! The execution facet of the Factory integration.
 
 use std::{cell::RefCell, rc::Rc};
 

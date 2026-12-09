@@ -1,4 +1,4 @@
-//! Ports `contract/chat-id.ts`.
+//! Canonical chat IDs, shared with `contract/chat-id.ts`.
 
 use std::fmt;
 use std::ops::Deref;

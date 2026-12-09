@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/shared/attachment-files.ts` (TypeScript reference).
+//! Materializes attachments as temporary files on the executor.
 
 use std::{borrow::Cow, cell::RefCell, future::Future};
 

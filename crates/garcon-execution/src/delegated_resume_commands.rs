@@ -1,4 +1,4 @@
-//! Ports the delegated resume entry point in `session-commands.ts`.
+//! The delegated resume entry point of the session commands.
 
 use std::error::Error;
 

@@ -67,8 +67,7 @@ pub struct IdlePurgeTiming {
     pub max_idle_ms: i64,
 }
 
-/// Selects a run and the process it spawns. Defaults follow the original
-/// `baseStartRequest`.
+/// Selects a run and the process it spawns.
 #[derive(Default)]
 pub struct ExecutionOptions {
     pub run_id: Option<&'static str>,
@@ -253,7 +252,7 @@ impl Harness {
         )
     }
 
-    /// A new session; defaults follow the original `baseStartRequest`.
+    /// A new session.
     pub fn start(&self, options: ExecutionOptions) -> (PiStartRequest, Rc<Collected>) {
         let (execution, collected) = self.execution(options);
         (
@@ -265,8 +264,8 @@ impl Harness {
         )
     }
 
-    /// A turn of an existing session; defaults follow the original
-    /// `baseResumeRequest`, which talks to `session_id` through its session file.
+    /// A turn of an existing session, which talks to `session_id` through its
+    /// session file.
     pub fn resume(
         &self,
         options: ExecutionOptions,
@@ -330,7 +329,7 @@ impl Steer {
         self
     }
 
-    /// The serialized result, shaped like the original `{ kind, ... }`.
+    /// The serialized result, shaped as `{ kind, ... }`.
     pub async fn send(self) -> Value {
         serde_json::to_value(self.runtime.steer(self.request).await.unwrap()).unwrap()
     }
@@ -577,7 +576,7 @@ impl Fake {
 }
 
 /// Collects what an operation publishes, keeping the run's steerability apart
-/// from its transcript events like the original `collectOperation`.
+/// from its transcript events.
 pub struct Collected {
     events: RefCell<Vec<Value>>,
     steerable: Cell<usize>,
@@ -661,7 +660,7 @@ impl Collected {
     }
 }
 
-/// The shape of an event on the original `AgentRuntimeEvent` contract.
+/// The shape of a runtime event as the tests compare it.
 pub fn describe(event: AgentRuntimeEvent) -> Value {
     match event {
         AgentRuntimeEvent::Rows { rows } => json!({
@@ -766,8 +765,7 @@ pub fn assert_contains(value: &Value, text: &str) {
     );
 }
 
-/// Lets the event loop and the process pipes drain, like the original
-/// `settleIo`.
+/// Lets the event loop and the process pipes drain.
 pub async fn settle_io() {
     for _ in 0..50 {
         tokio::task::yield_now().await;

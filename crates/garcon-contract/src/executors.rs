@@ -1,4 +1,5 @@
-//! Ports `contract/executors.ts`.
+//! Executor IDs, targets, and availability, shared with
+//! `contract/executors.ts`.
 
 use std::sync::LazyLock;
 

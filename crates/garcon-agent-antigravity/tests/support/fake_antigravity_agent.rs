@@ -1,8 +1,6 @@
-//! Ports the `FakeAntigravityAgent` of
-//! `server-agents/antigravity/src/agents/antigravity/__tests__/runtime.test.ts` (TypeScript reference):
-//! an ACP process without a process that speaks the agy 1.5 shapes the runtime
-//! depends on. Each spawn is a fresh process and later frames go to the newest
-//! one; the test shapes its replies, pipes and exit.
+//! A fake ACP agent, with no real process, that speaks the agy 1.5 shapes the
+//! runtime depends on. Each spawn is a fresh process and later frames go to the
+//! newest one; the test shapes its replies, pipes and exit.
 
 use std::{
     cell::{Cell, RefCell},

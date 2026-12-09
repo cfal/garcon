@@ -1,4 +1,5 @@
-//! Ports `server-agents/common/src/direct/direct-chat-runtime-base.ts` (TypeScript reference).
+//! The runtime shared by direct integrations: streamed turns over a pluggable
+//! chat protocol.
 
 use std::cell::RefCell;
 use std::future::Future;

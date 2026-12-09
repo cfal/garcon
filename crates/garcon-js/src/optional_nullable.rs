@@ -1,6 +1,6 @@
 //! A property that may be absent, `null`, or a value, as `T | null` written
-//! with `?` is in TypeScript. The original keeps the three apart: an absent
-//! property is left out of the JSON it writes, a `null` is written as `null`.
+//! with `?` is in TypeScript. The three stay apart: an absent property is left
+//! out of the JSON written, a `null` is written as `null`.
 
 use std::fmt;
 use std::ops::Deref;

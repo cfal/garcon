@@ -1,4 +1,4 @@
-//! Ports `server-agents/factory/src/agents/factory/factory-cli.ts` (TypeScript reference).
+//! Factory CLI arguments, reasoning effort, and single queries.
 
 #[cfg(all(test, unix))]
 mod tests;

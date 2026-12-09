@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/routes/chat-rows.ts`.
+//! The chat rows route.
 
 use std::{error::Error, rc::Rc};
 

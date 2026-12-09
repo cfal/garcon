@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/config.ts` (TypeScript reference).
+//! Pi configuration: the binary and the agent directory override.
 
 use std::rc::Rc;
 

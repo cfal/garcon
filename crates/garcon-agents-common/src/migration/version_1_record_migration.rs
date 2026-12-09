@@ -1,4 +1,5 @@
-//! Ports `server-agents/common/src/migration/version-1-record-migration.ts` (TypeScript reference).
+//! The migration facet for version 1 records: translates their models,
+//! settings, and native sessions.
 
 use std::rc::Rc;
 

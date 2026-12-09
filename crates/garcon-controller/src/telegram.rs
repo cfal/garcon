@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/notifications/telegram.ts`.
+//! The Telegram notifier: recipient linking and message delivery.
 
 use std::{cell::RefCell, error::Error, future::Future, pin::Pin, rc::Rc, time::Duration};
 

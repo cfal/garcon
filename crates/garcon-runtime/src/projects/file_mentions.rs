@@ -1,4 +1,4 @@
-//! Ports `server/runtime/projects/file-mentions.ts` (TypeScript reference).
+//! Parses and resolves file mentions in commands.
 
 use std::collections::HashSet;
 

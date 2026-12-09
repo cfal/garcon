@@ -1,4 +1,5 @@
-//! Native counterparts to git-rpc.test.ts, gh-rpc.test.ts and git-dispatch-deadline.test.ts.
+//! Tests remote Git and GitHub calls: review batches, deadlines, and uncertain
+//! mutations.
 
 use crate::{remote_fault_test, support::remote_faults};
 

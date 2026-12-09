@@ -1,4 +1,4 @@
-//! Ports contract/api-provider-templates.ts.
+//! API provider templates, shared with `contract/api-provider-templates.ts`.
 
 use std::sync::LazyLock;
 

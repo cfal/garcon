@@ -1,4 +1,4 @@
-//! Ports `agents/cursor/tool-use-converter.ts`.
+//! Converts Cursor tool uses into canonical tool-use messages.
 
 use garcon_agents_common::{
     acp::event_converter::as_object,

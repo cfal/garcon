@@ -1,4 +1,5 @@
-//! Ports `server/remote/server/cli-gateway.ts` (TypeScript reference).
+//! The executor's private CLI gateway, which forwards allowlisted CLI requests
+//! to the controller over the executor link.
 
 use std::cell::{Cell, RefCell};
 use std::convert::Infallible;

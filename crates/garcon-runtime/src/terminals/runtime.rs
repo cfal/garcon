@@ -1,4 +1,4 @@
-//! Ports `server/runtime/terminals/runtime.ts` (TypeScript reference).
+//! The terminal runtime of the executor process.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;

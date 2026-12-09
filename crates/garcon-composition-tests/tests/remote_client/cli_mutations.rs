@@ -1,4 +1,5 @@
-//! Mirrors cli-title-mutation.test.js and executor-cli-mutation.test.ts.
+//! Tests forwarded CLI mutations whose outcome becomes uncertain: title limits
+//! and renames, and executor creation.
 
 use crate::{remote_fault_test, support::remote_faults};
 

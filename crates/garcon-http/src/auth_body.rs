@@ -1,4 +1,5 @@
-//! Ports `legacy/server/controller/auth/http.ts`.
+//! Reads auth request bodies under a size limit, a deadline, and a cap on
+//! concurrent readers.
 
 use std::cell::Cell;
 use std::error::Error;

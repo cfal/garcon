@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/__tests__/integration.test.js` (TypeScript reference).
+//! Tests the composition of the OpenCode integration.
 
 use std::{cell::Cell, error::Error, time::Duration};
 

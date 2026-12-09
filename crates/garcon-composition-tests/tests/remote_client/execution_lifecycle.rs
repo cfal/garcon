@@ -1,4 +1,5 @@
-//! Native counterpart to legacy/server/remote/__tests__/execution-lifecycle.test.ts.
+//! Tests that execution handles fence runs even when a provider reuses its
+//! session ID.
 
 use crate::{remote_fault_test, support::remote_faults};
 

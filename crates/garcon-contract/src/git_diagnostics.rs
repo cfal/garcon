@@ -1,4 +1,4 @@
-//! Ports `contract/git-diagnostics.ts`.
+//! Git review route diagnostics, shared with `contract/git-diagnostics.ts`.
 
 use garcon_js::Number;
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};

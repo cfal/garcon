@@ -1,4 +1,5 @@
-//! Ports `contract/chat-view.ts`.
+//! Chat message paging and transcript read purposes, shared with
+//! `contract/chat-view.ts`.
 
 use garcon_js::{Number, is_integer, is_safe_integer, json::as_number, trim};
 use serde::{Deserialize, Serialize};

@@ -1,4 +1,4 @@
-//! Replays cases from `server-agents/common/src/shared/attachment-files.ts` (TypeScript reference).
+//! Replays the recorded cases of attachment files.
 
 use garcon_agents_common::shared::attachment_files::{
     AttachmentFile, append_attachment_file_references, attachment_file_name,

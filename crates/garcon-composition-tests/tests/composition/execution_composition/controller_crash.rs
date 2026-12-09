@@ -143,7 +143,7 @@ impl Workspace {
     }
 
     fn age_lease(&self, directory: &str) {
-        // Match the original fixture: restart exercises normal stale-lock recovery.
+        // Restart exercises normal stale-lock recovery.
         let lock = self
             .path(directory)
             .join(garcon_base::workspace_lease::WORKSPACE_LOCK_NAME);

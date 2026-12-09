@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/agents/pi/execution.ts` (TypeScript reference).
+//! The execution facet of the Pi integration.
 
 use std::{cell::RefCell, rc::Rc};
 

@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/index.ts` (TypeScript reference).
+//! The Pi integration.
 
 pub mod config;
 mod execution;

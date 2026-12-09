@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/execution/resource-table.ts` (TypeScript reference).
+//! A bounded table of agent resources and pending permissions.
 
 use std::cell::RefCell;
 

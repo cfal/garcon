@@ -87,7 +87,7 @@ type ConfigureChildEnvironment = fn(&str, &mut Vec<(OsString, OsString)>);
 
 #[derive(Clone, Copy)]
 pub struct FixtureLimits {
-    /// The budget of the original test a counterpart mirrors, which the watchdog never undercuts.
+    /// The test's own time budget, which the watchdog never undercuts.
     pub timeout: Duration,
     pub reconnect_grace_ms: Option<u64>,
     pub relay: WorkerFixtureRelayOptions,

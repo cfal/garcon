@@ -1,4 +1,5 @@
-//! Ports `contract/preamble-prefix.ts`.
+//! Preamble prefixes and their receipts, shared with
+//! `contract/preamble-prefix.ts`.
 
 use std::fmt;
 

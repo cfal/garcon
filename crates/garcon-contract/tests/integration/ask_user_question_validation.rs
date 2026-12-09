@@ -1,4 +1,5 @@
-//! Ports the typed decision cases the `ask-user-question-response` recording could not encode.
+//! Typed decision cases of question responses that the
+//! `ask-user-question-response` recording cannot encode.
 
 use garcon_contract::{
     ask_user_question_response::{

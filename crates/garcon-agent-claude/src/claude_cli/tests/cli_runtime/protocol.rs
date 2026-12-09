@@ -1,4 +1,4 @@
-// The stdout protocol handling of the original's `cli-runtime.test.js`.
+// Tests the stdout protocol handling of the CLI runtime.
 
 use indexmap::IndexMap;
 

@@ -1,3 +1,3 @@
-//! Ports `server-agents/opencode/src/agents/` (TypeScript reference).
+//! The OpenCode agent runtime.
 
 pub mod opencode;

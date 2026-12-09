@@ -1,4 +1,4 @@
-//! Ports contract/models.ts.
+//! Shared model options, shared with `contract/models.ts`.
 
 use serde::Serialize;
 

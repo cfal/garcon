@@ -1,4 +1,4 @@
-// Ports of the original's `cli-runtime.test.js`, one test per original title.
+// Tests for the Claude CLI runtime.
 
 use super::fake_process::*;
 use crate::{

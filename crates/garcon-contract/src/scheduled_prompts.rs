@@ -1,4 +1,5 @@
-//! Ports `contract/scheduled-prompts.ts`.
+//! Scheduled prompts and their limits, shared with
+//! `contract/scheduled-prompts.ts`.
 
 use std::sync::LazyLock;
 

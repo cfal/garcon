@@ -1,4 +1,5 @@
-//! Ports contract/ws-revision-invalidations.ts.
+//! WebSocket revision invalidations, shared with
+//! `contract/ws-revision-invalidations.ts`.
 
 use serde::Serialize;
 use serde_json::Value;

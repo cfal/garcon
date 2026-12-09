@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/routes/scheduled-prompts.ts`.
+//! Scheduled prompt routes.
 
 use std::{error::Error, rc::Rc};
 

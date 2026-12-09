@@ -1,4 +1,4 @@
-//! Native counterpart to legacy/server/remote/__tests__/provider-discovery.test.ts.
+//! Tests that provider endpoint discovery runs on the worker.
 
 use crate::{remote_fault_test, support::remote_faults};
 

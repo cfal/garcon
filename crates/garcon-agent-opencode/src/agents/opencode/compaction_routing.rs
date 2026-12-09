@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/compaction-routing.ts` (TypeScript reference).
+//! Routes compaction parts to the turn whose compaction produced them.
 
 use std::error::Error;
 

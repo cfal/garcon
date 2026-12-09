@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/sdk-result.ts` (TypeScript reference).
+//! Results of OpenCode SDK calls and the project scope of a request.
 
 use std::{fmt, ops::Deref};
 

@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/runtime-types.ts` (TypeScript reference).
+//! Requests of the OpenCode runtime: execution, start, and resume.
 
 use std::rc::Rc;
 
