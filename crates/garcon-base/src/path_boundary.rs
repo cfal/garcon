@@ -211,9 +211,10 @@ mod tests {
     #[tokio::test]
     async fn resolves_a_name_containing_a_backslash_like_any_other_name() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().to_str().unwrap();
-        let literal = temp.path().join(r"back\slash");
-        let alias = temp.path().join("alias");
+        let canonical = temp.path().canonicalize().unwrap();
+        let root = canonical.to_str().unwrap();
+        let literal = canonical.join(r"back\slash");
+        let alias = canonical.join("alias");
         fs::create_dir(&literal).await.unwrap();
         std::os::unix::fs::symlink(&literal, &alias).unwrap();
         assert_eq!(
