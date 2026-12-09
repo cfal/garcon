@@ -6,7 +6,7 @@ use futures::future::LocalBoxFuture;
 use garcon_contract::api_providers::ApiProtocol;
 use garcon_interface::execution::AgentRunningSession;
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::{collation::Collation, json};
+use garcon_js::json;
 use garcon_outbound::provider_http::ProviderHttpEndpoint;
 use indexmap::IndexMap;
 use serde_json::json;
@@ -349,7 +349,7 @@ pub fn direct_endpoint_fingerprint(endpoint: &DirectEndpointRuntime) -> String {
         .iter()
         .map(|(name, value)| (name.to_lowercase(), value))
         .collect::<Vec<_>>();
-    headers.sort_by(|(left, _), (right, _)| Collation::english().compare(left, right));
+    headers.sort_by(|(left, _), (right, _)| left.cmp(right));
     let route = json!({
         "endpointId": selection.endpoint_id,
         "protocol": selection.protocol,

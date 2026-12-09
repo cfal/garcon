@@ -3,7 +3,7 @@ use garcon_contract::{
     preambles::{PendingPreambleBoundary, Preamble, render_preamble_content},
     template_tokens::runtime_template_values,
 };
-use garcon_js::{InvalidTimeValue, date_parse::date_parse};
+use garcon_js::{InvalidTimeValue, parse_iso_timestamp};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{
@@ -103,7 +103,8 @@ pub fn prepare_preamble_input(
             LedgerCodecError::Type("Boundary input requires a client message ID".into()).into(),
         );
     }
-    let values = runtime_template_values(chat_id, date_parse(at).ok_or(InvalidTimeValue)?)?;
+    let values =
+        runtime_template_values(chat_id, parse_iso_timestamp(at).ok_or(InvalidTimeValue)?)?;
     let application = if boundary.is_some() {
         let contents = preambles
             .iter()
