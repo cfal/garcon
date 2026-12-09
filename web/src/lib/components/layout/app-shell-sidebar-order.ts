@@ -35,6 +35,9 @@ export function createAppShellSidebarOrder(): SidebarOrderController {
 			const matchingChatIds = sidebarSearch.activeQuery.trim()
 				? new Set(sidebarSearch.filteredChats.map((chat) => chat.id))
 				: undefined;
+			// Only idle delegate filtering reads selection, so searches and other layouts do not reproject on chat switches.
+			const keepsSelectedChatListed =
+				!matchingChatIds && hidesIdleDelegatedChats({ nestDelegatedChats, hideIdleDelegatedChats });
 			return {
 				allChats: sessions.orderedChats,
 				matchingChatIds,
@@ -43,12 +46,7 @@ export function createAppShellSidebarOrder(): SidebarOrderController {
 				nestDelegatedChats,
 				separateArchivedBranches: localSettings.sidebarSeparateArchivedBranches,
 				hideIdleDelegatedChats,
-				// Only idle delegate filtering reads selection, so searches and other layouts do not reproject on chat switches.
-				selectedChatId:
-					!matchingChatIds &&
-					hidesIdleDelegatedChats({ nestDelegatedChats, hideIdleDelegatedChats })
-						? sessions.selectedChatId
-						: null,
+				selectedChatId: keepsSelectedChatListed ? sessions.selectedChatId : null,
 				// Relative labels observe the clock independently of row ordering.
 				currentTime: groupByActivity
 					? minuteClock.currentTime

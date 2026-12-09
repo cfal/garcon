@@ -27,6 +27,12 @@
 		description?: string;
 	}
 	const ls = getLocalSettings();
+	const collapseDefaultIgnored = $derived(
+		hidesIdleDelegatedChats({
+			nestDelegatedChats: ls.sidebarNestDelegatedChats,
+			hideIdleDelegatedChats: ls.sidebarHideIdleDelegatedChats,
+		}),
+	);
 	// Autohide reveals the sidebar on hover, so it cannot work without a hover-capable pointer.
 	const hoverCapability = new MediaQuery(HOVER_CAPABLE_MEDIA_QUERY);
 	const chatMaxWidthOptions: Array<{ value: ChatMaxWidth; label: () => string }> = [
@@ -126,10 +132,7 @@
 				ls.collapseDelegatedChatsByDefault,
 				() => ls.toggle('collapseDelegatedChatsByDefault'),
 				{
-					description: hidesIdleDelegatedChats({
-						nestDelegatedChats: ls.sidebarNestDelegatedChats,
-						hideIdleDelegatedChats: ls.sidebarHideIdleDelegatedChats,
-					})
+					description: collapseDefaultIgnored
 						? m.settings_collapse_delegated_chats_ignored()
 						: undefined,
 				},

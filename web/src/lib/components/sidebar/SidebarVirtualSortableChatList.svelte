@@ -121,10 +121,11 @@
 	let reorderEnabled = $derived(
 		dragEnabled && displayOptions.sortMode === 'manual' && !reorder.busy,
 	);
+	function filteredMoveBoundaryLabels() {
+		return { first: m.sidebar_move_first_filtered(), last: m.sidebar_move_last_filtered() };
+	}
 	const moveBoundaryLabels = $derived.by(() => {
-		if (isFiltered) {
-			return { first: m.sidebar_move_first_filtered(), last: m.sidebar_move_last_filtered() };
-		}
+		if (isFiltered) return filteredMoveBoundaryLabels();
 		if (
 			displayOptions.nestDelegatedChats ||
 			displayOptions.groupingFields.some((field) => field.enabled)
@@ -135,9 +136,7 @@
 	});
 	// Hidden idle delegates narrow only delegated reorder scopes; top-level chats are always listed.
 	const delegatedMoveBoundaryLabels = $derived(
-		hidesIdleDelegatedChats(displayOptions)
-			? { first: m.sidebar_move_first_filtered(), last: m.sidebar_move_last_filtered() }
-			: moveBoundaryLabels,
+		hidesIdleDelegatedChats(displayOptions) ? filteredMoveBoundaryLabels() : moveBoundaryLabels,
 	);
 	const indicatorIndex = $derived.by(() => {
 		if (!activeDrop) return -1;

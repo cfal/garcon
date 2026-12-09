@@ -7,7 +7,7 @@ import { effectiveExecutorId } from '$shared/executors';
 import { normalizeProjectPath } from '$lib/utils/project-path';
 import { splitProjectPath } from '$lib/project-paths/compact-project-path';
 import { isSidebarChatInactive } from './chat-inactivity';
-import { buildSidebarDelegationForest } from './sidebar-delegation';
+import { buildSidebarDelegationForest, type SidebarDelegationForest } from './sidebar-delegation';
 import {
 	hidesIdleDelegatedChats,
 	sidebarChatIdsWithoutIdleDelegates,
@@ -188,19 +188,25 @@ function childTreeScope(
 	return { parentDepth, delegationDepth, continuations };
 }
 
+/** Returns the chats a filter lists as rows, or undefined when every chat is listed. */
+function filteredChatIds(
+	input: SidebarRowModelInput,
+	forest: SidebarDelegationForest,
+): ReadonlySet<string> | undefined {
+	if (input.matchingChatIds) return input.matchingChatIds;
+	if (!hidesIdleDelegatedChats(input)) return undefined;
+	return sidebarChatIdsWithoutIdleDelegates(
+		input.allChats,
+		(id) => forest.branches.get(id)!.parentId === null,
+		input.selectedChatId,
+	);
+}
+
 export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowModel {
 	const byId = new Map(input.allChats.map((chat) => [chat.id, chat]));
 	const forest = buildSidebarDelegationForest(input.allChats, input);
 	const searching = input.matchingChatIds !== undefined;
-	const matches =
-		input.matchingChatIds ??
-		(hidesIdleDelegatedChats(input)
-			? sidebarChatIdsWithoutIdleDelegates(
-					input.allChats,
-					(id) => forest.branches.get(id)!.parentId === null,
-					input.selectedChatId,
-				)
-			: undefined);
+	const matches = filteredChatIds(input, forest);
 	const filtered = matches !== undefined;
 	const collapseDelegatedChatsByDefault = sidebarCollapsesDelegatedChatsByDefault(input);
 	const matchCounts = new Map<string, number>();

@@ -675,13 +675,45 @@ describe('AppShell responsive workspace binding', () => {
 
 	const allChatIds = ['root', 'idle', 'selected'];
 	it.each([
-		['without a search', '', true, true, ['root'], ['root', 'selected'], 1],
-		['during a search', 'idle', true, true, ['root', 'idle'], ['root', 'idle'], 0],
-		['while idle delegates are shown', '', true, false, allChatIds, allChatIds, 0],
-		['without nesting', '', false, true, allChatIds, allChatIds, 0],
-	] as const)(
-		'tracks selection for hidden idle delegates only %s',
-		(_case, query, nest, hideIdle, initialChatIds, visibleChatIds, rebuilds) => {
+		{
+			when: 'without a search',
+			query: '',
+			nest: true,
+			hideIdle: true,
+			initialChatIds: ['root'],
+			visibleChatIds: ['root', 'selected'],
+			rebuilds: 1,
+		},
+		{
+			when: 'during a search',
+			query: 'idle',
+			nest: true,
+			hideIdle: true,
+			initialChatIds: ['root', 'idle'],
+			visibleChatIds: ['root', 'idle'],
+			rebuilds: 0,
+		},
+		{
+			when: 'while idle delegates are shown',
+			query: '',
+			nest: true,
+			hideIdle: false,
+			initialChatIds: allChatIds,
+			visibleChatIds: allChatIds,
+			rebuilds: 0,
+		},
+		{
+			when: 'without nesting',
+			query: '',
+			nest: false,
+			hideIdle: true,
+			initialChatIds: allChatIds,
+			visibleChatIds: allChatIds,
+			rebuilds: 0,
+		},
+	])(
+		'tracks selection for hidden idle delegates only $when',
+		({ query, nest, hideIdle, initialChatIds, visibleChatIds, rebuilds }) => {
 			const chats = [chat('root'), delegated('idle', 'root'), delegated('selected', 'root')];
 			installContext(chats);
 			const context = testContext.current!;
