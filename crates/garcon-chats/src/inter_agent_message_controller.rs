@@ -74,7 +74,7 @@ pub trait InterAgentMessageAdoption {
 }
 
 #[async_trait(?Send)]
-impl<C> InterAgentMessageAdoption for TranscriptAdoptionService<C> {
+impl InterAgentMessageAdoption for TranscriptAdoptionService {
     async fn ensure(
         &self,
         chat_id: &str,

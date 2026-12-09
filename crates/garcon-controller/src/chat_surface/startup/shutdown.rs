@@ -128,11 +128,6 @@ impl StartedChatSurface {
             self.logger.as_ref(),
         )
         .await;
-        let carryover = self.carryover.clone();
-        flushes.push(tokio::task::spawn_local(async move {
-            carryover.drain().await;
-            Ok(())
-        }));
         record_error(
             &mut error,
             {
@@ -184,7 +179,6 @@ impl StartedChatSurface {
         self.clear.drain().await;
         self.reload.drain().await;
         self.ownership.drain().await;
-        self.carryover.drain().await;
         self.parents.drain().await;
         self.execution.chat_tags.drain().await;
         self.ledger.drain_commit_notifications().await;

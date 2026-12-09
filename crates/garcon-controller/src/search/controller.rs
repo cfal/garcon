@@ -74,7 +74,7 @@ pub trait TranscriptSearchAdoption {
 }
 
 #[async_trait(?Send)]
-impl<C> TranscriptSearchAdoption for TranscriptAdoptionService<C> {
+impl TranscriptSearchAdoption for TranscriptAdoptionService {
     async fn ensure(
         &self,
         key: &LedgerKey,

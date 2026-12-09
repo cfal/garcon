@@ -1,28 +1,19 @@
-use std::{
-    cell::{Cell, RefCell},
-    path::Path,
-    rc::Rc,
-};
+use std::{cell::RefCell, path::Path, rc::Rc};
 
 use async_trait::async_trait;
-use futures::{StreamExt, future::LocalBoxFuture, stream};
 use garcon_base::{detached_failures::DetachedFailures, log::create_logger};
 use garcon_chats::{
     carryover::{
         context::CreateCarriedContextInput,
         outcome::{CarryOverNotice, CarryOverOutcome},
     },
-    registry_contracts::CarryOverSegmentRef,
     store::{ChatRegistry, NewChatRegistryEntry},
 };
 use garcon_contract::{
-    chat_id::parse_chat_id, chat_types::ChatMessage, executors::AgentExecutionTarget,
-    preambles::ChatPreambleSelection,
+    chat_id::parse_chat_id, executors::AgentExecutionTarget, preambles::ChatPreambleSelection,
 };
 use garcon_execution::{
-    agent_registry::{
-        AdoptionChatRegistry, AdoptionIntegrations, AgentRegistry, AgentRegistryOptions,
-    },
+    agent_registry::{AdoptionChatRegistry, AgentRegistry, AgentRegistryOptions},
     file_mentions_port::ResolveFileMentions,
     runtime_router::{
         AgentRuntimeRouterOptions, LaunchContext, RegisteredTurnRunner,
@@ -35,28 +26,18 @@ use garcon_interface::{
     execution::AgentExecutionAdmission,
     execution_v5::{AgentExecutionHandle, AgentResumeRequestV5},
     integration::AgentIntegration,
-    native_history::{
-        AgentHistoryImport, AgentHistoryImportRequest, AgentHistoryStream,
-        AgentImportedTranscriptRow,
-    },
     producer::{
         AgentEstablishedSession, AgentProducerEvent, AgentProducerNotification,
         AgentProducerNotificationEvent, AgentRunOutcome,
     },
-    resources::{
-        AgentInstanceCallOptions, AgentResourceScope, ExecutorCallOptions, ExecutorResult,
-    },
+    resources::{AgentResourceScope, ExecutorCallOptions, ExecutorResult},
     services::AgentCompaction,
 };
 use garcon_js::{json::Opaque, optional_nullable::OptionalNullable};
 use garcon_ledger::{
-    adoption::{
-        CarryoverQuarantine, TranscriptAdoptionOptions, TranscriptAdoptionService,
-        TranscriptFrozenHistory,
-    },
+    adoption::{HISTORY_NOT_IMPORTED_NOTICE, TranscriptAdoptionOptions, TranscriptAdoptionService},
     contracts::{LedgerRowData, LedgerRowDraft, RunOrigin, RunOutcome, TranscriptViewId},
     service::TranscriptLedgerService,
-    sqlite_operations::LedgerResult,
     store::{InitializeViewInput, TranscriptLedgerStore},
 };
 use garcon_remote_client::directory::{AgentDirectory, ExecutionIntegrationDirectory};
@@ -72,20 +53,16 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     remote_fault_test,
-    support::remote_faults::{
-        AGENT, Fixture, Provider, assistant_row, in_both_directions_with_provider,
-    },
+    support::remote_faults::{AGENT, Fixture, Provider, in_both_directions_with_provider},
 };
 
 const AT: &str = "2026-09-25T00:00:00.000Z";
 const CHAT: &str = "1783725900000500";
 const SESSION: &str = "synthetic-current-session";
-const LEGACY_HISTORY: &str = "Synthetic legacy history";
 
 struct CompactionProbe {
     compaction: Rc<dyn AgentCompaction>,
     requests: RefCell<Vec<AgentResumeRequestV5>>,
-    imports: Cell<usize>,
 }
 
 impl CompactionProbe {
@@ -93,10 +70,8 @@ impl CompactionProbe {
         let probe = Rc::new(Self {
             compaction: integration.compaction.take().unwrap(),
             requests: RefCell::default(),
-            imports: Cell::default(),
         });
         integration.compaction = Some(probe.clone());
-        integration.legacy_history_import = Some(probe.clone());
         probe
     }
 }
@@ -110,23 +85,6 @@ impl AgentCompaction for CompactionProbe {
     ) -> ExecutorResult<AgentExecutionHandle> {
         self.requests.borrow_mut().push(request.clone());
         self.compaction.compact(request, options).await
-    }
-}
-
-impl AgentHistoryImport for CompactionProbe {
-    fn load(
-        &self,
-        _: AgentHistoryImportRequest,
-        _: Option<AgentInstanceCallOptions>,
-    ) -> AgentHistoryStream<'_> {
-        self.imports.update(|count| count + 1);
-        stream::once(async {
-            Ok(vec![AgentImportedTranscriptRow {
-                message: assistant_row(LEGACY_HISTORY).message,
-                provider_meta: None,
-            }])
-        })
-        .boxed_local()
     }
 }
 
@@ -184,26 +142,6 @@ impl RuntimeRouterChats for RouterChats {
 }
 
 struct NoCarryover;
-
-impl TranscriptFrozenHistory<Vec<CarryOverSegmentRef>> for NoCarryover {
-    fn revision(
-        &self,
-        carryover: &Vec<CarryOverSegmentRef>,
-        _: Option<&CarryoverQuarantine>,
-    ) -> String {
-        assert!(carryover.is_empty());
-        String::new()
-    }
-
-    fn load_all<'a>(
-        &'a self,
-        carryover: &'a Vec<CarryOverSegmentRef>,
-        _: CancellationToken,
-    ) -> LocalBoxFuture<'a, LedgerResult<Vec<ChatMessage>>> {
-        assert!(carryover.is_empty());
-        Box::pin(async { Ok(vec![]) })
-    }
-}
 
 #[async_trait(?Send)]
 impl LaunchContext for NoCarryover {
@@ -343,8 +281,6 @@ async fn check_sources(
         let adoption = Rc::new(TranscriptAdoptionService::new(TranscriptAdoptionOptions {
             store: store.clone(),
             registry: Rc::new(AdoptionChatRegistry::new(chats.clone())),
-            integrations: Rc::new(AdoptionIntegrations::new(directory.clone())),
-            frozen_history: Rc::new(NoCarryover),
             clock: None,
             logger: None,
             on_adopted: None,
@@ -392,7 +328,6 @@ async fn check_sources(
             new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
         });
         let prior_launches = provider.launches.get();
-        assert_eq!(probe.imports.get(), 0);
         runner
             .compact_session(
                 CHAT,
@@ -416,7 +351,6 @@ async fn check_sources(
         assert_eq!(request.agent_session_id, SESSION);
         assert_eq!(request.native_session, native);
         assert_eq!(request.prompt, "/compact");
-        assert_eq!(probe.imports.get(), usize::from(legacy));
         assert_eq!(
             chats.get_chat(CHAT).unwrap().agent_session_id.as_deref(),
             Some(SESSION)
@@ -424,7 +358,7 @@ async fn check_sources(
         assert!(matches!(store.current_session(CHAT).unwrap().unwrap().data,
             LedgerRowData::Session { detail } if detail == session));
         assert_eq!(store.current_rows(CHAT).unwrap().iter().filter(|row| {
-            matches!(&row.data, LedgerRowData::ProviderRow { message: ChatMessage::Assistant(message) } if message.content == LEGACY_HISTORY)
+            matches!(&row.data, LedgerRowData::Notice { message, .. } if message == HISTORY_NOT_IMPORTED_NOTICE)
         }).count(), usize::from(legacy));
         assert_eq!(
             ledger.active_run_id(CHAT).as_deref(),

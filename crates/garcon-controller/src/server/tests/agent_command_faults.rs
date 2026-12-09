@@ -433,10 +433,7 @@ impl Fixture {
         producer.close().unwrap();
     }
 
-    fn reload(
-        &self,
-    ) -> Rc<TranscriptReloadService<Vec<garcon_chats::registry_contracts::CarryOverSegmentRef>>>
-    {
+    fn reload(&self) -> Rc<TranscriptReloadService> {
         let surface = self.controller.chats();
         let execution = &surface.execution;
         let runtime = &execution.runtime;
@@ -451,7 +448,6 @@ impl Fixture {
                     runtime.coordinator.clone(),
                 )),
                 reopen_producer: Rc::new(move |chat| registry.reopen_transcript_producer(chat)),
-                carryover_revision: Rc::new(|_, _| "synthetic-carry".into()),
                 chat_mutation_lock: execution
                     .session_commands
                     .support

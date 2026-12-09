@@ -39,7 +39,6 @@ const READER_IDLE: Duration = Duration::from_secs(120);
 pub(crate) struct HistoryIntegration<'a> {
     producers: &'a dyn AgentProducers,
     execution: &'a dyn AgentExecutionV5,
-    legacy: Option<Rc<dyn AgentHistoryImport>>,
     native: Option<Rc<dyn AgentHistoryImport>>,
 }
 
@@ -48,7 +47,6 @@ impl<'a> From<&'a AgentIntegration> for HistoryIntegration<'a> {
         Self {
             producers: integration.producers.as_ref(),
             execution: integration.execution.as_ref(),
-            legacy: integration.legacy_history_import.clone(),
             native: integration.native_history_import.clone(),
         }
     }
@@ -142,40 +140,31 @@ impl HistoryRpcServer {
         input: &Opaque,
         signal: &CancellationToken,
     ) -> Result<AgentResourceRef<&'static str>, SessionError> {
-        let native = match input["source"].as_str() {
-            Some("nativeHistoryImport") => true,
-            Some("legacyHistoryImport") => false,
-            _ => return Err(rejected("Unknown history source")),
-        };
+        if input["source"].as_str() != Some("nativeHistoryImport") {
+            return Err(rejected("Unknown history source"));
+        }
         let Open { request } =
             decode_opaque(input).map_err(|_| rejected("Invalid history open request"))?;
-        if native {
-            let running = integration
-                .execution
-                .running_sessions(Some(ExecutorCallOptions {
-                    signal: Some(signal.clone()),
-                    ..Default::default()
-                }))
-                .await;
-            microtask_hop().await;
-            let running = running.map_err(SessionError::from)?;
-            self.assert_open(signal)?;
-            if running.iter().any(|session| {
-                Some(&session.agent_session_id) == request.chat.agent_session_id.as_ref()
-            }) {
-                return Err(shared_error(AgentCallError::with_code(
-                    AgentDeliveryOutcome::Rejected,
-                    "The turn is still running on the executor. Reload from native history after it finishes.",
-                    AgentIntegrationErrorCode::SESSION_BUSY,
-                )));
-            }
+        let running = integration
+            .execution
+            .running_sessions(Some(ExecutorCallOptions {
+                signal: Some(signal.clone()),
+                ..Default::default()
+            }))
+            .await;
+        microtask_hop().await;
+        let running = running.map_err(SessionError::from)?;
+        self.assert_open(signal)?;
+        if running.iter().any(|session| {
+            Some(&session.agent_session_id) == request.chat.agent_session_id.as_ref()
+        }) {
+            return Err(shared_error(AgentCallError::with_code(
+                AgentDeliveryOutcome::Rejected,
+                "The turn is still running on the executor. Reload from native history after it finishes.",
+                AgentIntegrationErrorCode::SESSION_BUSY,
+            )));
         }
-        let source = if native {
-            integration.native
-        } else {
-            integration.legacy
-        }
-        .ok_or_else(|| {
+        let source = integration.native.ok_or_else(|| {
             shared_error(AgentCallError::with_code(
                 AgentDeliveryOutcome::Rejected,
                 "History capability unavailable",

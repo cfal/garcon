@@ -83,7 +83,7 @@ struct Target {
 
 impl Target {
     fn integration(literal: bool, bypass_only: bool) -> Rc<AgentIntegration> {
-        let mut target = Rc::into_inner(fixture_integration(None, None, None)).unwrap();
+        let mut target = Rc::into_inner(fixture_integration(None, None)).unwrap();
         target.catalog = Rc::new(Catalog);
         target.descriptor.supported_permission_modes = vec![if bypass_only {
             PermissionMode::ManualBypass

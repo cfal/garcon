@@ -23,9 +23,8 @@ modules:
 - `transcript-lifecycle.test.ts` covers immediate input and steering durability,
   duplicate non-redispatch, observed order, start/resume session facts,
   interrupt/successor behavior, and crash non-recovery;
-- `legacy-history-adoption.test.ts` covers legacy absence, fail-closed import,
-  quarantine, native missing/read-failure/valid-empty behavior, and the
-  Direct/OpenCode source constraints represented by its registered drivers;
+- `native-history-import.test.ts` covers native missing/read-failure/valid-empty
+  Reload behavior, first-use forks, and Direct's provider-owned history;
 - `native-forking.test.ts` covers native point-fork fidelity for providers with
   that facet. For providers without native forking, it checks the selected ledger
   prefix reaches the model in a fresh session and excludes later source turns;

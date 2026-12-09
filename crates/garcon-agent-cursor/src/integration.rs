@@ -18,7 +18,7 @@ use garcon_agents_common::{
         evidence_source::{
             AgentNativeEvidenceRequest, AgentNativeEvidenceSnapshot, AgentNativeEvidenceSource,
         },
-        native_history_import::{create_history_import, create_native_history_import},
+        native_history_import::create_native_history_import,
         path_native_session::{PathNativeSessionCodec, PathNativeSessionValue},
     },
     shared::single_query_control::{run_isolated_single_query, single_query_runtime_options},
@@ -58,7 +58,6 @@ use crate::{
         get_cursor_agent_session_id_from_native_path,
     },
     cursor_transcript_source::{CursorTranscriptReference, CursorTranscriptSource},
-    history_loader::is_cursor_transcript_not_found,
     run_single_query::run_single_query,
 };
 
@@ -138,15 +137,6 @@ impl CursorAgentIntegration {
             host.scope,
             new_id,
         );
-        let legacy = create_history_import({
-            let evidence = evidence.clone();
-            async move |request| match evidence.load(request).await {
-                Err(error) if is_cursor_transcript_not_found(error.as_ref()) => {
-                    Ok(AgentNativeEvidenceSnapshot::default())
-                }
-                result => result,
-            }
-        });
         let history = create_native_history_import({
             let evidence = evidence.clone();
             async move |request| evidence.load(request).await
@@ -208,7 +198,6 @@ impl CursorAgentIntegration {
             steering: None,
             endpoints: None,
             single_query: Some(Rc::new(SingleQuery(config))),
-            legacy_history_import: Some(Rc::new(legacy)),
             native_history_import: Some(Rc::new(history)),
             native_activity: None,
             native_sessions: Some(evidence),

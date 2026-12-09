@@ -32,7 +32,7 @@ use super::{
     remote_client_worker_fixture::{Answer, EXECUTOR, Worker, reply},
 };
 
-const ALL_CAPABILITIES: [&str; 17] = [
+const ALL_CAPABILITIES: [&str; 16] = [
     "readiness",
     "auth",
     "commands",
@@ -41,7 +41,6 @@ const ALL_CAPABILITIES: [&str; 17] = [
     "steering",
     "endpoints",
     "singleQuery",
-    "legacyHistoryImport",
     "nativeHistoryImport",
     "nativeActivity",
     "nativeSessions",
@@ -88,7 +87,7 @@ fn integration(worker: &Worker, capabilities: &[&str]) -> Rc<RemoteAgentIntegrat
     .unwrap()
 }
 
-fn facets(api: &AgentIntegration) -> [bool; 17] {
+fn facets(api: &AgentIntegration) -> [bool; 16] {
     [
         api.readiness.is_some(),
         api.auth.is_some(),
@@ -98,7 +97,6 @@ fn facets(api: &AgentIntegration) -> [bool; 17] {
         api.steering.is_some(),
         api.endpoints.is_some(),
         api.single_query.is_some(),
-        api.legacy_history_import.is_some(),
         api.native_history_import.is_some(),
         api.native_activity.is_some(),
         api.native_sessions.is_some(),
@@ -142,9 +140,9 @@ async fn optional_facets_follow_the_manifest_capabilities() {
     LocalSet::new()
         .run_until(async {
             let worker = Worker::new(reply(json!(null)));
-            assert_eq!(facets(&integration(&worker, &[]).api()), [false; 17]);
+            assert_eq!(facets(&integration(&worker, &[]).api()), [false; 16]);
             let api = integration(&worker, &ALL_CAPABILITIES).api();
-            assert_eq!(facets(&api), [true; 17]);
+            assert_eq!(facets(&api), [true; 16]);
             let logins = api.auth.as_ref().unwrap().login_capabilities();
             assert_eq!(
                 (

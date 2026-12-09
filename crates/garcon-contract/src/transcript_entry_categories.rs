@@ -87,6 +87,9 @@ pub fn transcript_entry_category_for_message(message: &ChatMessage) -> Transcrip
                 &notice.detail,
                 Some(TranscriptNoticeDetail::CarryoverMigrationQuarantine { artifact_id, error_code })
                     if !artifact_id.is_empty() && !error_code.is_empty()
+            ) || matches!(
+                &notice.detail,
+                Some(TranscriptNoticeDetail::HistoryNotImported)
             ) =>
         {
             Conversation

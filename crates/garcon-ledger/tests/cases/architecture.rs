@@ -237,31 +237,20 @@ fn cts_provider_evidence<'a>(
 }
 
 #[test]
-fn tlv5_adopt_01_core_static_01_keeps_legacy_adoption_and_native_reload_facets_at_separate_call_sites()
- {
+fn genesis_adoption_imports_no_history_and_reload_keeps_the_native_facet() {
     let adoption_adapter = include_str!("../../../garcon-execution/src/agent_registry/adoption.rs");
     let adoption = include_str!("../../src/adoption.rs");
     let reload_adapter = include_str!("../../../garcon-execution/src/transcript_mutation.rs");
     let reload = include_str!("../../src/reload.rs");
     let fork = include_str!("../../../garcon-execution/src/fork_native_history_reader.rs");
-    assert!(adoption_adapter.contains(".legacy_history_import"));
     for source in [adoption_adapter, adoption] {
-        assert!(!source.contains("native_history_import"));
+        assert!(!source.contains("history_import"));
         assert!(!source.contains("import_native_history_drafts"));
+        assert!(!source.contains("AgentHistoryImport"));
     }
     for source in [reload_adapter, reload, fork] {
         assert!(source.contains("native_history_import"));
-        assert!(!source.contains("legacy_history_import"));
     }
-}
-
-#[test]
-fn tlv5_adopt_09_server_static_01_wires_genesis_adoption_to_the_lossless_frozen_prefix_source() {
-    let adoption = include_str!("../../src/adoption.rs");
-    let source = include_str!("../../../garcon-chats/src/carryover/transcript_store/adoption.rs");
-    assert!(adoption.contains(".load_all("));
-    assert!(source.contains("self.load_all(carryover, Some(&signal))"));
-    assert!(!source.contains("load_projection_source"));
 }
 
 #[test]
@@ -272,7 +261,7 @@ fn tlv5_l11_02_only_an_absent_view_can_enter_genesis_import() {
         .unwrap();
     let (ensure, _) = ensure.split_once("async fn repair_existing_key(").unwrap();
     let (unlocked, locked) = ensure.split_once(".run_exclusive(").unwrap();
-    let (locked, _) = locked.split_once(".import_seed(").unwrap();
+    let (locked, _) = locked.split_once(".unimported_seed(").unwrap();
     for check in [unlocked, locked] {
         assert!(check.contains(
             "if let Some(view) = self.repair_existing_key(key, &ownership, signal).await?"
@@ -280,11 +269,7 @@ fn tlv5_l11_02_only_an_absent_view_can_enter_genesis_import() {
         assert!(check.contains("return Ok(view);"));
     }
     let reader = include_str!("../../src/view_reader.rs");
-    for fallback in [
-        "legacy_history_import",
-        "native_history_import",
-        "seed_current_view",
-    ] {
+    for fallback in ["native_history_import", "seed_current_view"] {
         assert!(
             !reader.contains(fallback),
             "reader acquired a reconstruction path: {fallback}"
@@ -329,10 +314,8 @@ fn tlv5_l01_04_ordinary_readers_do_not_reach_native_or_private_history() {
         for forbidden in [
             "AgentHistoryImport",
             "AgentNativeSessionAccess",
-            "legacy_history_import",
             "native_history_import",
             "import_native_history_drafts",
-            "load_legacy(",
             "read_forked_native_history",
             "garcon_agent_",
             "garcon_agents_common",
@@ -355,54 +338,32 @@ fn tlv5_l12_02_explicit_transcript_operations_dispatch_through_provider_facets()
         (
             include_str!("../../src/service/producer.rs"),
             &["event: AgentProducerEvent", "AgentProducerEvent::Rows"][..],
-            &[
-                ".legacy_history_import",
-                ".native_history_import",
-                ".forking",
-            ][..],
-        ),
-        (
-            include_str!("../../../garcon-execution/src/agent_registry/adoption.rs"),
-            &["integration.legacy_history_import.clone()"][..],
-            &[".native_history_import", ".forking", ".native_sessions"][..],
-        ),
-        (
-            include_str!("../../src/adoption.rs"),
-            &["integration.importer", "importer.load("][..],
-            &[".native_history_import", ".forking", ".native_sessions"][..],
+            &[".native_history_import", ".forking"][..],
         ),
         (
             include_str!("../../../garcon-execution/src/transcript_mutation.rs"),
             &["integration.native_history_import.clone()"][..],
-            &[".legacy_history_import", ".forking", ".native_sessions"][..],
+            &[".forking", ".native_sessions"][..],
         ),
         (
             include_str!("../../src/native_history_seed.rs"),
             &["dyn AgentHistoryImport", "input.importer.load("][..],
-            &[".legacy_history_import", ".forking", ".native_sessions"][..],
+            &[".forking", ".native_sessions"][..],
         ),
         (
             include_str!("../../../garcon-chats/src/native_activity.rs"),
             &["dyn AgentNativeActivityProbe", "probe.last_activity("][..],
-            &[
-                ".legacy_history_import",
-                ".native_history_import",
-                ".forking",
-            ][..],
+            &[".native_history_import", ".forking"][..],
         ),
         (
             include_str!("../../../garcon-execution/src/runtime_router/fork.rs"),
             &["&integration.forking", "let outcome = forking", ".fork("][..],
-            &[
-                ".legacy_history_import",
-                ".native_history_import",
-                ".native_sessions",
-            ][..],
+            &[".native_history_import", ".native_sessions"][..],
         ),
         (
             include_str!("../../../garcon-execution/src/fork_native_history_reader.rs"),
             &["&integration.native_history_import", "self.history.load("][..],
-            &[".legacy_history_import", ".forking", ".native_sessions"][..],
+            &[".forking", ".native_sessions"][..],
         ),
     ] {
         for marker in required {

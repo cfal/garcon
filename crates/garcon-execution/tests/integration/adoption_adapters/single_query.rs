@@ -96,7 +96,7 @@ fn query_integration(
     executor: &'static str,
     effects: Rc<RefCell<Vec<Value>>>,
 ) -> Rc<AgentIntegration> {
-    let mut integration = Rc::into_inner(fixture_integration(None, None, None)).unwrap();
+    let mut integration = Rc::into_inner(fixture_integration(None, None)).unwrap();
     integration.descriptor.supported_thinking_modes = vec![ThinkingMode::Medium];
     integration.settings = Rc::new(VersionedSettings::new(
         AgentSettingsEnvelope {
@@ -248,7 +248,7 @@ async fn fixture(
         Rc::new(|_, _| vec![ApiProtocol::OpenAiCompatible]),
     ));
     let captured = Rc::new(CapturedQuery::default());
-    let mut local = Rc::into_inner(fixture_integration(None, None, None)).unwrap();
+    let mut local = Rc::into_inner(fixture_integration(None, None)).unwrap();
     local.descriptor.supported_thinking_modes = modes;
     local.settings = Rc::new(VersionedSettings::new(
         settings("test", "default"),

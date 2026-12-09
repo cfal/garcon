@@ -109,7 +109,7 @@ async fn read_history(
 }
 
 #[tokio::test]
-async fn lazy_native_history_resolves_a_stale_path_and_keeps_strict_and_legacy_errors_distinct() {
+async fn lazy_native_history_resolves_a_stale_path_and_reports_strict_errors() {
     let root = tempfile::tempdir().unwrap();
     let environment = Rc::new(Environment {
         values: IndexMap::from([(
@@ -142,8 +142,6 @@ async fn lazy_native_history_resolves_a_stale_path_and_keeps_strict_and_legacy_e
     };
     assert!(environment.reads.borrow().is_empty());
     let native = integration.native_history_import.as_deref().unwrap();
-    let legacy = integration.legacy_history_import.as_deref().unwrap();
-    assert!(read_history(legacy, chat.clone()).await.unwrap().is_empty());
     let error = read_history(native, chat.clone()).await.unwrap_err();
     let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
     assert_eq!(
@@ -183,12 +181,8 @@ async fn lazy_native_history_resolves_a_stale_path_and_keeps_strict_and_legacy_e
         .unwrap();
     fs::write(&recorded, r#"{"type":"user","sessionId":"synthetic-session","uuid":"synthetic-user","message":{"role":"user","content":"synthetic history"}}"#).await.unwrap();
 
-    for importer in [legacy, native] {
-        let rows = read_history(importer, chat.clone()).await.unwrap();
-        assert!(
-            matches!(&rows[..], [ChatMessage::User(user)] if user.content == "synthetic history")
-        );
-    }
+    let rows = read_history(native, chat.clone()).await.unwrap();
+    assert!(matches!(&rows[..], [ChatMessage::User(user)] if user.content == "synthetic history"));
     let outcome = forking.fork(fork_request, None).await.unwrap();
     let AgentNativeForkOutcome::Materialized { session } = outcome else {
         panic!("expected a materialized native fork");
@@ -234,15 +228,13 @@ async fn lazy_native_history_resolves_a_stale_path_and_keeps_strict_and_legacy_e
         }),
     );
     fs::write(&recorded, r#"{"type":"user","sessionId":"synthetic-session","message":{"role":"user","content":[{"type":"text"}]}}"#).await.unwrap();
-    for importer in [legacy, native] {
-        assert_eq!(
-            read_history(importer, chat.clone())
-                .await
-                .unwrap_err()
-                .to_string(),
-            "Claude transcript record 1 has an invalid message part",
-        );
-    }
+    assert_eq!(
+        read_history(native, chat.clone())
+            .await
+            .unwrap_err()
+            .to_string(),
+        "Claude transcript record 1 has an invalid message part",
+    );
 }
 
 #[tokio::test]

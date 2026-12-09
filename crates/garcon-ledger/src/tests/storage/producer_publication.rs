@@ -10,7 +10,7 @@ use crate::{
     codec::StoredLedgerRow,
     contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, transcript_view_id},
     garcon_command_publication::{GarconCommandDispatch, canonicalize_garcon_producer_rows},
-    imported_drafts::{ImportedRow, frozen_drafts, imported_drafts},
+    imported_drafts::{ImportedRow, imported_drafts},
     presentation::ledger_rows_to_transcript_messages,
     service::{TranscriptLedgerService, TranscriptLedgerServiceOptions, TranscriptNoticeInput},
     store::{LedgerPin, StageViewInput, TranscriptLedgerStore},
@@ -534,9 +534,6 @@ async fn imports_requests_without_actions_and_preserves_historical_correlation_w
         assert_notice(&public[0], "Start agent", &start, LATER);
         assert_notice(&public[1], "Schedule prompt", &schedule, LATER);
         assert_eq!(public[2].message, action);
-        let frozen = frozen_drafts(public.into_iter().take(2).map(|row| row.message), &|| Ok(AT.into()),
-            &mut EventLoopSteps::new("test:freeze-command-evidence"), None).await.unwrap();
-        assert!(frozen.is_empty());
         assert_eq!(ledger.dispatched.get(), 2);
     }).await;
 }

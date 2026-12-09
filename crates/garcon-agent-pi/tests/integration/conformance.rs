@@ -34,7 +34,6 @@ async fn pi_conforms_to_the_agent_integration_contract() {
             .await
             .unwrap();
             assert!(integration.native_history_import.is_some());
-            assert!(integration.legacy_history_import.is_some());
             assert!(integration.single_query.is_some());
             assert!(integration.steering.is_some());
             assert!(integration.forking.is_none());
@@ -207,16 +206,5 @@ async fn distinguishes_an_unbound_chat_from_an_unresolved_native_id_on_binding_a
     assert_eq!(
         error.downcast_ref::<AgentIntegrationError>().unwrap().code,
         AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE
-    );
-    assert!(
-        integration
-            .legacy_history_import
-            .as_ref()
-            .unwrap()
-            .load(request, None)
-            .try_concat()
-            .await
-            .unwrap()
-            .is_empty()
     );
 }

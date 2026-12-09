@@ -30,7 +30,9 @@ describe('transcript entry categories', () => {
         artifactId: 'artifact-1',
         errorCode: 'INVALID_ARTIFACT',
       }),
+      new TranscriptNoticeMessage(TS, 'not imported', { type: 'history-not-imported' }),
     ].map(transcriptEntryCategoryForMessage)).toEqual([
+      'conversation',
       'conversation',
       'conversation',
       'conversation',

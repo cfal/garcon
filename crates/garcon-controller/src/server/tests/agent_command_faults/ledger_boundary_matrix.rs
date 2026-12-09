@@ -78,7 +78,7 @@ async fn tlv5_search_11_mounted_results_disclose_only_matches_beyond_the_row_bud
 }
 
 #[tokio::test]
-async fn tlv5_search_09_serves_the_committed_prefix_while_a_rebuild_adopts_another_chat() {
+async fn tlv5_search_09_a_rebuild_seeds_an_unopened_chat_and_keeps_serving_committed_results() {
     const PEER: &str = "2222222222222222";
     const TERM: &str = "syntheticrebuildprefix";
     LocalSet::new()
@@ -134,60 +134,24 @@ async fn tlv5_search_09_serves_the_committed_prefix_while_a_rebuild_adopts_anoth
                 ready(&mut browser).await;
 
                 f.remove_fixture_view(PEER).await;
-                *f.provider.history.borrow_mut() =
-                    vec![imported("assistant-message", RESULT_AT, TERM)];
-                let (entered, importing) = oneshot::channel();
-                let (release, allowed) = oneshot::channel();
-                f.provider.import_barrier.set(Some((entered, allowed)));
                 let (status, _, rebuild) = f.http("POST", "search/rebuild", Value::Null).await;
                 assert_eq!(status, 200, "{rebuild}");
-                importing.await.unwrap();
-                assert!(f.store.existing_current_view(PEER).unwrap().is_none());
-                loop {
-                    let status = browser.next_matching(&["transcript-search-status"]).await;
-                    if status["status"]["resync"].is_object()
-                        && status["status"]["chats"]["indexed"] == 1
-                    {
-                        assert_eq!(status["status"]["chats"]["total"], 2);
-                        break;
-                    }
-                }
-
-                for (scope, indexed, total) in
-                    [([CHAT, PEER].as_slice(), 1, 1), ([PEER].as_slice(), 0, 0)]
-                {
+                ready(&mut browser).await;
+                let next = f.store.existing_current_view(PEER).unwrap().unwrap();
+                assert_ne!(next.view_id, old.view_id);
+                for (scope, total) in [([CHAT, PEER].as_slice(), 1), ([PEER].as_slice(), 0)] {
                     let (status, _, result) = f
                         .http("POST", "search", json!({"query":TERM,"chatIds":scope}))
                         .await;
                     assert_eq!(status, 200, "{result}");
-                    assert_eq!(result["index"]["indexedChatCount"], indexed, "{result}");
-                    assert_eq!(result["index"]["unindexedChatCount"], 1, "{result}");
+                    assert_eq!(result["index"]["unindexedChatCount"], 0, "{result}");
                     assert_eq!(result["index"]["failedChatCount"], 0, "{result}");
                     assert_eq!(result["page"]["total"], total, "{result}");
-                    let hits = result["results"].as_array().unwrap();
-                    assert_eq!(hits.len(), total);
-                    if let Some(hit) = hits.first() {
+                    if let Some(hit) = result["results"].as_array().unwrap().first() {
                         assert_eq!(hit["chatId"], CHAT);
                         assert_eq!(hit["transcriptViewId"], f.view.as_str());
-                        assert_eq!(hit["snippets"][0]["ordinal"], 1);
                     }
                 }
-                assert!(f.store.existing_current_view(PEER).unwrap().is_none());
-                release.send(()).unwrap();
-                ready(&mut browser).await;
-                let next = f.store.existing_current_view(PEER).unwrap().unwrap();
-                assert_ne!(next.view_id, old.view_id);
-                let (status, _, repaired) = f
-                    .http("POST", "search", json!({"query":TERM,"chatIds":[PEER]}))
-                    .await;
-                assert_eq!(status, 200, "{repaired}");
-                assert_eq!(repaired["index"]["unindexedChatCount"], 0, "{repaired}");
-                assert_eq!(repaired["results"][0]["chatId"], PEER);
-                assert_eq!(
-                    repaired["results"][0]["transcriptViewId"],
-                    next.view_id.as_str()
-                );
-                assert_eq!(repaired["results"][0]["snippets"][0]["ordinal"], 2);
             })
             .await
             .unwrap();

@@ -208,10 +208,7 @@ async fn integration_conforms_and_probes_status_and_catalog_through_the_cli() {
         .await
         .unwrap();
         assert!(integration.project_path_updates.is_some() && integration.steering.is_none());
-        assert!(
-            integration.native_history_import.is_some()
-                && integration.legacy_history_import.is_some()
-        );
+        assert!(integration.native_history_import.is_some());
         let auth = integration.auth.as_ref().unwrap();
         assert!(auth.status(CancellationToken::new()).await.is_err());
         integration.lifecycle.start().await.unwrap();

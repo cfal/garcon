@@ -28,7 +28,6 @@ const HISTORY_PAGES_IN_FLIGHT: usize = 4;
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum HistorySource {
-    LegacyHistoryImport,
     NativeHistoryImport,
 }
 

@@ -174,7 +174,6 @@ impl Fixture {
                 HistoryIntegration {
                     producers: &self.producers,
                     execution: &self.execution,
-                    legacy: Some(self.source.clone()),
                     native: Some(self.source.clone()),
                 },
                 &call,
@@ -210,29 +209,17 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn legacy_open_registers_its_reader_inline_without_reading_a_page() {
+async fn rejects_the_retired_legacy_history_source_without_loading() {
     LocalSet::new()
         .run_until(async {
-            let loaded = Rc::new(Cell::new(false));
-            let fixture = Fixture::new({
-                let loaded = loaded.clone();
-                move |_| {
-                    loaded.set(true);
-                    Box::pin(stream::poll_fn(|_| panic!("open must not read a page")))
-                }
-            });
-            let mut opening = pin!(fixture.open_source("legacyHistoryImport"));
-            let std::task::Poll::Ready(reply) = futures::poll!(opening.as_mut()) else {
-                panic!("legacy open yielded before registering its reader");
-            };
-            assert!(loaded.get());
-            let reader = reply.unwrap().unwrap();
+            let fixture = Fixture::new(|_| panic!("a retired source must not load"));
+            let error = fixture
+                .open_source("legacyHistoryImport")
+                .await
+                .unwrap_err();
             assert!(
-                fixture
-                    .call("history.close", reader.into_value())
-                    .await
-                    .unwrap()
-                    .is_none()
+                error.to_string().contains("Unknown history source"),
+                "{error}"
             );
         })
         .await;

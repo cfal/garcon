@@ -168,8 +168,8 @@ struct Registry {
     next_flush: RefCell<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
 }
 
-impl TranscriptReloadRegistry<()> for Registry {
-    fn get_chat(&self, id: &str) -> Option<ReloadChatEntry<()>> {
+impl TranscriptReloadRegistry for Registry {
+    fn get_chat(&self, id: &str) -> Option<ReloadChatEntry> {
         (id == CHAT).then(|| ReloadChatEntry {
             transcript: RegisteredTranscriptChat {
                 agent_id: "shell".into(),
@@ -182,17 +182,14 @@ impl TranscriptReloadRegistry<()> for Registry {
                     agent_session_id: Some("stale-registry-cache".into()),
                     ..Default::default()
                 },
-                carryover: (),
-                quarantine: None,
+                carry_over_revision: "synthetic-revision".into(),
+                legacy_carryover: false,
             },
             pending_preamble_boundary: self.pending.borrow().clone(),
         })
     }
 
-    fn clear_pending_preamble_boundary(
-        &self,
-        id: &str,
-    ) -> LedgerResult<Option<ReloadChatEntry<()>>> {
+    fn clear_pending_preamble_boundary(&self, id: &str) -> LedgerResult<Option<ReloadChatEntry>> {
         self.clears.set(self.clears.get() + 1);
         self.pending.take();
         Ok(self.get_chat(id))
@@ -316,7 +313,7 @@ impl TranscriptReloadIntegrations for Integrations {
 struct Fixture {
     store: Rc<TranscriptLedgerStore>,
     ledger: Rc<TranscriptLedgerService>,
-    reload: Rc<TranscriptReloadService<()>>,
+    reload: Rc<TranscriptReloadService>,
     registry: Rc<Registry>,
     history: Rc<History>,
     execution: Rc<Execution>,
@@ -407,7 +404,6 @@ async fn fixture_with_restore_fault(
                     Ok(())
                 }
             }),
-            carryover_revision: Rc::new(|_, _| "synthetic-revision".into()),
             chat_mutation_lock: mutation_lock.clone(),
             detached_failures: Rc::new(DetachedFailures::new(Rc::new(create_logger(
                 "reload:test",

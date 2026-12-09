@@ -128,10 +128,6 @@ impl RemoteAgentIntegration {
             steering: facet!("steering", AgentSteering),
             endpoints: facet!("endpoints", AgentEndpoints),
             single_query: facet!("singleQuery", AgentSingleQuery),
-            legacy_history_import: capability("legacyHistoryImport").then(|| {
-                history(HistorySource::LegacyHistoryImport)
-                    as Rc<dyn garcon_interface::native_history::AgentHistoryImport>
-            }),
             native_history_import: capability("nativeHistoryImport").then(|| {
                 history(HistorySource::NativeHistoryImport)
                     as Rc<dyn garcon_interface::native_history::AgentHistoryImport>

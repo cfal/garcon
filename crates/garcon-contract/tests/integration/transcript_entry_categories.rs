@@ -29,6 +29,12 @@ fn classifies_the_conversation_spine_and_every_optional_category() {
             Conversation,
         ),
         (
+            json!({"type": "transcript-notice", "content": "not imported", "detail": {
+                "type": "history-not-imported",
+            }}),
+            Conversation,
+        ),
+        (
             json!({"type": "bash-tool-use", "toolId": "tool-1", "command": "bun test"}),
             Optional(ToolCalls),
         ),

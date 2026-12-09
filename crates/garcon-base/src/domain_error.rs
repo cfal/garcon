@@ -27,7 +27,6 @@ pub enum DomainErrorKind {
         reason: ProjectUnavailableReason,
     },
     OwnershipTransferPending,
-    CarryOverHistoryUnavailable,
 }
 
 impl DomainErrorKind {
@@ -37,7 +36,6 @@ impl DomainErrorKind {
             DomainErrorKind::Validation => "ValidationDomainError",
             DomainErrorKind::ProjectUnavailable { .. } => "ProjectUnavailableError",
             DomainErrorKind::OwnershipTransferPending => "OwnershipTransferPendingError",
-            DomainErrorKind::CarryOverHistoryUnavailable => "CarryOverHistoryUnavailableError",
         }
     }
 }
@@ -93,18 +91,6 @@ impl DomainError {
         }
     }
 
-    pub fn new_carry_over_history_unavailable() -> Self {
-        Self {
-            kind: DomainErrorKind::CarryOverHistoryUnavailable,
-            ..Self::new(
-                ErrorCode::CARRYOVER_HISTORY_UNAVAILABLE,
-                "Archived chat history is unavailable.",
-                422,
-                false,
-            )
-        }
-    }
-
     pub fn with_cause(self, cause: Box<dyn Error>) -> DomainError {
         DomainError {
             cause: Some(cause),
@@ -154,6 +140,11 @@ impl TranscriptHistoryUnavailableError {
                 retryable,
             },
         }
+    }
+
+    pub fn with_message(mut self, message: impl Into<String>) -> Self {
+        self.domain.message = message.into();
+        self
     }
 
     pub fn domain_error(&self) -> &DomainError {

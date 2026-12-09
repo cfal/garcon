@@ -45,7 +45,7 @@ use garcon_contract::{
     executors::effective_executor_id,
 };
 use garcon_execution::{
-    agent_registry::{AdoptionChatRegistry, AdoptionIntegrations, AgentRegistry},
+    agent_registry::{AdoptionChatRegistry, AgentRegistry},
     types::ChatExecutionQueries,
 };
 use garcon_http::{
@@ -67,10 +67,7 @@ use garcon_interface::{
 };
 use garcon_js::{Clock, Number};
 use garcon_ledger::{
-    adoption::{
-        TranscriptAdoptedListener, TranscriptAdoptionOptions, TranscriptAdoptionService,
-        TranscriptFrozenHistory,
-    },
+    adoption::{TranscriptAdoptedListener, TranscriptAdoptionOptions, TranscriptAdoptionService},
     contracts::{LedgerRowData, transcript_view_id},
     errors::LedgerError,
     service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
@@ -124,8 +121,6 @@ impl ChatReadStorage {
 
     pub(crate) fn transcript_adoption(
         &self,
-        directory: Rc<AgentDirectory>,
-        carryover: Rc<dyn TranscriptFrozenHistory<Vec<CarryOverSegmentRef>>>,
         on_adopted: Option<Rc<TranscriptAdoptedListener>>,
         logger: Rc<dyn AgentLogger>,
         clock: Rc<dyn Clock>,
@@ -133,8 +128,6 @@ impl ChatReadStorage {
         Rc::new(TranscriptAdoptionService::new(TranscriptAdoptionOptions {
             store: self.transcript.store.clone(),
             registry: Rc::new(AdoptionChatRegistry::new(self.registry.clone())),
-            integrations: Rc::new(AdoptionIntegrations::new(directory)),
-            frozen_history: carryover,
             on_adopted,
             logger: Some(logger),
             clock: Some(clock),

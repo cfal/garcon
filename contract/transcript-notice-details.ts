@@ -30,6 +30,10 @@ export interface CarryoverMigrationQuarantineNoticeDetail {
   readonly errorCode: string;
 }
 
+export interface HistoryNotImportedNoticeDetail {
+  readonly type: 'history-not-imported';
+}
+
 export interface HandoffSummaryNoticeDetail {
   readonly type: 'handoff-summary';
 }
@@ -96,6 +100,7 @@ export type TranscriptNoticeDetail =
   | PreambleApplicationNoticeDetail
   | PreambleSelectionChangedNoticeDetail
   | CarryoverMigrationQuarantineNoticeDetail
+  | HistoryNotImportedNoticeDetail
   | HandoffSummaryNoticeDetail
   | PublicationGapNoticeDetail
   | ChatIdDisclosureNoticeDetail
@@ -154,6 +159,12 @@ export function isPreambleSelectionChangedNoticeDetail(
   const detail = value as Record<string, unknown>;
   if (Object.keys(detail).some((key) => key !== 'type' && key !== 'preambles')) return false;
   return appliedPreambleReferences(detail, 0) !== null;
+}
+
+export function isHistoryNotImportedNoticeDetail(
+  value: unknown,
+): value is HistoryNotImportedNoticeDetail {
+  return hasType(value, 'history-not-imported');
 }
 
 export function isHandoffSummaryNoticeDetail(
@@ -262,6 +273,7 @@ export function parseTranscriptNoticeDetail(value: unknown): TranscriptNoticeDet
       errorCode: value.errorCode,
     };
   }
+  if (isHistoryNotImportedNoticeDetail(value)) return { type: value.type };
   if (isHandoffSummaryNoticeDetail(value)) return { type: value.type };
   if (isChatIdDisclosureNoticeDetail(value)) return { type: value.type };
   if (isChatIdDiscoveryFailureNoticeDetail(value)) {

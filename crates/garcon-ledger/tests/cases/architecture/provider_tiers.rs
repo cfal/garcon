@@ -87,7 +87,7 @@ fn assert_registered_fixtures(read: &impl Fn(&str) -> String) {
         "Shell needs its registered process integration suite"
     );
     assert!(
-        read("integration-tests/tests/sacs/legacy-history-adoption.test.ts")
+        read("integration-tests/tests/sacs/native-history-import.test.ts")
             .contains("sacsScriptedDriverFactories"),
         "Direct needs its registered scripted-protocol SACS suite"
     );

@@ -16,7 +16,6 @@ use garcon_base::{
 };
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
-    registry_contracts::CarryOverSegmentRef,
     store::{ChatRegistry, ChatRegistryPatch},
 };
 use garcon_contract::{agents::AgentExecutionPolicy, executors::effective_executor_id};
@@ -96,7 +95,7 @@ pub struct ExecutionFoundation {
     pub retain_executor_references: RetainReferences,
 }
 
-pub type ExecutionAdoption = TranscriptAdoptionService<Vec<CarryOverSegmentRef>>;
+pub type ExecutionAdoption = TranscriptAdoptionService;
 
 pub struct ExecutionStores {
     pub chats: Rc<ChatRegistry>,

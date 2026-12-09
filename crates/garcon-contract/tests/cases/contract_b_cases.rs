@@ -1373,6 +1373,10 @@ fn transcript_notice_details_identify_and_project_publication_gaps_and_quarantin
         )
         .is_none()
     );
+    let parsed =
+        parse_transcript_notice_detail(&json!({"type":"history-not-imported","extra":"ignored"}));
+    assert_eq!(parsed, Some(TranscriptNoticeDetail::HistoryNotImported));
+    assert_eq!(json!(parsed), json!({"type":"history-not-imported"}));
 }
 
 #[test]

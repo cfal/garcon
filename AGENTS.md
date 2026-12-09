@@ -208,7 +208,7 @@ Never block the controller or executor loop on a cold SQLite open or close, a mu
 - Choose the off-loop primitive by the work:
   - `TaskWorker` (`garcon_base::task_worker`) for a pure CPU or serialization transform over stored rows or large payloads (exports, shares, token fitting, handoff artifacts): feed raw stored rows, return encoded bytes, and drop deep trees off the loop.
   - `EventLoopSteps` (`garcon_base::event_loop`) for an incremental I/O stream or passes that must touch loop-owned `Rc`/`RefCell` state: share one named instance across the consecutive passes. A pass of 50 ms or more is logged with its operation, and the runtime watchdog (`garcon_base::event_loop_stalls`) logs stalls of 250 ms or more.
-  - `tokio::task::spawn_blocking` for a bounded synchronous operating system, filesystem, or CPU call (`canonicalize`, a `which` probe on `PATH`, asset compression, a carryover page codec). Never detach a `spawn_blocking` task that holds a workspace or chat file handle across teardown or rename.
+  - `tokio::task::spawn_blocking` for a bounded synchronous operating system, filesystem, or CPU call (`canonicalize`, a `which` probe on `PATH`, asset compression). Never detach a `spawn_blocking` task that holds a workspace or chat file handle across teardown or rename.
 
 ## Ordering, Teardown And Custodial Safety
 

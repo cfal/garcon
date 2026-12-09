@@ -51,25 +51,6 @@ impl CodexNativeEvidence {
         )
         .await
     }
-
-    pub async fn load_legacy(
-        &self,
-        request: AgentNativeEvidenceRequest,
-    ) -> ExecutorResult<AgentNativeEvidenceSnapshot> {
-        check_aborted(&request.signal)?;
-        let reference = self.reference(&request.chat)?;
-        let path = self.resolve_path(&reference, &request.signal).await?;
-        Ok(AgentNativeEvidenceSnapshot {
-            messages: self
-                .history
-                .load(
-                    path.as_deref(),
-                    reference.agent_session_id.as_deref(),
-                    &request.signal,
-                )
-                .await?,
-        })
-    }
 }
 
 #[async_trait(?Send)]

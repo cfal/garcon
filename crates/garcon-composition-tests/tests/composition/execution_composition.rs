@@ -1,7 +1,6 @@
 use std::{path::Path, rc::Rc};
 
 use async_trait::async_trait;
-use futures::future::LocalBoxFuture;
 use garcon_base::{detached_failures::DetachedFailures, keyed_lock::KeyedLock, log::create_logger};
 use garcon_chats::agent_ownership_journal::{
     AgentOwnershipJournal, OwnershipAgent, OwnershipAgentDirectory, OwnershipJournalOptions,
@@ -12,12 +11,11 @@ use garcon_chats::{
         context::CreateCarriedContextInput,
         outcome::{CarryOverNotice, CarryOverOutcome},
     },
-    registry_contracts::{CarryOverSegmentRef, ChatRegistryEntry},
+    registry_contracts::ChatRegistryEntry,
     store::{ChatRegistry, ChatRegistryOptions, NewChatRegistryEntry},
 };
 use garcon_contract::{
     chat_id::parse_chat_id,
-    chat_types::ChatMessage,
     preambles::{ChatPreambleSelection, Preamble},
 };
 use garcon_controller::execution::{
@@ -25,7 +23,7 @@ use garcon_controller::execution::{
     ExecutionStartup, ExecutionStores, LocalExecutor,
 };
 use garcon_execution::{
-    agent_registry::{AdoptionChatRegistry, AdoptionIntegrations},
+    agent_registry::AdoptionChatRegistry,
     registered_input::InputPreambleSelection,
     runtime_router::LaunchContext,
     types::{ChatExecutionCommands, ExecutionOperationResult},
@@ -35,10 +33,9 @@ use garcon_interface::{
     producer::{AgentEstablishedSession, AgentProducerEvent},
 };
 use garcon_ledger::{
-    adoption::{CarryoverQuarantine, TranscriptAdoptionOptions, TranscriptFrozenHistory},
+    adoption::TranscriptAdoptionOptions,
     contracts::TranscriptViewId,
     service::TranscriptLedgerService,
-    sqlite_operations::LedgerResult,
     store::{InitializeViewInput, TranscriptLedgerStore},
 };
 use garcon_link::websocket_link::WebSocketLink;
@@ -51,7 +48,6 @@ use garcon_stores::{
 };
 use serde_json::json;
 use tokio::task::LocalSet;
-use tokio_util::sync::CancellationToken;
 
 use crate::managed_local::{EXECUTOR, ManagedLocalWorker, bind_link};
 
@@ -137,19 +133,6 @@ fn unexpected<T>() -> ExecutionOperationResult<T> {
 }
 
 struct Idle;
-
-impl TranscriptFrozenHistory<Vec<CarryOverSegmentRef>> for Idle {
-    fn revision(&self, _: &Vec<CarryOverSegmentRef>, _: Option<&CarryoverQuarantine>) -> String {
-        "synthetic".into()
-    }
-    fn load_all<'a>(
-        &'a self,
-        _: &'a Vec<CarryOverSegmentRef>,
-        _: CancellationToken,
-    ) -> LocalBoxFuture<'a, LedgerResult<Vec<ChatMessage>>> {
-        Box::pin(async { unexpected() })
-    }
-}
 
 impl OwnershipAgentDirectory for Idle {
     fn get(&self, _: &str, _: Option<&str>) -> Option<OwnershipAgent> {
@@ -286,8 +269,6 @@ async fn bind_stores(
     let adoption = Rc::new(ExecutionAdoption::new(TranscriptAdoptionOptions {
         store: ledger_store.clone(),
         registry: Rc::new(AdoptionChatRegistry::new(chats.clone())),
-        integrations: Rc::new(AdoptionIntegrations::new(foundation.directory.clone())),
-        frozen_history: fixture.clone(),
         on_adopted: None,
         logger: None,
         clock: None,

@@ -2,11 +2,8 @@ use std::rc::Rc;
 
 use garcon_base::{KeyedLock, detached_failures::DetachedFailures};
 use garcon_chats::{
-    agent_ownership_journal::AgentOwnershipJournal,
-    carryover::transcript_store::CarryOverTranscriptStore,
-    chat_transient_feed::ChatTransientFeedStore,
-    last_selected_chat_state::InMemoryLastSelectedChatState,
-    registry_contracts::CarryOverSegmentRef, store::ChatRegistry,
+    agent_ownership_journal::AgentOwnershipJournal, chat_transient_feed::ChatTransientFeedStore,
+    last_selected_chat_state::InMemoryLastSelectedChatState, store::ChatRegistry,
 };
 use garcon_execution::{
     agent_registry::AgentRegistry,
@@ -32,7 +29,6 @@ use garcon_http::{
 };
 use garcon_js::Clock;
 use garcon_ledger::{
-    adoption::TranscriptFrozenHistory,
     clear::{TranscriptClearOptions, TranscriptClearService},
     reload::{TranscriptReloadService, TranscriptReloadServiceOptions},
     service::TranscriptLedgerService,
@@ -145,7 +141,6 @@ pub(super) struct ChatReloadOptions {
     pub chats: Rc<ChatRegistry>,
     pub ledger: Rc<TranscriptLedgerService>,
     pub reader: Rc<TranscriptViewReader>,
-    pub carryover: Rc<CarryOverTranscriptStore>,
     pub adoption: Rc<dyn TranscriptViewAdoption>,
     pub directory: Rc<AgentDirectory>,
     pub registry: Rc<AgentRegistry>,
@@ -156,21 +151,17 @@ pub(super) struct ChatReloadOptions {
 }
 
 pub(super) fn chat_reload_handler(options: ChatReloadOptions) -> Rc<ChatReloadHandler> {
-    let reload =
-        TranscriptReloadService::<Vec<CarryOverSegmentRef>>::new(TranscriptReloadServiceOptions {
-            ledger: options.ledger,
-            adoption: options.adoption,
-            registry: Rc::new(TranscriptMutationRegistry::new(options.chats.clone())),
-            integrations: Rc::new(ReloadIntegrations::new(options.directory)),
-            execution: Rc::new(TranscriptMutationCoordinator::new(options.coordinator)),
-            reopen_producer: Rc::new(move |chat| options.registry.reopen_transcript_producer(chat)),
-            carryover_revision: Rc::new(move |segments, quarantine| {
-                TranscriptFrozenHistory::revision(options.carryover.as_ref(), segments, quarantine)
-            }),
-            chat_mutation_lock: options.chat_mutation_lock,
-            detached_failures: options.detached_failures,
-            clock: Some(options.clock),
-        });
+    let reload = TranscriptReloadService::new(TranscriptReloadServiceOptions {
+        ledger: options.ledger,
+        adoption: options.adoption,
+        registry: Rc::new(TranscriptMutationRegistry::new(options.chats.clone())),
+        integrations: Rc::new(ReloadIntegrations::new(options.directory)),
+        execution: Rc::new(TranscriptMutationCoordinator::new(options.coordinator)),
+        reopen_producer: Rc::new(move |chat| options.registry.reopen_transcript_producer(chat)),
+        chat_mutation_lock: options.chat_mutation_lock,
+        detached_failures: options.detached_failures,
+        clock: Some(options.clock),
+    });
     Rc::new(ChatReloadHandler::new(
         options.chats,
         Rc::new(reload),

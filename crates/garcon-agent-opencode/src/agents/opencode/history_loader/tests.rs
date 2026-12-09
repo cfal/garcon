@@ -116,7 +116,7 @@ async fn validates_the_directory_before_reading_native_messages() {
     );
 }
 
-async fn import_rejects_invalid_parts_before_retry(legacy: bool) {
+async fn import_rejects_invalid_parts_before_retry() {
     let signal = AbortSignal::new();
     let session = OpenCodeSdkResult::success(json!({"directory": "/repo/a/."}), 200);
     let invalid = [
@@ -175,11 +175,7 @@ async fn import_rejects_invalid_parts_before_retry(legacy: bool) {
     let reload = || async {
         let options = options(&signal);
         let clock = ManualClock::new(0);
-        if legacy {
-            load_legacy_open_code_chat_messages(Some("session"), &client, &options, clock).await
-        } else {
-            load_required_open_code_chat_messages(Some("session"), &client, &options, clock).await
-        }
+        load_required_open_code_chat_messages(Some("session"), &client, &options, clock).await
     };
     for (role, part) in &invalid {
         assert_eq!(
@@ -207,13 +203,8 @@ async fn import_rejects_invalid_parts_before_retry(legacy: bool) {
 }
 
 #[tokio::test]
-async fn rejects_invalid_stored_parts_and_recognized_content_payloads_before_retry() {
-    import_rejects_invalid_parts_before_retry(true).await;
-}
-
-#[tokio::test]
 async fn rejects_invalid_selected_parts_and_recognized_content_payloads_before_retry() {
-    import_rejects_invalid_parts_before_retry(false).await;
+    import_rejects_invalid_parts_before_retry().await;
 }
 
 async fn scoped_get_cancellation(response: ExecutorResult<OpenCodeSdkResult>) {
@@ -485,34 +476,6 @@ async fn returns_an_empty_transcript_on_sdk_failures() {
     assert_eq!(
         client.requests.borrow()[0].0,
         OpenCodeRequest::SessionMessages
-    );
-}
-
-#[tokio::test]
-async fn fails_legacy_import_for_a_recorded_session_the_provider_cannot_return() {
-    let client = Responses::new([
-        OpenCodeSdkResult::failure(json!({"name": "NotFoundError"}), 404),
-        OpenCodeSdkResult::success(json!({"directory": "/repo/a/elsewhere"}), 200),
-    ]);
-    let signal = AbortSignal::new();
-    let options = options(&signal);
-    let load = |id| load_legacy_open_code_chat_messages(id, &client, &options, ManualClock::new(0));
-    for _ in 0..2 {
-        assert!(
-            load(Some("session-1"))
-                .await
-                .unwrap_err()
-                .is::<OpenCodeTranscriptNotFoundError>()
-        );
-    }
-    assert!(load(None).await.unwrap().is_empty());
-    assert!(load(Some("")).await.unwrap().is_empty());
-    assert_eq!(
-        *client.requests.borrow(),
-        [
-            (OpenCodeRequest::SessionGet, scoped_parameters()),
-            (OpenCodeRequest::SessionGet, scoped_parameters()),
-        ]
     );
 }
 

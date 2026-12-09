@@ -238,6 +238,10 @@ describe('transcript notice contracts', () => {
       errorCode: 'CARRYOVER_PARSE_FAILED',
     });
     expect(parseTranscriptNoticeDetail({
+      type: 'history-not-imported',
+      ignored: 'not projected',
+    })).toEqual({ type: 'history-not-imported' });
+    expect(parseTranscriptNoticeDetail({
       type: 'chat-id-disclosure',
       delivery: 'queued',
     })).toEqual({ type: 'chat-id-disclosure' });

@@ -29,7 +29,6 @@ async fn codex_conforms_to_the_agent_integration_contract() {
             })
             .await
             .unwrap();
-            assert!(integration.legacy_history_import.is_some());
             assert!(integration.native_history_import.is_some());
             assert!(integration.native_activity.is_some());
             assert!(integration.native_sessions.is_some());

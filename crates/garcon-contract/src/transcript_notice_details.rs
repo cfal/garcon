@@ -89,6 +89,7 @@ pub enum TranscriptNoticeDetail {
         artifact_id: String,
         error_code: String,
     },
+    HistoryNotImported,
     HandoffSummary,
     PublicationGap,
     ChatIdDisclosure,
@@ -170,6 +171,10 @@ pub fn is_preamble_application_notice_detail(value: &Value) -> bool {
 
 pub fn is_preamble_selection_changed_notice_detail(value: &Value) -> bool {
     parse_preamble_references(value, "preamble-selection-changed", 0).is_some()
+}
+
+pub fn is_history_not_imported_notice_detail(value: &Value) -> bool {
+    has_type(value, "history-not-imported")
 }
 
 pub fn is_handoff_summary_notice_detail(value: &Value) -> bool {
@@ -289,6 +294,9 @@ pub fn parse_transcript_notice_detail(value: &Value) -> Option<TranscriptNoticeD
             artifact_id: value["artifactId"].as_str()?.to_owned(),
             error_code: value["errorCode"].as_str()?.to_owned(),
         });
+    }
+    if is_history_not_imported_notice_detail(value) {
+        return Some(HistoryNotImported);
     }
     if is_handoff_summary_notice_detail(value) {
         return Some(HandoffSummary);
