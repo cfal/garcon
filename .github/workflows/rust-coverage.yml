@@ -1,0 +1,89 @@
+name: Rust Coverage
+
+# Measures line, function, and region coverage of the Rust workspace's
+# production sources and publishes it per crate. Informational only: it runs
+# on main and on demand, and no branch requires it.
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+# A newer push waits for the running measurement instead of cancelling it, so
+# frequent merges cannot keep every run from finishing.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  rust-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      # Test files and test-only directories are not production source. Inline
+      # `mod tests` blocks cannot be excluded and count toward their file.
+      COVERAGE_IGNORE: '(^|/)tests?(/|\.rs$)|_tests\.rs$|/(benches|examples)/'
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: llvm-tools-preview
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-llvm-cov
+        run: cargo install --locked cargo-llvm-cov --version 0.9.4
+
+      - name: Install the shells the Shell suites run
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends zsh fish strace
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install pinned scripted CLI fixtures
+        run: bun install --cwd integration-tests --frozen-lockfile
+
+      # A failing test still leaves the coverage of the others to publish; the
+      # last step fails the job afterwards.
+      - name: Run the workspace tests with coverage
+        id: tests
+        continue-on-error: true
+        env:
+          GARCON_TEST_REQUIRE_ALL_SHELLS: "1"
+        run: cargo llvm-cov --locked --workspace --no-report --no-fail-fast
+
+      - name: Summarise coverage by crate
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/rust-coverage"
+          mkdir -p "$out"
+          cargo llvm-cov report --json --summary-only --ignore-filename-regex "$COVERAGE_IGNORE" --output-path "$out/coverage.json"
+          cargo llvm-cov report --lcov --ignore-filename-regex "$COVERAGE_IGNORE" --output-path "$out/lcov.info"
+          bun scripts/rust-coverage-summary.ts "$out/coverage.json" "$out/coverage-by-crate.md" "$out/coverage-by-crate.json"
+          cat "$out/coverage-by-crate.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Retain the coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-coverage-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rust-coverage
+          retention-days: 30
+
+      - name: Fail the job when a test failed
+        if: steps.tests.outcome == 'failure'
+        run: |
+          echo 'The coverage was published, but at least one test failed.' >&2
+          exit 1
