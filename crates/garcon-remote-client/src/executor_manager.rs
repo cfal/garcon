@@ -1,8 +1,10 @@
 //! Owns executor configuration, installed inventories, and reverse-call authority.
-//! Composition injects the already-started Local runtime, then installs the
-//! configuration guards and CLI dispatcher. Chat processing uses `is_reconnecting`;
-//! durable writers use `retain_references` through publication.
+//! Composition injects the already-started Local runtime or the link of a
+//! controller-managed Local worker, then installs the configuration guards and
+//! CLI dispatcher. Chat processing uses `is_reconnecting`; durable writers use
+//! `retain_references` through publication.
 
+mod local;
 mod remote;
 mod snapshot_wire;
 
@@ -58,6 +60,7 @@ use serde_json::Value;
 use tokio::sync::oneshot;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
+use self::local::LocalSlot;
 use crate::{
     directory::ExecutionIntegrationDirectory,
     executor_manager_ports::{
@@ -147,10 +150,8 @@ impl ManagedRemote {
 }
 
 pub struct ExecutorManager {
-    local: Option<Rc<dyn ExecutionRuntimeApi>>,
+    local: LocalSlot,
     pub config: Rc<ExecutorConfigStore>,
-    local_integrations: Integrations,
-    local_info: Option<ExecutorInfo>,
     remotes: RefCell<IndexMap<String, Rc<ManagedRemote>>>,
     socket_admission: Rc<ExecutorSocketAdmission>,
     changes: ListenerSet<ChangedListener>,
@@ -181,31 +182,30 @@ impl ExecutorManager {
                 return Err(error);
             }
         };
-        if let Err(error) = manager.apply_config().await {
-            manager.dispose().await?;
+        manager.apply_initial_config().await
+    }
+
+    async fn apply_initial_config(self: Rc<Self>) -> ExecutionOperationResult<Rc<Self>> {
+        if let Err(error) = self.apply_config().await {
+            self.dispose().await?;
             return Err(error);
         }
-        Ok(manager)
+        Ok(self)
     }
 
     async fn initialize(options: ExecutorManagerOptions) -> ExecutionOperationResult<Rc<Self>> {
-        let (local_info, local_integrations) = if let Some(local) = &options.local
-            && local.availability() == ExecutorAvailability::Ready
-        {
-            let info = local.get_info(None).await?;
-            let integrations = load_integrations(local.as_ref(), &info).await?;
-            (Some(info), integrations)
-        } else {
-            (None, Rc::default())
+        let described = match &options.local {
+            Some(local) if local.availability() == ExecutorAvailability::Ready => {
+                Some(describe_runtime(local.as_ref(), None).await?)
+            }
+            _ => None,
         };
         let manager = Rc::new_cyclic(|weak: &std::rc::Weak<Self>| {
             let owner = weak.clone();
             let config = options.config;
             Self {
-                local: options.local,
+                local: LocalSlot::in_process(options.local, described),
                 config,
-                local_info,
-                local_integrations,
                 remotes: RefCell::default(),
                 socket_admission: Rc::default(),
                 changes: ListenerSet::default(),
@@ -232,6 +232,7 @@ impl ExecutorManager {
                 logger: options.logger,
             }
         });
+        manager.observe_local();
         Ok(manager)
     }
 
@@ -252,11 +253,7 @@ impl ExecutorManager {
             return false;
         }
         if executor_id == LOCAL_EXECUTOR_ID {
-            return self.local_info.is_some()
-                && self
-                    .local
-                    .as_ref()
-                    .is_some_and(|local| local.availability() == ExecutorAvailability::Ready);
+            return self.local.is_ready();
         }
         self.entry(executor_id).is_some_and(|entry| {
             entry.config.borrow().enabled
@@ -267,18 +264,21 @@ impl ExecutorManager {
     }
 
     pub fn local_project_base_path(&self) -> Option<&str> {
-        self.local_info
-            .as_ref()
+        self.local
+            .project_base_path
+            .get()
             .filter(|_| self.is_ready(LOCAL_EXECUTOR_ID))
-            .map(|info| info.project_base_path.as_str())
+            .map(String::as_str)
     }
 
     pub fn is_reconnecting(&self, executor_id: &str) -> bool {
-        !self.disposed.get()
-            && self
-                .entry(executor_id)
+        let availability = if executor_id == LOCAL_EXECUTOR_ID {
+            self.local.availability()
+        } else {
+            self.entry(executor_id)
                 .and_then(|entry| entry.remote_availability())
-                == Some(ExecutorAvailability::Reconnecting)
+        };
+        !self.disposed.get() && availability == Some(ExecutorAvailability::Reconnecting)
     }
 
     pub fn ready_instance_id(&self, executor_id: &str) -> Result<String, DomainError> {
@@ -291,7 +291,9 @@ impl ExecutorManager {
     pub fn instance_id(&self, executor_id: &str) -> Result<String, DomainError> {
         self.require_executor(executor_id)?;
         let id = if executor_id == LOCAL_EXECUTOR_ID {
-            self.local_info
+            self.local
+                .info
+                .borrow()
                 .as_ref()
                 .map(|info| info.instance_id.clone())
         } else {
@@ -314,7 +316,7 @@ impl ExecutorManager {
             return Err(unavailable());
         }
         if executor_id == LOCAL_EXECUTOR_ID {
-            return self.local.clone().ok_or_else(unavailable);
+            return self.local.runtime().ok_or_else(unavailable);
         }
         self.entry(executor_id)
             .and_then(|entry| entry.executor.borrow().clone())
@@ -325,7 +327,12 @@ impl ExecutorManager {
     fn integrations(&self, executor_id: &str) -> Result<Integrations, DomainError> {
         self.require_executor(executor_id)?;
         if executor_id == LOCAL_EXECUTOR_ID {
-            return Ok(self.local_integrations.clone());
+            return self
+                .local
+                .integrations
+                .borrow()
+                .clone()
+                .ok_or_else(unavailable);
         }
         self.entry(executor_id)
             .and_then(|entry| entry.integrations.borrow().clone())
@@ -381,10 +388,11 @@ impl ExecutorManager {
     }
 
     pub fn list(&self) -> Vec<ExecutorSnapshot> {
-        let local_info = self
-            .local_info
+        let availability = self.snapshot_availability(LOCAL_EXECUTOR_ID);
+        let info = self.local.info.borrow();
+        let local_info = info
             .as_ref()
-            .filter(|_| self.is_ready(LOCAL_EXECUTOR_ID));
+            .filter(|_| availability != ExecutorSnapshotAvailability::Offline);
         let local = ExecutorSnapshot {
             id: LOCAL_EXECUTOR_ID.into(),
             label: LOCAL_EXECUTOR_LABEL.into(),
@@ -393,18 +401,24 @@ impl ExecutorManager {
             direction: None,
             allow_controller_cli: true,
             allow_executor_management: true,
-            availability: if local_info.is_some() {
-                ExecutorSnapshotAvailability::Ready
-            } else {
-                ExecutorSnapshotAvailability::Offline
-            },
+            availability,
             project_base_path: local_info.map(|info| info.project_base_path.clone()),
             instance_id: local_info.map(|info| info.instance_id.clone()),
             bulk: None,
-            last_error: local_info.is_none().then(|| ExecutorError {
-                code: AgentIntegrationErrorCode::UNAVAILABLE.as_str().into(),
-                message: "Local executor is unavailable".into(),
-            }),
+            last_error: match availability {
+                ExecutorSnapshotAvailability::Ready => None,
+                ExecutorSnapshotAvailability::Reconnecting => self.local.error.borrow().clone(),
+                ExecutorSnapshotAvailability::Offline => Some(
+                    self.local
+                        .error
+                        .borrow()
+                        .clone()
+                        .unwrap_or_else(|| ExecutorError {
+                            code: AgentIntegrationErrorCode::UNAVAILABLE.as_str().into(),
+                            message: "Local executor is unavailable".into(),
+                        }),
+                ),
+            },
             executor_services: ExecutorServices {
                 files: local_info.is_some(),
                 git: local_info.is_some(),
@@ -680,7 +694,8 @@ impl ExecutorManager {
                 .collect();
             join_all(remotes.iter().map(|executor| executor.dispose())).await;
             manager.remotes.borrow_mut().clear();
-            if let Some(local) = &manager.local {
+            manager.local.clear_subscriptions();
+            if let Some(local) = manager.local.runtime() {
                 local.dispose().await?;
             }
             manager.changes.clear();
@@ -711,11 +726,17 @@ impl ExecutorManager {
                 link.quiesce();
             }
         }
+        if let Some(link) = self.local.link() {
+            link.quiesce();
+        }
     }
 
     fn holds_calls(&self, executor_id: &str) -> bool {
         if self.disposed.get() || self.is_changing(executor_id) {
             return false;
+        }
+        if executor_id == LOCAL_EXECUTOR_ID {
+            return self.local.holds_calls();
         }
         self.entry(executor_id).is_some_and(|entry| {
             entry.config.borrow().enabled
@@ -739,8 +760,7 @@ impl ExecutorManager {
 
     fn known_integrations(&self, executor_id: &str) -> Option<Integrations> {
         if executor_id == LOCAL_EXECUTOR_ID {
-            self.local_info.as_ref()?;
-            return Some(self.local_integrations.clone());
+            return self.local.integrations.borrow().clone();
         }
         self.entry(executor_id)?.known_integrations.borrow().clone()
     }
@@ -817,6 +837,19 @@ impl ExecutionIntegrationDirectory for ExecutorManager {
     fn is_ready(&self, executor_id: &str) -> bool {
         Self::is_ready(self, executor_id)
     }
+}
+
+/// Reads runtime information and, unless already installed, the integration registry.
+async fn describe_runtime(
+    executor: &dyn ExecutionRuntimeApi,
+    installed: Option<Integrations>,
+) -> ExecutorResult<(ExecutorInfo, Integrations)> {
+    let info = executor.get_info(None).await?;
+    let integrations = match installed {
+        Some(integrations) => integrations,
+        None => load_integrations(executor, &info).await?,
+    };
+    Ok((info, integrations))
 }
 
 async fn load_integrations(

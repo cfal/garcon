@@ -667,6 +667,36 @@ impl ManagedRemoteExecutor for RemoteExecutorClient {
     fn on_bulk_changed(&self, listener: RemoteBulkListener) -> Subscription {
         self.bulk_listeners.subscribe_unique(listener)
     }
+
+    fn worker_process_exited(&self, expected_instance_id: Option<&str>) -> bool {
+        if self.availability() == ExecutorAvailability::Disposed
+            || expected_instance_id
+                .is_some_and(|expected| self.instance_id.borrow().as_deref() != Some(expected))
+        {
+            return false;
+        }
+        // A later report for the same process finds no installed instance and
+        // leaves a replacement's installation alone.
+        self.instance_id.take();
+        // Dropping the candidate fences an installation still in flight and
+        // keeps the closing session from entering the reconnect grace.
+        let connection = self.connection.take();
+        self.terminals.disconnect();
+        self.sessions.set_backing(RpcLane::Primary, None);
+        self.sessions.set_backing(RpcLane::Bulk, None);
+        if let Some(connection) = connection {
+            // The link fences bulk with its primary; journaled calls on both
+            // lanes park as the sessions close and are rejected below.
+            connection
+                .primary
+                .transport
+                .close(Some(Rc::new(std::io::Error::other(
+                    "Executor worker process exited",
+                ))));
+        }
+        self.abandon_bindings();
+        true
+    }
 }
 
 #[async_trait(?Send)]
