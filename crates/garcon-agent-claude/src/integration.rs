@@ -19,7 +19,6 @@ use garcon_agents_common::{
         process_exit_fence::UnconfirmedProcessExit,
     },
     logging::scoped_agent_logger::create_scoped_agent_logger,
-    migration::version_1_record_migration::Version1RecordMigration,
     native_session::{
         evidence_source::{
             AgentNativeEvidenceRequest, AgentNativeEvidenceSnapshot, AgentNativeEvidenceSource,
@@ -245,7 +244,6 @@ impl AgentIntegrationClass for ClaudeAgentIntegration {
                     .boxed_local()
                 }
             })),
-            migrate_owned_storage: None,
         }));
 
         AgentIntegration {
@@ -260,13 +258,8 @@ impl AgentIntegrationClass for ClaudeAgentIntegration {
             producers: producer.clone(),
             permissions: producer.clone(),
             catalog: Rc::new(claude_catalog(host.logger.clone())),
-            settings: settings.clone(),
+            settings,
             lifecycle,
-            migration: Rc::new(Version1RecordMigration {
-                settings,
-                native_sessions: Some(PathNativeSessionCodec::new("claude")),
-                translate_model: None,
-            }),
             auth: Some(Rc::new(ClaudeAuth {
                 config: config.clone(),
                 login,

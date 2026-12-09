@@ -95,7 +95,6 @@ impl RemoteAgentIntegration {
             sessions,
             producers: producers.clone(),
             settings,
-            migrated: Cell::new(false),
             started: Cell::new(false),
         });
         let manifest = &state.manifest;
@@ -122,7 +121,6 @@ impl RemoteAgentIntegration {
             catalog: state.clone(),
             settings: state.clone(),
             lifecycle: state.clone(),
-            migration: state.clone(),
             readiness: facet!("readiness", AgentReadiness),
             auth: capability("auth")
                 .then(|| Rc::new(RemoteAuth(state.clone())) as Rc<dyn AgentAuth>),
@@ -169,15 +167,6 @@ impl RemoteAgentIntegration {
     ) -> Result<(), SessionError> {
         let rpc = &backing.rpc;
         let id = self.state.id();
-        if initial || self.state.migrated.get() {
-            rpc.call(
-                id,
-                method::LIFECYCLE_MIGRATE_OWNED_STORAGE,
-                Opaque::from_value(Value::Null),
-                RpcCallOptions::default(),
-            )
-            .await?;
-        }
         if initial || self.state.started.get() {
             rpc.call(
                 id,
@@ -188,7 +177,6 @@ impl RemoteAgentIntegration {
             .await?;
         }
         if initial {
-            self.state.migrated.set(true);
             self.state.started.set(true);
         }
         Ok(())
@@ -216,7 +204,6 @@ struct RemoteFacetClient {
     sessions: Rc<RemoteSessions>,
     producers: Rc<RemoteProducers>,
     settings: VersionedSettings,
-    migrated: Cell<bool>,
     started: Cell<bool>,
 }
 
@@ -450,53 +437,6 @@ impl AgentLifecycle for RemoteFacetClient {
     async fn stop(&self) -> ExecutorResult<()> {
         self.started.set(false);
         self.call(method::LIFECYCLE_STOP, (), None).await
-    }
-
-    async fn migrate_owned_storage(&self) -> ExecutorResult<()> {
-        if !self.migrated.get() {
-            self.call::<()>(method::LIFECYCLE_MIGRATE_OWNED_STORAGE, (), None)
-                .await?;
-            self.migrated.set(true);
-        }
-        Ok(())
-    }
-}
-
-#[async_trait(?Send)]
-impl AgentMigration for RemoteFacetClient {
-    async fn translate_legacy_model(
-        &self,
-        request: AgentTranslateLegacyModelRequest,
-    ) -> ExecutorResult<String> {
-        let options = with_signal(request.signal.clone());
-        self.call(method::MIGRATION_TRANSLATE_LEGACY_MODEL, request, options)
-            .await
-    }
-
-    async fn translate_legacy_native_session(
-        &self,
-        request: AgentTranslateLegacyNativeSessionRequest,
-    ) -> ExecutorResult<Option<AgentNativeSessionRef>> {
-        let options = with_signal(request.signal.clone());
-        self.call(
-            method::MIGRATION_TRANSLATE_LEGACY_NATIVE_SESSION,
-            request,
-            options,
-        )
-        .await
-    }
-
-    async fn translate_legacy_settings(
-        &self,
-        request: AgentTranslateLegacySettingsRequest,
-    ) -> ExecutorResult<Option<AgentSettingsEnvelope>> {
-        let options = with_signal(request.signal.clone());
-        self.call(
-            method::MIGRATION_TRANSLATE_LEGACY_SETTINGS,
-            request,
-            options,
-        )
-        .await
     }
 }
 

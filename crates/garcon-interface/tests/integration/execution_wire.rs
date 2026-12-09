@@ -20,7 +20,7 @@ fn fixtures() -> &'static [String] {
     FIXTURES.get_or_init(|| {
         let fixtures = include_str!("../fixtures/execution-wire.jsonl");
         let lines: Vec<_> = fixtures.lines().map(str::to_owned).collect();
-        assert_eq!(lines.len(), 35);
+        assert_eq!(lines.len(), 31);
         lines
     })
 }
@@ -93,7 +93,7 @@ fn transcript_dtos_round_trip_bun_json() {
     let lines = fixtures();
     let raw = r#"{"ownerId":"codex","schemaVersion":1,"value":{"10":10,"2":2,"n":1.0,"big":9007199254740993,"exp21":1e21,"zero":-0}}"#;
     let native_session = from_str::<AgentNativeSessionRef>(raw).unwrap();
-    assert_eq!(serde_json::to_string(&native_session).unwrap(), lines[34]);
+    assert_eq!(serde_json::to_string(&native_session).unwrap(), lines[30]);
     round_trip::<AgentTranscriptSourceLocation>(&lines[11]);
 }
 
@@ -109,22 +109,17 @@ fn service_dtos_round_trip_bun_json() {
     catalog.dispatch_deadline = Some(456.0);
     assert_eq!(serde_json::to_string(&catalog).unwrap(), lines[15]);
     round_trip::<AgentCatalogSnapshot>(&lines[16]);
-    round_trip::<AgentTranslateLegacyModelRequest>(&lines[17]);
-    round_trip::<AgentTranslateLegacyNativeSessionRequest>(&lines[18]);
-    for request in &lines[19..21] {
-        round_trip::<AgentTranslateLegacySettingsRequest>(request);
-    }
-    round_trip::<AgentAuthStatus>(&lines[21]);
-    round_trip::<AgentAuthLoginLaunchResult>(&lines[22]);
-    round_trip::<AgentAuthLoginCompleteResult>(&lines[23]);
-    round_trip::<AgentAuthLoginStatus>(&lines[24]);
-    round_trip::<Vec<SlashCommand>>(&lines[25]);
-    round_trip::<AgentSteerTargetRequest>(&lines[26]);
-    round_trip::<Option<AgentSteerTarget>>(&lines[27]);
-    round_trip::<AgentSteerRequest>(&lines[28]);
-    for reply in &lines[29..32] {
+    round_trip::<AgentAuthStatus>(&lines[17]);
+    round_trip::<AgentAuthLoginLaunchResult>(&lines[18]);
+    round_trip::<AgentAuthLoginCompleteResult>(&lines[19]);
+    round_trip::<AgentAuthLoginStatus>(&lines[20]);
+    round_trip::<Vec<SlashCommand>>(&lines[21]);
+    round_trip::<AgentSteerTargetRequest>(&lines[22]);
+    round_trip::<Option<AgentSteerTarget>>(&lines[23]);
+    round_trip::<AgentSteerRequest>(&lines[24]);
+    for reply in &lines[25..28] {
         round_trip::<AgentSteerResult>(reply);
     }
-    round_trip::<AgentEndpointSelection>(&lines[32]);
-    round_trip::<AgentSingleQueryRequest>(&lines[33]);
+    round_trip::<AgentEndpointSelection>(&lines[28]);
+    round_trip::<AgentSingleQueryRequest>(&lines[29]);
 }

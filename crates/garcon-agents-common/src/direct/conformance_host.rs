@@ -6,12 +6,11 @@ use async_trait::async_trait;
 use garcon_interface::{
     host::{
         AgentApiProviderReader, AgentEnvironmentReader, AgentHost, AgentLegacyDirectoryClaim,
-        AgentLogger, AgentMigrationCommit, AgentMigrationStore, AgentResolveCredentialRequest,
-        AgentResolvedCredential, AgentScopedStorage,
+        AgentLogger, AgentResolveCredentialRequest, AgentResolvedCredential, AgentScopedStorage,
     },
     resources::{AgentResourceScope, ExecutorResult},
 };
-use garcon_js::{Number, json::Opaque};
+use garcon_js::json::Opaque;
 use indexmap::IndexMap;
 
 struct Host(String);
@@ -50,19 +49,6 @@ impl AgentScopedStorage for Host {
 }
 
 #[async_trait(?Send)]
-impl AgentMigrationStore for Host {
-    async fn get_version(&self) -> ExecutorResult<Number> {
-        Ok(Number(0.0))
-    }
-    async fn read(&self, _: &str) -> ExecutorResult<Option<Opaque>> {
-        Ok(None)
-    }
-    async fn commit(&self, _: AgentMigrationCommit) -> ExecutorResult<()> {
-        Err("Direct has no migration commit".into())
-    }
-}
-
-#[async_trait(?Send)]
 impl AgentApiProviderReader for Host {
     async fn resolve_credential(
         &self,
@@ -83,7 +69,6 @@ pub fn conformance_host(agent_id: &str, root: &Path) -> ExecutorResult<AgentHost
             instance_id: "synthetic-instance".into(),
             integration_id: agent_id.into(),
         },
-        migrations: test.clone(),
         logger: test.clone(),
         storage: test.clone(),
         environment: test.clone(),

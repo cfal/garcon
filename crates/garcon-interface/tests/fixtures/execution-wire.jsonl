@@ -15,10 +15,6 @@ null
 {"ready":false,"reason":"Synthetic unavailability"}
 {"strict":true,"requireNativeDiscovery":true}
 {"models":[{"value":"fixture-model","label":"Fixture model","supportsImages":false}],"defaultModel":"fixture-model","requiresStrictModelDiscovery":false,"generation":{"priority":2,"model":"fixture-model"}}
-{"scope":{"kind":"chat","recordId":"fixture-chat","selectedAgentId":"codex"},"model":"legacy-model"}
-{"chatId":"fixture-chat","projectPath":"/work/repo","model":"fixture-model","agentSessionId":null,"legacyNativePath":"/work/fixture-history","legacyValues":{"fixture":{"2":2,"10":10,"n":1,"big":9007199254740992,"exp21":1e+21,"zero":0}}}
-{"scope":{"kind":"chat","recordId":"fixture-chat","selectedAgentId":"codex"},"legacyValues":{"fixture":{"2":2,"10":10,"n":1,"big":9007199254740992,"exp21":1e+21,"zero":0}}}
-{"scope":{"kind":"execution-defaults","recordId":"global","selectedAgentId":null},"legacyValues":{"fixture":{"2":2,"10":10,"n":1,"big":9007199254740992,"exp21":1e+21,"zero":0}}}
 {"authenticated":true,"canReauth":false,"label":"Fixture login","source":"cli"}
 {"launched":true,"alreadyRunning":false,"sessionId":"login-fixture","deviceAuth":{"url":"https://example.invalid","needsCode":true}}
 {"submitted":true,"sessionId":"login-fixture"}

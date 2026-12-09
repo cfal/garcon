@@ -1133,11 +1133,6 @@ mod tests {
 
     #[async_trait(?Send)]
     impl AgentLifecycle for ObservedLifecycle {
-        async fn migrate_owned_storage(&self) -> ExecutorResult<()> {
-            self.events.borrow_mut().push((self.id.clone(), "migrate"));
-            self.delegate.migrate_owned_storage().await
-        }
-
         async fn start(&self) -> ExecutorResult<()> {
             tokio::task::yield_now().await;
             self.events.borrow_mut().push((self.id.clone(), "start"));
@@ -1199,9 +1194,7 @@ mod tests {
                 .unwrap();
                 let expected = roster
                     .iter()
-                    .flat_map(|class| {
-                        ["migrate", "start"].map(|event| (class.integration_id().to_owned(), event))
-                    })
+                    .map(|class| (class.integration_id().to_owned(), "start"))
                     .collect::<Vec<_>>();
                 assert_eq!(*events.borrow(), expected);
                 let api = executor.api();
@@ -1303,9 +1296,7 @@ mod tests {
                 assert_eq!(
                     *events.borrow(),
                     [
-                        (first.integration_id().into(), "migrate"),
                         (first.integration_id().into(), "start"),
-                        (second.integration_id().into(), "migrate"),
                         (second.integration_id().into(), "start"),
                         (first.integration_id().into(), "stop"),
                     ]

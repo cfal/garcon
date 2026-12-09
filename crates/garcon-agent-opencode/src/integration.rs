@@ -14,7 +14,6 @@ use garcon_agents_common::{
         runtime_events::{RuntimeSteerRequest, RuntimeSteerTarget},
     },
     logging::scoped_agent_logger::create_scoped_agent_logger,
-    migration::version_1_record_migration::Version1RecordMigration,
     native_session::{
         evidence_source::{
             AgentNativeEvidenceRequest, AgentNativeEvidenceSnapshot, AgentNativeEvidenceSource,
@@ -183,11 +182,6 @@ fn create_integration(host: AgentHost) -> AgentIntegration {
         })),
     };
     let lifecycle = create_lifecycle(runtime.clone());
-    let migration = Version1RecordMigration {
-        settings: settings.clone(),
-        native_sessions: Some(PathNativeSessionCodec::new("opencode")),
-        translate_model: None,
-    };
     let legacy_history_import = create_history_import({
         let native = native.clone();
         async move |request| {
@@ -220,7 +214,6 @@ fn create_integration(host: AgentHost) -> AgentIntegration {
         catalog: Rc::new(catalog),
         settings,
         lifecycle: Rc::new(lifecycle),
-        migration: Rc::new(migration),
         readiness: None,
         auth: Some(Rc::new(Auth(runtime.clone()))),
         commands: None,
@@ -282,10 +275,6 @@ impl AgentLifecycle for OpenCodeLifecycle {
         if self.active.replace(false) || self.runtime.has_server_work() {
             self.runtime.shutdown().await;
         }
-        Ok(())
-    }
-
-    async fn migrate_owned_storage(&self) -> ExecutorResult<()> {
         Ok(())
     }
 }

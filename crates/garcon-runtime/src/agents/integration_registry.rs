@@ -151,6 +151,8 @@ impl IntegrationRegistry {
                 let result =
                     contain_lifecycle("integration_registry.start_all", start_all(integrations))
                         .await;
+                // Concurrent callers share even a startup that settled without suspending.
+                microtask_hop().await;
                 test_fault::maybe_panic("integration_registry.settle");
                 lifecycle.borrow_mut().started = result.is_ok();
                 result
@@ -253,12 +255,10 @@ async fn contain_lifecycle<T>(
 async fn start_all(integrations: Vec<Rc<AgentIntegration>>) -> ExecutorResult<()> {
     let mut started = Vec::new();
     for integration in integrations {
-        let result = contain_lifecycle("integration_registry.start_provider", async {
-            let migration = integration.lifecycle.migrate_owned_storage().await;
-            microtask_hop().await;
-            migration?;
-            integration.lifecycle.start().await
-        })
+        let result = contain_lifecycle(
+            "integration_registry.start_provider",
+            integration.lifecycle.start(),
+        )
         .await;
         if let Err(cause) = result {
             let mut rollback = stop_in_reverse(&started).await;
