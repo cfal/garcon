@@ -88,7 +88,7 @@ impl CronRuntime for TokioCronRuntime {
 }
 
 pub fn cron_expression_for_utc_instant(iso: &str) -> String {
-    let iso = date_parse(iso).and_then(|millis| to_iso_string(millis).ok());
+    let iso = parse_iso_timestamp(iso).and_then(|millis| to_iso_string(millis).ok());
     let Some((date, time)) = iso.as_deref().and_then(|iso| iso.split_once('T')) else {
         return "NaN NaN NaN NaN *".into();
     };
@@ -117,7 +117,7 @@ impl ScheduledPromptScheduler {
         }
         self.stop_job(&prompt.id);
         let expected_at = next_run_at(&prompt.schedule).to_owned();
-        let expected_ms = date_parse(&expected_at).ok_or(InvalidTimeValue)?;
+        let expected_ms = parse_iso_timestamp(&expected_at).ok_or(InvalidTimeValue)?;
         let id = Rc::new(());
         let callback_id = Rc::clone(&id);
         let scheduler = Rc::downgrade(self);

@@ -884,7 +884,7 @@ async fn replay_backlog(bounded_retention: bool) {
             };
             (replacement.id.clone(), indices)
         };
-        let (replacement, indices) = if !bounded_retention && !cfg!(debug_assertions) {
+        let (replacement, indices) = if !bounded_retention && !garcon_base::UNOPTIMIZED_BUILD {
             // The reference allows 30 seconds for the replay to drain.
             tokio::time::timeout(Duration::from_secs(30), replay)
                 .await

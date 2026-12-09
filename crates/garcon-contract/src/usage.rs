@@ -4,8 +4,8 @@ use std::sync::LazyLock;
 
 use garcon_js::{
     Number,
-    clock::{InvalidTimeValue, to_iso_string},
-    date_parse::{IntlTimeZone, InvalidCalendarInstant, InvalidTimeZone, date_parse},
+    clock::{InvalidTimeValue, parse_iso_timestamp, to_iso_string},
+    date_parse::{IntlTimeZone, InvalidCalendarInstant, InvalidTimeZone},
     is_safe_integer,
     json::as_number,
     math_round, utf16,
@@ -155,7 +155,7 @@ pub fn is_usage_window_days(value: &Value) -> bool {
 }
 
 fn day_start(value: &str) -> Option<i64> {
-    date_parse(&format!("{value}T00:00:00Z"))
+    parse_iso_timestamp(&format!("{value}T00:00:00Z"))
 }
 
 fn utc_day(epoch_ms: i64) -> Result<String, InvalidTimeValue> {
@@ -394,7 +394,7 @@ pub fn parse_usage_summary(value: &Value) -> Option<UsageSummary> {
     let request = parse_usage_read_request(value)?;
     let executor_id = raw.get("executorId")?.as_str()?.to_owned();
     let read_at = raw.get("readAt")?.as_str()?.to_owned();
-    date_parse(&read_at)?;
+    parse_iso_timestamp(&read_at)?;
     let pricing_as_of = raw.get("pricingAsOf")?;
     let pricing_as_of = if pricing_as_of.is_null() {
         None

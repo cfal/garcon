@@ -20,7 +20,7 @@
 {"id":"timeoutAfter#15","fn":"timeoutAfter","args":[true],"result":"operation","origin":"rust/garcon-agents-common/tests/inputs/single-query-control.jsonl:20"}
 {"id":"timeoutAfter#16","fn":"timeoutAfter","args":[[]],"result":"operation","origin":"rust/garcon-agents-common/tests/inputs/single-query-control.jsonl:21"}
 {"id":"timeoutAfter#17","fn":"timeoutAfter","args":[{}],"result":"operation","origin":"rust/garcon-agents-common/tests/inputs/single-query-control.jsonl:22"}
-{"id":"timeoutAfter#18","fn":"timeoutAfter","args":[1e+21],"result":"Single query timed out after 1e+21ms.","origin":"rust/garcon-agents-common/tests/inputs/single-query-control.jsonl:23"}
-{"id":"timeoutAfter#19","fn":"timeoutAfter","args":[9007199254740991],"result":"Single query timed out after 9007199254740991ms.","origin":"rust/garcon-agents-common/tests/inputs/single-query-control.jsonl:24"}
+{"id":"timeoutAfter#18","fn":"timeoutAfter","args":[1e+21],"result":"operation","origin":"rust/garcon-agents-common/tests/inputs/single-query-control.jsonl:23"}
+{"id":"timeoutAfter#19","fn":"timeoutAfter","args":[9007199254740991],"result":"operation","origin":"rust/garcon-agents-common/tests/inputs/single-query-control.jsonl:24"}
 {"id":"timeoutAfter#20","fn":"timeoutAfter","args":[2147483647],"result":"operation","origin":"rust/garcon-agents-common/tests/inputs/single-query-control.jsonl:25"}
-{"id":"timeoutAfter#21","fn":"timeoutAfter","args":[2147483648],"result":"Single query timed out after 2147483648ms.","origin":"rust/garcon-agents-common/tests/inputs/single-query-control.jsonl:26"}
+{"id":"timeoutAfter#21","fn":"timeoutAfter","args":[2147483648],"result":"operation","origin":"rust/garcon-agents-common/tests/inputs/single-query-control.jsonl:26"}

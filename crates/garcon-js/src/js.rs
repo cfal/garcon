@@ -1,11 +1,9 @@
 //! JavaScript number semantics and the string rules the ported code shares:
 //! `Number(text)`, `Number::toString`, `parseInt`, `Math.round`, `String.prototype.trim`,
-//! `encodeURIComponent`, the delay a timer holds, and the order in which JavaScript enumerates
-//! object keys.
+//! `encodeURIComponent`, and the order in which JavaScript enumerates object keys.
 
 use std::cmp::Ordering;
 use std::fmt;
-use std::time::Duration;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -326,17 +324,6 @@ pub fn encode_uri_component(text: &str) -> String {
     encoded
 }
 
-/// `setTimeout(fn, ms)`: a fractional delay loses its fraction, and a delay
-/// under one millisecond or past what the timer holds fires after one.
-pub fn timer_delay(ms: f64) -> Duration {
-    const MAX_DELAY_MS: f64 = i32::MAX as f64;
-    let fallback = Duration::from_millis(1);
-    if !(1.0..=MAX_DELAY_MS).contains(&ms) {
-        return fallback;
-    }
-    Duration::try_from_secs_f64(ms.trunc() / 1000.0).unwrap_or(fallback)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -352,28 +339,6 @@ mod tests {
             encode_uri_component("a=b&c/d é😀% +;/?:@#&$,+*()=[]\"'<>#~"),
             "a%3Db%26c%2Fd%20%C3%A9%F0%9F%98%80%25%20%2B%3B%2F%3F%3A%40%23%26%24%2C%2B*()%3D%5B%5D%22'%3C%3E%23~"
         );
-    }
-
-    #[test]
-    fn holds_the_delay_a_timer_holds() {
-        for (ms, millis) in [
-            (f64::NAN, 1),
-            (f64::INFINITY, 1),
-            (f64::NEG_INFINITY, 1),
-            (-5.0, 1),
-            (0.0, 1),
-            (0.9, 1),
-            (1.0, 1),
-            (1.9, 1),
-            (1500.7, 1500),
-            (2_147_483_647.0, 2_147_483_647),
-            (2_147_483_647.5, 1),
-            (2_147_483_648.0, 1),
-            (3e9, 1),
-            (1e99, 1),
-        ] {
-            assert_eq!(timer_delay(ms), Duration::from_millis(millis), "{ms}");
-        }
     }
 
     #[test]

@@ -390,10 +390,10 @@ pub(super) async fn received(inbox: &Inbox, count: usize) -> Vec<NoiseMessage> {
     received_within(inbox, count, 5_000).await
 }
 
-/// Preserves the oracle's I/O deadlines in release builds. Unoptimized
+/// Preserves the oracle's I/O deadlines in optimized builds. Unoptimized
 /// RustCrypto can spend several seconds per 16 MiB encryption or decryption.
 pub(super) fn large_exchange_ms(oracle_ms: u64) -> u64 {
-    if cfg!(debug_assertions) {
+    if garcon_base::UNOPTIMIZED_BUILD {
         30_000
     } else {
         oracle_ms

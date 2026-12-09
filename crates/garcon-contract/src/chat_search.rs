@@ -3,8 +3,11 @@
 use std::collections::{HashSet, VecDeque};
 
 use garcon_js::{
-    Number, clock::to_iso_string, date_parse::date_parse, is_safe_integer, json::as_number, trim,
-    unicode, utf16,
+    Number,
+    clock::{parse_iso_timestamp, to_iso_string},
+    is_safe_integer,
+    json::as_number,
+    trim, unicode, utf16,
 };
 use icu_normalizer::DecomposingNormalizer;
 use indexmap::IndexMap;
@@ -873,7 +876,11 @@ fn parse_status_fields(value: &Value) -> Option<TranscriptSearchStatusV1> {
             .map(str::to_owned)
     })?;
     let updated_at = value["updatedAt"].as_str()?;
-    if to_iso_string(date_parse(updated_at)?).ok().as_deref() != Some(updated_at) {
+    if to_iso_string(parse_iso_timestamp(updated_at)?)
+        .ok()
+        .as_deref()
+        != Some(updated_at)
+    {
         return None;
     }
     Some(TranscriptSearchStatusV1 {

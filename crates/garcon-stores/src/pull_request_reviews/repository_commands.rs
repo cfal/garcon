@@ -7,7 +7,7 @@ use garcon_contract::{
         PullRequestReviewRepositoryInput, PullRequestReviewScan,
     },
 };
-use garcon_js::{clock::to_iso_string, date_parse::date_parse};
+use garcon_js::clock::{parse_iso_timestamp, to_iso_string};
 
 use super::{
     database::ReferenceDelta,
@@ -63,7 +63,7 @@ impl PullRequestReviewStore {
         {
             self.require_no_unsettled_post(&update.id, update.posting)?;
         }
-        let newer_than = date_parse(&current.updated_at)
+        let newer_than = parse_iso_timestamp(&current.updated_at)
             .ok_or("Invalid time value")?
             .saturating_add(1);
         let next = StoredRepository {
