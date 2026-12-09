@@ -394,3 +394,28 @@ async fn close_signals_the_active_thread_and_rejects_queued_and_new_jobs() {
     assert_eq!(echoes.load(Ordering::SeqCst), 0);
     release.send(()).unwrap();
 }
+
+#[tokio::test]
+async fn dropping_the_worker_on_the_loop_does_not_wait_for_a_busy_handler() {
+    let HeldWorker {
+        worker,
+        started,
+        release,
+        ..
+    } = held_worker();
+    let mut active = Box::pin(worker.run(Request::Hold, vec![], None));
+    assert!(futures::poll!(&mut active).is_pending());
+    tokio::time::timeout(LIMIT, started).await.unwrap().unwrap();
+    drop(active);
+
+    tokio::task::LocalSet::new()
+        .run_until(async move { drop(worker) })
+        .await;
+
+    // The handler holds the receiver until it returns, so a drop that joined
+    // the thread would have left nothing to receive the release.
+    assert!(
+        release.send(()).is_ok(),
+        "dropping the worker waited for its busy handler"
+    );
+}
