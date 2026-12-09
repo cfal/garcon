@@ -27,8 +27,10 @@ garcon-ipc.workspace = true
 garcon-js.workspace = true
 garcon-ledger.workspace = true
 garcon-link.workspace = true
+garcon-outbound.workspace = true
 garcon-remote-client.workspace = true
 garcon-stores.workspace = true
+getrandom = "0.4"
 http = "1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
@@ -38,6 +40,7 @@ regex = "1"
 serde.workspace = true
 serde_json.workspace = true
 sha1 = "0.10"
+sha2.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 tokio-util = { workspace = true, features = ["io", "rt"] }

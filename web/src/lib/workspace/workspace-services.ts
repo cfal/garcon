@@ -49,6 +49,7 @@ import { WorkspaceTransitionArbiter } from './workspace-transition-arbiter.js';
 import { WorkspaceWindowDndController } from './window-dnd.svelte.js';
 import { WorkspaceHostGeometryState } from './workspace-host-geometry.svelte.js';
 import { ProjectResolutionStore } from './project-resolution-store.svelte.js';
+import { LinuxVmController } from '$lib/linux-vm/session/linux-vm-controller.svelte.js';
 import {
 	floorWorkspacePixels,
 	resolveWorkspacePartitionRatioBounds,
@@ -347,6 +348,14 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		projectSelection,
 		executors: deps.executors,
 		createTickets: () => new TicketsController({ invalidations: deps.ticketsInvalidations }),
+		createLinuxVm: () =>
+			new LinuxVmController({
+				executors: {
+					networkProxyAvailable: (executorId) => deps.executors.networkProxyAvailable(executorId),
+					label: (executorId) => deps.executors.label(executorId),
+				},
+				theme: terminals.consoleTheme,
+			}),
 		createChatBoard: () =>
 			new ChatBoardController({
 				api: chatBoardApi,

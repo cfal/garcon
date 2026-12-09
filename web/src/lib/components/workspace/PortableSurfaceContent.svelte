@@ -33,6 +33,9 @@
 	);
 	const ticketsRenderer = lazyRenderer(() => import('$lib/components/tickets/TicketsPanel.svelte'));
 	const usageRenderer = lazyRenderer(() => import('$lib/components/usage/UsagePanel.svelte'));
+	const linuxVmRenderer = lazyRenderer(
+		() => import('$lib/components/linux-vm/LinuxVmPanel.svelte'),
+	);
 </script>
 
 <script lang="ts">
@@ -225,6 +228,11 @@
 		{@const controller = singletonSurfaces.usage()}
 		{#await usageRenderer() then UsagePanel}
 			<UsagePanel {controller} {presentation} />
+		{/await}
+	{:else if surface.type === 'singleton' && surface.kind === 'linux-vm'}
+		{@const controller = singletonSurfaces.linuxVm()}
+		{#await linuxVmRenderer() then LinuxVmPanel}
+			<LinuxVmPanel {controller} {presentation} />
 		{/await}
 	{:else if surface.type === 'singleton' && surface.kind === 'chat-board'}
 		{@const controller = singletonSurfaces.chatBoard()}

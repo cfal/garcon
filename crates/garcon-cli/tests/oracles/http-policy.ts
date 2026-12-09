@@ -93,7 +93,7 @@ const searchStatus = { version: 1, phase: 'ready', chats: { total: 2, indexed: 1
 const executor = { id: executorId, label: 'Synthetic', enabled: true, kind: 'remote', direction: 'executor-connects',
   allowExecutorManagement: false, allowControllerCli: false, instanceId: 'synthetic-worker', availability: 'ready',
   bulk: { availability: 'ready', lastError: null }, projectBasePath: null, lastError: null,
-  executorServices: { files: true, git: false, gh: false, terminals: true, directoryCreation: false } };
+  executorServices: { files: true, git: false, gh: false, terminals: true, directoryCreation: false, networkProxy: false } };
 
 let mode = 'proxy';
 type TargetRequest = {

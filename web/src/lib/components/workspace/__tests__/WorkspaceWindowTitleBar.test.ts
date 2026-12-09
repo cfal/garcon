@@ -1597,6 +1597,7 @@ describe('WorkspaceWindowTitleBar', () => {
 			m.workspace_open_surface({ surface: m.workspace_surface_usage() }),
 			m.workspace_chat_views(),
 			m.workspace_github_views(),
+			m.workspace_open_surface({ surface: m.workspace_surface_linux_vm() }),
 			m.workspace_new_terminal(),
 		];
 
@@ -1637,7 +1638,7 @@ describe('WorkspaceWindowTitleBar', () => {
 		await waitFor(() =>
 			expect(
 				rendered.container.querySelectorAll('[data-workspace-window-add-inline]'),
-			).toHaveLength(7),
+			).toHaveLength(8),
 		);
 		expect(screen.queryByRole('button', { name: m.workspace_add_to_window() })).toBeNull();
 
@@ -1791,7 +1792,7 @@ describe('WorkspaceWindowTitleBar', () => {
 		await waitFor(() =>
 			expect(
 				rendered.container.querySelectorAll('[data-workspace-window-add-inline]'),
-			).toHaveLength(6),
+			).toHaveLength(7),
 		);
 		expect(screen.queryByRole('button', { name: m.workspace_add_to_window() })).toBeNull();
 		const trigger = screen.getByRole('button', { name: m.workspace_terminal_actions() });
@@ -1863,6 +1864,7 @@ describe('WorkspaceWindowTitleBar', () => {
 			'chat-canvas',
 			'chat-board',
 			'usage',
+			'linux-vm',
 		] as const;
 		const singletonSurfaces = kinds.map((kind) => portableSingletonDescriptor(kind));
 		runtime.surfaces = Object.fromEntries(
@@ -1951,6 +1953,7 @@ describe('WorkspaceWindowTitleBar', () => {
 			m.workspace_open_surface({ surface: m.workspace_surface_usage() }),
 			m.workspace_chat_views(),
 			m.workspace_github_views(),
+			m.workspace_open_surface({ surface: m.workspace_surface_linux_vm() }),
 		];
 		const viewItems = viewLabels.map((label) => screen.getByRole('menuitem', { name: label }));
 		const newTerminal = screen.getByRole('menuitem', { name: m.workspace_new_terminal() });

@@ -58,6 +58,8 @@ export interface ExecutorSnapshot {
     readonly terminals: boolean;
     /** Whether the executor's file service can create directories. */
     readonly directoryCreation: boolean;
+    /** Whether the executor proxies in-browser Linux VM network traffic. */
+    readonly networkProxy: boolean;
   };
 }
 
@@ -161,9 +163,9 @@ export function parseExecutorSnapshot(value: unknown): ExecutorSnapshot | null {
     ? value.kind !== 'local' || value.direction !== null || !value.enabled
     : value.kind !== 'remote' || (value.direction !== 'executor-connects' && value.direction !== 'controller-connects')) return null;
   const services = value.executorServices;
-  if (!isRecord(services) || !hasOnlyKeys(services, ['files', 'git', 'gh', 'terminals', 'directoryCreation'])
+  if (!isRecord(services) || !hasOnlyKeys(services, ['files', 'git', 'gh', 'terminals', 'directoryCreation', 'networkProxy'])
     || typeof services.files !== 'boolean' || typeof services.git !== 'boolean' || typeof services.gh !== 'boolean' || typeof services.terminals !== 'boolean'
-    || typeof services.directoryCreation !== 'boolean') return null;
+    || typeof services.directoryCreation !== 'boolean' || typeof services.networkProxy !== 'boolean') return null;
   if (!isExecutorError(value.lastError)) return null;
   if (value.kind === 'local') {
     if (value.bulk !== null) return null;

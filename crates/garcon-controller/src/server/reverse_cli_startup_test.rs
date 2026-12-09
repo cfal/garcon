@@ -47,7 +47,7 @@ async fn reverse_cli_answers_while_the_controller_is_binding_its_listener() {
                                 "integrationIds": [],
                                 "services": {
                                     "files": false, "git": false, "gh": false,
-                                    "terminals": false, "directoryCreation": false,
+                                    "terminals": false, "directoryCreation": false, "networkProxy": false,
                                 },
                             },
                             "integrations": [],

@@ -27,6 +27,7 @@ use garcon_interface::{
     files::ExecutionFilesService,
     git::{ExecutionGhService, ExecutionGitService},
     integration::AgentIntegration,
+    network_proxy::ExecutionNetworkProxyService,
     resources::{ExecutorCallOptions, ExecutorResult},
     terminals::ExecutionTerminalService,
 };
@@ -37,7 +38,7 @@ use garcon_link::{
     failure_reason::{Failure, failure_reason},
     limits::EXECUTOR_RECONNECT_GRACE_MS,
     message_session::SessionError,
-    rpc::{ParkedRpcCalls, RpcCallOptions},
+    rpc::{ExecutorRpc, ParkedRpcCalls, RpcCallOptions},
     rpc_connection::{
         ExecutorRpcConnection, ParkedRpcLanes, RpcConnectionDiagnostics, RpcConnectionOptions,
     },
@@ -61,6 +62,7 @@ use super::{
     remote_agent_integration::RemoteAgentIntegration,
     remote_files::RemoteFilesService,
     remote_git::RemoteGitServices,
+    remote_network_proxy::RemoteNetworkProxyService,
     remote_terminals::RemoteTerminalService,
     sessions::{RemoteSessionBacking, RemoteSessions},
     wire::{decode, encode, own_rpc_error},
@@ -155,6 +157,7 @@ struct RemoteExecutorClient {
     files: Rc<RemoteFilesService>,
     git: Rc<RemoteGitServices>,
     terminals: Rc<RemoteTerminalService>,
+    network_proxy: Rc<RemoteNetworkProxyService>,
 }
 
 impl RemoteExecutorClient {
@@ -172,6 +175,7 @@ impl RemoteExecutorClient {
             files: Rc::new(RemoteFilesService(sessions.clone())),
             git: Rc::new(RemoteGitServices(sessions.clone())),
             terminals: Rc::new(RemoteTerminalService::new(sessions.clone())),
+            network_proxy: Rc::new(RemoteNetworkProxyService::new(sessions.clone())),
             sessions,
             integrations: RefCell::default(),
             connection: RefCell::default(),
@@ -238,6 +242,7 @@ impl RemoteExecutorClient {
                 && client.owns_connection(&candidate)
             {
                 client.terminals.disconnect();
+                client.network_proxy.disconnect_all();
                 client.sessions.set_backing(RpcLane::Primary, None);
                 client.sessions.set_backing(RpcLane::Bulk, None);
                 if client.availability() == ExecutorAvailability::Ready {
@@ -256,7 +261,11 @@ impl RemoteExecutorClient {
                 Ok(())
             }));
         let setup = self.options.setup_rpc.clone();
+        let network_proxy = Rc::downgrade(&self.network_proxy);
         let endpoint = connection.on_endpoint(Rc::new(move |endpoint| {
+            if endpoint.transport.lane == RpcLane::Bulk {
+                serve_network_proxy(&network_proxy, &endpoint);
+            }
             setup(endpoint);
             Ok(())
         }))?;
@@ -411,9 +420,16 @@ impl RemoteExecutorClient {
                 ExecutorConfigurationError("Executor project base is missing".into()).into(),
             );
         }
-        if ["files", "git", "gh", "terminals", "directoryCreation"]
-            .into_iter()
-            .any(|key| !info["services"][key].is_boolean())
+        if [
+            "files",
+            "git",
+            "gh",
+            "terminals",
+            "directoryCreation",
+            "networkProxy",
+        ]
+        .into_iter()
+        .any(|key| !info["services"][key].is_boolean())
         {
             return Err(ExecutorConfigurationError(
                 "Executor service capabilities are invalid".into(),
@@ -758,6 +774,14 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
         Ok(self.terminals.clone())
     }
 
+    async fn get_network_proxy_service(
+        &self,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn ExecutionNetworkProxyService>> {
+        self.check_service(options, "networkProxy", |info| info.services.network_proxy)?;
+        Ok(self.network_proxy.clone())
+    }
+
     fn on_availability_changed(&self, listener: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
         self.availability_listeners
             .subscribe_unique(listener)
@@ -800,6 +824,27 @@ fn same_manifest(expected: &IntegrationManifest, incoming: &IntegrationManifest)
     let mut incoming = incoming.clone();
     incoming.scope = expected.scope.clone();
     expected == &incoming
+}
+
+/// Routes a bulk endpoint's proxy packets and ends its sessions with it.
+fn serve_network_proxy(
+    network_proxy: &std::rc::Weak<RemoteNetworkProxyService>,
+    endpoint: &Rc<ExecutorRpc>,
+) {
+    let (service, rpc) = (network_proxy.clone(), Rc::downgrade(endpoint));
+    endpoint.set_network_proxy_handler(Rc::new(move |notification| {
+        if let Some((service, rpc)) = service.upgrade().zip(rpc.upgrade()) {
+            service.receive(notification, &rpc);
+        }
+        Ok(())
+    }));
+    let (service, rpc) = (network_proxy.clone(), Rc::downgrade(endpoint));
+    let failure = endpoint.transport.on_failure(Rc::new(move |_| {
+        if let Some((service, rpc)) = service.upgrade().zip(rpc.upgrade()) {
+            service.disconnect(&rpc);
+        }
+    }));
+    endpoint.retain_subscription(failure);
 }
 
 fn cancel_timer(slot: &RefCell<Option<CancellationToken>>) {

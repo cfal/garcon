@@ -42,6 +42,7 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 indexmap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 tokio-util = { workspace = true, features = ["rt"] }
 url.workspace = true

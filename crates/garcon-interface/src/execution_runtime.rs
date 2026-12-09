@@ -16,6 +16,7 @@ use crate::{
     files::ExecutionFilesService,
     git::{ExecutionGhService, ExecutionGitService},
     integration::AgentIntegration,
+    network_proxy::ExecutionNetworkProxyService,
     resources::{ExecutorCallOptions, ExecutorResult},
     terminals::ExecutionTerminalService,
 };
@@ -95,6 +96,7 @@ pub struct ExecutorServices {
     pub gh: bool,
     pub terminals: bool,
     pub directory_creation: bool,
+    pub network_proxy: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,6 +144,10 @@ pub trait ExecutionRuntimeApi {
         &self,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionTerminalService>>;
+    async fn get_network_proxy_service(
+        &self,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn ExecutionNetworkProxyService>>;
     fn on_availability_changed(&self, listener: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()>;
     async fn dispose(&self) -> ExecutorResult<()>;
 }

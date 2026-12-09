@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::git_protocol::is_git_rpc_method;
 use crate::rpc_lane::RpcLane;
 
-pub const EXECUTOR_PROTOCOL_REVISION: u32 = 74;
+pub const EXECUTOR_PROTOCOL_REVISION: u32 = 75;
 
 pub const NULLABLE_AGENT_FACETS: &[&str] = &[
     "readiness",
@@ -224,6 +224,9 @@ declare_rpc_methods! {
     TERMINALS_INPUT = "terminals.input", Session, Fixed(Primary);
     TERMINALS_RESIZE = "terminals.resize", Session, Fixed(Primary);
     TERMINALS_DETACH = "terminals.detach", Session, Fixed(Primary);
+    NETWORK_PROXY_OPEN = "networkProxy.open", Session, Fixed(Bulk);
+    NETWORK_PROXY_SEND = "networkProxy.send", Session, Fixed(Bulk);
+    NETWORK_PROXY_CLOSE = "networkProxy.close", Session, Fixed(Bulk);
     CONTROLLER_CLI_DESCRIBE = "controllerCli.describe", Session, Fixed(Primary);
     CONTROLLER_CLI_REQUEST = "controllerCli.request", Session, CliOperation;
     FILES_IDENTITY = "files.identity", Journaled, Fixed(Primary);

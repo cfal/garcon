@@ -7,4 +7,10 @@ export const unusedSingletonFactories = {
 	createTickets() {
 		throw new Error('This fixture does not open Tickets');
 	},
-} satisfies Pick<SingletonSurfaceRegistryDeps, 'createChatBoard' | 'createTickets'>;
+	createLinuxVm() {
+		throw new Error('This fixture does not open Linux');
+	},
+} satisfies Pick<
+	SingletonSurfaceRegistryDeps,
+	'createChatBoard' | 'createTickets' | 'createLinuxVm'
+>;

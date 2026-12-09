@@ -9,6 +9,7 @@ mod command_spawn;
 pub mod files;
 pub mod gh;
 pub mod git;
+pub mod network_proxy;
 pub mod projects;
 pub mod providers;
 pub mod terminals;

@@ -19,6 +19,8 @@ export const LOCAL_STORAGE_KEYS = {
 	gitBranchSort: 'git.branchSort.v1',
 	gitHideOtherTabFiles: 'git.hideOtherTabFiles',
 	gitTreePaneWidthPx: 'git.treePaneWidthPx',
+	linuxVmPreferences: 'pref_linux_vm_v1',
+	linuxVmStartupScripts: 'pref_linux_vm_startup_scripts_v1',
 	localSettings: 'pref_local_settings',
 	modelCatalog: 'pref_model_catalog_v4',
 	modelCatalogLegacy: 'pref_model_catalog_v3',

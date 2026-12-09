@@ -138,7 +138,7 @@ async function assertHeldCapabilityChain(fixture: IntegrationFixture, compositio
     });
     expect(local?.instanceId ?? null).toBeNull();
     expect(local?.projectBasePath ?? null).toBeNull();
-    expect(local?.executorServices).toEqual({ files: false, git: false, gh: false, terminals: false, directoryCreation: false });
+    expect(local?.executorServices).toEqual({ files: false, git: false, gh: false, terminals: false, directoryCreation: false, networkProxy: false });
   }
 
   const chatId = fixture.newChatId();

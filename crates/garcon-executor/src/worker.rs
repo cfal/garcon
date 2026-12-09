@@ -27,6 +27,7 @@ use garcon_interface::files::ExecutionFilesService;
 use garcon_interface::git::{ExecutionGhService, ExecutionGitService};
 use garcon_interface::host::AgentResolvedCredential;
 use garcon_interface::integration::{AgentIntegration, AgentIntegrationClass};
+use garcon_interface::network_proxy::ExecutionNetworkProxyService;
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
 use garcon_interface::terminals::ExecutionTerminalService;
 use garcon_ipc::{Endpoint, RuntimeKind};
@@ -51,6 +52,7 @@ use garcon_runtime::agents::integration_registry::IntegrationRegistry;
 use garcon_runtime::files::service::{FilesService, FilesServiceOptions};
 use garcon_runtime::git::review_document_registry::GitReviewDocumentRegistry;
 use garcon_runtime::git::runtime::{GitRuntime, GitRuntimeOptions};
+use garcon_runtime::network_proxy::{NetworkProxyRuntime, NetworkProxyService};
 use garcon_runtime::projects::project_service::ProjectService;
 use garcon_runtime::providers::discovery::discover_api_provider_models;
 use garcon_runtime::terminals::runtime::{TerminalRuntime, TerminalService};
@@ -140,6 +142,8 @@ pub(crate) struct ExecutorApi {
     git: Rc<GitRuntime>,
     terminals: Rc<TerminalService>,
     terminal_runtime: TerminalRuntime,
+    network_proxy: Rc<NetworkProxyService>,
+    network_proxy_runtime: NetworkProxyRuntime,
     lifetime: Rc<ExecutorLifetime>,
     #[cfg(test)]
     stop_logger: Option<Rc<dyn Logger>>,
@@ -162,6 +166,10 @@ impl ExecutorApi {
         self.terminals.clone()
     }
 
+    pub(crate) fn network_proxy(&self) -> Rc<dyn ExecutionNetworkProxyService> {
+        self.network_proxy.clone()
+    }
+
     pub(crate) fn integrations(&self) -> Vec<Rc<AgentIntegration>> {
         self.integrations.list()
     }
@@ -173,6 +181,7 @@ impl ExecutorApi {
         self.git.dispose();
         self.terminals.dispose();
         self.terminal_runtime.shutdown();
+        self.network_proxy_runtime.shutdown();
         let listeners = &self.lifetime.listeners;
         for listener in listeners.snapshot() {
             if listeners
@@ -262,6 +271,14 @@ impl ExecutionRuntimeApi for ExecutorApi {
     ) -> ExecutorResult<Rc<dyn ExecutionTerminalService>> {
         self.lifetime.available(options.as_ref())?;
         Ok(self.terminals())
+    }
+
+    async fn get_network_proxy_service(
+        &self,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn ExecutionNetworkProxyService>> {
+        self.lifetime.available(options.as_ref())?;
+        Ok(self.network_proxy())
     }
 
     fn on_availability_changed(&self, listener: Rc<AvailabilityListener>) -> Box<dyn Fn()> {
@@ -372,6 +389,7 @@ impl Executor {
         terminal_options.child_environment = options.child_environment.clone();
         let terminal_runtime = TerminalRuntime::new(terminal_options);
         let terminals = Rc::new(terminal_runtime.service(&options.executor_id)?);
+        let network_proxy_runtime = NetworkProxyRuntime::default();
         let git = Rc::new(GitRuntime::new(GitRuntimeOptions {
             scope: GitExecutorScope {
                 executor_id: options.executor_id.clone(),
@@ -397,6 +415,7 @@ impl Executor {
                 gh: true,
                 terminals: true,
                 directory_creation: files.can_create_directories(),
+                network_proxy: true,
             },
         };
         let api = Rc::new(ExecutorApi {
@@ -407,6 +426,8 @@ impl Executor {
             git,
             terminals,
             terminal_runtime,
+            network_proxy: network_proxy_runtime.service(),
+            network_proxy_runtime,
             lifetime,
             #[cfg(test)]
             stop_logger: None,

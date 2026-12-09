@@ -22,6 +22,7 @@ import { browserCanvasRecovery } from '$lib/chat-canvas/canvas-recovery.js';
 import type { ChatBoardController } from '$lib/chat-board/catalog/chat-board-controller.svelte.js';
 import type { TicketsController } from '$lib/tickets/catalog/tickets-controller.svelte.js';
 import { UsageController } from '$lib/usage/usage-controller.svelte.js';
+import type { LinuxVmController } from '$lib/linux-vm/session/linux-vm-controller.svelte.js';
 import type { WorkspaceProjectState } from '$lib/workspace/workspace-context.svelte.js';
 
 export interface SingletonSurfaceRegistryDeps extends GitSurfaceControllerDeps {
@@ -30,6 +31,7 @@ export interface SingletonSurfaceRegistryDeps extends GitSurfaceControllerDeps {
 	comparisonPreferences: GitComparisonPreferences;
 	createChatBoard(): ChatBoardController;
 	createTickets(): TicketsController;
+	createLinuxVm(): LinuxVmController;
 	executors?: FilesExecutorsPort;
 }
 
@@ -57,6 +59,7 @@ export interface SingletonControllerByKind {
 	'chat-board': ChatBoardController;
 	tickets: TicketsController;
 	usage: UsageController;
+	'linux-vm': LinuxVmController;
 }
 
 type SingletonControllerFactories = {
@@ -94,6 +97,7 @@ export class SingletonSurfaceRegistry {
 			'chat-board': () => this.deps.createChatBoard(),
 			'pull-requests': () => this.deps.createPullRequests(),
 			usage: () => new UsageController(),
+			'linux-vm': () => this.deps.createLinuxVm(),
 		};
 	}
 
@@ -121,6 +125,10 @@ export class SingletonSurfaceRegistry {
 
 	usage(): UsageController {
 		return this.#controller('usage');
+	}
+
+	linuxVm(): LinuxVmController {
+		return this.#controller('linux-vm');
 	}
 
 	chatMap(): ChatMapController {

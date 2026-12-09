@@ -125,6 +125,8 @@ pub struct ExecutorServices {
     pub terminals: bool,
     /// Whether the executor's file service can create directories.
     pub directory_creation: bool,
+    /// Whether the executor proxies in-browser Linux VM network traffic.
+    pub network_proxy: bool,
 }
 
 /// What the clients see of an executor. It holds no credential.
@@ -490,7 +492,14 @@ pub fn parse_executor_snapshot(value: &Value) -> Option<ExecutorSnapshot> {
     let services = object.get("executorServices")?.as_object()?;
     if !has_only_keys(
         services,
-        &["files", "git", "gh", "terminals", "directoryCreation"],
+        &[
+            "files",
+            "git",
+            "gh",
+            "terminals",
+            "directoryCreation",
+            "networkProxy",
+        ],
     ) {
         return None;
     }
@@ -500,6 +509,7 @@ pub fn parse_executor_snapshot(value: &Value) -> Option<ExecutorSnapshot> {
         gh: services.get("gh")?.as_bool()?,
         terminals: services.get("terminals")?.as_bool()?,
         directory_creation: services.get("directoryCreation")?.as_bool()?,
+        network_proxy: services.get("networkProxy")?.as_bool()?,
     };
     let last_error = parse_executor_error(object.get("lastError")?)?;
     let bulk = match (kind, object.get("bulk")?) {
@@ -608,7 +618,7 @@ mod tests {
             "id": REMOTE_ID, "label": "Worker", "enabled": true, "kind": "remote", "direction": "executor-connects",
             "availability": "offline", "instanceId": null, "projectBasePath": null, "lastError": null,
             "bulk": { "availability": "offline", "lastError": null },
-            "executorServices": { "files": false, "git": false, "gh": false, "terminals": false, "directoryCreation": false },
+            "executorServices": { "files": false, "git": false, "gh": false, "terminals": false, "directoryCreation": false, "networkProxy": false },
             "allowControllerCli": false, "allowExecutorManagement": false,
         })
     }
@@ -881,7 +891,7 @@ mod tests {
             "id": REMOTE_ID, "label": "Worker", "enabled": true, "kind": "remote", "direction": "executor-connects",
             "availability": "ready", "instanceId": "synthetic-instance", "projectBasePath": "/", "lastError": null,
             "bulk": { "availability": "offline", "lastError": null },
-            "executorServices": { "files": false, "git": false, "gh": false, "terminals": false, "directoryCreation": false },
+            "executorServices": { "files": false, "git": false, "gh": false, "terminals": false, "directoryCreation": false, "networkProxy": false },
             "allowControllerCli": false, "allowExecutorManagement": false,
         });
         let mut reconnecting = ready.clone();

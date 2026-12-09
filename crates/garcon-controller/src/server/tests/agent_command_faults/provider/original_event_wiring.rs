@@ -180,6 +180,13 @@ impl ExecutionRuntimeApi for ProjectFaultRuntime {
         self.inner.get_terminal_service(options).await
     }
 
+    async fn get_network_proxy_service(
+        &self,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn garcon_interface::network_proxy::ExecutionNetworkProxyService>> {
+        self.inner.get_network_proxy_service(options).await
+    }
+
     fn on_availability_changed(&self, listener: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
         self.inner.on_availability_changed(listener)
     }

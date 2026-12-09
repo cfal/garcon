@@ -55,7 +55,7 @@ it.each(['tab', 'new window', 'replacement', 'launcher'])(
 				instanceId: null,
 				projectBasePath: '/project',
 				lastError: null,
-				executorServices: { terminals: true, files: true, git: false, gh: false, directoryCreation: true },
+				executorServices: { terminals: true, files: true, git: false, gh: false, directoryCreation: true, networkProxy: false },
 				allowControllerCli: false, allowExecutorManagement: false,
 			},
 		]);

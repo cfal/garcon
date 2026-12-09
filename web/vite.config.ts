@@ -6,10 +6,12 @@ import { defineConfig } from 'vite';
 import path from 'node:path';
 import { CODEMIRROR_PACKAGES } from './codemirror-packages.ts';
 import { codeMirrorLanguageChunk } from './codemirror-chunks.ts';
+import { unkernelUnbundledAssets } from './unkernel-assets.ts';
 
 export default defineConfig({
 	worker: { format: 'es' },
 	plugins: [
+		unkernelUnbundledAssets(),
 		tailwindcss(),
 		sveltekit({
 			compilerOptions: { runes: true },
@@ -34,6 +36,8 @@ export default defineConfig({
 	},
 	optimizeDeps: {
 		include: [...CODEMIRROR_PACKAGES],
+		// Pre-bundling would move these entries away from the wasm files they load next to themselves.
+		exclude: ['unkernel', 'wland'],
 	},
 	environments: {
 		client: { build: { sourcemap: false } },
@@ -90,6 +94,8 @@ export default defineConfig({
 								if (!id.includes('/node_modules/')) return;
 								if (id.includes('/node_modules/fuse.js/')) return 'vendor-fuse';
 								if (id.includes('@xterm/')) return 'vendor-xterm';
+								if (id.includes('/node_modules/unkernel/')) return 'vendor-unkernel';
+								if (id.includes('/node_modules/wland/')) return 'vendor-wland';
 								if (id.includes('@tiptap/') || id.includes('prosemirror-'))
 									return 'vendor-markdown-editor';
 								if (id.includes('node_modules/katex')) return 'vendor-katex';

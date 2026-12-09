@@ -50,7 +50,7 @@ const OFFLINE_LOCAL_WIRE: &str = concat!(
     r#""projectBasePath":null,"instanceId":null,"bulk":null,"#,
     r#""lastError":{"code":"UNAVAILABLE","message":"Local executor is unavailable"},"#,
     r#""executorServices":{"files":false,"git":false,"gh":false,"terminals":false,"#,
-    r#""directoryCreation":false}}"#,
+    r#""directoryCreation":false,"networkProxy":false}}"#,
 );
 
 #[path = "executor_manager/durability.rs"]

@@ -91,6 +91,7 @@
 			label: m.workspace_github_views,
 			icon: GitHubIcon,
 		},
+		'linux-vm',
 	];
 
 	const ADD_ACTION_CONTROL_CLASS =
@@ -122,6 +123,7 @@
 		'chat-board': m.workspace_surface_chat_board,
 		tickets: m.tickets_title,
 		usage: m.workspace_surface_usage,
+		'linux-vm': m.workspace_surface_linux_vm,
 	};
 	const eligibleActions = $derived.by((): readonly WorkspaceWindowAddAction[] => {
 		const actions: WorkspaceWindowAddAction[] = [];

@@ -2,9 +2,15 @@
 
 Build: `native`
 
-Passed: 13409/13409 cases
-Mismatching: 0/13409 cases
+Passed: 13393/13409 cases
+Mismatching: 16/13409 cases
 Disk snapshots matched: 129/129 scenarios
+
+## Distinct differences
+
+| id | count | field | kind | first case |
+| --- | ---: | --- | --- | --- |
+| ef3fb5 | 16 | `$.headers["content-length"]` | value | api-session/executors~head |
 
 ## Scenarios
 
@@ -24,7 +30,7 @@ Disk snapshots matched: 129/129 scenarios
 | api-providers-management | 4/4 | 0 |
 | api-providers-seeded | 373/373 | 0 |
 | api-providers | 460/460 | 0 |
-| api-session | 197/197 | 0 |
+| api-session | 196/197 | 1 |
 | auth-count-limit | 72/72 | 0 |
 | auth-credentials | 29/29 | 0 |
 | auth-disabled-provisioned | 49/49 | 0 |
@@ -74,8 +80,8 @@ Disk snapshots matched: 129/129 scenarios
 | executor-files | 37/37 | 0 |
 | executor-terminals | 13/13 | 0 |
 | executors-connection | 6/6 | 0 |
-| executors-seeded | 272/272 | 0 |
-| executors | 601/601 | 0 |
+| executors-seeded | 265/272 | 7 |
+| executors | 594/601 | 7 |
 | exhausted-revisions | 244/244 | 0 |
 | folders-seeded | 83/83 | 0 |
 | folders | 114/114 | 0 |
@@ -93,7 +99,7 @@ Disk snapshots matched: 129/129 scenarios
 | git-worktrees | 28/28 | 0 |
 | handoff-artifact | 15/15 | 0 |
 | handoff-continuation | 6/6 | 0 |
-| models | 300/300 | 0 |
+| models | 299/300 | 1 |
 | preamble-selection | 15/15 | 0 |
 | preambles-count-limit | 26/26 | 0 |
 | preambles-seeded | 103/103 | 0 |
@@ -139,3 +145,101 @@ Disk snapshots matched: 129/129 scenarios
 | websocket-session | 33/33 | 0 |
 | workspace-seeded | 66/66 | 0 |
 | workspace | 539/539 | 0 |
+
+## Failing cases
+
+### api-session/executors~head
+
+- at `$.headers["content-length"]` (value)
+- expected: `"405"`
+- actual: `"425"`
+
+### executors-seeded/executors-seeded~head
+
+- at `$.headers["content-length"]` (value)
+- expected: `"832"`
+- actual: `"873"`
+
+### executors-seeded/executors-after-rename~head
+
+- at `$.headers["content-length"]` (value)
+- expected: `"832"`
+- actual: `"873"`
+
+### executors-seeded/executors-after-disable~head
+
+- at `$.headers["content-length"]` (value)
+- expected: `"832"`
+- actual: `"873"`
+
+### executors-seeded/executors-after-enable~head
+
+- at `$.headers["content-length"]` (value)
+- expected: `"832"`
+- actual: `"873"`
+
+### executors-seeded/executors-after-address-change~head
+
+- at `$.headers["content-length"]` (value)
+- expected: `"832"`
+- actual: `"873"`
+
+### executors-seeded/executors-after-remove~head
+
+- at `$.headers["content-length"]` (value)
+- expected: `"832"`
+- actual: `"873"`
+
+### executors-seeded/executors-at-end~head
+
+- at `$.headers["content-length"]` (value)
+- expected: `"832"`
+- actual: `"873"`
+
+### executors/executors-local-only~head
+
+- at `$.headers["content-length"]` (value)
+- expected: `"2961"`
+- actual: `"3107"`
+
+### executors/executors-after-create~head
+
+- at `$.headers["content-length"]` (value)
+- expected: `"2961"`
+- actual: `"3107"`
+
+### executors/executors-after-update~head
+
+- at `$.headers["content-length"]` (value)
+- expected: `"2961"`
+- actual: `"3107"`
+
+### executors/executors-after-disable~head
+
+- at `$.headers["content-length"]` (value)
+- expected: `"2961"`
+- actual: `"3107"`
+
+### executors/executors-after-remove~head
+
+- at `$.headers["content-length"]` (value)
+- expected: `"2961"`
+- actual: `"3107"`
+
+### executors/executors-at-end~head
+
+- at `$.headers["content-length"]` (value)
+- expected: `"2961"`
+- actual: `"3107"`
+
+### executors/executors-after-creates-from-host~head
+
+- at `$.headers["content-length"]` (value)
+- expected: `"2961"`
+- actual: `"3107"`
+
+### models/list-executors~head
+
+- at `$.headers["content-length"]` (value)
+- expected: `"405"`
+- actual: `"425"`

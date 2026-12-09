@@ -54,7 +54,8 @@
 				surface.kind === 'chat-map' ||
 				surface.kind === 'chat-canvas' ||
 				surface.kind === 'pull-requests' ||
-				surface.kind === 'usage'),
+				surface.kind === 'usage' ||
+				surface.kind === 'linux-vm'),
 	);
 	const attachFrame = fromAction(surfaceFrame, () => ({
 		registry: surfaceFrames,

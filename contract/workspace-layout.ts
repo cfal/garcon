@@ -19,7 +19,8 @@ export type PersistedWorkspaceSurfaceRef =
         | "chat-canvas"
         | "chat-board"
         | "tickets"
-        | "usage";
+        | "usage"
+        | "linux-vm";
     }
   | { type: "terminal"; terminalId: string };
 

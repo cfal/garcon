@@ -27,6 +27,7 @@ use super::http_route_types::{
     AuthenticateHttpRequest, FileRouteResult, HttpRouteContext, LoggedRouteFailure, Route,
     RouteBody, RouteMetadata, RouteResponse, RouteResult, ServerPrincipal, WorkspaceWriteFence,
 };
+use super::linux_vm::{LinuxVm, upgrade_network};
 use super::listener::{HttpRequest, HttpResponse};
 use super::route_table::RouteTable;
 use super::ws::{BrowserSockets, ExecutorSockets, UpgradeTarget, upgrade_target};
@@ -45,6 +46,7 @@ pub struct HttpRouter {
     auth: Rc<dyn AuthenticateHttpRequest>,
     browser_sockets: Option<Rc<BrowserSockets>>,
     executor_sockets: Option<Rc<ExecutorSockets>>,
+    linux_vm: Option<Rc<LinuxVm>>,
     activities: Option<Rc<ActivityTracker>>,
     workspace_writes: Option<WorkspaceWriteFence>,
     logger: ScopedLogger,
@@ -82,6 +84,7 @@ impl HttpRouter {
             auth,
             browser_sockets: None,
             executor_sockets: None,
+            linux_vm: None,
             activities: None,
             workspace_writes: None,
             logger: create_logger("lib:http-route"),
@@ -95,6 +98,11 @@ impl HttpRouter {
 
     pub fn with_executor_sockets(mut self, sockets: Rc<ExecutorSockets>) -> Self {
         self.executor_sockets = Some(sockets);
+        self
+    }
+
+    pub fn with_linux_vm(mut self, linux_vm: Rc<LinuxVm>) -> Self {
+        self.linux_vm = Some(linux_vm);
         self
     }
 
@@ -155,6 +163,12 @@ impl HttpRouter {
                             StatusCode::NOT_FOUND,
                             "Executor is unavailable",
                         ));
+                    }
+                    UpgradeTarget::LinuxVmNetwork(session) => {
+                        if let Some(linux_vm) = &self.linux_vm {
+                            let session = session.to_owned();
+                            return upgrade_network(linux_vm, request, &session).await;
+                        }
                     }
                 }
             }

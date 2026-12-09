@@ -25,7 +25,7 @@ vi.mock(
 const ExecutorHandoffDialogTestHost = (await import('./ExecutorHandoffDialogTestHost.svelte'))
 	.default;
 
-const executorServices = { files: true, git: true, gh: false, terminals: false, directoryCreation: true };
+const executorServices = { files: true, git: true, gh: false, terminals: false, directoryCreation: true, networkProxy: false };
 const worker = { ...remoteExecutor, executorServices };
 const builder = {
 	...remoteExecutor,

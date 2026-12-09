@@ -630,7 +630,7 @@ describe('NewChatFormState', () => {
 					git: false,
 					gh: false,
 					terminals: false,
-					directoryCreation: true,
+					directoryCreation: true, networkProxy: false,
 				},
 			},
 		]);

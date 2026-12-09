@@ -12,6 +12,7 @@ mod executor_rpc_server;
 mod git_rpc_server;
 mod history_rpc_server;
 mod listener_secret;
+mod network_proxy_rpc_server;
 mod producer_relay;
 mod terminal_rpc_server;
 mod worker;

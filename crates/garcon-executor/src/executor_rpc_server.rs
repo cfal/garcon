@@ -37,9 +37,17 @@ use tokio_util::task::TaskTracker;
 
 use crate::git_rpc_server::GitRpcServer;
 use crate::history_rpc_server::HistoryRpcServer;
+use crate::network_proxy_rpc_server::NetworkProxyRpcServer;
 use crate::producer_relay::{LaunchRequest, ProducerRelay, ProducerRelaySession, RelayIntegration};
 use crate::terminal_rpc_server::TerminalRpcServer;
 use crate::worker::ExecutorApi;
+
+/// Services scoped to one bulk lane session.
+#[derive(Clone)]
+struct BulkServices {
+    history: Rc<HistoryRpcServer>,
+    network_proxy: Rc<NetworkProxyRpcServer>,
+}
 
 pub(crate) struct ExecutorRpcServer {
     api: Rc<ExecutorApi>,
@@ -49,6 +57,7 @@ pub(crate) struct ExecutorRpcServer {
     terminals: Rc<TerminalRpcServer>,
     git: GitRpcServer,
     histories: RefCell<HashMap<String, Rc<HistoryRpcServer>>>,
+    network_proxies: RefCell<HashMap<String, Rc<NetworkProxyRpcServer>>>,
     handlers: TaskTracker,
     disposed: Cell<bool>,
     unsubscribe: RefCell<Vec<Subscription>>,
@@ -77,6 +86,7 @@ impl ExecutorRpcServer {
             terminals: TerminalRpcServer::new(api.terminals(), primary),
             git: GitRpcServer::new(api.clone()),
             histories: RefCell::default(),
+            network_proxies: RefCell::default(),
             api,
             primary: Rc::downgrade(primary),
             relay,
@@ -134,8 +144,8 @@ impl ExecutorRpcServer {
         server
     }
 
-    pub(crate) fn install(self: &Rc<Self>, endpoint: &ExecutorRpc) -> Result<(), SessionError> {
-        let history = if endpoint.transport.lane == RpcLane::Bulk {
+    pub(crate) fn install(self: &Rc<Self>, endpoint: &Rc<ExecutorRpc>) -> Result<(), SessionError> {
+        let bulk = if endpoint.transport.lane == RpcLane::Bulk {
             if self.disposed.get()
                 || !self.primary.upgrade().is_some_and(|primary| {
                     endpoint.transport.primary_session_id == primary.transport.id
@@ -149,6 +159,13 @@ impl ExecutorRpcServer {
             self.histories
                 .borrow_mut()
                 .insert(endpoint.transport.id.clone(), Rc::clone(&history));
+            let network_proxy = Rc::new(NetworkProxyRpcServer::new(
+                self.api.network_proxy(),
+                endpoint,
+            ));
+            self.network_proxies
+                .borrow_mut()
+                .insert(endpoint.transport.id.clone(), Rc::clone(&network_proxy));
             let failure = endpoint.transport.on_failure(Rc::new({
                 let server = Rc::downgrade(self);
                 let id = endpoint.transport.id.clone();
@@ -158,23 +175,26 @@ impl ExecutorRpcServer {
                         if let Some(history) = history {
                             history.dispose();
                         }
+                        let network_proxy = server.network_proxies.borrow_mut().remove(&id);
+                        if let Some(network_proxy) = network_proxy {
+                            network_proxy.dispose();
+                        }
                     }
                 }
             }));
             endpoint.retain_subscription(failure);
-            Some(history)
+            Some(BulkServices {
+                history,
+                network_proxy,
+            })
         } else {
             None
         };
         let server = Rc::clone(self);
         endpoint.handle(Rc::new(move |call, signal, _, observe| {
             let server = Rc::clone(&server);
-            let history = history.clone();
-            Box::pin(async move {
-                server
-                    .handle(&call, signal, history.as_ref(), observe)
-                    .await
-            })
+            let bulk = bulk.clone();
+            Box::pin(async move { server.handle(&call, signal, bulk.as_ref(), observe).await })
         }));
         Ok(())
     }
@@ -194,6 +214,9 @@ impl ExecutorRpcServer {
         for (_, history) in self.histories.take() {
             history.dispose();
         }
+        for (_, network_proxy) in self.network_proxies.take() {
+            network_proxy.dispose();
+        }
         if let Some(primary) = self.primary.upgrade() {
             primary.retire_unknown();
         }
@@ -203,7 +226,7 @@ impl ExecutorRpcServer {
         &self,
         call: &ExecutorRpcRequest,
         signal: CancellationToken,
-        history: Option<&Rc<HistoryRpcServer>>,
+        bulk: Option<&BulkServices>,
         observe: ObserveUndeliveredReply,
     ) -> RpcResult {
         if self.handlers.is_closed() {
@@ -278,6 +301,16 @@ impl ExecutorRpcServer {
                 }
                 self.terminals.handle(method, request).await
             }
+            method::NETWORK_PROXY_OPEN
+            | method::NETWORK_PROXY_SEND
+            | method::NETWORK_PROXY_CLOSE => {
+                if !call.integration_id.is_empty() {
+                    return Err(rejected("Network proxy sessions are executor services"));
+                }
+                let bulk =
+                    bulk.ok_or_else(|| rejected("Network proxy sessions use the bulk lane"))?;
+                bulk.network_proxy.handle(method, request).await
+            }
             method::HISTORY_OPEN | method::HISTORY_NEXT | method::HISTORY_CLOSE => {
                 let integration = resolve_worker_integration(
                     self.api.as_ref(),
@@ -285,7 +318,7 @@ impl ExecutorRpcServer {
                     signal.clone(),
                 )
                 .await?;
-                let history = history.ok_or_else(|| {
+                let history = bulk.map(|bulk| &bulk.history).ok_or_else(|| {
                     shared_error(AgentCallError::with_code(
                         AgentDeliveryOutcome::Rejected,
                         "Integration capability unavailable",

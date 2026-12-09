@@ -192,6 +192,7 @@
 					mobileActiveDescriptor.kind === 'chat-board' ||
 					mobileActiveDescriptor.kind === 'tickets' ||
 					mobileActiveDescriptor.kind === 'usage' ||
+					mobileActiveDescriptor.kind === 'linux-vm' ||
 					mobileActiveDescriptor.kind === 'git-history' ||
 					mobileActiveDescriptor.kind === 'git-compare')),
 	);

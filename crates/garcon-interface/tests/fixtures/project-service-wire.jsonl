@@ -1,4 +1,4 @@
-{"executorId":"fixture-executor","instanceId":"fixture-instance","projectBasePath":"/work","integrationIds":["claude","codex"],"services":{"files":true,"git":true,"gh":false,"terminals":false,"directoryCreation":true}}
+{"executorId":"fixture-executor","instanceId":"fixture-instance","projectBasePath":"/work","integrationIds":["claude","codex"],"services":{"files":true,"git":true,"gh":false,"terminals":false,"directoryCreation":true,"networkProxy":true}}
 "ready"
 "reconnecting"
 "offline"

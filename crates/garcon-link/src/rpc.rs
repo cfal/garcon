@@ -19,6 +19,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::limits::{BULK_CONTROL_BYTES, RPC_INSTALLATION_CALL_LIMIT};
 use crate::message_session::SessionError;
+use crate::network_proxy_protocol::{NetworkProxyNotification, parse_network_proxy_notification};
 use crate::rpc_admission::{RpcAdmission, RpcAdmissionBudgets, RpcAdmissionLease};
 use crate::rpc_journal::{RpcJournalOwner, RpcReplyJournal};
 use crate::rpc_lane::{BulkConnectionControl, RpcLane, parse_bulk_control};
@@ -61,6 +62,7 @@ pub type LateResultHandler =
 pub type ProducerHandler = Rc<dyn Fn(RawProducerFrame<'_>) -> Result<(), SessionError>>;
 pub type ProducerAckHandler = Rc<dyn Fn(Vec<ProducerAcknowledgement>) -> Result<(), SessionError>>;
 pub type TerminalHandler = Rc<dyn Fn(TerminalNotification) -> Result<(), SessionError>>;
+pub type NetworkProxyHandler = Rc<dyn Fn(NetworkProxyNotification) -> Result<(), SessionError>>;
 pub type TerminalDetachHandler =
     Rc<dyn Fn(Opaque) -> LocalBoxFuture<'static, Result<(), SessionError>>>;
 pub type BulkControlHandler = Rc<dyn Fn(BulkConnectionControl) -> Result<(), SessionError>>;
@@ -113,6 +115,7 @@ struct State {
     producer_ack: Option<ProducerAckHandler>,
     terminal: Option<TerminalHandler>,
     terminal_detach: Option<TerminalDetachHandler>,
+    network_proxy: Option<NetworkProxyHandler>,
     retired: bool,
     incoming_open: bool,
     outgoing_open: bool,
@@ -141,6 +144,7 @@ impl State {
             producer_ack: None,
             terminal: None,
             terminal_detach: None,
+            network_proxy: None,
             retired: false,
             incoming_open: !recovering,
             outgoing_open: !recovering,
@@ -295,6 +299,7 @@ impl ExecutorRpc {
             state.producer_ack = None;
             state.terminal = None;
             state.terminal_detach = None;
+            state.network_proxy = None;
             if let Some(timer) = state.reply_ack_timer.take() {
                 timer.abort();
             }
@@ -387,6 +392,16 @@ impl ExecutorRpc {
         {
             let _ = self.transport.send(wire);
         }
+    }
+
+    pub fn set_network_proxy_handler(&self, handler: NetworkProxyHandler) {
+        self.state.borrow_mut().network_proxy = Some(handler);
+    }
+
+    /// Offers network proxy packets under the bounded output admission, so a
+    /// refused frame stays with its session instead of retiring this one.
+    pub fn offer_network_proxy(&self, frame: &NetworkProxyNotification) -> bool {
+        !self.retired() && serialize(frame).is_ok_and(|wire| self.transport.channel.try_send(wire))
     }
 
     pub fn set_terminal_detach_handler(&self, handler: TerminalDetachHandler) {
@@ -505,7 +520,19 @@ impl ExecutorRpc {
         {
             return Err(protocol_error("Primary notification on the bulk lane"));
         }
+        if self.transport.lane == RpcLane::Primary && kind == "network-proxy" {
+            return Err(protocol_error("Bulk notification on the primary lane"));
+        }
         match kind {
+            "network-proxy" => {
+                let handler = self.state.borrow().network_proxy.clone();
+                if let Some(handler) = handler {
+                    let notification = parse_network_proxy_notification(&frame)
+                        .map_err(|error| Rc::new(error) as SessionError)?;
+                    handler(notification)?;
+                }
+                return Ok(());
+            }
             "terminal" => {
                 let handler = self.state.borrow().terminal.clone();
                 if let Some(handler) = handler {

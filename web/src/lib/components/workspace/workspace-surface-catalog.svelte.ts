@@ -29,6 +29,7 @@ export function createWorkspaceSurfaceCatalog(
 		'chat-board': m.workspace_surface_chat_board(),
 		tickets: m.tickets_title(),
 		usage: m.workspace_surface_usage(),
+		'linux-vm': m.workspace_surface_linux_vm(),
 	});
 
 	function label(surfaceId: string): string {

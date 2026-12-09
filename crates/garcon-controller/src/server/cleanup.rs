@@ -11,7 +11,9 @@ use garcon_base::{
     event_loop_stalls::ActivityTracker, log::Logger, subscription::Subscription,
     timer_resolution::HighResolutionTimerGuard,
 };
-use garcon_http::{cli_listener::CloseError, routes::auth::AuthRoutes, ws::ExecutorSockets};
+use garcon_http::{
+    cli_listener::CloseError, linux_vm::LinuxVm, routes::auth::AuthRoutes, ws::ExecutorSockets,
+};
 use garcon_ledger::service::TranscriptLedgerService;
 use garcon_stores::{
     chat_canvas::store::CanvasStore, executors::config_store::ExecutorConfigStore,
@@ -52,6 +54,7 @@ pub(super) struct ControllerResources {
     pub scheduled: Option<Rc<ScheduledPrompts>>,
     pub features: Option<WorkspaceFeatures>,
     pub executor_sockets: Option<Rc<ExecutorSockets>>,
+    pub linux_vm: Option<Rc<LinuxVm>>,
     pub model_catalog_subscriptions: Option<[Subscription; 2]>,
     pub executor_changes: Option<executor_routes::ExecutorChanges>,
     pub tickets: Option<TicketRuntimeOwner>,
@@ -273,6 +276,11 @@ impl ControllerResources {
             if let Some(browser_drain) = browser_drain {
                 drain!("browser socket drain", browser_drain);
                 closed!("browser sockets");
+            }
+            // VM network sockets hold executor sessions, so they close before executors do.
+            if let Some(linux_vm) = self.linux_vm.take() {
+                drain!("linux vm drain", linux_vm.close());
+                closed!("linux vm");
             }
             quiesced
         };

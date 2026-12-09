@@ -17,6 +17,7 @@ pub mod model_discovery_error;
 pub mod native_fork;
 pub mod native_history;
 pub mod native_message_source;
+pub mod network_proxy;
 pub mod producer;
 pub mod resources;
 pub mod services;

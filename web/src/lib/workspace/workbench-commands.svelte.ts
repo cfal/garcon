@@ -425,6 +425,7 @@ export class WorkbenchCommandRegistry {
 			open('workspace-chat-canvas', m.workspace_open_chat_canvas(), 'chat-canvas'),
 			open('workspace-chat-board', m.workspace_open_chat_board(), 'chat-board'),
 			open('workspace-usage', m.workspace_open_usage(), 'usage'),
+			open('workspace-linux-vm', m.workspace_open_linux_vm(), 'linux-vm'),
 			{
 				id: 'workspace-terminal',
 				label: m.command_switch_to_terminal(),

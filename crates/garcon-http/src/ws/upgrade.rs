@@ -27,6 +27,7 @@ use uuid::Uuid;
 use crate::file_response::buffered_body;
 use crate::http_route::{shutting_down, text_response};
 use crate::http_route_types::{RouteResponse, RouteResult};
+use crate::linux_vm::is_session_id;
 use crate::listener::{HttpRequest, HttpResponse};
 use crate::websocket_auth::select_web_socket_protocol;
 
@@ -141,6 +142,7 @@ impl ExecutorSockets {
 pub(crate) enum UpgradeTarget<'a> {
     Browser,
     Executor(&'a str),
+    LinuxVmNetwork(&'a str),
 }
 
 pub(crate) fn upgrade_target<'a, B>(
@@ -155,6 +157,12 @@ pub(crate) fn upgrade_target<'a, B>(
     if path == "/ws" {
         return Some(UpgradeTarget::Browser);
     }
+    if let Some(session) = path
+        .strip_prefix("/api/v1/linux-vm/sessions/")
+        .and_then(|rest| rest.strip_suffix("/network/"))
+    {
+        return is_session_id(session).then_some(UpgradeTarget::LinuxVmNetwork(session));
+    }
     let id = path.strip_prefix("/executor/")?;
     (!id.is_empty()
         && id
@@ -164,18 +172,20 @@ pub(crate) fn upgrade_target<'a, B>(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum InvalidUpgrade {
+pub(crate) enum InvalidUpgrade {
     InvalidRequest,
     UnsupportedVersion,
 }
 
-struct BrowserHandshake {
+pub(crate) struct BrowserHandshake {
     accept: HeaderValue,
     protocol: Option<HeaderValue>,
     deflate: bool,
 }
 
-fn browser_handshake<B>(request: &Request<B>) -> Result<BrowserHandshake, InvalidUpgrade> {
+pub(crate) fn browser_handshake<B>(
+    request: &Request<B>,
+) -> Result<BrowserHandshake, InvalidUpgrade> {
     if request.method() != Method::GET || request.version() != Version::HTTP_11 {
         return Err(InvalidUpgrade::InvalidRequest);
     }
@@ -209,7 +219,15 @@ fn browser_handshake<B>(request: &Request<B>) -> Result<BrowserHandshake, Invali
 }
 
 impl BrowserHandshake {
-    fn response(self) -> RouteResponse {
+    /// Accepts the socket without a subprotocol or compression, as a Wisp
+    /// server does: its packets are binary and mostly already compressed.
+    pub(crate) fn plain(mut self) -> Self {
+        self.protocol = None;
+        self.deflate = false;
+        self
+    }
+
+    pub(crate) fn response(self) -> RouteResponse {
         let mut response = Response::new(None);
         *response.status_mut() = StatusCode::SWITCHING_PROTOCOLS;
         let headers = response.headers_mut();
@@ -249,12 +267,23 @@ mod tests {
             upgrade_target(&request, "/executor/123-abc"),
             Some(UpgradeTarget::Executor("123-abc"))
         );
+        let session = "ab".repeat(32);
+        assert_eq!(
+            upgrade_target(
+                &request,
+                &format!("/api/v1/linux-vm/sessions/{session}/network/")
+            ),
+            Some(UpgradeTarget::LinuxVmNetwork(&session))
+        );
         for path in [
             "/ws/",
             "/somewhere/ws",
             "/executor/",
             "/executor/A",
             "/executor/a/b",
+            &format!("/api/v1/linux-vm/sessions/{session}/network"),
+            &format!("/api/v1/linux-vm/sessions/{}/network/", "AB".repeat(32)),
+            "/api/v1/linux-vm/sessions/short/network/",
         ] {
             assert_eq!(upgrade_target(&request, path), None, "{path}");
         }

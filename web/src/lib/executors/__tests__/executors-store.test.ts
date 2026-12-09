@@ -56,7 +56,7 @@ describe('ExecutorsStore', () => {
 		const services = localExecutor.executorServices;
 		executors.applySnapshot([
 			localExecutor,
-			{ ...remoteExecutor, executorServices: { ...services, directoryCreation: false } },
+			{ ...remoteExecutor, executorServices: { ...services, directoryCreation: false, networkProxy: false } },
 		]);
 		expect(executors.supportsDirectoryCreation('local')).toBe(true);
 		expect(executors.filesAvailable(remoteExecutor.id)).toBe(true);

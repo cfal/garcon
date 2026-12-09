@@ -4627,6 +4627,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -21574,7 +21575,7 @@
         },
         "headers": {
           "cache-control": "no-store",
-          "content-length": "405",
+          "content-length": "425",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -21625,6 +21626,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -21711,6 +21713,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",

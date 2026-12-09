@@ -22,7 +22,7 @@ export const rustWireFiles = new Set([
   rustProtocol,
   ...[
     'bulk_connection', 'cli_protocol', 'file_protocol', 'git_protocol', 'history_pages',
-    'link_handshake', 'message_session', 'rpc', 'rpc_connection', 'rpc_lane', 'rpc_routing',
+    'link_handshake', 'message_session', 'network_proxy_protocol', 'rpc', 'rpc_connection', 'rpc_lane', 'rpc_routing',
     'session_socket', 'session_transport', 'terminal_protocol', 'websocket_link',
   ].map(module => `rust/garcon-link/src/${module}.rs`),
   ...[
@@ -36,7 +36,7 @@ export const rustWireFiles = new Set([
   ].map(module => `rust/garcon-contract/src/${module}.rs`),
   ...[
     'cli_updates', 'errors', 'execution', 'execution_runtime', 'execution_v5', 'files', 'git',
-    'host', 'integration', 'native_fork', 'native_history', 'producer', 'resources', 'services',
+    'host', 'integration', 'native_fork', 'native_history', 'network_proxy', 'producer', 'resources', 'services',
     'terminals', 'transcript', 'usage_history',
   ].map(module => `rust/garcon-interface/src/${module}.rs`),
 ]);

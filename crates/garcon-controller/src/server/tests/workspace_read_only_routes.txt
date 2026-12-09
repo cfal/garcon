@@ -1,3 +1,4 @@
+DELETE /api/v1/linux-vm/sessions/:sessionId | Ends an in-memory Linux VM session capability.
 GET / | Serves the SPA.
 GET /_app/* | Serves bundled static assets.
 GET /api/v1/agents | Projects the integration catalog.
@@ -49,6 +50,7 @@ GET /api/v1/git/stashes | Lists stashed revisions.
 GET /api/v1/git/status | Queries worktree and index state.
 GET /api/v1/git/targets | Enumerates repository targets.
 GET /api/v1/git/worktrees | Lists existing worktrees.
+GET /api/v1/linux-vm/sessions/:sessionId/assets/:file | Serves a release image from the derived Linux VM image cache.
 GET /api/v1/models | Reads the selected model catalog.
 GET /api/v1/preambles | Lists stored preambles.
 GET /api/v1/projects/resolve | Resolves a directory to project identity.
@@ -91,6 +93,7 @@ POST /api/v1/git/quick-summary | Reads a bounded Git status projection.
 POST /api/v1/git/review-documents/files | Reads the revision-specific bodies of selected files.
 POST /api/v1/git/workbench/snapshot | Reads index, worktree and diff projections.
 POST /api/v1/git/working-tree/fingerprint | Reads and fingerprints file state.
+POST /api/v1/linux-vm/sessions | Mints an in-memory Linux VM session capability.
 POST /api/v1/preambles/selection-preview | Renders a preview without saving the selection.
 POST /api/v1/prompts/refine | Returns generated text without replacing the prompt.
 POST /api/v1/scheduled-prompts/render | Previews a prompt without scheduling or claiming it.

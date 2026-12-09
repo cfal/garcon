@@ -3,7 +3,7 @@
 	import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures';
 	setExecutorsTestContext([
 		localExecutor,
-		{ ...remoteExecutor, executorServices: { files: true, git: false, gh: false, terminals: false, directoryCreation: true } },
+		{ ...remoteExecutor, executorServices: { files: true, git: false, gh: false, terminals: false, directoryCreation: true, networkProxy: false } },
 	]);
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import {

@@ -114,7 +114,7 @@ describe('GhCapabilityStore', () => {
 		const executors = new ExecutorsStore();
 		const local = {
 			...localExecutor,
-			executorServices: { files: true, git: true, gh: true, terminals: true, directoryCreation: true },
+			executorServices: { files: true, git: true, gh: true, terminals: true, directoryCreation: true, networkProxy: false },
 		};
 		const remote = { ...remoteExecutor, executorServices: local.executorServices };
 		executors.applySnapshot([local, remote]);

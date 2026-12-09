@@ -16,6 +16,7 @@ const singletonMetadata = {
 	'chat-board': { project: false, transientMobile: false },
 	tickets: { project: false, transientMobile: false },
 	usage: { project: false, transientMobile: false },
+	'linux-vm': { project: false, transientMobile: false },
 } as const;
 export const PORTABLE_SINGLETON_KINDS = Object.keys(
 	singletonMetadata,

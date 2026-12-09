@@ -189,7 +189,7 @@ describe('FilesSurfaceController executor browsing', () => {
 			localExecutor,
 			{
 				...remoteExecutor,
-				executorServices: { files: true, git: false, gh: false, terminals: false, directoryCreation: true },
+				executorServices: { files: true, git: false, gh: false, terminals: false, directoryCreation: true, networkProxy: false },
 			},
 		]);
 		return executors;

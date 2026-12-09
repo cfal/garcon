@@ -192,7 +192,7 @@
   },
   "executor-transport-reset": {
     "mode": "executor-transport-reset",
-    "stdout": "{\"id\":\"11111111-1111-4111-8111-111111111111\",\"label\":\"Synthetic\",\"enabled\":true,\"kind\":\"remote\",\"direction\":\"executor-connects\",\"allowExecutorManagement\":false,\"allowControllerCli\":false,\"instanceId\":\"synthetic-worker\",\"availability\":\"ready\",\"bulk\":{\"availability\":\"ready\",\"lastError\":null},\"projectBasePath\":null,\"lastError\":null,\"executorServices\":{\"files\":true,\"git\":false,\"gh\":false,\"terminals\":true,\"directoryCreation\":false}}\n",
+    "stdout": "{\"id\":\"11111111-1111-4111-8111-111111111111\",\"label\":\"Synthetic\",\"enabled\":true,\"kind\":\"remote\",\"direction\":\"executor-connects\",\"allowExecutorManagement\":false,\"allowControllerCli\":false,\"instanceId\":\"synthetic-worker\",\"availability\":\"ready\",\"bulk\":{\"availability\":\"ready\",\"lastError\":null},\"projectBasePath\":null,\"lastError\":null,\"executorServices\":{\"files\":true,\"git\":false,\"gh\":false,\"terminals\":true,\"directoryCreation\":false,\"networkProxy\":false}}\n",
     "stderr": "",
     "status": 0,
     "targetRequests": [],

@@ -418,6 +418,11 @@ export class TerminalRegistry {
 		this.#theme.setPresentation(presentation);
 	}
 
+	/** The terminal theme, for consoles hosted outside the registry, such as the Linux VM's. */
+	get consoleTheme(): Pick<TerminalThemeStore, 'theme' | 'register'> {
+		return this.#theme;
+	}
+
 	authChanged(authenticated: boolean): void {
 		this.#authSuspended = !authenticated;
 		if (!authenticated) {

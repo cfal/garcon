@@ -13,7 +13,7 @@ afterEach(cleanup);
 it('selects file-capable executors and keeps unavailable executors visible but disabled', async () => {
 	const remote = {
 		...remoteExecutor,
-		executorServices: { files: true, git: false, gh: false, terminals: false, directoryCreation: true },
+		executorServices: { files: true, git: false, gh: false, terminals: false, directoryCreation: true, networkProxy: false },
 	};
 	const offline = {
 		...remote,
@@ -112,7 +112,7 @@ it.each(['files', 'git', 'agents'] as const)(
 it('selects Git-capable executors independently of Files capability', async () => {
 	const remote = {
 		...remoteExecutor,
-		executorServices: { files: false, git: true, gh: false, terminals: false, directoryCreation: false },
+		executorServices: { files: false, git: true, gh: false, terminals: false, directoryCreation: false, networkProxy: false },
 	};
 	const snapshot = [localExecutor, remote];
 	const executors = new ExecutorsStore(async () => snapshot);

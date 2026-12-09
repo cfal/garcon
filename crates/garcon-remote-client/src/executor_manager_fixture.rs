@@ -72,6 +72,7 @@ impl Runtime {
                     gh: false,
                     terminals: false,
                     directory_creation: id == "local",
+                    network_proxy: id == "local",
                 },
             }),
             availability: Cell::new(availability),
@@ -165,6 +166,13 @@ impl ExecutionRuntimeApi for Runtime {
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionTerminalService>> {
         Err("unexpected terminal service request".into())
+    }
+
+    async fn get_network_proxy_service(
+        &self,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn garcon_interface::network_proxy::ExecutionNetworkProxyService>> {
+        Err("No fixture network proxy service".into())
     }
     fn on_availability_changed(&self, listener: AvailabilityListener) -> Box<dyn Fn()> {
         self.listener.replace(Some(listener));

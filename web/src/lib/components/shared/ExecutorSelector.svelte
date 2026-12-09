@@ -29,7 +29,7 @@
 	}: {
 		executors: ExecutorsStore;
 		executorId: string;
-		service: 'files' | 'git' | 'agents';
+		service: 'files' | 'git' | 'agents' | 'network';
 		onSelect: (executorId: string) => void;
 		disabled?: boolean;
 		presentation?: 'toolbar' | 'field' | ComposerControlPlacement;
@@ -75,11 +75,13 @@
 
 	function available(id: string): boolean {
 		if (service === 'agents') return executors.isReady(id);
+		if (service === 'network') return executors.networkProxyAvailable(id);
 		return service === 'files' ? executors.filesAvailable(id) : executors.gitAvailable(id);
 	}
 
 	function unavailableLabel(executor: ExecutorsStore['executors'][number]): string {
 		if (!executors.isReady(executor.id)) return executorStatus(executor);
+		if (service === 'network') return m.linux_vm_network_unavailable();
 		return service === 'files' ? 'Files unavailable' : 'Git unavailable';
 	}
 </script>

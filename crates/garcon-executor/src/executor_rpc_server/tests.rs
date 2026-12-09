@@ -49,7 +49,10 @@ async fn dispatches_all_declared_methods_and_rejects_undeclared_methods() {
                 ProducerRelay::new(ProducerRelayOptions::default()),
                 TaskTracker::new(),
             );
-            let history = Rc::new(HistoryRpcServer::default());
+            let bulk = BulkServices {
+                history: Rc::new(HistoryRpcServer::default()),
+                network_proxy: Rc::new(NetworkProxyRpcServer::new(api.network_proxy(), &endpoint)),
+            };
             let git = GIT_METHODS.iter().map(|method| format!("git.{}", method.as_str()));
             let gh = GH_METHODS.iter().map(|method| format!("gh.{}", method.as_str()));
             let methods = RPC_METHODS.iter().map(|name| (*name).to_owned()).chain(git).chain(gh);
@@ -58,7 +61,7 @@ async fn dispatches_all_declared_methods_and_rejects_undeclared_methods() {
                 unknown.into_iter().map(|name| (name.to_owned(), false)),
             ) {
                 let service = ["files.", "git.", "gh.", "terminals.", "controllerCli.", "projects.",
-                    "apiProviders.", "executor."]
+                    "apiProviders.", "executor.", "networkProxy."]
                     .iter().any(|prefix| name.starts_with(prefix));
                 // A missing target file is enough to reach dispatch without performing a write.
                 let request = if name.starts_with("files.") {
@@ -76,7 +79,7 @@ async fn dispatches_all_declared_methods_and_rejects_undeclared_methods() {
                     controller_cli_raw_body: None,
                 };
                 let result = server
-                    .handle(&call, CancellationToken::new(), Some(&history), Rc::new(|_| {}))
+                    .handle(&call, CancellationToken::new(), Some(&bulk), Rc::new(|_| {}))
                     .await;
                 let error = result.as_ref().err().and_then(|err| err.downcast_ref::<AgentCallError>());
                 if declared {

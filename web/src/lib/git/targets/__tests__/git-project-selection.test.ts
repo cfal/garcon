@@ -17,7 +17,7 @@ function setup() {
 	const executors = new ExecutorsStore();
 	const remote = {
 		...remoteExecutor,
-		executorServices: { files: true, git: true, gh: true, terminals: true, directoryCreation: true },
+		executorServices: { files: true, git: true, gh: true, terminals: true, directoryCreation: true, networkProxy: false },
 	};
 	executors.applySnapshot([localExecutor, remote]);
 	const read = vi.fn(

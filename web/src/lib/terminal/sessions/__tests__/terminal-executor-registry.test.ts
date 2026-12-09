@@ -42,7 +42,7 @@ function executor(
 		instanceId: null,
 		projectBasePath: '/project',
 		lastError: null,
-		executorServices: { terminals: true, files: true, git: false, gh: false, directoryCreation: true },
+		executorServices: { terminals: true, files: true, git: false, gh: false, directoryCreation: true, networkProxy: false },
 		allowControllerCli: false, allowExecutorManagement: false,
 	};
 }
@@ -529,7 +529,7 @@ describe('executor-qualified terminal registry', () => {
 			executor('local'),
 			{
 				...executor(remoteId, 'offline'),
-				executorServices: { files: false, git: false, gh: false, terminals: false, directoryCreation: false },
+				executorServices: { files: false, git: false, gh: false, terminals: false, directoryCreation: false, networkProxy: false },
 			},
 		]);
 		expect(registry.sessions[id].attachmentState).toBe('unavailable');

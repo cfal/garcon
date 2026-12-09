@@ -192,13 +192,8 @@ pub async fn post_json(
     .await
 }
 
-/// Fetches public metadata without credentials and permits redirects across origins.
-pub async fn get_public_metadata(
-    url: &str,
-    accept: Option<&str>,
-    timeout: Duration,
-) -> ExecutorResult<Response> {
-    let client = PUBLIC_CLIENT
+async fn public_client() -> ExecutorResult<&'static Client> {
+    PUBLIC_CLIENT
         .get_or_try_init(|| async {
             tokio::task::spawn_blocking(|| {
                 let proxy = environment_proxy();
@@ -209,12 +204,32 @@ pub async fn get_public_metadata(
             .await?
             .map_err(|error| -> Box<dyn Error> { error })
         })
-        .await?;
-    let mut request = client.get(url).timeout(timeout);
+        .await
+}
+
+/// Fetches public metadata without credentials and permits redirects across origins.
+pub async fn get_public_metadata(
+    url: &str,
+    accept: Option<&str>,
+    timeout: Duration,
+) -> ExecutorResult<Response> {
+    let mut request = public_client().await?.get(url).timeout(timeout);
     if let Some(accept) = accept {
         request = request.header(ACCEPT, accept);
     }
     request.send().await.map_err(client_error)
+}
+
+/// Downloads a public file, such as a release asset behind a CDN redirect,
+/// leaving its body unread. The timeout covers the whole transfer.
+pub async fn get_public_file(url: &str, timeout: Duration) -> ExecutorResult<Response> {
+    public_client()
+        .await?
+        .get(url)
+        .timeout(timeout)
+        .send()
+        .await
+        .map_err(client_error)
 }
 
 pub fn json_headers() -> HeaderMap {

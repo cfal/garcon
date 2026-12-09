@@ -366,6 +366,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -2193,6 +2194,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -2279,6 +2281,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",

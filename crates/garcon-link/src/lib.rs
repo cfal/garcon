@@ -14,6 +14,7 @@ pub mod limits;
 pub mod link_handshake;
 pub mod message_queue_budget;
 pub mod message_session;
+pub mod network_proxy_protocol;
 pub mod noise_ws;
 pub mod rpc;
 pub mod rpc_admission;

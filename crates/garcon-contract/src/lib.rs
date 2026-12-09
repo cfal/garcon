@@ -96,6 +96,7 @@ pub mod hidden_bash_command_patterns;
 pub mod http_error;
 pub mod input_format;
 pub mod json;
+pub mod linux_vm;
 pub mod model_catalog;
 pub mod model_routing;
 pub mod models;

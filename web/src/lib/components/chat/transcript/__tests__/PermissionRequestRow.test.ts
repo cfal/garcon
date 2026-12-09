@@ -651,7 +651,7 @@ describe('PermissionRequestRow', () => {
 			},
 			executors: [
 				localExecutor,
-				{ ...remoteExecutor, executorServices: { files: true, git: false, gh: false, terminals: false, directoryCreation: true } },
+				{ ...remoteExecutor, executorServices: { files: true, git: false, gh: false, terminals: false, directoryCreation: true, networkProxy: false } },
 			],
 		});
 		await fireEvent.click(screen.getByRole('link', { name: 'Plan file' }));

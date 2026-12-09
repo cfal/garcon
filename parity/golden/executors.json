@@ -20,6 +20,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -1982,6 +1983,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -2006,6 +2008,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -2030,6 +2033,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -2054,6 +2058,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid4}}",
@@ -2078,6 +2083,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid5}}",
@@ -2313,6 +2319,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -2337,6 +2344,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects.body.id}}",
@@ -2361,6 +2369,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -2385,6 +2394,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -2409,6 +2419,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid4}}",
@@ -2455,6 +2466,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -2479,6 +2491,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects.body.id}}",
@@ -2503,6 +2516,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -2527,6 +2541,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -2551,6 +2566,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid4}}",
@@ -2597,6 +2613,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -2621,6 +2638,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects.body.id}}",
@@ -2645,6 +2663,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -2669,6 +2688,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -2693,6 +2713,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid4}}",
@@ -2739,6 +2760,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -2763,6 +2785,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -2787,6 +2810,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -2811,6 +2835,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid4}}",
@@ -2835,6 +2860,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects.body.id}}",
@@ -3008,6 +3034,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -3032,6 +3059,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -3056,6 +3084,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects-without-advertised-url.body.id}}",
@@ -3080,6 +3109,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -3104,6 +3134,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects.body.id}}",
@@ -3150,6 +3181,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -3174,6 +3206,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -3198,6 +3231,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects-without-advertised-url.body.id}}",
@@ -3222,6 +3256,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -3246,6 +3281,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects.body.id}}",
@@ -3292,6 +3328,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -3316,6 +3353,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -3340,6 +3378,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects-without-advertised-url.body.id}}",
@@ -3364,6 +3403,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -3388,6 +3428,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects.body.id}}",
@@ -3460,6 +3501,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -3484,6 +3526,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -3508,6 +3551,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects-without-advertised-url.body.id}}",
@@ -3532,6 +3576,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -3578,6 +3623,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -3602,6 +3648,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -3626,6 +3673,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects-without-advertised-url.body.id}}",
@@ -3650,6 +3698,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -3777,6 +3826,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -3801,6 +3851,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects-without-advertised-url.body.id}}",
@@ -3825,6 +3876,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -3871,6 +3923,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -3895,6 +3948,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects-without-advertised-url.body.id}}",
@@ -3919,6 +3973,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -4108,6 +4163,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -4132,6 +4188,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects-without-advertised-url.body.id}}",
@@ -4156,6 +4213,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -4180,6 +4238,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -4204,6 +4263,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid4}}",
@@ -4228,6 +4288,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid5}}",
@@ -4252,6 +4313,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid6}}",
@@ -4359,7 +4421,7 @@
         },
         "headers": {
           "cache-control": "no-store",
-          "content-length": "2961",
+          "content-length": "3107",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -4410,6 +4472,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -4434,6 +4497,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects-without-advertised-url.body.id}}",
@@ -4458,6 +4522,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -4482,6 +4547,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -4506,6 +4572,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid4}}",
@@ -4530,6 +4597,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid5}}",
@@ -4554,6 +4622,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid6}}",
@@ -4640,6 +4709,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -4664,6 +4734,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects-without-advertised-url.body.id}}",
@@ -4688,6 +4759,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -4712,6 +4784,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -4736,6 +4809,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid4}}",
@@ -4760,6 +4834,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid5}}",
@@ -4784,6 +4859,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid6}}",
@@ -12464,7 +12540,7 @@
         },
         "headers": {
           "cache-control": "no-store",
-          "content-length": "2961",
+          "content-length": "3107",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -12515,6 +12591,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -12539,6 +12616,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects-without-advertised-url.body.id}}",
@@ -12563,6 +12641,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -12587,6 +12666,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -12611,6 +12691,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid4}}",
@@ -12635,6 +12716,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid5}}",
@@ -12659,6 +12741,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid6}}",
@@ -12745,6 +12828,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -12769,6 +12853,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects-without-advertised-url.body.id}}",
@@ -12793,6 +12878,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -12817,6 +12903,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -12841,6 +12928,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid4}}",
@@ -12865,6 +12953,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid5}}",
@@ -12889,6 +12978,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid6}}",
@@ -15021,7 +15111,7 @@
         },
         "headers": {
           "cache-control": "no-store",
-          "content-length": "2961",
+          "content-length": "3107",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -15072,6 +15162,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -15096,6 +15187,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects-without-advertised-url.body.id}}",
@@ -15120,6 +15212,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -15144,6 +15237,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -15168,6 +15262,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid4}}",
@@ -15192,6 +15287,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid5}}",
@@ -15216,6 +15312,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid6}}",
@@ -15302,6 +15399,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -15326,6 +15424,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects-without-advertised-url.body.id}}",
@@ -15350,6 +15449,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -15374,6 +15474,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -15398,6 +15499,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid4}}",
@@ -15422,6 +15524,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid5}}",
@@ -15446,6 +15549,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid6}}",
@@ -15638,7 +15742,7 @@
         },
         "headers": {
           "cache-control": "no-store",
-          "content-length": "2961",
+          "content-length": "3107",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -15689,6 +15793,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -15713,6 +15818,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects-without-advertised-url.body.id}}",
@@ -15737,6 +15843,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -15761,6 +15868,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -15785,6 +15893,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid4}}",
@@ -15809,6 +15918,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid5}}",
@@ -15833,6 +15943,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid6}}",
@@ -15919,6 +16030,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -15943,6 +16055,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects-without-advertised-url.body.id}}",
@@ -15967,6 +16080,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -15991,6 +16105,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -16015,6 +16130,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid4}}",
@@ -16039,6 +16155,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid5}}",
@@ -16063,6 +16180,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid6}}",
@@ -16388,7 +16506,7 @@
         },
         "headers": {
           "cache-control": "no-store",
-          "content-length": "2961",
+          "content-length": "3107",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -16439,6 +16557,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -16463,6 +16582,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects-without-advertised-url.body.id}}",
@@ -16487,6 +16607,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -16511,6 +16632,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -16535,6 +16657,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid4}}",
@@ -16559,6 +16682,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid5}}",
@@ -16583,6 +16707,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid6}}",
@@ -16669,6 +16794,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -16693,6 +16819,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects-without-advertised-url.body.id}}",
@@ -16717,6 +16844,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -16741,6 +16869,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -16765,6 +16894,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid4}}",
@@ -16789,6 +16919,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid5}}",
@@ -16813,6 +16944,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid6}}",
@@ -17295,7 +17427,7 @@
         },
         "headers": {
           "cache-control": "no-store",
-          "content-length": "2961",
+          "content-length": "3107",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -17346,6 +17478,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -17370,6 +17503,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects-without-advertised-url.body.id}}",
@@ -17394,6 +17528,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -17418,6 +17553,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -17442,6 +17578,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid4}}",
@@ -17466,6 +17603,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid5}}",
@@ -17490,6 +17628,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid6}}",
@@ -17576,6 +17715,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -17600,6 +17740,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects-without-advertised-url.body.id}}",
@@ -17624,6 +17765,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -17648,6 +17790,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -17672,6 +17815,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid4}}",
@@ -17696,6 +17840,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid5}}",
@@ -17720,6 +17865,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid6}}",
@@ -18332,7 +18478,7 @@
         },
         "headers": {
           "cache-control": "no-store",
-          "content-length": "2961",
+          "content-length": "3107",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -18383,6 +18529,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -18407,6 +18554,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects-without-advertised-url.body.id}}",
@@ -18431,6 +18579,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -18455,6 +18604,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -18479,6 +18629,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid4}}",
@@ -18503,6 +18654,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid5}}",
@@ -18527,6 +18679,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid6}}",
@@ -18613,6 +18766,7 @@
                   "files": true,
                   "gh": true,
                   "git": true,
+                  "networkProxy": true,
                   "terminals": true
                 },
                 "id": "local",
@@ -18637,6 +18791,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{create-executor-connects-without-advertised-url.body.id}}",
@@ -18661,6 +18816,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid2}}",
@@ -18685,6 +18841,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid3}}",
@@ -18709,6 +18866,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid4}}",
@@ -18733,6 +18891,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid5}}",
@@ -18757,6 +18916,7 @@
                   "files": false,
                   "gh": false,
                   "git": false,
+                  "networkProxy": false,
                   "terminals": false
                 },
                 "id": "{{uuid6}}",

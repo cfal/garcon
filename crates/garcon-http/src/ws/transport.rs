@@ -333,6 +333,25 @@ impl<S: AsyncRead + AsyncWrite + Unpin> BrowserTransport<S> {
         Poll::Ready(result.map(BrowserRead::Frame))
     }
 
+    /// Queues one binary message, as Wisp packets travel. Returns false when the
+    /// socket is no longer open.
+    pub(crate) fn send_binary(&self, payload: Bytes) -> bool {
+        if self.state.get() != SocketState::Open {
+            return false;
+        }
+        if self.queue_frame(Frame::binary(payload)).is_err() {
+            self.terminate();
+            return false;
+        }
+        true
+    }
+
+    /// Writes queued output without reading, for a caller that has paused input.
+    pub(crate) fn poll_drain(&self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.task.replace(Some(cx.waker().clone()));
+        self.socket.borrow_mut().poll_drain(cx)
+    }
+
     pub(crate) fn ping(&self) -> yawc::Result<()> {
         self.queue_frame(Frame::ping(&b""[..]))
     }

@@ -15,6 +15,7 @@ pub mod http_request;
 pub mod http_route;
 pub mod http_route_types;
 pub mod json_route;
+pub mod linux_vm;
 pub mod listener;
 pub mod rate_limit;
 mod route_table;

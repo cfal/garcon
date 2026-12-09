@@ -60,7 +60,7 @@ try {
   assert.equal(local.instanceId, null);
   assert.deepEqual(local.lastError, { code: 'UNAVAILABLE', message: 'Local executor is unavailable' });
   assert.deepEqual(local.executorServices, {
-    files: false, git: false, gh: false, terminals: false, directoryCreation: false,
+    files: false, git: false, gh: false, terminals: false, directoryCreation: false, networkProxy: false,
   });
 
   for (const name of ['snippets', 'preambles']) {

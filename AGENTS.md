@@ -334,6 +334,7 @@ Rules:
 - `web/src/lib/chat-map/` owns chat-lineage normalization and retained Chat Map surface state.
 - `web/src/lib/chat-canvas/` owns canvas documents, layout/membership rules, undo history, save coordination, and draft recovery. `crates/garcon-stores/` persists provider-neutral documents in `chat-canvases/` independently of chats and transcript ledgers, and `crates/garcon-http/src/routes/chat_canvases.rs` serves them. Renderers and graph-engine adapters live in `components/chat-canvas`.
 - `web/src/lib/tickets/` owns the global ticket catalog, detail projections, mutation drafts, and tab-scoped recovery. `crates/garcon-stores/` (`tickets.sqlite` on a dedicated off-loop SQLite worker) is the durable authority for workspace tickets, comments, relationships, attributed history, and operation results. Operation results support explicit retries only; they are never an execution queue or replayed at startup. Ticket renderers and DOM interaction state live in `components/tickets`; HTTP and WebSocket adaptation stay in the integration layer.
+- `web/src/lib/linux-vm/` owns the browser-hosted Linux VM session, its unkernel and wland adapters, and startup scripts; its renderers live in `components/linux-vm`. The controller's image cache and Wisp bridge live in `crates/garcon-http/src/linux_vm/` and the executor's Wisp proxy in `crates/garcon-runtime/src/network_proxy/`; see `docs/executor/linux-vm.md`.
 - Their Svelte renderers remain in the corresponding `components` directories.
 
 ### Utilities Layer

@@ -40,6 +40,7 @@ use garcon_http::compose_routes::compose_routes;
 use garcon_http::controller_cli_routes::HttpControllerCliRoutes;
 use garcon_http::http_request::HttpAuthentication;
 use garcon_http::http_route::{HttpRouteOptions, HttpRouter};
+use garcon_http::linux_vm::{LinuxVm, create_linux_vm_routes};
 use garcon_http::listener::Listener;
 use garcon_http::routes::chat_boards::create_chat_board_routes;
 use garcon_http::routes::chat_canvases::create_canvas_routes;
@@ -818,6 +819,14 @@ async fn bind_controller(
     } else {
         GH_DETAIL_TIMEOUT_MS as f64
     };
+    let linux_vm = resources
+        .linux_vm
+        .insert(LinuxVm::new(
+            chats.execution.runtime.manager.clone(),
+            (!config.auth_disabled).then(|| auth.clone()),
+            lease.workspace_dir().join("linux-vm"),
+        ))
+        .clone();
     let routes = compose_routes([
         &edge_routes,
         &create_executor_connection_routes(
@@ -845,6 +854,7 @@ async fn bind_controller(
         &create_git_routes(chats.execution.runtime.manager.clone(), git_budget_ms),
         &generation_routes::create_git_generation_routes(&chats.execution, chats.settings.clone()),
         &create_terminal_routes(chats.terminals.clone()),
+        &create_linux_vm_routes(&linux_vm),
         &create_project_resolution_routes(
             chats.registry(),
             chats.execution.runtime.manager.clone(),
@@ -893,7 +903,8 @@ async fn bind_controller(
     .with_activity_tracker(activities.clone())
     .with_workspace_writes(chats.http_workspace_writes.clone())
     .with_browser_sockets(browser_sockets.clone())
-    .with_executor_sockets(executor_sockets.clone());
+    .with_executor_sockets(executor_sockets.clone())
+    .with_linux_vm(linux_vm);
     // Installed before the listener binds, as in the original: remote executors are already
     // dialing and must not find the controller CLI still initializing.
     chats
@@ -1243,6 +1254,7 @@ mod tests {
                         "model_catalog_subscriptions",
                         "scheduled",
                         "browser sockets",
+                        "linux vm",
                         "executors",
                         "chats",
                         "executor_sockets",
