@@ -621,7 +621,7 @@ Keep the existing checkpoint/journal decision boundary. Test same-agent cross-ex
 
 Adapt [execution-backend.ts](../../integration-tests/support/execution-backend.ts) to configure executors through the management API and public worker mode. Remote fixtures must explicitly choose their executor; otherwise omitted `executorId` would accidentally test Local. Preserve unexpected-worker-exit assertions and isolated storage/ports. Exercise a compiled worker and normal browser onboarding, not only direct construction of test facades.
 
-Remove the stage-1 all-or-nothing production configuration path once app routing is complete. If `GARCON_AGENT_EXECUTOR_CONFIG` is still present, fail with an actionable setup message rather than silently interpreting a previously remote-only workspace as Local. There is no automatic import/migration of experimental unqualified remote chats. Use a fresh validation workspace; adopting old remote-native bindings would require an explicit separate operation, not guessing ownership from a path.
+Remove the stage-1 all-or-nothing production configuration path once app routing is complete. The controller no longer reads `GARCON_AGENT_EXECUTOR_CONFIG`, so a workspace written by that path opens with only the executors configured in the app. There is no automatic import/migration of experimental unqualified remote chats. Use a fresh validation workspace; adopting old remote-native bindings would require an explicit separate operation, not guessing ownership from a path.
 
 ## Test Plan
 

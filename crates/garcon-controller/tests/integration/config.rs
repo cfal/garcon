@@ -367,15 +367,6 @@ fn validates_websocket_client_limits_during_initialization() {
 }
 
 #[test]
-fn parses_the_explicit_carryover_rollback_startup_flag() {
-    assert!(
-        configure(&["--rollback-carryover-migration"], &[])
-            .unwrap()
-            .rollback_carry_over_migration
-    );
-}
-
-#[test]
 fn treats_empty_disable_auth_as_unset_so_the_cli_flag_can_apply() {
     assert!(
         configure(&["--disable-auth"], &[("GARCON_DISABLE_AUTH", "")])
@@ -536,5 +527,6 @@ fn help_is_only_for_the_controller_and_names_the_native_binaries() {
         assert!(output.contains(line), "{line}");
     }
     assert!(!output.contains("--no-local-executor"));
+    assert!(!output.contains("--rollback-carryover-migration"));
     assert!(!output.contains("--runtime-origin"));
 }

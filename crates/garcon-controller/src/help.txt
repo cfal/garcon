@@ -13,7 +13,6 @@ Options:
   --with-local-executor          Start the managed Local executor (default).
   --without-local-executor       Start without a Local executor; only remote executors run chats.
   --executor-binary <path>       Local executor binary. Default: garcon-executor beside this binary.
-  --rollback-carryover-migration Restore the pre-migration carryover workspace and exit.
 
 Environment Variables:
   GARCON_PORT                      Listen port (0..65535). If 0, picks a random port.

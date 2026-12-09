@@ -424,6 +424,20 @@ async fn the_with_flag_overrides_a_disabled_environment_and_conflicts_fail_start
 }
 
 #[tokio::test]
+async fn retired_startup_options_no_longer_refuse_startup() {
+    let paths = Paths::new();
+    let mut command = paths.command(SYSTEM_PATH);
+    command
+        .env("GARCON_AGENT_EXECUTOR_CONFIG", "retired-config")
+        .arg("--rollback-carryover-migration");
+    let controller = Running::start(command).await;
+    assert_eq!(controller.local().await["availability"], "ready");
+    controller.signal(libc::SIGTERM);
+    let (status, logs) = controller.exit().await;
+    assert!(status.success(), "{logs}");
+}
+
+#[tokio::test]
 async fn settles_a_running_turn_and_respawns_when_the_worker_is_killed() {
     let paths = Paths::new();
     let controller = Running::start(paths.command(SYSTEM_PATH)).await;

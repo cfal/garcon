@@ -51,7 +51,6 @@ pub struct ServerConfig {
     pub trust_proxy_enabled: bool,
     pub http_compression_enabled: bool,
     pub web_build_dir: String,
-    pub rollback_carry_over_migration: bool,
     // Launch options of the Rust controller; the recorded configuration has neither.
     #[serde(skip)]
     pub local_executor_enabled: bool,
@@ -210,7 +209,6 @@ pub fn parse_server_config(
             || resolve_path(environment.server_root, "web/build"),
             |path| resolve_path(&cwd, path),
         ),
-        rollback_carry_over_migration: has_flag(args, "--rollback-carryover-migration"),
         local_executor_enabled: parse_local_executor_enabled(args, environment)?,
         executor_binary: non_empty_value(
             cli_value(args, CliValueFlag::ExecutorBinary)?
