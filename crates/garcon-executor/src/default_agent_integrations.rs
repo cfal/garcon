@@ -1,4 +1,4 @@
-//! The worker's provider roster. Ports `server/runtime/agents/default-agent-integrations.ts` (TypeScript reference).
+//! The worker's provider roster.
 
 use garcon_agent_claude::ClaudeAgentIntegration;
 use garcon_agent_direct_anthropic_compatible::DirectAnthropicCompatibleIntegration;

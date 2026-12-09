@@ -1,4 +1,4 @@
-//! Ports `contract/workspace-layout.ts`.
+//! Persisted workspace layouts, shared with `contract/workspace-layout.ts`.
 
 use garcon_js::Number;
 use serde::{Deserialize, Serialize};

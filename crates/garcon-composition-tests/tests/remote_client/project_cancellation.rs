@@ -1,4 +1,5 @@
-//! Native counterpart to integration-tests/tests/server/executor-project-cancellation.test.ts.
+//! Tests that cancelled project inspections and mention lookups reach their
+//! executor.
 
 use crate::{remote_fault_test, support::remote_faults};
 

@@ -1,4 +1,5 @@
-//! Replays the original's pure Git parsers and exercises their live inputs.
+//! Replays the recorded cases of the pure Git parsers and exercises their live
+//! inputs.
 
 use std::cmp::Ordering;
 use std::path::PathBuf;

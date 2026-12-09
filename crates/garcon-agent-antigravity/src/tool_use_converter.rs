@@ -1,4 +1,4 @@
-//! Ports `server-agents/antigravity/src/agents/antigravity/tool-use-converter.ts` (TypeScript reference).
+//! Converts Antigravity tool calls into canonical tool-use messages.
 
 use std::borrow::Cow;
 

@@ -1,4 +1,5 @@
-//! Ports `server-agents/opencode/src/agents/opencode/global-event-listener.ts` (TypeScript reference).
+//! Listens to the server-wide `/global/event` stream and confirms event
+//! delivery.
 
 use std::{
     cell::{Cell, RefCell},

@@ -1,4 +1,4 @@
-//! Ports `agents/cursor/cursor-models.ts`.
+//! Lists Cursor models.
 
 use std::{collections::HashSet, sync::LazyLock, time::Duration};
 

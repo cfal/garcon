@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/cli-updates/cli-update-service.ts`.
+//! Reads agent CLI update statuses on an executor and starts updates.
 
 use std::rc::Rc;
 

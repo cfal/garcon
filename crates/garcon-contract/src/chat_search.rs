@@ -1,4 +1,5 @@
-//! Ports `contract/chat-search.ts`.
+//! Chat search queries, requests, results, and limits, and transcript search
+//! status and rebuild responses, shared with `contract/chat-search.ts`.
 
 use std::collections::{HashSet, VecDeque};
 

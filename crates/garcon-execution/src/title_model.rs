@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/settings/title-model.ts`.
+//! Resolves the model used for automatic and on-demand title generation.
 
 use std::rc::Rc;
 

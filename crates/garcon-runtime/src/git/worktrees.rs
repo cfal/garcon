@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/worktrees.ts` (TypeScript reference).
+//! Lists, creates, and removes worktrees.
 
 use std::convert::Infallible;
 use std::io::ErrorKind;

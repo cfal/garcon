@@ -1,4 +1,4 @@
-//! Replays the unit cases recorded from `server-agents/common/src/acp/` (TypeScript reference).
+//! Replays the recorded cases of the ACP runtime.
 
 use std::borrow::Cow;
 use std::error::Error;

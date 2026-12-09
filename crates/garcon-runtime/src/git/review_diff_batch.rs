@@ -1,4 +1,5 @@
-//! Ports `server/runtime/git/review-diff-batch.ts` (TypeScript reference).
+//! Plans and loads review diffs in bounded batches and limits their response
+//! bodies.
 
 use std::cell::RefCell;
 

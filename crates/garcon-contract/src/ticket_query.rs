@@ -1,4 +1,4 @@
-//! Ports `contract/ticket-query.ts`.
+//! Parsing of ticket queries, shared with `contract/ticket-query.ts`.
 
 use garcon_js::json::{self, Opaque};
 use serde::Serialize;

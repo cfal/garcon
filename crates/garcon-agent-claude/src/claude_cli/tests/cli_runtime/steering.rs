@@ -1,4 +1,4 @@
-// The steering titles of `cli-runtime.test.js`.
+// Tests steering through the CLI runtime.
 
 use garcon_agents_common::execution::runtime_events::{RuntimeSteerRequest, RuntimeSteerTarget};
 use garcon_interface::{resources::ExecutorResult, services::AgentSteerResult};

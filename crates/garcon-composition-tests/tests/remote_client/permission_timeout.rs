@@ -1,4 +1,5 @@
-//! Native counterpart to legacy/server/remote/__tests__/permission-timeout.test.ts.
+//! Tests that permission replies cap caller timeouts and reject invalid values
+//! before the RPC.
 
 use crate::{remote_fault_test, support::remote_faults};
 

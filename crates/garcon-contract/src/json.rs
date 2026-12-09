@@ -1,4 +1,4 @@
-//! Ports `contract/json.ts`.
+//! JSON value types and stable serialization, shared with `contract/json.ts`.
 
 use serde_json::{Map, Value};
 

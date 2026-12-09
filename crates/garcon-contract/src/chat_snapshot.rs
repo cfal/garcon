@@ -1,4 +1,5 @@
-//! Ports `contract/chat-snapshot.ts`.
+//! Chat snapshot requests and responses, shared with
+//! `contract/chat-snapshot.ts`.
 
 use garcon_js::{
     OptionalNullable,

@@ -1,4 +1,4 @@
-//! Ports `server-agents/shell/src/catalog.ts` (TypeScript reference).
+//! Discovers the shells the shell integration offers and serves its catalog.
 
 use std::{
     ffi::{OsStr, OsString},

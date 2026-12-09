@@ -1,4 +1,4 @@
-//! Replays cases from `server-agents/common/src/lib/errors.ts` (TypeScript reference).
+//! Replays the recorded cases of the shared error helpers.
 
 use garcon_agents_common::errors::{error_message, has_node_error_code};
 use garcon_base::errors::ErrorInput;

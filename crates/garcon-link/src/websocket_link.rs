@@ -1,4 +1,5 @@
-//! Ports `legacy/server/remote/transport/websocket-link.ts`.
+//! The WebSocket link between a controller and a worker: dialing, listening,
+//! the handshake, redial delays, and closure causes.
 
 use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use std::cell::RefCell;

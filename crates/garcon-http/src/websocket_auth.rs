@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/lib/websocket-auth.ts`.
+//! Authenticates browser WebSocket upgrades.
 
 use std::rc::Rc;
 

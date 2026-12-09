@@ -1,4 +1,6 @@
-//! Ports `contract/git-execution.ts`.
+//! Git execution scopes, targets, review document references, request and
+//! result maps, mutations, and timeouts, shared with
+//! `contract/git-execution.ts`.
 use serde::{Deserialize, Serialize};
 
 use crate::gh::{GhMethod, GhResults};

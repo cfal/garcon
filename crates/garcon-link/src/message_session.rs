@@ -1,4 +1,5 @@
-//! Ports `legacy/server/remote/transport/message-session.ts`.
+//! An ordered message session over an attached socket, with bounded queued
+//! bytes and messages.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;

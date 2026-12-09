@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/commit-history.ts` (TypeScript reference).
+//! Reads commit history and commit snapshots.
 
 use std::cell::RefCell;
 

@@ -1,4 +1,5 @@
-//! Ports `server-agents/pi/src/agents/pi/pi-cli.ts` (TypeScript reference).
+//! Pi CLI invocation: prompts, environment, thinking levels, models, the RPC
+//! spawn command, and single queries.
 
 use std::{ffi::OsStr, process::Stdio};
 

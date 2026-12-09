@@ -1,4 +1,5 @@
-//! Ports `legacy/server/controller/chats/search/controller.ts`.
+//! The transcript search controller: initializes the index and keeps it in sync
+//! with chats.
 
 use std::{
     cell::{Cell, RefCell},

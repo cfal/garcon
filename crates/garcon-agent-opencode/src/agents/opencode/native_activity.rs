@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/native-activity.ts` (TypeScript reference).
+//! Reads the native activity of OpenCode sessions.
 
 use std::rc::Rc;
 

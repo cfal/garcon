@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/routes/agents.ts`.
+//! Agent catalog, readiness, and auth login routes.
 
 use std::{error::Error, future::Future, rc::Rc};
 

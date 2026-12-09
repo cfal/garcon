@@ -1,4 +1,5 @@
-//! Ports `server-agents/common/src/acp/__tests__/transport.test.ts` (TypeScript reference).
+//! Tests for the ACP transport: request settlement and the order of writes,
+//! output, and exit.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -41,7 +42,7 @@ macro_rules! local_tests {
     };
 }
 
-/// How long a test polls for a condition, as the original's `waitFor` does.
+/// How long a test polls for a condition.
 const WAIT: Duration = Duration::from_secs(2);
 /// How long a test waits for an answer of a real child.
 const LIMIT: Duration = Duration::from_secs(5);

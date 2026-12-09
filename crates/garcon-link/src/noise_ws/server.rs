@@ -1,6 +1,6 @@
-//! Ports `@cfal/noise-ws/src/server.ts`: admission and the sockets of a
-//! listener, not the HTTP listener itself. The listener upgrades a connection
-//! and hands the upgraded stream to the connection it admitted.
+//! Admission and the sockets of a listener, not the HTTP listener itself. The
+//! listener upgrades a connection and hands the upgraded stream to the
+//! connection it admitted.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

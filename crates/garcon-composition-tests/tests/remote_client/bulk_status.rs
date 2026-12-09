@@ -1,4 +1,4 @@
-//! Native counterpart to legacy/server/remote/__tests__/bulk-status.test.ts.
+//! Tests that the controller broadcasts bulk lane readiness for a bound worker.
 
 use crate::{remote_fault_test, support::remote_faults};
 

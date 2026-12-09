@@ -1,4 +1,4 @@
-//! Ports `server-agents/amp/src/agents/amp/amp-stream-input.ts` (TypeScript reference).
+//! Builds Amp stream input for a user message.
 
 use garcon_agents_common::shared::attachments::parse_attachment_data_url;
 use garcon_contract::agent_execution::AgentAttachment;

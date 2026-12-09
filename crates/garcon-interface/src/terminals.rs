@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/interface/src/contracts/terminals.ts`.
+//! The executor terminal service: terminal authority, peers, and attachment.
 
 use std::cell::RefCell;
 use std::rc::Rc;

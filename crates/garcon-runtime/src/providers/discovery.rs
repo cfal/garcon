@@ -1,4 +1,4 @@
-//! Ports `server/runtime/providers/discovery.ts` (TypeScript reference).
+//! Discovers the models of an API provider.
 
 use std::collections::HashSet;
 use std::time::Duration;

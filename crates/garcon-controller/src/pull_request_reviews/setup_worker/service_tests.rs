@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/pull-request-reviews/__tests__/pull-request-reviews.test.ts`.
+//! End-to-end tests for the pull request review service.
 
 use std::{
     fmt::Debug,

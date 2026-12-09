@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/lifecycle/integration-lifecycle.ts` (TypeScript reference).
+//! The lifecycle facet shared by integrations.
 
 use std::cell::Cell;
 

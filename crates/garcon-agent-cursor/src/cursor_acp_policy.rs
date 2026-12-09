@@ -1,4 +1,4 @@
-//! Ports `agents/cursor/cursor-acp-policy.ts`.
+//! The Cursor ACP policy: auth, capabilities, and child environment.
 
 use std::{collections::BTreeMap, rc::Rc};
 

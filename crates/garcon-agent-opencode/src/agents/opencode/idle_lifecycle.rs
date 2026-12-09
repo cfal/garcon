@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/idle-lifecycle.ts` (TypeScript reference).
+//! Closes the OpenCode server instance after a period without activity.
 
 use std::{
     cell::{Cell, RefCell},

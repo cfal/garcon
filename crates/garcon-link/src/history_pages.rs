@@ -1,4 +1,4 @@
-//! Ports `legacy/server/remote/transport/history-pages.ts`.
+//! Splits native history rows into pages that fit one session message.
 
 use std::pin::Pin;
 use std::rc::Rc;

@@ -1,4 +1,5 @@
-//! Ports `legacy/server/controller/pull-request-reviews/poster.ts`.
+//! Posts completed reviews as pull request comments and reconciles posts whose
+//! outcome is unknown.
 
 use std::{
     cell::RefCell,

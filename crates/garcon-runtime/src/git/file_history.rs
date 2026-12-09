@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/file-history.ts` (TypeScript reference).
+//! Reads file history, blame, and the commit graph.
 
 use garcon_contract::git::{
     BlameOptions, FileHistoryOptions, GitBlameLine, GitBlameResult, GitFileHistoryEntry,

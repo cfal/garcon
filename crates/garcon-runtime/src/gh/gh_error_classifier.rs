@@ -1,4 +1,4 @@
-//! Ports `server/runtime/gh/gh-error-classifier.ts` (TypeScript reference).
+//! Classifies GitHub CLI failures.
 
 use garcon_base::errors::{ErrorInput, error_message};
 use serde::Serialize;

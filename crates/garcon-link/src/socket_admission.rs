@@ -1,4 +1,4 @@
-//! Ports `legacy/server/remote/transport/socket-admission.ts`.
+//! Admission for executor sockets, bounding open and pending connections.
 
 use std::cell::Cell;
 use std::rc::Rc;

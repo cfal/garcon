@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/preambles/chat-selection-service.ts`.
+//! Reads and updates a chat's preamble selection.
 
 use std::rc::Rc;
 

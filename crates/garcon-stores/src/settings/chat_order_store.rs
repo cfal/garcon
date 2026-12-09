@@ -321,7 +321,7 @@ impl SettingsStore {
     }
 }
 
-/// Ports `FailedChatReorder`: a chat order mutation the store refused.
+/// A chat order mutation the store refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FailedChatReorder {
     pub error: String,
@@ -329,8 +329,8 @@ pub struct FailedChatReorder {
     pub status: u16,
 }
 
-/// Ports `ChatOrderStateMutationResult`: the order state a caller asked for
-/// once it is saved, or the refusal to answer with.
+/// The order state a caller asked for once it is saved, or the refusal to
+/// answer with.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ChatOrderStateMutationResult {
     Saved(SetChatOrderStateResponse),

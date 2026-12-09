@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/temporary-index.ts` (TypeScript reference).
+//! Creates and removes temporary Git indexes.
 
 use std::io::{self, ErrorKind};
 use std::rc::Rc;

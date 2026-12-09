@@ -1,4 +1,5 @@
-//! Ports `server/runtime/git/review-document-registry.ts` (TypeScript reference).
+//! Registers, leases, caches, and evicts Git review documents and their loaded
+//! patch bodies.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

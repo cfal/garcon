@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/agents/pi/runtime-types.ts` (TypeScript reference).
+//! Requests of the Pi runtime: execution, start, and resume.
 
 use std::rc::Rc;
 

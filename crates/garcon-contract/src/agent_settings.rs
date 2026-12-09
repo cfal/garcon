@@ -1,4 +1,5 @@
-//! Ports contract/agent-settings.ts.
+//! Agent settings envelopes and their normalization, shared with
+//! `contract/agent-settings.ts`.
 
 use std::borrow::Cow;
 

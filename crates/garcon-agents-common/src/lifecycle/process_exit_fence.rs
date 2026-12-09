@@ -1,4 +1,5 @@
-//! Ports `server-agents/common/src/lifecycle/process-exit-fence.ts` (TypeScript reference).
+//! Terminates provider processes and fences a new process until the previous
+//! one is confirmed to have exited.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

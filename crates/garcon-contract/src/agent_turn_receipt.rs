@@ -1,4 +1,5 @@
-//! Ports `contract/agent-turn-receipt.ts`.
+//! Agent turn receipts and the availability of their output, shared with
+//! `contract/agent-turn-receipt.ts`.
 
 use serde::{Serialize, Serializer};
 use serde_json::Value;

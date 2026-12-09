@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/git-error-classifier.ts` (TypeScript reference).
+//! Classifies Git command failures.
 
 use garcon_base::errors::{ErrorInput, error_message};
 use serde::Serialize;

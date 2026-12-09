@@ -1,5 +1,4 @@
-//! Ports `test/adapters.test.ts`: the adapters on a listener that also serves
-//! other routes.
+//! Tests for the adapters on a listener that also serves other routes.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

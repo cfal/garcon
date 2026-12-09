@@ -1,4 +1,4 @@
-//! Ports `history-loader-long.test.js`.
+//! Tests that converting a long session's history yields the event loop.
 
 use std::{
     cell::Cell,

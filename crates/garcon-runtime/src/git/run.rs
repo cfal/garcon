@@ -1,4 +1,5 @@
-//! Ports `server/runtime/git/run.ts` (TypeScript reference).
+//! Runs Git commands with their environment, tracing, and output limits, plus
+//! the repository, blob, and path checks that Git operations share.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;

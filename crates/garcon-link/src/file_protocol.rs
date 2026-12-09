@@ -1,4 +1,4 @@
-//! Ports `legacy/server/remote/transport/file-protocol.ts`.
+//! Validation and decoding of Files RPC requests and payloads.
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use garcon_base::domain_error::DomainError;

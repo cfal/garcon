@@ -1,4 +1,4 @@
-//! Ports `server-agents/shell/src/__tests__/process.test.ts` (TypeScript reference).
+//! Tests for shell command execution.
 
 #![cfg(unix)]
 

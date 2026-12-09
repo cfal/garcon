@@ -1,4 +1,5 @@
-//! Ports contract/execution-defaults.ts.
+//! Normalization of execution defaults: permission and thinking modes, shared
+//! with `contract/execution-defaults.ts`.
 
 use garcon_js::array_index;
 use serde_json::Value;

@@ -1,4 +1,4 @@
-//! Ports `server-agents/amp/src/agents/amp/runtime-types.ts` (TypeScript reference).
+//! Requests of the Amp runtime: execution, start, and resume.
 
 use std::rc::Rc;
 

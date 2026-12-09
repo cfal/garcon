@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/worktree-layout.ts` (TypeScript reference).
+//! Probes the worktree layout of a repository.
 
 use garcon_js::path::native;
 use serde::Serialize;

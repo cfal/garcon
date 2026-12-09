@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/config.ts` (TypeScript reference).
+//! OpenCode configuration from the environment.
 
 use std::rc::Rc;
 

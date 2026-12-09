@@ -1,4 +1,4 @@
-//! Ports `agents/cursor/cursor-transcript-source.ts`.
+//! Reads Cursor transcripts.
 
 use garcon_contract::chat_types::ChatMessage;
 use garcon_interface::resources::ExecutorResult;

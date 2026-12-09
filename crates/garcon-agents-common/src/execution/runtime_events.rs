@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/execution/runtime-events.ts` (TypeScript reference).
+//! Runtime execution events, requests, and the runtime execution trait.
 
 use std::{any::Any, error::Error, rc::Rc};
 

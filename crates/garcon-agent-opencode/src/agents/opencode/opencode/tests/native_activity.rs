@@ -1,4 +1,4 @@
-//! Ports `native-activity.test.js`.
+//! Tests the bounded native activity read.
 
 use garcon_agents_common::native_session::path_native_session::PathNativeSessionCodec;
 use garcon_interface::native_history::{

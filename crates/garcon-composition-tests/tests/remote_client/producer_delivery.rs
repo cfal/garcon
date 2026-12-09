@@ -1,4 +1,5 @@
-//! Native counterparts to legacy/server/remote/__tests__/producer-delivery.test.ts.
+//! Tests producer delivery: acknowledgement, budgets, admission, and receipts
+//! across worker replacement.
 
 use crate::{remote_fault_test, support::remote_faults};
 

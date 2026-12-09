@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/shared/json-response.ts` (TypeScript reference).
+//! Reads error messages from JSON responses.
 
 use std::borrow::Cow;
 

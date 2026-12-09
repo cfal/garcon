@@ -1,5 +1,5 @@
-//! Ports `server-agents/opencode/src/agents/opencode/session-identity-plugin.ts` (TypeScript reference)
-//! and the pre-main module that prepares the plugin for a compiled build.
+//! The session identity plugin that OpenCode loads, and the directory that
+//! holds it for a compiled build.
 
 use std::error::Error;
 use std::io::Write;

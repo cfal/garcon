@@ -1,4 +1,5 @@
-//! Ports `legacy/server-agents/interface/src/native-message-source.ts`.
+//! The location in native history that a message came from, carried beside the
+//! message rather than in its JSON.
 
 use garcon_js::{Number, is_integer, is_safe_integer, trim};
 use serde::{Deserialize, Serialize};

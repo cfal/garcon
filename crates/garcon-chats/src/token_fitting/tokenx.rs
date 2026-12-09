@@ -1,4 +1,4 @@
-//! The default estimator from tokenx 2.1.1, used by `budget.ts`.
+//! The default estimator from tokenx 2.1.1, used by the token budget.
 
 use std::{collections::HashMap, sync::LazyLock};
 

@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/routes/chat-snapshot.ts`.
+//! The chat snapshot route.
 
 use std::{error::Error, ops::Deref, rc::Rc};
 

@@ -1,4 +1,5 @@
-//! Ports the Claude and Pi tool contract tests from `contract/__tests__`.
+//! Tests the Claude and Pi tool contracts, mirroring their tests in
+//! `contract/__tests__`.
 
 use garcon_contract::chat_types::{
     ChatMessage, ToolUseChatMessage, is_tool_use_message, parse_chat_message,

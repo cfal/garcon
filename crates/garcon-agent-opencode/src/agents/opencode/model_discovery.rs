@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/model-discovery.ts` (TypeScript reference).
+//! Discovers OpenCode models and resolves their thinking variants.
 
 use std::{
     cell::{Cell, RefCell},

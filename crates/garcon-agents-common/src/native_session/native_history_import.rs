@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/native-session/native-history-import.ts` (TypeScript reference).
+//! Wraps a native history source as a history import facet.
 
 use std::error::Error;
 

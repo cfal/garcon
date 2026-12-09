@@ -1,4 +1,4 @@
-//! Ports the identity and lifecycle gates of a single queue-managed turn.
+//! The identity and lifecycle gates of a single queue-managed turn.
 
 use std::cell::{Cell, RefCell};
 

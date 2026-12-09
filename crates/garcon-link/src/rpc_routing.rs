@@ -1,4 +1,4 @@
-//! Ports `legacy/server/remote/transport/rpc-routing.ts`.
+//! Chooses the lane for each RPC method and enforces request and reply sizes.
 
 use std::error::Error;
 

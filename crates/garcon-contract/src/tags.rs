@@ -1,4 +1,4 @@
-//! Ports `contract/tags.ts`.
+//! Tag normalization, shared with `contract/tags.ts`.
 
 use std::borrow::Cow;
 

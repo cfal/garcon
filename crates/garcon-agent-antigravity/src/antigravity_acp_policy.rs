@@ -1,4 +1,5 @@
-//! Ports `agents/antigravity/antigravity-acp-policy.ts`.
+//! The Antigravity ACP policy: modes, prompts, model selection, native paths,
+//! and steering.
 
 use std::rc::Rc;
 

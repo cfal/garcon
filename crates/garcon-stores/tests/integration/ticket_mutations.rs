@@ -75,7 +75,7 @@ fn options(
     }
 }
 
-/// The original's `ticketFixture()`: one store, two declared chats and the local principal.
+/// One store, two declared chats and the local principal.
 struct Fixture {
     root: tempfile::TempDir,
     tickets: TicketService,

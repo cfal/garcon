@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/shared/sse.ts`.
+//! Reads the data events of a server-sent event stream.
 
 use futures::{Stream, StreamExt};
 use garcon_interface::resources::ExecutorResult;

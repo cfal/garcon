@@ -1,4 +1,4 @@
-//! Replays cases from `server-agents/common/src/environment/read-environment.ts` (TypeScript reference).
+//! Replays the recorded cases of environment reads.
 
 use garcon_agents_common::environment::read_environment::read_environment;
 use garcon_cases::{CaseError, replay, round_tripped, text};

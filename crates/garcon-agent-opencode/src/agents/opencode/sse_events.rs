@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/sse-events.ts` (TypeScript reference).
+//! Reads OpenCode's server-sent event stream and classifies its events.
 
 use std::{collections::VecDeque, error::Error};
 

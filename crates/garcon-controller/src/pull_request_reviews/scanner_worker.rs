@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/pull-request-reviews/scanner.ts`.
+//! Scans saved repositories for pull requests that need a review.
 
 use std::{
     cell::{Cell, RefCell},

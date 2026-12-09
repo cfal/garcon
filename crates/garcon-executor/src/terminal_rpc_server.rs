@@ -1,4 +1,4 @@
-//! Ports `server/remote/server/terminal-rpc-server.ts` (TypeScript reference).
+//! Serves terminal RPC calls on the worker.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};

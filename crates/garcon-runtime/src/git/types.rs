@@ -1,4 +1,4 @@
-//! Git command contracts from `server/runtime/git/types.ts` (TypeScript reference).
+//! Git command contracts.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;

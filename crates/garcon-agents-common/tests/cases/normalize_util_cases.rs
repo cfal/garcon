@@ -1,4 +1,4 @@
-//! Replays the unit cases recorded from `server-agents/common/src/shared/normalize-util.ts` (TypeScript reference).
+//! Replays the recorded cases of payload normalization.
 
 use garcon_agents_common::shared::normalize_util::{
     normalize_todo_items, normalize_tool_input, normalize_tool_result_content,

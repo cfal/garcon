@@ -1,4 +1,4 @@
-//! Ports `server-agents/amp/src/agents/amp/execution.ts` (TypeScript reference).
+//! The execution facet of the Amp integration.
 
 use std::{cell::RefCell, rc::Rc};
 

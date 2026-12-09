@@ -1,4 +1,5 @@
-//! Ports `legacy/server/remote/transport/rpc-lane.ts`.
+//! The primary and bulk RPC lanes and the control messages that attach a bulk
+//! connection to its session.
 
 use garcon_contract::executors::is_remote_executor_id;
 use garcon_js::json::Opaque;

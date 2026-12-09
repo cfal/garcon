@@ -1,4 +1,4 @@
-//! Ports `turn-failure.test.js`.
+//! Tests for turn failures.
 
 use crate::support::{FIXED_NOW, build_turn, terminal_value};
 use garcon_agent_opencode::agents::opencode::turn_failure::{

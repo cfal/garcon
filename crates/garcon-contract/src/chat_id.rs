@@ -1,4 +1,5 @@
-//! Ports `contract/chat-id.ts`.
+//! Canonical chat IDs: parsing, creation from timestamps, and conversion of
+//! legacy IDs, shared with `contract/chat-id.ts`.
 
 use std::fmt;
 use std::ops::Deref;

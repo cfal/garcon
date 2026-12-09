@@ -1,4 +1,4 @@
-//! Ports `contract/run-or-steer.ts`.
+//! Run-or-steer routing and retries, shared with `contract/run-or-steer.ts`.
 
 use serde::{Deserialize, Serialize};
 

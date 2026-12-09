@@ -1,4 +1,4 @@
-//! Ports `server-agents/shell/src/native-store.ts` (TypeScript reference).
+//! The native SQLite store of shell sessions.
 
 use std::{cell::RefCell, collections::HashMap, io, rc::Rc, sync::Arc};
 

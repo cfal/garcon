@@ -1,4 +1,4 @@
-//! Ports `server-agents/amp/src/agents/amp/amp-message.ts` (TypeScript reference).
+//! Converts Amp messages into chat messages.
 
 use std::collections::HashSet;
 

@@ -1,9 +1,9 @@
-//! Ports `operation-routes.test.js`.
+//! Tests for operation routes.
 //!
-//! `preserves the metadata-inheritance collision warning` is not ported: it
-//! reaches the collision warning of a continuation through accessors that
-//! return a different ID on each read, which a JSON value cannot express.
-//! With plain values the named lookup answers before the continuation binds.
+//! The metadata-inheritance collision warning of a continuation is not tested:
+//! it is reachable only through accessors that return a different ID on each
+//! read, which a JSON value cannot express. With plain values the named lookup
+//! answers before the continuation binds.
 
 use std::rc::Rc;
 

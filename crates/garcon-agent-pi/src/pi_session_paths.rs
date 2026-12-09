@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/agents/pi/pi-session-paths.ts` (TypeScript reference).
+//! Locates Pi session files.
 
 use std::{error::Error, io, sync::LazyLock};
 

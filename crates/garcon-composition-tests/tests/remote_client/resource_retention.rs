@@ -1,4 +1,5 @@
-//! Native counterpart to integration-tests/tests/server/executor-resource-retention.test.ts.
+//! Tests that closed startups keep their errors and completed chats release
+//! execution capacity.
 
 use crate::{remote_fault_test, support::remote_faults};
 

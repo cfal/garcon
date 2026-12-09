@@ -1,10 +1,10 @@
-//! Ports `contract/attachments.ts`.
+//! Attachment media types and limits, shared with `contract/attachments.ts`.
 //!
-//! Known difference: with an empty declared type, filenames `constructor`
-//! and `__proto__` make the original return `Object` and `Object.prototype`,
-//! respectively, via an inherited lookup. A declared type of `__proto__`
-//! also throws instead of inferring the type from the file name. The Rust
-//! lookup treats inherited names as unknown.
+//! Known difference: with an empty declared type, filenames `constructor` and
+//! `__proto__` make the TypeScript lookup return `Object` and
+//! `Object.prototype`, respectively, via an inherited lookup. A declared type of
+//! `__proto__` also throws instead of inferring the type from the file name.
+//! The Rust lookup treats inherited names as unknown.
 
 use std::sync::LazyLock;
 

@@ -1,4 +1,4 @@
-//! Ports the controller's chat command and Clear HTTP boundaries.
+//! The chat command and Clear HTTP boundaries.
 
 use std::{error::Error, rc::Rc};
 

@@ -1,4 +1,5 @@
-//! Ports contract/handoff-sizing.ts.
+//! Handoff context window sizes and token budgets, shared with
+//! `contract/handoff-sizing.ts`.
 
 use garcon_js::is_safe_integer;
 use serde_json::Value;

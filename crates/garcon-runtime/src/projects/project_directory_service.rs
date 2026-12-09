@@ -1,4 +1,4 @@
-//! Ports `server/runtime/projects/project-directory-service.ts` (TypeScript reference).
+//! Inspects and accesses project directories.
 
 use std::future::Future;
 use std::io;

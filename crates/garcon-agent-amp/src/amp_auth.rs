@@ -1,4 +1,4 @@
-//! Ports `server-agents/amp/src/agents/amp/amp-auth.ts` (TypeScript reference).
+//! Reads the Amp auth status.
 
 use std::process::Stdio;
 

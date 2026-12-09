@@ -1,9 +1,8 @@
-//! Ports `server-agents/common/src/acp/transport.ts` (TypeScript reference).
+//! The JSON-RPC transport to an ACP agent's child process.
 //!
-//! The child process sits behind [`AcpProcess`], which reports a write to the
-//! child's stdin as Bun's `FileSink` does: the bytes it took at once, or a
-//! promise for the rest. The transport keeps the original's order of sends,
-//! replies, output held during a confirmed send, and exit.
+//! The child process sits behind [`AcpProcess`], whose stdin reports a write as
+//! the bytes it took at once, or a future for the rest. The transport preserves
+//! the order of sends, replies, output held during a confirmed send, and exit.
 
 mod pipe;
 

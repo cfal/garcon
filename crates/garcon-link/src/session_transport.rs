@@ -1,4 +1,5 @@
-//! Ports `legacy/server/remote/transport/session-transport.ts`.
+//! The session transport: one message session, its readiness, and its
+//! listeners.
 
 use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use std::cell::RefCell;

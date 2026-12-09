@@ -1,4 +1,5 @@
-//! Ports `contract/chat-activity.ts`.
+//! Chat activity statuses and run outcomes, shared with
+//! `contract/chat-activity.ts`.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

@@ -1,4 +1,4 @@
-//! Ports the chat order tests in `settings/__tests__/store.test.js`.
+//! Tests for the chat order state.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -329,7 +329,7 @@ async fn resolves_the_section_after_an_earlier_queued_group_mutation() {
     }).await;
 }
 
-// The part of a saved mutation the original's test reads.
+// The part of a saved mutation the tests read.
 fn saved(result: &ChatOrderStateMutationResult) -> (PersistedChatOrderGroup, bool, bool, bool) {
     let ChatOrderStateMutationResult::Saved(response) = result else {
         panic!("the mutation is saved: {result:?}");

@@ -1,4 +1,4 @@
-//! Ports `server-agents/antigravity/src/agents/antigravity/report-text.ts` (TypeScript reference).
+//! The text of Antigravity tool reports and the echoes of it in their output.
 
 use std::rc::Rc;
 

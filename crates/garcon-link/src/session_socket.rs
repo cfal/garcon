@@ -1,4 +1,5 @@
-//! Ports `legacy/server/remote/transport/session-socket.ts`.
+//! Fragments session messages onto a Noise connection and reassembles them on
+//! receipt.
 
 use std::cell::RefCell;
 use std::rc::Rc;

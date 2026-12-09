@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/prompt-refinement/refine-prompt.ts`.
+//! Refines a draft prompt with the prompt refinement model.
 
 use std::{borrow::Cow, error::Error};
 

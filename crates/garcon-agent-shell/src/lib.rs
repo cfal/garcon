@@ -1,4 +1,4 @@
-//! Ports `server-agents/shell/src/index.ts` (TypeScript reference).
+//! The shell integration.
 
 pub mod catalog;
 mod execution;

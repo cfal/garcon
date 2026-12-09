@@ -1,11 +1,10 @@
-//! Ports the controller's stateless TaskWorker supervisor. Owned inputs and
-//! outputs move through typed channels; there is no structured clone to batch
-//! and no dynamically typed event or task ID to validate at receipt.
+//! The stateless TaskWorker supervisor. Owned inputs and outputs move through
+//! typed channels.
 //!
-//! A Rust thread cannot be terminated like a Bun Worker. Cancellation retires
-//! the result and signals the handler immediately. Handlers must check the
-//! token during long operations. The successor waits for the former handler's
-//! slot, even if it ignores cancellation, so retired threads cannot pile up.
+//! A thread cannot be terminated from outside. Cancellation retires the result
+//! and signals the handler immediately. Handlers must check the token during
+//! long operations. The successor waits for the former handler's slot, even if
+//! it ignores cancellation, so retired threads cannot pile up.
 
 use std::{
     cell::RefCell,

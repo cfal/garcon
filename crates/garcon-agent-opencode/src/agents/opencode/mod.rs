@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/` (TypeScript reference).
+//! The OpenCode runtime and its parts.
 
 pub mod compaction_routing;
 pub mod endpoint_coordinator;

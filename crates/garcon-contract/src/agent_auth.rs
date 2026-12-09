@@ -1,4 +1,5 @@
-//! Ports contract/agent-auth.ts.
+//! Agent auth login and device auth shapes, shared with
+//! `contract/agent-auth.ts`.
 
 use serde::{Deserialize, Serialize};
 

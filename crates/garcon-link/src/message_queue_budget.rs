@@ -1,4 +1,4 @@
-//! Ports `legacy/server/remote/transport/message-queue-budget.ts`.
+//! The outbound message queue budget shared by the primary and bulk lanes.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;

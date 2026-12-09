@@ -1,4 +1,4 @@
-//! Ports `server-agents/shell/src/process.ts` (TypeScript reference).
+//! Runs a shell command and reports its output, status, and working directory.
 
 use std::path::Path;
 

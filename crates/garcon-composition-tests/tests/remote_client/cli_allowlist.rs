@@ -1,5 +1,5 @@
-//! Mirrors legacy/server/remote/transport/__tests__/cli-allowlist.test.ts through the
-//! Rust HTTP client, worker gateway, Noise link and controller dispatcher.
+//! Tests the forwarded CLI allowlist through the Rust HTTP client, worker
+//! gateway, Noise link and controller dispatcher.
 
 use crate::{remote_fault_test, support::remote_faults};
 

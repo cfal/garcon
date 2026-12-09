@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/review-patch.ts` (TypeScript reference).
+//! Splits raw diffs into per-file patches and limits their bodies.
 
 use garcon_base::errors::NamedError;
 use garcon_contract::git::{

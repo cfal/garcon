@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/routes/chat-search-routes.ts`.
+//! Transcript search routes: search, navigation, status, and rebuild.
 
 use std::{collections::HashSet, error::Error, rc::Rc, time::Instant};
 

@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/chats/recent-title-icons.ts`.
+//! Records the icons of recent chat titles.
 
 use std::{cell::RefCell, sync::LazyLock};
 

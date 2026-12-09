@@ -1,4 +1,5 @@
-//! Ports `server-agents/common/src/shared/attachments.ts` (TypeScript reference).
+//! Attachment helpers: data URL parsing, media type classification, and inline
+//! text and document content.
 
 use std::borrow::Cow;
 

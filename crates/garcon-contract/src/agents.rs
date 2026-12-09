@@ -1,4 +1,5 @@
-//! Ports `contract/agents.ts`.
+//! Agent IDs and labels, and the agent catalog: its entries, model options,
+//! execution policies, and generation models, shared with `contract/agents.ts`.
 
 use garcon_js::Number;
 use serde::{Deserialize, Serialize};

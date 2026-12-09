@@ -1,4 +1,4 @@
-//! Ports `agents/cursor/history-loader.ts`.
+//! Loads Cursor session history.
 
 use std::{
     collections::{HashMap, HashSet},

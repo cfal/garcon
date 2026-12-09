@@ -1,4 +1,4 @@
-//! Ports `server-agents/cursor/src/config.ts` (TypeScript reference).
+//! Cursor configuration: the binary, the API key, and shutdown.
 
 use std::rc::Rc;
 

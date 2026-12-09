@@ -1,4 +1,5 @@
-//! Ports contract/generation-prompts.ts.
+//! Generation prompt templates and their tokens, shared with
+//! `contract/generation-prompts.ts`.
 
 pub const GENERATION_PROMPT_TEMPLATE_MAX_LENGTH: usize = 32_000;
 

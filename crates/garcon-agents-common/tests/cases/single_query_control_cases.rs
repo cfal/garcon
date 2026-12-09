@@ -1,4 +1,4 @@
-//! Replays the original's single-query control cases.
+//! Replays the recorded single-query control cases.
 
 use std::error::Error;
 use std::time::Duration;

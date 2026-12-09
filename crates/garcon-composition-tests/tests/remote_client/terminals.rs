@@ -1,4 +1,5 @@
-//! Native counterparts to terminals-rpc.test.js and terminal-pressure.test.js.
+//! Tests remote terminals under saturated RPC admission and across session
+//! replacement.
 
 #![cfg(unix)]
 

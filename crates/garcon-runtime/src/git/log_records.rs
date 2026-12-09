@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/log-records.ts` (TypeScript reference).
+//! Splits NUL-separated Git log output into records.
 
 use super::git_domain_error::GitDomainError;
 

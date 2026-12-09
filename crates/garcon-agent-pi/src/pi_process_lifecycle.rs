@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/agents/pi/pi-process-lifecycle.ts` (TypeScript reference).
+//! Supervises and terminates a Pi process and reports its exit.
 
 use std::cell::Cell;
 use std::io;

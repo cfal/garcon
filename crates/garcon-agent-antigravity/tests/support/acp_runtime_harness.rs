@@ -1,5 +1,5 @@
-//! The `harness` of `runtime.test.ts`: the fake agent behind an Antigravity
-//! ACP runtime, with the events its turns publish.
+//! The fake agent behind an Antigravity ACP runtime, with the events its turns
+//! publish.
 
 use std::{
     cell::{Cell, RefCell},

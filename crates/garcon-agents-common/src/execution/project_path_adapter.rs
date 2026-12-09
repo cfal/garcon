@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/execution/project-path-adapter.ts` (TypeScript reference).
+//! Adapts a runtime's path preparation to the project path update facet.
 
 use std::{cell::RefCell, error::Error, rc::Rc, time::Duration};
 

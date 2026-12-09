@@ -1,4 +1,4 @@
-//! Ports `auth.test.js`.
+//! Tests for the OpenCode auth status.
 
 use crate::support::message_value;
 use garcon_agent_opencode::agents::opencode::opencode_auth::{

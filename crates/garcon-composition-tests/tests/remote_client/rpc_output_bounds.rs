@@ -1,4 +1,4 @@
-//! Native counterparts to legacy/server/remote/transport/__tests__/rpc-output-bounds.test.ts.
+//! Tests output bounds on producer, history, and reply payloads.
 
 use crate::{remote_fault_test, support::remote_faults};
 
@@ -313,7 +313,6 @@ async fn producer_and_history_envelopes_carry_a_depth_limit_transcript_row() {
 }
 }
 
-// Mirrors legacy/server/remote/__tests__/resource-lifecycle.test.ts.
 remote_fault_test! {
 async fn cancelling_history_reaches_and_closes_the_worker_reader() {
     in_both_directions_with_provider(install_history, async |fixture, source| {

@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/routes/folders.ts`.
+//! The app folders route.
 
 use std::rc::Rc;
 

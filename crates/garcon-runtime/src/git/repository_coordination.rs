@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/repository-coordination.ts` (TypeScript reference).
+//! Serializes mutations of the same repository.
 
 use std::future::Future;
 use std::rc::Rc;

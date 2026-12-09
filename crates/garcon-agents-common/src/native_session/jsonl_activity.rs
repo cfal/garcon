@@ -1,4 +1,5 @@
-//! Ports `server-agents/common/src/native-session/jsonl-activity.ts` (TypeScript reference).
+//! Probes native session activity from the timestamps of JSONL transcript
+//! entries.
 
 use std::io::{self, SeekFrom};
 use std::rc::Rc;

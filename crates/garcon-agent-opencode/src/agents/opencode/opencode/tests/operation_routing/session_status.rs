@@ -1,4 +1,4 @@
-//! Ports `session-status.test.js`.
+//! Tests session status events: release, cleanup, and retry notices.
 
 use super::*;
 use crate::agents::opencode::sse_events::{

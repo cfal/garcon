@@ -1,6 +1,5 @@
-//! Ports `server-agents/opencode/src/agents/opencode/__tests__/steering.test.js` (TypeScript reference)
-//! (`OpenCodeRuntime steering`). The controller's own two titles are in
-//! `steering/tests.rs`.
+//! Tests steering through the runtime. The steering controller's own tests are
+//! in `steering/tests.rs`.
 
 use std::{cell::Cell, collections::HashMap, error::Error, rc::Rc};
 

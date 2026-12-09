@@ -1,4 +1,4 @@
-//! Ports `contract/garcon-ticket-command.ts`.
+//! Garcon ticket commands, shared with `contract/garcon-ticket-command.ts`.
 
 use garcon_js::json::{
     from_str, parse_replacing_unpaired_surrogate_values, parse_with_unpaired_surrogate_sources,

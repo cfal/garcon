@@ -1,4 +1,5 @@
-//! Ports `server-agents/common/src/execution/producer-adapter.ts` (TypeScript reference).
+//! Adapts a runtime to the execution, producer, permission, and admission
+//! facets, publishing its events for each operation.
 
 use std::{
     cell::{Cell, RefCell},

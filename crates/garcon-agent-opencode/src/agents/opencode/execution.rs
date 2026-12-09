@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/execution.ts` (TypeScript reference).
+//! The execution facet of the OpenCode integration.
 
 use std::{cell::RefCell, rc::Rc};
 

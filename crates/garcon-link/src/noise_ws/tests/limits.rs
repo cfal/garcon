@@ -1,4 +1,5 @@
-//! Ports `test/limits.test.ts`.
+//! Tests for fragmentation, record and message limits, cipher exhaustion, and
+//! handshake tampering.
 
 use std::cell::Cell;
 use std::rc::Rc;

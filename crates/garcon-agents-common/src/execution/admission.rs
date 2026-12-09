@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/execution/admission.ts` (TypeScript reference).
+//! Admission checks for starting an execution.
 
 use garcon_base::errors::abort_error;
 use garcon_interface::{

@@ -1,4 +1,5 @@
-//! Ports `server-agents/common/src/chats/artificial-native-path.ts` (TypeScript reference).
+//! Artificial native paths, which identify a native session by agent and
+//! session ID instead of a file.
 
 use serde::Serialize;
 use serde_json::Value;

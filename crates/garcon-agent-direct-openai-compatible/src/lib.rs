@@ -1,4 +1,4 @@
-//! Ports `server-agents/direct-openai-compatible/src/index.ts` (TypeScript reference).
+//! The direct OpenAI-compatible Chat Completions integration.
 
 use garcon_agents_common::direct::{
     integration::{DirectIntegrationOptions, create_direct_integration},

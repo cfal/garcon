@@ -1,4 +1,5 @@
-//! Native counterpart to integration-tests/tests/server/executor-launch-reconnect.test.ts.
+//! Tests turns admitted while their executor reconnects, against the reconnect
+//! grace and dispatch deadlines.
 
 use crate::{
     remote_fault_test,

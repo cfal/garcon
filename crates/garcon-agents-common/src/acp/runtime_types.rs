@@ -1,4 +1,5 @@
-//! Ports `server-agents/common/src/acp/runtime-types.ts` (TypeScript reference).
+//! Requests and results of the ACP runtime: execution, start, resume, and
+//! started sessions.
 
 use std::collections::BTreeMap;
 use std::rc::Rc;

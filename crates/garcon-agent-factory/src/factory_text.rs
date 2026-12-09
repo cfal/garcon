@@ -1,4 +1,4 @@
-//! Ports `server-agents/factory/src/agents/factory/factory-text.ts` (TypeScript reference).
+//! Visible assistant text and system reminders in Factory output.
 
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
 use garcon_js::trim;

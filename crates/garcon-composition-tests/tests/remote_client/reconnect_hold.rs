@@ -1,5 +1,5 @@
-//! Producer-close and dispatch-deadline cases from
-//! legacy/server/remote/__tests__/reconnect-hold.test.ts.
+//! Tests calls and producer closes held while the executor reconnects, and their
+//! dispatch deadlines.
 
 use crate::{remote_fault_test, support::remote_faults};
 

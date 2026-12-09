@@ -1,4 +1,5 @@
-//! Ports `server-agents/common/src/direct/session-store.ts` (TypeScript reference).
+//! The session store of direct integrations: one JSONL file of version 1
+//! records per session.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};

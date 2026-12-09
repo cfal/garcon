@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/agents/pi/pi-rpc-session-state.ts` (TypeScript reference).
+//! The state of a Pi RPC session and its active turn.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};

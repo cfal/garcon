@@ -1,4 +1,4 @@
-//! Native counterpart to legacy/server/remote/__tests__/integration-conformance.test.ts.
+//! Tests that every shipped integration conforms in both dial directions.
 
 use std::{path::Path, rc::Rc};
 

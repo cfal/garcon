@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/__tests__/operation-routing.test.js` (TypeScript reference).
+//! Tests how the runtime routes events and responses to operations.
 
 use std::{
     cell::{Cell, RefCell},

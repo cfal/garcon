@@ -1,4 +1,5 @@
-//! Ports contract/queue-state.ts.
+//! Chat queue state: entries, pauses, and recent dispatches, shared with
+//! `contract/queue-state.ts`.
 
 use std::sync::LazyLock;
 

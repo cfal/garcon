@@ -1,4 +1,5 @@
-//! Ports contract/garcon-command-text.ts.
+//! Normalization of Garcon command bodies, shared with
+//! `contract/garcon-command-text.ts`.
 
 pub fn normalize_garcon_command_body(value: &str) -> &str {
     let value = value

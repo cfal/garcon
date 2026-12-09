@@ -1,4 +1,5 @@
-//! Ports `contract/garcon-ticket-result.ts`.
+//! Garcon ticket command results and notices, shared with
+//! `contract/garcon-ticket-result.ts`.
 
 mod text_sources;
 

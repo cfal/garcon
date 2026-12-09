@@ -1,4 +1,4 @@
-//! Ports the controller's execution error constructors.
+//! Execution error constructors.
 
 use std::error::Error;
 
@@ -37,8 +37,8 @@ pub(crate) fn execution_domain_error<'a>(
         })
 }
 
-/// Ports `isRecoverablePreambleAdmissionError` in controller/preambles/selection.ts.
-/// The eventual selection port uses this predicate rather than defining another.
+/// Whether a preamble admission error leaves the input recoverable. Callers share
+/// this predicate rather than defining another.
 pub fn is_recoverable_preamble_admission_error(error: &(dyn Error + 'static)) -> bool {
     execution_domain_error(error).is_some_and(|error| {
         matches!(

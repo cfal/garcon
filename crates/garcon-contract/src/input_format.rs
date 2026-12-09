@@ -1,4 +1,4 @@
-//! Ports `contract/input-format.ts`.
+//! Model input formats, shared with `contract/input-format.ts`.
 
 use garcon_js::json::Opaque;
 use serde::{Deserialize, Serialize};

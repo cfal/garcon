@@ -1,4 +1,4 @@
-//! Ports the runtime lifetime cases of `models.test.js`.
+//! Tests model discovery and instance shutdown across the runtime's lifetime.
 
 use std::{future::pending, time::Duration};
 

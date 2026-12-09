@@ -1,4 +1,4 @@
-//! Ports `server-agents/antigravity/src/agents/antigravity/antigravity-acp-event-converter.ts` (TypeScript reference).
+//! Converts Antigravity ACP events into chat messages.
 
 use std::cell::RefCell;
 use std::mem;

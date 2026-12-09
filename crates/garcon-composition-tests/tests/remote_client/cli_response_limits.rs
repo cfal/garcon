@@ -1,4 +1,4 @@
-//! Mirrors integration-tests/tests/server/executor-cli-response-limits.test.ts.
+//! Tests request and reply limits and route failures on the forwarded CLI path.
 
 use crate::{remote_fault_test, support::remote_faults};
 

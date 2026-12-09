@@ -1,4 +1,4 @@
-//! Ports `contract/garcon-schedule.ts`.
+//! The Garcon schedule command, shared with `contract/garcon-schedule.ts`.
 
 use std::sync::LazyLock;
 

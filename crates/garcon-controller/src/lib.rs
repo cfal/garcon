@@ -1,9 +1,8 @@
 //! The controller: configuration and the composition root.
 //!
-//! Ports `legacy/server/controller/config.ts` and `legacy/server/controller/server.ts`. The
-//! Local executor is a `garcon-executor --managed-local` child that the controller
-//! supervises and reaches over a loopback executor link (ADR-037); this crate never
-//! depends on an executor crate.
+//! The Local executor is a `garcon-executor --managed-local` child that the
+//! controller supervises and reaches over a loopback executor link (ADR-037);
+//! this crate never depends on an executor crate.
 
 mod attention_tracker;
 mod carryover_launch_context;

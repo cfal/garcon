@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/pull-request-reviews/__tests__/queue-policy.test.ts`.
+//! Tests for the review queue policy.
 
 use std::{path::Path, rc::Rc, time::Duration};
 

@@ -1,4 +1,4 @@
-//! Native counterparts to legacy/server/remote/transport/__tests__/session-replacement.test.ts.
+//! Tests bindings and in-flight starts across session replacement.
 
 use crate::{remote_fault_test, support::remote_faults};
 
@@ -795,7 +795,7 @@ async fn output_beyond_the_session_queue_replays_in_order_without_replacing_the_
 
 async fn replay_backlog(bounded_retention: bool) {
     let limits = FixtureLimits {
-        // The original gives the unbounded replay twice its ordinary test budget.
+        // The unbounded replay gets twice the ordinary test budget.
         timeout: if bounded_retention {
             Duration::ZERO
         } else {

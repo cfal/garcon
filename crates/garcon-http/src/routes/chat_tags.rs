@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/routes/chat-tags.ts`.
+//! Chat tag routes.
 
 use std::{error::Error, rc::Rc};
 

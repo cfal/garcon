@@ -1,6 +1,6 @@
-//! The host of `server-agents/shell/src/__tests__/integration.test.ts` (TypeScript reference): private
-//! storage below a temporary root, the process environment, and migration and
-//! credential readers that must stay unused.
+//! The host of the shell integration tests: private storage below a temporary
+//! root, the process environment, and migration and credential readers that
+//! must stay unused.
 
 use std::{
     cell::{Cell, RefCell},

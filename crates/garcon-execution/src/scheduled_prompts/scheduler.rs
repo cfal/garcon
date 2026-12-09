@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/scheduled-prompts/scheduler.ts`.
+//! The scheduled prompt scheduler: creation, validation, and timed dispatch.
 
 use std::{
     cell::{Cell, RefCell},

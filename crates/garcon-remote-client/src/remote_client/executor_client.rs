@@ -1,4 +1,5 @@
-//! Ports `legacy/server/remote/client/executor-client.ts`.
+//! The remote executor client: a managed remote executor that exposes a
+//! worker's integrations and services over RPC.
 
 use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use std::{

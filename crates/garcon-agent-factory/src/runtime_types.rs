@@ -1,4 +1,4 @@
-//! Ports `server-agents/factory/src/agents/factory/runtime-types.ts` (TypeScript reference).
+//! Requests of the Factory runtime: execution, start, and resume.
 
 use std::rc::Rc;
 

@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/direct/reasoning-effort.ts` (TypeScript reference).
+//! Resolves the explicit reasoning effort of a direct request.
 
 use garcon_contract::chat_modes::{ThinkingMode, normalize_thinking_mode};
 use serde_json::Value;

@@ -1,4 +1,4 @@
-//! Ports `server-agents/factory/src/agents/factory/history-loader.ts` (TypeScript reference).
+//! Loads Factory session history and locates session files.
 
 use std::io;
 

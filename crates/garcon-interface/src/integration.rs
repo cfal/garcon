@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/interface/src/contracts/integration.ts`.
+//! The agent integration: its facets, API version, and contract validation.
 
 use std::{collections::HashSet, hash::Hash, rc::Rc};
 

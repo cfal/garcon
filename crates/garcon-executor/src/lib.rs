@@ -3,8 +3,7 @@
 //! Its sole public surface is the `garcon-executor` command line, which runs a
 //! remote worker or the controller's managed Local worker (ADR-037). The
 //! controller reaches either over an executor link and never depends on this
-//! crate. Ports `server/remote/worker.ts` (TypeScript reference), `server/remote/worker-cli.ts` (TypeScript reference),
-//! and `server/remote/server/` (TypeScript reference).
+//! crate.
 
 pub mod cli;
 mod cli_gateway;
