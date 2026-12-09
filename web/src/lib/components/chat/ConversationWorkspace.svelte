@@ -388,7 +388,7 @@
 	const pendingAgentSwitchLabel = $derived.by(() => {
 		const pending = controller.pendingAgentHandoff(sessions.selectedChatId);
 		if (!pending) return null;
-		return agentOwnerLabel(pending.selection, sessions.selectedChat?.executorId, {
+		return agentOwnerLabel(pending.selection, sessions.selectedChat, {
 			catalogs: rootModelCatalog,
 			executors,
 		});

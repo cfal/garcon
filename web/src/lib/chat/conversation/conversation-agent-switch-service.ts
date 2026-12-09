@@ -12,8 +12,7 @@ import type {
 import type { ConversationExecutionSelection } from './conversation-execution-selection.js';
 import type { AgentHandoffRequest } from '$shared/chat-command-contracts';
 import { ApiError } from '$lib/api/client.js';
-import { isSameAgentOwner } from '$shared/agent-owner';
-import type { AgentOwnerLocation } from './effective-agent-owner.js';
+import { isSameAgentDestination, type AgentOwnerLocation } from './effective-agent-owner.js';
 import type { PendingAgentHandoff, PendingAgentHandoffStore } from './pending-agent-handoff-store.svelte.js';
 
 interface AgentSwitchSessions {
@@ -95,7 +94,7 @@ export class ConversationAgentSwitchService {
 		const ownershipEpoch = durable.agentOwnershipEpoch;
 		const durableExecutorId = effectiveExecutorId(durable.executorId);
 		const executorId = effectiveExecutorId(next.executorId ?? this.deps.agentState.executorId);
-		if (!isDraft && this.#returnsToEffectiveOwner(chatId, next.agentId, executorId)) return;
+		if (!isDraft && this.#returnsToEffectiveOwner(chatId, { agentId: next.agentId, executorId })) return;
 
 
 		const pending = isDraft ? null : this.deps.currentPendingHandoff(chatId);
@@ -153,7 +152,7 @@ export class ConversationAgentSwitchService {
 			return;
 
 		const draftNow = this.deps.sessions.isDraft(chatId);
-		if (!draftNow && this.#returnsToEffectiveOwner(chatId, agentId, executorId)) return;
+		if (!draftNow && this.#returnsToEffectiveOwner(chatId, { agentId, executorId, projectPath })) return;
 		const defaults = this.deps.getExecutionDefaults(agentId, executorId);
 		const selection: ConversationExecutionSelection = {
 			executorId,
@@ -214,8 +213,8 @@ export class ConversationAgentSwitchService {
 		}
 	}
 
-	#returnsToEffectiveOwner(chatId: string, agentId: string, executorId: string): boolean {
-		if (!isSameAgentOwner(this.deps.effectiveOwner(chatId), { agentId, executorId })) return false;
+	#returnsToEffectiveOwner(chatId: string, destination: AgentOwnerLocation): boolean {
+		if (!isSameAgentDestination(this.deps.effectiveOwner(chatId), destination)) return false;
 		this.deps.pendingHandoffs.discard(chatId);
 		return true;
 	}

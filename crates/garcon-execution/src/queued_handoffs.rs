@@ -168,15 +168,8 @@ impl QueuedHandoffs {
                 .as_deref()
                 .or(followed.executor_id.as_deref()),
         );
-        if followed.executor_id.as_deref() == Some(executor.as_str()) {
-            if request.target.agent_id == followed.agent_id {
-                return Err(validation(
-                    ErrorCode::VALIDATION_FAILED,
-                    "A queued handoff target must differ from the owner the message follows.",
-                    400,
-                )
-                .into());
-            }
+        let same_executor = followed.executor_id.as_deref() == Some(executor.as_str());
+        if same_executor {
             if request.target.project_path.is_none() {
                 request.target.project_path = followed.project_path.clone();
             }
@@ -202,6 +195,17 @@ impl QueuedHandoffs {
                 executor,
             )
             .await?;
+        if same_executor
+            && target.agent_id == followed.agent_id
+            && target.project_path == followed.project_path
+        {
+            return Err(validation(
+                ErrorCode::VALIDATION_FAILED,
+                "A queued handoff target must differ from the owner the message follows.",
+                400,
+            )
+            .into());
+        }
         Ok(AgentHandoffTarget {
             executor_id: target.executor_id.as_option().cloned(),
             project_path: target.project_path,
@@ -341,6 +345,10 @@ pub(crate) fn owner_differs_from_chat(
     owner.agent_id != chat.agent_id
         || effective_executor_id(owner.executor_id.as_deref())
             != effective_executor_id(chat.executor_id.as_deref())
+        || owner
+            .project_path
+            .as_ref()
+            .is_some_and(|path| path != &chat.project_path)
 }
 
 fn current_owner(chat: &ChatRegistryEntry) -> AgentHandoffTarget {

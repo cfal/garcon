@@ -1,4 +1,3 @@
-import { isSameAgentOwner } from '$shared/agent-owner';
 import type { AgentHandoffRequest } from '$shared/chat-command-contracts';
 import type { ChatExecutionControlState } from '$shared/chat-execution-control';
 import { effectiveExecutorId } from '$shared/executors';
@@ -15,6 +14,7 @@ import { resolveConversationModelSelection } from './conversation-model-selectio
 import type { ConversationSubmissionOutcome } from './conversation-submission-outcome.js';
 import {
 	effectiveTailOwner,
+	isSameAgentDestination,
 	queuedTailOwner,
 	type AgentOwnerLocation,
 } from './effective-agent-owner.js';
@@ -179,7 +179,7 @@ export class ConversationAgentTarget {
 		const queued = pending
 			? null
 			: queuedTailOwner(this.deps.conversationUi.getExecutionControl(chatId));
-		return { chat, pending, queued: queued && !isSameAgentOwner(queued, chat) ? queued : null };
+		return { chat, pending, queued: queued && !isSameAgentDestination(queued, chat) ? queued : null };
 	}
 
 	#buildDisplayedSelection(inputs: DisplayInputs): ConversationExecutionSelection | null {
@@ -192,12 +192,12 @@ export class ConversationAgentTarget {
 	#ownerSwitchQueued(chatId: string): boolean {
 		const chat = this.deps.sessions.byId[chatId];
 		if (!chat || chat.status === 'draft') return false;
-		return !isSameAgentOwner(this.effectiveOwner(chatId), chat);
+		return !isSameAgentDestination(this.effectiveOwner(chatId), chat);
 	}
 
 	#isCurrent(chatId: string, pending: PendingAgentHandoff): boolean {
 		if (!this.deps.sessions.byId[chatId]) return false;
-		return !isSameAgentOwner(pending.selection, this.effectiveOwner(chatId));
+		return !isSameAgentDestination(pending.selection, this.effectiveOwner(chatId));
 	}
 
 	// Shows the endpoint and settings the queued owner will actually run with; fields the

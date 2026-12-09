@@ -1,6 +1,6 @@
-import { isSameAgentOwner, type AgentOwnerIdentity } from '$shared/agent-owner';
 import type { AgentHandoffRequest } from '$shared/chat-command-contracts';
 import type { ConversationExecutionSelection } from './conversation-execution-selection.js';
+import { isSameAgentDestination, type AgentOwnerLocation } from './effective-agent-owner.js';
 
 // A handoff picked while the chat could not hand off immediately. It rides on the next
 // composer submission; the selection is what the composer displays meanwhile.
@@ -59,9 +59,9 @@ export class PendingAgentHandoffStore {
 		this.#byChatId = next;
 	}
 
-	discardMatchingOwner(chatId: string, owner: AgentOwnerIdentity): void {
+	discardMatchingOwner(chatId: string, owner: AgentOwnerLocation): void {
 		const pending = this.get(chatId);
-		if (pending && isSameAgentOwner(pending.selection, owner)) this.discard(chatId, pending);
+		if (pending && isSameAgentDestination(pending.selection, owner)) this.discard(chatId, pending);
 	}
 
 	prune(isCurrent: (chatId: string, pending: PendingAgentHandoff) => boolean): void {

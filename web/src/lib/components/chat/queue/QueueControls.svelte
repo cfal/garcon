@@ -2,11 +2,11 @@
 	import { onDestroy, tick, untrack } from 'svelte';
 	import type { ChatQueueState, QueueEntry } from '$lib/types/chat';
 	import type { QueueEntryPlacement } from '$shared/chat-command-contracts';
-	import type { AgentOwnerIdentity } from '$shared/agent-owner';
 	import type { QueueEntryOwner } from '$shared/queue-state';
 	import {
 		canSteerQueuedEntry,
 		queuedOwnerSwitches,
+		type AgentOwnerLocation,
 	} from '$lib/chat/conversation/effective-agent-owner.js';
 	import { CHAT_DOCK_SURFACE_CLASS } from '$lib/chat/conversation/chat-max-width.js';
 	import { isQueuedInputDragData } from './queued-input-dnd.js';
@@ -44,7 +44,7 @@
 		) => Promise<void>;
 		announcementsEnabled?: boolean;
 		// The chat's current owner, against which entries pinned to other owners switch.
-		currentOwner?: AgentOwnerIdentity | null;
+		currentOwner?: AgentOwnerLocation | null;
 		ownerLabel?: (owner: QueueEntryOwner) => string;
 	}
 

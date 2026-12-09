@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { effectiveExecutorId } from '../../../contract/executors.js';
 import type { AgentRunFinishedMessage } from '../../../contract/ws-events.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';
@@ -127,6 +129,48 @@ describe('native queued agent handoff', () => {
       ]);
       expect((await fixture.client.listChats()).sessions.find((chat) => chat.id === chatId))
         .toMatchObject({ agentId: target.agentId });
+    });
+  });
+
+  test('keeps a return handoff in its chosen folder when the preceding switch is removed', async () => {
+    await withIntegrationFixture('queued-agent-handoff-return-folder', async (fixture) => {
+      const { client, directAgents, executionDirs, fakeProviders } = fixture;
+      const chatId = fixture.newChatId();
+      const projectPath = join(executionDirs.project, 'return-folder');
+      await mkdir(projectPath);
+      const held = fakeProviders.openAi.holdNext({ lastUserText: 'running-in-source-folder' });
+      try {
+        await client.startDirectChat({
+          chatId, content: 'running-in-source-folder', projectPath: executionDirs.project, agent: directAgents.openAi,
+        });
+        await held.received;
+        const { agentOwnershipEpoch: expectedAgentOwnershipEpoch } = (await client.getChatSnapshot(chatId)).chat;
+        const enqueueHandoff = (content: string, target: Parameters<typeof client.directHandoffRequest>[0]) =>
+          client.enqueue({ chatId, clientRequestId: crypto.randomUUID(), content, handoff: client.directHandoffRequest(target) });
+        const switchAway = await enqueueHandoff('removed-switch', {
+          agent: directAgents.anthropic, expectedAgentOwnershipEpoch,
+        });
+        const switchBack = await enqueueHandoff('written-for-return-folder', {
+          agent: directAgents.openAi, projectPath, expectedAgentOwnershipEpoch,
+        });
+        await client.deleteQueued({ chatId, clientRequestId: crypto.randomUUID(), entryId: switchAway.entryId });
+        const { queue } = await client.getExecutionControl(chatId);
+        expect(queue.entries[0]?.owner?.projectPath).toBe(projectPath);
+        const steerError = await rejectionOf(client.steerQueued({
+          chatId, clientRequestId: crypto.randomUUID(), entryId: switchBack.entryId,
+          expectedRevision: 1, expectedReorderRevision: queue.reorderRevision,
+        }));
+        expect(steerError).toMatchObject({ status: 409, body: { errorCode: 'OPERATION_UNSUPPORTED' } });
+      } finally {
+        held.releaseText('running-answer');
+      }
+      await client.waitForEventCount(
+        (message): message is AgentRunFinishedMessage => message.type === 'agent-run-finished' && message.chatId === chatId,
+        2,
+        'the queued turn finished on the original integration in the new folder',
+      );
+      expect((await client.getChatSnapshot(chatId)).chat.projectPath).toBe(projectPath);
+      expect(fakeProviders.anthropic.requests()).toEqual([]);
     });
   });
 });

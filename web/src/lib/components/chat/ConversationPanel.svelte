@@ -85,7 +85,7 @@
 	const quickGitBranches = getGitBranchActions();
 	const executors = getExecutors();
 	function queuedOwnerLabel(owner: QueueEntryOwner): string {
-		return agentOwnerLabel(owner, chat.executorId, {
+		return agentOwnerLabel(owner, chat, {
 			catalogs: rootModelCatalog,
 			executors,
 		});
