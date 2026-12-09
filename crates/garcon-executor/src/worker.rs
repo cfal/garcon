@@ -17,6 +17,7 @@ use garcon_base::subscription::Subscription;
 use garcon_base::workspace_lease::{WorkspaceLeaseOptions, acquire_workspace_lease};
 use garcon_contract::api_providers::ApiProviderModelDiscoveryResponse;
 use garcon_contract::cli_runtime_paths::executor_data_directory;
+use garcon_contract::executors::LOCAL_EXECUTOR_ID;
 use garcon_contract::git_execution::GitExecutorScope;
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
 use garcon_interface::execution_runtime::{
@@ -68,6 +69,7 @@ use crate::cli_gateway::CliGateway;
 use crate::default_agent_integrations::default_agent_integrations;
 use crate::executor_rpc_server::{ExecutorRpcServer, decode_opaque, describe, not_dispatched};
 use crate::listener_secret::load_listener_secret;
+use crate::managed_local::{ManagedLocalBootstrap, ManagedLocalOptions};
 use crate::producer_relay::ProducerRelay;
 
 pub enum WorkerConnection {
@@ -456,6 +458,32 @@ impl Executor {
         .await
     }
 
+    /// Runs the controller's Local executor until the controller closes stdin
+    /// or a shutdown signal arrives (ADR-037). The controller holds the
+    /// workspace lease and the CLI endpoint, so the worker takes neither.
+    pub(crate) async fn serve_managed_local(
+        options: ManagedLocalOptions,
+        bootstrap: ManagedLocalBootstrap,
+    ) -> ExecutorResult<()> {
+        let signal = ShutdownSignal::register()?;
+        let ManagedLocalBootstrap {
+            url,
+            secret,
+            parent_exited,
+        } = bootstrap;
+        let mut link_options = WebSocketLinkOptions::new(LinkRole::Worker, secret);
+        link_options.no_tls = true;
+        let link = WebSocketLink::new(link_options)?;
+        serve_worker(
+            Worker::managed_local(link, options),
+            parent_exited,
+            signal,
+            async |_| None,
+            async move |link| link.dial(&url).map_err(startup_link_error),
+        )
+        .await
+    }
+
     async fn serve_with_gateway(
         options: ExecutorWorkerOptions,
         environment: Vec<(OsString, OsString)>,
@@ -513,11 +541,22 @@ struct Serving {
     server: Rc<ExecutorRpcServer>,
 }
 
+enum WorkerRole {
+    /// Serves the executor its controller names. Children reach the worker's
+    /// CLI gateway through the worker's environment.
+    Standalone { child_environment: ChildEnvironment },
+    /// Serves the controller's Local executor. Children inherit the process
+    /// environment and keep the controller's CLI authority, as in-process Local does.
+    ManagedLocal { user_shell: String },
+}
+
 struct Worker {
     link: Rc<WebSocketLink>,
+    role: WorkerRole,
     project_base_path: String,
+    /// Integration storage root: `<config>/executor` for a standalone worker,
+    /// the controller's workspace for Local.
     data_dir: String,
-    child_environment: ChildEnvironment,
     executor: RefCell<Option<Executor>>,
     serving: RefCell<Option<Serving>>,
     mismatched: RefCell<Option<Rc<ExecutorRpc>>>,
@@ -539,11 +578,36 @@ impl Worker {
         data_dir: String,
         child_environment: ChildEnvironment,
     ) -> Rc<Self> {
-        Rc::new(Self {
+        Self::with_role(
             link,
+            WorkerRole::Standalone { child_environment },
             project_base_path,
             data_dir,
-            child_environment,
+        )
+    }
+
+    fn managed_local(link: Rc<WebSocketLink>, options: ManagedLocalOptions) -> Rc<Self> {
+        Self::with_role(
+            link,
+            WorkerRole::ManagedLocal {
+                user_shell: options.user_shell,
+            },
+            options.project_base_path,
+            options.workspace_dir,
+        )
+    }
+
+    fn with_role(
+        link: Rc<WebSocketLink>,
+        role: WorkerRole,
+        project_base_path: String,
+        data_dir: String,
+    ) -> Rc<Self> {
+        Rc::new(Self {
+            link,
+            role,
+            project_base_path,
+            data_dir,
             executor: RefCell::default(),
             serving: RefCell::default(),
             mismatched: RefCell::default(),
@@ -579,58 +643,33 @@ impl Worker {
             .as_ref()
             .map(|executor| Rc::clone(&executor.api));
         let api = if let Some(api) = api {
-            if api.info().executor_id != transport.executor_id {
-                let rpc = ExecutorRpc::new(transport, ExecutorRpcContinuity::default());
-                rpc.handle(Rc::new(move |call, _, _, _| {
-                    let api = Rc::clone(&api);
-                    Box::pin(async move {
-                        if call.method == method::EXECUTOR_DESCRIBE {
-                            describe(api.info(), &[])
-                        } else {
-                            Err(not_dispatched(
-                                "Restart the worker to serve a different executor",
-                            ))
-                        }
-                    })
-                }));
-                rpc.activate();
-                self.mismatched.replace(Some(rpc));
-                return Ok(());
-            }
             api
         } else {
-            // The controller starts remote integrations through lifecycle RPCs.
-            let executor = Executor::build_unstarted(
-                ExecutorOptions {
-                    executor_id: transport.executor_id.clone(),
-                    project_base_path: self.project_base_path.clone(),
-                    terminal_runtime_id: Some(self.link.runtime_id.clone()),
-                    user_shell: None,
-                    child_environment: Some(Rc::clone(&self.child_environment)),
-                    integrations: Some(ExecutorIntegrationOptions {
-                        workspace_dir: self.data_dir.clone(),
-                        resolve_credential: Rc::new({
-                            let worker = Rc::downgrade(self);
-                            move |request| {
-                                let connection = worker.upgrade().and_then(|worker| {
-                                    worker
-                                        .serving
-                                        .borrow()
-                                        .as_ref()
-                                        .map(|serving| serving.connection.clone())
-                                });
-                                Box::pin(resolve_credential(connection, request))
-                            }
-                        }),
-                    }),
-                },
-                &default_agent_integrations(),
-            )
-            .map_err(Rc::from)?;
+            let executor = self
+                .build_executor(&transport.executor_id)
+                .map_err(Rc::from)?;
             let api = Rc::clone(&executor.api);
             self.executor.replace(Some(executor));
             api
         };
+        if api.info().executor_id != transport.executor_id {
+            let rpc = ExecutorRpc::new(transport, ExecutorRpcContinuity::default());
+            rpc.handle(Rc::new(move |call, _, _, _| {
+                let api = Rc::clone(&api);
+                Box::pin(async move {
+                    if call.method == method::EXECUTOR_DESCRIBE {
+                        describe(api.info(), &[])
+                    } else {
+                        Err(not_dispatched(
+                            "Restart the worker to serve a different executor",
+                        ))
+                    }
+                })
+            }));
+            rpc.activate();
+            self.mismatched.replace(Some(rpc));
+            return Ok(());
+        }
         let connection = ExecutorRpcConnection::new(
             Rc::clone(&self.link),
             Rc::clone(&transport),
@@ -685,8 +724,10 @@ impl Worker {
         let availability = transport.on_availability(Rc::new({
             let executor_id = transport.executor_id.clone();
             let runtime_id = self.link.runtime_id.clone();
+            // The controller's Local readiness is the link handshake; its stdout stays quiet.
+            let announced = matches!(self.role, WorkerRole::Standalone { .. });
             move |available| {
-                if available {
+                if available && announced {
                     frame(
                         "executor-connected",
                         Connected {
@@ -704,6 +745,49 @@ impl Worker {
         }));
         // The controller's bulk prepare ends the primary installation reserve.
         Ok(())
+    }
+
+    /// Builds the executor for the first session. A standalone worker takes
+    /// the identity its controller names; the managed worker is always Local,
+    /// so a session naming another executor takes the mismatch path.
+    /// The controller starts integrations through lifecycle RPCs.
+    fn build_executor(self: &Rc<Self>, named_executor_id: &str) -> ExecutorResult<Executor> {
+        let (executor_id, user_shell, child_environment) = match &self.role {
+            WorkerRole::Standalone { child_environment } => (
+                named_executor_id.to_owned(),
+                None,
+                Some(Rc::clone(child_environment)),
+            ),
+            WorkerRole::ManagedLocal { user_shell } => {
+                (LOCAL_EXECUTOR_ID.to_owned(), Some(user_shell.clone()), None)
+            }
+        };
+        Executor::build_unstarted(
+            ExecutorOptions {
+                executor_id,
+                project_base_path: self.project_base_path.clone(),
+                terminal_runtime_id: Some(self.link.runtime_id.clone()),
+                user_shell,
+                child_environment,
+                integrations: Some(ExecutorIntegrationOptions {
+                    workspace_dir: self.data_dir.clone(),
+                    resolve_credential: Rc::new({
+                        let worker = Rc::downgrade(self);
+                        move |request| {
+                            let connection = worker.upgrade().and_then(|worker| {
+                                worker
+                                    .serving
+                                    .borrow()
+                                    .as_ref()
+                                    .map(|serving| serving.connection.clone())
+                            });
+                            Box::pin(resolve_credential(connection, request))
+                        }
+                    }),
+                }),
+            },
+            &default_agent_integrations(),
+        )
     }
 }
 
@@ -779,11 +863,67 @@ async fn serve_leased(
     link_options.allow_unverified_tls = options.allow_unverified_tls;
     let link = WebSocketLink::new(link_options)?;
     let worker = Worker::new(
-        Rc::clone(&link),
+        link,
         options.project_base_path,
         data_dir.to_string(),
         child_environment,
     );
+    let (connection, advertised_url) = (options.connection, options.advertised_url);
+    serve_worker(
+        worker,
+        stop,
+        signal,
+        async move |worker| match async { start_gateway(&endpoint?, worker).await }.await {
+            Ok(gateway) => Some(gateway),
+            Err(error) => {
+                warn_frame(
+                    "executor-cli-unavailable",
+                    serde_json::json!({ "message": error.to_string() }),
+                );
+                None
+            }
+        },
+        async move |link| -> ExecutorResult<()> {
+            match connection {
+                WorkerConnection::Listen {
+                    port,
+                    bind_address,
+                    tls,
+                } => {
+                    let url = link
+                        .listen(port, &bind_address, tls)
+                        .await
+                        .map_err(startup_link_error)?;
+                    let mut url = Url::parse(&url)?;
+                    if bind_address == "0.0.0.0" {
+                        url.set_host(Some(&bind_address))?;
+                    }
+                    on_listening(&url, advertised_url.as_deref())?;
+                }
+                WorkerConnection::Dial { url, .. } => {
+                    link.dial(&url).map_err(startup_link_error)?;
+                    frame(
+                        "executor-started",
+                        serde_json::json!({ "direction": "executor-connects" }),
+                    );
+                }
+            }
+            Ok(())
+        },
+    )
+    .await
+}
+
+/// Serves sessions on the worker's link until `stop`, a shutdown signal, or
+/// an unrecoverable listener, then retires the link and disposes the executor.
+async fn serve_worker(
+    worker: Rc<Worker>,
+    stop: CancellationToken,
+    signal: ShutdownSignal,
+    start_gateway: impl AsyncFnOnce(&Rc<Worker>) -> Option<CliGateway>,
+    connect: impl AsyncFnOnce(&Rc<WebSocketLink>) -> ExecutorResult<()>,
+) -> ExecutorResult<()> {
+    let link = Rc::clone(&worker.link);
     let stop_monitor = worker.activity.monitor_event_loop_stalls(
         |stall| {
             #[derive(Serialize)]
@@ -804,16 +944,7 @@ async fn serve_leased(
         },
         EventLoopStallOptions::default(),
     );
-    let gateway = match async { start_gateway(&endpoint?, &worker).await }.await {
-        Ok(gateway) => Some(gateway),
-        Err(error) => {
-            warn_frame(
-                "executor-cli-unavailable",
-                serde_json::json!({ "message": error.to_string() }),
-            );
-            None
-        }
-    };
+    let gateway = start_gateway(&worker).await;
     let link_error = link.on_error(Rc::new(|failure| {
         if should_log_link_failure(failure) {
             warn_frame("executor-unavailable", failure);
@@ -848,30 +979,7 @@ async fn serve_leased(
     let session = worker.on_session();
     let result = async {
         let _session = session.map_err(startup_link_error)?;
-        match options.connection {
-            WorkerConnection::Listen {
-                port,
-                bind_address,
-                tls,
-            } => {
-                let url = link
-                    .listen(port, &bind_address, tls)
-                    .await
-                    .map_err(startup_link_error)?;
-                let mut url = Url::parse(&url)?;
-                if bind_address == "0.0.0.0" {
-                    url.set_host(Some(&bind_address))?;
-                }
-                on_listening(&url, options.advertised_url.as_deref())?;
-            }
-            WorkerConnection::Dial { url, .. } => {
-                link.dial(&url).map_err(startup_link_error)?;
-                frame(
-                    "executor-started",
-                    serde_json::json!({ "direction": "executor-connects" }),
-                );
-            }
-        }
+        connect(&link).await?;
         tokio::select! {
             () = stop.cancelled() => {}
             () = signal.wait() => {}
@@ -1289,6 +1397,116 @@ mod tests {
                     error.downcast_ref::<NamedError>().unwrap().name,
                     "AbortError"
                 );
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn managed_local_worker_serves_only_local_and_resolves_credentials_through_the_link() {
+        LocalSet::new()
+            .run_until(async {
+                let project = tempfile::tempdir().unwrap();
+                let root = project.path().to_str().unwrap();
+                for named in [LOCAL_EXECUTOR_ID, "22222222-2222-4222-8222-222222222222"] {
+                    let secret = create_executor_secret().unwrap();
+                    let mut options = WebSocketLinkOptions::new(LinkRole::Worker, secret.clone());
+                    options.no_tls = true;
+                    let link = WebSocketLink::new(options).unwrap();
+                    let worker = Worker::managed_local(
+                        Rc::clone(&link),
+                        ManagedLocalOptions {
+                            config_dir: root.into(),
+                            workspace_dir: root.into(),
+                            project_base_path: root.into(),
+                            user_shell: "/bin/sh".into(),
+                        },
+                    );
+                    let _worker_session = worker.on_session().unwrap();
+                    let mut options = WebSocketLinkOptions::new(LinkRole::Controller, secret);
+                    options.no_tls = true;
+                    options.executor_id = Some(named.into());
+                    let controller = WebSocketLink::new(options).unwrap();
+                    let (send, mut recv) = mpsc::unbounded_channel();
+                    let _controller_session = controller
+                        .on_session(Rc::new({
+                            let controller = Rc::downgrade(&controller);
+                            move |session| {
+                                let connection = ExecutorRpcConnection::new(
+                                    controller.upgrade().unwrap(),
+                                    session,
+                                    Default::default(),
+                                )?;
+                                let _ = send.send(connection);
+                                Ok(())
+                            }
+                        }))
+                        .unwrap();
+                    link.dial(&controller.listen(0, "127.0.0.1", None).await.unwrap())
+                        .unwrap();
+                    let connection = timeout(Duration::from_secs(5), recv.recv())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    timeout(Duration::from_secs(5), connection.primary.transport.ready())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    connection.primary.handle(Rc::new(|call, _, _, _| {
+                        Box::pin(async move {
+                            assert_eq!(call.method, method::CREDENTIALS_RESOLVE);
+                            Ok(Some(Opaque::from_value(
+                                json!({"kind": "api-key", "value": "synthetic-secret"}),
+                            )))
+                        })
+                    }));
+                    connection.activate().unwrap();
+                    let call = |method: &'static str| {
+                        connection.primary.call(
+                            "",
+                            method,
+                            Opaque::from_value(json!({ "projectPath": root })),
+                            RpcCallOptions {
+                                timeout: RpcTimeout::Milliseconds(2000),
+                                ..Default::default()
+                            },
+                        )
+                    };
+                    if named == LOCAL_EXECUTOR_ID {
+                        let described = call(method::EXECUTOR_DESCRIBE).await.unwrap().unwrap();
+                        assert_eq!(described["info"]["executorId"], LOCAL_EXECUTOR_ID);
+                        assert!(!described["integrations"].as_array().unwrap().is_empty());
+                        let current = worker.serving.borrow().as_ref().unwrap().connection.clone();
+                        let credential = resolve_credential(
+                            Some(current),
+                            ResolveIntegrationCredentialRequest {
+                                executor_id: LOCAL_EXECUTOR_ID.into(),
+                                agent_id: "direct-openai-compatible".into(),
+                                reference: serde_json::from_value(json!({
+                                    "kind": "api-provider-endpoint", "apiProviderId": "provider",
+                                    "endpointId": "endpoint", "revision": 1,
+                                }))
+                                .unwrap(),
+                                signal: CancellationToken::new(),
+                            },
+                        )
+                        .await
+                        .unwrap()
+                        .unwrap();
+                        assert_eq!(credential.value, "synthetic-secret");
+                        let inspected = call(method::PROJECTS_INSPECT).await.unwrap().unwrap();
+                        assert_eq!(inspected["resolution"]["kind"], "available");
+                    } else {
+                        assert!(call(method::PROJECTS_INSPECT).await.is_err());
+                        assert!(worker.serving.borrow().is_none());
+                        let built = worker.executor.borrow();
+                        assert_eq!(
+                            built.as_ref().unwrap().api.info().executor_id,
+                            LOCAL_EXECUTOR_ID
+                        );
+                    }
+                    controller.dispose().await;
+                    link.dispose().await;
+                }
             })
             .await;
     }
