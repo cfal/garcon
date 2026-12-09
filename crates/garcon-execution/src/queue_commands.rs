@@ -201,6 +201,7 @@ impl QueueCommands {
             .queue
             .enqueue_accepted(AcceptedQueueCreate {
                 owner,
+                handoff: input.handoff.map(Box::new),
                 command: accepted_command(&record, &input.chat_id, entry_id),
                 content: input.content,
                 images: input.images.unwrap_or_default(),

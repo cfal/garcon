@@ -132,6 +132,39 @@ describe('native queued agent handoff', () => {
     });
   });
 
+  test('deduplicates a handoff retry after the queue tail changes', async () => {
+    await withIntegrationFixture('queued-agent-handoff-retry', async (fixture) => {
+      const { client, directAgents, executionDirs, fakeProviders } = fixture;
+      const chatId = fixture.newChatId();
+      const held = fakeProviders.openAi.holdNext({ lastUserText: 'running-turn' });
+      try {
+        await client.startDirectChat({
+          chatId, content: 'running-turn', projectPath: executionDirs.project, agent: directAgents.openAi,
+        });
+        await held.received;
+        const { agentOwnershipEpoch: expectedAgentOwnershipEpoch } = (await client.getChatSnapshot(chatId)).chat;
+        const followUp = {
+          chatId, clientMessageId: crypto.randomUUID(), content: 'switch-to-target',
+          handoff: client.directHandoffRequest({ agent: directAgents.anthropic, expectedAgentOwnershipEpoch }),
+        };
+        const accepted = await client.enqueue({ ...followUp, clientRequestId: crypto.randomUUID() });
+        await client.enqueueNew(chatId, 'following-the-switch');
+        const retry = await client.enqueue({ ...followUp, clientRequestId: crypto.randomUUID() });
+        expect(retry).toMatchObject({ status: 'duplicate', entryId: accepted.entryId });
+        const changed = await rejectionOf(client.enqueue({
+          ...followUp,
+          clientRequestId: crypto.randomUUID(),
+          handoff: client.directHandoffRequest({ agent: directAgents.openAi, expectedAgentOwnershipEpoch }),
+        }));
+        expect(changed).toMatchObject({ status: 409, body: { errorCode: 'IDEMPOTENCY_CONFLICT' } });
+        expect((await client.getExecutionControl(chatId)).queue.entries.map(entry => entry.content))
+          .toEqual(['switch-to-target', 'following-the-switch']);
+      } finally {
+        held.releaseText('running-answer');
+      }
+    });
+  });
+
   test('keeps a return handoff in its chosen folder when the preceding switch is removed', async () => {
     await withIntegrationFixture('queued-agent-handoff-return-folder', async (fixture) => {
       const { client, directAgents, executionDirs, fakeProviders } = fixture;

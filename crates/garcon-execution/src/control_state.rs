@@ -2,7 +2,7 @@ use std::{fmt, rc::Rc};
 
 use garcon_chats::script_invocations::{ScriptDisclosureGuard, ScriptReplyChain};
 use garcon_contract::attachments::MAX_CHAT_ATTACHMENT_TOTAL_BYTES;
-use garcon_contract::chat_command_contracts::AgentHandoffTarget;
+use garcon_contract::chat_command_contracts::{AgentHandoffRequest, AgentHandoffTarget};
 use garcon_contract::chat_execution_control::ChatExecutionControlState;
 pub use garcon_contract::queue_state::MAX_RECENTLY_DISPATCHED_QUEUE_ENTRIES;
 use garcon_contract::queue_state::{
@@ -126,6 +126,8 @@ pub struct StoredQueueSubmissionIdentity {
     pub excluded_resend_ordinals: Option<Vec<Number>>,
     #[serde(skip)]
     pub script_profile: ScriptTurnProfile,
+    #[serde(skip)]
+    pub handoff: Option<Box<AgentHandoffRequest>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -220,10 +222,7 @@ pub fn to_client_queue_entry(entry: &StoredQueueEntry) -> ClientQueueEntry {
         content: entry.content.clone(),
         kind: entry.kind,
         attachments: queue_entry_attachments(&entry.images),
-        owner: entry.owner.as_deref().cloned().map(|mut owner| {
-            owner.model_protocol = garcon_js::OptionalNullable::ABSENT;
-            owner
-        }),
+        owner: entry.owner.as_deref().cloned(),
         revision: entry.revision,
         created_at: entry.created_at.clone(),
         updated_at: entry.updated_at.clone(),

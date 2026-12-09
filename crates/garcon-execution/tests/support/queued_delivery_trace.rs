@@ -345,6 +345,7 @@ pub(crate) async fn trace(spec: &Value) -> Value {
                     entry_id: key,
                 },
                 &StoredQueueSubmissionIdentity {
+                    handoff: None,
                     client_message_id: format!("message-{index}"),
                     transcript_view_id: VIEW.into(),
                     excluded_resend_ordinals: None,
