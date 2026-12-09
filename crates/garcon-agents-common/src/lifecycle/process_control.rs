@@ -127,12 +127,20 @@ fn path_candidate(directory: PathBuf, binary: &OsStr) -> OsString {
 
 /// Spawns a detached session leader on Unix.
 pub fn spawn_in_own_session(command: &mut Command) -> io::Result<Child> {
+    detach_session(command);
+    command.spawn()
+}
+
+/// Makes the child a session leader on Unix. Within [`spawn_with_child_path`]
+/// this must run from `configure`, before the strict exec hook that never returns.
+pub(super) fn detach_session(command: &mut Command) {
     #[cfg(unix)]
     // SAFETY: setsid is async-signal-safe and this callback runs only in the child.
     unsafe {
         command.pre_exec(|| setsid().map(|_| ()).map_err(io::Error::from));
     }
-    command.spawn()
+    #[cfg(not(unix))]
+    let _ = command;
 }
 
 /// Signals the caller's still-owned child.

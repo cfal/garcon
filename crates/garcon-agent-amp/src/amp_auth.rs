@@ -2,7 +2,10 @@
 
 use std::process::Stdio;
 
-use garcon_agents_common::lifecycle::process_control::probe_executable_async;
+use garcon_agents_common::lifecycle::{
+    process_control::probe_executable_async,
+    process_group::{ProcessGroupChild, warn_sweep_failure},
+};
 use garcon_contract::agent_execution::{AgentAuthSource, AgentAuthStatus};
 use garcon_js::trim;
 use tokio::process::Command;
@@ -16,11 +19,16 @@ pub async fn get_amp_auth_status(config: &AmpConfig) -> AgentAuthStatus {
         probe_executable_async(&executable, path.as_deref())
             .await
             .ok()?;
-        Command::new(&executable)
+        let mut command = Command::new(&executable);
+        command
             .arg("usage")
             .stdin(Stdio::null())
-            .kill_on_drop(true)
-            .output()
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        ProcessGroupChild::spawn(&mut command)
+            .ok()?
+            .wait_with_output(warn_sweep_failure)
             .await
             .ok()
     }

@@ -1,28 +1,59 @@
-use std::{io, process::ExitStatus};
+use std::{
+    ffi::OsStr,
+    io,
+    process::{ExitStatus, Output},
+};
 
+use garcon_base::log::{Logger, create_logger};
+#[cfg(unix)]
+use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::{
+    io::{AsyncRead, AsyncReadExt},
     process::{Child, ChildStderr, ChildStdin, ChildStdout, Command},
-    signal::unix::{Signal, SignalKind, signal},
 };
 
-use super::{
-    child_kill_guard::ChildKillGuard,
-    process_control::{TerminationSignal, signal_group, signal_process, spawn_in_own_session},
-};
+#[cfg(unix)]
+use super::process_control::{TerminationSignal, signal_process};
+use super::{child_kill_guard::ChildKillGuard, process_control};
 
+/// A child that owns its descendants. On Unix it leads a new session, so its
+/// process group holds every descendant that does not leave it: signals can
+/// reach the group, the leader's exit sweeps the group, and dropping an
+/// unreaped child kills the group. Windows kills only the child.
 pub struct ProcessGroupChild {
     // The guard must drop before Tokio can hand the child to its orphan reaper.
     guard: Option<ChildKillGuard>,
     child: Child,
     pid: u32,
+    #[cfg(unix)]
     exited: Signal,
     status: Option<ExitStatus>,
 }
 
 impl ProcessGroupChild {
     pub fn spawn(command: &mut Command) -> io::Result<Self> {
+        Self::lead(|| process_control::spawn_in_own_session(command))
+    }
+
+    /// Launches through [`process_control::spawn_with_child_path`], keeping
+    /// its executable lookup and exec checks.
+    pub fn spawn_with_child_path(
+        binary: impl AsRef<OsStr>,
+        path: Option<&OsStr>,
+        configure: impl FnOnce(&mut Command),
+    ) -> io::Result<Self> {
+        Self::lead(|| {
+            process_control::spawn_with_child_path(binary, path, |command| {
+                configure(command);
+                process_control::detach_session(command);
+            })
+        })
+    }
+
+    fn lead(spawn: impl FnOnce() -> io::Result<Child>) -> io::Result<Self> {
+        #[cfg(unix)]
         let exited = signal(SignalKind::child())?;
-        let child = spawn_in_own_session(command)?;
+        let child = spawn()?;
         let pid = child
             .id()
             .ok_or_else(|| io::Error::other("Spawned session leader has no process ID"))?;
@@ -30,6 +61,7 @@ impl ProcessGroupChild {
             guard: Some(ChildKillGuard::new_process_group(pid)),
             child,
             pid,
+            #[cfg(unix)]
             exited,
             status: None,
         })
@@ -51,6 +83,7 @@ impl ProcessGroupChild {
         self.child.stderr.take()
     }
 
+    #[cfg(unix)]
     pub fn signal_leader(&self, signal: TerminationSignal) -> io::Result<()> {
         if self.guard.is_some() {
             signal_process(self.raw_pid()?, signal)?;
@@ -58,16 +91,15 @@ impl ProcessGroupChild {
         Ok(())
     }
 
+    #[cfg(unix)]
     pub fn signal_group(&self, signal: TerminationSignal) -> io::Result<()> {
-        if self.guard.is_some()
-            && let Err(error) = signal_group(self.raw_pid()?, signal)
-            && error.raw_os_error() != Some(libc::ESRCH)
-        {
-            return Err(error);
+        if self.guard.is_some() {
+            signal_unreaped_group(self.pid, signal)?;
         }
         Ok(())
     }
 
+    #[cfg(unix)]
     fn raw_pid(&self) -> io::Result<libc::pid_t> {
         libc::pid_t::try_from(self.pid).map_err(io::Error::other)
     }
@@ -79,6 +111,7 @@ impl ProcessGroupChild {
     }
 
     /// Sweeps the group before reaping its leader. Repeated calls return the same exit.
+    #[cfg(unix)]
     pub fn try_reap(
         &mut self,
         report_sweep_failure: fn(io::Error),
@@ -118,6 +151,7 @@ impl ProcessGroupChild {
     }
 
     /// Cancellation leaves the caller owning the child and its armed group guard.
+    #[cfg(unix)]
     pub async fn reap(&mut self, report_sweep_failure: fn(io::Error)) -> io::Result<ExitStatus> {
         loop {
             if let Some(status) = self.try_reap(report_sweep_failure)? {
@@ -128,8 +162,85 @@ impl ProcessGroupChild {
             }
         }
     }
+
+    #[cfg(not(unix))]
+    pub async fn reap(&mut self, report_sweep_failure: fn(io::Error)) -> io::Result<ExitStatus> {
+        let _ = report_sweep_failure;
+        if let Some(status) = self.status {
+            return Ok(status);
+        }
+        let status = self.child.wait().await?;
+        self.disarm();
+        self.status = Some(status);
+        Ok(status)
+    }
+
+    #[cfg(not(unix))]
+    pub fn start_kill(&mut self) -> io::Result<()> {
+        self.child.start_kill()
+    }
+
+    /// Collects output like [`Child::wait_with_output`]. On Unix the sweep
+    /// after the leader's exit closes the pipes its descendants still hold.
+    pub async fn wait_with_output(
+        mut self,
+        report_sweep_failure: fn(io::Error),
+    ) -> io::Result<Output> {
+        let (stdout, stderr) = (self.take_stdout(), self.take_stderr());
+        let (status, stdout, stderr) = tokio::try_join!(
+            self.reap(report_sweep_failure),
+            read_to_end(stdout),
+            read_to_end(stderr),
+        )?;
+        Ok(Output {
+            status,
+            stdout,
+            stderr,
+        })
+    }
 }
 
+async fn read_to_end(pipe: Option<impl AsyncRead + Unpin>) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    if let Some(mut pipe) = pipe {
+        pipe.read_to_end(&mut bytes).await?;
+    }
+    Ok(bytes)
+}
+
+/// Signals the tree of a session leader whose owner has not yet reaped it.
+/// `SIGTERM` reaches only the leader, so it can stop its descendants itself
+/// before the exit sweep; a group-wide `SIGTERM` would also kill the shell
+/// children a graceful handler waits on. `SIGKILL` reaches the whole group.
+#[cfg(unix)]
+pub fn signal_unreaped_tree(leader: u32, signal: TerminationSignal) -> io::Result<()> {
+    match signal {
+        TerminationSignal::Sigterm => {
+            let leader = libc::pid_t::try_from(leader).map_err(io::Error::other)?;
+            signal_process(leader, signal)
+        }
+        TerminationSignal::Sigkill => signal_unreaped_group(leader, signal),
+    }
+}
+
+/// A group without members is not an error.
+#[cfg(unix)]
+fn signal_unreaped_group(leader: u32, signal: TerminationSignal) -> io::Result<()> {
+    let leader = libc::pid_t::try_from(leader).map_err(io::Error::other)?;
+    match process_control::signal_group(leader, signal) {
+        Err(error) if error.raw_os_error() == Some(libc::ESRCH) => Ok(()),
+        result => result,
+    }
+}
+
+/// Reports a sweep that could not signal the group of an exited leader.
+pub fn warn_sweep_failure(error: io::Error) {
+    create_logger("process-group").warn(&format!(
+        "Could not signal the exited child's process group: {error}"
+    ));
+}
+
+#[cfg(unix)]
 fn exited_without_reaping(pid: libc::pid_t) -> io::Result<bool> {
     // SAFETY: waitid writes to a valid siginfo_t. Zero initialization covers a WNOHANG return without an event.
     unsafe {
@@ -146,3 +257,6 @@ fn exited_without_reaping(pid: libc::pid_t) -> io::Result<bool> {
         Ok(info.si_pid() != 0)
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests;

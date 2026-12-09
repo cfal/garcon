@@ -24,14 +24,15 @@ fn runtime(root: &Path) -> PiRpcRuntime {
 }
 
 fn steerable_session(runtime: &PiRpcRuntime) -> Session {
-    let mut child = Command::new("cat")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    let stdin = child.stdin.take().unwrap();
-    let stdout = child.stdout.take().unwrap();
+    let mut child = ProcessGroupChild::spawn(
+        Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true),
+    )
+    .unwrap();
+    let stdin = child.take_stdin().unwrap();
+    let stdout = child.take_stdout().unwrap();
     let process = PiProcess::supervise(child);
     let client = PiRpcClient::new(
         Some(Box::new(stdin)),
@@ -358,8 +359,9 @@ async fn retires_an_already_exited_process_after_the_callers_stack() {
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let runtime = runtime(root.path());
-            let process =
-                PiProcess::supervise(Command::new("sh").args(["-c", "exit 0"]).spawn().unwrap());
+            let process = PiProcess::supervise(
+                ProcessGroupChild::spawn(Command::new("sh").args(["-c", "exit 0"])).unwrap(),
+            );
             let mut exit = process.exit_receiver();
             assert_eq!(*exit.wait_for(Option::is_some).await.unwrap(), Some(0));
 
@@ -402,4 +404,76 @@ async fn retires_an_already_exited_process_after_the_callers_stack() {
             assert!(runtime.0.live.borrow().is_empty());
         })
         .await;
+}
+
+mod owned_grandchild {
+    use garcon_agents_common::test_support::{GrandchildTerm, OwnedGrandchild};
+    use garcon_interface::host::AgentEnvironmentReader;
+
+    use super::*;
+
+    struct PiBinary(String);
+
+    impl AgentEnvironmentReader for PiBinary {
+        fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
+            Ok((name == "GARCON_PI_BINARY").then(|| self.0.clone()))
+        }
+    }
+
+    #[tokio::test]
+    async fn shutdown_sweeps_a_term_ignoring_grandchild_of_the_rpc_process() {
+        LocalSet::new()
+            .run_until(async {
+                let grandchild = OwnedGrandchild::default();
+                let rpc = grandchild.directory().join("pi.ts");
+                garcon_cases::fixtures::write_executable(
+                    &rpc,
+                    include_bytes!("../../tests/fixtures/rpc-pi.ts"),
+                    0o700,
+                )
+                .unwrap();
+                let launcher = grandchild.directory().join("pi");
+                let script = grandchild.script(GrandchildTerm::Ignore, r#"exec "$0.ts" "$@""#);
+                garcon_cases::fixtures::write_executable(
+                    &launcher,
+                    format!("#!/bin/sh\n{script}").as_bytes(),
+                    0o700,
+                )
+                .unwrap();
+                let host = conformance_host("pi", grandchild.directory()).unwrap();
+                let config = Rc::new(create_pi_config(Rc::new(PiBinary(
+                    launcher.to_str().unwrap().to_owned(),
+                ))));
+                let models = Rc::new(PiModelCatalogService::new(config.clone()));
+                let runtime = PiRpcRuntime::new(config, host.logger, models);
+                let started = runtime
+                    .start_session(PiStartRequest {
+                        execution: PiExecutionRequest {
+                            chat_id: "chat-1".into(),
+                            project_path: grandchild.directory().to_str().unwrap().into(),
+                            model: "github-copilot/gpt-5.4".into(),
+                            permission_mode: PermissionMode::Default,
+                            thinking_mode: ThinkingMode::None,
+                            operation: AgentRuntimeOperation {
+                                run_id: "owned-grandchild".into(),
+                                publish: Rc::new(|_| {}),
+                            },
+                            execution_admission: None,
+                            command: "hello".into(),
+                            images: vec![],
+                            env_overrides: None,
+                        },
+                        on_session_activated: None,
+                    })
+                    .await;
+                started.unwrap();
+                grandchild.assert_running().await;
+                timeout(std::time::Duration::from_secs(10), runtime.shutdown())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                grandchild.assert_gone().await;
+            })
+            .await;
+    }
 }

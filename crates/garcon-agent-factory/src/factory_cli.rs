@@ -26,7 +26,6 @@ use garcon_agents_common::{
         publish_contained, runtime_event_type, runtime_rows,
     },
     lifecycle::{
-        child_kill_guard::ChildKillGuard,
         cli_session_table::{remove_current, session_for_chat, take_session_sources},
         command_runner::{
             CommandChild, CommandDiagnostics, CommandReaders, CommandStdin, Termination,
@@ -712,13 +711,9 @@ impl FactoryCliRuntime {
                 .envs(&env);
         })
         .await?;
-        let kill_on_unwind = child.id().map(ChildKillGuard::new_process);
-        let mut stdin = child.stdin.take();
-        let (child, readers) = CommandReaders::supervise(
-            child,
-            kill_on_unwind,
-            "Factory process stdout is unavailable",
-        )?;
+        let mut stdin = child.take_stdin();
+        let (child, readers) =
+            CommandReaders::supervise(child, "Factory process stdout is unavailable")?;
         turn.process.replace(Some(child.clone()));
         session.sources.borrow_mut().push(turn.clone());
         if !resume {

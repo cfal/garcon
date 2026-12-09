@@ -833,3 +833,84 @@ async fn kills_before_reporting_a_strict_attempted_write_failure() {
         })
         .await;
 }
+
+#[cfg(unix)]
+mod owned_grandchild {
+    use garcon_agents_common::test_support::{GrandchildTerm, OwnedGrandchild};
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    use super::*;
+
+    const LIMIT: Duration = Duration::from_secs(10);
+
+    async fn spawn_leader(
+        grandchild: &OwnedGrandchild,
+        term: GrandchildTerm,
+        then: &str,
+    ) -> ClaudeSubprocess {
+        let process = spawn_claude_subprocess(ClaudeProcessOptions {
+            executable: "sh".into(),
+            arguments: vec!["-c".into(), grandchild.script(term, then).into()],
+            cwd: grandchild.directory().to_owned(),
+            environment: std::env::vars_os().collect(),
+        })
+        .await
+        .unwrap();
+        grandchild.assert_running().await;
+        process
+    }
+
+    #[tokio::test]
+    async fn retirement_sweeps_a_term_ignoring_grandchild() {
+        LocalSet::new()
+            .run_until(async {
+                let grandchild = OwnedGrandchild::default();
+                let process =
+                    spawn_leader(&grandchild, GrandchildTerm::Ignore, "cat > /dev/null").await;
+                let (transport, _events) = transport(process, Rc::new(Logger::default()), None);
+                tokio::time::timeout(LIMIT, transport.retire())
+                    .await
+                    .expect("a grandchild held the retirement open")
+                    .unwrap();
+                grandchild.assert_gone().await;
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn sigterm_reaches_the_leader_and_sigkill_its_group() {
+        let grandchild = OwnedGrandchild::default();
+        let mut process = spawn_leader(
+            &grandchild,
+            GrandchildTerm::Default,
+            "trap '' TERM; echo ready; exec sleep 30",
+        )
+        .await;
+        let mut stdout = BufReader::new(process.stdout.take().unwrap());
+        let mut ready = String::new();
+        tokio::time::timeout(LIMIT, stdout.read_line(&mut ready))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(ready, "ready\n");
+        (process.kill)(ClaudeProcessSignal::Sigterm).unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        grandchild.assert_running().await;
+        assert!(futures::poll!(&mut process.exited).is_pending());
+        (process.kill)(ClaudeProcessSignal::Sigkill).unwrap();
+        let code = tokio::time::timeout(LIMIT, process.exited)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(code, 128 + libc::SIGKILL);
+        grandchild.assert_gone().await;
+    }
+
+    #[tokio::test]
+    async fn dropping_an_unobserved_process_kills_its_group() {
+        let grandchild = OwnedGrandchild::default();
+        let process = spawn_leader(&grandchild, GrandchildTerm::Ignore, "exec sleep 30").await;
+        drop(process);
+        grandchild.assert_gone().await;
+    }
+}

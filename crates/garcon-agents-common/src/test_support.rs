@@ -7,7 +7,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(unix)]
+mod owned_grandchild;
 mod recording_logger;
+#[cfg(unix)]
+pub use owned_grandchild::{GrandchildTerm, OwnedGrandchild};
 pub use recording_logger::{LogLevel, RecordingLogger};
 
 tokio::task_local! {

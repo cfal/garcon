@@ -1228,8 +1228,8 @@ dependencies before physically deleting `legacy/` and differential `parity/`.
   authority is rejected with 400. Rejected uploads use bounded 413 discard.
 - ACP drains stdout for up to 100 ms after child exit. Ledger staging and
   deletion warnings are narrower, and event-loop stall logs report RSS.
-- OpenCode recovers after a transient missing binary. Codex and OpenCode clean
-  up their owned Unix process groups.
+- OpenCode recovers after a transient missing binary. Codex, OpenCode, Claude,
+  Pi, Amp, Factory, and the ACP agents clean up their owned Unix process groups.
 - JSON is limited to 3,072 container levels. Malformed provider arrays, usage
   totals, and ACP `sessionId` are rejected at the typed boundary.
 - A fork target collision preserves the existing target. Only manual native

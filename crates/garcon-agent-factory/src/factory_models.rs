@@ -8,7 +8,10 @@ use std::{
 };
 
 use futures::FutureExt;
-use garcon_agents_common::shared::shared_probe::{InFlightProbes, SharedProbe, shared_probe};
+use garcon_agents_common::{
+    lifecycle::process_group::{ProcessGroupChild, warn_sweep_failure},
+    shared::shared_probe::{InFlightProbes, SharedProbe, shared_probe},
+};
 use garcon_base::event_loop::microtask_hop;
 use garcon_contract::{agents::AgentModelOption, models::FACTORY_MODELS};
 use garcon_interface::resources::ExecutorResult;
@@ -85,15 +88,17 @@ fn build_fallback_catalog() -> FactoryModelCatalog {
 }
 
 async fn read_factory_help_output(config: &FactoryConfig) -> ExecutorResult<String> {
-    let output = Command::new(config.binary()?)
+    let mut command = Command::new(config.binary()?);
+    command
         .args(["exec", "--help"])
         .env_clear()
         .envs(build_factory_cli_env(false, None))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .output()
+        .kill_on_drop(true);
+    let output = ProcessGroupChild::spawn(&mut command)?
+        .wait_with_output(warn_sweep_failure)
         .await?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stdout = stdout.strip_prefix('\u{feff}').unwrap_or(&stdout);
