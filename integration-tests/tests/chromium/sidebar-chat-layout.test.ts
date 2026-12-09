@@ -19,6 +19,7 @@ async function openSidebar(page: Page): Promise<void> {
   await browserExpect(controls).toBeVisible();
 }
 
+// Callers opt out of idle delegate hiding so the preview lists all four sample chats.
 async function chooseMenuOption(page: Page, name: string): Promise<void> {
   await page.getByRole('button', { name: 'More actions', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Sidebar display', exact: true }).click();
@@ -158,7 +159,7 @@ test('inherited groups omit headers while differing groups retain full internal 
     });
     await page.addInitScript(seedLocalSettings, {
       sidebarSortMode: 'manual', sidebarNestDelegatedChats: true,
-      collapseDelegatedChatsByDefault: false,
+      collapseDelegatedChatsByDefault: false, sidebarHideIdleDelegatedChats: false,
       sidebarGroupingFields: ['executor', 'project', 'activity', 'status'].map(field => ({ field, enabled: true })),
     });
     for (const mixed of [false, true]) {
@@ -206,6 +207,7 @@ test('archive separation preserves archived subtrees through dialog apply and re
     await page.addInitScript(seedLocalSettings, {
       sidebarNestDelegatedChats: true,
       collapseDelegatedChatsByDefault: false,
+      sidebarHideIdleDelegatedChats: false,
       sidebarGroupingFields: [],
       sidebarSortMode: 'manual',
     });
@@ -259,6 +261,7 @@ test('multi-line delegation arrows align with titles while single-line keeps tre
     await page.addInitScript(seedLocalSettings, {
       sidebarNestDelegatedChats: true,
       collapseDelegatedChatsByDefault: false,
+      sidebarHideIdleDelegatedChats: false,
       sidebarGroupingFields: [],
       chatListFontSize: '16',
     });
@@ -321,6 +324,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials'] as cons
         await integration.client.updateSessionName(chatId, title);
         chatIds.push(chatId);
       }
+      await page.addInitScript(seedLocalSettings, { sidebarHideIdleDelegatedChats: false });
       await page.goto(`${integration.garcon.baseUrl}/chat/${chatIds[0]}`);
       await openSidebar(page);
       const row = page.locator(`[data-sidebar-virtual-row="${chatIds[0]}"]`);

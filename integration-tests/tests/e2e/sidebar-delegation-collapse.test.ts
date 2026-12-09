@@ -11,7 +11,11 @@ test('Appearance changes the delegation collapse default without overwriting man
       a: expandedParent, a1: expandedChild, b: otherParent, b1: otherChild,
     } = await createSidebarDelegationFixture(integration);
     const app = new SpaDriver(page, integration);
-    await page.evaluateOnNewDocument(seedLocalSettings, { sidebarGroupingFields: [], sidebarNestDelegatedChats: true });
+    await page.evaluateOnNewDocument(seedLocalSettings, {
+      sidebarGroupingFields: [],
+      sidebarNestDelegatedChats: true,
+      sidebarHideIdleDelegatedChats: false,
+    });
     await app.openChat(expandedParent);
     await fixture.waitForSpaWebSocket();
     const row = (id: string) => `[data-sidebar-virtual-row="${id}"]`;
