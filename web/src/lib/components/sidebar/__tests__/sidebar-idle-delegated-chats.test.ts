@@ -11,12 +11,18 @@ afterEach(() => {
 });
 
 const working = { isProcessing: true, processingPhase: 'running' } as const;
+const menuLabel = 'Hide idle delegated chats';
 
 function row(container: HTMLElement, id: string): HTMLElement | null {
 	return container.querySelector<HTMLElement>(`[data-sidebar-virtual-row="${id}"]`);
 }
 
-it('hides idle delegates but keeps idle top-level chats', async () => {
+async function openMoreActions(): Promise<void> {
+	await fireEvent.click(screen.getAllByRole('button', { name: 'More actions' })[0]);
+	await waitFor(() => expect(screen.getByRole('menu')).toBeTruthy());
+}
+
+it('hides idle delegates but keeps idle top-level chats, toggled from the menu', async () => {
 	const { container } = render(SidebarHost, {
 		chats: [
 			chat('parent'),
@@ -32,6 +38,22 @@ it('hides idle delegates but keeps idle top-level chats', async () => {
 	expect(row(container, 'solo')).toBeTruthy();
 	expect(row(container, 'working')).toBeTruthy();
 	expect(row(container, 'idle')).toBeNull();
+	await openMoreActions();
+	const toggle = screen.getByRole('menuitemcheckbox', { name: menuLabel });
+	expect(toggle.getAttribute('aria-checked')).toBe('true');
+	await fireEvent.click(toggle);
+	await waitFor(() => expect(row(container, 'idle')).toBeTruthy());
+});
+
+it('omits the menu toggle without the nested layout', async () => {
+	const { container } = render(SidebarHost, {
+		chats: [chat('parent'), delegated('idle', 'parent')],
+		sidebarHideIdleDelegatedChats: true,
+		autoLoadSavedSearches: false,
+	});
+	expect(row(container, 'idle')).toBeTruthy();
+	await openMoreActions();
+	expect(screen.queryByRole('menuitemcheckbox', { name: menuLabel })).toBeNull();
 });
 
 it('disables the branch toggle when every delegated chat is hidden', async () => {

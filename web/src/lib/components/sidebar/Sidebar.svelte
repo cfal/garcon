@@ -381,6 +381,10 @@
 		localSettings.set('sidebarSortMode', sortMode);
 	}
 
+	function handleSetHideIdleDelegatedChats(hidden: boolean): void {
+		localSettings.set('sidebarHideIdleDelegatedChats', hidden);
+	}
+
 	function handleApplySidebarMenuSearch(query: string) {
 		sidebarSearch.applyQuery(query);
 	}
@@ -423,6 +427,10 @@
 				void handleMarkAllRead();
 			}}
 			onSetSortMode={handleSetSortMode}
+			hideIdleDelegatedChats={displayOptions.hideIdleDelegatedChats}
+			onSetHideIdleDelegatedChats={displayOptions.nestDelegatedChats
+				? handleSetHideIdleDelegatedChats
+				: undefined}
 			onApplySidebarMenuSearch={handleApplySidebarMenuSearch}
 			onApplyPillSearch={handleApplySidebarPillSearch}
 			onClearActiveQuery={handleClearActiveQuery}
