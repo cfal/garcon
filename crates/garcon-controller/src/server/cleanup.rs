@@ -3,7 +3,8 @@
 //! the lock. The lease is released only after the listener stops and every
 //! admitted controller write has settled, including background writers. Local
 //! runtime disposal owns settlement of provider writes under the same lease,
-//! and the transcript ledger must prove its handles retired before release.
+//! a managed Local worker must be confirmed exited, and the transcript ledger
+//! must prove its handles retired before release.
 
 use std::{cell::Cell, error::Error, future::Future, rc::Rc, time::Duration};
 
@@ -20,7 +21,10 @@ use garcon_stores::{
 use tokio::{sync::oneshot, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
-use super::{CatalogConfiguration, ProviderConfiguration, SHUTDOWN_TIMEOUT, executor_routes};
+use super::{
+    CatalogConfiguration, ProviderConfiguration, SHUTDOWN_TIMEOUT, executor_routes,
+    local_executor::{LocalExecutorNotReaped, LocalExecutorSupervisor},
+};
 use crate::{
     chat_surface::StartedChatSurface, scheduled_prompts::ScheduledPrompts,
     workspace_features::WorkspaceFeatures, workspace_lease::ControllerLease,
@@ -55,6 +59,7 @@ pub(super) struct ControllerResources {
     pub model_catalog_subscriptions: Option<[Subscription; 2]>,
     pub executor_changes: Option<executor_routes::ExecutorChanges>,
     pub tickets: Option<TicketRuntimeOwner>,
+    pub(super) local_executor: Option<LocalExecutorSupervisor>,
     pub shutting_down: Rc<Cell<bool>>,
     pub(super) ledger_retirement: Option<LedgerRetirement>,
     #[cfg(test)]
@@ -175,10 +180,9 @@ impl ControllerResources {
         tokio::task::spawn_local(async move {
             let _timer_resolution = self.timer_resolution.take();
             let result = self.close(listener, cli_listener, logger.as_ref()).await;
-            if result
-                .as_ref()
-                .is_err_and(|error| error.is::<LedgerNotDrained>())
-            {
+            if result.as_ref().is_err_and(|error| {
+                error.is::<LedgerNotDrained>() || error.is::<LocalExecutorNotReaped>()
+            }) {
                 return result;
             }
             let released = lease.release().await;
@@ -313,6 +317,16 @@ impl ControllerResources {
             }
             None => (Ok(()), None),
         };
+        // The worker writes agent-data under the lease, so its exit is confirmed
+        // after the manager has settled Local and before the lease is released.
+        let local_executor_result = match self.local_executor.take() {
+            Some(local) => {
+                let result = local.stop().await;
+                closed!("local executor");
+                result
+            }
+            None => Ok(()),
+        };
         close!(executor_sockets, |sockets| sockets.close());
         // The sealed listener keeps answering 503 until the chat surface has disposed.
         let listener_result = match listener {
@@ -403,6 +417,7 @@ impl ControllerResources {
         if let Some(retirement) = self.ledger_retirement.take() {
             retirement.finish().await?;
         }
+        local_executor_result?;
         listener_result?;
         if let Some(error) = drain_error {
             return Err(error);

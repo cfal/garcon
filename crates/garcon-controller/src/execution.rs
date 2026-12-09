@@ -66,6 +66,7 @@ use garcon_ledger::{
     adoption::TranscriptAdoptionService, contracts::LedgerRowData,
     service::TranscriptLedgerService, store::TranscriptLedgerStore,
 };
+use garcon_link::websocket_link::WebSocketLink;
 use garcon_remote_client::{
     directory::AgentDirectory,
     executor_manager::{ExecutorManager, ExecutorManagerOptions, ResolveExecutorCredential},
@@ -77,11 +78,19 @@ use garcon_stores::{
     settings::SettingsStore,
 };
 
+/// What backs the Local executor.
+pub enum LocalExecutor {
+    /// A runtime composed into the controller process.
+    InProcess(Rc<dyn ExecutionRuntimeApi>),
+    /// A controller-managed worker that dials this loopback link (ADR-037).
+    Managed(Rc<WebSocketLink>),
+}
+
 pub struct ExecutionStartup {
     /// The shell opens this once for provider authority and the connection route.
     pub executor_config: Rc<ExecutorConfigStore>,
     pub provider_access: Rc<ApiProviderAccess>,
-    pub local: Option<Rc<dyn ExecutionRuntimeApi>>,
+    pub local: Option<LocalExecutor>,
     pub resolve_credential: ResolveExecutorCredential,
 }
 
@@ -183,14 +192,22 @@ fn subscribe_availability(
 
 impl ExecutionFoundation {
     pub async fn start(options: ExecutionStartup) -> ExecutionOperationResult<Self> {
-        let manager = ExecutorManager::start(ExecutorManagerOptions {
-            local: options.local,
+        let (local, managed) = match options.local {
+            Some(LocalExecutor::InProcess(runtime)) => (Some(runtime), None),
+            Some(LocalExecutor::Managed(link)) => (None, Some(link)),
+            None => (None, None),
+        };
+        let manager_options = ExecutorManagerOptions {
+            local,
             config: options.executor_config,
             remote_factory: Rc::new(RemoteExecutorClientFactory),
             resolve_credential: options.resolve_credential,
             logger: Rc::new(create_logger("executors")),
-        })
-        .await?;
+        };
+        let manager = match managed {
+            Some(link) => ExecutorManager::start_with_managed_local(manager_options, link).await?,
+            None => ExecutorManager::start(manager_options).await?,
+        };
         let directory = Rc::new(AgentDirectory::new(manager.clone()));
         let endpoints = Rc::new(ApiProviderEndpointResolver::new(
             options.provider_access,

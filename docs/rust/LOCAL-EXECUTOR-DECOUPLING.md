@@ -6,10 +6,11 @@ reaches over a loopback executor link, and for retiring the combined
 `garcon-server` binary. The decision is recorded in
 [ADR-037](DECISIONS.md#adr-037-spawned-managed-local-executor-over-loopback-websocketlink).
 
-The worker mode (stage D1 below) is implemented in `crates/garcon-executor`.
-The executor manager slot, the controller supervisor and the retirement of
-`garcon-server` are later stages; until they land, `garcon-server` still
-composes Local in process.
+The worker mode (stage D1 below) is implemented in `crates/garcon-executor`,
+the executor manager slot (D2a) in `crates/garcon-remote-client`, and the
+controller supervisor (D2b) in `crates/garcon-controller`: `garcon-controller`
+runs Local as a managed worker. `garcon-server` still composes Local in process
+until it is retired (D3).
 
 ## Motivation
 
@@ -68,11 +69,15 @@ flowchart LR
 ## Transport
 
 The controller binds a `WebSocketLink` listener on `127.0.0.1:0` with no TLS
-and a fresh executor secret for each child launch, generated as every executor
-secret is (32 random bytes). The Noise handshake authenticates both ends.
+and a fresh executor secret for each controller start, generated as every
+executor secret is (32 random bytes). The executor manager keeps that link for
+its lifetime, so a respawned worker dials it with the same secret. The Noise handshake authenticates both ends.
 Both lanes run as they do for a remote executor, with the same admission
-budgets, producer relay and reply journal, so `garcon-link` is unchanged and
-`EXECUTOR_PROTOCOL_REVISION` keeps its value.
+budgets, producer relay and reply journal. The one wire addition is the
+catalog's generation defaults (priority and model) in each integration
+manifest: the controller chooses automatic generation from Local's catalog
+without running model discovery, which an in-process Local read directly.
+`EXECUTOR_PROTOCOL_REVISION` went from 74 to 75 for it.
 
 Two alternatives were rejected:
 
@@ -135,11 +140,13 @@ with status 0. The watcher does not use Tokio's stdin, whose blocked read would
 hold runtime shutdown; it is a detached native thread, so a shutdown signal
 that arrives while stdin is still open exits normally.
 
-The supervisor may add operating-system backstops. On Linux,
-`PR_SET_PDEATHSIG` with `SIGTERM` (not `SIGKILL`, which would skip cleanup) can
-be set in `pre_exec`, but only from a long-lived controller thread, because the
-signal fires when the spawning thread exits. On Windows, a job object with
-`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` ends the tree if the controller dies.
+On Linux the supervisor also sets `PR_SET_PDEATHSIG` with `SIGTERM` (not
+`SIGKILL`, which would skip cleanup) in `pre_exec`. The signal fires when the
+spawning thread exits, so the supervisor spawns only from the controller's
+server thread, which lives as long as the process. On Windows a job object
+with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` could end the tree if the controller
+dies; the supervisor does not create one, and end of input remains the
+mechanism there.
 
 ## Worker Contract
 
@@ -189,39 +196,67 @@ wraps the managed `RemoteExecutorClient`:
   instance, and availability and change subscriptions are wired as for remote
   executors.
 - `credentials.resolve` reverse calls for `local` resolve through the same
-  provider access policy as in-process Local. The reply must keep typed errors
-  such as an abort rather than downgrading them to a provider failure.
+  provider access policy as in-process Local. The reply keeps typed
+  `DomainError` and `AgentCallError` refusals. A cancellation the worker
+  starts reaches the controller's resolver as a cancelled signal and fails
+  the worker's call with an `AbortError`; an abort raised on the controller's
+  side crosses the link as a non-retryable provider failure.
   `controllerCli.*` calls are refused because the worker has no gateway.
 - The executor snapshot is unchanged for `local`: kind `Local`, no
   direction, enabled, CLI and executor management allowed, and `bulk: null`.
 
 Local now inherits link behavior: reverse credential calls have the RPC
-deadline and session continuity, and `git.getQuickSummary` replies are bounded
-by the primary small-reply limit.
+deadline and session continuity, `git.getQuickSummary` replies are bounded
+by the primary small-reply limit, and a native-history Reload is refused as
+retryable `HISTORY_LOAD_FAILED` while the worker still runs that session, as
+for a remote executor.
 
 ## Controller Supervisor
 
-Stage D2b. `LocalExecutorSupervisor` in `crates/garcon-controller` owns the
-child:
+Stage D2b. `LocalExecutorSupervisor`
+(`crates/garcon-controller/src/server/local_executor.rs`) owns the child:
 
-- `--no-local-executor` or `GARCON_NO_LOCAL_EXECUTOR=1` starts no child and
+- The controller starts the managed worker by default. `--without-local-executor`,
+  or `GARCON_LOCAL_EXECUTOR=false` without either flag, starts no child and
   reports Local unavailable as
   [ADR-030](DECISIONS.md#adr-030-a-controller-without-a-local-executor-lists-local-as-unavailable)
-  describes. Otherwise a missing worker binary fails startup.
-- The binary is `--executor-binary` or `GARCON_EXECUTOR_BINARY` when given,
-  otherwise `garcon-executor` (`garcon-executor.exe` on Windows) beside the
-  controller executable. `PATH` is never searched.
+  describes. `--with-local-executor` overrides `GARCON_LOCAL_EXECUTOR=false`;
+  passing both flags is a configuration error. With Local enabled, a missing
+  worker binary fails startup and never degrades to an unavailable Local.
+- The binary is `--executor-binary` or `GARCON_EXECUTOR_BINARY` when given
+  (relative to the working directory), otherwise `garcon-executor`
+  (`garcon-executor.exe` on Windows) beside the controller executable. `PATH`
+  is never searched.
 - Startup acquires the workspace lease, opens the workspace (so fresh-workspace
   validation runs before `agent-data/` can appear), binds the loopback link,
-  spawns the worker, writes the bootstrap line, and waits within a deadline for
-  both lanes, `executor.describe` and integration start before it binds HTTP
-  and prints `Started at <url>`. Local is ready on the first request.
-- When the child exits, the supervisor ends the link's reconnect grace at once
+  starts the executor manager on it, spawns the worker, writes the bootstrap
+  line, and waits up to 30 s for both lanes, `executor.describe` and
+  integration start before it composes the remaining features, binds HTTP and
+  prints `Started at <url>`. Local is ready on the first request. A child that
+  exits or misses the deadline fails startup and is reaped before the lease is
+  released.
+- The worker runs in a process group of its own (Unix) or with
+  `CREATE_NEW_PROCESS_GROUP` (Windows), so a terminal Ctrl-C reaches only the
+  controller, which drains Local turns before it stops the worker.
+- One task waits on the current child. When the child exits, it reports the
+  exit to the executor manager, which ends the link's reconnect grace at once
   and fails the bindings the worker lost, instead of holding Local runs in
-  reconnecting for hours. It respawns after 0 ms when the child had been
-  healthy for at least 10 s, otherwise after 250 ms, 1 s, 2 s and 5 s. After
-  five consecutive crashes without a healthy period, Local settles unavailable
-  with the last error until an explicit retry or a restart.
+  reconnecting for hours. Only then does it spawn the replacement, so a report
+  can never reach a newer worker. It respawns after 0 ms when the child had
+  been ready for at least 10 s, otherwise after 250 ms, 1 s, 2 s and 5 s.
+  After five consecutive crashes without a healthy period, Local settles
+  unavailable with the last error until the controller restarts. A child whose
+  exit cannot be read is not replaced, and its lease custody is kept.
+
+The supervisor reacts to process exit only. A worker that is alive but stuck,
+for example stopped with `SIGSTOP`, puts Local in reconnecting through link
+liveness and holds Local runs for the reconnect grace, as a stuck remote
+worker does; ending the worker or restarting the controller recovers it. A
+worker whose disposal overruns the 5 s shutdown grace is killed, so provider
+process groups that its integrations had not stopped yet can survive it, as
+they survive a killed `garcon-server`. The Linux `PR_SET_PDEATHSIG` backstop
+is not tested separately, because end of input already stops the worker when
+the controller dies.
 
 ### Shutdown Custody
 
@@ -229,9 +264,10 @@ Shutdown, and any startup failure after the child was spawned, follows the
 [ADR-035](DECISIONS.md#adr-035-bounded-synchronous-controller-storage)
 custody rule:
 
-1. Drain controller turns and mutations, close the Local link, close the
-   child's stdin, and on Unix send `SIGTERM`.
-2. Wait a bounded grace (5 s) for the child, then `SIGKILL` it and wait again.
+1. Drain controller turns and mutations, dispose the executor manager (which
+   closes the Local link), close the child's stdin, and on Unix send `SIGTERM`.
+2. Wait a bounded grace (5 s) for the child, then `SIGKILL` it and wait 2 s
+   more.
 3. Confirm the child's exit before releasing the workspace lease. If the exit
    cannot be confirmed, withhold the lease release, as unproven ledger custody
    does, so a surviving worker can never write `agent-data/` under the next
@@ -240,6 +276,11 @@ custody rule:
 On its side, the worker closes the link, disposes the executor (stopping each
 integration, which ends Shell turns and their process groups and closes Shell
 and Direct stores), and waits for admitted work before it exits.
+
+Every spawned child holds a share of the workspace lease. Dropping a child whose
+exit was not confirmed, including in a cancelled startup, keeps that share for
+the rest of the controller's process, so the lease is never released while a
+worker may still run.
 
 ## Rollout
 
@@ -256,8 +297,8 @@ flowchart LR
 | D0 | `garcon-link`: reuse the AES-GCM key schedule per connection and decode file payloads canonically without re-encoding them. | Bulk file benchmark before and after; full test suite. |
 | D1 | This document, ADR-037, and `garcon-executor --managed-local`. | Process tests below. |
 | D2a | `garcon-remote-client`: the managed Local slot, reverse credential calls, and immediate session loss on child exit. | Snapshot contract and reverse-call tests. |
-| D2b | `garcon-controller`: the supervisor, binary discovery, startup order, respawn, and the shutdown custody barrier; the controller switches to the spawned worker. | Native scenario replay, Local and both remote dial lanes in the server and browser suites. |
-| D3 | Move the composition tests of `garcon-server` into a test-only crate and remove the binary from packaging, CI and documentation. | Workspace structure, bundle and Docker smoke checks, and all CI workflows. |
+| D2b | `garcon-controller`: the supervisor, binary discovery, startup order, respawn, and the shutdown custody barrier; the controller switches to the spawned worker. | Native scenario replay against `garcon-controller`; the supervisor and process tests; the managed-Local server cases and both remote dial lanes on `garcon-controller` in `rust-dist.yml`; the controller canary with its worker. |
+| D3 | Move the composition tests of `garcon-server` into a test-only crate and remove the binary from packaging, CI and documentation. | Workspace structure, bundle and Docker smoke checks, and all CI workflows, with the Local server and browser lanes moved to `garcon-controller`. |
 
 ## Verification Of The Worker Mode
 
@@ -281,3 +322,50 @@ Unit tests in [managed_local.rs](../../crates/garcon-executor/src/managed_local.
 and [cli.rs](../../crates/garcon-executor/src/cli.rs) cover the bootstrap
 parser, the line bound, the watcher's end-of-input handling, the required and
 refused arguments, and the controller runtime selected for children.
+
+The end-of-input case (bootstrap, both lanes, `executor.describe`, stdin
+closed, exit 0) also runs on Windows, where the watcher reads a duplicated
+anonymous pipe.
+
+## Verification Of The Supervisor
+
+[Supervisor tests](../../crates/garcon-controller/src/server/local_executor/tests.rs)
+run the controller with the real worker and test timings:
+
+- Shutdown stops the worker after the executor manager is disposed and before
+  the listener closes; the child is reaped before the lease is free.
+- With the reap held, shutdown fails and a second controller cannot take the
+  workspace lease.
+- A failed listener bind, a worker that exits before it is ready, one that
+  never connects and one that ignores `SIGTERM` all fail startup with the child
+  reaped and the lease free.
+- A non-empty unversioned workspace fails before any worker starts and no
+  `agent-data/` appears; a directory or a non-executable file as the worker
+  binary fails startup without a spawn.
+- A killed worker leaves Local offline with its exit as the last error before
+  any replacement starts, and shutdown during the respawn delay releases the
+  lease.
+- Repeated 0 ms respawns after healthy exits keep each replacement ready, with
+  no further availability change and a working call.
+- Five consecutive crashes stop respawning and leave Local offline with the
+  circuit-breaker error, and the production delays are 0 ms, 250 ms, 1 s, 2 s
+  and 5 s.
+- The link secret is absent from the worker's command line and environment,
+  and the worker leads its own process group.
+
+[Process tests](../../crates/garcon-controller/tests/integration/managed_local.rs)
+run `garcon-controller` beside the real `garcon-executor` on Linux:
+
+- With `PATH` pointing nowhere, the first `GET /api/v1/executors` after
+  `Started at` shows Local ready with `bulk: null`.
+- A missing binary fails startup naming the path, unless Local is disabled by
+  flag or environment, which reports ADR-030's unavailable Local with no child.
+- Killing the worker during a Shell turn settles the turn within 5 s, and a
+  respawned worker with a new instance ID runs the next turn.
+- `SIGINT` to the controller's process group during a Shell turn stops the
+  controller in order, and the worker exits with status 0 without an
+  unexpected-exit report.
+- `SIGKILL` to the controller stops the worker and the Shell turn's
+  background `sleep` within 5 s.
+- `SIGHUP` and `SIGQUIT` stop the controller, the worker and a provider login
+  child, and release both leases.

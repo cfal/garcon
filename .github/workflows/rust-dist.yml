@@ -157,6 +157,26 @@ jobs:
             if grep -Eq '^\s*[1-9][0-9]* skip\s*$' "$log"; then exit 1; fi
           done
 
+      - name: Verify the managed Local worker on the shipped controller
+        working-directory: integration-tests
+        env:
+          GARCON_TEST_CONTROLLER: rust
+          GARCON_TEST_WORKER: rust
+          GARCON_TEST_RUST_CONTROLLER_BINARY: ${{ github.workspace }}/target/dist/garcon-controller
+          GARCON_TEST_RUST_EXECUTOR_BINARY: ${{ github.workspace }}/target/dist/garcon-executor
+          GARCON_TEST_RUST_CLI_BINARY: ${{ github.workspace }}/target/dist/garcon-cli
+        run: |
+          set -euo pipefail
+          test "$GARCON_TEST_CONTROLLER:$GARCON_TEST_WORKER" = rust:rust
+          sha256sum "$GARCON_TEST_RUST_CONTROLLER_BINARY" "$GARCON_TEST_RUST_EXECUTOR_BINARY" "$GARCON_TEST_RUST_CLI_BINARY"
+          log="$RUNNER_TEMP/managed-local.log"
+          bun test --max-concurrency=1 tests/server/support-contract.test.ts tests/server/claude-scripted-interrupt.test.ts \
+            -t 'root removal \(in-process\)$|TLV5-L07\.03-CLAUDE-SCRIPTED-01' 2>&1 | tee "$log"
+          grep -Eq '^\s*2 pass\s*$' "$log"
+          if grep -Eq '^\s*[1-9][0-9]* skip\s*$' "$log"; then exit 1; fi
+          grep -Fq '(pass) integration support contracts > runs cleanup after controller and worker termination but before root removal (in-process)' "$log"
+          grep -Fq '(pass) scripted Claude interrupt lifecycle > [TLV5-L07.03-CLAUDE-SCRIPTED-01] fences a held Claude reply at the applicable Reload boundary' "$log"
+
       - name: Install the x86-64 musl toolchain
         if: github.event_name != 'pull_request'
         run: |
@@ -194,7 +214,7 @@ jobs:
 
       - name: Replay recordings against the native controller
         id: replay_native
-        run: bun parity/cli.ts replay --build target/dist/garcon-server --report "$RUNNER_TEMP/replay-native.md" --reload-jsonl "$RUNNER_TEMP/replay-native-reloads.jsonl"
+        run: bun parity/cli.ts replay --build target/dist/garcon-controller --report "$RUNNER_TEMP/replay-native.md" --reload-jsonl "$RUNNER_TEMP/replay-native-reloads.jsonl"
 
       - name: Upload native replay failure evidence
         if: failure() && steps.replay_native.outcome == 'failure'

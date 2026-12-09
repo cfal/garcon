@@ -1,8 +1,7 @@
 //! The controller-managed Local worker (ADR-037) as a real process: a loopback
 //! link handed over on stdin, Local storage and CLI authority, and shutdown when
-//! the controller's end of stdin closes.
-
-#![cfg(unix)]
+//! the controller's end of stdin closes. The end-of-input case runs on every
+//! platform; the Shell, signal and refusal cases need a Unix shell.
 
 use std::{
     path::{Path, PathBuf},
@@ -13,13 +12,18 @@ use std::{
 
 use garcon_base::executor_connection_url::create_executor_secret;
 use garcon_base::subscription::Subscription;
+#[cfg(unix)]
 use garcon_base::workspace_lease::{
     AcquireWorkspaceLeaseError, WorkspaceLeaseOptions, acquire_workspace_lease,
 };
+#[cfg(unix)]
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_contract::executors::LOCAL_EXECUTOR_ID;
+#[cfg(unix)]
 use garcon_interface::execution_v5::{AgentExecutionContextV5, AgentStartRequestV5};
+#[cfg(unix)]
 use garcon_interface::producer::AgentProducerBindRequest;
+#[cfg(unix)]
 use garcon_interface::resources::{AgentProducerBindingKind, AgentResourceRef};
 use garcon_js::json::Opaque;
 use garcon_link::{
@@ -30,12 +34,14 @@ use garcon_link::{
     websocket_link::{WebSocketLink, WebSocketLinkOptions},
 };
 use serde_json::{Value, json};
+#[cfg(unix)]
+use tokio::time::sleep;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::{Child, ChildStdin, Command},
     sync::mpsc,
     task::LocalSet,
-    time::{sleep, timeout},
+    time::timeout,
 };
 
 const DEADLINE: Duration = Duration::from_secs(20);
@@ -52,7 +58,12 @@ struct Paths {
 impl Paths {
     fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        // Windows canonical paths are verbatim (`\\?\`), which a project base does not take.
+        let root = if cfg!(windows) {
+            temp.path().to_owned()
+        } else {
+            temp.path().canonicalize().unwrap()
+        };
         let [config, workspace, projects] =
             ["config", "workspace", "projects"].map(|name| root.join(name));
         for directory in [&config, &workspace, &projects] {
@@ -129,10 +140,14 @@ impl Controller {
 
 fn managed_worker(paths: &Paths) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_garcon-executor"));
+    // Windows sockets need the inherited system environment.
+    #[cfg(unix)]
     command
         .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("PATH", std::env::var_os("PATH").unwrap());
+    command
         .env("HOME", &paths.root)
+        .env("USERPROFILE", &paths.root)
         .arg("--managed-local")
         .arg("--config-dir")
         .arg(&paths.config)
@@ -140,7 +155,12 @@ fn managed_worker(paths: &Paths) -> Command {
         .arg(&paths.workspace)
         .arg("--project-base-dir")
         .arg(&paths.projects)
-        .args(["--user-shell", "/bin/sh"])
+        .arg("--user-shell")
+        .arg(if cfg!(windows) {
+            "powershell.exe"
+        } else {
+            "/bin/sh"
+        })
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -208,6 +228,7 @@ async fn describe(rpc: &Rc<ExecutorRpc>) -> (Value, ExecutorDescription) {
 }
 
 /// Starts a Shell turn and returns the receiver of its producer event types.
+#[cfg(unix)]
 async fn start_shell_turn(
     connection: &ExecutorRpcConnection,
     description: &ExecutorDescription,
@@ -282,6 +303,7 @@ async fn start_shell_turn(
     events
 }
 
+#[cfg(unix)]
 async fn read_when_present(path: &Path) -> String {
     timeout(DEADLINE, async {
         loop {
@@ -297,6 +319,7 @@ async fn read_when_present(path: &Path) -> String {
     .unwrap_or_else(|_| panic!("{path:?} was not written"))
 }
 
+#[cfg(unix)]
 async fn alive(pid: &str) -> bool {
     Command::new("kill")
         .args(["-0", pid])
@@ -307,6 +330,7 @@ async fn alive(pid: &str) -> bool {
         .success()
 }
 
+#[cfg(unix)]
 fn assert_missing(path: &Path) {
     assert_eq!(
         path.symlink_metadata().unwrap_err().kind(),
@@ -326,6 +350,34 @@ fn assert_quiet_stdout(stdout: &str) {
     }
 }
 
+#[tokio::test]
+async fn closing_stdin_stops_a_connected_worker_on_every_platform() {
+    LocalSet::new()
+        .run_until(async {
+            let paths = Paths::new();
+            let mut controller = Controller::listen().await;
+            let (child, stdin) = spawn_attached(&paths, &controller).await;
+            let connection = controller.connected().await;
+            let (_, description) = describe(&connection.primary).await;
+            assert_eq!(description.info.executor_id, LOCAL_EXECUTOR_ID);
+            assert_eq!(
+                Path::new(&description.info.project_base_path),
+                paths.projects
+            );
+            drop(stdin);
+            let exited = exited(child, PARENT_EXIT_BUDGET).await;
+            assert!(exited.status.success(), "{}", exited.stderr);
+            assert!(exited.elapsed < PARENT_EXIT_BUDGET);
+            for output in [&exited.stdout, &exited.stderr] {
+                assert!(!output.contains(&controller.secret));
+            }
+            assert_quiet_stdout(&exited.stdout);
+            controller.link.dispose().await;
+        })
+        .await;
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn serves_local_storage_and_controller_cli_authority_under_the_controllers_lease() {
     LocalSet::new()
@@ -412,6 +464,7 @@ async fn serves_local_storage_and_controller_cli_authority_under_the_controllers
         .await;
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn closing_the_parent_pipe_stops_the_worker_and_reaps_shell_process_groups() {
     LocalSet::new()
@@ -450,6 +503,7 @@ async fn closing_the_parent_pipe_stops_the_worker_and_reaps_shell_process_groups
         .await;
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_shutdown_signal_exits_while_the_parent_pipe_is_still_open() {
     LocalSet::new()
@@ -475,6 +529,7 @@ async fn a_shutdown_signal_exits_while_the_parent_pipe_is_still_open() {
         .await;
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn refuses_a_missing_oversized_or_invalid_bootstrap_line_before_startup() {
     let paths = Paths::new();

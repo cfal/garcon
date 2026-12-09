@@ -223,9 +223,20 @@ pub(super) async fn run(
         id: root_id,
         exited: Some(process_times(&root)?.1),
     }];
+    // A managed Local worker stops on its own once the controller's end of its
+    // stdin closes, so descendants share a bounded exit deadline.
+    let child_deadline = Instant::now() + Duration::from_secs(5);
+    let remaining = || {
+        u32::try_from(
+            child_deadline
+                .saturating_duration_since(Instant::now())
+                .as_millis(),
+        )
+        .unwrap_or(u32::MAX)
+    };
     for child in &children {
         let handle = &ready.handles[&child.process.id.pid];
-        if !signalled(handle, 0)? {
+        if !signalled(handle, remaining())? {
             return Err(child.survivor_error().into());
         }
         exited.push(Parent {
@@ -235,7 +246,7 @@ pub(super) async fn run(
     }
     let after = Snapshot::capture(exited.iter().map(|parent| parent.id.pid))?;
     for child in descendants(exited, &after.records) {
-        if !signalled(&after.handles[&child.process.id.pid], 0)? {
+        if !signalled(&after.handles[&child.process.id.pid], remaining())? {
             return Err(child.survivor_error().into());
         }
     }

@@ -2,7 +2,7 @@ use std::{cell::RefCell, collections::HashSet, future::Future, path::Path, pin::
 
 use crate::execution::{
     CommandSurface, ExecutionAdoption, ExecutionFoundation, ExecutionHandles, ExecutionStartup,
-    ExecutionStores, HandoffSurface,
+    ExecutionStores, HandoffSurface, LocalExecutor,
 };
 use crate::provider_configuration::ProviderConfiguration;
 use crate::search::startup::{SearchSurface, SearchSurfaceOptions};
@@ -53,7 +53,7 @@ use garcon_http::{
     terminal_controller::TerminalController,
     ws::{BrowserChatServices, BrowserSockets, CHAT_TOPIC},
 };
-use garcon_interface::{execution_runtime::ExecutionRuntimeApi, resources::ExecutorResult};
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Clock, clock::performance_now_ms};
 use garcon_ledger::{
     clear::TranscriptClearService,
@@ -123,7 +123,7 @@ pub(crate) struct ChatSurfaceOptions<'a> {
     pub(crate) trust_proxy: bool,
     pub(crate) shared_page: SharedPageOptions,
     pub(crate) instance_id: String,
-    pub(crate) local: Option<Rc<dyn ExecutionRuntimeApi>>,
+    pub(crate) local: Option<LocalExecutor>,
     pub(crate) config: Rc<ExecutorConfigStore>,
     pub(crate) preambles: Rc<PreambleStore>,
     pub(crate) max_sessions: f64,
@@ -217,7 +217,7 @@ pub(crate) async fn start_chat_surface(
         Ok(artifacts) => Rc::new(artifacts),
         Err(error) => {
             // The manager takes over Local disposal only after this stage.
-            if let Some(local) = local
+            if let Some(LocalExecutor::InProcess(local)) = local
                 && let Err(dispose) = local.dispose().await
             {
                 logger.warn(&format!(

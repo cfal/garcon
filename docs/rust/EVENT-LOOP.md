@@ -16,11 +16,14 @@ Each server binary calls `run_on_server_thread`
 `SERVER_STACK_BYTES` stack, a current-thread Tokio runtime from
 `build_server_runtime`, and one `LocalSet` that every local task runs on.
 
-`garcon-controller` runs the controller alone. `garcon-server` is combined: it
-builds the Local executor (`Executor::start`) on the controller's `LocalSet`
-after the workspace and provider policy are open and before the listener binds
-(`run_starting_local` in `crates/garcon-controller/src/server.rs`), so
-controller and Local executor share one loop. `garcon-executor`, and the
+`garcon-controller` runs Local as a `garcon-executor --managed-local` child on
+its own loop (ADR-037), supervised from the controller's `LocalSet`
+(`crates/garcon-controller/src/server/local_executor.rs`). `garcon-server` is
+combined until it is retired: it builds the Local executor (`Executor::start`)
+on the controller's `LocalSet` after the workspace and provider policy are open
+and before the listener binds (`run_starting_local` in
+`crates/garcon-controller/src/server.rs`), so controller and Local executor
+share one loop. `garcon-executor`, and the
 `executor` subcommand of `garcon-server`, run the worker on its own server
 thread and runtime (`crates/garcon-executor/src/cli.rs`).
 

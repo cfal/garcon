@@ -121,6 +121,25 @@ done
         GARCON_TEST_RUST_CLI_BINARY: `${workspace}/${binaries}/garcon-cli`,
       },
     }),
+    run('Verify the managed Local worker on the shipped controller', String.raw`set -euo pipefail
+test "$GARCON_TEST_CONTROLLER:$GARCON_TEST_WORKER" = rust:rust
+sha256sum "$GARCON_TEST_RUST_CONTROLLER_BINARY" "$GARCON_TEST_RUST_EXECUTOR_BINARY" "$GARCON_TEST_RUST_CLI_BINARY"
+log="$RUNNER_TEMP/managed-local.log"
+bun test --max-concurrency=1 tests/server/support-contract.test.ts tests/server/claude-scripted-interrupt.test.ts \
+  -t 'root removal \(in-process\)$|TLV5-L07\.03-CLAUDE-SCRIPTED-01' 2>&1 | tee "$log"
+grep -Eq '^\s*2 pass\s*$' "$log"
+if grep -Eq '^\s*[1-9][0-9]* skip\s*$' "$log"; then exit 1; fi
+grep -Fq '(pass) integration support contracts > runs cleanup after controller and worker termination but before root removal (in-process)' "$log"
+grep -Fq '(pass) scripted Claude interrupt lifecycle > [TLV5-L07.03-CLAUDE-SCRIPTED-01] fences a held Claude reply at the applicable Reload boundary' "$log"
+`, {
+      'working-directory': 'integration-tests',
+      env: {
+        GARCON_TEST_CONTROLLER: 'rust', GARCON_TEST_WORKER: 'rust',
+        GARCON_TEST_RUST_CONTROLLER_BINARY: `${workspace}/${binaries}/garcon-controller`,
+        GARCON_TEST_RUST_EXECUTOR_BINARY: `${workspace}/${binaries}/garcon-executor`,
+        GARCON_TEST_RUST_CLI_BINARY: `${workspace}/${binaries}/garcon-cli`,
+      },
+    }),
     run('Install the x86-64 musl toolchain', [
       'sudo apt-get update', 'sudo apt-get install -y --no-install-recommends build-essential musl-tools binutils file',
       'rustup target add --toolchain 1.99.1 x86_64-unknown-linux-musl', '',
@@ -145,7 +164,7 @@ bun scripts/smoke-rust-processes.js ${binaries} --static-executor "$binary"
       name: 'garcon-executor-linux-x86_64-musl', path: 'dist/rust-static-executor/', 'if-no-files-found': 'error',
     }),
     run('Replay recordings against the native controller',
-      `bun parity/cli.ts replay --build ${binaries}/garcon-server --report "$RUNNER_TEMP/replay-native.md" --reload-jsonl "$RUNNER_TEMP/replay-native-reloads.jsonl"`,
+      `bun parity/cli.ts replay --build ${binaries}/garcon-controller --report "$RUNNER_TEMP/replay-native.md" --reload-jsonl "$RUNNER_TEMP/replay-native-reloads.jsonl"`,
       { id: 'replay_native' }),
     action('Upload native replay failure evidence', 'actions/upload-artifact', {
       name: 'native-replay-failure-${{ github.run_attempt }}',
@@ -313,6 +332,7 @@ describe('Rust packaging', () => {
     'Verify remote provider credential release on the shipped controller and executor',
     'Verify executor capabilities without Local in both dial directions',
     'Verify executor continuity on the standalone controller in both dial directions',
+    'Verify the managed Local worker on the shipped controller',
     'Upload the static Linux executor',
     'Replay recordings against the native controller',
     'Upload native replay failure evidence',

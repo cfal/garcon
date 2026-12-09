@@ -9,6 +9,8 @@ use garcon_stores::{
     tickets::{setup::TicketRuntime, store::TicketStoreOptions},
 };
 
+#[cfg(unix)]
+use super::local_executor::LocalExecutorTestHooks;
 use crate::{
     chat_surface::ChatSurfaceTestHooks,
     pull_request_reviews::setup_worker::PullRequestReviewsRuntime, telegram::ScriptedTransport,
@@ -31,6 +33,8 @@ pub(crate) struct ControllerTestHooks {
     pub telegram_transport: Option<ScriptedTransport>,
     pub telegram_settings_writes: Option<Rc<WriteGate>>,
     pub close_reviews_on_start: bool,
+    #[cfg(unix)]
+    pub local_executor: LocalExecutorTestHooks,
     /// Runs after every production resource has dropped.
     pub last_drop_probe: Option<Subscription>,
 }

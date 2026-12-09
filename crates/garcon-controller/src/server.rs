@@ -2,6 +2,7 @@ mod catalog_configuration;
 mod cleanup;
 mod executor_routes;
 mod generation_routes;
+mod local_executor;
 mod provider_catalog_routes;
 mod provider_utility_routes;
 #[cfg(test)]
@@ -82,8 +83,10 @@ use tokio_util::sync::CancellationToken;
 
 use self::catalog_configuration::CatalogConfiguration;
 use self::cleanup::{ControllerResources, LedgerRetirement, RunningListener};
+use self::local_executor::LocalExecutorSupervisor;
 use super::chat_surface::{ChatSurfaceOptions, start_chat_surface};
-use super::config::{ServerBinary, ServerConfig, help_text};
+use super::config::{ServerConfig, help_text};
+use super::execution::LocalExecutor;
 use super::provider_configuration::{ProviderConfiguration, ProviderProfiles};
 use super::pull_request_reviews::setup_worker::PullRequestReviewsRuntime;
 use super::scheduled_prompts::{ScheduledPromptDeps, ScheduledPrompts};
@@ -128,21 +131,50 @@ struct StartingController {
     lease: Rc<ControllerLease>,
 }
 
-/// Runs the controller-only binary on its server thread, without a Local executor.
-pub fn run_controller_only(startup: ControllerStartup) -> ExitCode {
+/// What the startup step contributes as Local.
+enum LocalStart {
+    InProcess(Rc<dyn ExecutionRuntimeApi>),
+    Managed(Box<LocalExecutorSupervisor>),
+}
+
+/// Runs `garcon-controller` on its server thread. Local is a managed
+/// `garcon-executor` child unless the configuration starts without it (ADR-030).
+pub fn run(startup: ControllerStartup) -> ExitCode {
     run_on_server_thread("garcon-controller", move || {
-        run_starting_local(ServerBinary::ControllerOnly, startup, async |_| Ok(None))
+        run_with_local(startup, async |context| {
+            start_configured_local(context.config).await
+        })
     })
 }
 
-/// Builds Local on the controller's LocalSet after the workspace and provider
-/// policy are open and before the listener is bound.
+/// Runs `garcon-server`, which composes Local in process until it is retired.
 pub fn run_starting_local(
-    binary: ServerBinary,
     startup: ControllerStartup,
     start_local: impl AsyncFnOnce(
         LocalExecutorContext<'_>,
     ) -> ExecutorResult<Option<Rc<dyn ExecutionRuntimeApi>>>,
+) -> ExitCode {
+    run_with_local(startup, async |context| {
+        Ok(start_local(context).await?.map(LocalStart::InProcess))
+    })
+}
+
+async fn start_configured_local(config: &ServerConfig) -> ExecutorResult<Option<LocalStart>> {
+    if !config.local_executor_enabled {
+        return Ok(None);
+    }
+    let supervisor = LocalExecutorSupervisor::bind(
+        config,
+        #[cfg(test)]
+        Default::default(),
+    )
+    .await?;
+    Ok(Some(LocalStart::Managed(Box::new(supervisor))))
+}
+
+fn run_with_local(
+    startup: ControllerStartup,
+    start_local: impl AsyncFnOnce(LocalExecutorContext<'_>) -> ExecutorResult<Option<LocalStart>>,
 ) -> ExitCode {
     let result = startup
         .0
@@ -151,7 +183,7 @@ pub fn run_starting_local(
             if let Some(config) = config {
                 run_process(config, start_local)
             } else {
-                print!("{}", help_text(binary));
+                print!("{}", help_text());
                 Ok(())
             }
         });
@@ -166,9 +198,7 @@ pub fn run_starting_local(
 
 fn run_process(
     config: ServerConfig,
-    start_local: impl AsyncFnOnce(
-        LocalExecutorContext<'_>,
-    ) -> ExecutorResult<Option<Rc<dyn ExecutionRuntimeApi>>>,
+    start_local: impl AsyncFnOnce(LocalExecutorContext<'_>) -> ExecutorResult<Option<LocalStart>>,
 ) -> Result<(), Box<dyn Error>> {
     let runtime = build_server_runtime()?;
     let result =
@@ -182,9 +212,7 @@ fn run_process(
 
 async fn run_until_shutdown(
     config: ServerConfig,
-    start_local: impl AsyncFnOnce(
-        LocalExecutorContext<'_>,
-    ) -> ExecutorResult<Option<Rc<dyn ExecutionRuntimeApi>>>,
+    start_local: impl AsyncFnOnce(LocalExecutorContext<'_>) -> ExecutorResult<Option<LocalStart>>,
 ) -> Result<(), Box<dyn Error>> {
     let signal = ShutdownSignal::register()?;
     let controller = Controller::start_with_optional_local(config, start_local).await?;
@@ -223,7 +251,9 @@ impl Controller {
         ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
     ) -> Result<Self, Box<dyn Error>> {
         Self::start_with_optional_local(config, async move |context| {
-            start_local(context).await.map(Some)
+            start_local(context)
+                .await
+                .map(|local| Some(LocalStart::InProcess(local)))
         })
         .await
     }
@@ -234,11 +264,9 @@ impl Controller {
 
     async fn start_with_optional_local(
         config: ServerConfig,
-        start_local: impl AsyncFnOnce(
-            LocalExecutorContext<'_>,
-        ) -> ExecutorResult<Option<Rc<dyn ExecutionRuntimeApi>>>,
+        start_local: impl AsyncFnOnce(LocalExecutorContext<'_>) -> ExecutorResult<Option<LocalStart>>,
     ) -> Result<Self, Box<dyn Error>> {
-        Self::start_with_resources(
+        Self::start_with_local_resources(
             config,
             start_local,
             ControllerResources::default(),
@@ -248,11 +276,30 @@ impl Controller {
         .await
     }
 
+    /// Starts with an in-process Local runtime and injected resources.
+    #[cfg(test)]
     async fn start_with_resources(
         config: ServerConfig,
         start_local: impl AsyncFnOnce(
             LocalExecutorContext<'_>,
         ) -> ExecutorResult<Option<Rc<dyn ExecutionRuntimeApi>>>,
+        resources: ControllerResources,
+        logger: Rc<dyn Logger>,
+        bind: impl AsyncFnOnce(&ServerConfig) -> ListenerBinding,
+    ) -> Result<Self, Box<dyn Error>> {
+        Self::start_with_local_resources(
+            config,
+            async move |context| Ok(start_local(context).await?.map(LocalStart::InProcess)),
+            resources,
+            logger,
+            bind,
+        )
+        .await
+    }
+
+    async fn start_with_local_resources(
+        config: ServerConfig,
+        start_local: impl AsyncFnOnce(LocalExecutorContext<'_>) -> ExecutorResult<Option<LocalStart>>,
         mut resources: ControllerResources,
         logger: Rc<dyn Logger>,
         bind: impl AsyncFnOnce(&ServerConfig) -> ListenerBinding,
@@ -451,6 +498,25 @@ impl Controller {
         .await
     }
 
+    #[cfg(all(test, unix))]
+    pub(crate) async fn start_managed_with_test_hooks(
+        config: ServerConfig,
+        mut hooks: ControllerTestHooks,
+    ) -> Result<Self, Box<dyn Error>> {
+        let local = std::mem::take(&mut hooks.local_executor);
+        Self::start_with_local_resources(
+            config,
+            async move |context| {
+                let supervisor = LocalExecutorSupervisor::bind(context.config, local).await?;
+                Ok(Some(LocalStart::Managed(Box::new(supervisor))))
+            },
+            ControllerResources::with_test_hooks(hooks),
+            Rc::new(create_logger("server")),
+            bind_listener,
+        )
+        .await
+    }
+
     #[cfg(test)]
     fn with_test_shutdown_timeout(mut self, timeout: std::time::Duration) -> Self {
         self.resources.test.shutdown_timeout = Some(timeout);
@@ -511,9 +577,7 @@ async fn bind_controller(
     lease: &Rc<ControllerLease>,
     shutting_down: Rc<Cell<bool>>,
     logger: &Rc<dyn Logger>,
-    start_local: impl AsyncFnOnce(
-        LocalExecutorContext<'_>,
-    ) -> ExecutorResult<Option<Rc<dyn ExecutionRuntimeApi>>>,
+    start_local: impl AsyncFnOnce(LocalExecutorContext<'_>) -> ExecutorResult<Option<LocalStart>>,
     resources: &mut ControllerResources,
     bind: impl AsyncFnOnce(&ServerConfig) -> ListenerBinding,
 ) -> Result<BoundController, Box<dyn Error>> {
@@ -582,15 +646,22 @@ async fn bind_controller(
         shutting_down: Rc::clone(&shutting_down),
     };
     let credentials = providers.local_credentials();
-    let local = start_local(LocalExecutorContext {
+    let local = match start_local(LocalExecutorContext {
         config,
         workspace_dir: lease.workspace_dir(),
         credentials: credentials.clone(),
     })
-    .await?;
-    if let Some(local) = &local {
-        credentials.bind(local);
-    }
+    .await?
+    {
+        Some(LocalStart::InProcess(local)) => {
+            credentials.bind(&local);
+            Some(LocalExecutor::InProcess(local))
+        }
+        Some(LocalStart::Managed(supervisor)) => Some(LocalExecutor::Managed(
+            resources.local_executor.insert(*supervisor).link(),
+        )),
+        None => None,
+    };
     // A slow database open must not consume the chat surface's startup search publication window.
     #[cfg(not(test))]
     let prepared_tickets =
@@ -665,6 +736,12 @@ async fn bind_controller(
         })
         .await?,
     );
+    // Local is ready before anything reads it, as an in-process Local was.
+    if let Some(local) = &mut resources.local_executor {
+        local
+            .launch(&chats.execution.runtime.manager, lease)
+            .await?;
+    }
     let browser_sockets = chats.sockets.clone();
     let boards = chats.boards.clone();
     let chat_ids = Rc::new(ChatIdAllocator::new(clock.clone()));

@@ -1382,6 +1382,7 @@ dependencies = [
  "garcon-search",
  "garcon-stores",
  "indexmap",
+ "libc",
  "mimalloc",
  "rusqlite",
  "serde",
@@ -1393,6 +1394,7 @@ dependencies = [
  "tokio-util",
  "url",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
