@@ -1,6 +1,10 @@
 //! Ports `contract/chat-export-contracts.ts`.
 
-use garcon_js::{clock::to_iso_string, date_parse::date_parse, is_safe_integer, json::as_number};
+use garcon_js::{
+    clock::{parse_iso_timestamp, to_iso_string},
+    is_safe_integer,
+    json::as_number,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -181,7 +185,7 @@ fn canonical_timestamp<'a>(
     value
         .as_str()
         .filter(|s| {
-            date_parse(s)
+            parse_iso_timestamp(s)
                 .and_then(|epoch| to_iso_string(epoch).ok())
                 .as_deref()
                 == Some(*s)

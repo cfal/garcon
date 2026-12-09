@@ -12,7 +12,7 @@ use garcon_interface::{
     resources::ExecutorResult,
     usage_history::{AgentUsageHistory, AgentUsageReadRequest},
 };
-use garcon_js::date_parse::date_parse;
+use garcon_js::parse_iso_timestamp;
 use serde_json::json;
 use tokio::sync::Mutex;
 
@@ -64,7 +64,7 @@ async fn read<F: TranscriptUsageFormat>(
 ) -> ExecutorResult<AgentUsageReport> {
     check_abort(signal)?;
     let mut steps = EventLoopSteps::new(scanner.operation());
-    let since_ms = date_parse(&format!("{}T00:00:00Z", window.since_day))
+    let since_ms = parse_iso_timestamp(&format!("{}T00:00:00Z", window.since_day))
         .ok_or_else(invalid_window)?
         - MTIME_SLACK_MS;
     let scan = scanner.scan(since_ms, &mut steps, signal).await?;

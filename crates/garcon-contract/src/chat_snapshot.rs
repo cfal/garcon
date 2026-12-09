@@ -1,7 +1,9 @@
 //! Ports `contract/chat-snapshot.ts`.
 
 use garcon_js::{
-    OptionalNullable, clock::to_iso_string, date_parse::date_parse, is_safe_integer,
+    OptionalNullable,
+    clock::{parse_iso_timestamp, to_iso_string},
+    is_safe_integer,
     json::as_number,
 };
 use serde::Serialize;
@@ -346,7 +348,7 @@ fn nullable<T>(
 
 fn canonical_timestamp(value: &Value, field: &str) -> Result<String, ChatSnapshotContractError> {
     let text = value.as_str().ok_or_else(|| invalid(field))?;
-    let parsed = date_parse(text).and_then(|millis| to_iso_string(millis).ok());
+    let parsed = parse_iso_timestamp(text).and_then(|millis| to_iso_string(millis).ok());
     if parsed.as_deref() != Some(text) {
         return Err(invalid(field));
     }

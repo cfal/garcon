@@ -457,6 +457,18 @@ fi
 }
 
 #[tokio::test]
+async fn a_budget_beyond_the_32_bit_timer_range_does_not_cut_an_attempt_short() {
+    locally(async {
+        let git = FakeGit::new("sleep 0.1; echo finished");
+        let mut options = git.options();
+        options.timeout_ms = Some(3e9);
+        let result = run_git(git.cwd(), args("status"), options).await.unwrap();
+        assert_eq!(result.stdout, "finished\n");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn push_is_never_retried_after_a_lock_failure() {
     locally(async {
         let git = FakeGit::new(LOCK_FAILURE);

@@ -2,6 +2,7 @@
 
 use std::error::Error;
 use std::future::Future;
+use std::time::Duration;
 
 use garcon_base::{
     errors::{ErrorInput, share_error},
@@ -12,7 +13,7 @@ use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode}
 use garcon_interface::resources::ExecutorResult;
 use garcon_interface::services::AgentSingleQueryRequest;
 use garcon_js::json::{Opaque, as_number};
-use garcon_js::{math_round, number_to_string, timer_delay};
+use garcon_js::math_round;
 use indexmap::IndexMap;
 use serde_json::Value;
 use tokio::time::sleep;
@@ -141,7 +142,7 @@ where
 {
     let controller = AbortSignal::new();
     let caller = options.signal;
-    let timeout_ms = normalized_timeout_ms(options.timeout_ms);
+    let timeout = normalized_timeout(options.timeout_ms);
     if let Some(caller) = &caller {
         caller.throw_if_aborted()?;
     }
@@ -155,14 +156,14 @@ where
             None => std::future::pending().await,
         }
     };
-    let timeout = async {
-        match timeout_ms {
-            Some(timeout_ms) => sleep(timer_delay(timeout_ms)).await,
+    let timed_out = async {
+        match timeout {
+            Some(timeout) => sleep(timeout).await,
             None => std::future::pending().await,
         }
     };
     let operation = operation(controller.clone());
-    tokio::pin!(caller_cancelled, timeout, operation);
+    tokio::pin!(caller_cancelled, timed_out, operation);
 
     // An abort settles the caller's wait before the operation can react to it,
     // as the abort listener registered first does in the original.
@@ -172,11 +173,11 @@ where
             controller.abort(reason.clone());
             Err(reason.into())
         }
-        _ = &mut timeout => {
-            let timeout_ms = timeout_ms.unwrap_or_default();
+        _ = &mut timed_out => {
+            let timeout_ms = timeout.unwrap_or_default().as_millis();
             let error = AgentIntegrationError::new(
                 AgentIntegrationErrorCode::TIMEOUT,
-                format!("Single query timed out after {}ms.", number_to_string(timeout_ms)),
+                format!("Single query timed out after {timeout_ms}ms."),
                 true,
                 None,
             );
@@ -187,9 +188,12 @@ where
     }
 }
 
-fn normalized_timeout_ms(value: Option<&Value>) -> Option<f64> {
+/// Rounds a positive finite `timeoutMs` to whole milliseconds, at least one.
+/// A timeout beyond `u64` milliseconds saturates and so never fires.
+fn normalized_timeout(value: Option<&Value>) -> Option<Duration> {
     let value = as_number(value?)?;
-    (value.is_finite() && value > 0.0).then(|| math_round(value).max(1.0))
+    (value.is_finite() && value > 0.0)
+        .then(|| Duration::from_millis(math_round(value).max(1.0) as u64))
 }
 
 #[cfg(test)]

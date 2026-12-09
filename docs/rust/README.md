@@ -81,9 +81,12 @@ that directory. Source launches stay on `release`, which links much faster.
 CI runs the workspace tests on the `ci-test` profile: `release` with debug
 assertions and integer overflow checks enabled. The Codex Code Mode parser's
 stack tests also run on `release`, because its production stack budgets
-depend on debug assertions. The CI `rust-dist` job runs the
-native scenario replay, distribution checks and the remote continuity suites
-against the `dist` binaries, including the standalone `garcon-controller`.
+depend on debug assertions. A test latency bound relaxes only for an
+unoptimized build, read from `garcon_base::UNOPTIMIZED_BUILD` rather than
+`cfg!(debug_assertions)`, so `ci-test` keeps the release bound. The CI
+`rust-dist` job runs the native scenario replay, distribution checks and the
+remote continuity suites against the `dist` binaries, including the
+standalone `garcon-controller`.
 
 The profile was chosen from the release profile comparison in
 [BENCHMARKS.md](BENCHMARKS.md) (Release Profiles). Against the release

@@ -3,8 +3,8 @@
 use std::collections::HashSet;
 
 use garcon_js::{
-    date_parse::date_parse, is_safe_integer, json::as_number, number_to_string, to_iso_string,
-    trim, utf16,
+    is_safe_integer, json::as_number, number_to_string, parse_iso_timestamp, to_iso_string, trim,
+    utf16,
 };
 use serde_json::Value;
 
@@ -395,7 +395,7 @@ pub fn ticket_source(value: &Value) -> Result<TicketSource, TicketValidationErro
 
 pub fn ticket_timestamp(value: &Value) -> Result<&str, TicketValidationError> {
     if let Some(value) = value.as_str()
-        && date_parse(value)
+        && parse_iso_timestamp(value)
             .and_then(|instant| to_iso_string(instant).ok())
             .as_deref()
             == Some(value)

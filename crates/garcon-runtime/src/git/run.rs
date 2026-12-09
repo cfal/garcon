@@ -14,7 +14,7 @@ use garcon_base::bounded_text_stream::{read_text_stream_prefix, read_text_stream
 use garcon_base::errors::{DiagnosticError, ErrorMetadata, NamedError, abort_error_with_message};
 use garcon_base::path_boundary::ProjectBoundaryError;
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::{math_round, path::native, timer_delay, trim};
+use garcon_js::{math_round, path::native, trim};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 use tokio::time::{Instant, sleep, sleep_until, timeout};
@@ -418,9 +418,7 @@ fn start_git_attempt(
     deadline: Instant,
     piped_stdin: bool,
 ) -> ExecutorResult<Option<io::Result<RunningAttempt>>> {
-    let now = Instant::now();
-    let remaining = deadline.saturating_duration_since(now);
-    if remaining.is_zero() {
+    if deadline <= Instant::now() {
         return Ok(None);
     }
     let aborted = || make_git_process_error(args, Attempt::default(), Some(false), Some(true));
@@ -450,10 +448,7 @@ fn start_git_attempt(
     if !options.options.disable_optional_locks {
         mark_git_mutation_dispatched();
     }
-    Ok(Some(Ok(RunningAttempt {
-        child,
-        deadline: now + timer_delay(remaining.as_secs_f64() * 1000.0),
-    })))
+    Ok(Some(Ok(RunningAttempt { child, deadline })))
 }
 
 fn run_git_process(

@@ -13,6 +13,8 @@ workspace = true
 test-support = []
 
 [dependencies]
+# Enables only `zeroize`, which erases the AES key schedule `NoiseCipher` keeps.
+aes = { version = "0.8", features = ["zeroize"] }
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc", "zeroize"] }
 base64 = "0.23"
 bytes.workspace = true
@@ -28,6 +30,8 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 indexmap.workspace = true
+# Enables only `zeroize`, which erases the GHASH key `NoiseCipher` keeps.
+polyval = { version = "0.6", features = ["zeroize"] }
 rand_core = { version = "0.6", default-features = false, features = ["getrandom"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pki-types = "1"
