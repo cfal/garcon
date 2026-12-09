@@ -46,20 +46,14 @@ fn native(root: &str, chat: &str) -> ConnectionEntry {
     open_connection(root, chat, LedgerSynchronous::Full, &HashSet::new()).unwrap()
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[test]
-fn linux_ledger_root_has_buns_realpath_backslash_error() {
-    use garcon_base::errors::{ErrorInput, has_node_error_code};
-
+fn a_ledger_root_name_may_contain_a_backslash() {
     let root = tempfile::tempdir().unwrap();
-    let path = root.path().join(r"with\backslash");
+    let path = root.path().canonicalize().unwrap().join(r"with\backslash");
     let path = path.to_str().unwrap();
-    let error = ensure_ledger_root_directory(path).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        format!("ENOENT: no such file or directory, lstat '{path}'")
-    );
-    assert!(has_node_error_code(ErrorInput::Error(&error), "ENOENT"));
+    assert_eq!(ensure_ledger_root_directory(path).unwrap(), path);
+    assert!(Path::new(path).is_dir());
 }
 
 #[test]

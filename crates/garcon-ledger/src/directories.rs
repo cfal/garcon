@@ -57,14 +57,6 @@ pub(crate) fn private_directory_builder() -> fs::DirBuilder {
 }
 
 fn realpath(path: &str) -> io::Result<String> {
-    #[cfg(target_os = "linux")]
-    if path.contains('\\') {
-        // Bun 1.4.3 rejects backslashes in realpath input on Linux.
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("ENOENT: no such file or directory, lstat '{path}'"),
-        ));
-    }
     let path = fs::canonicalize(path)?;
     let canonical = path.to_string_lossy();
     #[cfg(windows)]

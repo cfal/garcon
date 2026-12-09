@@ -69,16 +69,7 @@ fn resolve_against(root: &str, path: &str) -> io::Result<String> {
 }
 
 pub async fn realpath(path: impl AsRef<Path>) -> io::Result<PathBuf> {
-    let path = path.as_ref();
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        // Bun 1.4.3 rejects backslashes in realpath input, but not in its output.
-        if path.as_os_str().as_bytes().contains(&b'\\') {
-            return Err(io::Error::from_raw_os_error(libc::ENOENT));
-        }
-    }
-    let canonical = fs::canonicalize(path).await?;
+    let canonical = fs::canonicalize(path.as_ref()).await?;
     #[cfg(windows)]
     let canonical = {
         let text = canonical.to_string_lossy();
@@ -217,20 +208,17 @@ mod tests {
         assert!(is_project_boundary_error(&error));
     }
 
-    #[cfg(target_os = "linux")]
     #[tokio::test]
-    async fn applies_the_pinned_bun_realpath_rule_only_to_its_input() {
+    async fn resolves_a_name_containing_a_backslash_like_any_other_name() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().to_str().unwrap();
         let literal = temp.path().join(r"back\slash");
         let alias = temp.path().join("alias");
         fs::create_dir(&literal).await.unwrap();
         std::os::unix::fs::symlink(&literal, &alias).unwrap();
-        let direct = resolve_real_within_base(root, r"back\slash")
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(direct, ProjectPathError::Io(error) if error.kind() == io::ErrorKind::NotFound)
+        assert_eq!(
+            resolve_real_within_base(root, r"back\slash").await.unwrap(),
+            literal.to_str().unwrap()
         );
         assert_eq!(
             resolve_real_within_base(root, "alias").await.unwrap(),
