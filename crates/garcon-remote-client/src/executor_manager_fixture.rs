@@ -197,6 +197,13 @@ impl ManagedRemoteExecutor for Runtime {
     fn diagnostics(&self) -> Option<RpcConnectionDiagnostics> {
         None
     }
+    fn worker_process_exited(&self, expected_instance_id: Option<&str>) -> bool {
+        if expected_instance_id.is_some_and(|expected| self.info.borrow().instance_id != expected) {
+            return false;
+        }
+        self.set_availability(ExecutorAvailability::Offline);
+        true
+    }
 }
 
 #[derive(Default)]

@@ -55,6 +55,8 @@ const OFFLINE_LOCAL_WIRE: &str = concat!(
 
 #[path = "executor_manager/durability.rs"]
 mod durability;
+#[path = "executor_manager/managed_local.rs"]
+mod managed_local;
 
 #[tokio::test]
 async fn failed_remote_install_disposes_the_already_installed_runtime_and_local() {
