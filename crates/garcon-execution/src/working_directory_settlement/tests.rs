@@ -28,10 +28,16 @@ struct Fake {
     view: Cell<&'static str>,
     lease: Rc<Lease>,
     current: Cell<bool>,
+    pins: Cell<usize>,
 }
 
 #[async_trait(?Send)]
 impl WorkingDirectoryPorts for Fake {
+    async fn pin_notice_writer(&self, _: &str) -> ExecutionOperationResult<Option<NoticeWriter>> {
+        self.pins.set(self.pins.get() + 1);
+        Ok((self.change != "write-unknown-ledger-gone").then_some(NoticeWriter(None)))
+    }
+
     fn get_chat(&self, _: &str) -> Option<WorkingDirectoryBinding> {
         let chat = self.chat.borrow();
         Some(WorkingDirectoryBinding {
@@ -120,6 +126,10 @@ impl WorkingDirectoryPorts for Fake {
 }
 
 async fn trace(change: &str) -> Value {
+    settle(change).await.0
+}
+
+async fn settle(change: &str) -> (Value, Rc<Fake>) {
     let lease = Rc::new(Lease::default());
     let ports = Rc::new(Fake {
         change: change.into(),
@@ -137,6 +147,7 @@ async fn trace(change: &str) -> Value {
         view: Cell::new("view-1"),
         lease: lease.clone(),
         current: Cell::new(true),
+        pins: Cell::new(0),
     });
     let settler = WorkingDirectorySettler::new(ports.clone(), Rc::default());
     let turn = TurnEventMetadata {
@@ -165,7 +176,8 @@ async fn trace(change: &str) -> Value {
         .settle(CHAT, &turn, &|| ports.current.get())
         .await
         .unwrap();
-    json!({"result": result, "path": ports.chat.borrow().project_path, "calls": &*ports.calls.borrow()})
+    let trace = json!({"result": result, "path": ports.chat.borrow().project_path, "calls": &*ports.calls.borrow()});
+    (trace, ports)
 }
 
 #[test]
@@ -198,4 +210,24 @@ async fn signals_a_slow_inspector_without_skipping_failure_settlement() {
     assert_eq!(result["result"]["kind"], "failed");
     assert_eq!(result["calls"][1][0], "notice");
     assert_eq!(result["calls"][1][4], result["result"]["message"]);
+}
+
+#[tokio::test]
+async fn pins_the_writer_for_a_failure_notice_only_while_the_binding_is_owned() {
+    for (change, pins, noticed) in [
+        ("write-unknown", 1, true),
+        ("write-lease", 0, false),
+        ("write-unknown-ledger-gone", 1, false),
+    ] {
+        let (trace, ports) = settle(change).await;
+        assert_eq!(trace["result"]["kind"], "failed", "{change}");
+        assert_eq!(ports.pins.get(), pins, "{change}");
+        let notices = trace["calls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|call| call[0] == "notice")
+            .count();
+        assert_eq!(notices, usize::from(noticed), "{change}");
+    }
 }

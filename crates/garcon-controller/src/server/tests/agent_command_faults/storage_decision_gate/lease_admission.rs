@@ -241,7 +241,11 @@ async fn closed_producer_settlement_does_not_reopen_or_append() {
                     .unwrap()
             });
             timeout(WAIT, inspecting).await.unwrap().unwrap();
-            let expected = f.store.high_watermark(CHAT).unwrap().ordinal;
+            let expected = f
+                .store
+                .with_installed_pin_for_test(CHAT, |store| store.high_watermark(CHAT))
+                .unwrap()
+                .ordinal;
             lease.close().unwrap();
             let key = f.ledger.capture_chat_key(CHAT).unwrap();
             f.store.evict_if_idle(&key).await.unwrap();

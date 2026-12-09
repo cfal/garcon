@@ -66,8 +66,7 @@ async fn redelivers_after_restart(phases: &mut WatchdogPhases) {
         .unwrap()
         .unwrap();
     let ordinals: Vec<_> = fixture
-        .store
-        .resend_candidates(CHAT)
+        .with_writer(CHAT, || fixture.store.resend_candidates(CHAT))
         .unwrap()
         .into_iter()
         .map(|row| row.ordinal)

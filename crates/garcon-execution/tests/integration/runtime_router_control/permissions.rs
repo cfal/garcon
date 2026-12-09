@@ -198,7 +198,7 @@ impl Fixture {
 
     fn rows(&self) -> Vec<&'static str> {
         self.store
-            .current_rows(CHAT)
+            .with_installed_pin_for_test(CHAT, |store| store.current_rows(CHAT))
             .unwrap()
             .iter()
             .map(|row| row.data.kind())

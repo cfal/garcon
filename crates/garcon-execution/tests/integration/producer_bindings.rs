@@ -10,6 +10,7 @@ use std::{
 use async_trait::async_trait;
 use garcon_base::executor_disconnect::{ExecutorSessionLostError, as_agent_call_error};
 use garcon_cases::{CaseError, replay, text};
+use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
 use garcon_execution::{
     producer_bindings::{
         LaunchSettledEvent, ProducerBindingEvents, ProducerBindingOptions, ProducerBindingTarget,
@@ -20,14 +21,21 @@ use garcon_execution::{
 use garcon_interface::{
     errors::AgentDeliveryOutcome,
     producer::{
-        AgentLaunchOutcome, AgentProducerBindRequest, AgentProducerControlEvent,
+        AgentLaunchOutcome, AgentProducedRow, AgentProducerBindRequest, AgentProducerControlEvent,
         AgentProducerEvent, AgentProducerNotification, AgentProducerNotificationEvent,
         AgentProducerSink, AgentProducers, AgentRunFailureDetail, AgentRunOutcome,
+        RemoteProducerConsumer, RemoteProducerDisposition, RemoteProducerFrame,
+        RemoteProducerReceipt,
     },
     resources::{AgentProducerBinding, AgentResourceScope, ExecutorCallOptions, ExecutorResult},
 };
 use garcon_js::performance_now_ms;
-use garcon_ledger::producer_lease::ProducerLease;
+use garcon_ledger::{
+    contracts::{LedgerRowData, transcript_view_id},
+    producer_lease::{ProducerLease, WriterReadiness},
+    service::TranscriptLedgerService,
+    store::{InitializeViewInput, TranscriptLedgerStore, TranscriptLedgerStoreOptions},
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::{sync::Notify, task::LocalSet};
@@ -188,6 +196,7 @@ struct Producers {
     closed: Notify,
     requests: RefCell<Vec<AgentProducerBinding>>,
     listeners: RefCell<Vec<Listener>>,
+    consumer: RefCell<Option<Rc<dyn RemoteProducerConsumer>>>,
 }
 
 #[async_trait(?Send)]
@@ -236,6 +245,17 @@ impl AgentProducers for Producers {
 
     fn detach(&self, _: AgentProducerBinding) {}
 
+    fn install_remote_consumer(
+        &self,
+        consumer: Rc<dyn RemoteProducerConsumer>,
+    ) -> Option<Box<dyn Fn()>> {
+        if self.scenario != "remote" {
+            return None;
+        }
+        self.consumer.replace(Some(consumer));
+        Some(Box::new(|| {}))
+    }
+
     fn subscribe(&self, listener: Listener) -> Box<dyn Fn()> {
         self.log.subscriptions.set(self.log.subscriptions.get() + 1);
         self.listeners.borrow_mut().push(listener);
@@ -260,6 +280,7 @@ impl Producers {
             closed: Notify::new(),
             requests: RefCell::default(),
             listeners: RefCell::default(),
+            consumer: RefCell::default(),
         }
     }
 
@@ -726,6 +747,192 @@ async fn started_callback_panics_stay_local_to_their_run() {
                 "a contained panic is not reported as an error"
             );
             lease.close().unwrap();
+        })
+        .await;
+}
+
+struct IdleLedger {
+    _root: tempfile::TempDir,
+    _service: Rc<TranscriptLedgerService>,
+    store: Rc<TranscriptLedgerStore>,
+    lease: Rc<ProducerLease>,
+}
+
+impl IdleLedger {
+    /// Opens a session lease on an idle chat, then evicts the chat's writer.
+    async fn evicted(chat: &str) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let store = Rc::new(
+            TranscriptLedgerStore::new_managed(
+                root.path().to_str().unwrap(),
+                TranscriptLedgerStoreOptions {
+                    connection_cache_size: Some(1),
+                    ..Default::default()
+                },
+            )
+            .unwrap(),
+        );
+        store
+            .seed_view_for_test(
+                chat,
+                InitializeViewInput {
+                    view_id: Some(transcript_view_id("view").unwrap()),
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            )
+            .await
+            .unwrap();
+        let service = Rc::new(TranscriptLedgerService::new(
+            store.clone(),
+            Default::default(),
+        ));
+        let key = store.capture_chat_key(chat).unwrap();
+        let pin = store.ensure_open_pinned(&key).await.unwrap();
+        let lease = service.open_producer(chat, "test").unwrap();
+        drop(pin);
+        store.evict_if_idle(&key).await.unwrap();
+        assert!(store.installed_writers_for_test().is_empty());
+        assert!(matches!(lease.ready_writer(), WriterReadiness::Cold));
+        Self {
+            _root: root,
+            _service: service,
+            store,
+            lease,
+        }
+    }
+
+    fn installed(&self) -> bool {
+        !self.store.installed_writers_for_test().is_empty()
+    }
+
+    async fn assistant_rows(&self, chat: &str, count: usize) -> Vec<String> {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let rows = self
+                    .store
+                    .with_pin_for_test(chat, |pinned| pinned.current_rows(chat))
+                    .await
+                    .unwrap();
+                let contents: Vec<_> = rows
+                    .into_iter()
+                    .filter_map(|row| match row.data {
+                        LedgerRowData::ProviderRow {
+                            message: ChatMessage::Assistant(message),
+                        } => Some(message.content),
+                        _ => None,
+                    })
+                    .collect();
+                if contents.len() >= count {
+                    return contents;
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("queued rows did not commit")
+    }
+}
+
+fn assistant(content: &str) -> AgentProducerEvent {
+    AgentProducerEvent::Rows {
+        rows: vec![AgentProducedRow {
+            message: ChatMessage::Assistant(AssistantMessage {
+                timestamp: "2026-12-01T00:00:00.000Z".into(),
+                content: content.into(),
+                questions: None,
+            }),
+            provider_meta: None,
+        }],
+    }
+}
+
+#[tokio::test]
+async fn late_events_on_an_evicted_writer_rewarm_it_off_the_loop_and_commit_in_order() {
+    LocalSet::new()
+        .run_until(async {
+            let ledger = IdleLedger::evicted("late").await;
+            let fixture = Fixture::new("warm");
+            let lease: Rc<dyn TranscriptProducerLease> = ledger.lease.clone();
+            let binding = fixture.bind("late", &lease).await.unwrap();
+            for content in ["late 1", "late 2", "late 3"] {
+                fixture.producers.emit(
+                    &binding,
+                    AgentProducerNotificationEvent::Provider(assistant(content)),
+                );
+            }
+            // Nothing opened on the loop: the route queued behind an off-loop warm.
+            assert!(!ledger.installed());
+            assert_eq!(
+                ledger.assistant_rows("late", 3).await,
+                ["late 1", "late 2", "late 3"]
+            );
+            // With the writer warm again, delivery is inline.
+            fixture.producers.emit(
+                &binding,
+                AgentProducerNotificationEvent::Provider(assistant("inline")),
+            );
+            assert_eq!(
+                ledger
+                    .store
+                    .with_installed_pin_for_test("late", |pinned| pinned.current_rows("late"))
+                    .unwrap()
+                    .len(),
+                4
+            );
+            assert!(fixture.log.errors.borrow().is_empty());
+            lease.close().unwrap();
+            ledger.store.close_for_test().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn remote_frames_for_an_evicted_writer_settle_only_after_they_commit() {
+    LocalSet::new()
+        .run_until(async {
+            let ledger = IdleLedger::evicted("remote").await;
+            let fixture = Fixture::new("remote");
+            let lease: Rc<dyn TranscriptProducerLease> = ledger.lease.clone();
+            let binding = fixture.bind("remote", &lease).await.unwrap();
+            let consumer = fixture.producers.consumer.borrow().clone().unwrap();
+            let settled = Rc::new(RefCell::new(Vec::new()));
+            let lifetime = CancellationToken::new();
+            for (seq, content) in [(1, "remote 1"), (2, "remote 2")] {
+                let raw = serde_json::to_string(&AgentProducerNotificationEvent::Provider(
+                    assistant(content),
+                ))
+                .unwrap();
+                let settled = settled.clone();
+                let receipt = RemoteProducerReceipt::new(lifetime.clone(), move |settlement| {
+                    settled.borrow_mut().push((seq, settlement.disposition));
+                });
+                let frame = RemoteProducerFrame {
+                    binding: binding.clone(),
+                    connection_id: "connection".into(),
+                    seq,
+                    missing_before: None,
+                    wire_bytes: raw.len(),
+                    raw_event: Some(raw.into()),
+                };
+                assert!(consumer.try_offer(frame, receipt).is_ok());
+            }
+            // The worker keeps both frames until their commits settle them.
+            assert!(settled.borrow().is_empty());
+            assert!(!ledger.installed());
+            assert_eq!(
+                ledger.assistant_rows("remote", 2).await,
+                ["remote 1", "remote 2"]
+            );
+            assert_eq!(
+                settled.borrow().as_slice(),
+                [
+                    (1, RemoteProducerDisposition::Registered),
+                    (2, RemoteProducerDisposition::Registered),
+                ]
+            );
+            lease.close().unwrap();
+            ledger.store.close_for_test().await.unwrap();
         })
         .await;
 }
