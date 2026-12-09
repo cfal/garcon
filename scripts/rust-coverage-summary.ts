@@ -16,7 +16,15 @@ export interface CrateCoverage {
 }
 
 const KINDS = ['lines', 'functions', 'regions'] as const;
-const CRATE_PATH = /(?:^|[\\/])crates[\\/]([^\\/]+)[\\/]/;
+
+// The crate of a file under `<root>/crates/<crate>/`, or undefined for a file
+// outside the workspace's crates.
+function crateOf(filename: string, root: string): string | undefined {
+  const prefix = `${root.replaceAll('\\', '/').replace(/\/+$/, '')}/`;
+  const path = filename.replaceAll('\\', '/');
+  if (!path.startsWith(prefix)) return undefined;
+  return /^crates\/([^/]+)\//.exec(path.slice(prefix.length))?.[1];
+}
 
 function counts(value: unknown, where: string): Counts {
   const record = value as Partial<Counts> | null;
@@ -26,7 +34,7 @@ function counts(value: unknown, where: string): Counts {
   return { count: record!.count!, covered: record!.covered! };
 }
 
-export function summariseByCrate(report: unknown): CrateCoverage[] {
+export function summariseByCrate(report: unknown, root: string): CrateCoverage[] {
   const exported = report as { type?: unknown; data?: Array<{ files?: unknown }> } | null;
   if (exported?.type !== 'llvm.coverage.json.export' || !Array.isArray(exported.data)
     || exported.data.length !== 1 || !Array.isArray(exported.data[0].files)) {
@@ -35,7 +43,7 @@ export function summariseByCrate(report: unknown): CrateCoverage[] {
   const crates = new Map<string, CrateCoverage>();
   for (const file of exported.data[0].files as Array<{ filename?: unknown; summary?: Record<string, unknown> }>) {
     if (typeof file.filename !== 'string') throw new Error('a covered file has no filename');
-    const crate = CRATE_PATH.exec(file.filename)?.[1];
+    const crate = crateOf(file.filename, root);
     if (crate === undefined) continue;
     const entry = crates.get(crate) ?? {
       crate, files: 0,
@@ -85,11 +93,12 @@ export function markdownTable(crates: CrateCoverage[]): string {
 }
 
 if (import.meta.main) {
-  const [input, markdown, json] = process.argv.slice(2);
-  if (json === undefined || process.argv.length !== 5) {
-    throw new Error('Usage: bun scripts/rust-coverage-summary.ts <report.json> <summary.md> <crates.json>');
+  const [input, markdown, json, root = process.cwd()] = process.argv.slice(2);
+  if (json === undefined || process.argv.length > 6) {
+    throw new Error(
+      'Usage: bun scripts/rust-coverage-summary.ts <report.json> <summary.md> <crates.json> [workspace root]');
   }
-  const crates = summariseByCrate(JSON.parse(await readFile(input, 'utf8')));
+  const crates = summariseByCrate(JSON.parse(await readFile(input, 'utf8')), root);
   await writeFile(markdown, markdownTable(crates));
   await writeFile(json, `${JSON.stringify(crates, null, 2)}\n`);
 }

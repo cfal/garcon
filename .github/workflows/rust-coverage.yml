@@ -24,7 +24,7 @@ jobs:
     env:
       # Test files and test-only directories are not production source. Inline
       # `mod tests` blocks cannot be excluded and count toward their file.
-      COVERAGE_IGNORE: '(^|/)tests?(/|\.rs$)|_tests\.rs$|/(benches|examples)/'
+      COVERAGE_IGNORE: '(^|/)tests?(/|\.rs$)|_tests(/|\.rs$)|/(benches|examples)/'
 
     steps:
       - name: Check out repository
