@@ -20,8 +20,7 @@ use garcon_contract::attachments::{
 };
 use garcon_contract::chat_id::{
     ChatId, InvalidChatIdError, InvalidChatIdValue, chat_id_created_at,
-    chat_id_from_epoch_microseconds, chat_id_from_timestamp, legacy_chat_id_to_canonical,
-    parse_chat_id_input,
+    chat_id_from_epoch_microseconds, chat_id_from_timestamp, parse_chat_id_input,
 };
 use garcon_contract::chat_modes::{
     DEFAULT_PERMISSION_MODE, DEFAULT_THINKING_MODE, coerce_thinking_mode, is_permission_mode,
@@ -399,12 +398,6 @@ fn dispatch_chat_id(function: &str, args: &[Value]) -> Result<Value, CaseError> 
                 )
             })
             .map_err(invalid_chat_id),
-        "legacyChatIdToCanonical" => {
-            let value = round_tripped(function, args.first())?;
-            legacy_chat_id_to_canonical(value.as_deref().unwrap_or(&Value::Null))
-                .map(|chat_id| chat_id.map_or(Value::Null, |chat_id| json!(chat_id.as_str())))
-                .map_err(invalid_chat_id)
-        }
         _ => Err(CaseError::unhandled(function)),
     }
 }

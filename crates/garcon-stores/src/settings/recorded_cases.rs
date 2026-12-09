@@ -73,8 +73,6 @@ fn recorded_startup_recents_match() {
                     let (defaults, migrated) = sanitize_execution_defaults_settings(&input);
                     value(SanitizedExecutionCase { defaults, migrated })
                 }
-                "legacyExecutionDefaults" => value(legacy_execution_defaults(&input)),
-                "legacyRecentAgentSetting" => value(legacy_recent_agent_setting(&input)),
                 _ => return Err(CaseError::unhandled(function)),
             })
         },
