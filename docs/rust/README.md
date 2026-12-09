@@ -167,6 +167,40 @@ socket, not incidental scheduler interleaving
 For a provider change, also run its compatibility suite (SACS) and scripted
 provider tests where available, not a live credential-backed substitute.
 
+### Platform Coverage
+
+Linux CI runs every crate's tests ([Linux native checks](../../.github/workflows/rust-parity.yml));
+Windows and macOS run only the targets below, and where a workflow asserts an
+exact `test result: ok. N passed` line, N is listed. The workflows are the
+source of truth, and this table must change in the same commit as they do.
+
+| Platform | Crate | Target and filter | Asserted |
+| --- | --- | --- | --- |
+| Windows ([rust-windows.yml](../../.github/workflows/rust-windows.yml)) | `garcon-ipc` | `--lib`, with a second local account | |
+| Windows | `garcon-controller` | `--lib` | |
+| Windows | `garcon-executor` | `--lib` | |
+| Windows | `garcon-executor` | `--test integration managed_local::` | 1 passed |
+| Windows | `garcon-ledger` | `--lib blocking_store::tests::` | 25 passed |
+| Windows | `garcon-runtime` | `--lib terminals::pty::thread_refusal_tests` | 6 passed |
+| Windows | `garcon-base` | `--lib path_boundary::windows_tests::` | 3 passed |
+| Windows | `garcon-base` | `--test integration errors_fs_interop::maps_win32_codes_to_buns_diagnostic_names --exact` | 1 passed |
+| Windows | `garcon-agent-codex` | `--lib code_mode_command_parser` | 28 passed |
+| Windows | `garcon-agent-codex` | `--test cases code_mode_command_parser` | 8 passed |
+| Windows | `garcon-cli` | `--lib config_directory_tests` | 1 passed |
+| Windows | `garcon-cli` | `--test integration ipc_teardown_descendants::` | 4 passed |
+| macOS ([rust-macos.yml](../../.github/workflows/rust-macos.yml)) | `garcon-ipc` | `--lib` | two named `unix::tests` cases pass |
+| macOS | `garcon-ipc` | `--lib unix::tests::accounts::real_accounts_and_namespace --exact --ignored`, through `scripts/test-unix-ipc-accounts.sh` | 1 passed |
+| macOS | `garcon-contract` | `--lib` | |
+| Windows and macOS ([native-app.yml](../../.github/workflows/native-app.yml), only when `native/` or its listed inputs change) | `garcon-native` (`native/src-tauri`, outside the workspace) | all targets | |
+
+Every other crate has no test run on that platform: on Windows, all workspace
+crates except `garcon-agent-codex`, `garcon-base`, `garcon-cli`,
+`garcon-controller`, `garcon-executor`, `garcon-ipc`, `garcon-ledger` and
+`garcon-runtime`; on macOS, all except `garcon-contract` and `garcon-ipc`. Both
+smoke workflows also build the controller, executor and CLI for Bun process
+smokes, and Rust Lint type-checks every target for `x86_64-pc-windows-gnu`
+without running it.
+
 ## Rules For Changes
 
 - Read [RULES.md](RULES.md) for error, serialization, async ownership and
