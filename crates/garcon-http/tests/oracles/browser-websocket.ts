@@ -164,6 +164,58 @@ async function expectSlowBrowserDropped() {
   }
 }
 
+async function roundTrip(wire: Wire, opcode: number, payload: string, compressed: boolean) {
+  wire.socket.write(mask(opcode, Buffer.from(payload)));
+  const reply = await wire.frame();
+  assert.equal(reply?.opcode, opcode === 9 ? 10 : opcode);
+  assert.equal(reply?.compressed, compressed);
+  assert.equal(reply?.data.toString(), payload);
+}
+
+async function expectBroadcast(sender: Wire, messages: [string, number][], receivers: [Wire, boolean][]) {
+  sender.socket.write(mask(1, Buffer.from(`fixture-broadcast:${JSON.stringify(messages)}`)));
+  const shared: Buffer[][] = [];
+  for (const [wire, compressed] of receivers) {
+    const raws: Buffer[] = [];
+    for (const [text, count] of messages) {
+      const frame = await wire.frame();
+      assert.ok(frame, 'missing broadcast frame');
+      assert.equal(frame.opcode, 1);
+      assert.equal(frame.compressed, compressed, 'RSV1 is set iff permessage-deflate was negotiated');
+      assert.deepEqual(frame.data, Buffer.from(text.repeat(count)));
+      raws.push(Buffer.from(frame.raw));
+    }
+    if (compressed) shared.push(raws);
+  }
+  for (const raws of shared.slice(1)) assert.deepEqual(raws, shared[0], 'deflate subscribers share each frame');
+  assert.equal((await sender.frame())?.data.toString(), 'fixture-broadcast-sent');
+}
+
+async function expectSharedBroadcasts() {
+  const first = await open(deflateOffer);
+  const second = await open('x-unknown, permessage-deflate; server_max_window_bits=10');
+  const plain = await open();
+  try {
+    // A reply on each socket proves its session subscribed before the first broadcast.
+    await roundTrip(first, 9, 'first-ping', false);
+    await roundTrip(second, 9, 'second-ping', false);
+    await roundTrip(plain, 1, 'plain-reply', false);
+    const text = 'Grüße, garçon ✓ ';
+    const digests = Array.from({ length: 250 }, (_, i) => createHash('sha256').update(`broadcast ${i}`).digest('hex')).join('');
+    const all: [Wire, boolean][] = [[first, true], [second, true], [plain, false]];
+    await expectBroadcast(first, [['', 1], [text, 5], [digests, 1]], all);
+    await roundTrip(second, 1, 'second-reply', true);
+    await expectBroadcast(plain, [[digests.slice(0, 15_000), 4], [digests.slice(0, 14_000), 5]], all);
+    await roundTrip(plain, 9, 'plain-ping', false);
+    await expectClose(first, mask(1, Buffer.from('fixture-close')), [4001, 'AUTH_REVOKED']);
+    await expectBroadcast(second, [[text, 3]], [[second, true], [plain, false]]);
+  } finally {
+    first.socket.destroy();
+    second.socket.destroy();
+    plain.socket.destroy();
+  }
+}
+
 try {
   for (const offer of ['permessage-deflate', deflateOffer, 'permessage-deflate; client_max_window_bits=12', 'x-unknown, permessage-deflate; server_max_window_bits=10']) {
     const wire = connect(offer);
@@ -219,7 +271,8 @@ try {
   await expectClose(await open(), Buffer.concat([mask(1, Buffer.alloc(32768, 'x'), 0), mask(0, Buffer.alloc(32768, 'x'))]), null);
   await expectClose(await open(deflateOffer), mask(1, compress(Buffer.alloc(sharedLimit + 1, 'x')), 0xc0), null);
   await expectClose(await open(), mask(1, Buffer.from([0xff])), null);
+  await expectSharedBroadcasts();
   await expectSlowBrowserDropped();
-  console.log(`Native WebSocket transport: handshake, deflate, limits, ping/pong, close, backpressure passed`);
+  console.log(`Native WebSocket transport: handshake, deflate, shared broadcasts, limits, ping/pong, close, backpressure passed`);
 } finally {
 }

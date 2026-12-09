@@ -49,7 +49,7 @@ fn open(fixture: &Fixture, buffer: usize) -> (DuplexStream, JoinHandle<()>) {
         .try_reserve(Uuid::new_v4())
         .expect("a free client slot");
     let (server, client) = tokio::io::duplex(buffer);
-    let transport = BrowserTransport::new(server, None, 1024, 1024).unwrap();
+    let transport = BrowserTransport::new(server, false, 1024, 1024).unwrap();
     let sockets = fixture.sockets.clone();
     let driver = tokio::task::spawn_local(async move {
         sockets

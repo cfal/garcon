@@ -77,7 +77,7 @@ async fn buffered_frames(
     client.write_all(&wire).await.unwrap();
     let sockets = sockets.clone();
     let reservation = sockets.admission.try_reserve(Uuid::new_v4()).unwrap();
-    let transport = BrowserTransport::new(server, None, 4096, 4096).unwrap();
+    let transport = BrowserTransport::new(server, false, 4096, 4096).unwrap();
     (client, async move {
         sockets
             .open_transport(transport, reservation, BrowserPrincipal::Local)
