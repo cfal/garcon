@@ -8,7 +8,7 @@ import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { initializeFixtureRepository, runFixtureGit, runFixtureGitAt } from '../../support/git-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`Git Push publishes the confirmed branch, not its same-named tag (${executionBackend})`, async () => {
     await withIntegrationFixture(`git-push-ref-${executionBackend}`, async fixture => {
       const { client } = fixture;

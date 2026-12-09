@@ -1,6 +1,6 @@
 import { mkdir, readFile, utimes } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { GarconProcess, forceWindowsIpcTeardown, isolatedEnvironment, pumpLines, type FixtureStop, type GarconProcessOptions } from './garcon-process.js';
 import { withTimeout } from './deferred.js';
 import { BoundedLog } from './bounded-log.js';
@@ -8,47 +8,38 @@ import type { IntegrationDirectories } from './integration-fixture.js';
 import { parseExecutors, type ExecutorConnection } from '../../contract/executors.js';
 import { recordSuiteLaunch } from './suite-launch-evidence.js';
 import { requireRustTestBinary } from './rust-test-binary.js';
-import { managedLocalWorkers } from './process-probes.js';
 
-export type ExecutionBackend = 'in-process' | 'remote-controller-dials' | 'remote-executor-dials';
+export type ExecutionBackend = 'local' | 'remote-controller-dials' | 'remote-executor-dials';
 export type ExecutorReadiness = 'primary' | 'primary-and-bulk';
 
-export function executionBackend(value = process.env.GARCON_TEST_EXECUTION_BACKEND ?? 'in-process'): ExecutionBackend {
-  if (value !== 'in-process' && value !== 'remote-controller-dials' && value !== 'remote-executor-dials') {
+export function executionBackend(value = process.env.GARCON_TEST_EXECUTION_BACKEND ?? 'local'): ExecutionBackend {
+  if (value !== 'local' && value !== 'remote-controller-dials' && value !== 'remote-executor-dials') {
     throw new Error(`Unknown execution backend: ${value}`);
   }
   return value;
 }
 
-/** garcon-controller runs Local in a managed garcon-executor worker; garcon-server hosts it in process. */
-export function localRunsInWorker(env = process.env): boolean {
-  return basename(env.GARCON_TEST_RUST_CONTROLLER_BINARY ?? 'garcon-server').startsWith('garcon-controller');
+export function remoteBackendsForTrace(env = process.env): readonly Exclude<ExecutionBackend, 'local'>[] {
+  const traced = env.GARCON_TEST_TRACE_DIR && executionBackend(env.GARCON_TEST_EXECUTION_BACKEND ?? 'local');
+  return !traced || traced === 'local' ? ['remote-controller-dials', 'remote-executor-dials'] : [traced];
 }
 
-export function remoteBackendsForTrace(env = process.env): readonly Exclude<ExecutionBackend, 'in-process'>[] {
-  const traced = env.GARCON_TEST_TRACE_DIR && executionBackend(env.GARCON_TEST_EXECUTION_BACKEND ?? 'in-process');
-  return !traced || traced === 'in-process' ? ['remote-controller-dials', 'remote-executor-dials'] : [traced];
-}
-
-/** Yields the lane's own remote backend, and nothing on the in-process lane, for worker-only tests in suites every lane runs. */
-export function remoteLaneBackends(env = process.env): readonly Exclude<ExecutionBackend, 'in-process'>[] {
-  const lane = executionBackend(env.GARCON_TEST_EXECUTION_BACKEND ?? 'in-process');
-  return lane === 'in-process' ? [] : [lane];
+/** Yields the lane's own remote backend, and nothing on the Local lane, for worker-only tests in suites every lane runs. */
+export function remoteLaneBackends(env = process.env): readonly Exclude<ExecutionBackend, 'local'>[] {
+  const lane = executionBackend(env.GARCON_TEST_EXECUTION_BACKEND ?? 'local');
+  return lane === 'local' ? [] : [lane];
 }
 
 export function backendsForTrace<const T extends ExecutionBackend>(choices: readonly T[], env = process.env): readonly T[] {
   if (!env.GARCON_TEST_TRACE_DIR) return choices;
-  const selected = executionBackend(env.GARCON_TEST_EXECUTION_BACKEND ?? 'in-process');
+  const selected = executionBackend(env.GARCON_TEST_EXECUTION_BACKEND ?? 'local');
   return choices.filter(backend => backend === selected);
 }
 
 export function executorLaunch(repoRoot: string) {
   const worker = process.env.GARCON_TEST_WORKER ?? 'rust';
   if (worker !== 'rust') throw new Error(`Unknown worker: ${worker}`);
-  const combined = process.env.GARCON_TEST_RUST_COMBINED_BINARY;
-  const command = combined
-    ? [requireRustTestBinary(repoRoot, combined, 'garcon-server'), 'executor']
-    : [requireRustTestBinary(repoRoot, process.env.GARCON_TEST_RUST_EXECUTOR_BINARY, 'garcon-executor')];
+  const command = [requireRustTestBinary(repoRoot, process.env.GARCON_TEST_RUST_EXECUTOR_BINARY, 'garcon-executor')];
   return { worker, command };
 }
 
@@ -221,7 +212,7 @@ export class ExecutionBackendFixture {
     const port = this.backend === 'remote-executor-dials' && this.#controllerUrl
       ? Number(new URL(this.#controllerUrl).port)
       : options.port ?? await reusableListenPort(reservedPorts);
-    if (this.backend === 'in-process') {
+    if (this.backend === 'local') {
       const controller = await GarconProcess.start({ ...options, port });
       try {
         options.onListenerReady?.(controller.baseUrl);
@@ -229,13 +220,8 @@ export class ExecutionBackendFixture {
         await controller.stop().catch(() => undefined);
         throw error;
       }
-      if (controller.pid !== null) {
-        this.executionProcessIds.add(controller.pid);
-        // Every controller start, including a replacement, runs a new managed Local worker.
-        if (localRunsInWorker()) {
-          for (const worker of await managedLocalWorkers(controller.pid)) this.executionProcessIds.add(worker);
-        }
-      }
+      // Every controller start, including a replacement, runs a new managed Local worker.
+      for (const worker of controller.localWorkerPids) this.executionProcessIds.add(worker);
       return controller;
     }
     const launchWorker = async (connection: Parameters<typeof ExecutorProcess.start>[0]['connection']) => {

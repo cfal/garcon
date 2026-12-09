@@ -77,7 +77,7 @@ test('Local chat remains usable when executor discovery fails at startup', async
     await app.submitComposerWithEnter('Synthetic local follow-up', 'Send message');
     await app.waitForText('echo:Synthetic local follow-up');
     fixture.assertNoBrowserErrors();
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
 }, 60_000);
 
 test('normal app onboarding supports both directions and sends remote chat input without Local executor IO', async () => {
@@ -248,5 +248,5 @@ test('normal app onboarding supports both directions and sends remote chat input
     } finally {
       for (const worker of workers) await worker.stop();
     }
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
 }, 90_000);

@@ -265,18 +265,46 @@ impl MessageSession {
     }
 
     pub fn try_send(self: &Rc<Self>, body: String) -> bool {
-        let bytes = body.len();
-        if !self.can_admit(&body)
-            || self.queued_bytes() + bytes > (self.limits.bytes / 2).min(2 * 1024 * 1024)
-            || self.queued_frames() >= self.limits.count.div_ceil(2).min(256)
+        self.try_send_batch(vec![body])
+    }
+
+    /// Queues every frame of one message, or none. Only the first frame needs
+    /// socket capacity: the rest drain behind it in order. A socket whose
+    /// writer runs on another task counts frames as buffered when they are
+    /// handed over, so admitting them one at a time would cut a message split
+    /// for delivery short once that count crosses the socket's threshold.
+    pub fn try_send_batch(self: &Rc<Self>, frames: Vec<String>) -> bool {
+        let Some(first) = frames.first() else {
+            return false;
+        };
+        let Some(socket) = self.state.borrow().socket.clone() else {
+            return false;
+        };
+        #[cfg(any(test, feature = "test-support"))]
+        if frames
+            .iter()
+            .any(|frame| self.test_hooks.refuses_admission_once(frame))
         {
             return false;
         }
-        let socket = self.state.borrow().socket.clone();
-        if socket.is_some_and(|socket| !socket.can_send(bytes)) {
+        let bytes = frames
+            .iter()
+            .fold(0usize, |total, frame| total.saturating_add(frame.len()));
+        let count = frames.len();
+        if !frames.iter().all(|frame| self.fits_frame(frame))
+            || self.queued_bytes().saturating_add(bytes)
+                > (self.limits.bytes / 2).min(2 * 1024 * 1024)
+            || self.queued_frames().saturating_add(count) > self.limits.count.div_ceil(2).min(256)
+            || !self
+                .options
+                .budget
+                .as_ref()
+                .is_none_or(|budget| budget.can_admit_batch(self.options.lane, bytes, count))
+            || !socket.can_send(first.len())
+        {
             return false;
         }
-        self.send(body).is_ok() && self.connected()
+        frames.into_iter().all(|frame| self.send(frame).is_ok()) && self.connected()
     }
 
     pub fn send(self: &Rc<Self>, body: String) -> Result<(), SessionError> {
@@ -756,6 +784,65 @@ mod tests {
                     assert!(session.connected());
                     session.close(None);
                 }
+            })
+            .await;
+    }
+
+    /// Counts a frame as buffered once handed over, as a socket whose writer
+    /// runs on another task does, and refuses more at `limit`.
+    #[derive(Default)]
+    struct BufferingSocket {
+        limit: Cell<usize>,
+        sent: RefCell<Vec<String>>,
+    }
+
+    impl SessionSocket for BufferingSocket {
+        fn send(&self, body: String) -> Result<(), SessionError> {
+            self.sent.borrow_mut().push(body);
+            Ok(())
+        }
+
+        fn close(&self) {}
+
+        fn can_send(&self, _bytes: usize) -> bool {
+            self.sent.borrow().len() < self.limit.get()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_split_terminal_message_is_admitted_whole_or_not_at_all() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let observed = Rc::new(Observations::default());
+                let session = observed.session((Some(8), Some(100), Some(100)));
+                let socket = Rc::new(BufferingSocket {
+                    limit: Cell::new(1),
+                    ..Default::default()
+                });
+                let _attachment = session.attach(socket.clone()).unwrap();
+                let frames = |count: usize, bytes: usize| -> Vec<String> {
+                    (0..count)
+                        .map(|index| format!("{index}{}", "x".repeat(bytes - 1)))
+                        .collect()
+                };
+                assert!(!session.try_send_batch(frames(5, 1)));
+                assert!(!session.try_send_batch(frames(3, 20)));
+                assert!(socket.sent.borrow().is_empty());
+                assert_eq!(session.queued_frames(), 0);
+
+                let message = frames(4, 10);
+                assert!(session.try_send_batch(message.clone()));
+                assert_eq!(*socket.sent.borrow(), message[..1]);
+                assert_eq!(session.queued_frames(), 3);
+                assert!(!session.try_send("later".into()));
+                socket.limit.set(usize::MAX);
+                while session.queued_frames() > 0 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                assert_eq!(*socket.sent.borrow(), message);
+                assert!(session.connected());
+                assert!(observed.failed.borrow().is_empty());
+                session.close(None);
             })
             .await;
     }

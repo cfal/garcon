@@ -2,7 +2,7 @@ import { lstat, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sha256File } from './rust-packaging.js';
 
-export const canaryRoles = ['server', 'controller', 'executor'];
+export const canaryRoles = ['controller', 'executor'];
 export const checksumName = 'SHA256SUMS';
 
 export function canaryArchives(commit) {
@@ -40,6 +40,6 @@ export async function verifyCanaryAssets(directory, archives) {
   const manifest = join(directory, checksumName);
   if (!(await lstat(manifest)).isFile()
     || await readFile(manifest, 'utf8') !== await canaryChecksums(directory, archives)) {
-    throw new Error('Canary SHA256SUMS does not match the three archives');
+    throw new Error(`Canary SHA256SUMS does not match the ${archives.length} archives`);
   }
 }

@@ -73,13 +73,14 @@ impl TerminalPeer for Attachment {
         };
         let terminated = matches!(&message.payload, Message::TerminalTerminated { .. });
         let delivered = expand_terminal_message_for_delivery(&message).is_ok_and(|parts| {
-            parts.into_iter().all(|message| {
-                self.active.get()
-                    && rpc.publish_terminal(&TerminalNotification {
-                        attachment_id: self.id.clone(),
-                        message,
-                    })
-            })
+            let frames: Vec<_> = parts
+                .into_iter()
+                .map(|message| TerminalNotification {
+                    attachment_id: self.id.clone(),
+                    message,
+                })
+                .collect();
+            rpc.publish_terminal_batch(&frames)
         });
         if !delivered && self.active.get() {
             owner.detach(&self.id);

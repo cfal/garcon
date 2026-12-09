@@ -38,8 +38,7 @@ async fn queued_executor_mutations_recheck_the_captured_delegated_grant() {
                 .await
                 .unwrap()
                 .id;
-            let manager = ExecutorManager::start(ExecutorManagerOptions {
-                local: None,
+            let manager = ExecutorManager::start_without_local(ExecutorManagerOptions {
                 config,
                 remote_factory: Rc::new(RemoteExecutorClientFactory),
                 resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),

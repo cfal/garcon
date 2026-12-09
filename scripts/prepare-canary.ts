@@ -71,7 +71,7 @@ async function prepareCanary(bundle: string, musl: string, output: string, commi
   }
   const inputs = await bundleFiles(bundle);
   if (JSON.stringify((await readdir(musl)).sort()) !== JSON.stringify([...rustBundleBinaries].sort())) {
-    throw new Error('Expected the four Linux x86-64 musl binaries');
+    throw new Error(`Expected the ${rustBundleBinaries.length} Linux x86-64 musl binaries`);
   }
   await mkdir(output, { recursive: true });
   if ((await readdir(output)).length !== 0) throw new Error('Expected an empty canary output directory');

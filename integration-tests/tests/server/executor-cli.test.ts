@@ -80,7 +80,7 @@ async function shellCommand(client: GarconTestClient, terminalId: string, attach
   return output;
 }
 
-test.skipIf(process.platform === 'win32' || !backendsForTrace(['in-process']).length)('Local PTY and provider inherit the resolved controller discovery environment', async () => {
+test.skipIf(process.platform === 'win32' || !backendsForTrace(['local']).length)('Local PTY and provider inherit the resolved controller discovery environment', async () => {
   const root = await mkdtemp(join(tmpdir(), 'garcon-child-env-'));
   const configDir = join(root, 'config');
   const provider = join(root, 'pi');

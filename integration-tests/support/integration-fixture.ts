@@ -352,7 +352,7 @@ export class IntegrationFixture {
     const executorReadiness = options.executorReadiness ?? (options.observeStartupEvents ? 'primary' : 'primary-and-bulk');
     const waitForSearchStartup = !options.observeStartupEvents && !!process.env.GARCON_TEST_TRACE_DIR;
     const workerConfigDir = options.sharedConfigRoot ? configDir : join(root, 'worker-config');
-    const executionDirs: IntegrationDirectories = backendKind === 'in-process' ? dirs : {
+    const executionDirs: IntegrationDirectories = backendKind === 'local' ? dirs : {
       ...dirs,
       project: options.projectRoots === 'separate' ? join(root, 'worker-project') : dirs.project,
       config: workerConfigDir,
@@ -381,8 +381,8 @@ export class IntegrationFixture {
         ...resolvedEnvironment,
       };
       const executionEnvironment = { ...serverEnvironment, ...options.executorEnvironment };
-      let controllerEnvironment = backendKind === 'in-process' ? executionEnvironment : serverEnvironment;
-      if (backendKind !== 'in-process') {
+      let controllerEnvironment = backendKind === 'local' ? executionEnvironment : serverEnvironment;
+      if (backendKind !== 'local') {
         if (options.prepareRemoteController) {
           controllerEnvironment = {
             ...options.serverEnvironment,
@@ -391,7 +391,7 @@ export class IntegrationFixture {
         }
       }
       controllerEnvironment = { ...controllerEnvironment, ...options.controllerEnvironment };
-      if (backendKind !== 'in-process') {
+      if (backendKind !== 'local') {
         assertDistinctOpenCodeStatePaths(
           isolatedEnvironment(dirs.home, controllerEnvironment),
           isolatedEnvironment(executionDirs.home, executionEnvironment),
@@ -508,7 +508,7 @@ export class IntegrationFixture {
   get hasRestartedController(): boolean { return this.#completedRuns.length > 0; }
 
   get executionLogs(): readonly string[] {
-    return this.#backend.backend === 'in-process' ? this.garcon.logs : this.#backend.logs;
+    return this.#backend.backend === 'local' ? this.garcon.logs : this.#backend.logs;
   }
 
   async connectObserver(
@@ -767,7 +767,7 @@ export class IntegrationFixture {
     const strays = classifyStrays(reaped, {
       controllerMarker,
       workerMarker,
-      inProcess: this.#backend.backend === 'in-process',
+      local: this.#backend.backend === 'local',
       controllerRust: (process.env.GARCON_TEST_CONTROLLER ?? 'rust') === 'rust',
       workerRust: (process.env.GARCON_TEST_WORKER ?? 'rust') === 'rust',
       controllerCrashTicks: this.#controllerCrashTicks,

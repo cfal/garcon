@@ -91,13 +91,15 @@ async fn failed_remote_install_disposes_the_already_installed_runtime_and_local(
             }
             let local = Rc::new(Runtime::new("local", ExecutorAvailability::Ready));
             let factory = Rc::new(FailingFactory::default());
-            let error = ExecutorManager::start(ExecutorManagerOptions {
-                local: Some(local.clone()),
-                config,
-                remote_factory: factory.clone(),
-                resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
-                logger: Rc::new(create_logger("executor-manager-test")),
-            })
+            let error = ExecutorManager::start_with_test_local(
+                ExecutorManagerOptions {
+                    config,
+                    remote_factory: factory.clone(),
+                    resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
+                    logger: Rc::new(create_logger("executor-manager-test")),
+                },
+                local.clone(),
+            )
             .await
             .err()
             .expect("the second install must fail");

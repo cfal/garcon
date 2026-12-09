@@ -8,9 +8,8 @@ they own, not by the binary that happens to link them.
 
 | Crate | Owns |
 | --- | --- |
-| `garcon-server` | The combined executable: controller plus Local executor, with a worker subcommand. Keep application policy in the role crates. |
-| `garcon-controller` | Controller configuration, composition, listener lifecycle, workspace lease and shutdown. The standalone binary does not construct a Local executor. |
-| `garcon-executor` | Worker composition, provider roster, RPC handlers and private local CLI gateway. Hosts the same runtime capabilities used by Local. |
+| `garcon-controller` | Controller configuration, composition, listener lifecycle, workspace lease and shutdown, and the supervisor of the managed Local worker. It never constructs an executor. |
+| `garcon-executor` | Worker composition, provider roster, RPC handlers and private local CLI gateway, and the managed Local worker mode. |
 | `garcon-cli` | Commands, runtime discovery, HTTP client and presentation. A direct controller request and a delegated request use the same client contract. |
 | `garcon-http` | Browser HTTP routes and WebSockets, authenticated request handling, static assets, per-chat event delivery and controller-side CLI route dispatch. |
 | `garcon-execution` | Turn admission and settlement, queues, executor selection, ticket commands, fork and handoff orchestration. |
@@ -30,12 +29,15 @@ they own, not by the binary that happens to link them.
 | `garcon-js` | JavaScript-compatible JSON, numbers, strings, dates and paths where existing contracts require them. |
 | `garcon-tls`, `garcon-outbound` | TLS configuration and shared outbound network primitives. |
 | `garcon-cases`, `garcon-bench` | Recorded-case test support and benchmark workloads; neither is a production role. |
+| `garcon-composition-tests` | Tests that run the controller with its managed Local worker and remote executors, the workspace structure tests, and the test-only binaries they spawn. Never shipped. |
 
 The controller owns durable workspace state and execution policy. The executor
 owns operations on its host, including when the host is Local. Calls cross
-`garcon-interface` in both cases; remote calls add the link and worker dispatch.
-The [workspace structure tests](../../crates/garcon-server/tests/workspace_structure.rs)
-check the role split and other architectural constraints.
+`garcon-interface` and, for Local as for a remote executor, the link and
+worker dispatch.
+The [workspace structure tests](../../crates/garcon-composition-tests/tests/composition/workspace_structure.rs)
+check the role split and other architectural constraints, including that only
+`garcon-executor` composes an executor.
 
 ## End-to-End Verification
 
@@ -57,5 +59,4 @@ maps transcript requirements to evidence.
 [ADR-036](DECISIONS.md#adr-036-freeze-the-typescript-reference-and-end-differential-parity)
 records the accepted native behaviors and replaces the port's open decision
 list. The remaining native fixes are on the roadmap:
-[handoff and warning redaction, glibc `ENOEXEC`, and the same-view restart resend reset](TODO.md#security-correctness-and-cli-polish),
-and [Windows environment and missing-HOME handling](TODO.md#platforms-and-profile-guided-performance).
+[Windows environment and missing-HOME handling](TODO.md#platforms-and-profile-guided-performance).

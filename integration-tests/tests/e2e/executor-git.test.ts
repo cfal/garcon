@@ -520,7 +520,7 @@ test('Git views reload and stage on the worker after its process restarts', asyn
   }, { executionBackend: 'remote-controller-dials', projectRoots: 'separate' });
 }, 90_000);
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`stash actions apply, pop, and drop the listed stash (${executionBackend})`, async () => {
     await withE2eFixture(`executor-git-stash-actions-${executionBackend}`, async fixture => {
       const { client, executionDirs, directAgents } = fixture.integration;

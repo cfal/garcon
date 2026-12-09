@@ -1,6 +1,6 @@
-//! Owns the Local executor slot. Local is either the in-process runtime or a
-//! controller-managed worker on a loopback link; both publish availability
-//! and installed runtime information through the same slot.
+//! Owns the Local executor slot: a controller-managed worker on a loopback
+//! link (ADR-037), whose availability and installed runtime information the
+//! slot publishes.
 
 use std::{
     cell::{OnceCell, RefCell},
@@ -24,11 +24,12 @@ use super::{
 };
 
 enum LocalRuntime {
-    InProcess(Rc<dyn ExecutionRuntimeApi>),
     Managed {
         executor: Rc<dyn ManagedRemoteExecutor>,
         link: Rc<WebSocketLink>,
     },
+    #[cfg(any(test, feature = "test-support"))]
+    TestDouble(Rc<dyn ExecutionRuntimeApi>),
 }
 
 #[derive(Default)]
@@ -45,12 +46,13 @@ pub(super) struct LocalSlot {
 }
 
 impl LocalSlot {
-    pub(super) fn in_process(
-        runtime: Option<Rc<dyn ExecutionRuntimeApi>>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn test_double(
+        runtime: Rc<dyn ExecutionRuntimeApi>,
         described: Option<(ExecutorInfo, Integrations)>,
     ) -> Self {
         let slot = Self {
-            runtime: RefCell::new(runtime.map(LocalRuntime::InProcess)),
+            runtime: RefCell::new(Some(LocalRuntime::TestDouble(runtime))),
             ..Self::default()
         };
         if let Some((info, integrations)) = described {
@@ -61,17 +63,20 @@ impl LocalSlot {
 
     pub(super) fn runtime(&self) -> Option<Rc<dyn ExecutionRuntimeApi>> {
         self.runtime.borrow().as_ref().map(|runtime| match runtime {
-            LocalRuntime::InProcess(runtime) => runtime.clone(),
             LocalRuntime::Managed { executor, .. } => {
                 executor.clone() as Rc<dyn ExecutionRuntimeApi>
             }
+            #[cfg(any(test, feature = "test-support"))]
+            LocalRuntime::TestDouble(runtime) => runtime.clone(),
         })
     }
 
     pub(super) fn link(&self) -> Option<Rc<WebSocketLink>> {
         match self.runtime.borrow().as_ref() {
             Some(LocalRuntime::Managed { link, .. }) => Some(link.clone()),
-            _ => None,
+            #[cfg(any(test, feature = "test-support"))]
+            Some(LocalRuntime::TestDouble(_)) => None,
+            None => None,
         }
     }
 
@@ -115,10 +120,7 @@ impl ExecutorManager {
         options: ExecutorManagerOptions,
         link: Rc<WebSocketLink>,
     ) -> ExecutionOperationResult<Rc<Self>> {
-        if options.local.is_some() {
-            return Err("A managed Local executor replaces the in-process runtime".into());
-        }
-        let manager = Self::initialize(options).await?;
+        let manager = Self::initialize(options, LocalSlot::default());
         if let Err(error) = manager.install_managed_local(link) {
             manager.dispose().await?;
             return Err(error);
@@ -142,7 +144,9 @@ impl ExecutorManager {
     ) {
         let executor = match self.local.runtime.borrow().as_ref() {
             Some(LocalRuntime::Managed { executor, .. }) => executor.clone(),
-            _ => return,
+            #[cfg(any(test, feature = "test-support"))]
+            Some(LocalRuntime::TestDouble(_)) => return,
+            None => return,
         };
         // The reason is in place before settling so the offline transition publishes it.
         let previous = self.local.error.borrow().clone();

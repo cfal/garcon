@@ -461,7 +461,7 @@ async fn tlv5_a03_retries_a_submission_after_crashing_between_commit_and_dispatc
                 std::fs::remove_dir(PathBuf::from(directory).join(garcon_base::workspace_lease::WORKSPACE_LOCK_NAME)).unwrap();
             }
             let provider = Rc::new(Provider::default());
-            let restarted = Controller::start(resumed_config, Rc::new(Local::new(child_root, &provider))).await.unwrap();
+            let restarted = Controller::start_with_test_local(resumed_config, Rc::new(Local::new(child_root, &provider))).await.unwrap();
             let chats = restarted.chats();
             let store = &chats.execution.start_commands.transcript_store;
             let coordinator = &chats.execution.runtime.coordinator;

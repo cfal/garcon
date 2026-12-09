@@ -698,7 +698,9 @@ async fn tlv5_handoff_03_restart_retains_the_source_after_a_predecision_checkpoi
             config.project_base_path = project.clone();
             let provider = Rc::new(Provider::default());
             let local = Local::new(project, &provider).with_agent(&target, "codex");
-            let restarted = Controller::start(config, Rc::new(local)).await.unwrap();
+            let restarted = Controller::start_with_test_local(config, Rc::new(local))
+                .await
+                .unwrap();
             let chats = restarted.chats();
             assert_eq!(chats.registry().get_chat(CHAT), Some(durable_source));
             {

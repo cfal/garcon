@@ -9,7 +9,7 @@ export function requireRustTestBinary(repoRoot: string, override: string | undef
     accessSync(path, constants.X_OK);
   } catch (cause) {
     throw new Error(
-      `Rust test binary is missing or not executable: ${path}. Run cargo build --release -p garcon-server -p garcon-executor -p garcon-cli.`,
+      `Rust test binary is missing or not executable: ${path}. Run cargo build --release -p garcon-controller -p garcon-executor -p garcon-cli.`,
       { cause },
     );
   }

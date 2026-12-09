@@ -198,7 +198,7 @@ The terminal manager lives for the executor process. Its sessions, replay tails,
 
 There is no executor-link replay grace or detached-terminal timeout that kills long-running jobs. Switching between mobile data and Wi-Fi, or losing the controller for hours, may lose old output from the bounded terminal replay tail but must not kill the shell or reset its terminal identity.
 
-For Local, the controller process is also the executor process. Restarting it ends Local terminal management as today. Remote workers are separate processes, so controller restart does not end their terminals. This is the same process-lifetime rule, not a requirement to introduce a Local supervisor.
+For Local, the executor process is the controller's managed `garcon-executor` worker, which stops when the controller stops (ADR-037). Restarting the controller therefore ends Local terminals, and a respawned worker after a crash starts with none. Remote workers outlive the controller, so controller restart does not end their terminals. This is the same process-lifetime rule.
 
 Worker composition retains one `ExecutionRuntime` and terminal runtime for the process. Connection cleanup releases that session's terminal attachments, not the manager. Worker shutdown alone owns manager shutdown; controller-side remote-facade disposal must not request remote manager shutdown.
 

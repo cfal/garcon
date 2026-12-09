@@ -236,6 +236,7 @@ impl Fixture {
             local = local.with_agent(target, id);
         }
         let local: Rc<dyn ExecutionRuntimeApi> = Rc::new(local);
+        let has_repair_gate = resources.test.metadata_repair_gate.is_some();
         let controller = Controller::start_with_resources(
             config,
             async move |_| Ok(Some(local)),
@@ -283,6 +284,17 @@ impl Fixture {
         let ledger = commands.transcript_service.clone();
         let key = store.register_chat_key(CHAT).unwrap();
         let registry = surface.registry();
+        // Startup metadata repair would otherwise race the seeded chat; a held
+        // repair gate keeps it pending on purpose.
+        if !has_repair_gate {
+            timeout(WAIT, async {
+                while !surface.startup_tasks().is_empty() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("startup metadata repair did not settle");
+        }
         registry.add_chat(entry).unwrap();
         registry.flush().await.unwrap();
         if let Some(phases) = phases {

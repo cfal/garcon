@@ -5,7 +5,7 @@ import { webSocketProtocolsForAuth } from '../../../contract/ws-auth.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`logout revokes only the browser session and preserves execution (${executionBackend})`, async () => {
     await withIntegrationFixture(`browser-logout-${executionBackend}`, async fixture => {
       const base = fixture.garcon.baseUrl;

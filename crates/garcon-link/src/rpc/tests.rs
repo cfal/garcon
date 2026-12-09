@@ -213,7 +213,7 @@ async fn live_primary_delivers_terminal_and_producer_frames_but_retired_rpc_cann
             let detach = Opaque::from_value(json!("fixture-detach"));
             let producer = r#"{"type":"producer","seq":3,"notification":"fixture-producer"}"#;
 
-            assert!(controller.publish_terminal(&terminal("terminal")));
+            assert!(controller.publish_terminal_batch(&[terminal("terminal")]));
             assert_eq!(next_notification(&mut heard).await, "terminal");
             controller.publish_terminal_control(&terminal("control"));
             assert_eq!(next_notification(&mut heard).await, "control");
@@ -223,7 +223,7 @@ async fn live_primary_delivers_terminal_and_producer_frames_but_retired_rpc_cann
             assert_eq!(next_notification(&mut heard).await, "producer");
 
             controller.retire_unknown();
-            assert!(!controller.publish_terminal(&terminal("terminal")));
+            assert!(!controller.publish_terminal_batch(&[terminal("terminal")]));
             controller.publish_terminal_control(&terminal("control"));
             controller.detach_terminal(detach).unwrap();
             assert!(!controller.offer_producer(producer.to_owned()));

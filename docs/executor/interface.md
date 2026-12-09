@@ -26,7 +26,7 @@ ExecutionRuntimeApi + provider-level AgentIntegration contracts
                                same provider implementations
 ```
 
-The implemented stage supports one configured executor per controller. Without remote configuration, existing in-process behavior remains the default. With remote configuration, the controller uses that worker's integrations and project filesystem. There is no per-chat executor selector, multi-executor scheduler, or fallback to local execution.
+The implemented stage supports one configured executor per controller. Without remote configuration, the controller's managed Local worker runs chats. With remote configuration, the controller uses that worker's integrations and project filesystem. There is no per-chat executor selector, multi-executor scheduler, or fallback to local execution.
 
 | Area | Current scope |
 | --- | --- |
@@ -334,20 +334,20 @@ The [native provider roster](../../crates/garcon-executor/src/default_agent_inte
 
 | Coverage | Evidence |
 | --- | --- |
-| Shipped integration contracts through Local and both remote dial modes | [Provider conformance](../../crates/garcon-server/tests/remote_client/worker_process/provider_conformance.rs) |
-| Bounded send queues, backpressure, connection loss, consumer failure | [Message-session cases](../../crates/garcon-link/src/message_session.rs), [RPC admission cases](../../crates/garcon-server/tests/remote_client/rpc_admission.rs) |
-| Real WebSocket authentication, fresh-session replacement, no mutation retry | [WebSocket link tests](../../crates/garcon-link/src/websocket_link/tests.rs), [rpc_disconnect.rs](../../crates/garcon-server/tests/remote_client/rpc_disconnect.rs) |
-| Async offline rejection and provider query deadlines after setup | [deadlines.rs](../../crates/garcon-server/tests/remote_client/deadlines.rs) |
-| Stable facades, stale replies/events, independent restart, bounded cleanup | [session_replacement.rs](../../crates/garcon-server/tests/remote_client/session_replacement.rs), [executor-restart.test.ts](../../integration-tests/tests/server/executor-restart.test.ts) |
-| Immutable operation handles, native session-ID reuse, late rows, closed bindings | [execution_lifecycle.rs](../../crates/garcon-server/tests/remote_client/execution_lifecycle.rs), [producer_bindings.rs](../../crates/garcon-execution/tests/integration/producer_bindings.rs) |
-| Permission single-flight, history cancellation, resource retirement | [Permission reconnect](../../crates/garcon-server/tests/remote_client/permission_reconnect.rs), [history cancellation](../../crates/garcon-server/tests/remote_client/history_cancellation.rs), [resource retention](../../crates/garcon-server/tests/remote_client/resource_retention.rs) |
+| Shipped integration contracts through Local and both remote dial modes | [Provider conformance](../../crates/garcon-composition-tests/tests/remote_client/worker_process/provider_conformance.rs) |
+| Bounded send queues, backpressure, connection loss, consumer failure | [Message-session cases](../../crates/garcon-link/src/message_session.rs), [RPC admission cases](../../crates/garcon-composition-tests/tests/remote_client/rpc_admission.rs) |
+| Real WebSocket authentication, fresh-session replacement, no mutation retry | [WebSocket link tests](../../crates/garcon-link/src/websocket_link/tests.rs), [rpc_disconnect.rs](../../crates/garcon-composition-tests/tests/remote_client/rpc_disconnect.rs) |
+| Async offline rejection and provider query deadlines after setup | [deadlines.rs](../../crates/garcon-composition-tests/tests/remote_client/deadlines.rs) |
+| Stable facades, stale replies/events, independent restart, bounded cleanup | [session_replacement.rs](../../crates/garcon-composition-tests/tests/remote_client/session_replacement.rs), [executor-restart.test.ts](../../integration-tests/tests/server/executor-restart.test.ts) |
+| Immutable operation handles, native session-ID reuse, late rows, closed bindings | [execution_lifecycle.rs](../../crates/garcon-composition-tests/tests/remote_client/execution_lifecycle.rs), [producer_bindings.rs](../../crates/garcon-execution/tests/integration/producer_bindings.rs) |
+| Permission single-flight, history cancellation, resource retirement | [Permission reconnect](../../crates/garcon-composition-tests/tests/remote_client/permission_reconnect.rs), [history cancellation](../../crates/garcon-composition-tests/tests/remote_client/history_cancellation.rs), [resource retention](../../crates/garcon-composition-tests/tests/remote_client/resource_retention.rs) |
 | Executor project ownership, portable paths, symlink/size limits, no fallback, disjoint real-process roots | [File-mention cases](../../crates/garcon-runtime/tests/cases/projects/file-mentions/cases.jsonl), [executor-projects.test.ts](../../integration-tests/tests/server/executor-projects.test.ts) |
 | Goal-shaped input becomes ordinary turns and empty slash completion permits Enter | [codex-producer-routing.test.ts](../../integration-tests/tests/server/codex-producer-routing.test.ts), [chat-slash-ordering.test.ts](../../integration-tests/tests/e2e/chat-slash-ordering.test.ts) |
 | Shared provider behavior across execution lanes and scripted models | [SACS](../../integration-tests/tests/sacs/README.md), [execution-backend.ts](../../integration-tests/support/execution-backend.ts) |
 
 The scripted SACS roster is Claude, Codex, OpenCode (Linux), Pi, and all three Direct integrations. Amp and Factory retain their provider-owned test tiers; Cursor remains best-effort/unit-only. They do not gain equivalent remote end-to-end evidence merely by passing conformance.
 
-The [CI matrix](../../.github/workflows/integration-tests.yml) runs SACS as `in-process`, `remote-controller-dials`, and `remote-executor-dials`, with the same assertions and serialized fixtures. Controller/worker roots, credentials, and ports are isolated; teardown retains unexpected worker-exit failures. Provider-specific protocol/scripted tests remain with their owning providers rather than being replaced by transport tests.
+The [CI matrix](../../.github/workflows/integration-tests.yml) runs SACS as `local`, `remote-controller-dials`, and `remote-executor-dials`, with the same assertions and serialized fixtures. Controller/worker roots, credentials, and ports are isolated; teardown retains unexpected worker-exit failures. Provider-specific protocol/scripted tests remain with their owning providers rather than being replaced by transport tests.
 
 At the documented implementation baseline, all three SACS lanes passed 93/93. This is bounded scripted evidence, not a claim of paid/live-provider, production-network soak, or real Windows deployment validation. Portable-path codec cases likewise do not imply cross-OS deployment validation.
 

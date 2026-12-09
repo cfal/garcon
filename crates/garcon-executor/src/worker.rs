@@ -72,7 +72,7 @@ use crate::listener_secret::load_listener_secret;
 use crate::managed_local::{ManagedLocalBootstrap, ManagedLocalOptions};
 use crate::producer_relay::ProducerRelay;
 
-pub enum WorkerConnection {
+pub(crate) enum WorkerConnection {
     Dial {
         url: String,
         secret: String,
@@ -84,7 +84,7 @@ pub enum WorkerConnection {
     },
 }
 
-pub struct ExecutorWorkerOptions {
+pub(crate) struct ExecutorWorkerOptions {
     pub config_dir: String,
     pub project_base_path: String,
     pub no_tls: bool,
@@ -93,7 +93,7 @@ pub struct ExecutorWorkerOptions {
     pub advertised_url: Option<String>,
 }
 
-pub struct ExecutorOptions {
+pub(crate) struct ExecutorOptions {
     pub executor_id: String,
     pub project_base_path: String,
     pub terminal_runtime_id: Option<String>,
@@ -102,7 +102,7 @@ pub struct ExecutorOptions {
     pub integrations: Option<ExecutorIntegrationOptions>,
 }
 
-pub struct ExecutorIntegrationOptions {
+pub(crate) struct ExecutorIntegrationOptions {
     pub workspace_dir: String,
     pub resolve_credential: Rc<ResolveIntegrationCredential>,
 }
@@ -298,16 +298,19 @@ impl ExecutionRuntimeApi for ExecutorApi {
     }
 }
 
-pub struct Executor {
+pub(crate) struct Executor {
     api: Rc<ExecutorApi>,
 }
 
 impl Executor {
-    /// Starts Local, including each integration's migration and startup.
-    pub async fn start(options: ExecutorOptions) -> ExecutorResult<Self> {
+    /// Starts an in-process executor for unit tests, including each
+    /// integration's migration and startup.
+    #[cfg(test)]
+    pub(crate) async fn start(options: ExecutorOptions) -> ExecutorResult<Self> {
         Self::start_with_integrations(options, &default_agent_integrations()).await
     }
 
+    #[cfg(test)]
     async fn start_with_integrations(
         options: ExecutorOptions,
         classes: &[&dyn AgentIntegrationClass],
@@ -416,7 +419,8 @@ impl Executor {
         Ok(Self { api })
     }
 
-    pub fn api(&self) -> Rc<dyn ExecutionRuntimeApi> {
+    #[cfg(test)]
+    pub(crate) fn api(&self) -> Rc<dyn ExecutionRuntimeApi> {
         self.api.clone()
     }
 
@@ -546,7 +550,7 @@ enum WorkerRole {
     /// CLI gateway through the worker's environment.
     Standalone { child_environment: ChildEnvironment },
     /// Serves the controller's Local executor. Children inherit the process
-    /// environment and keep the controller's CLI authority, as in-process Local does.
+    /// environment and keep the controller's CLI authority.
     ManagedLocal { user_shell: String },
 }
 

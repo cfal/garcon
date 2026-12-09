@@ -20,6 +20,7 @@ members = [
   "crates/garcon-cases",
   "crates/garcon-chats",
   "crates/garcon-cli",
+  "crates/garcon-composition-tests",
   "crates/garcon-contract",
   "crates/garcon-controller",
   "crates/garcon-execution",
@@ -34,7 +35,6 @@ members = [
   "crates/garcon-remote-client",
   "crates/garcon-runtime",
   "crates/garcon-search",
-  "crates/garcon-server",
   "crates/garcon-stores",
   "crates/garcon-tls",
 ]

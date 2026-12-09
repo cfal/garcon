@@ -5,7 +5,7 @@ Run `bun run setup:integration` from the repository root to install the exact Cl
 Integration fixtures default to Rust and fail if the binaries are missing. Build the server roles and CLI before running the suites:
 
 ```sh
-cargo build --locked --release -p garcon-server -p garcon-controller -p garcon-executor -p garcon-cli
+cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon-cli
 cargo build --locked --release -p garcon-cli --example ipc-restart-probe
 export GARCON_TEST_RUST_CLI_PROBE="$PWD/target/release/examples/ipc-restart-probe"
 ```
@@ -89,7 +89,7 @@ Await IO before asserting on it. Bun 1.4.2's pending `.resolves`/`.rejects` matc
 
 ## Executor Parity
 
-`support/server-suite-inventory.ts` is the shared Local and remote suite inventory. New server suites run in all three lanes by default: `in-process`, `remote-controller-dials`, and `remote-executor-dials`. Explicit, reasoned exceptions run once for controller-only behavior, test infrastructure, or suites that already own their backend matrix. CI shards each lane four ways; SACS runs separately in all three modes. No live credentials are needed.
+`support/server-suite-inventory.ts` is the shared Local and remote suite inventory. New server suites run in all three lanes by default: `local` (the controller's managed Local worker), `remote-controller-dials`, and `remote-executor-dials`. Explicit, reasoned exceptions run once for controller-only behavior, test infrastructure, or suites that already own their backend matrix. CI shards each lane four ways; SACS runs separately in all three modes. No live credentials are needed.
 
 ```bash
 GARCON_TEST_EXECUTION_BACKEND=remote-controller-dials bun run --cwd integration-tests test:server:lane

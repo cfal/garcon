@@ -37,7 +37,7 @@ async function latestRun(fixture: IntegrationFixture, until: (run: PullRequestRe
   }
 }
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`reviews a pull request in a chat and posts it once through the executor's gh (${executionBackend})`, async () => {
     await withIntegrationFixture(`pull-request-reviews-${executionBackend}`, async fixture => {
       const executorId = fixture.client.executorId;
@@ -65,7 +65,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       const commentStarted = join(project, 'gh-comment-started');
       await writeFile(commentStarted, '');
       let localRun: PullRequestReviewRun | null = null;
-      if (executionBackend !== 'in-process') {
+      if (executionBackend !== 'local') {
         const localProject = fixture.dirs.project;
         await initializeFixtureRepository(localProject);
         await writeFile(join(localProject, 'gh-fixture.json'), JSON.stringify({

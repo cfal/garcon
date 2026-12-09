@@ -43,5 +43,5 @@ test('starts on never-connected or unknown executors report executor unavailabil
       });
     }
     expect(fixture.fakeProviders.openAi.requests()).toEqual([]);
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
 }, 30_000);

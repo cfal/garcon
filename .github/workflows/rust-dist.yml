@@ -41,7 +41,7 @@ jobs:
 
       - name: Build the shipped binaries
         if: github.event_name != 'pull_request'
-        run: cargo build --locked --profile dist --bin garcon-server --bin garcon-executor --bin garcon-controller --bin garcon-cli
+        run: cargo build --locked --profile dist --bin garcon-executor --bin garcon-controller --bin garcon-cli
 
       - name: Build the CLI IPC test probe
         run: cargo build --locked --profile dist -p garcon-cli --example ipc-restart-probe
@@ -90,17 +90,18 @@ jobs:
             exit 1
           fi
 
-      - name: Verify remote provider credential release on the shipped controller and executor
+      # The suite starts the controller with GARCON_LOCAL_EXECUTOR=false (ADR-030).
+      - name: Verify remote provider credential release on the shipped controller without Local
         working-directory: integration-tests
         env:
           GARCON_TEST_CONTROLLER: rust
           GARCON_TEST_WORKER: rust
-          GARCON_TEST_RUST_STANDALONE_CONTROLLER_BINARY: ${{ github.workspace }}/target/dist/garcon-controller
+          GARCON_TEST_RUST_CONTROLLER_BINARY: ${{ github.workspace }}/target/dist/garcon-controller
           GARCON_TEST_RUST_EXECUTOR_BINARY: ${{ github.workspace }}/target/dist/garcon-executor
         run: |
           set -euo pipefail
           test "$GARCON_TEST_CONTROLLER:$GARCON_TEST_WORKER" = rust:rust
-          sha256sum "$GARCON_TEST_RUST_STANDALONE_CONTROLLER_BINARY" "$GARCON_TEST_RUST_EXECUTOR_BINARY"
+          sha256sum "$GARCON_TEST_RUST_CONTROLLER_BINARY" "$GARCON_TEST_RUST_EXECUTOR_BINARY"
           fresh='releases an assigned Direct Chat Completions credential without a Local integration'
           handoff='continues on the assigned Direct Chat Completions profile after a promptless handoff'
           for lane in remote-controller-dials remote-executor-dials; do
@@ -113,23 +114,23 @@ jobs:
             grep -Fq "(pass) $handoff ($lane)" "$log"
           done
 
-      - name: Verify executor capabilities without Local in both dial directions
+      # The suite compares the controller with Local and with GARCON_LOCAL_EXECUTOR=false (ADR-030).
+      - name: Verify executor capabilities with and without Local in both dial directions
         working-directory: integration-tests
         env:
           GARCON_TEST_CONTROLLER: rust
           GARCON_TEST_WORKER: rust
-          GARCON_TEST_RUST_STANDALONE_CONTROLLER_BINARY: ${{ github.workspace }}/target/dist/garcon-controller
-          GARCON_TEST_RUST_CONTROLLER_BINARY: ${{ github.workspace }}/target/dist/garcon-server
+          GARCON_TEST_RUST_CONTROLLER_BINARY: ${{ github.workspace }}/target/dist/garcon-controller
           GARCON_TEST_RUST_EXECUTOR_BINARY: ${{ github.workspace }}/target/dist/garcon-executor
         run: |
           set -euo pipefail
-          sha256sum "$GARCON_TEST_RUST_STANDALONE_CONTROLLER_BINARY" "$GARCON_TEST_RUST_CONTROLLER_BINARY" "$GARCON_TEST_RUST_EXECUTOR_BINARY"
+          sha256sum "$GARCON_TEST_RUST_CONTROLLER_BINARY" "$GARCON_TEST_RUST_EXECUTOR_BINARY"
           log="$RUNNER_TEMP/standalone-remote-capabilities.log"
           bun test --max-concurrency=1 tests/server/standalone-remote-capabilities.test.ts 2>&1 | tee "$log"
           grep -Eq '^\s*3 pass\s*$' "$log"
           if grep -Eq '^\s*[1-9][0-9]* skip\s*$' "$log"; then exit 1; fi
 
-      - name: Verify executor continuity on the standalone controller in both dial directions
+      - name: Verify executor continuity on the shipped controller in both dial directions
         working-directory: integration-tests
         env:
           GARCON_TEST_CONTROLLER: rust
@@ -171,10 +172,10 @@ jobs:
           sha256sum "$GARCON_TEST_RUST_CONTROLLER_BINARY" "$GARCON_TEST_RUST_EXECUTOR_BINARY" "$GARCON_TEST_RUST_CLI_BINARY"
           log="$RUNNER_TEMP/managed-local.log"
           bun test --max-concurrency=1 tests/server/support-contract.test.ts tests/server/claude-scripted-interrupt.test.ts \
-            -t 'root removal \(in-process\)$|TLV5-L07\.03-CLAUDE-SCRIPTED-01' 2>&1 | tee "$log"
+            -t 'root removal \(local\)$|TLV5-L07\.03-CLAUDE-SCRIPTED-01' 2>&1 | tee "$log"
           grep -Eq '^\s*2 pass\s*$' "$log"
           if grep -Eq '^\s*[1-9][0-9]* skip\s*$' "$log"; then exit 1; fi
-          grep -Fq '(pass) integration support contracts > runs cleanup after controller and worker termination but before root removal (in-process)' "$log"
+          grep -Fq '(pass) integration support contracts > runs cleanup after controller and worker termination but before root removal (local)' "$log"
           grep -Fq '(pass) scripted Claude interrupt lifecycle > [TLV5-L07.03-CLAUDE-SCRIPTED-01] fences a held Claude reply at the applicable Reload boundary' "$log"
 
       - name: Install the x86-64 musl toolchain

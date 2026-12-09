@@ -15,7 +15,7 @@ import { waitForReloadIdleActivity } from '../../support/reload-activity-barrier
 // second failure inside the window is published late, as one more snapshot.
 const LINK_FAILURE_NOTICE_MS = 1_000;
 
-for (const executionBackend of [selectedExecutionBackend()].filter(backend => backend !== 'in-process')) {
+for (const executionBackend of [selectedExecutionBackend()].filter(backend => backend !== 'local')) {
   test(`Shell output and side effects survive reconnect without replay (${executionBackend})`, async () => {
     let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
     try {

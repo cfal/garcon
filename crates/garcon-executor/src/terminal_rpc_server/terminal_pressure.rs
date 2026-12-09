@@ -601,3 +601,204 @@ async fn a_stalled_reader_detaches_terminal_output_with_the_worker_queue_bounded
         .await
         .expect("a stalled reader did not detach terminal output");
 }
+
+/// Writes terminal input in-process and records what the terminal prints.
+#[derive(Default)]
+struct OutputPeer {
+    terminals: RefCell<IndexSet<String>>,
+    text: RefCell<String>,
+}
+
+impl TerminalPeer for OutputPeer {
+    fn connection_id(&self) -> &str {
+        "synthetic-writer"
+    }
+    fn owned_terminal_ids(&self) -> &RefCell<IndexSet<String>> {
+        &self.terminals
+    }
+    fn send_terminal_message(&self, message: TerminalStreamServerMessage) {
+        if let Message::TerminalOutput { data, .. } = message.payload {
+            self.text.borrow_mut().push_str(&data);
+        }
+    }
+}
+
+// The worker's socket writer runs on its own task and counts a frame as buffered once it is
+// handed over, so a full replay split for delivery crosses the socket's threshold mid-message.
+#[tokio::test]
+async fn a_full_replay_buffer_crosses_a_real_link_whole() {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+    use garcon_base::executor_connection_url::create_executor_secret;
+    use garcon_base::terminal_framing::TERMINAL_STREAM_TARGET_MESSAGE_BYTES;
+    use garcon_link::link_handshake::LinkRole;
+    use garcon_link::rpc_connection::ExecutorRpcConnection;
+    use garcon_link::session_socket::SESSION_SOCKET_BUFFER_BYTES;
+    use garcon_link::websocket_link::{WebSocketLink, WebSocketLinkOptions};
+    use garcon_runtime::terminals::terminal_replay_buffer::DEFAULT_TERMINAL_REPLAY_BYTES;
+
+    const MARKER: &str = "synthetic-burst-complete";
+    LocalSet::new()
+        .run_until(timeout(Duration::from_secs(60), async {
+            let secret = create_executor_secret().unwrap();
+            let link = |role: LinkRole| {
+                let mut options = WebSocketLinkOptions::new(role, secret.clone());
+                options.no_tls = true;
+                if role == LinkRole::Controller {
+                    options.executor_id = Some("12345678-1234-4abc-8abd-1234567890ab".into());
+                }
+                WebSocketLink::new(options).unwrap()
+            };
+            let (worker, controller) = (link(LinkRole::Worker), link(LinkRole::Controller));
+            let sessions = |link: &Rc<WebSocketLink>| {
+                let (send, receive) = mpsc::unbounded_channel();
+                let weak = Rc::downgrade(link);
+                let subscription = link
+                    .on_session(Rc::new(move |session| {
+                        let connection = ExecutorRpcConnection::new(
+                            weak.upgrade().unwrap(),
+                            session,
+                            Default::default(),
+                        )?;
+                        let _ = send.send(connection);
+                        Ok(())
+                    }))
+                    .unwrap();
+                (subscription, receive)
+            };
+            let (_worker_sessions, mut worker_sessions) = sessions(&worker);
+            let (_controller_sessions, mut controller_sessions) = sessions(&controller);
+            let address = worker.listen(0, "127.0.0.1", None).await.unwrap();
+            controller.dial(&address).unwrap();
+            let controller_connection = controller_sessions.recv().await.unwrap();
+            let worker_connection = worker_sessions.recv().await.unwrap();
+            let (notices, mut noticed) = mpsc::unbounded_channel();
+            controller_connection
+                .primary
+                .set_terminal_handler(Rc::new(move |frame| {
+                    let _ = notices.send(frame.message.payload);
+                    Ok(())
+                }));
+            controller_connection
+                .primary
+                .transport
+                .ready()
+                .await
+                .unwrap();
+            worker_connection.primary.transport.ready().await.unwrap();
+            controller_connection.activate().unwrap();
+            worker_connection.activate().unwrap();
+
+            let project = tempfile::tempdir().unwrap();
+            let mut options = TerminalManagerOptions::new(project.path().to_str().unwrap().into());
+            options.user_shell = Some("/bin/sh".into());
+            options.child_environment = Some(
+                vec![
+                    ("PATH".into(), std::env::var_os("PATH").unwrap()),
+                    ("HOME".into(), project.path().as_os_str().to_owned()),
+                ]
+                .into(),
+            );
+            let runtime = TerminalRuntime::new(options);
+            let service = Rc::new(runtime.service("local").unwrap());
+            let server = TerminalRpcServer::new(service.clone(), &worker_connection.primary);
+            let authority = TerminalAuthority {
+                key: "synthetic-user".into(),
+                expires_at_ms: None,
+            };
+            let inventory = service.list(authority.clone(), None).await.unwrap();
+            let terminal = service
+                .create(
+                    authority.clone(),
+                    TerminalCreateRequest {
+                        request_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc".into(),
+                        executor_id: None,
+                        expected_terminal_runtime_id: inventory.terminal_runtime_id,
+                        requested_initial_working_directory: None,
+                    },
+                    None,
+                )
+                .await
+                .unwrap()
+                .terminal
+                .terminal_id;
+            let attach = TerminalAttachRequest {
+                r#type: TerminalAttachKind::TerminalAttach,
+                terminal_id: terminal.clone(),
+                client_id: "synthetic-browser".into(),
+                after_sequence: Number(0.0),
+                intent: TerminalAttachIntent::Restore,
+                attachment_epoch: inventory.attachment_epoch,
+                attachment_id: None,
+            };
+            let writer = Rc::new(OutputPeer::default());
+            service
+                .attach(authority.clone(), writer.clone(), attach.clone())
+                .await
+                .unwrap();
+            let burst = DEFAULT_TERMINAL_REPLAY_BYTES + SESSION_SOCKET_BUFFER_BYTES;
+            service
+                .input(
+                    authority.clone(),
+                    writer.clone(),
+                    terminal.clone(),
+                    format!(
+                        "stty -echo; head -c {burst} /dev/zero | tr '\\000' x; printf 'synthetic-burst-%s\\n' complete\r"
+                    ),
+                )
+                .await
+                .unwrap();
+            while !writer.text.borrow().contains(MARKER) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+
+            server
+                .attach(
+                    authority.clone(),
+                    "attachment".into(),
+                    TerminalAttachRequest {
+                        attachment_id: Some("attachment".into()),
+                        ..attach
+                    },
+                )
+                .await
+                .unwrap();
+            let mut replay = Vec::new();
+            let mut parts = 0;
+            while !String::from_utf8_lossy(&replay).contains(MARKER) {
+                match noticed.recv().await.unwrap() {
+                    Message::TerminalAttached { replay: chunks, .. } => {
+                        for chunk in chunks {
+                            replay.extend_from_slice(chunk.data.as_bytes());
+                        }
+                    }
+                    Message::TerminalReplayBatch { chunks, .. } => {
+                        for chunk in chunks {
+                            replay.extend(STANDARD.decode(chunk.data_base64).unwrap());
+                        }
+                    }
+                    Message::TerminalError { code, message, .. } => {
+                        panic!("replay interrupted: {code:?}: {message}")
+                    }
+                    _ => continue,
+                }
+                parts += 1;
+            }
+            assert!(
+                parts * TERMINAL_STREAM_TARGET_MESSAGE_BYTES > SESSION_SOCKET_BUFFER_BYTES,
+                "the replay fit under the socket threshold in {parts} parts"
+            );
+            assert!(server.attachments.borrow().contains_key("attachment"));
+            assert_eq!(
+                service.list(authority, None).await.unwrap().terminals[0].attachment_status,
+                TerminalServerAttachmentStatus::Attached
+            );
+            server.disconnect();
+            service.dispose();
+            runtime.shutdown();
+            controller.dispose().await;
+            worker.dispose().await;
+        }))
+        .await
+        .expect("a full replay buffer did not cross the link");
+}

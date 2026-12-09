@@ -205,28 +205,16 @@ pub(crate) async fn start_chat_surface(
                 store_constructor,
             },
     } = options;
-    let artifacts = match TranscriptArtifactRoutes::open(
-        workspace,
-        base_path,
-        trust_proxy,
-        shared_page,
-        clock.clone(),
-    )
-    .await
-    {
-        Ok(artifacts) => Rc::new(artifacts),
-        Err(error) => {
-            // The manager takes over Local disposal only after this stage.
-            if let Some(LocalExecutor::InProcess(local)) = local
-                && let Err(dispose) = local.dispose().await
-            {
-                logger.warn(&format!(
-                    "Failed to dispose Local after startup failure: {dispose}"
-                ));
-            }
-            return Err(error);
-        }
-    };
+    let artifacts = Rc::new(
+        TranscriptArtifactRoutes::open(
+            workspace,
+            base_path,
+            trust_proxy,
+            shared_page,
+            clock.clone(),
+        )
+        .await?,
+    );
     let provider_access = providers.access();
     let preambles = Rc::new(StoredPreambleSelection(preambles));
     let events = Rc::new(ChatSurfaceEvents::default());

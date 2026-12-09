@@ -52,7 +52,7 @@ test('malformed generation updates preserve durable selections and readable sett
       expect(reset.ui[key]).toBeUndefined();
       expect(reset.uiEffective[key]?.executorId).toBe('local');
     }
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
 }, 30_000);
 
 test('malformed persisted generation targets remain repairable through settings reads and broadcasts', async () => {
@@ -109,5 +109,5 @@ test('malformed persisted generation targets remain repairable through settings 
       expect(repaired.ui[key]).toBeUndefined();
       expect(repaired.uiEffective[key]?.executorId).toBe('local');
     }
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
 }, 30_000);

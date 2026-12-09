@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
 
 // Smoke-tests a packaged Rust bundle with Bun absent from PATH: the bundle's checksums, the
-// combined server serving its own web build, the CLI against that server, and the standalone
-// controller and executor through scripts/smoke-rust-processes.js.
+// controller serving its own web build with its managed Local worker ready, the CLI against
+// that controller, and the controller and executor processes through
+// scripts/smoke-rust-processes.js.
 
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -48,8 +49,8 @@ function environmentWithoutBun() {
   return { ...env, PATH };
 }
 
-async function startServer(env, root) {
-  const child = Bun.spawn([binary('garcon-server'), '--port', '0', '--bind-address', '127.0.0.1',
+async function startController(env, root) {
+  const child = Bun.spawn([binary('garcon-controller'), '--port', '0', '--bind-address', '127.0.0.1',
     '--config-dir', join(root, 'config'), '--workspace-dir', join(root, 'workspace'),
     '--project-base-dir', join(root, 'projects')], { env, cwd: root, stdout: 'pipe', stderr: 'pipe' });
   let output = '';
@@ -64,8 +65,8 @@ async function startServer(env, root) {
       }
     })().catch(ready.reject);
   }
-  const timer = setTimeout(() => ready.reject(new Error(`garcon-server did not start:\n${output}`)), 30_000);
-  child.exited.then((code) => ready.reject(new Error(`garcon-server exited (${code}) before it was ready:\n${output}`)));
+  const timer = setTimeout(() => ready.reject(new Error(`garcon-controller did not start:\n${output}`)), 30_000);
+  child.exited.then((code) => ready.reject(new Error(`garcon-controller exited (${code}) before it was ready:\n${output}`)));
   try {
     return { child, url: new URL(await ready.promise) };
   } finally {
@@ -73,12 +74,12 @@ async function startServer(env, root) {
   }
 }
 
-async function smokeServerAndCli(env) {
+async function smokeControllerAndCli(env) {
   const root = await mkdtemp(join(tmpdir(), 'garcon-bundle-smoke-'));
   let server;
   try {
     await mkdir(join(root, 'projects'));
-    server = await startServer(env, root);
+    server = await startController(env, root);
     const page = await fetch(server.url, { signal: AbortSignal.timeout(5_000) });
     assert.equal(page.status, 200);
     assert.match(page.headers.get('content-type') ?? '', /text\/html/);
@@ -94,8 +95,11 @@ async function smokeServerAndCli(env) {
     const cli = Bun.spawnSync([binary('garcon-cli'), '--config-dir', join(root, 'config'), 'executor', 'list', '--json'],
       { env, cwd: root, stdout: 'pipe', stderr: 'pipe' });
     assert.equal(cli.exitCode, 0, cli.stderr.toString());
-    assert.ok(Array.isArray(JSON.parse(cli.stdout.toString()).executors), cli.stdout.toString());
-    console.log(`garcon-server served ${assetPath} from the bundle and garcon-cli listed its executors, without bun on PATH.`);
+    const { executors } = JSON.parse(cli.stdout.toString());
+    // The controller runs the bundle's garcon-executor as its managed Local worker.
+    const local = executors.find((executor) => executor.id === 'local');
+    assert.equal(local?.availability, 'ready', cli.stdout.toString());
+    console.log(`garcon-controller served ${assetPath} from the bundle with its managed Local worker ready, and garcon-cli listed its executors, without bun on PATH.`);
   } finally {
     if (server) {
       server.child.kill('SIGTERM');
@@ -107,8 +111,8 @@ async function smokeServerAndCli(env) {
 
 await verifyChecksums();
 const env = environmentWithoutBun();
-await smokeServerAndCli(env);
+await smokeControllerAndCli(env);
 const processes = Bun.spawnSync([process.execPath, join(import.meta.dir, 'smoke-rust-processes.js'), join(bundle, 'bin')],
   { env, stdout: 'inherit', stderr: 'inherit' });
 if (processes.exitCode !== 0) throw new Error(`The controller and executor smoke failed (${processes.exitCode}).`);
-console.log('The packaged controller, executor, server and CLI ran without bun on PATH.');
+console.log('The packaged controller, executor and CLI ran without bun on PATH.');

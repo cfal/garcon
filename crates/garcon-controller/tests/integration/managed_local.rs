@@ -519,5 +519,9 @@ async fn killing_the_controller_stops_the_worker_and_its_shell_process_groups() 
 
 #[tokio::test]
 async fn hangup_and_quit_stop_the_managed_worker_and_reap_its_provider_children() {
-    garcon_cases::shutdown_process::assert_signal_shutdown(controller_binary(), "server").await;
+    garcon_cases::shutdown_process::assert_signal_shutdown(
+        controller_binary(),
+        "controller-with-local",
+    )
+    .await;
 }

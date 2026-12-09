@@ -448,7 +448,9 @@ and this record. Integrate a unit only after its verification passes.
 
 ## ADR-022: The controller and the executor are separate crate graphs
 
-Status: accepted (2026-11-27)
+Status: accepted (2026-11-27); the in-process Local executor and the combined
+`garcon-server` binary are superseded by
+[ADR-037](#adr-037-spawned-managed-local-executor-over-loopback-websocketlink)
 
 Context: The original instantiates the same `ExecutionRuntime` in two places:
 `ExecutorManager` for the Local executor and `worker.ts` for a remote one. Its
@@ -491,7 +493,10 @@ observation at error level. An unconfirmed exit is not a successful reap.
 
 ## ADR-023: Three binaries
 
-Status: accepted (2026-11-27)
+Status: historical (accepted 2026-11-27; superseded by
+[ADR-037](#adr-037-spawned-managed-local-executor-over-loopback-websocketlink),
+which retired `garcon-server`; `garcon-controller` runs Local as its managed
+`garcon-executor`)
 
 Context: With ADR-022 the controller and the executor are libraries joined
 only by a composing binary, so which roles a binary contains is a choice of
@@ -1315,7 +1320,11 @@ Consequences: Local costs a second process, with more idle memory, a slower
 cold start and a supervision state machine in the controller. Local calls pay
 link framing and encryption, Local reverse credential calls take the RPC
 deadline, and Local replies take the primary lane's size limits. Stages D2a
-and D2b add the executor manager slot and the controller supervisor; stage D3
-moves the `garcon-server` composition tests into a test-only crate and
-removes the binary. Until D3, `garcon-server` still composes Local in
-process. See [LOCAL-EXECUTOR-DECOUPLING.md](LOCAL-EXECUTOR-DECOUPLING.md).
+and D2b added the executor manager slot and the controller supervisor. Stage
+D3 moved the `garcon-server` composition tests into the test-only
+`garcon-composition-tests` crate, where they start the controller with its
+managed worker, and removed the binary: the workspace ships
+`garcon-controller`, `garcon-executor` and `garcon-cli`. Only
+`garcon-executor` composes an executor, and production controller code accepts
+no runtime object for Local; the workspace structure tests enforce both. See
+[LOCAL-EXECUTOR-DECOUPLING.md](LOCAL-EXECUTOR-DECOUPLING.md).

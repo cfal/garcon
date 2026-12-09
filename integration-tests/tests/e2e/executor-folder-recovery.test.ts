@@ -6,7 +6,7 @@ import { selectExecutor } from '../../support/executor-ui.js';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   for (const action of ['choose-folder', 'retry'] as const) {
     test(`unstarted draft ${action} restores Files and Git without starting execution (${executionBackend})`, async () => {
       await withE2eFixture(`draft-folder-${action}-${executionBackend}`, async fixture => {
@@ -21,7 +21,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
         await app.clickButton('New Chat');
         await fixture.page.waitForSelector('[role="dialog"] input[aria-label="Project Path"]');
         await fixture.page.waitForFunction(() => !document.querySelector('[role="dialog"] [role="status"][aria-label="Loading chat defaults..."]'));
-        if (executionBackend !== 'in-process') {
+        if (executionBackend !== 'local') {
           await selectExecutor(fixture.page, '[role="dialog"] [data-executor-picker]', 'Integration worker');
         }
         await app.ensureDirectModelSelected({ selectedAgentLabel: 'Direct (Chat Completions)', optionAgentLabel: 'Chat Completions', modelLabel: 'Integration Echo' });

@@ -205,5 +205,5 @@ test('Claude sign-in retries a rejected code and restores pending completion whe
     expect(scenario.completions).toHaveLength(2);
     expect(scenario.unexpectedMutations).toEqual([]);
     fixture.assertNoBrowserErrors();
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
 }, 60_000);

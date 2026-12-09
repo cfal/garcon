@@ -11,7 +11,7 @@ test('fixture cleanup closes the context, browser, controller and temporary root
     fixture.context.on('close', () => { contextClosed = true; });
     await access(fixture.integration.dirs.root);
     return fixture;
-  }, undefined, { executionBackend: 'in-process' });
+  }, undefined, { executionBackend: 'local' });
 
   expect(contextClosed).toBe(true);
   expect(fixture.browser.isConnected()).toBe(false);

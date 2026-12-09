@@ -3,7 +3,7 @@ import { effectiveExecutorId, type CreateExecutorRequest } from '../../../contra
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`executor selectors preserve the chat target after the last remote is removed (${executionBackend})`, async () => {
     await withE2eFixture(`executor-selector-visibility-${executionBackend}`, async fixture => {
       const { client, directAgents, executionDirs } = fixture.integration;
@@ -18,7 +18,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       await app.openChat(chatId);
       await fixture.waitForSpaWebSocket();
       await fixture.page.waitForSelector('[data-composer] textarea');
-      if (executionBackend === 'in-process') {
+      if (executionBackend === 'local') {
         expect(await fixture.page.$('[data-executor-picker]')).toBeNull();
         await app.clickButton('New Chat');
         await fixture.page.waitForFunction(() => {
@@ -33,7 +33,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       const editor = await fixture.page.$('[data-composer] textarea');
       if (!editor) throw new Error('Composer is missing');
       let remoteId = client.executorId;
-      if (executionBackend === 'in-process') {
+      if (executionBackend === 'local') {
         const created = await client.post<{ id: string }>('/api/v1/executors', {
           label: 'Synthetic offline worker', direction: 'executor-connects', noTls: true,
         } satisfies CreateExecutorRequest);
@@ -44,7 +44,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       }
       await fixture.page.waitForSelector('[data-slot="composer-bottom-bar"] [data-executor-picker]');
       await client.delete(`/api/v1/executors/${remoteId}`);
-      const localChat = executionBackend === 'in-process';
+      const localChat = executionBackend === 'local';
       const picker = '[data-composer-toolbar] [data-executor-picker]';
       await fixture.page.waitForFunction((selector, id, local) => {
         const button = document.querySelector(selector);

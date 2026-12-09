@@ -52,7 +52,7 @@ use garcon_link::{
 use garcon_remote_client::{
     directory::ExecutionIntegrationDirectory,
     executor_manager::{ExecutorManager, ExecutorManagerOptions},
-    executor_manager_fixture::{Runtime, SECRET},
+    executor_manager_fixture::SECRET,
     remote_client::RemoteExecutorClientFactory,
 };
 use garcon_stores::executors::config_store::ExecutorConfigStore;
@@ -309,7 +309,6 @@ impl Controller {
         let held_credential = Rc::new(HeldCredential::default());
         let manager = ExecutorManager::start_with_managed_local(
             ExecutorManagerOptions {
-                local: None,
                 config,
                 remote_factory: Rc::new(RemoteExecutorClientFactory),
                 resolve_credential: Rc::new({
@@ -453,41 +452,6 @@ fn domain(error: &SessionError) -> (ErrorCode, String, u16, bool) {
         error.status,
         error.retryable,
     )
-}
-
-#[tokio::test]
-async fn managed_local_requires_the_in_process_slot_to_be_empty() {
-    LocalSet::new()
-        .run_until(async {
-            let root = tempfile::tempdir().unwrap();
-            let config = ExecutorConfigStore::open(root.path().to_str().unwrap())
-                .await
-                .unwrap();
-            let mut options = WebSocketLinkOptions::new(LinkRole::Controller, SECRET.into());
-            options.executor_id = Some(LOCAL_EXECUTOR_ID.into());
-            options.no_tls = true;
-            let error = ExecutorManager::start_with_managed_local(
-                ExecutorManagerOptions {
-                    local: Some(Rc::new(Runtime::new(
-                        LOCAL_EXECUTOR_ID,
-                        ExecutorAvailability::Ready,
-                    ))),
-                    config,
-                    remote_factory: Rc::new(RemoteExecutorClientFactory),
-                    resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
-                    logger: Rc::new(create_logger("managed-local-test")),
-                },
-                WebSocketLink::new(options).unwrap(),
-            )
-            .await
-            .err()
-            .unwrap();
-            assert_eq!(
-                error.to_string(),
-                "A managed Local executor replaces the in-process runtime"
-            );
-        })
-        .await;
 }
 
 #[tokio::test]

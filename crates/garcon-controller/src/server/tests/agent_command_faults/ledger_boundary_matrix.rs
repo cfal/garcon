@@ -304,7 +304,7 @@ async fn tlv5_l09_03_startup_snapshot_replay_and_native_resume_do_not_probe_an_e
             restart.auth_disabled = true;
             let project = root.path().to_str().unwrap().to_owned();
             restart.project_base_path = project.clone();
-            let reopened = Controller::start(restart, Rc::new(Local::new(project, &provider))).await.unwrap();
+            let reopened = Controller::start_with_test_local(restart, Rc::new(Local::new(project, &provider))).await.unwrap();
             let coordinator = &reopened.chats().execution.runtime.coordinator;
             let request = super::http_runs::request;
             let probe_seen = || provider.probed.notified().now_or_never().is_some();

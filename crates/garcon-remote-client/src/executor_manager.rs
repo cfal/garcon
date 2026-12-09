@@ -1,7 +1,7 @@
 //! Owns executor configuration, installed inventories, and reverse-call authority.
-//! Composition injects the already-started Local runtime or the link of a
-//! controller-managed Local worker, then installs the configuration guards and
-//! CLI dispatcher. Chat processing uses `is_reconnecting`; durable writers use
+//! Composition injects the link of the controller-managed Local worker, or
+//! starts without Local, then installs the configuration guards and CLI
+//! dispatcher. Chat processing uses `is_reconnecting`; durable writers use
 //! `retain_references` through publication.
 
 mod local;
@@ -85,7 +85,6 @@ pub type ResolveExecutorCredential = Rc<
 >;
 
 pub struct ExecutorManagerOptions {
-    pub local: Option<Rc<dyn ExecutionRuntimeApi>>,
     pub config: Rc<ExecutorConfigStore>,
     pub remote_factory: Rc<dyn RemoteExecutorFactory>,
     pub resolve_credential: ResolveExecutorCredential,
@@ -171,18 +170,36 @@ pub struct ExecutorManager {
 }
 
 impl ExecutorManager {
-    pub async fn start(options: ExecutorManagerOptions) -> ExecutionOperationResult<Rc<Self>> {
-        let local = options.local.clone();
-        let manager = match Self::initialize(options).await {
-            Ok(manager) => manager,
-            Err(error) => {
-                if let Some(local) = local {
+    /// Starts with Local unavailable (ADR-030).
+    pub async fn start_without_local(
+        options: ExecutorManagerOptions,
+    ) -> ExecutionOperationResult<Rc<Self>> {
+        Self::initialize(options, LocalSlot::default())
+            .apply_initial_config()
+            .await
+    }
+
+    /// Starts with a runtime double as Local. This is the only Local that
+    /// bypasses the managed worker, and production builds do not contain it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn start_with_test_local(
+        options: ExecutorManagerOptions,
+        local: Rc<dyn ExecutionRuntimeApi>,
+    ) -> ExecutionOperationResult<Rc<Self>> {
+        let described = if local.availability() == ExecutorAvailability::Ready {
+            match describe_runtime(local.as_ref(), None).await {
+                Ok(described) => Some(described),
+                Err(error) => {
                     local.dispose().await?;
+                    return Err(error);
                 }
-                return Err(error);
             }
+        } else {
+            None
         };
-        manager.apply_initial_config().await
+        Self::initialize(options, LocalSlot::test_double(local, described))
+            .apply_initial_config()
+            .await
     }
 
     async fn apply_initial_config(self: Rc<Self>) -> ExecutionOperationResult<Rc<Self>> {
@@ -193,18 +210,12 @@ impl ExecutorManager {
         Ok(self)
     }
 
-    async fn initialize(options: ExecutorManagerOptions) -> ExecutionOperationResult<Rc<Self>> {
-        let described = match &options.local {
-            Some(local) if local.availability() == ExecutorAvailability::Ready => {
-                Some(describe_runtime(local.as_ref(), None).await?)
-            }
-            _ => None,
-        };
+    fn initialize(options: ExecutorManagerOptions, local: LocalSlot) -> Rc<Self> {
         let manager = Rc::new_cyclic(|weak: &std::rc::Weak<Self>| {
             let owner = weak.clone();
             let config = options.config;
             Self {
-                local: LocalSlot::in_process(options.local, described),
+                local,
                 config,
                 remotes: RefCell::default(),
                 socket_admission: Rc::default(),
@@ -233,7 +244,7 @@ impl ExecutorManager {
             }
         });
         manager.observe_local();
-        Ok(manager)
+        manager
     }
 
     pub fn set_guards(&self, guards: ExecutorConfigGuards) {

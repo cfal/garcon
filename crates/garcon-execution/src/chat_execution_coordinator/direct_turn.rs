@@ -1,5 +1,8 @@
 //! Direct turn admission, execution, release and the hidden turn a control input schedules.
 
+use garcon_base::executor_disconnect::as_agent_call_error;
+use garcon_interface::errors::AgentDeliveryOutcome;
+
 use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -319,7 +322,18 @@ impl ChatExecutionCoordinator {
         let (outcome, result) = match self.execution_result(dispatched) {
             Ok(()) => (DirectOutcome::Completed, Ok(())),
             Err(error) => {
-                let mut failure = error;
+                // An executor link forwards an aborted admission's cancellation but not
+                // its reason, so the start fails with an unknown-outcome call error. The
+                // receipt keeps the recorded cause, as an integration that reads the
+                // admission does; any other failure keeps its own receipt.
+                let cancelled_in_flight = reservation.execution_admission.abort_reason().is_some()
+                    && as_agent_call_error(error.as_ref())
+                        .is_some_and(|call| call.outcome == AgentDeliveryOutcome::Unknown);
+                let mut failure = if cancelled_in_flight {
+                    admission_error(reservation)
+                } else {
+                    error
+                };
                 if let Some(cleanup) = before_failure_release {
                     let shared = Rc::new(failure);
                     failure = match cleanup(shared.clone()).await {

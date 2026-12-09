@@ -261,13 +261,15 @@ impl Live {
             .await
             .unwrap();
         let factory = Rc::new(Factory::default());
-        let manager = ExecutorManager::start(ExecutorManagerOptions {
-            local: Some(Rc::new(Runtime::new("local", ExecutorAvailability::Ready))),
-            config,
-            remote_factory: factory.clone(),
-            resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
-            logger: Rc::new(create_logger("executor-manager-durability-test")),
-        })
+        let manager = ExecutorManager::start_with_test_local(
+            ExecutorManagerOptions {
+                config,
+                remote_factory: factory.clone(),
+                resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
+                logger: Rc::new(create_logger("executor-manager-durability-test")),
+            },
+            Rc::new(Runtime::new("local", ExecutorAvailability::Ready)),
+        )
         .await
         .unwrap();
         let inbound = if controller_dials {

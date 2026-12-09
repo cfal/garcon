@@ -2,12 +2,12 @@
 
 `garcon-cli` controls ordinary Garcon chats through an already-running server. Chats started or resumed from the CLI stay visible in the SPA with their tools, permission requests, transcript, queue, and Stop controls.
 
-The examples use the native binaries by name: `garcon-server`, `garcon-executor`, and `garcon-cli`. Release bundles ship them in `bin/`; `bun run rust:build` from a source checkout places them in `target/release/`. None of them needs Bun at runtime. `garcon-server executor` runs the same worker as `garcon-executor`.
+The examples use the native binaries by name: `garcon-controller`, `garcon-executor`, and `garcon-cli`. Release bundles ship them in `bin/`; `bun run rust:build` from a source checkout places them in `target/release/`. None of them needs Bun at runtime. `garcon-controller` runs the `garcon-executor` beside it as its Local executor; the same binary is the remote worker.
 
 ## Server Configuration
 
 ```bash
-garcon-server --port 8080 --bind-address 127.0.0.1 \
+garcon-controller --port 8080 --bind-address 127.0.0.1 \
   --project-base-dir /path/to/repos
 ```
 
@@ -17,6 +17,8 @@ Common options and environment variables:
 - `GARCON_BIND_ADDRESS` / `--bind-address`: server bind address.
 - `GARCON_BASE_PATH` / `--base-path`: URL mount for the webapp, API, and WebSockets. Defaults to the origin root; requires a restart, not a rebuild.
 - `GARCON_PUBLIC_URL` / `--public-url`: external HTTP(S) base URL for executor onboarding and shared-page metadata. Its pathname must match the configured base path.
+- `GARCON_LOCAL_EXECUTOR` / `--with-local-executor`, `--without-local-executor`: whether the controller runs Local as a managed `garcon-executor` child (default on). Without it, Local is listed as unavailable and chats run on remote executors.
+- `GARCON_EXECUTOR_BINARY` / `--executor-binary`: the Local worker binary (default: `garcon-executor` beside the controller; `PATH` is not searched). A missing binary fails startup.
 - `GARCON_TRUST_PROXY` / `--trust-proxy`: use `X-Forwarded-For` and `X-Real-IP` for client addresses in rate limits. Set it only behind a proxy that overwrites those headers.
 - `GARCON_CONFIG_DIR` / `--config-dir`: base config directory. Defaults to `~/.garcon` from `HOME`; Windows uses `%USERPROFILE%\.garcon` and ignores `HOME`.
 - `GARCON_WORKSPACE` / `--workspace`: named workspace under the config directory.
@@ -38,7 +40,7 @@ For Codex and Pi, a bare executable name uses `PATH`. A relative path such as `.
 
 Pi wrappers must wait for `pi --list-models` to finish before exiting. Wrappers and extensions should stop their helpers before returning. On POSIX, Garcon stops Pi's process group, but not helpers that have left it. On Windows, Garcon cannot reliably stop a helper after its parent exits. On either platform, a surviving helper that keeps Pi's stdout or stderr open can make discovery time out after 20 seconds.
 
-Run `garcon-server --help` for the complete server option list.
+Run `garcon-controller --help` for the complete server option list.
 
 Explicit flags take precedence over environment variables; nonempty environment values take precedence over defaults. The controller, executor, and CLI share `--config-dir` / `GARCON_CONFIG_DIR`, defaulting to `~/.garcon`. Relative roots are resolved from the process's working directory. Workspace options configure controller storage only, not CLI discovery or executor storage.
 
@@ -48,7 +50,7 @@ One prebuilt application works at `/`, `/garcon/`, or a nested mount such as
 `/tools/garcon/`. Configure the controller at startup:
 
 ```bash
-garcon-server --base-path /tools/garcon \
+garcon-controller --base-path /tools/garcon \
   --public-url https://garcon.example.com/tools/garcon/
 ```
 

@@ -17,7 +17,7 @@ pub fn help_text() -> String {
     format!("Garcon Server\n\nUsage:\n  garcon-controller [options]\n\n{HELP_OPTIONS}")
 }
 
-/// The executor subcommand owns its help before the controller looks for flags.
+/// A help flag after the refused executor subcommand still reports the refusal.
 pub fn is_help_requested(args: &[String]) -> bool {
     args.first().is_none_or(|arg| arg != "executor")
         && args

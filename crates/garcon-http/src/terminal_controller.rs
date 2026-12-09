@@ -824,13 +824,15 @@ pub(crate) mod tests {
         let config = ExecutorConfigStore::open(root.path().to_str().unwrap())
             .await
             .unwrap();
-        let executors = ExecutorManager::start(ExecutorManagerOptions {
-            local: Some(runtime),
-            config,
-            remote_factory: Rc::new(RemoteExecutorClientFactory),
-            logger: Rc::new(create_logger("terminal-controller-test")),
-            resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
-        })
+        let executors = ExecutorManager::start_with_test_local(
+            ExecutorManagerOptions {
+                config,
+                remote_factory: Rc::new(RemoteExecutorClientFactory),
+                logger: Rc::new(create_logger("terminal-controller-test")),
+                resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
+            },
+            runtime,
+        )
         .await
         .unwrap();
         (root, TerminalController::new(executors))

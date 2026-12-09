@@ -32,8 +32,8 @@ test('controller selection defaults to Rust and requires an executable', () => {
     try {
       expect(controllerLaunch(root)).toEqual({ controller: 'rust', command: [process.execPath] });
       delete process.env.GARCON_TEST_RUST_CONTROLLER_BINARY;
-      const binary = process.platform === 'win32' ? 'garcon-server.exe' : 'garcon-server';
-      expect(() => controllerLaunch(root)).toThrow(`Rust test binary is missing or not executable: ${join(root, 'target', 'release', binary)}. Run cargo build --release -p garcon-server -p garcon-executor -p garcon-cli.`);
+      const binary = process.platform === 'win32' ? 'garcon-controller.exe' : 'garcon-controller';
+      expect(() => controllerLaunch(root)).toThrow(`Rust test binary is missing or not executable: ${join(root, 'target', 'release', binary)}. Run cargo build --release -p garcon-controller -p garcon-executor -p garcon-cli.`);
       const notExecutable = join(root, 'not-executable');
       writeFileSync(notExecutable, '#!/bin/sh\n', { mode: 0o600 });
       process.env.GARCON_TEST_RUST_CONTROLLER_BINARY = notExecutable;
@@ -49,12 +49,10 @@ test('controller selection defaults to Rust and requires an executable', () => {
 });
 
 test('worker selection resolves the binary for serving and revealing credentials', () => {
-  withEnvironment({ GARCON_TEST_WORKER: undefined, GARCON_TEST_RUST_EXECUTOR_BINARY: process.execPath, GARCON_TEST_RUST_COMBINED_BINARY: undefined }, () => {
+  withEnvironment({ GARCON_TEST_WORKER: undefined, GARCON_TEST_RUST_EXECUTOR_BINARY: process.execPath }, () => {
     expect(executorLaunch('.')).toEqual({ worker: 'rust', command: [process.execPath] });
-    process.env.GARCON_TEST_RUST_COMBINED_BINARY = process.execPath;
-    expect(executorLaunch('.').command).toEqual([process.execPath, 'executor']);
-    process.env.GARCON_TEST_RUST_COMBINED_BINARY = join(tmpdir(), `missing-garcon-${crypto.randomUUID()}`);
-    expect(() => executorLaunch('.')).toThrow(process.env.GARCON_TEST_RUST_COMBINED_BINARY);
+    process.env.GARCON_TEST_RUST_EXECUTOR_BINARY = join(tmpdir(), `missing-garcon-${crypto.randomUUID()}`);
+    expect(() => executorLaunch('.')).toThrow(process.env.GARCON_TEST_RUST_EXECUTOR_BINARY);
     process.env.GARCON_TEST_WORKER = 'original';
     expect(() => executorLaunch('.')).toThrow('Unknown worker: original');
     process.env.GARCON_TEST_WORKER = 'invalid';

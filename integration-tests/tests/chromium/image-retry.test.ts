@@ -21,7 +21,7 @@ async function createPngBuffer(page: Page): Promise<Buffer> {
   return Buffer.from(encoded, 'base64');
 }
 
-for (const executionBackend of ['in-process', 'remote-executor-dials', 'remote-controller-dials'] as const) {
+for (const executionBackend of ['local', 'remote-executor-dials', 'remote-controller-dials'] as const) {
   test(`retries missing and partially written images in place: ${executionBackend}`, async () => {
     await withChromiumFixture(
       `image-retry-${executionBackend}`,
@@ -107,7 +107,7 @@ for (const executionBackend of ['in-process', 'remote-executor-dials', 'remote-c
             });
             expect(fits).toBe(true);
           }
-          if (executionBackend === 'in-process') {
+          if (executionBackend === 'local') {
             await page.screenshot({
               path: join(artifactDirectory, `image-retry-${width}.png`),
             });

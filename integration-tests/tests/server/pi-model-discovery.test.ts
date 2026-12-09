@@ -24,7 +24,7 @@ async function discover(
     expect(catalog.agents.map(agent => agent.id)).toEqual(['pi']);
     return [...catalog.agents[0]!.models];
   }, {
-    executionBackend: 'in-process',
+    executionBackend: 'local',
     resolveServerEnvironment: ({ home }) => ({
       PATH: join(home, 'bin'), PI_CODING_AGENT_DIR: join(home, '.pi', 'agent'),
       ...(typeof env === 'function' ? env(home) : env),

@@ -237,7 +237,7 @@ async fn provider_deletion_checks_both_review_references_until_a_detached_update
             };
             let workspace = PathBuf::from(&options().workspace_dir);
             let make_local = || Rc::new(Local::new(project.clone(), &Rc::new(Provider::default())));
-            let controller = Controller::start(options(), make_local())
+            let controller = Controller::start_with_test_local(options(), make_local())
                 .await.unwrap();
             let mut profiles = Vec::new();
             for label in ["Old review provider", "New review provider", "Unrelated provider"] {

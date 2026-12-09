@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { repoRoot, webBuildDir, webBuildMarker } from './web-build-cache.js';
 
-export const rustBundleBinaries = ['garcon-server', 'garcon-controller', 'garcon-executor', 'garcon-cli'];
+export const rustBundleBinaries = ['garcon-controller', 'garcon-executor', 'garcon-cli'];
 const executor = 'garcon-executor';
 const staticExecutorTarget = 'x86_64-unknown-linux-musl';
 export const staticExecutorName = 'garcon-executor-linux-x86_64-musl';

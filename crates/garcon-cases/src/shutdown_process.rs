@@ -77,7 +77,7 @@ async fn shutdown(
     let home = tempfile::tempdir().unwrap();
     let config = home.path().join("config");
     let workspace = home.path().join("workspace");
-    let worker = matches!(role, "executor" | "server-executor");
+    let worker = role == "executor";
     let data = if worker {
         config.join("executor")
     } else {
@@ -91,9 +91,6 @@ async fn shutdown(
     }
 
     let mut command = Command::new(binary);
-    if role == "server-executor" {
-        command.arg("executor");
-    }
     command
         .env_clear()
         .env("HOME", home.path())
@@ -119,8 +116,8 @@ async fn shutdown(
         command.arg("--without-local-executor");
     }
     let pid_file = home.path().join("login.pid");
-    let login =
-        (role == "server" || activate_worker.is_some()).then(|| LoginProcess(pid_file.clone()));
+    let login = (role == "controller-with-local" || activate_worker.is_some())
+        .then(|| LoginProcess(pid_file.clone()));
     if login.is_some() {
         let login = home.path().join("claude");
         crate::fixtures::write_executable(
@@ -186,7 +183,7 @@ async fn shutdown(
     let mut connection = TcpStream::connect(&address).await.unwrap();
     if let Some(activate) = activate_worker {
         activate(&data, &address).await;
-    } else if role == "server" {
+    } else if role == "controller-with-local" {
         launch_login(&address).await;
     }
     if let Some(login) = &login {
@@ -246,10 +243,13 @@ async fn shutdown(
     }
 }
 
-/// `controller` runs without Local (ADR-030); `server` hosts Local, in process
-/// or as a managed worker, and reaps a provider child it started.
+/// `controller` runs without Local (ADR-030); `controller-with-local` runs its
+/// managed Local worker, which must reap a provider child it started.
 pub async fn assert_signal_shutdown(binary: &str, role: &str) {
-    assert!(matches!(role, "controller" | "server" | "executor"));
+    assert!(matches!(
+        role,
+        "controller" | "controller-with-local" | "executor"
+    ));
     signal_shutdown(
         binary,
         role,
@@ -258,8 +258,9 @@ pub async fn assert_signal_shutdown(binary: &str, role: &str) {
     .await;
 }
 
+/// A standalone worker that `activate` drives to start a provider child.
 pub async fn assert_worker_signal_shutdown(binary: &str, activate: impl AsyncFn(&Path, &str)) {
-    signal_shutdown(binary, "server-executor", Some(&activate)).await;
+    signal_shutdown(binary, "executor", Some(&activate)).await;
 }
 
 async fn signal_shutdown(binary: &str, role: &str, activate: Option<&impl AsyncFn(&Path, &str)>) {

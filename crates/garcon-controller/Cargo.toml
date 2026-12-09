@@ -9,6 +9,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+test-support = ["garcon-remote-client/test-support"]
+
 [dependencies]
 async-trait.workspace = true
 futures.workspace = true
@@ -46,10 +49,12 @@ windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
 [dev-dependencies]
 garcon-base = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
+garcon-controller = { workspace = true, features = ["test-support"] }
 garcon-execution = { workspace = true, features = ["test-support"] }
 garcon-http = { workspace = true, features = ["test-support"] }
 garcon-ipc.workspace = true
 garcon-ledger = { workspace = true, features = ["test-support"] }
+garcon-remote-client = { workspace = true, features = ["test-support"] }
 garcon-stores = { workspace = true, features = ["test-support"] }
 rusqlite.workspace = true
 sha2.workspace = true

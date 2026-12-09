@@ -129,13 +129,15 @@ impl Fixture {
         let config = ExecutorConfigStore::open(root.path().to_str().unwrap())
             .await
             .unwrap();
-        let manager = ExecutorManager::start(ExecutorManagerOptions {
-            local: Some(Rc::new(OfflineLocal)),
-            config,
-            remote_factory: Rc::new(RemoteExecutorClientFactory),
-            resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
-            logger: Rc::new(create_logger("executor-public-url-test")),
-        })
+        let manager = ExecutorManager::start_with_test_local(
+            ExecutorManagerOptions {
+                config,
+                remote_factory: Rc::new(RemoteExecutorClientFactory),
+                resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
+                logger: Rc::new(create_logger("executor-public-url-test")),
+            },
+            Rc::new(OfflineLocal),
+        )
         .await
         .unwrap();
         Self { root, manager }
