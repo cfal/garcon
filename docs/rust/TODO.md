@@ -51,9 +51,3 @@ use frozen Rust assertions; live client and wire peers still use Bun.
   benchmark's turn workloads rose from 96 to 296 MiB, and under a 1,024 soft
   `RLIMIT_NOFILE` the 332nd chat's turn failed with `EMFILE`
   ([Turn-Phase Memory](BENCHMARKS.md#turn-phase-memory)).
-- Compress identical WebSocket broadcast frames once per message instead of
-  once per peer, the one candidate the `dist` and ADR-035 re-baseline kept
-  ([Profile-Gated Hypotheses](BENCHMARKS.md#profile-gated-hypotheses)).
-  Per-peer compression is 50% of server CPU for 100-byte rows to 64 sockets,
-  and a 60 KB row to 64 subscribers costs 24.5 ms of loop CPU with a 23.7 ms
-  probe ping p99. Sharing the bytes needs per-message deflate state.

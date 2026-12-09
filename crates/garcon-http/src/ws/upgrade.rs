@@ -31,14 +31,13 @@ use crate::listener::{HttpRequest, HttpResponse};
 use crate::websocket_auth::select_web_socket_protocol;
 
 use super::server_sockets::BrowserSockets;
+use super::transport::PERMESSAGE_DEFLATE;
 
 const WEBSOCKET_GUID: &[u8] = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const WEBSOCKET_KEY_DECODER: GeneralPurpose = GeneralPurpose::new(
     &base64::alphabet::STANDARD,
     GeneralPurposeConfig::new().with_decode_allow_trailing_bits(true),
 );
-const PERMESSAGE_DEFLATE: &str =
-    "permessage-deflate; client_no_context_takeover; server_no_context_takeover";
 
 impl BrowserSockets {
     pub(crate) async fn upgrade(self: &Rc<Self>, mut request: HttpRequest) -> RouteResult {
@@ -97,7 +96,7 @@ impl BrowserSockets {
         };
         self.begin_upgrade(
             hyper::upgrade::on(&mut request),
-            handshake.extension,
+            handshake.deflate,
             reservation,
             principal,
         );
@@ -173,7 +172,7 @@ enum InvalidUpgrade {
 struct BrowserHandshake {
     accept: HeaderValue,
     protocol: Option<HeaderValue>,
-    extension: Option<&'static str>,
+    deflate: bool,
 }
 
 fn browser_handshake<B>(request: &Request<B>) -> Result<BrowserHandshake, InvalidUpgrade> {
@@ -197,17 +196,15 @@ fn browser_handshake<B>(request: &Request<B>) -> Result<BrowserHandshake, Invali
     let accept = STANDARD.encode(digest.finalize());
     // INFALLIBLE: SHA-1's base64 representation is visible ASCII.
     let accept = HeaderValue::from_str(&accept).expect("base64 WebSocket accept");
-    let extension = fetch_header_value(headers, &SEC_WEBSOCKET_EXTENSIONS)
-        .is_some_and(|offers| {
-            offers
-                .split(',')
-                .any(|offer| offer.split(';').next().map(trim) == Some("permessage-deflate"))
-        })
-        .then_some(PERMESSAGE_DEFLATE);
+    let deflate = fetch_header_value(headers, &SEC_WEBSOCKET_EXTENSIONS).is_some_and(|offers| {
+        offers
+            .split(',')
+            .any(|offer| offer.split(';').next().map(trim) == Some("permessage-deflate"))
+    });
     Ok(BrowserHandshake {
         accept,
         protocol: select_web_socket_protocol(headers),
-        extension,
+        deflate,
     })
 }
 
@@ -222,10 +219,10 @@ impl BrowserHandshake {
         if let Some(protocol) = self.protocol {
             headers.insert(SEC_WEBSOCKET_PROTOCOL, protocol);
         }
-        if let Some(extension) = self.extension {
+        if self.deflate {
             headers.insert(
                 SEC_WEBSOCKET_EXTENSIONS,
-                HeaderValue::from_static(extension),
+                HeaderValue::from_static(PERMESSAGE_DEFLATE),
             );
         }
         response
