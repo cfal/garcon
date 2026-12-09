@@ -1249,3 +1249,63 @@ The following differences are not accepted as-is. The
   ASCII-case-insensitive, and refuse missing HOME consistently.
 - Reset the SPA resend opt-out on a confirmed server restart, even if the
   view ID is unchanged.
+
+## ADR-037: Spawned Managed-Local Executor Over Loopback WebSocketLink
+
+Status: accepted (2026-12-09)
+
+Context: [ADR-022](#adr-022-the-controller-and-the-executor-are-separate-crate-graphs)
+kept Local in process because routing it through the link would have changed
+recorded Local behavior under
+[ADR-020](#adr-020-three-levels-of-recorded-behavior).
+[ADR-036](#adr-036-freeze-the-typescript-reference-and-end-differential-parity)
+froze the TypeScript reference and ended differential parity, so that reason
+no longer holds. The combined `garcon-server` binary (94.33 MiB in the `dist`
+build) duplicates the controller and the executor to compose Local, and Local
+shares the controller's core thread
+([ADR-017](#adr-017-one-core-thread)), address space and descriptor table. A
+killed server also leaves behind the process groups its providers started.
+
+Decision: The controller spawns `garcon-executor --managed-local` for Local
+and reaches it through the existing `WebSocketLink` on `127.0.0.1:0`, without
+TLS and with a fresh executor secret for each launch. Both lanes, the relay and
+the journal work as for a remote executor, and the wire is unchanged.
+
+- Stdin carries one bootstrap line, `{"url","secret"}` of at most 4,096 bytes,
+  and then stays open for the child's lifetime. A native watcher thread stops
+  the worker at end of input, so the worker shuts down in order whenever the
+  controller exits, including by `SIGKILL`. Stdout carries no protocol.
+- Framing the link over stdin and stdout was rejected: providers, the logger
+  and C libraries write to stdout; one pipe puts bulk replies ahead of aborts
+  and PTY input unless a new multiplexer is written; Tokio's stdio reads run on
+  the blocking pool and cannot be cancelled at shutdown; and Windows anonymous
+  pipes cannot use overlapped I/O.
+- A second executor thread in one process was rejected: the `garcon-interface`
+  traits are `?Send` and hold `Rc` facets, so crossing threads still needs the
+  RPC boundary over an in-memory stream, a third transport in `garcon-link`,
+  and the combined binary, without fault isolation.
+- The managed worker keeps Local custody: executor ID `local`; integration
+  storage in the controller's workspace directory, so Shell and Direct
+  sessions stay under `<workspace-dir>/agent-data/`; no workspace lease,
+  because the controller holds it; no CLI gateway; and children that inherit
+  `GARCON_CONFIG_DIR` and `GARCON_RUNTIME=controller`, so `garcon-cli` reaches
+  the controller's listener as the Local principal. It writes no lifecycle
+  frames to stdout.
+- The executor snapshot for `local` is unchanged, including `bulk: null`, and
+  `EXECUTOR_PROTOCOL_REVISION` keeps its value.
+- Shutdown keeps the [ADR-035](#adr-035-bounded-synchronous-controller-storage)
+  custody order: the controller closes the link and the child's stdin, sends
+  `SIGTERM`, waits a bounded grace, escalates to `SIGKILL`, and confirms the
+  child's exit before it releases the workspace lease. If the exit cannot be
+  confirmed, the lease is not released. When the child exits unexpectedly, the
+  controller ends the link's reconnect grace at once, fails the bindings the
+  worker lost, and respawns with backoff and a crash limit.
+
+Consequences: Local costs a second process, with more idle memory, a slower
+cold start and a supervision state machine in the controller. Local calls pay
+link framing and encryption, Local reverse credential calls take the RPC
+deadline, and Local replies take the primary lane's size limits. Stages D2a
+and D2b add the executor manager slot and the controller supervisor; stage D3
+moves the `garcon-server` composition tests into a test-only crate and
+removes the binary. Until D2b, `garcon-server` still composes Local in
+process. See [LOCAL-EXECUTOR-DECOUPLING.md](LOCAL-EXECUTOR-DECOUPLING.md).

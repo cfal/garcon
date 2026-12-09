@@ -1,0 +1,525 @@
+//! The controller-managed Local worker (ADR-037) as a real process: a loopback
+//! link handed over on stdin, Local storage and CLI authority, and shutdown when
+//! the controller's end of stdin closes.
+
+#![cfg(unix)]
+
+use std::{
+    path::{Path, PathBuf},
+    process::{ExitStatus, Stdio},
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use garcon_base::executor_connection_url::create_executor_secret;
+use garcon_base::subscription::Subscription;
+use garcon_base::workspace_lease::{
+    AcquireWorkspaceLeaseError, WorkspaceLeaseOptions, acquire_workspace_lease,
+};
+use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
+use garcon_contract::executors::LOCAL_EXECUTOR_ID;
+use garcon_interface::execution_v5::{AgentExecutionContextV5, AgentStartRequestV5};
+use garcon_interface::producer::AgentProducerBindRequest;
+use garcon_interface::resources::{AgentProducerBindingKind, AgentResourceRef};
+use garcon_js::json::Opaque;
+use garcon_link::{
+    link_handshake::LinkRole,
+    rpc::{ExecutorRpc, RpcResult},
+    rpc_connection::ExecutorRpcConnection,
+    rpc_protocol::{ExecutorDescription, method},
+    websocket_link::{WebSocketLink, WebSocketLinkOptions},
+};
+use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    process::{Child, ChildStdin, Command},
+    sync::mpsc,
+    task::LocalSet,
+    time::{sleep, timeout},
+};
+
+const DEADLINE: Duration = Duration::from_secs(20);
+const PARENT_EXIT_BUDGET: Duration = Duration::from_secs(5);
+
+struct Paths {
+    _temp: tempfile::TempDir,
+    root: PathBuf,
+    config: PathBuf,
+    workspace: PathBuf,
+    projects: PathBuf,
+}
+
+impl Paths {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let [config, workspace, projects] =
+            ["config", "workspace", "projects"].map(|name| root.join(name));
+        for directory in [&config, &workspace, &projects] {
+            std::fs::create_dir(directory).unwrap();
+        }
+        Self {
+            _temp: temp,
+            root,
+            config,
+            workspace,
+            projects,
+        }
+    }
+}
+
+/// The controller's side of the loopback link, as the Local supervisor binds it.
+struct Controller {
+    link: Rc<WebSocketLink>,
+    sessions: mpsc::UnboundedReceiver<Rc<ExecutorRpcConnection>>,
+    _session: Subscription,
+    url: String,
+    secret: String,
+}
+
+impl Controller {
+    async fn listen() -> Self {
+        let secret = create_executor_secret().unwrap();
+        let mut options = WebSocketLinkOptions::new(LinkRole::Controller, secret.clone());
+        options.no_tls = true;
+        options.executor_id = Some(LOCAL_EXECUTOR_ID.into());
+        let link = WebSocketLink::new(options).unwrap();
+        let (send, sessions) = mpsc::unbounded_channel();
+        let session = link
+            .on_session(Rc::new({
+                let link = Rc::downgrade(&link);
+                move |transport| {
+                    let connection = ExecutorRpcConnection::new(
+                        link.upgrade().unwrap(),
+                        transport,
+                        Default::default(),
+                    )?;
+                    assert!(send.send(connection).is_ok());
+                    Ok(())
+                }
+            }))
+            .unwrap();
+        let url = link.listen(0, "127.0.0.1", None).await.unwrap();
+        Self {
+            link,
+            sessions,
+            _session: session,
+            url,
+            secret,
+        }
+    }
+
+    fn bootstrap_line(&self) -> String {
+        format!("{}\n", json!({ "url": self.url, "secret": self.secret }))
+    }
+
+    async fn connected(&mut self) -> Rc<ExecutorRpcConnection> {
+        let connection = timeout(DEADLINE, self.sessions.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        timeout(DEADLINE, connection.primary.transport.ready())
+            .await
+            .unwrap()
+            .unwrap();
+        connection.activate().unwrap();
+        connection
+    }
+}
+
+fn managed_worker(paths: &Paths) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_garcon-executor"));
+    command
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", &paths.root)
+        .arg("--managed-local")
+        .arg("--config-dir")
+        .arg(&paths.config)
+        .arg("--workspace-dir")
+        .arg(&paths.workspace)
+        .arg("--project-base-dir")
+        .arg(&paths.projects)
+        .args(["--user-shell", "/bin/sh"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    command
+}
+
+async fn spawn_attached(paths: &Paths, controller: &Controller) -> (Child, ChildStdin) {
+    let mut child = managed_worker(paths).spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin
+        .write_all(controller.bootstrap_line().as_bytes())
+        .await
+        .unwrap();
+    stdin.flush().await.unwrap();
+    (child, stdin)
+}
+
+struct Exited {
+    status: ExitStatus,
+    stdout: String,
+    stderr: String,
+    elapsed: Duration,
+}
+
+async fn exited(mut child: Child, budget: Duration) -> Exited {
+    let started = Instant::now();
+    let mut stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let (mut out, mut err) = (String::new(), String::new());
+    let (status, read_out, read_err) = timeout(budget, async {
+        tokio::join!(
+            child.wait(),
+            stdout.read_to_string(&mut out),
+            stderr.read_to_string(&mut err),
+        )
+    })
+    .await
+    .expect("the managed worker exits within its budget");
+    read_out.unwrap();
+    read_err.unwrap();
+    Exited {
+        status: status.unwrap(),
+        stdout: out,
+        stderr: err,
+        elapsed: started.elapsed(),
+    }
+}
+
+async fn call(rpc: &Rc<ExecutorRpc>, id: &str, method: &str, request: Value) -> RpcResult {
+    rpc.call(id, method, Opaque::from_value(request), Default::default())
+        .await
+}
+
+async fn describe(rpc: &Rc<ExecutorRpc>) -> (Value, ExecutorDescription) {
+    let raw = call(rpc, "", method::EXECUTOR_DESCRIBE, json!({}))
+        .await
+        .unwrap()
+        .unwrap();
+    let bytes = garcon_js::json::to_vec(&raw).unwrap();
+    (
+        garcon_js::json::from_slice(&bytes).unwrap(),
+        garcon_js::json::from_slice(&bytes).unwrap(),
+    )
+}
+
+/// Starts a Shell turn and returns the receiver of its producer event types.
+async fn start_shell_turn(
+    connection: &ExecutorRpcConnection,
+    description: &ExecutorDescription,
+    projects: &Path,
+    command: &str,
+) -> mpsc::UnboundedReceiver<String> {
+    let rpc = &connection.primary;
+    let (send, events) = mpsc::unbounded_channel();
+    rpc.set_producer_handler(Rc::new(move |frame| {
+        if let Some(event) = frame.event {
+            let event: Value = garcon_js::json::from_str(event).unwrap();
+            let _ = send.send(event["type"].as_str().unwrap_or_default().to_owned());
+        }
+        Ok(())
+    }));
+    for method in [
+        method::LIFECYCLE_MIGRATE_OWNED_STORAGE,
+        method::LIFECYCLE_START,
+    ] {
+        call(rpc, "shell", method, Value::Null).await.unwrap();
+    }
+    let manifest = description
+        .integrations
+        .iter()
+        .find(|manifest| manifest.descriptor.id == "shell")
+        .unwrap();
+    let binding = AgentResourceRef {
+        scope: manifest.scope.clone(),
+        kind: AgentProducerBindingKind::Producer,
+        id: "managed-local-producer".into(),
+    };
+    let chat_id = "managed-local-chat";
+    let bind = AgentProducerBindRequest {
+        binding: binding.clone(),
+        chat_id: chat_id.into(),
+    };
+    call(
+        rpc,
+        "shell",
+        method::PRODUCERS_BIND,
+        serde_json::to_value(bind).unwrap(),
+    )
+    .await
+    .unwrap();
+    let start = AgentStartRequestV5 {
+        context: AgentExecutionContextV5 {
+            chat_id: chat_id.into(),
+            project_path: projects.to_str().unwrap().into(),
+            model: "sh".into(),
+            permission_mode: PermissionMode::Default,
+            thinking_mode: ThinkingMode::None,
+            settings: manifest.settings.defaults.clone(),
+            endpoint: None,
+            run_id: "managed-local-run".into(),
+            producer_binding: binding,
+            submission: None,
+        },
+        prompt: command.into(),
+        prompt_had_unpaired_surrogate: false,
+        raw_prompt: None,
+        attachments: Vec::new(),
+        carried_context: None,
+    };
+    call(
+        rpc,
+        "shell",
+        method::EXECUTION_START,
+        serde_json::to_value(start).unwrap(),
+    )
+    .await
+    .unwrap();
+    events
+}
+
+async fn read_when_present(path: &Path) -> String {
+    timeout(DEADLINE, async {
+        loop {
+            if let Ok(text) = tokio::fs::read_to_string(path).await
+                && text.ends_with('\n')
+            {
+                return text;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{path:?} was not written"))
+}
+
+async fn alive(pid: &str) -> bool {
+    Command::new("kill")
+        .args(["-0", pid])
+        .stderr(Stdio::null())
+        .status()
+        .await
+        .unwrap()
+        .success()
+}
+
+fn assert_missing(path: &Path) {
+    assert_eq!(
+        path.symlink_metadata().unwrap_err().kind(),
+        std::io::ErrorKind::NotFound,
+        "{path:?}"
+    );
+}
+
+fn assert_quiet_stdout(stdout: &str) {
+    for line in stdout.lines() {
+        let frame = garcon_js::json::from_str::<Value>(line).ok();
+        let kind = frame.as_ref().and_then(|frame| frame["type"].as_str());
+        assert!(
+            !kind.is_some_and(|kind| kind.starts_with("executor-")),
+            "lifecycle frame on stdout: {line}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn serves_local_storage_and_controller_cli_authority_under_the_controllers_lease() {
+    LocalSet::new()
+        .run_until(async {
+            let paths = Paths::new();
+            let lease = acquire_workspace_lease(
+                &paths.workspace,
+                WorkspaceLeaseOptions {
+                    retries: Some(0),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            let mut controller = Controller::listen().await;
+            let (child, stdin) = spawn_attached(&paths, &controller).await;
+            let connection = controller.connected().await;
+            timeout(DEADLINE, connection.bulk.wait(None, None))
+                .await
+                .unwrap()
+                .unwrap();
+            let (raw, description) = describe(&connection.primary).await;
+            assert_eq!(raw["info"]["executorId"], LOCAL_EXECUTOR_ID);
+            assert_eq!(
+                raw["info"]["projectBasePath"],
+                paths.projects.to_str().unwrap()
+            );
+
+            let mut events = start_shell_turn(
+                &connection,
+                &description,
+                &paths.projects,
+                r#"printf '%s\n%s\n' "$GARCON_RUNTIME" "$GARCON_CONFIG_DIR" > environment.txt"#,
+            )
+            .await;
+            timeout(DEADLINE, async {
+                while events.recv().await.unwrap() != "run-ended" {}
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                read_when_present(&paths.projects.join("environment.txt")).await,
+                format!("controller\n{}\n", paths.config.to_str().unwrap())
+            );
+            let sessions = paths.workspace.join("agent-data/shell/sessions-v1");
+            let stored: Vec<_> = std::fs::read_dir(&sessions)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .filter(|name| name.ends_with(".sqlite"))
+                .collect();
+            assert_eq!(stored.len(), 1, "{stored:?}");
+            for path in [
+                paths.config.join("executor"),
+                paths.config.join(".ipc"),
+                paths.workspace.join(".ipc"),
+                paths.workspace.join("executor"),
+            ] {
+                assert_missing(&path);
+            }
+
+            drop(stdin);
+            let exited = exited(child, PARENT_EXIT_BUDGET).await;
+            assert!(exited.status.success(), "{}", exited.stderr);
+            assert_quiet_stdout(&exited.stdout);
+            assert!(
+                !exited.stdout.contains(&controller.secret)
+                    && !exited.stderr.contains(&controller.secret),
+                "the worker disclosed the link secret"
+            );
+            assert!(matches!(
+                acquire_workspace_lease(
+                    &paths.workspace,
+                    WorkspaceLeaseOptions {
+                        retries: Some(0),
+                        ..Default::default()
+                    },
+                )
+                .await,
+                Err(AcquireWorkspaceLeaseError::InUse(_))
+            ));
+            lease.release().await.unwrap();
+            controller.link.dispose().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn closing_the_parent_pipe_stops_the_worker_and_reaps_shell_process_groups() {
+    LocalSet::new()
+        .run_until(async {
+            let paths = Paths::new();
+            let mut controller = Controller::listen().await;
+            let (child, stdin) = spawn_attached(&paths, &controller).await;
+            let connection = controller.connected().await;
+            let (_, description) = describe(&connection.primary).await;
+            let _events = start_shell_turn(
+                &connection,
+                &description,
+                &paths.projects,
+                "sleep 30 & echo $! > sleeper.pid; wait",
+            )
+            .await;
+            let sleeper = read_when_present(&paths.projects.join("sleeper.pid")).await;
+            let sleeper = sleeper.trim();
+            assert!(alive(sleeper).await);
+
+            // The controller dying, even by SIGKILL, closes its end of the pipe.
+            drop(stdin);
+            let exited = exited(child, PARENT_EXIT_BUDGET).await;
+            assert!(exited.status.success(), "{}", exited.stderr);
+            assert!(exited.elapsed < PARENT_EXIT_BUDGET);
+            assert_quiet_stdout(&exited.stdout);
+            let reaped = timeout(Duration::from_secs(2), async {
+                while alive(sleeper).await {
+                    sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await;
+            assert!(reaped.is_ok(), "the Shell sleeper {sleeper} survived");
+            controller.link.dispose().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_shutdown_signal_exits_while_the_parent_pipe_is_still_open() {
+    LocalSet::new()
+        .run_until(async {
+            let paths = Paths::new();
+            let mut controller = Controller::listen().await;
+            let (child, stdin) = spawn_attached(&paths, &controller).await;
+            let _connection = controller.connected().await;
+            let pid = child.id().unwrap().to_string();
+            assert!(
+                Command::new("kill")
+                    .args(["-TERM", &pid])
+                    .status()
+                    .await
+                    .unwrap()
+                    .success()
+            );
+            let exited = exited(child, PARENT_EXIT_BUDGET).await;
+            assert!(exited.status.success(), "{}", exited.stderr);
+            drop(stdin);
+            controller.link.dispose().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn refuses_a_missing_oversized_or_invalid_bootstrap_line_before_startup() {
+    let paths = Paths::new();
+    let secret = create_executor_secret().unwrap();
+    let valid = |url: &str| format!("{}\n", json!({ "url": url, "secret": secret }));
+    for (input, message) in [
+        (
+            String::new(),
+            "stdin closed before the managed-local bootstrap line",
+        ),
+        (
+            " ".repeat(5000),
+            "The managed-local bootstrap line exceeds 4096 bytes",
+        ),
+        (
+            "not json\n".to_owned(),
+            "Invalid managed-local bootstrap line",
+        ),
+        (
+            valid("ws://192.0.2.1:9/executor/local"),
+            "The managed-local bootstrap URL must be a ws: loopback address",
+        ),
+        (
+            format!(
+                "{}\n",
+                json!({ "url": "ws://127.0.0.1:9/", "secret": "short" })
+            ),
+            "The managed-local bootstrap secret is invalid",
+        ),
+    ] {
+        let mut child = managed_worker(&paths).spawn().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        // A refused line may close the pipe before the whole input is written.
+        let _ = stdin.write_all(input.as_bytes()).await;
+        drop(stdin);
+        let exited = exited(child, DEADLINE).await;
+        assert!(!exited.status.success());
+        assert!(exited.stdout.is_empty(), "{}", exited.stdout);
+        assert_eq!(exited.stderr.trim_end(), message);
+        assert!(!exited.stderr.contains(&secret));
+    }
+    for path in [
+        paths.config.join("executor"),
+        paths.workspace.join("agent-data"),
+    ] {
+        assert_missing(&path);
+    }
+}

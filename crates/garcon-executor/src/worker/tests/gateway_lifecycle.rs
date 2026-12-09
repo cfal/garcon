@@ -427,10 +427,13 @@ async fn gateway_startup_failure_leaves_old_descriptors_inert_and_keeps_children
                     held.close().await.unwrap();
                     assert!(!endpoint.is_present().await.unwrap());
 
+                    let WorkerRole::Standalone { child_environment } = &worker.role else {
+                        unreachable!("serve_with_gateway runs a standalone worker");
+                    };
                     let child = Command::new("bun")
                         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
                         .env_clear()
-                        .envs(worker.child_environment.iter().cloned())
+                        .envs(child_environment.iter().cloned())
                         .args([
                             "--eval",
                             r#"
