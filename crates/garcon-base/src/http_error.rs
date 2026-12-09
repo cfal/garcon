@@ -32,10 +32,13 @@ pub fn default_retryable_for_status(status: StatusCode) -> bool {
     status.as_u16() >= 500
 }
 
-/// Converts a status held as a number by an error type. A value outside the
-/// three-digit range cannot be sent, so it answers 500.
+/// Converts a status held as a number by an error type. A value outside
+/// 400..=599 is not an error status, so it answers 500.
 pub fn status_code(status: u16) -> StatusCode {
-    StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+    StatusCode::from_u16(status)
+        .ok()
+        .filter(|status| status.is_client_error() || status.is_server_error())
+        .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 pub fn json_error(
@@ -236,12 +239,14 @@ mod tests {
     }
 
     #[test]
-    fn answers_500_for_a_domain_status_that_http_cannot_send() {
-        assert_eq!(status_code(409), StatusCode::CONFLICT);
-        for status in [0, 99, 1000] {
+    fn answers_500_for_a_domain_status_outside_the_error_range() {
+        for status in [400, 409, 499, 503, 599] {
+            assert_eq!(status_code(status).as_u16(), status);
+        }
+        for status in [0, 99, 100, 101, 200, 204, 304, 399, 600, 999, 1000] {
             assert_eq!(status_code(status), StatusCode::INTERNAL_SERVER_ERROR);
         }
-        let domain = DomainError::new(ErrorCode::INTERNAL_ERROR, "Operation failed.", 0, false);
+        let domain = DomainError::new(ErrorCode::INTERNAL_ERROR, "Operation failed.", 204, false);
         let response = json_error_from_unknown(ErrorInput::Error(&domain), None, None, None);
         assert_eq!(response.status(), 500);
         assert_eq!(
