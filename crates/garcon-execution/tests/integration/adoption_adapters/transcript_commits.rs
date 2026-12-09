@@ -20,8 +20,8 @@ use tokio::{
 };
 
 use super::{
-    AgentDirectory, AgentRegistry, AgentRegistryOptions, AgentRuntimeRouterOptions, Effects,
-    IdleFacets, SourceDirectory, create_logger, install_unhandled_rejection_policy,
+    AgentDirectory, AgentRegistry, AgentRegistryOptions, AgentRuntimeRouterOptions,
+    DetachedFailures, Effects, IdleFacets, SourceDirectory, create_logger,
 };
 
 const CHAT: &str = "1767225600000000";
@@ -41,7 +41,7 @@ async fn an_abandoned_run_delivers_transcript_unavailable_to_failure_listeners()
         let registry = Rc::new(AgentRegistry::new(AgentRegistryOptions {
             runtime: AgentRuntimeRouterOptions {
                 registry: Rc::new(IdleFacets), directory: directory.clone(), ledger: Rc::new(IdleFacets),
-                unhandled_rejections: Rc::new(install_unhandled_rejection_policy(logger.clone())),
+                detached_failures: Rc::new(DetachedFailures::new(logger.clone())),
             }, directory, get_carry_over_revision: Rc::new(|_| String::new()), logger,
             ownership_transfer_pending: Rc::new(|_| false),
         }));
@@ -86,7 +86,7 @@ async fn committed_terminal_waits_for_transcript_fanout_and_command_result() {
         let registry = Rc::new(AgentRegistry::new(AgentRegistryOptions {
             runtime: AgentRuntimeRouterOptions {
                 registry: Rc::new(IdleFacets), directory: directory.clone(), ledger: Rc::new(IdleFacets),
-                unhandled_rejections: Rc::new(install_unhandled_rejection_policy(logger.clone())),
+                detached_failures: Rc::new(DetachedFailures::new(logger.clone())),
             }, directory, get_carry_over_revision: Rc::new(|_| String::new()), logger,
             ownership_transfer_pending: Rc::new(|_| false),
         }));

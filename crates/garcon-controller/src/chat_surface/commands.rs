@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use garcon_base::{KeyedLock, unhandled_rejection_policy::UnhandledRejectionPolicy};
+use garcon_base::{KeyedLock, detached_failures::DetachedFailures};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     carryover::transcript_store::CarryOverTranscriptStore,
@@ -113,7 +113,7 @@ pub(super) fn chat_clear_service(
     execution: &ExecutionHandles,
     ledger: Rc<TranscriptLedgerService>,
     ownership: Rc<AgentOwnershipJournal>,
-    unhandled_rejections: Rc<UnhandledRejectionPolicy>,
+    detached_failures: Rc<DetachedFailures>,
 ) -> Rc<TranscriptClearService> {
     let support = &execution.session_commands.support;
     Rc::new(TranscriptClearService::new(TranscriptClearOptions {
@@ -137,7 +137,7 @@ pub(super) fn chat_clear_service(
             move |chat| registry.reopen_transcript_producer(chat)
         }),
         chat_mutation_lock: support.chat_mutation_lock.clone(),
-        unhandled_rejections,
+        detached_failures,
     }))
 }
 
@@ -151,7 +151,7 @@ pub(super) struct ChatReloadOptions {
     pub registry: Rc<AgentRegistry>,
     pub coordinator: Rc<ChatExecutionCoordinator>,
     pub chat_mutation_lock: Rc<KeyedLock>,
-    pub unhandled_rejections: Rc<UnhandledRejectionPolicy>,
+    pub detached_failures: Rc<DetachedFailures>,
     pub clock: Rc<dyn Clock>,
 }
 
@@ -168,7 +168,7 @@ pub(super) fn chat_reload_handler(options: ChatReloadOptions) -> Rc<ChatReloadHa
                 TranscriptFrozenHistory::revision(options.carryover.as_ref(), segments, quarantine)
             }),
             chat_mutation_lock: options.chat_mutation_lock,
-            unhandled_rejections: options.unhandled_rejections,
+            detached_failures: options.detached_failures,
             clock: Some(options.clock),
         });
     Rc::new(ChatReloadHandler::new(

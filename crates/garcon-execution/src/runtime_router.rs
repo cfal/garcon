@@ -18,9 +18,9 @@ use std::{
 };
 
 use garcon_base::{
+    detached_failures::DetachedFailures,
     executor_disconnect::as_agent_call_error,
     log::{Logger, create_logger},
-    unhandled_rejection_policy::UnhandledRejectionPolicy,
 };
 use garcon_contract::{
     chat_command_contracts::PermissionDecisionPayload,
@@ -152,7 +152,7 @@ pub struct AgentRuntimeRouterOptions {
     pub registry: Rc<dyn RuntimeRouterChats>,
     pub directory: Rc<dyn RuntimeRouterIntegrations>,
     pub ledger: Rc<dyn RuntimeRouterLedger>,
-    pub unhandled_rejections: Rc<UnhandledRejectionPolicy>,
+    pub detached_failures: Rc<DetachedFailures>,
 }
 
 pub struct AgentRuntimeRouter {
@@ -323,7 +323,7 @@ impl AgentRuntimeRouter {
             return result;
         }
         // A dropped requester cannot strand the claim or change the delivery outcome.
-        let policy = self.options.unhandled_rejections.clone();
+        let policy = self.options.detached_failures.clone();
         let (done, result) = oneshot::channel();
         tokio::task::spawn_local(async move {
             if let Err(Err(error)) = done.send(operation.await) {

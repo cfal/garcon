@@ -12,11 +12,11 @@ use std::{collections::HashSet, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_base::{
+    detached_failures::DetachedFailures,
     keyed_lock::KeyedLock,
     log::{Logger, create_logger},
     reference_retention::RetainReferences,
     subscription::Subscription,
-    unhandled_rejection_policy::UnhandledRejectionPolicy,
 };
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
@@ -246,7 +246,7 @@ impl ExecutionFoundation {
     pub fn build_execution(
         &self,
         server_instance_id: String,
-        unhandled_rejections: Rc<UnhandledRejectionPolicy>,
+        detached_failures: Rc<DetachedFailures>,
         stores: ExecutionStores,
         runtime: ExecutionRuntimeBindings,
     ) -> ExecutionOperationResult<ExecutionRuntimeHandles> {
@@ -255,7 +255,7 @@ impl ExecutionFoundation {
                 registry: Rc::new(RouterChats(stores.chats.clone())),
                 directory: self.directory.clone(),
                 ledger: Rc::new(RuntimeTranscriptLedger(stores.ledger.clone())),
-                unhandled_rejections: unhandled_rejections.clone(),
+                detached_failures: detached_failures.clone(),
             },
             directory: self.directory.clone(),
             get_carry_over_revision: stores.get_carry_over_revision,
@@ -380,7 +380,7 @@ impl ExecutionFoundation {
                         transcript: stores.ledger.clone(),
                     }),
                     selection_admission_lock: selection_admission_lock.clone(),
-                    unhandled_rejections: unhandled_rejections.clone(),
+                    detached_failures: detached_failures.clone(),
                 },
             },
             Rc::new(SystemClock),
@@ -404,7 +404,7 @@ impl ExecutionFoundation {
                 chat_mutation_lock,
                 selection_admission_lock,
                 on_committed: runtime.on_settings_committed,
-                unhandled_rejections,
+                detached_failures,
             },
         ));
         let availability_tasks = tokio_util::task::TaskTracker::new();

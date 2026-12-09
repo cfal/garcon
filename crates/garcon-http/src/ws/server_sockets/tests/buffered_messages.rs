@@ -1,7 +1,5 @@
 use futures::future::LocalBoxFuture;
-use garcon_base::{
-    keyed_lock::KeyedLock, unhandled_rejection_policy::install_unhandled_rejection_policy,
-};
+use garcon_base::{detached_failures::DetachedFailures, keyed_lock::KeyedLock};
 use garcon_chats::{
     chat_processing_activity::{ChatProcessingActivity, RunningChatSource, TurnReservationSource},
     chat_transient_feed::ChatTransientFeedStore,
@@ -373,9 +371,9 @@ async fn chat_fixture(reloadable: bool, reload_hold: Option<ReloadHold>) -> Chat
                 }),
                 carryover_revision: Rc::new(|_, _| String::new()),
                 chat_mutation_lock: Rc::new(KeyedLock::default()),
-                unhandled_rejections: Rc::new(install_unhandled_rejection_policy(Rc::new(
-                    create_logger("same-read"),
-                ))),
+                detached_failures: Rc::new(DetachedFailures::new(Rc::new(create_logger(
+                    "same-read",
+                )))),
                 clock: None,
             },
         )),

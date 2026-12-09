@@ -5,8 +5,8 @@ use std::{path::Path, rc::Rc};
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_base::{
-    domain_error::DomainError, log::create_logger, subscription::Subscription,
-    unhandled_rejection_policy::install_unhandled_rejection_policy,
+    detached_failures::DetachedFailures, domain_error::DomainError, log::create_logger,
+    subscription::Subscription,
 };
 use garcon_chats::{
     carryover::{
@@ -150,7 +150,7 @@ impl Turns {
                 registry: ports,
                 directory: directory.clone(),
                 ledger: Rc::new(RuntimeTranscriptLedger(ledger.clone())),
-                unhandled_rejections: Rc::new(install_unhandled_rejection_policy(logger.clone())),
+                detached_failures: Rc::new(DetachedFailures::new(logger.clone())),
             },
             directory: directory.clone(),
             get_carry_over_revision: Rc::new(|_| "synthetic".into()),

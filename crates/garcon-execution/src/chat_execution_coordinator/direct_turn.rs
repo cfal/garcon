@@ -36,7 +36,7 @@ impl Drop for PendingControlReservation {
                 {
                     owner
                         .options
-                        .unhandled_rejections
+                        .detached_failures
                         .report(execution_error_input(error.as_ref()));
                 }
             });

@@ -4,6 +4,7 @@ pub mod abortable_wait;
 pub mod bounded_text_stream;
 pub mod chat_board_error;
 pub mod concurrency;
+pub mod detached_failures;
 pub mod domain_error;
 pub mod errors;
 pub mod event_loop;
@@ -39,7 +40,6 @@ pub mod terminal_framing;
 pub mod ticket_error;
 pub mod timer_resolution;
 pub mod tracked_tasks;
-pub mod unhandled_rejection_policy;
 pub mod user_shell;
 pub mod workspace_lease;
 

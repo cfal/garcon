@@ -254,7 +254,7 @@ to maintain a second implementation or to keep unobservable JS quirks.
 - Timers use `tokio::time`, so tests run with paused time.
 - Rust has no process-wide unhandled-rejection event. A task that nothing
   awaits reports its terminal error to
-  `garcon_base::unhandled_rejection_policy`; dropping its `JoinHandle`
+  `garcon_base::detached_failures`; dropping its `JoinHandle`
   reports nothing and never turns a failure into process termination. A task
   whose owner awaits the result propagates as usual and is not reported twice.
 - A write that must outlive its request (the original keeps running after

@@ -1,9 +1,6 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{
-    log::Logger, subscription::Subscription,
-    unhandled_rejection_policy::install_unhandled_rejection_policy,
-};
+use garcon_base::{detached_failures::DetachedFailures, log::Logger, subscription::Subscription};
 use garcon_execution::{
     generation_config_source::AgentGenerationSource, model_catalog_cache::ModelCatalogResponseCache,
 };
@@ -30,7 +27,7 @@ pub(super) fn create_model_catalog_cache(
 ) -> (Rc<ModelCatalogResponseCache>, [Subscription; 2]) {
     let response_cache = Rc::new(ModelCatalogResponseCache::new(
         clock,
-        Rc::new(install_unhandled_rejection_policy(logger)),
+        Rc::new(DetachedFailures::new(logger)),
     ));
     let availability = manager.on_availability_changed(Rc::new({
         let cache = Rc::downgrade(&response_cache);

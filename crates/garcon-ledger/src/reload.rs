@@ -2,11 +2,11 @@ use std::{error::Error, rc::Rc};
 
 use futures::future::LocalBoxFuture;
 use garcon_base::{
+    detached_failures::DetachedFailures,
     domain_error::DomainError,
     event_loop::EventLoopSteps,
     keyed_lock::KeyedLock,
     panic_containment::{PanicReport, contain_future},
-    unhandled_rejection_policy::UnhandledRejectionPolicy,
 };
 use garcon_contract::{
     error_codes::ErrorCode,
@@ -75,7 +75,7 @@ pub struct TranscriptReloadServiceOptions<C> {
     pub reopen_producer: Rc<ReopenProducer>,
     pub carryover_revision: Rc<CarryoverRevision<C>>,
     pub chat_mutation_lock: Rc<KeyedLock>,
-    pub unhandled_rejections: Rc<UnhandledRejectionPolicy>,
+    pub detached_failures: Rc<DetachedFailures>,
     pub clock: Option<Rc<dyn Clock>>,
 }
 
@@ -157,7 +157,7 @@ impl<C: 'static> TranscriptReloadService<C> {
                     )
                     .await?
             }),
-            Rc::clone(&self.options.unhandled_rejections),
+            Rc::clone(&self.options.detached_failures),
             &self.tasks,
         )
         .await

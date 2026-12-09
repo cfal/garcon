@@ -106,7 +106,7 @@ async fn cancelled_receipt(cause: &str, undelivered_read: bool) -> Value {
     let mut handles = foundation
         .build_execution(
             "fixture-instance".into(),
-            Rc::new(install_unhandled_rejection_policy(Rc::new(create_logger(
+            Rc::new(DetachedFailures::new(Rc::new(create_logger(
                 "claude-admission-test",
             )))),
             stores,
