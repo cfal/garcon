@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use crate::support::{RecordingLogger, publish_direct, recording_logger};
+use crate::support::{RecordingLogger, lines, publish_direct, recording_logger};
 use garcon_agent_opencode::compaction_routing::{
     OpenCodeCompactionPartRouteInput, adopt_open_code_compaction_part_route,
 };
@@ -201,12 +201,9 @@ fn same(resolved: Option<Route>, route: &Route) -> bool {
 }
 
 fn warnings(logger: &RecordingLogger) -> Vec<Value> {
-    logger
-        .lines
-        .borrow()
-        .iter()
+    lines(logger)
+        .into_iter()
         .filter(|line| line["level"] == "warn")
-        .cloned()
         .collect()
 }
 

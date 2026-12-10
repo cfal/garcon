@@ -5,7 +5,6 @@ use garcon_agents_common::execution::runtime_events::AgentRuntimeOperation;
 use garcon_contract::file_mention_context::FILE_CONTEXT_SEPARATOR;
 use garcon_interface::native_message_source::get_native_message_revision_source;
 use garcon_js::ManualClock;
-use indexmap::IndexMap;
 use tokio::sync::oneshot;
 
 use super::{
@@ -16,17 +15,9 @@ use super::{
     },
     *,
 };
+use garcon_test_doubles::RecordingLogger;
 
 mod long;
-
-struct Silent;
-
-impl AgentLogger for Silent {
-    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-}
 
 struct Responses {
     requests: RefCell<Vec<(OpenCodeRequest, Map<String, Value>)>>,
@@ -78,12 +69,12 @@ impl OpenCodeClient for Responses {
     }
 }
 
-fn options(signal: &AbortSignal) -> HistoryLoadOptions<'_> {
+fn options<'a>(signal: &'a AbortSignal, logger: &'a RecordingLogger) -> HistoryLoadOptions<'a> {
     HistoryLoadOptions {
         directory: Some("/repo/a"),
         signal,
         throw_on_error: true,
-        logger: &Silent,
+        logger,
         limit: None,
     }
 }
@@ -91,6 +82,7 @@ fn options(signal: &AbortSignal) -> HistoryLoadOptions<'_> {
 #[tokio::test]
 async fn validates_the_directory_before_reading_native_messages() {
     let signal = AbortSignal::new();
+    let logger = RecordingLogger::default();
     let client = Responses::new([OpenCodeSdkResult::success(
         json!({"directory": "/repo/b"}),
         200,
@@ -98,7 +90,7 @@ async fn validates_the_directory_before_reading_native_messages() {
     let failure = load_required_open_code_chat_messages(
         Some("session"),
         &client,
-        &options(&signal),
+        &options(&signal, &logger),
         ManualClock::new(0),
     )
     .await
@@ -118,6 +110,7 @@ async fn validates_the_directory_before_reading_native_messages() {
 
 async fn import_rejects_invalid_parts_before_retry() {
     let signal = AbortSignal::new();
+    let logger = RecordingLogger::default();
     let session = OpenCodeSdkResult::success(json!({"directory": "/repo/a/."}), 200);
     let invalid = [
         ("user", json!({})),
@@ -173,7 +166,7 @@ async fn import_rejects_invalid_parts_before_retry() {
         entries.flat_map(|messages| [session.clone(), OpenCodeSdkResult::success(messages, 200)]),
     );
     let reload = || async {
-        let options = options(&signal);
+        let options = options(&signal, &logger);
         let clock = ManualClock::new(0);
         load_required_open_code_chat_messages(Some("session"), &client, &options, clock).await
     };
@@ -209,10 +202,11 @@ async fn rejects_invalid_selected_parts_and_recognized_content_payloads_before_r
 
 async fn scoped_get_cancellation(response: ExecutorResult<OpenCodeSdkResult>) {
     let signal = AbortSignal::new();
+    let logger = RecordingLogger::default();
     let client = Responses::new([]);
     let (settle, pending) = oneshot::channel();
     client.pending.replace(Some(pending));
-    let options = options(&signal);
+    let options = options(&signal, &logger);
     let clock = ManualClock::new(0);
     let mut load = std::pin::pin!(load_required_open_code_chat_messages(
         Some("session-1"),
@@ -267,13 +261,14 @@ async fn best_effort_load(
     directory: Option<&str>,
 ) -> Vec<NativeSourced<ChatMessage>> {
     let signal = AbortSignal::new();
+    let logger = RecordingLogger::default();
     let raw = fetch_open_code_stored_messages(
         id,
         client,
         &HistoryLoadOptions {
             directory,
             throw_on_error: false,
-            ..options(&signal)
+            ..options(&signal, &logger)
         },
     )
     .await
@@ -365,7 +360,7 @@ async fn carries_stable_part_and_message_identities_identically_for_stored_and_l
                 properties: Some(Map::from_iter([("part".into(), part)])),
             },
             &turn,
-            &Silent,
+            &RecordingLogger::default(),
             &clock,
         )
         .unwrap()

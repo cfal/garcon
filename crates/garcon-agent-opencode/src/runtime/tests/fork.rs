@@ -7,6 +7,7 @@ use tokio::{
 };
 
 use super::{super::super::endpoint_coordinator::OpenCodeForkOptions, *};
+use garcon_test_doubles::RecordingLogger;
 
 const SOURCE: &str = "source-session";
 const CHILD: &str = "forked-session";
@@ -77,39 +78,6 @@ fn assert_fork_failure(failure: Box<dyn Error>, expected: &str) -> AgentIntegrat
     assert!(failure.retryable);
     assert_eq!(failure.message, expected);
     failure
-}
-
-type Warning = (String, Option<IndexMap<String, Opaque>>);
-
-#[derive(Default)]
-struct Warnings(RefCell<Vec<Warning>>);
-
-impl AgentLogger for Warnings {
-    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.0
-            .borrow_mut()
-            .push((message.to_owned(), fields.cloned()));
-    }
-    fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-}
-
-impl Warnings {
-    fn assert_abandoned_cleanup(&self, pending: u32, retained: u32, timeout_ms: u32) {
-        let warnings = self.0.borrow();
-        let mut cleanup = warnings
-            .iter()
-            .filter(|(message, _)| message == "OpenCode shutdown abandoned native session cleanup");
-        let (_, fields) = cleanup
-            .next()
-            .expect("shutdown should warn about abandoned cleanup");
-        assert_eq!(
-            json!(fields),
-            json!({"pendingOperations":pending, "retainedDeletions":retained, "timeoutMs":timeout_ms})
-        );
-        assert!(cleanup.next().is_none());
-    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -230,7 +198,7 @@ async fn bounds_shutdown_when_a_native_fork_never_produces_a_child_id() {
     LocalSet::new()
         .run_until(async {
             let mut endpoint = ScriptedEndpoint::new();
-            let warnings = Rc::new(Warnings::default());
+            let warnings = Rc::new(RecordingLogger::default());
             let runtime = runtime_with_options(
                 &[&endpoint.instance],
                 OpenCodeRuntimeOptions {
@@ -259,7 +227,7 @@ async fn warns_when_shutdown_loses_a_retained_child_deletion_after_fast_cleanup_
     LocalSet::new()
         .run_until(async {
             let mut endpoint = ScriptedEndpoint::new();
-            let warnings = Rc::new(Warnings::default());
+            let warnings = Rc::new(RecordingLogger::default());
             let runtime = runtime_with_options(
                 &[&endpoint.instance],
                 OpenCodeRuntimeOptions {
@@ -289,7 +257,7 @@ async fn bounds_shutdown_around_an_explicit_child_deletion_still_in_flight() {
     LocalSet::new()
         .run_until(async {
             let mut endpoint = ScriptedEndpoint::new();
-            let warnings = Rc::new(Warnings::default());
+            let warnings = Rc::new(RecordingLogger::default());
             let runtime = runtime_with_options(
                 &[&endpoint.instance],
                 OpenCodeRuntimeOptions {
@@ -688,4 +656,25 @@ async fn retains_an_explicit_fork_discard_and_replays_it_on_a_replacement_endpoi
             assert!(second.requests.try_recv().is_err());
         })
         .await;
+}
+
+trait AbandonedCleanup {
+    fn assert_abandoned_cleanup(&self, pending: u32, retained: u32, timeout_ms: u32);
+}
+
+impl AbandonedCleanup for RecordingLogger {
+    fn assert_abandoned_cleanup(&self, pending: u32, retained: u32, timeout_ms: u32) {
+        let warnings = self.warnings();
+        let mut cleanup = warnings
+            .iter()
+            .filter(|(message, _)| message == "OpenCode shutdown abandoned native session cleanup");
+        let (_, fields) = cleanup
+            .next()
+            .expect("shutdown should warn about abandoned cleanup");
+        assert_eq!(
+            fields,
+            &json!({"pendingOperations": f64::from(pending), "retainedDeletions": f64::from(retained), "timeoutMs": f64::from(timeout_ms)})
+        );
+        assert!(cleanup.next().is_none());
+    }
 }

@@ -8,41 +8,11 @@ use super::{
     },
     *,
 };
+use garcon_test_doubles::{LogLevel, RecordingLogger};
 
 const SESSION: &str = "new-session";
 const SECOND_SESSION: &str = "second-session";
 const LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
-
-#[derive(Default)]
-struct Log(RefCell<Vec<(String, Value)>>);
-
-impl Log {
-    fn entries(&self, message: &str) -> Vec<Value> {
-        self.0
-            .borrow()
-            .iter()
-            .filter(|(logged, _)| logged == message)
-            .map(|(_, fields)| fields.clone())
-            .collect()
-    }
-
-    fn record(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.0
-            .borrow_mut()
-            .push((message.to_owned(), serde_json::to_value(fields).unwrap()));
-    }
-}
-
-impl AgentLogger for Log {
-    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record(message, fields);
-    }
-    fn error(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record(message, fields);
-    }
-}
 
 type Events = Rc<RefCell<Vec<AgentRuntimeEvent>>>;
 
@@ -102,7 +72,7 @@ async fn a_steerable_listener_panic_keeps_the_shared_reader_serving_every_chat()
     LocalSet::new()
         .run_until(async {
             let mut instance = InstanceFixture::new(true);
-            let log = Rc::new(Log::default());
+            let log = Rc::new(RecordingLogger::default());
             let runtime = runtime_with_options(
                 &[&instance],
                 OpenCodeRuntimeOptions {
@@ -172,7 +142,7 @@ async fn a_reader_panic_retires_the_instance_fails_its_turn_once_and_respawns_on
         .run_until(async {
             let mut first = InstanceFixture::new(true);
             let mut replacement = InstanceFixture::new(true);
-            let log = Rc::new(Log::default());
+            let log = Rc::new(RecordingLogger::default());
             let runtime = runtime_with_options(
                 &[&first, &replacement],
                 OpenCodeRuntimeOptions {
@@ -488,7 +458,7 @@ async fn a_terminal_deferred_during_a_failed_abort_is_delivered() {
     LocalSet::new()
         .run_until(async {
             let mut instance = InstanceFixture::new(true);
-            let log = Rc::new(Log::default());
+            let log = Rc::new(RecordingLogger::default());
             let runtime = runtime_with_options(
                 &[&instance],
                 OpenCodeRuntimeOptions {
@@ -605,4 +575,20 @@ async fn a_logger_panic_on_a_rejected_abort_still_delivers_the_deferred_terminal
             runtime.shutdown().await;
         })
         .await;
+}
+
+trait Logged {
+    fn entries(&self, message: &str) -> Vec<Value>;
+}
+
+impl Logged for RecordingLogger {
+    fn entries(&self, message: &str) -> Vec<Value> {
+        self.calls()
+            .into_iter()
+            .filter(|(level, logged, _)| {
+                matches!(level, LogLevel::Warn | LogLevel::Error) && logged == message
+            })
+            .map(|(_, _, fields)| fields)
+            .collect()
+    }
 }

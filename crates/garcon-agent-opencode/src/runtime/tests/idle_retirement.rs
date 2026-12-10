@@ -7,6 +7,7 @@ use super::{
     abort::{Published, assistant_event, completion, connect, prompt_part, response, stream_for},
     *,
 };
+use garcon_test_doubles::{LogLevel, RecordingLogger};
 
 const SESSION: &str = "new-session";
 const ABORTED: Option<(&str, &str)> = Some(("MessageAbortedError", "Aborted"));
@@ -369,30 +370,12 @@ async fn retains_a_settled_session_until_its_pending_steering_revert_is_applied(
         .await;
 }
 
-#[derive(Default)]
-struct RetirementLog(RefCell<Vec<String>>);
-
-impl AgentLogger for RetirementLog {
-    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn error(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        let traced = fields.is_some_and(|fields| fields.contains_key("backtrace"));
-        let entry = if traced {
-            message.to_owned()
-        } else {
-            format!("{message} (without a backtrace)")
-        };
-        self.0.borrow_mut().push(entry);
-    }
-}
-
 #[tokio::test(start_paused = true)]
 async fn a_panicking_retirement_check_is_logged_and_the_next_tick_still_retires() {
     LocalSet::new()
         .run_until(async {
             let mut endpoint = ScriptedEndpoint::new();
-            let log = Rc::new(RetirementLog::default());
+            let log = Rc::new(RecordingLogger::default());
             let clock = Rc::new(ManualClock::new(0));
             let runtime = runtime_with_options(
                 &[&endpoint.instance],
@@ -416,7 +399,10 @@ async fn a_panicking_retirement_check_is_logged_and_the_next_tick_still_retires(
                 idle.check_at(30_000).await;
             }
             assert_eq!(endpoint.instance.closed.get(), 0);
-            assert_eq!(*log.0.borrow(), ["OpenCode idle retirement check panicked"]);
+            assert_eq!(
+                error_entries(&log),
+                ["OpenCode idle retirement check panicked"]
+            );
             idle.check_at(35_000).await;
             assert_eq!(endpoint.instance.closed.get(), 1);
             idle.runtime.shutdown().await;
@@ -439,4 +425,19 @@ async fn a_panic_after_a_retirement_check_settles_does_not_stop_later_ticks() {
             idle.runtime.shutdown().await;
         })
         .await;
+}
+
+fn error_entries(logger: &RecordingLogger) -> Vec<String> {
+    logger
+        .calls()
+        .into_iter()
+        .filter(|(level, _, _)| *level == LogLevel::Error)
+        .map(|(_, message, fields)| {
+            if fields.get("backtrace").is_some() {
+                message
+            } else {
+                format!("{message} (without a backtrace)")
+            }
+        })
+        .collect()
 }

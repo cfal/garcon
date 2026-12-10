@@ -10,6 +10,7 @@ use crate::{
     sdk_client::{OpenCodeEnvelopes, OpenCodeRequest},
     sdk_result::OpenCodeSdkResult,
 };
+use garcon_test_doubles::{LogLevel, RecordingLogger};
 
 struct FakeClient(RefCell<Option<mpsc::UnboundedReceiver<Value>>>);
 
@@ -41,33 +42,6 @@ impl OpenCodeClient for FakeClient {
 
     fn supports_move_session(&self) -> bool {
         false
-    }
-}
-
-struct Logger;
-
-impl AgentLogger for Logger {
-    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-}
-
-#[derive(Default)]
-struct Errors(RefCell<Vec<String>>);
-
-impl AgentLogger for Errors {
-    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn error(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        let traced = fields.is_some_and(|fields| fields.contains_key("backtrace"));
-        let entry = if traced {
-            message.to_owned()
-        } else {
-            format!("{message} (without a backtrace)")
-        };
-        self.0.borrow_mut().push(entry);
     }
 }
 
@@ -159,7 +133,7 @@ fn options(host: &Rc<Host>) -> OpenCodeGlobalEventListenerOptions {
         request_timeout: Duration::from_secs(1),
         heartbeat_timeout: Duration::from_secs(1),
         retry_delay: Duration::from_secs(1),
-        logger: Rc::new(Logger),
+        logger: Rc::new(RecordingLogger::default()),
         host: Rc::downgrade(host) as Weak<dyn OpenCodeGlobalEventListenerHost>,
     }
 }
@@ -387,7 +361,7 @@ async fn a_panicking_event_dispatch_is_logged_and_the_stream_keeps_delivering() 
     LocalSet::new()
         .run_until(async {
             let (client, provider) = stream();
-            let errors = Rc::new(Errors::default());
+            let errors = Rc::new(RecordingLogger::default());
             let (handled, mut received) = mpsc::unbounded_channel();
             let retirements = Rc::new(Cell::new(0));
             let failures = Rc::new(Cell::new(0));
@@ -420,7 +394,7 @@ async fn a_panicking_event_dispatch_is_logged_and_the_stream_keeps_delivering() 
                 .expect("poisoned event");
             provider.send(event("test.after")).expect("next event");
             assert_eq!(received.recv().await.as_deref(), Some("test.after"));
-            assert_eq!(*errors.0.borrow(), ["OpenCode event handler panicked"]);
+            assert_eq!(error_entries(&errors), ["OpenCode event handler panicked"]);
             let waiter = listener.wait_for_event(Rc::new(|event| event.kind == "test.later"), None);
             provider.send(event("test.later")).expect("later event");
             assert_eq!(
@@ -443,7 +417,7 @@ async fn a_reader_panic_retires_its_instance_once_and_restarts_on_the_next_deman
             let (first, first_provider) = stream();
             let (replacement, replacement_provider) = stream();
             let clients = RefCell::new(vec![replacement, first]);
-            let errors = Rc::new(Errors::default());
+            let errors = Rc::new(RecordingLogger::default());
             let (handled, mut received) = mpsc::unbounded_channel();
             let (retired, mut retirements) = mpsc::unbounded_channel();
             let failures = Rc::new(Cell::new(0));
@@ -497,7 +471,7 @@ async fn a_reader_panic_retires_its_instance_once_and_restarts_on_the_next_deman
                 "OpenCode event listener closed"
             );
             assert_eq!(
-                *errors.0.borrow(),
+                error_entries(&errors),
                 ["OpenCode event stream reader panicked; retiring the instance"]
             );
 
@@ -629,4 +603,19 @@ async fn a_reader_dropped_before_its_first_poll_releases_its_generation() {
     );
     assert_eq!(retirements.get(), 1);
     assert!(!listener.state.borrow().started);
+}
+
+fn error_entries(logger: &RecordingLogger) -> Vec<String> {
+    logger
+        .calls()
+        .into_iter()
+        .filter(|(level, _, _)| *level == LogLevel::Error)
+        .map(|(_, message, fields)| {
+            if fields.get("backtrace").is_some() {
+                message
+            } else {
+                format!("{message} (without a backtrace)")
+            }
+        })
+        .collect()
 }

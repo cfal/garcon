@@ -1,21 +1,9 @@
-use garcon_js::json::Opaque;
 use tokio::task::LocalSet;
 
 use super::*;
 use crate::errors::shared_error;
 use crate::sdk_client::OpenCodeSdkClient;
-
-#[derive(Default)]
-struct Logger(RefCell<Vec<String>>);
-
-impl AgentLogger for Logger {
-    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, message: &str, _: Option<&IndexMap<String, Opaque>>) {
-        self.0.borrow_mut().push(message.to_owned());
-    }
-    fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-}
+use garcon_test_doubles::RecordingLogger;
 
 fn instance() -> Rc<OpenCodeInstance> {
     Rc::new(OpenCodeInstance {
@@ -28,7 +16,7 @@ fn instance() -> Rc<OpenCodeInstance> {
 
 fn coordinator(
     ensure_unlocked: EnsureUnlocked,
-    logger: Rc<Logger>,
+    logger: Rc<RecordingLogger>,
 ) -> Rc<OpenCodeEndpointCoordinator> {
     OpenCodeEndpointCoordinator::new(OpenCodeEndpointCoordinatorOptions {
         assert_available: Rc::new(|| Box::pin(std::future::ready(Ok(())))),
@@ -286,7 +274,7 @@ async fn a_cancelled_fork_uses_the_original_client_to_remove_the_late_created_se
 async fn shutdown_grace_does_not_cancel_protected_native_cleanup() {
     LocalSet::new()
         .run_until(async {
-            let logger = Rc::<Logger>::default();
+            let logger = Rc::<RecordingLogger>::default();
             let coordinator = coordinator(immediately_ready(instance()), logger.clone());
             let (release, released) = oneshot::channel::<()>();
             let (cleaned, cleanup) = oneshot::channel::<()>();
@@ -300,7 +288,7 @@ async fn shutdown_grace_does_not_cancel_protected_native_cleanup() {
                 .wait_for_protected_native_work(Duration::from_millis(50), || 0)
                 .await;
             assert_eq!(
-                *logger.0.borrow(),
+                warning_messages(&logger),
                 ["OpenCode shutdown abandoned native session cleanup"]
             );
             release
@@ -310,7 +298,15 @@ async fn shutdown_grace_does_not_cancel_protected_native_cleanup() {
             coordinator
                 .wait_for_protected_native_work(Duration::from_millis(50), || 0)
                 .await;
-            assert_eq!(logger.0.borrow().len(), 1);
+            assert_eq!(logger.warnings().len(), 1);
         })
         .await;
+}
+
+fn warning_messages(logger: &RecordingLogger) -> Vec<String> {
+    logger
+        .warnings()
+        .into_iter()
+        .map(|(message, _)| message)
+        .collect()
 }

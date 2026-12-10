@@ -38,6 +38,7 @@ use garcon_interface::{
     services::{AgentCatalogRequest, AgentSingleQueryRequest},
     testing::{AgentIntegrationConformanceOptions, run_agent_integration_conformance},
 };
+use garcon_test_doubles::RecordingLogger;
 use garcon_test_doubles::conformance_host;
 use serde_json::{Value, json};
 use tokio::{
@@ -607,29 +608,6 @@ async fn rejects_explicit_generic_one_shot_effort_before_opening_acp_transport()
 
 #[tokio::test]
 async fn cli_discovery_outputs_match_bun_against_the_same_real_process() {
-    use garcon_interface::host::AgentLogger;
-    use garcon_js::json::Opaque;
-    use indexmap::IndexMap;
-    use std::cell::RefCell;
-    type Fields = IndexMap<String, Opaque>;
-
-    #[derive(Default)]
-    struct Warnings(RefCell<Vec<String>>);
-
-    impl AgentLogger for Warnings {
-        fn debug(&self, _: &str, _: Option<&Fields>) {}
-        fn info(&self, _: &str, _: Option<&Fields>) {}
-        fn error(&self, _: &str, _: Option<&Fields>) {}
-        fn warn(&self, _: &str, fields: Option<&Fields>) {
-            if let Some(error) = fields
-                .and_then(|fields| fields.get("error"))
-                .and_then(|error| error.as_str())
-            {
-                self.0.borrow_mut().push(error.into());
-            }
-        }
-    }
-
     bounded(async {
         let peer = Peer::new();
         for failing in [false, true] {
@@ -644,13 +622,13 @@ async fn cli_discovery_outputs_match_bun_against_the_same_real_process() {
                 r#"{"auth":{"authenticated":true,"canReauth":false,"label":"dev@example.test","source":"cli"},"models":[{"value":"gpt-5.5-extra-high","label":"GPT-5.5 Extra High","supportsImages":false},{"value":"auto","label":"Auto","supportsImages":false}],"warnings":[]}"#
             };
             let config = CursorConfig::new(peer.environment(None));
-            let warnings = Warnings::default();
+            let warnings = RecordingLogger::default();
             let auth = garcon_agent_cursor::cursor_auth::get_cursor_auth_status(&config)
                 .await
                 .unwrap();
             let models =
                 garcon_agent_cursor::cursor_models::get_cursor_models(&config, &warnings).await;
-            let actual = json!({"auth":auth,"models":models,"warnings":warnings.0.into_inner()});
+            let actual = json!({"auth":auth,"models":models,"warnings":warning_errors(&warnings)});
             assert_eq!(
                 serde_json::to_string(&actual).unwrap(),
                 expected
@@ -848,4 +826,12 @@ async fn rejects_image_input_before_spawning_the_cli() {
         runtime.shutdown().await.unwrap();
     })
     .await;
+}
+
+fn warning_errors(logger: &RecordingLogger) -> Vec<String> {
+    logger
+        .warnings()
+        .into_iter()
+        .filter_map(|(_, fields)| fields["error"].as_str().map(str::to_owned))
+        .collect()
 }

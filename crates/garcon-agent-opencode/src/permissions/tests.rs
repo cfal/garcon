@@ -1,13 +1,10 @@
 use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, RuntimePermissionResponse, runtime_operation,
 };
-use garcon_interface::{
-    host::AgentLogger,
-    producer::{
-        AgentProviderPermissionLifecycle, AgentRequestedPermission, AgentTerminalPermission,
-    },
+use garcon_interface::producer::{
+    AgentProviderPermissionLifecycle, AgentRequestedPermission, AgentTerminalPermission,
 };
-use garcon_js::{ManualClock, json::Opaque};
+use garcon_js::ManualClock;
 use tokio::{sync::mpsc, task::LocalSet};
 
 use super::*;
@@ -16,15 +13,7 @@ use crate::{
     sdk_client::OpenCodeSdkClient, sdk_result::OpenCodeSdkResult,
     turn_events::create_open_code_turn_context,
 };
-
-struct Logger;
-
-impl AgentLogger for Logger {
-    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-}
+use garcon_test_doubles::RecordingLogger;
 
 struct Fixture {
     controller: Rc<OpenCodeDecisionController>,
@@ -46,7 +35,7 @@ fn fixture_with(
     let published = Rc::new(RefCell::new(Vec::new()));
     let (send, requests) = mpsc::unbounded_channel();
     let client: Rc<dyn OpenCodeClient> = Rc::new(OpenCodeSdkClient::new("http://127.0.0.1:9911"));
-    let logger = Rc::new(Logger);
+    let logger = Rc::new(RecordingLogger::default());
     let routes = OpenCodeOperationRoutes::new(logger.clone());
     let turn = create_open_code_turn_context(
         runtime_operation("run".to_owned(), Rc::new(|_| {})),

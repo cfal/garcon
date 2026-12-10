@@ -8,7 +8,8 @@ use garcon_agent_opencode::turn_events::{
 use garcon_agents_common::execution::runtime_events::{AgentRuntimeEvent, AgentRuntimeOperation};
 use garcon_contract::chat_modes::{PermissionMode, is_permission_mode};
 use garcon_contract::chat_types::ToolUseChatMessage;
-use garcon_interface::host::AgentLogger;
+use garcon_test_doubles::LogLevel;
+pub use garcon_test_doubles::RecordingLogger;
 use indexmap::{IndexMap, IndexSet};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -18,52 +19,6 @@ pub const FIXED_NOW: i64 = 1_700_000_000_012;
 pub const ORACLE_PROMPT_PART_ID: &str = "prt_oracle";
 
 pub type Published = Rc<RefCell<Vec<Value>>>;
-
-#[derive(Default)]
-pub struct RecordingLogger {
-    pub lines: RefCell<Vec<Value>>,
-}
-
-impl AgentLogger for RecordingLogger {
-    fn debug(&self, message: &str, fields: Option<&IndexMap<String, garcon_js::json::Opaque>>) {
-        self.record("debug", message, fields);
-    }
-
-    fn info(&self, message: &str, fields: Option<&IndexMap<String, garcon_js::json::Opaque>>) {
-        self.record("info", message, fields);
-    }
-
-    fn warn(&self, message: &str, fields: Option<&IndexMap<String, garcon_js::json::Opaque>>) {
-        self.record("warn", message, fields);
-    }
-
-    fn error(&self, message: &str, fields: Option<&IndexMap<String, garcon_js::json::Opaque>>) {
-        self.record("error", message, fields);
-    }
-}
-
-impl RecordingLogger {
-    fn record(
-        &self,
-        level: &str,
-        message: &str,
-        fields: Option<&IndexMap<String, garcon_js::json::Opaque>>,
-    ) {
-        let fields = fields.map(|fields| {
-            Value::Object(
-                fields
-                    .iter()
-                    .map(|(key, value)| (key.clone(), value.as_value().clone()))
-                    .collect(),
-            )
-        });
-        self.lines.borrow_mut().push(serde_json::json!({
-            "level": level,
-            "message": message,
-            "fields": fields,
-        }));
-    }
-}
 
 pub fn publish_direct(operation: &AgentRuntimeOperation, event: AgentRuntimeEvent) {
     (operation.publish)(event);
@@ -403,4 +358,20 @@ pub fn snapshot_session(session: &OpenCodeSession) -> Value {
         "pendingSteeringRevertMessageId": data.pending_steering_revert_message_id,
         "turn": snapshot_turn(&data.turn),
     })
+}
+
+pub fn lines(logger: &RecordingLogger) -> Vec<Value> {
+    logger
+        .calls()
+        .into_iter()
+        .map(|(level, message, fields)| {
+            let level = match level {
+                LogLevel::Debug => "debug",
+                LogLevel::Info => "info",
+                LogLevel::Warn => "warn",
+                LogLevel::Error => "error",
+            };
+            serde_json::json!({"level": level, "message": message, "fields": fields})
+        })
+        .collect()
 }

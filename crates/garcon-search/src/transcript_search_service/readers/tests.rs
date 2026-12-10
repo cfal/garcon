@@ -1,14 +1,15 @@
 use tokio::{task::LocalSet, time::timeout};
 
 use super::*;
-use crate::transcript_search_service::tests::{Logs, directory, eventually, service};
+use crate::transcript_search_service::tests::{directory, eventually, service};
+use garcon_test_doubles::RecordingLogger;
 
 #[tokio::test]
 async fn two_readers_and_four_waiters_bound_admission_and_cancellation_is_lane_local() {
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let service = service(dir.path(), Rc::new(Logs::default()));
+            let service = service(dir.path(), Rc::new(RecordingLogger::default()));
             let live = CancellationToken::new();
             service.enable(&live).await.unwrap();
             let first = service.acquire(None, &live).await.unwrap();

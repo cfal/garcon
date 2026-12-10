@@ -23,13 +23,14 @@ use crate::{
     transcript_search_service::{
         SearchFrameSource, TranscriptSearchServiceOptions, TranscriptSearchSyncFrame,
         TranscriptSearchSyncRequest,
-        tests::{Logs, directory, eventually, row, service, sync_request},
+        tests::{directory, eventually, row, service, sync_request},
     },
     worker_protocol::WorkerFailure,
     worker_supervisor::{Command, SearchWorker, WorkerSlot},
 };
 
 use super::*;
+use garcon_test_doubles::RecordingLogger;
 
 type IndexerCommand = Command<IndexerRequest, IndexerEvent>;
 
@@ -143,7 +144,7 @@ fn held_count_service(
     Rc<TranscriptSearchService>,
     mpsc::UnboundedReceiver<IndexerCommand>,
 ) {
-    let mut service = service(path, Rc::new(Logs::default()));
+    let mut service = service(path, Rc::new(RecordingLogger::default()));
     let (sender, held) = mpsc::unbounded_channel();
     RETRY_REPLIES.with(|slot| slot.replace(Some(sender)));
     Rc::get_mut(&mut service).unwrap().indexer = WorkerSlot::new(
@@ -288,7 +289,7 @@ async fn run_publication_schedule(sample: bool, stage: &Cell<&'static str>) {
     let service = TranscriptSearchService::with_clock(
         TranscriptSearchServiceOptions {
             workspace_directory: dir.path().into(),
-            logger: Rc::new(Logs::default()),
+            logger: Rc::new(RecordingLogger::default()),
             reader_request_timeout: None,
         },
         clock.clone(),
@@ -453,7 +454,7 @@ async fn inline_count_snapshot_includes_progress_before_first_row() {
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let service = service(dir.path(), Rc::new(Logs::default()));
+            let service = service(dir.path(), Rc::new(RecordingLogger::default()));
             service.enable(&CancellationToken::new()).await.unwrap();
             eventually(|| service.status().phase == TranscriptSearchPhase::Degraded).await;
             INLINE_COUNTS.with(|counts| {
@@ -723,7 +724,7 @@ async fn empty_resync_publishes_startup_phases_when_worker_replies_arrive_togeth
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let mut service = service(dir.path(), Rc::new(Logs::default()));
+            let mut service = service(dir.path(), Rc::new(RecordingLogger::default()));
             let (sender, mut held) = mpsc::unbounded_channel();
             STARTUP_REPLIES.with(|slot| slot.replace(Some(sender)));
             Rc::get_mut(&mut service).unwrap().indexer = WorkerSlot::new(
@@ -915,7 +916,7 @@ async fn a_panicking_status_listener_does_not_starve_later_listeners() {
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let service = service(dir.path(), Rc::new(Logs::default()));
+            let service = service(dir.path(), Rc::new(RecordingLogger::default()));
             let _failing =
                 service.on_status_changed(Rc::new(|_| panic!("Synthetic status listener panic")));
             let phases = Rc::new(RefCell::new(Vec::new()));
@@ -972,7 +973,7 @@ fn unanswered_snapshots(epoch: u64) -> io::Result<IndexerWorker> {
 #[tokio::test]
 async fn a_dropped_status_refresh_releases_active() {
     let dir = directory();
-    let mut service = service(dir.path(), Rc::new(Logs::default()));
+    let mut service = service(dir.path(), Rc::new(RecordingLogger::default()));
     Rc::get_mut(&mut service).unwrap().indexer = WorkerSlot::new(
         unanswered_snapshots,
         IndexerRequest::Open,
