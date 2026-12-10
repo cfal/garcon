@@ -3,7 +3,7 @@ use std::{path::PathBuf, rc::Rc};
 use futures::future::LocalBoxFuture;
 use garcon_base::panic_containment::contain_future;
 
-use crate::{blocking_store::CloseOutcome, sqlite_operations::LedgerResult};
+use crate::{blocking_store::CloseOutcome, errors::LedgerError, sqlite_operations::LedgerResult};
 
 use super::{LedgerKey, TranscriptLedgerStore, residency::CheckoutReason};
 
@@ -11,7 +11,6 @@ use super::{LedgerKey, TranscriptLedgerStore, residency::CheckoutReason};
 pub(crate) enum MigrationCustodyEffect {
     Unchanged,
     Replaced,
-    AuthorityChanged,
 }
 
 pub(crate) type CustodyWork<T> =
@@ -65,6 +64,18 @@ impl TranscriptLedgerStore {
                     }
                     None => None,
                 };
+                if opener.holds_failed_close(&key) {
+                    store.finish_migration_custody(
+                        &ticket,
+                        closed,
+                        MigrationCustodyEffect::Unchanged,
+                    )?;
+                    return Err(LedgerError::Fenced {
+                        chat_id: key.chat_id().into(),
+                        cause: "Ledger opener still holds a connection that failed to close".into(),
+                    }
+                    .into());
+                }
                 match contain_future("ledger.migration.custody", work()).await {
                     Ok((value, effect)) => {
                         store.finish_migration_custody(&ticket, closed, effect)?;

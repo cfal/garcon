@@ -1,4 +1,10 @@
-use std::{cell::Cell, error::Error, future::Future, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    error::Error,
+    future::Future,
+    rc::Rc,
+    time::Duration,
+};
 
 use garcon_base::persistence::Persistence;
 use garcon_base::{
@@ -60,7 +66,6 @@ pub(super) struct ControllerResources {
     pub shutdown_timeout: Option<Duration>,
     pub shutdown_phases: Option<super::ShutdownPhases>,
     pub(super) ledger_retirement: Option<LedgerRetirement>,
-    pub(super) ledger_migration: Option<Rc<LedgerMigration>>,
     #[cfg(test)]
     pub test: super::ControllerTestHooks,
     pub(super) timer_resolution: Option<Rc<HighResolutionTimerGuard>>,
@@ -84,10 +89,12 @@ pub(super) enum SearchIndexNotReleased {
 pub(super) struct LedgerRetirement {
     request: oneshot::Sender<()>,
     task: JoinHandle<Result<(), Box<dyn Error>>>,
+    migration: Rc<RefCell<Option<Rc<LedgerMigration>>>>,
 }
 
 struct LedgerCustody {
     ledger: Rc<TranscriptLedgerService>,
+    migration: Rc<RefCell<Option<Rc<LedgerMigration>>>>,
     lease: Rc<ControllerLease>,
     drained: bool,
     _timer_resolution: Option<Rc<HighResolutionTimerGuard>>,
@@ -107,8 +114,10 @@ impl LedgerRetirement {
         lease: Rc<ControllerLease>,
         timer_resolution: Option<Rc<HighResolutionTimerGuard>>,
     ) -> Self {
+        let migration = Rc::new(RefCell::new(None));
         let mut custody = LedgerCustody {
             ledger,
+            migration: migration.clone(),
             lease,
             drained: false,
             _timer_resolution: timer_resolution,
@@ -122,7 +131,15 @@ impl LedgerRetirement {
             }
             custody.drain().await
         });
-        Self { request, task }
+        Self {
+            request,
+            task,
+            migration,
+        }
+    }
+
+    pub(super) fn attach_migration(&self, migration: Rc<LedgerMigration>) {
+        *self.migration.borrow_mut() = Some(migration);
     }
 
     async fn finish(self) -> Result<(), Box<dyn Error>> {
@@ -135,6 +152,10 @@ impl LedgerRetirement {
 
 impl LedgerCustody {
     async fn drain(&mut self) -> Result<(), Box<dyn Error>> {
+        let migration = self.migration.borrow_mut().take();
+        if let Some(migration) = migration {
+            migration.close().await;
+        }
         self.ledger
             .drain_managed_for_shutdown()
             .await
@@ -481,10 +502,6 @@ impl ControllerResources {
         if let Some(tickets) = self.tickets.take() {
             tickets.close().await;
             sequence.closed("tickets");
-        }
-        if let Some(migration) = self.ledger_migration.take() {
-            migration.close().await;
-            closed!("ledger migration");
         }
         if let Some(retirement) = self.ledger_retirement.take() {
             retirement.finish().await?;

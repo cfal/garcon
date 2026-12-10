@@ -16,6 +16,7 @@ const PACING_SLICE: Duration = Duration::from_millis(20);
 pub struct BuildControl {
     cancelled: AtomicBool,
     unpaced: AtomicBool,
+    paused: AtomicBool,
     duty_cycle_percent: u32,
     interrupts: Mutex<Vec<InterruptHandle>>,
 }
@@ -25,6 +26,7 @@ impl BuildControl {
         Self {
             cancelled: AtomicBool::new(false),
             unpaced: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
             duty_cycle_percent: duty_cycle_percent.clamp(1, 100),
             interrupts: Mutex::default(),
         }
@@ -48,6 +50,14 @@ impl BuildControl {
 
     pub fn hurry(&self) {
         self.unpaced.store(true, Ordering::Release);
+    }
+
+    pub fn is_hurried(&self) -> bool {
+        self.unpaced.load(Ordering::Acquire)
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::Release);
     }
 
     pub fn check(&self) -> Result<(), MigrationFailure> {
@@ -81,17 +91,24 @@ impl BuildControl {
     }
 
     pub fn pace(&self, worked: Duration) {
-        if self.duty_cycle_percent >= 100 || self.unpaced.load(Ordering::Acquire) {
-            return;
-        }
-        let idle = worked.saturating_mul(100 - self.duty_cycle_percent) / self.duty_cycle_percent;
+        let hurried = || self.unpaced.load(Ordering::Acquire);
+        let idle = if self.duty_cycle_percent >= 100 {
+            Duration::ZERO
+        } else {
+            worked.saturating_mul(100 - self.duty_cycle_percent) / self.duty_cycle_percent
+        };
         let deadline = Instant::now() + idle.min(MAX_PACING_PAUSE);
-        while !self.is_cancelled() && !self.unpaced.load(Ordering::Acquire) {
+        while !self.is_cancelled() && !hurried() {
             let now = Instant::now();
-            if now >= deadline {
+            if now >= deadline && !self.paused.load(Ordering::Acquire) {
                 break;
             }
-            std::thread::sleep((deadline - now).min(PACING_SLICE));
+            let slice = if now >= deadline {
+                PACING_SLICE
+            } else {
+                (deadline - now).min(PACING_SLICE)
+            };
+            std::thread::sleep(slice);
         }
     }
 }

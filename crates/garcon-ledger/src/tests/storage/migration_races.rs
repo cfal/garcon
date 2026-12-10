@@ -11,7 +11,7 @@ use crate::{
     contracts::{TranscriptView, transcript_view_id},
     directories::{LEGACY_LEDGER_FILENAME, LedgerFormat, V4_LEDGER_FILENAME},
     ledger_v4::ViewRows,
-    migration::{CutoverGate, LedgerMigration, LedgerMigrationOptions},
+    migration::{CustodyGate, CustodyPhase, LedgerMigration, LedgerMigrationOptions},
     service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
     sqlite_operations::bind_ordinal,
     store::{InitializeViewInput, TranscriptLedgerStore},
@@ -40,13 +40,15 @@ pub(super) fn gated_migration(store: &Rc<TranscriptLedgerStore>) -> (Rc<LedgerMi
         reached: Rc::new(Notify::new()),
         release: Rc::new(Notify::new()),
     };
-    let hook: CutoverGate = {
+    let hook: CustodyGate = {
         let (reached, release) = (gate.reached.clone(), gate.release.clone());
-        Rc::new(move |_| {
+        Rc::new(move |_, phase| {
             let (reached, release) = (reached.clone(), release.clone());
             Box::pin(async move {
-                reached.notify_one();
-                release.notified().await;
+                if phase == CustodyPhase::Cutover {
+                    reached.notify_one();
+                    release.notified().await;
+                }
             })
         })
     };
@@ -56,7 +58,7 @@ pub(super) fn gated_migration(store: &Rc<TranscriptLedgerStore>) -> (Rc<LedgerMi
         LedgerMigrationOptions {
             startup_delay: Duration::from_secs(3600),
             duty_cycle_percent: 100,
-            before_cutover: Some(hook),
+            before_custody: Some(hook),
             ..Default::default()
         },
     );

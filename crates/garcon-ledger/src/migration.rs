@@ -21,11 +21,12 @@ mod worker;
 
 pub use builder::{
     BuildRequest, BuiltLedger, LegacyLedgerBuilder, MigrationBuilder, MigrationReceipt,
+    ReceiptRecord,
 };
 pub use control::BuildControl;
 pub use coordinator::LedgerMigration;
 pub use failure::{FailureKind, MigrationFailure};
-pub use files::{ChatFiles, FileIdentity, SourceFingerprint};
+pub use files::{ChatFiles, FileIdentity, SourceGeneration};
 pub use progress::MigrationProgress;
 pub use verifier::{IndependentVerifier, MigrationVerifier};
 pub use worker::{FREE_SPACE_HEADROOM_BYTES, FreeSpaceProbe};
@@ -49,10 +50,21 @@ pub struct LedgerMigrationOptions {
     pub verifier: Arc<dyn MigrationVerifier>,
     pub free_space: Arc<FreeSpaceProbe>,
     pub now: Rc<dyn Fn() -> String>,
-    pub before_cutover: Option<CutoverGate>,
+    pub before_custody: Option<CustodyGate>,
+    pub sync_directory: Arc<DirectorySync>,
 }
 
-pub type CutoverGate = Rc<dyn Fn(&str) -> futures::future::LocalBoxFuture<'static, ()>>;
+pub type DirectorySync = dyn Fn(&std::path::Path) -> std::io::Result<()> + Send + Sync;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CustodyPhase {
+    RecoveryAdmission,
+    Recovery,
+    Cutover,
+}
+
+pub type CustodyGate =
+    Rc<dyn Fn(&str, CustodyPhase) -> futures::future::LocalBoxFuture<'static, ()>>;
 
 impl Default for LedgerMigrationOptions {
     fn default() -> Self {
@@ -67,7 +79,8 @@ impl Default for LedgerMigrationOptions {
             verifier: Arc::new(IndependentVerifier),
             free_space: Arc::new(files::available_bytes),
             now: Rc::new(|| to_iso_string(SystemClock.now_ms()).unwrap_or_default()),
-            before_cutover: None,
+            before_custody: None,
+            sync_directory: Arc::new(files::sync_directory),
         }
     }
 }

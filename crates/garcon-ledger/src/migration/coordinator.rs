@@ -1,14 +1,18 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet, VecDeque},
     io,
     rc::{Rc, Weak},
     sync::Arc,
+    time::Duration,
 };
 
 use futures::future::LocalBoxFuture;
 use garcon_base::log::Logger;
-use tokio::{sync::Notify, sync::oneshot, time::Instant};
+use tokio::{
+    sync::{Notify, oneshot},
+    time::Instant,
+};
 use tokio_util::task::TaskTracker;
 
 use crate::{
@@ -20,32 +24,112 @@ use crate::{
 };
 
 use super::{
-    LOGGER, LedgerMigrationOptions, LedgerMigrationPorts,
+    CustodyPhase, LOGGER, LedgerMigrationOptions, LedgerMigrationPorts,
     builder::{BuildRequest, BuiltLedger},
     control::BuildControl,
-    cutover::{
-        CutoverInput, CutoverOutcome, RecoveryAction, apply_recovery, cut_over, remove_empty_legacy,
-    },
+    cutover::{CutoverInput, CutoverOutcome, cut_over},
     failure::{FailureKind, MigrationFailure},
     files::{ChatFiles, remove_database},
     prepare::{PreparedSource, prepare_source},
     progress::{MigratedChat, MigrationProgress},
-    recovery::RecoveryPlan,
+    recovery::{RecoveryOutcome, recover_under_custody},
     scan::{ScannedChat, ScannedKind, scan_ledger_root},
     worker::{Job, MigrationWorker, WorkerSteps},
 };
 
+const CHECKOUT_WAIT: Duration = Duration::from_secs(10);
+const CHECKOUT_POLL: Duration = Duration::from_millis(20);
+const LIVE_TURN_POLL: Duration = Duration::from_millis(200);
+const ADMIT_BATCH: usize = 256;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ItemKind {
+pub(super) enum ItemKind {
     Migrate,
     Recover,
 }
 
 #[derive(Debug, Clone)]
-struct Item {
-    chat_id: String,
-    kind: ItemKind,
-    urgent: bool,
+pub(super) struct Item {
+    pub(super) chat_id: String,
+    pub(super) kind: ItemKind,
+    pub(super) urgent: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Placement {
+    Front,
+    Back,
+}
+
+#[derive(Default)]
+pub(super) struct Queue {
+    items: VecDeque<Item>,
+    ids: HashSet<String>,
+    migrations: u64,
+}
+
+impl Queue {
+    pub(super) fn insert(&mut self, mut item: Item, placement: Placement) {
+        if let Some(existing) = self.take(&item.chat_id) {
+            item.urgent |= existing.urgent;
+        }
+        let urgent_end = self.items.iter().take_while(|queued| queued.urgent).count();
+        let at = match (item.urgent, placement) {
+            (true, Placement::Front) => 0,
+            (true, Placement::Back) | (false, Placement::Front) => urgent_end,
+            (false, Placement::Back) => self.items.len(),
+        };
+        if item.kind == ItemKind::Migrate {
+            self.migrations += 1;
+        }
+        self.ids.insert(item.chat_id.clone());
+        self.items.insert(at, item);
+    }
+
+    pub(super) fn take(&mut self, chat_id: &str) -> Option<Item> {
+        if !self.ids.contains(chat_id) {
+            return None;
+        }
+        let index = self.items.iter().position(|item| item.chat_id == chat_id)?;
+        let item = self.items.remove(index)?;
+        self.forget(&item);
+        Some(item)
+    }
+
+    pub(super) fn pop_front(&mut self) -> Option<Item> {
+        let item = self.items.pop_front()?;
+        self.forget(&item);
+        Some(item)
+    }
+
+    fn forget(&mut self, item: &Item) {
+        self.ids.remove(&item.chat_id);
+        if item.kind == ItemKind::Migrate {
+            self.migrations = self.migrations.saturating_sub(1);
+        }
+    }
+
+    fn front_is_urgent(&self) -> bool {
+        self.items.front().is_some_and(|item| item.urgent)
+    }
+
+    fn contains(&self, chat_id: &str) -> bool {
+        self.ids.contains(chat_id)
+    }
+
+    fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    fn clear(&mut self) {
+        self.items.clear();
+        self.ids.clear();
+        self.migrations = 0;
+    }
 }
 
 struct Current {
@@ -62,12 +146,8 @@ enum ChatResult {
         after_bytes: u64,
         legacy_retired: bool,
     },
-    RemovedEmpty {
-        bytes: u64,
-    },
     NothingToDo,
-    Recovered(RecoveryAction),
-    Conflict(String),
+    Recovered(RecoveryOutcome),
     Busy,
     Failed(MigrationFailure),
 }
@@ -79,17 +159,45 @@ struct State {
     closed: bool,
     halted: bool,
     scanned: bool,
-    queue: VecDeque<Item>,
+    queue: Queue,
     current: Option<Current>,
     waiters: HashMap<String, Vec<Waiter>>,
     skipped: HashSet<String>,
+    exhausted: HashSet<String>,
     retried: HashSet<String>,
     released: HashSet<String>,
     recovery_queued: HashSet<String>,
     counted: HashSet<String>,
+    unretired: HashMap<String, u64>,
     paused_until: Option<Instant>,
     worker: Option<MigrationWorker>,
     progress: MigrationProgress,
+}
+
+impl State {
+    fn resolve(&mut self, chat_id: &str, migrated: bool) {
+        for waiter in self.waiters.remove(chat_id).into_iter().flatten() {
+            let _ = waiter.send(migrated);
+        }
+    }
+
+    fn resolve_all(&mut self) {
+        for waiter in std::mem::take(&mut self.waiters).into_values().flatten() {
+            let _ = waiter.send(false);
+        }
+    }
+
+    fn count(&mut self, chat_id: &str, kind: ItemKind) {
+        if kind == ItemKind::Migrate && self.counted.insert(chat_id.to_owned()) {
+            self.progress.total += 1;
+        }
+    }
+
+    fn is_current(&self, chat_id: &str) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|current| current.chat_id == chat_id)
+    }
 }
 
 pub struct LedgerMigration {
@@ -100,7 +208,7 @@ pub struct LedgerMigration {
     state: RefCell<State>,
     wake: Notify,
     tasks: TaskTracker,
-    worker_starts: std::cell::Cell<u64>,
+    worker_starts: Cell<u64>,
 }
 
 impl LedgerMigration {
@@ -122,7 +230,7 @@ impl LedgerMigration {
             state: RefCell::default(),
             wake: Notify::new(),
             tasks: TaskTracker::new(),
-            worker_starts: std::cell::Cell::new(0),
+            worker_starts: Cell::new(0),
         });
         store.install_legacy_upgrade(migration.clone());
         let driver = migration.clone();
@@ -133,23 +241,18 @@ impl LedgerMigration {
     }
 
     pub async fn close(&self) {
-        let (control, waiters) = {
+        let control = {
             let mut state = self.state.borrow_mut();
             state.closed = true;
             state.queue.clear();
-            (
-                state
-                    .current
-                    .as_ref()
-                    .map(|current| current.control.clone()),
-                std::mem::take(&mut state.waiters),
-            )
+            state.resolve_all();
+            state
+                .current
+                .as_ref()
+                .map(|current| current.control.clone())
         };
         if let Some(control) = control {
             control.cancel();
-        }
-        for waiter in waiters.into_values().flatten() {
-            let _ = waiter.send(false);
         }
         self.wake.notify_one();
         self.tasks.close();
@@ -170,6 +273,14 @@ impl LedgerMigration {
 
     pub fn is_paused(&self) -> bool {
         self.state.borrow().paused_until.is_some()
+    }
+
+    pub fn is_queued(&self, chat_id: &str) -> bool {
+        self.state.borrow().queue.contains(chat_id)
+    }
+
+    pub fn is_exhausted(&self, chat_id: &str) -> bool {
+        self.state.borrow().exhausted.contains(chat_id)
     }
 
     pub fn worker_starts(&self) -> u64 {
@@ -198,36 +309,37 @@ impl LedgerMigration {
             if state.closed || state.halted || state.skipped.contains(chat_id) {
                 return refused();
             }
+            state.exhausted.remove(chat_id);
+            state.retried.remove(chat_id);
             let (sender, receiver) = oneshot::channel();
             state
                 .waiters
                 .entry(chat_id.to_owned())
                 .or_default()
                 .push(sender);
-            let current = state.current.as_ref().map(|current| {
-                (
-                    current.chat_id == chat_id,
-                    current.urgent,
-                    current.control.clone(),
-                )
-            });
-            match current {
-                Some((true, _, control)) => control.hurry(),
+            match &mut state.current {
+                Some(current) if current.chat_id == chat_id => {
+                    current.urgent = true;
+                    current.control.hurry();
+                }
                 current => {
-                    if let Some((_, false, control)) = current {
-                        control.cancel();
+                    if let Some(current) = current
+                        && !current.urgent
+                    {
+                        current.control.cancel();
                     }
-                    let kind = take_queued(&mut state.queue, chat_id)
+                    let kind = state
+                        .queue
+                        .take(chat_id)
                         .map_or(ItemKind::Migrate, |item| item.kind);
-                    count_chat(state, chat_id, kind);
-                    let at = leading_urgent(&state.queue);
+                    state.count(chat_id, kind);
                     state.queue.insert(
-                        at,
                         Item {
                             chat_id: chat_id.into(),
                             kind,
                             urgent: true,
                         },
+                        Placement::Front,
                     );
                 }
             }
@@ -245,29 +357,28 @@ impl LedgerMigration {
         let receiver = {
             let mut guard = self.state.borrow_mut();
             let state = &mut *guard;
-            let removed = take_queued(&mut state.queue, chat_id).is_some();
+            state.queue.take(chat_id);
             let current = state
                 .current
                 .as_ref()
                 .filter(|current| current.chat_id == chat_id)
                 .map(|current| current.control.clone());
-            if let Some(control) = current {
-                state.released.insert(chat_id.to_owned());
-                control.cancel();
-                let (sender, receiver) = oneshot::channel();
-                state
-                    .waiters
-                    .entry(chat_id.to_owned())
-                    .or_default()
-                    .push(sender);
-                Some(receiver)
-            } else {
-                if removed {
-                    for waiter in state.waiters.remove(chat_id).into_iter().flatten() {
-                        let _ = waiter.send(false);
-                    }
+            match current {
+                Some(control) => {
+                    state.released.insert(chat_id.to_owned());
+                    control.cancel();
+                    let (sender, receiver) = oneshot::channel();
+                    state
+                        .waiters
+                        .entry(chat_id.to_owned())
+                        .or_default()
+                        .push(sender);
+                    Some(receiver)
                 }
-                None
+                None => {
+                    state.resolve(chat_id, false);
+                    None
+                }
             }
         };
         if let Some(receiver) = receiver {
@@ -282,33 +393,33 @@ impl LedgerMigration {
             if state.closed
                 || state.halted
                 || state.skipped.contains(chat_id)
-                || state
-                    .current
-                    .as_ref()
-                    .is_some_and(|current| current.chat_id == chat_id)
+                || state.exhausted.contains(chat_id)
+                || state.is_current(chat_id)
             {
                 return;
             }
-            let item = take_queued(&mut state.queue, chat_id).unwrap_or_else(|| Item {
+            let item = state.queue.take(chat_id).unwrap_or_else(|| Item {
                 chat_id: chat_id.into(),
                 kind: ItemKind::Migrate,
                 urgent: false,
             });
-            count_chat(state, chat_id, item.kind);
-            let at = leading_urgent(&state.queue);
-            state.queue.insert(at, item);
+            state.count(chat_id, item.kind);
+            state.queue.insert(item, Placement::Front);
         }
         self.wake.notify_one();
     }
 
     async fn drive(self: Rc<Self>) {
-        let scan_at = Instant::now() + self.options.startup_delay;
+        let started = Instant::now();
+        let scan_at = started
+            .checked_add(self.options.startup_delay)
+            .unwrap_or(started);
         loop {
             if self.state.borrow().closed {
                 break;
             }
             let scan_due = !self.state.borrow().scanned && Instant::now() >= scan_at;
-            if scan_due && self.state.borrow().current.is_none() {
+            if scan_due {
                 self.scan().await;
                 continue;
             }
@@ -347,20 +458,18 @@ impl LedgerMigration {
             };
             (worker, drained && state.scanned)
         };
-        if let Some(worker) = worker {
-            if complete {
-                self.state.borrow_mut().progress.complete();
-            }
-            worker.join().await;
-        } else if complete {
+        if complete {
             self.state.borrow_mut().progress.complete();
+        }
+        if let Some(worker) = worker {
+            worker.join().await;
         }
     }
 
     fn next_item(&self) -> Next {
         let mut guard = self.state.borrow_mut();
         let state = &mut *guard;
-        if state.queue.front().is_some_and(|item| item.urgent)
+        if state.queue.front_is_urgent()
             && let Some(item) = state.queue.pop_front()
         {
             return Next::Run(item);
@@ -391,49 +500,58 @@ impl LedgerMigration {
             if idle && !(self.ports.chat_busy)(&item.chat_id) {
                 return Next::Run(item);
             }
-            state.queue.push_back(item);
+            state.queue.insert(item, Placement::Back);
         }
         Next::Wait(Some(now + self.options.busy_backoff))
     }
 
     async fn scan(&self) {
-        let Some(store) = self.store.upgrade() else {
+        let Some(root) = self
+            .store
+            .upgrade()
+            .map(|store| store.ledger_root_directory())
+        else {
             self.state.borrow_mut().scanned = true;
             return;
         };
-        let root = store.ledger_root_directory();
-        drop(store);
         let scanned = tokio::task::spawn_blocking(move || scan_ledger_root(&root))
             .await
             .map_err(io::Error::other)
             .and_then(|result| result);
-        let mut chats = match scanned {
+        let chats = match scanned {
             Ok(chats) => chats,
             Err(error) => {
                 LOGGER.warn(&format!("Ledger migration scan failed: {error}"));
                 Vec::new()
             }
         };
-        chats.sort_by(|left, right| {
-            (left.kind != ScannedKind::Recover)
-                .cmp(&(right.kind != ScannedKind::Recover))
-                .then(right.source_bytes.cmp(&left.source_bytes))
-        });
-        let store = self.store.upgrade();
+        for batch in chats.chunks(ADMIT_BATCH) {
+            self.admit(batch);
+            tokio::task::yield_now().await;
+        }
         let mut state = self.state.borrow_mut();
         state.scanned = true;
-        for ScannedChat { chat_id, kind, .. } in chats {
+        let remaining = state.queue.migrations;
+        state.progress.start(remaining);
+    }
+
+    fn admit(&self, batch: &[ScannedChat]) {
+        let store = self.store.upgrade();
+        let mut guard = self.state.borrow_mut();
+        let state = &mut *guard;
+        if state.closed || state.halted {
+            return;
+        }
+        for ScannedChat { chat_id, kind, .. } in batch {
             let registered = store
                 .as_ref()
-                .is_some_and(|store| store.capture_chat_key(&chat_id).is_ok())
-                && (self.ports.chat_exists)(&chat_id);
+                .is_some_and(|store| store.capture_chat_key(chat_id).is_ok())
+                && (self.ports.chat_exists)(chat_id);
             if !registered
-                || state.skipped.contains(&chat_id)
-                || state.queue.iter().any(|item| item.chat_id == chat_id)
-                || state
-                    .current
-                    .as_ref()
-                    .is_some_and(|current| current.chat_id == chat_id)
+                || state.skipped.contains(chat_id)
+                || state.exhausted.contains(chat_id)
+                || state.queue.contains(chat_id)
+                || state.is_current(chat_id)
             {
                 continue;
             }
@@ -441,15 +559,16 @@ impl LedgerMigration {
                 ScannedKind::Recover => ItemKind::Recover,
                 ScannedKind::Migrate => ItemKind::Migrate,
             };
-            count_chat(&mut state, &chat_id, kind);
-            state.queue.push_back(Item {
-                chat_id,
-                kind,
-                urgent: false,
-            });
+            state.count(chat_id, kind);
+            state.queue.insert(
+                Item {
+                    chat_id: chat_id.clone(),
+                    kind,
+                    urgent: false,
+                },
+                Placement::Back,
+            );
         }
-        let remaining = state.queue.len() as u64;
-        state.progress.start(remaining);
     }
 
     async fn run_item(&self, item: Item) {
@@ -458,25 +577,65 @@ impl LedgerMigration {
         } else {
             self.options.duty_cycle_percent
         }));
+        if item.urgent {
+            control.hurry();
+        }
         self.state.borrow_mut().current = Some(Current {
             chat_id: item.chat_id.clone(),
             urgent: item.urgent,
             control: control.clone(),
         });
         let result = match item.kind {
-            ItemKind::Migrate => self.migrate(&item, &control).await,
-            ItemKind::Recover => self.recover(&item, &control).await,
+            ItemKind::Migrate => self.migrate(&item.chat_id, &control).await,
+            ItemKind::Recover => self.recover(&item.chat_id, &control).await,
         };
-        self.state.borrow_mut().current = None;
-        self.settle(item, result);
+        let urgent = {
+            let mut state = self.state.borrow_mut();
+            let urgent = state.current.take().is_some_and(|current| current.urgent)
+                || state.waiters.contains_key(&item.chat_id);
+            urgent
+        };
+        self.settle(Item { urgent, ..item }, result);
+    }
+
+    fn current_urgent(&self) -> bool {
+        self.state
+            .borrow()
+            .current
+            .as_ref()
+            .is_some_and(|current| current.urgent)
     }
 
     fn settle(&self, item: Item, result: ChatResult) {
-        let mut state = self.state.borrow_mut();
+        let mut guard = self.state.borrow_mut();
+        let state = &mut *guard;
         let chat_id = item.chat_id.as_str();
         let released = state.released.remove(chat_id);
-        let left = remaining(&state);
-        let outcome = match result {
+        let left = state.queue.migrations;
+        if released || state.closed {
+            let migrated = matches!(result, ChatResult::Migrated { .. });
+            if let ChatResult::Migrated {
+                rows,
+                before_bytes,
+                after_bytes,
+                legacy_retired,
+            } = result
+            {
+                state.progress.migrated(
+                    MigratedChat {
+                        chat_id,
+                        rows,
+                        before_bytes,
+                        after_bytes,
+                        legacy_retired,
+                    },
+                    left,
+                );
+            }
+            state.resolve(chat_id, migrated);
+            return;
+        }
+        match result {
             ChatResult::Migrated {
                 rows,
                 before_bytes,
@@ -489,220 +648,173 @@ impl LedgerMigration {
                         rows,
                         before_bytes,
                         after_bytes,
+                        legacy_retired,
                     },
                     left,
                 );
-                if !legacy_retired && state.recovery_queued.insert(chat_id.to_owned()) {
-                    state.queue.push_back(Item {
-                        chat_id: chat_id.into(),
-                        kind: ItemKind::Recover,
-                        urgent: false,
-                    });
+                if !legacy_retired {
+                    state
+                        .unretired
+                        .insert(chat_id.to_owned(), before_bytes.saturating_sub(after_bytes));
+                    if state.recovery_queued.insert(chat_id.to_owned()) {
+                        state.queue.insert(
+                            Item {
+                                chat_id: chat_id.into(),
+                                kind: ItemKind::Recover,
+                                urgent: false,
+                            },
+                            Placement::Back,
+                        );
+                    }
                 }
-                Some(true)
+                state.resolve(chat_id, true);
             }
-            ChatResult::RemovedEmpty { bytes } => {
-                state.progress.removed(bytes);
-                Some(true)
-            }
-            ChatResult::Recovered(RecoveryAction::RemovedBrokenTarget) => {
-                state.queue.push_back(Item {
-                    chat_id: chat_id.into(),
-                    kind: ItemKind::Migrate,
-                    urgent: item.urgent,
-                });
-                None
-            }
-            ChatResult::NothingToDo | ChatResult::Recovered(_) => {
+            ChatResult::NothingToDo => {
                 if item.kind == ItemKind::Migrate {
                     state.progress.skipped();
                 }
-                Some(true)
+                state.resolve(chat_id, true);
             }
-            ChatResult::Conflict(message) => {
-                LOGGER.error(&format!(
-                    "Ledger migration kept both ledger files for chat {chat_id}: {message}"
+            ChatResult::Recovered(RecoveryOutcome::RemovedLegacy { bytes }) => {
+                let freed = state.unretired.remove(chat_id).unwrap_or(bytes);
+                state.progress.credit(freed);
+                LOGGER.info(&format!(
+                    "Recovered chat {chat_id}: removed the legacy ledger after proving it redundant"
                 ));
-                Some(true)
+                state.resolve(chat_id, true);
             }
-            ChatResult::Busy => {
-                state.queue.push_back(item.clone());
-                None
+            ChatResult::Recovered(RecoveryOutcome::NotDualFile) => {
+                state.queue.insert(
+                    Item {
+                        kind: ItemKind::Migrate,
+                        ..item
+                    },
+                    Placement::Front,
+                );
             }
-            ChatResult::Failed(failure) => {
-                self.settle_failure(&mut state, &item, failure, released, left)
+            ChatResult::Recovered(RecoveryOutcome::Kept(reason)) => {
+                LOGGER.error(&format!(
+                    "Ledger migration kept both ledger files for chat {chat_id}: {reason}"
+                ));
+                state.resolve(chat_id, true);
             }
-        };
-        if let Some(migrated) = outcome {
-            for waiter in state.waiters.remove(chat_id).into_iter().flatten() {
-                let _ = waiter.send(migrated);
-            }
-        }
-        if state.closed {
-            for waiter in std::mem::take(&mut state.waiters).into_values().flatten() {
-                let _ = waiter.send(false);
-            }
+            ChatResult::Recovered(RecoveryOutcome::Resolved) => state.resolve(chat_id, true),
+            ChatResult::Busy => state.queue.insert(item, Placement::Back),
+            ChatResult::Failed(failure) => self.settle_failure(state, item, failure, left),
         }
     }
 
-    fn settle_failure(
-        &self,
-        state: &mut State,
-        item: &Item,
-        failure: MigrationFailure,
-        released: bool,
-        left: u64,
-    ) -> Option<bool> {
-        let chat_id = item.chat_id.as_str();
+    fn settle_failure(&self, state: &mut State, item: Item, failure: MigrationFailure, left: u64) {
+        let chat_id = item.chat_id.clone();
         match failure.kind {
             FailureKind::ParityMismatch => {
                 state.halted = true;
-                state.progress.halted(chat_id, &failure.message, left);
+                state.progress.halted(&chat_id, &failure.message, left);
                 state.queue.clear();
-                for waiter in std::mem::take(&mut state.waiters).into_values().flatten() {
-                    let _ = waiter.send(false);
-                }
-                Some(false)
+                state.resolve_all();
             }
-            FailureKind::SourceCorrupt | FailureKind::Unmigratable => {
-                state.skipped.insert(chat_id.to_owned());
-                state.progress.failed(chat_id, &failure.code, left);
-                Some(false)
+            FailureKind::SourceCorrupt => {
+                state.skipped.insert(chat_id.clone());
+                state.progress.failed(&chat_id, &failure.code, left);
+                state.resolve(&chat_id, false);
             }
             FailureKind::LowDisk => {
                 let pause = self.options.low_disk_pause;
-                state.paused_until = Some(Instant::now() + pause);
+                let now = Instant::now();
+                state.paused_until = Some(now.checked_add(pause).unwrap_or(now));
                 LOGGER.warn(&format!(
                     "Paused: {}; retrying in {} s ({left} left)",
                     failure.message,
                     pause.as_secs()
                 ));
-                state.queue.push_front(Item {
-                    urgent: false,
-                    ..item.clone()
-                });
-                Some(false)
+                state.resolve(&chat_id, false);
+                state.queue.insert(
+                    Item {
+                        urgent: false,
+                        ..item
+                    },
+                    Placement::Front,
+                );
             }
-            FailureKind::Cancelled => {
-                if released || state.closed {
-                    Some(false)
-                } else {
-                    let at = leading_urgent(&state.queue);
-                    state.queue.insert(at, item.clone());
-                    None
-                }
-            }
+            FailureKind::Cancelled => state.queue.insert(item, Placement::Front),
             FailureKind::SourceChanged | FailureKind::Transient => {
-                if state.retried.insert(chat_id.to_owned()) {
+                if state.retried.insert(chat_id.clone()) {
                     LOGGER.warn(&format!(
-                        "Ledger migration retries chat {chat_id} once ({}): {}",
-                        failure.code, failure.message
+                        "Ledger migration retries chat {chat_id} once ({})",
+                        failure.code
                     ));
-                    if item.urgent {
-                        let at = leading_urgent(&state.queue);
-                        state.queue.insert(at, item.clone());
+                    let placement = if item.urgent {
+                        Placement::Front
                     } else {
-                        state.queue.push_back(item.clone());
-                    }
-                    None
+                        Placement::Back
+                    };
+                    state.queue.insert(item, placement);
                 } else {
-                    state.skipped.insert(chat_id.to_owned());
-                    state.progress.failed(chat_id, &failure.code, left);
-                    Some(false)
+                    state.retried.remove(&chat_id);
+                    state.exhausted.insert(chat_id.clone());
+                    state.progress.failed(&chat_id, &failure.code, left);
+                    state.resolve(&chat_id, false);
                 }
             }
         }
     }
 
-    async fn migrate(&self, item: &Item, control: &Arc<BuildControl>) -> ChatResult {
-        let Some((store, key, files)) = self.target(&item.chat_id) else {
+    async fn migrate(&self, chat_id: &str, control: &Arc<BuildControl>) -> ChatResult {
+        let Some((store, key, files)) = self.target(chat_id) else {
             return ChatResult::NothingToDo;
         };
         let prepared = {
-            let (files, control) = (files.clone(), control.clone());
+            let (files, task_control) = (files.clone(), control.clone());
             self.custody(
                 &store,
                 &key,
+                control,
                 Box::new(move || {
                     Box::pin(async move {
-                        let prepared =
-                            tokio::task::spawn_blocking(move || prepare_source(&files, &control))
-                                .await
-                                .unwrap_or_else(|error| {
-                                    Err(MigrationFailure::from_panic(error.to_string()))
-                                });
+                        let prepared = tokio::task::spawn_blocking(move || {
+                            prepare_source(&files, &task_control)
+                        })
+                        .await
+                        .unwrap_or_else(|error| {
+                            Err(MigrationFailure::from_panic(error.to_string()))
+                        });
                         (prepared, MigrationCustodyEffect::Unchanged)
                     })
                 }),
             )
             .await
         };
-        let prepared = match prepared {
-            Ok(Ok(prepared)) => prepared,
+        let (generation, source_bytes) = match prepared {
+            Ok(Ok(PreparedSource::Absent)) => return ChatResult::NothingToDo,
+            Ok(Ok(PreparedSource::DualFile)) => return self.recover(chat_id, control).await,
+            Ok(Ok(PreparedSource::Ready {
+                generation,
+                source_bytes,
+            })) => (generation, source_bytes),
             Ok(Err(failure)) | Err(failure) => return ChatResult::Failed(failure),
         };
-        match prepared {
-            PreparedSource::Absent => ChatResult::NothingToDo,
-            PreparedSource::DualFile => self.recover(item, control).await,
-            PreparedSource::Empty {
-                removable: false, ..
-            } => ChatResult::Failed(MigrationFailure::unmigratable(
-                "Legacy ledger has no current view and is not empty",
-            )),
-            PreparedSource::Empty {
-                fingerprint,
-                removable: true,
-            } => {
-                let exists = self.ports.chat_exists.clone();
-                let chat_id = item.chat_id.clone();
-                let removed = self
-                    .custody(
-                        &store,
-                        &key,
-                        Box::new(move || {
-                            Box::pin(async move {
-                                let removed =
-                                    remove_empty_legacy(files, fingerprint, exists(&chat_id)).await;
-                                let effect = if matches!(removed, Ok(true)) {
-                                    MigrationCustodyEffect::Replaced
-                                } else {
-                                    MigrationCustodyEffect::Unchanged
-                                };
-                                (removed, effect)
-                            })
-                        }),
-                    )
-                    .await;
-                match removed {
-                    Ok(Ok(true)) => ChatResult::RemovedEmpty {
-                        bytes: fingerprint.legacy.size,
-                    },
-                    Ok(Ok(false)) => ChatResult::Failed(MigrationFailure::source_changed(
-                        "Empty legacy ledger changed before removal",
-                    )),
-                    Ok(Err(error)) => ChatResult::Failed(MigrationFailure::from_io(&error)),
-                    Err(failure) => ChatResult::Failed(failure),
-                }
-            }
-            PreparedSource::Ready {
-                fingerprint,
-                source_bytes,
-            } => {
-                let request = BuildRequest {
-                    chat_id: item.chat_id.clone(),
-                    temporary: files.new_temporary(),
-                    files,
-                    source: fingerprint,
-                    migrated_at: (self.options.now)(),
-                    synchronous: self.options.synchronous,
-                };
-                let built = match self.build(request.clone(), control.clone()).await {
-                    Ok(built) => built,
-                    Err(failure) => return ChatResult::Failed(failure),
-                };
-                self.cut_over(&store, &key, request, built, source_bytes)
-                    .await
-            }
+        let request = BuildRequest {
+            chat_id: chat_id.into(),
+            temporary: files.new_temporary(),
+            files,
+            source: generation,
+            migrated_at: (self.options.now)(),
+            synchronous: self.options.synchronous,
+        };
+        let built = match self.build(request.clone(), control.clone()).await {
+            Ok(built) => built,
+            Err(failure) => return ChatResult::Failed(failure),
+        };
+        match self.cut_over(&store, &key, control, &request, &built).await {
+            Ok(Some(CutoverOutcome::Migrated { legacy_retired })) => ChatResult::Migrated {
+                rows: built.receipt.row_count,
+                before_bytes: source_bytes,
+                after_bytes: built.target_bytes,
+                legacy_retired,
+            },
+            Ok(Some(CutoverOutcome::DestinationExists)) => self.recover(chat_id, control).await,
+            Ok(None) => ChatResult::NothingToDo,
+            Err(failure) => ChatResult::Failed(failure),
         }
     }
 
@@ -710,31 +822,48 @@ impl LedgerMigration {
         &self,
         store: &Rc<TranscriptLedgerStore>,
         key: &LedgerKey,
-        request: BuildRequest,
-        built: BuiltLedger,
-        source_bytes: u64,
-    ) -> ChatResult {
-        let temporary = request.temporary.clone();
-        let input = CutoverInput {
-            files: request.files.clone(),
-            temporary: request.temporary.clone(),
-            temporary_identity: built.temporary_identity,
-            source: request.source,
-        };
+        control: &Arc<BuildControl>,
+        request: &BuildRequest,
+        built: &BuiltLedger,
+    ) -> Result<Option<CutoverOutcome>, MigrationFailure> {
         let exists = self.ports.chat_exists.clone();
-        let gate = self.options.before_cutover.clone();
+        let gate = self.options.before_custody.clone();
         let chat_id = request.chat_id.clone();
+        let files = request.files.clone();
+        let temporary = request.temporary.clone();
+        let digest = built.temporary_sha256.clone();
+        let source = request.source.clone();
+        let sync_directory = self.options.sync_directory.clone();
         let outcome = self
             .custody(
                 store,
                 key,
+                control,
                 Box::new(move || {
                     Box::pin(async move {
                         if let Some(gate) = gate {
-                            gate(&chat_id).await;
+                            gate(&chat_id, CustodyPhase::Cutover).await;
                         }
-                        let outcome = cut_over(input, exists(&chat_id)).await;
-                        let effect = if matches!(outcome, Ok(CutoverOutcome::Migrated { .. })) {
+                        let outcome = if exists(&chat_id) {
+                            tokio::task::spawn_blocking(move || {
+                                cut_over(CutoverInput {
+                                    files: &files,
+                                    sync_directory: sync_directory.as_ref(),
+                                    temporary: &temporary,
+                                    temporary_sha256: &digest,
+                                    source: &source,
+                                })
+                                .map(Some)
+                            })
+                            .await
+                            .unwrap_or_else(|error| {
+                                Err(MigrationFailure::from_panic(error.to_string()))
+                            })
+                        } else {
+                            Ok(None)
+                        };
+                        let effect = if matches!(outcome, Ok(Some(CutoverOutcome::Migrated { .. })))
+                        {
                             MigrationCustodyEffect::Replaced
                         } else {
                             MigrationCustodyEffect::Unchanged
@@ -744,82 +873,52 @@ impl LedgerMigration {
                 }),
             )
             .await;
-        match outcome {
-            Ok(Ok(CutoverOutcome::Migrated { legacy_retired })) => ChatResult::Migrated {
-                rows: built.receipt.row_count,
-                before_bytes: source_bytes,
-                after_bytes: built.target_bytes,
-                legacy_retired,
-            },
-            Ok(Ok(CutoverOutcome::ChatGone)) => ChatResult::NothingToDo,
-            Ok(Ok(CutoverOutcome::SourceChanged)) => ChatResult::Failed(
-                MigrationFailure::source_changed("Legacy ledger changed before cutover"),
-            ),
-            Ok(Err(error)) => ChatResult::Failed(MigrationFailure::from_io(&error)),
-            Err(failure) => {
-                let _ = tokio::task::spawn_blocking(move || remove_database(&temporary)).await;
-                ChatResult::Failed(failure)
-            }
+        if !matches!(outcome, Ok(Ok(Some(CutoverOutcome::Migrated { .. })))) {
+            let temporary = request.temporary.clone();
+            let _ = tokio::task::spawn_blocking(move || remove_database(&temporary)).await;
         }
+        outcome.and_then(|outcome| outcome)
     }
 
-    async fn recover(&self, item: &Item, control: &Arc<BuildControl>) -> ChatResult {
-        let Some((store, key, files)) = self.target(&item.chat_id) else {
+    async fn recover(&self, chat_id: &str, control: &Arc<BuildControl>) -> ChatResult {
+        let Some((store, key, files)) = self.target(chat_id) else {
             return ChatResult::NothingToDo;
         };
-        let (reply, plan) = oneshot::channel();
-        let job = Job::Validate {
-            files: files.clone(),
-            control: control.clone(),
-            reply,
-        };
-        let plan: RecoveryPlan = match self.submit(job, plan).await {
-            Ok(plan) => plan,
-            Err(failure) => return ChatResult::Failed(failure),
-        };
-        if let super::recovery::RecoveryVerdict::Conflict(message) = &plan.verdict {
-            return ChatResult::Conflict(message.clone());
+        if let Some(gate) = &self.options.before_custody {
+            gate(chat_id, CustodyPhase::RecoveryAdmission).await;
         }
-        if !item.urgent && !store.is_chat_idle_for_migration(&key) {
+        if !self.current_urgent() && !store.is_chat_idle_for_migration(&key) {
             return ChatResult::Busy;
         }
-        let exists = self.ports.chat_exists.clone();
-        let chat_id = item.chat_id.clone();
-        let applied = self
+        let task_control = control.clone();
+        let sync_directory = self.options.sync_directory.clone();
+        let gate = self.options.before_custody.clone();
+        let chat = chat_id.to_owned();
+        let outcome = self
             .custody(
                 &store,
                 &key,
+                control,
                 Box::new(move || {
                     Box::pin(async move {
-                        let applied = apply_recovery(files, plan, exists(&chat_id)).await;
-                        let effect = match applied {
-                            Ok(RecoveryAction::RemovedBrokenTarget) => {
-                                MigrationCustodyEffect::AuthorityChanged
-                            }
-                            _ => MigrationCustodyEffect::Unchanged,
-                        };
-                        (applied, effect)
+                        if let Some(gate) = gate {
+                            gate(&chat, CustodyPhase::Recovery).await;
+                        }
+                        let outcome = tokio::task::spawn_blocking(move || {
+                            recover_under_custody(&files, &task_control, sync_directory.as_ref())
+                        })
+                        .await
+                        .unwrap_or_else(|error| {
+                            Err(MigrationFailure::from_panic(error.to_string()))
+                        });
+                        (outcome, MigrationCustodyEffect::Unchanged)
                     })
                 }),
             )
             .await;
-        match applied {
-            Ok(Ok(action)) => {
-                match action {
-                    RecoveryAction::RemovedLegacy => LOGGER.info(&format!(
-                        "Recovered chat {}: removed the legacy ledger after validating its migration receipt",
-                        item.chat_id
-                    )),
-                    RecoveryAction::RemovedBrokenTarget => LOGGER.error(&format!(
-                        "Recovered chat {}: removed a ledger-v4.sqlite that failed validation; the legacy ledger stays authoritative",
-                        item.chat_id
-                    )),
-                    RecoveryAction::Resolved | RecoveryAction::Kept => {}
-                }
-                ChatResult::Recovered(action)
-            }
-            Ok(Err(error)) => ChatResult::Failed(MigrationFailure::from_io(&error)),
-            Err(failure) => ChatResult::Failed(failure),
+        match outcome {
+            Ok(Ok(outcome)) => ChatResult::Recovered(outcome),
+            Ok(Err(failure)) | Err(failure) => ChatResult::Failed(failure),
         }
     }
 
@@ -837,14 +936,20 @@ impl LedgerMigration {
         &self,
         store: &Rc<TranscriptLedgerStore>,
         key: &LedgerKey,
+        control: &BuildControl,
         work: CustodyWork<T>,
     ) -> Result<T, MigrationFailure> {
         let deadline = Instant::now() + CHECKOUT_WAIT;
         while !store.has_migration_checkout_slot(key)
             && Instant::now() < deadline
             && !self.state.borrow().closed
+            && !control.is_cancelled()
         {
             tokio::time::sleep(CHECKOUT_POLL).await;
+        }
+        control.check()?;
+        if self.state.borrow().closed {
+            return Err(MigrationFailure::cancelled());
         }
         store
             .with_migration_custody(key, work)
@@ -858,22 +963,6 @@ impl LedgerMigration {
         control: Arc<BuildControl>,
     ) -> Result<BuiltLedger, MigrationFailure> {
         let (reply, built) = oneshot::channel();
-        self.submit(
-            Job::Build {
-                request,
-                control,
-                reply,
-            },
-            built,
-        )
-        .await
-    }
-
-    async fn submit<T>(
-        &self,
-        job: Job,
-        reply: oneshot::Receiver<Result<T, MigrationFailure>>,
-    ) -> Result<T, MigrationFailure> {
         {
             let mut state = self.state.borrow_mut();
             if state.worker.is_none() {
@@ -882,10 +971,13 @@ impl LedgerMigration {
                 self.worker_starts.set(self.worker_starts.get() + 1);
                 state.worker = Some(worker);
             }
-            let submitted = state
-                .worker
-                .as_ref()
-                .is_some_and(|worker| worker.submit(job));
+            let submitted = state.worker.as_ref().is_some_and(|worker| {
+                worker.submit(Job::Build {
+                    request,
+                    control: control.clone(),
+                    reply,
+                })
+            });
             if !submitted {
                 drop(state.worker.take());
                 return Err(MigrationFailure::from_panic(
@@ -893,43 +985,25 @@ impl LedgerMigration {
                 ));
             }
         }
-        reply.await.unwrap_or_else(|_| {
-            Err(MigrationFailure::from_panic(
-                "Ledger migration worker dropped a job",
-            ))
-        })
+        let mut built = built;
+        loop {
+            tokio::select! {
+                result = &mut built => {
+                    return result.unwrap_or_else(|_| {
+                        Err(MigrationFailure::from_panic("Ledger migration worker dropped a job"))
+                    });
+                }
+                () = tokio::time::sleep(LIVE_TURN_POLL) => {
+                    control.set_paused(!self.current_urgent() && (self.ports.has_live_turns)());
+                }
+            }
+        }
     }
 }
-
-const CHECKOUT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
-const CHECKOUT_POLL: std::time::Duration = std::time::Duration::from_millis(20);
 
 enum Next {
     Run(Item),
     Wait(Option<Instant>),
-}
-
-fn take_queued(queue: &mut VecDeque<Item>, chat_id: &str) -> Option<Item> {
-    let index = queue.iter().position(|item| item.chat_id == chat_id)?;
-    queue.remove(index)
-}
-
-fn leading_urgent(queue: &VecDeque<Item>) -> usize {
-    queue.iter().take_while(|item| item.urgent).count()
-}
-
-fn count_chat(state: &mut State, chat_id: &str, kind: ItemKind) {
-    if kind == ItemKind::Migrate && state.counted.insert(chat_id.to_owned()) {
-        state.progress.total += 1;
-    }
-}
-
-fn remaining(state: &State) -> u64 {
-    state
-        .queue
-        .iter()
-        .filter(|item| item.kind == ItemKind::Migrate)
-        .count() as u64
 }
 
 impl LegacyLedgerUpgrade for LedgerMigration {

@@ -551,7 +551,9 @@ async fn bind_controller(
         })
         .await?,
     );
-    resources.ledger_migration = Some(start_ledger_migration(chats, config));
+    if let Some(retirement) = &resources.ledger_retirement {
+        retirement.attach_migration(start_ledger_migration(chats, config));
+    }
     if let Some(local) = &mut resources.local_executor {
         local
             .launch(&chats.execution.runtime.manager, lease)
@@ -1130,7 +1132,6 @@ mod tests {
                         "workspace writes drain",
                         "features",
                         "tickets",
-                        "ledger migration",
                     ]
                 );
                 assert_eq!(local.0.get(), 1);

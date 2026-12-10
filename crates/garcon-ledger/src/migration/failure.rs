@@ -10,7 +10,6 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailureKind {
     SourceCorrupt,
-    Unmigratable,
     ParityMismatch,
     LowDisk,
     Cancelled,
@@ -65,18 +64,12 @@ impl MigrationFailure {
         )
     }
 
-    pub fn unmigratable(message: impl Into<String>) -> Self {
-        Self::new(
-            FailureKind::Unmigratable,
-            "LEDGER_MIGRATION_NO_CURRENT_VIEW",
-            message,
-        )
-    }
-
     pub fn from_source(error: &(dyn Error + 'static)) -> Self {
         let diagnosis = Diagnosis::of(error);
         let kind = if diagnosis.corrupt {
             FailureKind::SourceCorrupt
+        } else if diagnosis.disk_full {
+            FailureKind::LowDisk
         } else {
             FailureKind::Transient
         };
@@ -84,16 +77,37 @@ impl MigrationFailure {
     }
 
     pub fn from_target(error: &(dyn Error + 'static)) -> Self {
+        let diagnosis = Diagnosis::of(error);
+        let kind = if diagnosis.disk_full {
+            FailureKind::LowDisk
+        } else {
+            FailureKind::Transient
+        };
+        Self::new(kind, diagnosis.code, error.to_string())
+    }
+
+    pub fn from_verification(error: &(dyn Error + 'static)) -> Self {
+        let diagnosis = Diagnosis::of(error);
+        let kind = if diagnosis.disk_full {
+            FailureKind::LowDisk
+        } else {
+            FailureKind::Transient
+        };
         Self::new(
-            FailureKind::Transient,
-            Diagnosis::of(error).code,
-            error.to_string(),
+            kind,
+            diagnosis.code,
+            format!("Migrated ledger failed verification: {error}"),
         )
     }
 
     pub fn from_io(error: &io::Error) -> Self {
+        let kind = if is_disk_full_io(error) {
+            FailureKind::LowDisk
+        } else {
+            FailureKind::Transient
+        };
         Self::new(
-            FailureKind::Transient,
+            kind,
             diagnostic_error_code(ErrorInput::Error(error)),
             error.to_string(),
         )
@@ -107,23 +121,27 @@ impl MigrationFailure {
 struct Diagnosis {
     code: String,
     corrupt: bool,
+    disk_full: bool,
 }
 
 impl Diagnosis {
     fn of(error: &(dyn Error + 'static)) -> Self {
         let mut first_code = None;
+        let mut disk_full = false;
         let mut cause = Some(error);
         while let Some(current) = cause {
             if current.is::<UndecodableLedgerRowError>() {
                 return Self {
                     code: UNDECODABLE_LEDGER_ROW.into(),
                     corrupt: true,
+                    disk_full: false,
                 };
             }
             if let Some(LedgerError::Schema(_)) = current.downcast_ref::<LedgerError>() {
                 return Self {
                     code: LEDGER_SCHEMA.into(),
                     corrupt: true,
+                    disk_full: false,
                 };
             }
             if let Some(sqlite) = current.downcast_ref::<SqliteError>()
@@ -133,8 +151,10 @@ impl Diagnosis {
                     return Self {
                         code: code.into(),
                         corrupt: true,
+                        disk_full: false,
                     };
                 }
+                disk_full |= code == "SQLITE_FULL";
                 first_code.get_or_insert_with(|| code.to_owned());
             }
             if let Some(sqlite) = current.downcast_ref::<rusqlite::Error>()
@@ -147,11 +167,14 @@ impl Diagnosis {
                     return Self {
                         code: format!("{code:?}"),
                         corrupt: true,
+                        disk_full: false,
                     };
                 }
+                disk_full |= code == rusqlite::ErrorCode::DiskFull;
                 first_code.get_or_insert_with(|| format!("{code:?}"));
             }
             if let Some(io) = current.downcast_ref::<io::Error>() {
+                disk_full |= is_disk_full_io(io);
                 first_code
                     .get_or_insert_with(|| diagnostic_error_code(ErrorInput::Error(io)).into());
             }
@@ -160,10 +183,16 @@ impl Diagnosis {
         Self {
             code: first_code.unwrap_or_else(|| "UNKNOWN".into()),
             corrupt: false,
+            disk_full,
         }
     }
 }
 
 fn is_corrupt_sqlite_code(code: &str) -> bool {
     code.starts_with("SQLITE_CORRUPT") || code == "SQLITE_NOTADB"
+}
+
+fn is_disk_full_io(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::StorageFull
+        || diagnostic_error_code(ErrorInput::Error(error)) == "ENOSPC"
 }

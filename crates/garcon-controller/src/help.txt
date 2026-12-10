@@ -18,7 +18,7 @@ Environment Variables:
   GARCON_WS_MAX_PAYLOAD_LENGTH     WebSocket max payload length (bytes). Default: 16777216
   GARCON_HTTP_IDLE_TIMEOUT_SECONDS HTTP idle timeout seconds. Default: 120
   GARCON_LEDGER_MIGRATION_DELAY_SECONDS
-                                   Delay before legacy ledgers migrate in the background. Default: 20
+                                   Delay before legacy ledgers migrate in the background, at most 86400. Default: 20
   GARCON_HTTP_COMPRESSION          Enable streamed HTTP response compression. Default: true
   GARCON_WEB_BUILD_DIR             Serve the web app from this directory. Default: <install>/web/build
   GARCON_LOCAL_EXECUTOR            Start the managed Local executor. Default: true

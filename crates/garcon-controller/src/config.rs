@@ -302,7 +302,7 @@ pub fn parse_server_config(
         ws_max_payload_length: environment
             .size("GARCON_WS_MAX_PAYLOAD_LENGTH", 16 * 1024 * 1024)?,
         http_idle_timeout: environment.seconds("GARCON_HTTP_IDLE_TIMEOUT_SECONDS", 2 * 60)?,
-        ledger_migration_delay: environment.seconds("GARCON_LEDGER_MIGRATION_DELAY_SECONDS", 20)?,
+        ledger_migration_delay: ledger_migration_delay(environment)?,
         max_sessions: environment.size("GARCON_MAX_SESSIONS", 50)?,
         auth_disabled: parse_auth_disabled(args, environment)?,
         trust_proxy_enabled: has_flag(args, TRUST_PROXY)
@@ -337,6 +337,31 @@ enum CliValueFlag {
     BasePath,
     ExecutorBinary,
 }
+
+const LEDGER_MIGRATION_DELAY: &str = "GARCON_LEDGER_MIGRATION_DELAY_SECONDS";
+const MAX_LEDGER_MIGRATION_DELAY_SECONDS: u64 = 86_400;
+
+fn ledger_migration_delay(environment: &ConfigEnvironment<'_>) -> Result<Duration, ConfigError> {
+    let seconds = environment.non_negative_integer(
+        LEDGER_MIGRATION_DELAY,
+        20,
+        MAX_LEDGER_MIGRATION_DELAY_SECONDS,
+    )?;
+    if seconds > MAX_LEDGER_MIGRATION_DELAY_SECONDS {
+        return Err(ConfigError::Invalid(format!(
+            "Invalid {LEDGER_MIGRATION_DELAY} value: {seconds}. Must be at most {MAX_LEDGER_MIGRATION_DELAY_SECONDS}."
+        )));
+    }
+    Ok(Duration::from_secs(seconds))
+}
+
+const BOOLEAN_FLAGS: [&str; 5] = [
+    "--help",
+    "--trust-proxy",
+    "--disable-auth",
+    "--with-local-executor",
+    "--without-local-executor",
+];
 
 fn reject_unknown_options(args: &[String]) -> Result<(), ConfigError> {
     for argument in args.iter().filter(|argument| argument.starts_with("--")) {
@@ -629,6 +654,23 @@ impl ConfigEnvironment<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ledger_migration_delay_rejects_values_an_instant_cannot_hold() {
+        let parse = |value: &str| {
+            let variables = BTreeMap::from([(LEDGER_MIGRATION_DELAY.into(), value.into())]);
+            ledger_migration_delay(&ConfigEnvironment {
+                variables: &variables,
+                server_root: "/fixture",
+                process_home: "/fixture/home",
+            })
+        };
+        assert_eq!(parse("0").unwrap(), Duration::ZERO);
+        assert_eq!(parse("86400").unwrap(), Duration::from_secs(86_400));
+        for invalid in ["86401", "18446744073709551615", "-1", "1.5"] {
+            assert!(parse(invalid).is_err(), "{invalid}");
+        }
+    }
 
     #[test]
     fn windows_environment_keys_are_ascii_case_insensitive() {

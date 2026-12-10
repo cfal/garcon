@@ -1,3 +1,6 @@
+use std::{io, ops::ControlFlow, path::Path};
+
+use garcon_base::log::Logger;
 use rusqlite::Connection;
 
 use crate::{
@@ -5,100 +8,183 @@ use crate::{
     connection_setup::{check_legacy_schema, load_views, validated_current_view},
     contracts::TranscriptView,
     directories::LedgerFormat,
-    ledger_v4::schema::check_schema,
+    errors::LedgerError,
+    ledger_v4::{ViewRows, schema::check_schema},
     sqlite_operations::{LedgerResult, as_error, next_ordinal},
+    staging_views::read_bounded_stored_page,
 };
 
 use super::{
-    builder::MigrationReceipt,
+    LOGGER,
+    builder::ReceiptRecord,
     control::BuildControl,
-    failure::MigrationFailure,
-    files::{ChatFiles, FileFingerprint, FileIdentity, fingerprint, non_empty_size},
-    verifier::{open_query_only, read_receipt},
+    digest::RowDigest,
+    failure::{FailureKind, MigrationFailure},
+    files::{ChatFiles, non_empty_size, remove_database},
+    prepare::remove_placeholder,
+    verifier::{open_read_only, read_receipt},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RecoveryVerdict {
+pub enum RecoveryOutcome {
     Resolved,
-    LegacyRedundant { legacy: FileFingerprint },
-    TargetBroken { target: FileFingerprint },
-    Conflict(String),
+    NotDualFile,
+    RemovedLegacy { bytes: u64 },
+    Kept(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecoveryPlan {
-    pub directory: Option<FileIdentity>,
-    pub verdict: RecoveryVerdict,
+enum Inspected<T> {
+    Valid(T),
+    Invalid(String),
 }
 
-pub fn validate_dual_file(
+pub fn recover_under_custody(
     files: &ChatFiles,
     control: &BuildControl,
-) -> Result<RecoveryPlan, MigrationFailure> {
-    let io = |error: std::io::Error| MigrationFailure::from_io(&error);
-    let directory = files.directory_identity().map_err(io)?;
-    let resolved = RecoveryPlan {
-        directory,
-        verdict: RecoveryVerdict::Resolved,
-    };
-    if directory.is_none()
-        || non_empty_size(&files.legacy()).map_err(io)? == 0
-        || non_empty_size(&files.v4()).map_err(io)? == 0
-    {
-        return Ok(resolved);
+    sync_directory: &super::DirectorySync,
+) -> Result<RecoveryOutcome, MigrationFailure> {
+    let io = |error: io::Error| MigrationFailure::from_io(&error);
+    if files.directory_identity().map_err(io)?.is_none() {
+        return Ok(RecoveryOutcome::Resolved);
     }
-    let target = inspect(&files.v4(), control, inspect_target);
-    control.check()?;
-    let source = inspect(&files.legacy(), control, inspect_source);
-    control.check()?;
-    let verdict = match (target, source) {
-        (Ok(Some(receipt)), Ok((view, rows)))
-            if receipt.view.view_id == view.view_id
-                && receipt.view.content_start_ordinal == view.content_start_ordinal
-                && receipt.row_count == rows =>
-        {
-            match fingerprint(&files.legacy()).map_err(io)? {
-                Some(legacy) => RecoveryVerdict::LegacyRedundant { legacy },
-                None => RecoveryVerdict::Resolved,
+    let legacy_bytes = non_empty_size(&files.legacy()).map_err(io)?;
+    if legacy_bytes == 0 {
+        return Ok(RecoveryOutcome::Resolved);
+    }
+    if non_empty_size(&files.v4()).map_err(io)? == 0 {
+        return Ok(if remove_placeholder(files).map_err(io)? {
+            RecoveryOutcome::NotDualFile
+        } else {
+            RecoveryOutcome::Kept("a zero-byte ledger-v4.sqlite has WAL content".into())
+        });
+    }
+    let Some(generation) = files.source_generation().map_err(io)? else {
+        return Ok(RecoveryOutcome::Resolved);
+    };
+    let target = match inspect(&files.v4(), control, inspect_target)? {
+        Inspected::Valid(target) => target,
+        Inspected::Invalid(reason) => {
+            return Ok(RecoveryOutcome::Kept(format!(
+                "ledger-v4.sqlite did not validate: {reason}"
+            )));
+        }
+    };
+    let Some(receipt) = target.receipt else {
+        return Ok(RecoveryOutcome::Kept(
+            "ledger-v4.sqlite has no migration receipt".into(),
+        ));
+    };
+    let legacy = match inspect(&files.legacy(), control, |db| legacy_digest(db, control))? {
+        Inspected::Valid(legacy) => legacy,
+        Inspected::Invalid(reason) => {
+            return Ok(RecoveryOutcome::Kept(format!(
+                "the legacy ledger did not validate: {reason}"
+            )));
+        }
+    };
+    if legacy != receipt_digest(&receipt) {
+        return Ok(RecoveryOutcome::Kept(
+            "the migration receipt does not match the legacy rows".into(),
+        ));
+    }
+    if let Some(view) = target
+        .current
+        .filter(|view| view.view_id.as_str() == receipt.view_id)
+    {
+        let prefix = inspect(&files.v4(), control, |db| {
+            prefix_digest(db, &view, receipt.row_count, control)
+        })?;
+        match prefix {
+            Inspected::Valid(digest) if digest == receipt.rows_sha256 => {}
+            Inspected::Valid(_) => {
+                return Ok(RecoveryOutcome::Kept(
+                    "ledger-v4.sqlite rows differ from its migration receipt".into(),
+                ));
+            }
+            Inspected::Invalid(reason) => {
+                return Ok(RecoveryOutcome::Kept(format!(
+                    "ledger-v4.sqlite rows did not validate: {reason}"
+                )));
             }
         }
-        (Ok(Some(_)), Ok(_)) => RecoveryVerdict::Conflict(
-            "the migration receipt does not match the legacy ledger".into(),
-        ),
-        (Ok(None), _) => {
-            RecoveryVerdict::Conflict("ledger-v4.sqlite has no migration receipt".into())
-        }
-        (Ok(_), Err(error)) => {
-            RecoveryVerdict::Conflict(format!("the legacy ledger could not be validated: {error}"))
-        }
-        (Err(_), Ok(_)) => match fingerprint(&files.v4()).map_err(io)? {
-            Some(target) => RecoveryVerdict::TargetBroken { target },
-            None => RecoveryVerdict::Resolved,
-        },
-        (Err(target), Err(source)) => {
-            RecoveryVerdict::Conflict(format!("neither ledger validated: {target}; {source}"))
-        }
-    };
-    Ok(RecoveryPlan { directory, verdict })
+    }
+    if !files.source_stable(&generation).map_err(io)? {
+        return Err(MigrationFailure::source_changed(
+            "The legacy ledger changed during recovery",
+        ));
+    }
+    sync_directory(&files.directory).map_err(io)?;
+    if let Err(error) = remove_database(&files.legacy()) {
+        return Ok(RecoveryOutcome::Kept(format!(
+            "the redundant legacy ledger could not be removed: {error}"
+        )));
+    }
+    if let Err(error) = sync_directory(&files.directory) {
+        LOGGER.warn(&format!(
+            "Ledger recovery removed a redundant legacy ledger but could not sync its directory: {error}"
+        ));
+    }
+    Ok(RecoveryOutcome::RemovedLegacy {
+        bytes: legacy_bytes,
+    })
+}
+
+struct TargetState {
+    receipt: Option<ReceiptRecord>,
+    current: Option<TranscriptView>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct LegacyDigest {
+    view: Option<(String, u64)>,
+    rows: u64,
+    digest: String,
+}
+
+fn receipt_digest(receipt: &ReceiptRecord) -> LegacyDigest {
+    LegacyDigest {
+        view: (!receipt.view_id.is_empty())
+            .then(|| (receipt.view_id.clone(), receipt.content_start_ordinal)),
+        rows: receipt.row_count,
+        digest: receipt.rows_sha256.clone(),
+    }
 }
 
 fn inspect<T>(
-    path: &std::path::Path,
+    path: &Path,
     control: &BuildControl,
     read: impl FnOnce(&Connection) -> LedgerResult<T>,
-) -> Result<T, String> {
-    let db = open_query_only(path).map_err(|error| error.to_string())?;
-    let result = match control.watch(&db) {
-        Ok(()) => read(&db).map_err(|error| error.to_string()),
-        Err(failure) => Err(failure.to_string()),
+) -> Result<Inspected<T>, MigrationFailure> {
+    let classify = |error: Box<dyn std::error::Error>| {
+        let failure = control.interrupted(MigrationFailure::from_source(error.as_ref()));
+        match failure.kind {
+            FailureKind::SourceCorrupt => Ok(Inspected::Invalid(failure.message)),
+            _ => Err(failure),
+        }
     };
-    let closed = db.close().map_err(|(_, error)| as_error(error).to_string());
-    let value = result?;
-    closed?;
-    Ok(value)
+    let db = match open_read_only(path) {
+        Ok(db) => db,
+        Err(error) => return classify(error),
+    };
+    let result = match control.watch(&db) {
+        Ok(()) => read(&db),
+        Err(failure) => {
+            let _ = db.close();
+            return Err(failure);
+        }
+    };
+    let closed = db.close().map_err(|(_, error)| as_error(error));
+    match (result, closed) {
+        (Ok(value), Ok(())) => Ok(Inspected::Valid(value)),
+        (Err(error), _) | (Ok(_), Err(error)) => classify(error),
+    }
 }
 
-fn inspect_target(db: &Connection) -> LedgerResult<Option<MigrationReceipt>> {
+fn structural(message: &str) -> Box<dyn std::error::Error> {
+    Box::new(LedgerError::Schema(message.into()))
+}
+
+fn inspect_target(db: &Connection) -> LedgerResult<TargetState> {
     check_schema(db)?;
     let check: Vec<String> = db
         .prepare("PRAGMA quick_check")
@@ -109,24 +195,82 @@ fn inspect_target(db: &Connection) -> LedgerResult<Option<MigrationReceipt>> {
         })
         .map_err(as_error)?;
     if check != ["ok"] {
-        return Err(format!("quick_check failed: {}", check.join("; ")).into());
+        return Err(structural("quick_check reported problems"));
     }
-    if validated_current_view(&load_views(db)?)?.is_none() {
-        return Err("ledger-v4.sqlite has no current view".into());
-    }
-    read_receipt(db)
+    Ok(TargetState {
+        receipt: read_receipt(db)?,
+        current: validated_current_view(&load_views(db)?)?,
+    })
 }
 
-fn inspect_source(db: &Connection) -> LedgerResult<(TranscriptView, u64)> {
+fn legacy_digest(db: &Connection, control: &BuildControl) -> LedgerResult<LegacyDigest> {
     check_legacy_schema(db)?;
-    let view =
-        validated_current_view(&load_views(db)?)?.ok_or("the legacy ledger has no current view")?;
-    let rows = next_ordinal(
-        LedgerDatabase {
-            db,
-            format: LedgerFormat::Legacy,
-        },
-        view.view_id.as_str(),
-    )? - 1;
-    Ok((view, rows))
+    let Some(view) = validated_current_view(&load_views(db)?)? else {
+        return Ok(LegacyDigest {
+            view: None,
+            rows: 0,
+            digest: RowDigest::new().finish(),
+        });
+    };
+    let legacy = LedgerDatabase {
+        db,
+        format: LedgerFormat::Legacy,
+    };
+    let through = next_ordinal(legacy, view.view_id.as_str())? - 1;
+    let mut digest = RowDigest::new();
+    let mut after = 0;
+    while after < through {
+        control
+            .check()
+            .map_err(|failure| Box::new(failure) as Box<dyn std::error::Error>)?;
+        let page = read_bounded_stored_page(legacy, &view.view_id, after, through)?;
+        if page.rows.is_empty() {
+            return Err(structural("legacy rows end before their head"));
+        }
+        for row in &page.rows {
+            after += 1;
+            if row.ordinal.0 != after as f64 {
+                return Err(structural("legacy rows are not contiguous"));
+            }
+            digest.add(row, None)?;
+        }
+    }
+    Ok(LegacyDigest {
+        view: Some((view.view_id.to_string(), view.content_start_ordinal)),
+        rows: digest.rows(),
+        digest: digest.finish(),
+    })
+}
+
+fn prefix_digest(
+    db: &Connection,
+    view: &TranscriptView,
+    rows: u64,
+    control: &BuildControl,
+) -> LedgerResult<String> {
+    let mut digest = RowDigest::new();
+    if rows > 0 {
+        let reader = ViewRows::open(db, view.view_id.as_str())?
+            .ok_or_else(|| structural("ledger-v4.sqlite lost its current view"))?;
+        let mut expected = 1;
+        let mut failure = None;
+        reader.ascending(0, rows, &mut |row| {
+            if control.is_cancelled() || row.ordinal.0 != expected as f64 {
+                failure = Some(());
+                return Ok(ControlFlow::Break(()));
+            }
+            digest.add(&row, None)?;
+            expected += 1;
+            Ok(ControlFlow::Continue(()))
+        })?;
+        control
+            .check()
+            .map_err(|failure| Box::new(failure) as Box<dyn std::error::Error>)?;
+        if failure.is_some() || digest.rows() != rows {
+            return Err(structural(
+                "ledger-v4.sqlite is missing rows covered by its receipt",
+            ));
+        }
+    }
+    Ok(digest.finish())
 }

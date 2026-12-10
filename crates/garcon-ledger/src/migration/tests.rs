@@ -39,10 +39,10 @@ use crate::{
     store::{TranscriptLedgerStore, TranscriptLedgerStoreOptions},
 };
 
-const AT: &str = "2026-12-01T00:00:00.000Z";
-const WAIT: Duration = Duration::from_secs(20);
+pub(super) const AT: &str = "2026-12-01T00:00:00.000Z";
+pub(super) const WAIT: Duration = Duration::from_secs(20);
 
-fn notice(detail: Value) -> LedgerRowDraft {
+pub(super) fn notice(detail: Value) -> LedgerRowDraft {
     LedgerRowDraft {
         at: AT.into(),
         provider_meta: None,
@@ -53,7 +53,7 @@ fn notice(detail: Value) -> LedgerRowDraft {
     }
 }
 
-fn provider(message: Value) -> LedgerRowDraft {
+pub(super) fn provider(message: Value) -> LedgerRowDraft {
     LedgerRowDraft {
         at: AT.into(),
         provider_meta: Some(json!({"synthetic": 1e21, "fraction": 1e-7}).into()),
@@ -63,11 +63,11 @@ fn provider(message: Value) -> LedgerRowDraft {
     }
 }
 
-fn assistant(content: &str) -> LedgerRowDraft {
+pub(super) fn assistant(content: &str) -> LedgerRowDraft {
     provider(json!({"type": "assistant-message", "timestamp": AT, "content": content}))
 }
 
-fn session(id: &str) -> LedgerRowDraft {
+pub(super) fn session(id: &str) -> LedgerRowDraft {
     LedgerRowDraft {
         at: AT.into(),
         provider_meta: None,
@@ -81,7 +81,7 @@ fn session(id: &str) -> LedgerRowDraft {
     }
 }
 
-fn ended(outcome: RunOutcome, origin: RunOrigin) -> LedgerRowDraft {
+pub(super) fn ended(outcome: RunOutcome, origin: RunOrigin) -> LedgerRowDraft {
     LedgerRowDraft {
         at: AT.into(),
         provider_meta: None,
@@ -93,7 +93,7 @@ fn ended(outcome: RunOutcome, origin: RunOrigin) -> LedgerRowDraft {
     }
 }
 
-fn input(
+pub(super) fn input(
     client_message_id: Option<&str>,
     boundary: Option<PendingPreambleBoundary>,
 ) -> LedgerRowDraft {
@@ -117,7 +117,7 @@ fn input(
     }
 }
 
-fn ticket(request_view_id: &str, request_ordinal: Value) -> LedgerRowDraft {
+pub(super) fn ticket(request_view_id: &str, request_ordinal: Value) -> LedgerRowDraft {
     notice(json!({
         "type": "ticket-command-outcome", "command": "create", "ref": "synthetic", "status": "ok",
         "ticketId": "G-1", "revision": 1, "requestViewId": request_view_id,
@@ -125,7 +125,7 @@ fn ticket(request_view_id: &str, request_ordinal: Value) -> LedgerRowDraft {
     }))
 }
 
-fn transcript(view: &str, tail: usize) -> Vec<LedgerRowDraft> {
+pub(super) fn transcript(view: &str, tail: usize) -> Vec<LedgerRowDraft> {
     let mut rows = vec![
         notice(json!({"type": "chat-id-request"})),
         session("first"),
@@ -167,7 +167,12 @@ fn transcript(view: &str, tail: usize) -> Vec<LedgerRowDraft> {
     rows
 }
 
-fn write_legacy(root: &Path, chat: &str, view: &str, rows: &[LedgerRowDraft]) -> PathBuf {
+pub(super) fn write_legacy(
+    root: &Path,
+    chat: &str,
+    view: &str,
+    rows: &[LedgerRowDraft],
+) -> PathBuf {
     let directory = root.join(chat);
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join(LEGACY_LEDGER_FILENAME);
@@ -185,7 +190,7 @@ fn write_legacy(root: &Path, chat: &str, view: &str, rows: &[LedgerRowDraft]) ->
     path
 }
 
-fn insert_rows(db: &Connection, view: &str, first: u64, rows: &[LedgerRowDraft]) {
+pub(super) fn insert_rows(db: &Connection, view: &str, first: u64, rows: &[LedgerRowDraft]) {
     for (index, row) in encode_drafts(rows).unwrap().iter().enumerate() {
         db.execute(
             "INSERT INTO transcript_rows(
@@ -204,7 +209,7 @@ fn insert_rows(db: &Connection, view: &str, first: u64, rows: &[LedgerRowDraft])
     }
 }
 
-fn legacy_rows(path: &Path) -> Vec<StoredLedgerRow> {
+pub(super) fn legacy_rows(path: &Path) -> Vec<StoredLedgerRow> {
     let mut reader = LegacyLedgerReader::open(path).unwrap().unwrap();
     let mut rows = Vec::new();
     while let Some(page) = reader.next_page().unwrap() {
@@ -214,7 +219,7 @@ fn legacy_rows(path: &Path) -> Vec<StoredLedgerRow> {
     rows
 }
 
-fn v4_rows(path: &Path) -> Vec<StoredLedgerRow> {
+pub(super) fn v4_rows(path: &Path) -> Vec<StoredLedgerRow> {
     let db = Connection::open(path).unwrap();
     let view: String = db
         .query_row(
@@ -236,16 +241,22 @@ fn v4_rows(path: &Path) -> Vec<StoredLedgerRow> {
     rows
 }
 
-fn ledger_files(directory: &Path) -> Vec<String> {
+pub(super) fn ledger_files(directory: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(directory)
         .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .map(|entry| entry.unwrap())
+        .filter(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            !name.ends_with("-shm")
+                && (!name.ends_with("-wal") || entry.metadata().unwrap().len() > 0)
+        })
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .collect();
     names.sort();
     names
 }
 
-fn new_store(root: &Path) -> Rc<TranscriptLedgerStore> {
+pub(super) fn new_store(root: &Path) -> Rc<TranscriptLedgerStore> {
     Rc::new(
         TranscriptLedgerStore::new_managed(
             root.to_str().unwrap(),
@@ -255,7 +266,7 @@ fn new_store(root: &Path) -> Rc<TranscriptLedgerStore> {
     )
 }
 
-fn quick_options() -> LedgerMigrationOptions {
+pub(super) fn quick_options() -> LedgerMigrationOptions {
     LedgerMigrationOptions {
         startup_delay: Duration::ZERO,
         duty_cycle_percent: 100,
@@ -267,7 +278,7 @@ fn quick_options() -> LedgerMigrationOptions {
     }
 }
 
-async fn until(what: &str, condition: impl Fn() -> bool) {
+pub(super) async fn until(what: &str, condition: impl Fn() -> bool) {
     tokio::time::timeout(WAIT, async {
         while !condition() {
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -277,12 +288,12 @@ async fn until(what: &str, condition: impl Fn() -> bool) {
     .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
 }
 
-async fn run_local<F: Future<Output = ()>>(future: F) {
+pub(super) async fn run_local<F: Future<Output = ()>>(future: F) {
     tokio::task::LocalSet::new().run_until(future).await;
 }
 
 #[derive(Default)]
-struct Recorder {
+pub(super) struct Recorder {
     built: Mutex<Vec<String>>,
 }
 
@@ -298,12 +309,12 @@ impl MigrationBuilder for Recorder {
 }
 
 impl Recorder {
-    fn built(&self) -> Vec<String> {
+    pub(super) fn built(&self) -> Vec<String> {
         self.built.lock().unwrap().clone()
     }
 }
 
-fn registered(store: &Rc<TranscriptLedgerStore>, chats: &[&str]) {
+pub(super) fn registered(store: &Rc<TranscriptLedgerStore>, chats: &[&str]) {
     for chat in chats {
         store.register_chat_key(chat).unwrap();
     }
@@ -491,29 +502,40 @@ async fn a_rollback_journal_legacy_ledger_migrates_without_switching_it_to_wal()
     .await;
 }
 
-fn build_temporary(directory: &Path) -> (ChatFiles, PathBuf) {
+pub(super) fn build_request(directory: &Path) -> BuildRequest {
     let files = ChatFiles::new(directory);
     let control = BuildControl::new(100);
-    let PreparedSource::Ready { fingerprint, .. } = prepare_source(&files, &control).unwrap()
-    else {
+    let PreparedSource::Ready { generation, .. } = prepare_source(&files, &control).unwrap() else {
         panic!("the legacy ledger was not ready to migrate");
     };
-    let request = BuildRequest {
+    BuildRequest {
         chat_id: "crash".into(),
-        files: files.clone(),
         temporary: files.new_temporary(),
-        source: fingerprint,
+        files,
+        source: generation,
         migrated_at: AT.into(),
         synchronous: Default::default(),
-    };
+    }
+}
+
+pub(super) fn build_temporary(directory: &Path) -> (ChatFiles, PathBuf) {
+    let request = build_request(directory);
+    let control = BuildControl::new(100);
     let built = LegacyLedgerBuilder.build(&request, &control).unwrap();
     IndependentVerifier
         .verify(&request, &built, &control)
         .unwrap();
-    (files, request.temporary)
+    (request.files, request.temporary)
 }
 
-async fn restart_and_migrate(
+pub(super) fn publish_dual_file(directory: &Path) -> ChatFiles {
+    let (files, temporary) = build_temporary(directory);
+    std::fs::hard_link(&temporary, files.v4()).unwrap();
+    std::fs::remove_file(&temporary).unwrap();
+    files
+}
+
+pub(super) async fn restart_and_migrate(
     root: &Path,
     chat: &str,
 ) -> (Rc<TranscriptLedgerStore>, Rc<LedgerMigration>) {
@@ -637,11 +659,11 @@ async fn a_dual_file_state_with_a_mismatched_receipt_keeps_both_ledgers() {
 }
 
 #[tokio::test]
-async fn a_broken_or_empty_target_never_costs_the_legacy_ledger() {
+async fn a_zero_byte_placeholder_is_replaced_and_a_broken_published_ledger_is_kept() {
     run_local(async {
-        for broken in [
-            &b""[..],
-            b"not a sqlite database at all, just synthetic bytes",
+        for (placeholder, kept) in [
+            (&b""[..], false),
+            (b"not a sqlite database at all, just synthetic bytes", true),
         ] {
             let root = tempfile::tempdir().unwrap();
             let path = write_legacy(
@@ -651,11 +673,24 @@ async fn a_broken_or_empty_target_never_costs_the_legacy_ledger() {
                 &transcript("crash-view", 4),
             );
             let rows = legacy_rows(&path);
+            let legacy_bytes = std::fs::read(&path).unwrap();
             let directory = root.path().join("crash");
-            std::fs::write(directory.join(V4_LEDGER_FILENAME), broken).unwrap();
+            std::fs::write(directory.join(V4_LEDGER_FILENAME), placeholder).unwrap();
             let (store, migration) = restart_and_migrate(root.path(), "crash").await;
-            assert_eq!(ledger_files(&directory), [V4_LEDGER_FILENAME]);
-            assert_eq!(v4_rows(&directory.join(V4_LEDGER_FILENAME)), rows);
+            if kept {
+                assert_eq!(
+                    ledger_files(&directory),
+                    [V4_LEDGER_FILENAME, LEGACY_LEDGER_FILENAME]
+                );
+                assert_eq!(
+                    std::fs::read(directory.join(V4_LEDGER_FILENAME)).unwrap(),
+                    placeholder
+                );
+                assert_eq!(std::fs::read(&path).unwrap(), legacy_bytes);
+            } else {
+                assert_eq!(ledger_files(&directory), [V4_LEDGER_FILENAME]);
+                assert_eq!(v4_rows(&directory.join(V4_LEDGER_FILENAME)), rows);
+            }
             migration.close().await;
             store.close_for_test().await.unwrap();
         }
@@ -799,7 +834,7 @@ async fn a_corrupt_legacy_ledger_is_skipped_once_and_the_rest_still_migrate() {
 }
 
 #[tokio::test]
-async fn an_empty_legacy_ledger_is_removed_only_when_it_holds_nothing() {
+async fn an_empty_legacy_ledger_migrates_through_the_same_publication() {
     run_local(async {
         let root = tempfile::tempdir().unwrap();
         let empty = root.path().join("empty");
@@ -818,29 +853,30 @@ async fn an_empty_legacy_ledger_is_removed_only_when_it_holds_nothing() {
         db.execute("UPDATE transcript_views SET status = 'staging'", [])
             .unwrap();
         db.close().unwrap();
-        let orphaned_bytes = std::fs::read(&orphaned).unwrap();
         let store = new_store(root.path());
         registered(&store, &["empty", "orphaned"]);
         let migration = LedgerMigration::start(&store, Default::default(), quick_options());
         until("migration", || migration.is_idle()).await;
-        assert!(ledger_files(&empty).is_empty());
-        assert_eq!(
-            ledger_files(&root.path().join("orphaned")),
-            [LEGACY_LEDGER_FILENAME]
-        );
-        assert_eq!(std::fs::read(&orphaned).unwrap(), orphaned_bytes);
-        let progress = migration.progress();
-        assert_eq!(
-            (progress.migrated, progress.skipped, progress.failed),
-            (0, 1, 1)
-        );
-        let key = store.capture_chat_key("empty").unwrap();
-        let pin = store.ensure_open_pinned(&key).await.unwrap();
-        assert_eq!(
-            store.ledger_format_for_pin(&key, &pin).unwrap(),
-            LedgerFormat::V4
-        );
-        drop(pin);
+        assert_eq!(migration.progress().migrated, 2);
+        for chat in ["empty", "orphaned"] {
+            let directory = root.path().join(chat);
+            assert_eq!(ledger_files(&directory), [V4_LEDGER_FILENAME], "{chat}");
+            let db = Connection::open(directory.join(V4_LEDGER_FILENAME)).unwrap();
+            let views: i64 = db
+                .query_row("SELECT count(*) FROM transcript_views", [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(views, 0, "{chat}");
+            drop(db);
+            let key = store.capture_chat_key(chat).unwrap();
+            let pin = store.ensure_open_pinned(&key).await.unwrap();
+            assert_eq!(
+                store.ledger_format_for_pin(&key, &pin).unwrap(),
+                LedgerFormat::V4
+            );
+            drop(pin);
+        }
         migration.close().await;
         store.close_for_test().await.unwrap();
     })
@@ -1112,6 +1148,7 @@ async fn a_changed_source_is_retried_once_and_never_loops() {
             if always {
                 assert_eq!((progress.migrated, progress.failed), (0, 1));
                 assert_eq!(ledger_files(&directory), [LEGACY_LEDGER_FILENAME]);
+                assert!(migration.is_exhausted("moving"));
             } else {
                 assert_eq!((progress.migrated, progress.failed), (1, 0));
                 assert_eq!(ledger_files(&directory), [V4_LEDGER_FILENAME]);
@@ -1135,6 +1172,7 @@ impl MigrationVerifier for BlockingSidecar {
     ) -> Result<(), MigrationFailure> {
         IndependentVerifier.verify(request, built, control)?;
         let shm = files::sidecar(&request.files.legacy(), "-shm");
+        let _ = std::fs::remove_file(&shm);
         std::fs::create_dir_all(shm.join("synthetic")).unwrap();
         Ok(())
     }
@@ -1205,13 +1243,15 @@ async fn reads_wait_for_the_cutover_and_are_served_from_the_promoted_ledger() {
         let key = store.capture_chat_key("racing").unwrap();
         let reached = Rc::new(tokio::sync::Notify::new());
         let release = Rc::new(tokio::sync::Notify::new());
-        let gate: CutoverGate = {
+        let gate: CustodyGate = {
             let (reached, release) = (reached.clone(), release.clone());
-            Rc::new(move |_| {
+            Rc::new(move |_, phase| {
                 let (reached, release) = (reached.clone(), release.clone());
                 Box::pin(async move {
-                    reached.notify_one();
-                    release.notified().await;
+                    if phase == CustodyPhase::Cutover {
+                        reached.notify_one();
+                        release.notified().await;
+                    }
                 })
             })
         };
@@ -1222,7 +1262,7 @@ async fn reads_wait_for_the_cutover_and_are_served_from_the_promoted_ledger() {
             &store,
             Default::default(),
             LedgerMigrationOptions {
-                before_cutover: Some(gate),
+                before_custody: Some(gate),
                 ..quick_options()
             },
         );
@@ -1286,13 +1326,15 @@ async fn a_delete_during_cutover_waits_and_never_recreates_the_directory() {
         registered(&store, &["gone"]);
         let reached = Rc::new(tokio::sync::Notify::new());
         let release = Rc::new(tokio::sync::Notify::new());
-        let gate: CutoverGate = {
+        let gate: CustodyGate = {
             let (reached, release) = (reached.clone(), release.clone());
-            Rc::new(move |_| {
+            Rc::new(move |_, phase| {
                 let (reached, release) = (reached.clone(), release.clone());
                 Box::pin(async move {
-                    reached.notify_one();
-                    release.notified().await;
+                    if phase == CustodyPhase::Cutover {
+                        reached.notify_one();
+                        release.notified().await;
+                    }
                 })
             })
         };
@@ -1300,7 +1342,7 @@ async fn a_delete_during_cutover_waits_and_never_recreates_the_directory() {
             &store,
             Default::default(),
             LedgerMigrationOptions {
-                before_cutover: Some(gate),
+                before_custody: Some(gate),
                 ..quick_options()
             },
         );
@@ -1351,6 +1393,10 @@ fn failure_kinds_separate_parity_from_source_corruption() {
         MigrationFailure::from_source(corrupt.as_ref()).kind,
         FailureKind::SourceCorrupt
     );
+    assert_eq!(
+        MigrationFailure::from_verification(corrupt.as_ref()).kind,
+        FailureKind::Transient
+    );
     let busy: Box<dyn std::error::Error> = Box::new(LedgerError::IncompleteCheckpoint {
         busy_frames: 1,
         log_frames: 2,
@@ -1360,4 +1406,32 @@ fn failure_kinds_separate_parity_from_source_corruption() {
         MigrationFailure::from_source(busy.as_ref()).kind,
         FailureKind::Transient
     );
+    let full: Box<dyn std::error::Error> = Box::new(crate::sqlite_operations::SqliteError::new(
+        rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None),
+    ));
+    for failure in [
+        MigrationFailure::from_source(full.as_ref()),
+        MigrationFailure::from_target(full.as_ref()),
+        MigrationFailure::from_verification(full.as_ref()),
+    ] {
+        assert_eq!(failure.kind, FailureKind::LowDisk);
+    }
+    let no_space = std::io::Error::from_raw_os_error(libc_enospc());
+    assert_eq!(
+        MigrationFailure::from_io(&no_space).kind,
+        FailureKind::LowDisk
+    );
 }
+
+#[cfg(unix)]
+fn libc_enospc() -> i32 {
+    libc::ENOSPC
+}
+
+#[cfg(windows)]
+fn libc_enospc() -> i32 {
+    112
+}
+
+mod safety;
+mod scheduling;

@@ -1,180 +1,132 @@
-use std::{io, path::PathBuf};
+use std::{io, path::Path};
 
-use garcon_base::{json_file_store::sync_directory, log::Logger};
+use garcon_base::log::Logger;
 
 use super::{
     LOGGER,
-    files::{ChatFiles, FileIdentity, SourceFingerprint, fingerprint, remove_database},
-    recovery::{RecoveryPlan, RecoveryVerdict},
+    failure::{FailureKind, MigrationFailure},
+    files::{
+        ChatFiles, Publication, SourceGeneration, fingerprint, non_empty_size, publish,
+        remove_database, remove_if_exists, sha256_file,
+    },
+    prepare::remove_placeholder,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CutoverOutcome {
     Migrated { legacy_retired: bool },
-    ChatGone,
-    SourceChanged,
+    DestinationExists,
 }
 
-pub(crate) struct CutoverInput {
-    pub files: ChatFiles,
-    pub temporary: PathBuf,
-    pub temporary_identity: FileIdentity,
-    pub source: SourceFingerprint,
+pub(crate) struct CutoverInput<'a> {
+    pub files: &'a ChatFiles,
+    pub sync_directory: &'a super::DirectorySync,
+    pub temporary: &'a Path,
+    pub temporary_sha256: &'a str,
+    pub source: &'a SourceGeneration,
 }
 
-pub(crate) async fn cut_over(input: CutoverInput, chat_exists: bool) -> io::Result<CutoverOutcome> {
-    let CutoverInput {
-        files,
-        temporary,
-        temporary_identity,
-        source,
-    } = input;
-    let verified = if chat_exists {
-        let (files, temporary) = (files.clone(), temporary.clone());
-        blocking(move || {
-            Ok(files.source_unchanged(&source)?
-                && fingerprint(&temporary)?
-                    .is_some_and(|found| found.identity == temporary_identity))
-        })
-        .await?
-    } else {
-        false
-    };
-    if !verified {
-        let discard = temporary.clone();
-        blocking(move || remove_database(&discard)).await?;
-        return Ok(if chat_exists {
-            CutoverOutcome::SourceChanged
-        } else {
-            CutoverOutcome::ChatGone
-        });
+pub(crate) fn cut_over(input: CutoverInput<'_>) -> Result<CutoverOutcome, MigrationFailure> {
+    let result = publish_verified(&input);
+    if !matches!(result, Ok(CutoverOutcome::Migrated { .. })) {
+        discard(input.temporary);
+    }
+    result
+}
+
+fn publish_verified(input: &CutoverInput<'_>) -> Result<CutoverOutcome, MigrationFailure> {
+    let io = |error: io::Error| MigrationFailure::from_io(&error);
+    let files = input.files;
+    if !files.source_stable(input.source).map_err(io)? {
+        return Err(MigrationFailure::source_changed(
+            "Legacy ledger changed before cutover",
+        ));
+    }
+    if sha256_file(input.temporary).map_err(io)? != input.temporary_sha256 {
+        return Err(MigrationFailure::new(
+            FailureKind::Transient,
+            "LEDGER_MIGRATION_TARGET_CHANGED",
+            "The verified temporary ledger changed before cutover",
+        ));
     }
     let target = files.v4();
-    if let Err(error) = tokio::fs::rename(&temporary, &target).await {
-        let discard = temporary.clone();
-        let _ = blocking(move || remove_database(&discard)).await;
-        return Err(error);
+    if non_empty_size(&target).map_err(io)? > 0 || !remove_placeholder(files).map_err(io)? {
+        return Ok(CutoverOutcome::DestinationExists);
     }
-    if let Err(error) = sync_directory(&files.directory).await {
+    if publish(input.temporary, &target).map_err(io)? == Publication::DestinationExists {
+        return Ok(CutoverOutcome::DestinationExists);
+    }
+    if let Err(error) = (input.sync_directory)(&files.directory) {
+        withdraw(input.temporary, &target);
+        return Err(io(error));
+    }
+    if let Err(error) = remove_if_exists(input.temporary) {
         LOGGER.warn(&format!(
-            "Ledger migration kept {} until its directory is durable: {error}",
-            files.legacy().display()
+            "Ledger migration published {} but kept its temporary name: {error}",
+            target.display()
         ));
-        return Ok(CutoverOutcome::Migrated {
-            legacy_retired: false,
-        });
-    }
-    let promoted = {
-        let target = target.clone();
-        blocking(move || fingerprint(&target)).await
-    };
-    match promoted {
-        Ok(Some(found)) if found.identity == temporary_identity && found.size > 0 => {}
-        other => {
-            LOGGER.error(&format!(
-                "Ledger migration kept {} because the promoted ledger could not be confirmed: {other:?}",
-                files.legacy().display()
-            ));
-            return Ok(CutoverOutcome::Migrated {
-                legacy_retired: false,
-            });
-        }
     }
     Ok(CutoverOutcome::Migrated {
-        legacy_retired: retire_file(&files, files.legacy()).await,
+        legacy_retired: retire_legacy(files, input.source, input.sync_directory),
     })
 }
 
-pub(crate) async fn remove_empty_legacy(
-    files: ChatFiles,
-    source: SourceFingerprint,
-    chat_exists: bool,
-) -> io::Result<bool> {
-    if !chat_exists {
-        return Ok(false);
-    }
-    let unchanged = {
-        let files = files.clone();
-        blocking(move || files.source_unchanged(&source)).await?
-    };
-    if !unchanged {
-        return Ok(false);
-    }
-    Ok(retire_file(&files, files.legacy()).await)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RecoveryAction {
-    Resolved,
-    RemovedLegacy,
-    RemovedBrokenTarget,
-    Kept,
-}
-
-pub(crate) async fn apply_recovery(
-    files: ChatFiles,
-    plan: RecoveryPlan,
-    chat_exists: bool,
-) -> io::Result<RecoveryAction> {
-    let (path, expected, action) = match &plan.verdict {
-        RecoveryVerdict::Resolved => return Ok(RecoveryAction::Resolved),
-        RecoveryVerdict::Conflict(_) => return Ok(RecoveryAction::Kept),
-        RecoveryVerdict::LegacyRedundant { legacy } => {
-            (files.legacy(), *legacy, RecoveryAction::RemovedLegacy)
+fn retire_legacy(
+    files: &ChatFiles,
+    source: &SourceGeneration,
+    sync_directory: &super::DirectorySync,
+) -> bool {
+    match files.source_stable(source) {
+        Ok(true) => {}
+        Ok(false) => {
+            LOGGER.warn(&format!(
+                "Ledger migration kept {} because it changed after publication",
+                files.legacy().display()
+            ));
+            return false;
         }
-        RecoveryVerdict::TargetBroken { target } => {
-            (files.v4(), *target, RecoveryAction::RemovedBrokenTarget)
+        Err(error) => {
+            LOGGER.warn(&format!(
+                "Ledger migration kept {} because its state could not be read: {error}",
+                files.legacy().display()
+            ));
+            return false;
         }
-    };
-    if !chat_exists {
-        return Ok(RecoveryAction::Kept);
     }
-    let unchanged = {
-        let (files, path) = (files.clone(), path.clone());
-        let directory = plan.directory;
-        blocking(move || {
-            Ok(files.directory_identity()? == directory
-                && directory.is_some()
-                && fingerprint(&path)?.as_ref() == Some(&expected))
-        })
-        .await?
-    };
-    if !unchanged {
-        return Ok(RecoveryAction::Kept);
-    }
-    sync_directory(&files.directory).await?;
-    if retire_file(&files, path).await {
-        Ok(action)
-    } else {
-        Ok(RecoveryAction::Kept)
-    }
-}
-
-async fn retire_file(files: &ChatFiles, path: PathBuf) -> bool {
-    let removed = {
-        let path = path.clone();
-        blocking(move || remove_database(&path)).await
-    };
-    if let Err(error) = removed {
+    if let Err(error) = remove_database(&files.legacy()) {
         LOGGER.warn(&format!(
             "Ledger migration could not remove {}; recovery retries it later: {error}",
-            path.display()
+            files.legacy().display()
         ));
         return false;
     }
-    if let Err(error) = sync_directory(&files.directory).await {
+    if let Err(error) = sync_directory(&files.directory) {
         LOGGER.warn(&format!(
             "Ledger migration removed {} but could not sync its directory: {error}",
-            path.display()
+            files.legacy().display()
         ));
     }
     true
 }
 
-async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> io::Result<T> + Send + 'static,
-) -> io::Result<T> {
-    tokio::task::spawn_blocking(work)
-        .await
-        .map_err(io::Error::other)?
+fn withdraw(temporary: &Path, target: &Path) {
+    let ours = match (fingerprint(temporary), fingerprint(target)) {
+        (Ok(Some(temporary)), Ok(Some(target))) => temporary.identity == target.identity,
+        _ => false,
+    };
+    if ours && let Err(error) = remove_if_exists(target) {
+        LOGGER.error(&format!(
+            "Ledger migration could not withdraw an unsynced publication of {}: {error}",
+            target.display()
+        ));
+    }
+}
+
+fn discard(temporary: &Path) {
+    if let Err(error) = remove_database(temporary) {
+        LOGGER.warn(&format!(
+            "Ledger migration could not remove its temporary ledger {}: {error}",
+            temporary.display()
+        ));
+    }
 }

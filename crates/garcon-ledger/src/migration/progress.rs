@@ -25,6 +25,7 @@ pub(crate) struct MigratedChat<'a> {
     pub rows: u64,
     pub before_bytes: u64,
     pub after_bytes: u64,
+    pub legacy_retired: bool,
 }
 
 impl MigrationProgress {
@@ -39,7 +40,9 @@ impl MigrationProgress {
 
     pub(crate) fn migrated(&mut self, chat: MigratedChat<'_>, left: u64) {
         self.migrated += 1;
-        self.freed_bytes += chat.before_bytes.saturating_sub(chat.after_bytes);
+        if chat.legacy_retired {
+            self.freed_bytes += chat.before_bytes.saturating_sub(chat.after_bytes);
+        }
         self.unlogged += 1;
         let now = Instant::now();
         if chat.before_bytes >= ALWAYS_LOG_BYTES
@@ -64,8 +67,7 @@ impl MigrationProgress {
         }
     }
 
-    pub(crate) fn removed(&mut self, freed_bytes: u64) {
-        self.skipped += 1;
+    pub(crate) fn credit(&mut self, freed_bytes: u64) {
         self.freed_bytes += freed_bytes;
     }
 

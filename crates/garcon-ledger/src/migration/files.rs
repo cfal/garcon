@@ -1,8 +1,13 @@
 use std::{
-    fs, io,
+    fs,
+    io::{self, Read},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
     time::SystemTime,
 };
+
+use garcon_base::log::Logger;
+use sha2::{Digest, Sha256};
 
 use crate::directories::{LEGACY_LEDGER_FILENAME, V4_LEDGER_FILENAME};
 
@@ -10,6 +15,10 @@ pub(crate) const TEMPORARY_PREFIX: &str = "ledger-v4.sqlite.tmp.";
 const WAL_SUFFIX: &str = "-wal";
 const SHM_SUFFIX: &str = "-shm";
 const JOURNAL_SUFFIX: &str = "-journal";
+const HEADER_BYTES: usize = 100;
+const HASH_CHUNK_BYTES: usize = 1024 * 1024;
+
+static UNSUPPORTED_DIRECTORY_SYNC_REPORTED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileIdentity {
@@ -18,26 +27,51 @@ pub struct FileIdentity {
     #[cfg(unix)]
     inode: u64,
     #[cfg(windows)]
-    created: u64,
+    volume: u32,
+    #[cfg(windows)]
+    index: u64,
 }
 
 impl FileIdentity {
-    fn of(metadata: &fs::Metadata) -> Self {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            Self {
-                device: metadata.dev(),
-                inode: metadata.ino(),
-            }
+    #[cfg(unix)]
+    fn of(_path: &Path, metadata: &fs::Metadata) -> io::Result<Self> {
+        use std::os::unix::fs::MetadataExt;
+        Ok(Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        })
+    }
+
+    #[cfg(windows)]
+    fn of(path: &Path, _metadata: &fs::Metadata) -> io::Result<Self> {
+        use std::{
+            mem::MaybeUninit,
+            os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
+        };
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, GetFileInformationByHandle,
+        };
+
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)?;
+        let mut information = MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::zeroed();
+        // SAFETY: `file` keeps its handle open for the duration of the call, and
+        // `information` is writable storage for exactly one record.
+        let succeeded = unsafe {
+            GetFileInformationByHandle(file.as_raw_handle() as _, information.as_mut_ptr())
+        };
+        if succeeded == 0 {
+            return Err(io::Error::last_os_error());
         }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            Self {
-                created: metadata.creation_time(),
-            }
-        }
+        // SAFETY: `GetFileInformationByHandle` returned success, so it filled `information`.
+        let information = unsafe { information.assume_init() };
+        Ok(Self {
+            volume: information.dwVolumeSerialNumber,
+            index: (u64::from(information.nFileIndexHigh) << 32)
+                | u64::from(information.nFileIndexLow),
+        })
     }
 }
 
@@ -46,17 +80,26 @@ pub struct FileFingerprint {
     pub identity: FileIdentity,
     pub size: u64,
     modified: Option<SystemTime>,
+    #[cfg(unix)]
+    changed: (i64, i64),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SourceFingerprint {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceGeneration {
     pub directory: FileIdentity,
     pub legacy: FileFingerprint,
+    header: Vec<u8>,
 }
 
 #[derive(Debug, Clone)]
 pub struct ChatFiles {
     pub directory: PathBuf,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Publication {
+    Published,
+    DestinationExists,
 }
 
 impl ChatFiles {
@@ -112,25 +155,40 @@ impl ChatFiles {
 
     pub fn directory_identity(&self) -> io::Result<Option<FileIdentity>> {
         match fs::symlink_metadata(&self.directory) {
-            Ok(metadata) if metadata.is_dir() => Ok(Some(FileIdentity::of(&metadata))),
+            Ok(metadata) if metadata.is_dir() => {
+                FileIdentity::of(&self.directory, &metadata).map(Some)
+            }
             Ok(_) => Ok(None),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
     }
 
-    pub fn source_fingerprint(&self) -> io::Result<Option<SourceFingerprint>> {
+    pub fn source_generation(&self) -> io::Result<Option<SourceGeneration>> {
         let Some(directory) = self.directory_identity()? else {
             return Ok(None);
         };
-        Ok(fingerprint(&self.legacy())?.map(|legacy| SourceFingerprint { directory, legacy }))
+        let legacy = self.legacy();
+        let Some(fingerprint) = fingerprint(&legacy)? else {
+            return Ok(None);
+        };
+        let header = match read_header(&legacy) {
+            Ok(header) => header,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        Ok(Some(SourceGeneration {
+            directory,
+            legacy: fingerprint,
+            header,
+        }))
     }
 
-    pub fn source_unchanged(&self, expected: &SourceFingerprint) -> io::Result<bool> {
+    pub fn source_stable(&self, expected: &SourceGeneration) -> io::Result<bool> {
         let legacy = self.legacy();
-        Ok(self.source_fingerprint()?.as_ref() == Some(expected)
-            && non_empty_size(&sidecar(&legacy, WAL_SUFFIX))? == 0
-            && non_empty_size(&sidecar(&legacy, JOURNAL_SUFFIX))? == 0)
+        Ok(non_empty_size(&wal(&legacy))? == 0
+            && non_empty_size(&sidecar(&legacy, JOURNAL_SUFFIX))? == 0
+            && self.source_generation()?.as_ref() == Some(expected))
     }
 }
 
@@ -138,6 +196,10 @@ pub fn sidecar(database: &Path, suffix: &str) -> PathBuf {
     let mut name = database.as_os_str().to_owned();
     name.push(suffix);
     PathBuf::from(name)
+}
+
+pub fn wal(database: &Path) -> PathBuf {
+    sidecar(database, WAL_SUFFIX)
 }
 
 pub fn sqlite_sidecars(database: &Path) -> [PathBuf; 3] {
@@ -151,9 +213,14 @@ pub fn sqlite_sidecars(database: &Path) -> [PathBuf; 3] {
 pub fn fingerprint(path: &Path) -> io::Result<Option<FileFingerprint>> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_file() => Ok(Some(FileFingerprint {
-            identity: FileIdentity::of(&metadata),
+            identity: FileIdentity::of(path, &metadata)?,
             size: metadata.len(),
             modified: metadata.modified().ok(),
+            #[cfg(unix)]
+            changed: {
+                use std::os::unix::fs::MetadataExt;
+                (metadata.ctime(), metadata.ctime_nsec())
+            },
         })),
         Ok(_) => Err(io::Error::other(format!(
             "Ledger path is not a regular file: {}",
@@ -164,8 +231,34 @@ pub fn fingerprint(path: &Path) -> io::Result<Option<FileFingerprint>> {
     }
 }
 
+fn read_header(path: &Path) -> io::Result<Vec<u8>> {
+    let mut header = Vec::with_capacity(HEADER_BYTES);
+    fs::File::open(path)?
+        .take(HEADER_BYTES as u64)
+        .read_to_end(&mut header)?;
+    Ok(header)
+}
+
 pub fn non_empty_size(path: &Path) -> io::Result<u64> {
     Ok(fingerprint(path)?.map_or(0, |found| found.size))
+}
+
+pub fn sha256_file(path: &Path) -> io::Result<String> {
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0_u8; HASH_CHUNK_BYTES];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
 }
 
 pub fn create_exclusive(path: &Path) -> io::Result<()> {
@@ -180,7 +273,11 @@ pub fn create_exclusive(path: &Path) -> io::Result<()> {
 }
 
 pub fn sync_file(path: &Path) -> io::Result<()> {
-    fs::OpenOptions::new().read(true).open(path)?.sync_all()
+    fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)?
+        .sync_all()
 }
 
 pub fn remove_if_exists(path: &Path) -> io::Result<bool> {
@@ -196,6 +293,58 @@ pub fn remove_database(path: &Path) -> io::Result<()> {
         remove_if_exists(&sidecar)?;
     }
     remove_if_exists(path).map(drop)
+}
+
+pub fn publish(temporary: &Path, destination: &Path) -> io::Result<Publication> {
+    match fs::hard_link(temporary, destination) {
+        Ok(()) => Ok(Publication::Published),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            Ok(Publication::DestinationExists)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+pub fn sync_directory(directory: &Path) -> io::Result<()> {
+    let synced = fs::File::open(directory).and_then(|handle| handle.sync_all());
+    match synced {
+        Err(error) if is_unsupported_directory_sync(&error) => {
+            if !UNSUPPORTED_DIRECTORY_SYNC_REPORTED.swap(true, Ordering::AcqRel) {
+                super::LOGGER.info(&format!(
+                    "Directory sync is unsupported on this filesystem ({error}); ledger migration treats a completed link or unlink as durable"
+                ));
+            }
+            Ok(())
+        }
+        result => result,
+    }
+}
+
+#[cfg(unix)]
+fn is_unsupported_directory_sync(error: &io::Error) -> bool {
+    matches!(
+        error.raw_os_error(),
+        Some(libc::EISDIR | libc::EINVAL | libc::EPERM | libc::ENOTSUP)
+    )
+}
+
+#[cfg(windows)]
+fn is_unsupported_directory_sync(error: &io::Error) -> bool {
+    const ERROR_INVALID_FUNCTION: i32 = 1;
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_NOT_SUPPORTED: i32 = 50;
+    const ERROR_INVALID_PARAMETER: i32 = 87;
+    const ERROR_DIRECTORY: i32 = 267;
+    matches!(
+        error.raw_os_error(),
+        Some(
+            ERROR_INVALID_FUNCTION
+                | ERROR_ACCESS_DENIED
+                | ERROR_NOT_SUPPORTED
+                | ERROR_INVALID_PARAMETER
+                | ERROR_DIRECTORY
+        )
+    )
 }
 
 #[cfg(unix)]

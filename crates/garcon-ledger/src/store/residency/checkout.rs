@@ -466,8 +466,10 @@ impl TranscriptLedgerStore {
                 ),
             ));
         }
-        if checkout.reason == CheckoutReason::Delete
-            && held
+        if matches!(
+            checkout.reason,
+            CheckoutReason::Delete | CheckoutReason::Migrate
+        ) && held
             && (cache.entries.contains_key(chat_id) || cache.failed_close.contains_key(chat_id))
             && let Some(failure) = &slot.close_failure
         {
@@ -692,11 +694,6 @@ impl TranscriptLedgerStore {
             let mut state = self.state.borrow_mut();
             let cache = &mut state.connections;
             cache.open_failures.shift_remove(ticket.key.chat_id());
-            if effect == Effect::AuthorityChanged
-                && let Ok(slot) = cache.residency.slot_mut(&ticket.key)
-            {
-                slot.mirror = ViewMirror::Unprobed;
-            }
             cache.residency.signal();
         }
         result

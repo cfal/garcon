@@ -13,9 +13,8 @@ use tokio::sync::oneshot;
 use super::{
     builder::{BuildRequest, BuiltLedger, MigrationBuilder},
     control::BuildControl,
-    failure::MigrationFailure,
-    files::{ChatFiles, remove_database},
-    recovery::{RecoveryPlan, validate_dual_file},
+    failure::{FailureKind, MigrationFailure},
+    files::{non_empty_size, remove_database, remove_if_exists, sha256_file, sqlite_sidecars, wal},
     verifier::MigrationVerifier,
 };
 
@@ -35,11 +34,6 @@ pub(crate) enum Job {
         request: BuildRequest,
         control: Arc<BuildControl>,
         reply: oneshot::Sender<Result<BuiltLedger, MigrationFailure>>,
-    },
-    Validate {
-        files: ChatFiles,
-        control: Arc<BuildControl>,
-        reply: oneshot::Sender<Result<RecoveryPlan, MigrationFailure>>,
     },
 }
 
@@ -91,13 +85,6 @@ fn run(steps: &WorkerSteps, job: Job) {
             }
             let _ = reply.send(result);
         }
-        Job::Validate {
-            files,
-            control,
-            reply,
-        } => {
-            let _ = reply.send(contained(|| validate_dual_file(&files, &control)));
-        }
     }
 }
 
@@ -122,18 +109,43 @@ fn build(
     if available <= required {
         return Err(MigrationFailure::low_disk(available, required));
     }
-    let built = steps.builder.build(request, control)?;
+    let mut built = steps.builder.build(request, control)?;
     control.check()?;
-    steps.verifier.verify(request, &built, control)?;
+    let stable = || -> Result<bool, MigrationFailure> {
+        request
+            .files
+            .source_stable(&request.source)
+            .map_err(|error| MigrationFailure::from_io(&error))
+    };
+    let changed = || MigrationFailure::source_changed("Legacy ledger changed during migration");
+    match steps.verifier.verify(request, &built, control) {
+        Ok(()) => {}
+        Err(failure) if failure.kind == FailureKind::ParityMismatch && !stable()? => {
+            return Err(changed());
+        }
+        Err(failure) => return Err(failure),
+    }
     control.check()?;
-    if !request
-        .files
-        .source_unchanged(&request.source)
-        .map_err(|error| MigrationFailure::from_io(&error))?
-    {
-        return Err(MigrationFailure::source_changed(
-            "Legacy ledger changed during migration",
+    if !stable()? {
+        return Err(changed());
+    }
+    release_verification_sidecars(&request.temporary)?;
+    built.temporary_sha256 =
+        sha256_file(&request.temporary).map_err(|error| MigrationFailure::from_io(&error))?;
+    Ok(built)
+}
+
+fn release_verification_sidecars(temporary: &Path) -> Result<(), MigrationFailure> {
+    let io = |error: io::Error| MigrationFailure::from_io(&error);
+    if non_empty_size(&wal(temporary)).map_err(io)? > 0 {
+        return Err(MigrationFailure::new(
+            FailureKind::Transient,
+            "LEDGER_MIGRATION_TARGET_WAL",
+            "The verified temporary ledger still has WAL content",
         ));
     }
-    Ok(built)
+    for sidecar in sqlite_sidecars(temporary) {
+        remove_if_exists(&sidecar).map_err(io)?;
+    }
+    Ok(())
 }

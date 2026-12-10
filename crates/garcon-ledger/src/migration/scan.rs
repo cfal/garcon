@@ -33,6 +33,13 @@ pub fn scan_ledger_root(root: &Path) -> io::Result<Vec<ScannedChat>> {
             }
         }
     }
+    found.sort_by(|left, right| {
+        (left.kind != ScannedKind::Recover)
+            .cmp(&(right.kind != ScannedKind::Recover))
+            .then(right.source_bytes.cmp(&left.source_bytes))
+            .then(left.chat_id.cmp(&right.chat_id))
+    });
+    found.dedup_by(|left, right| left.chat_id == right.chat_id);
     Ok(found)
 }
 
