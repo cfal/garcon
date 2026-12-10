@@ -13,6 +13,7 @@ use super::{
     sessions::{HeldCallOptions, RemoteSessions},
     wire::own_rpc_error,
 };
+use garcon_link::rpc_protocol::RpcMethod;
 
 #[tokio::test(start_paused = true)]
 async fn held_calls_use_a_separate_bulk_wait_and_keep_a_call_budget() {
@@ -126,7 +127,7 @@ async fn a_request_proven_unsent_retries_only_on_the_same_worker_instance() {
                             }
                             let reply = held.backing.rpc.call(
                                 "",
-                                "projects.inspect",
+                                RpcMethod::ProjectsInspect,
                                 Opaque::from_value(Value::Null),
                                 RpcCallOptions::default(),
                             );
@@ -183,7 +184,7 @@ async fn a_session_mutation_that_reached_the_worker_is_never_repeated() {
             }));
             let mut call = Box::pin(sessions.call(
                 "",
-                "terminals.create",
+                RpcMethod::TerminalsCreate,
                 Opaque::from_value(Value::Null),
                 HeldCallOptions::default(),
             ));

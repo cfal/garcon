@@ -6,7 +6,7 @@ use garcon_cli::client::{
     discovery::{RuntimeDiscoveryOptions, discover_runtime},
 };
 use garcon_contract::cli_runtime_paths::RuntimeSelection;
-use garcon_link::{message_session::SessionError, rpc_lane::RpcLane, rpc_protocol::method};
+use garcon_link::{message_session::SessionError, rpc_lane::RpcLane, rpc_protocol::RpcMethod};
 use garcon_remote_client::{
     executor_manager_ports::BindReverseRequests,
     remote_client::cli_dispatcher::{
@@ -55,7 +55,7 @@ fn bind(
                     Rc::new(|| Ok(())),
                     Rc::new(|| Ok(())),
                 );
-                if call.method == method::CONTROLLER_CLI_DESCRIBE {
+                if call.method == RpcMethod::ControllerCliDescribe {
                     let described = described.as_ref().expect("unexpected CLI context request");
                     assert_eq!(rpc.transport.lane, RpcLane::Primary);
                     assert!(call.request.as_value().is_null());
@@ -65,7 +65,7 @@ fn bind(
                         .map_err(|error| -> SessionError { Rc::new(error) })?;
                     return Ok(Some(serde_json::to_value(reply).unwrap().into()));
                 }
-                assert_eq!(call.method, method::CONTROLLER_CLI_REQUEST);
+                assert_eq!(call.method, RpcMethod::ControllerCliRequest);
                 assert!(described.as_ref().is_none_or(|described| described.get()));
                 let reply = dispatcher
                     .request(call.request.as_value(), &access, &guard)

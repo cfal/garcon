@@ -28,7 +28,7 @@ use garcon_link::{
     },
     rpc::{ExecutorRpc, RpcHandler},
     rpc_lane::RpcLane,
-    rpc_protocol::{ExecutorRpcRequest, method},
+    rpc_protocol::{ExecutorRpcRequest, RpcMethod},
     websocket_link::{EXECUTOR_NOISE_CONTEXT, WebSocketLink, WebSocketLinkOptions},
 };
 use garcon_remote_client::{
@@ -312,7 +312,7 @@ async fn reverse_credentials_require_the_current_primary_endpoint() {
             id: "synthetic".into(),
             seq: 1,
             integration_id: AGENT.into(),
-            method: method::CREDENTIALS_RESOLVE.into(),
+            method: RpcMethod::CredentialsResolve,
             request: Opaque::from_value(json!({"reference":{
                 "kind":"api-provider-endpoint", "apiProviderId":"synthetic_provider", "endpointId":"synthetic_endpoint", "revision":1,
             }})),
@@ -436,8 +436,8 @@ async fn reverse_credential_policy(controller_dials: bool) {
     };
     let wire = Wire::new(&link);
     let mut descriptions = wire.hold("result", "executor.describe");
-    let mut synthetic_start = wire.hold("error", method::LIFECYCLE_START);
-    let mut credential_requests = wire.hold("request", method::CREDENTIALS_RESOLVE);
+    let mut synthetic_start = wire.hold("error", "lifecycle.start");
+    let mut credential_requests = wire.hold("request", "credentials.resolve");
     let mut reader = None;
     let worker = WorkerFixture::start(
         link.clone(),

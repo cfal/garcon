@@ -25,7 +25,7 @@ use garcon_link::{
     link_handshake::LinkRole,
     rpc::{ExecutorRpc, RpcResult},
     rpc_connection::ExecutorRpcConnection,
-    rpc_protocol::{ExecutorDescription, method},
+    rpc_protocol::{ExecutorDescription, RpcMethod},
     websocket_link::{WebSocketLink, WebSocketLinkOptions},
 };
 use serde_json::{Value, json};
@@ -202,13 +202,13 @@ async fn exited(mut child: Child, budget: Duration) -> Exited {
     }
 }
 
-async fn call(rpc: &Rc<ExecutorRpc>, id: &str, method: &str, request: Value) -> RpcResult {
+async fn call(rpc: &Rc<ExecutorRpc>, id: &str, method: RpcMethod, request: Value) -> RpcResult {
     rpc.call(id, method, Opaque::from_value(request), Default::default())
         .await
 }
 
 async fn describe(rpc: &Rc<ExecutorRpc>) -> (Value, ExecutorDescription) {
-    let raw = call(rpc, "", method::EXECUTOR_DESCRIBE, json!({}))
+    let raw = call(rpc, "", RpcMethod::ExecutorDescribe, json!({}))
         .await
         .unwrap()
         .unwrap();
@@ -235,7 +235,7 @@ async fn start_shell_turn(
         }
         Ok(())
     }));
-    call(rpc, "shell", method::LIFECYCLE_START, Value::Null)
+    call(rpc, "shell", RpcMethod::LifecycleStart, Value::Null)
         .await
         .unwrap();
     let manifest = description
@@ -256,7 +256,7 @@ async fn start_shell_turn(
     call(
         rpc,
         "shell",
-        method::PRODUCERS_BIND,
+        RpcMethod::ProducersBind,
         serde_json::to_value(bind).unwrap(),
     )
     .await
@@ -283,7 +283,7 @@ async fn start_shell_turn(
     call(
         rpc,
         "shell",
-        method::EXECUTION_START,
+        RpcMethod::ExecutionStart,
         serde_json::to_value(start).unwrap(),
     )
     .await

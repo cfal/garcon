@@ -11,6 +11,7 @@ use garcon_cli::client::discovery::{RuntimeDiscoveryOptions, discover_runtime};
 use garcon_contract::cli_runtime_paths::RuntimeSelection;
 use garcon_interface::{errors::AgentDeliveryOutcome, execution_runtime::ExecutorAvailability};
 use garcon_js::json::{Opaque, parse};
+use garcon_link::rpc_protocol::RpcMethod;
 use garcon_link::{
     link_handshake::LinkRole,
     rpc::{ExecutorRpc, RpcCallOptions},
@@ -226,7 +227,7 @@ async fn readding_a_running_worker_under_a_new_executor_identity_requires_a_rest
                 rpc.handle(Rc::new({
                     let reverse = reverse.clone();
                     move |call, _, _, _| {
-                        reverse.borrow_mut().push(call.method.clone());
+                        reverse.borrow_mut().push(call.method);
                         Box::pin(async {
                             Ok(Some(Opaque::from_value(json!({
                                 "serverInstanceId": "synthetic-controller",
@@ -249,7 +250,7 @@ async fn readding_a_running_worker_under_a_new_executor_identity_requires_a_rest
                 let info = rpc
                     .call(
                         "",
-                        "executor.describe",
+                        RpcMethod::ExecutorDescribe,
                         Opaque::from_value(Value::Null),
                         RpcCallOptions::default(),
                     )
@@ -260,7 +261,7 @@ async fn readding_a_running_worker_under_a_new_executor_identity_requires_a_rest
                 let error = rpc
                     .call(
                         "",
-                        "projects.inspect",
+                        RpcMethod::ProjectsInspect,
                         Opaque::from_value(json!({ "projectPath": root.path() })),
                         RpcCallOptions::default(),
                     )

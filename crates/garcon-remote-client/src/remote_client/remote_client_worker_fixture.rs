@@ -7,6 +7,7 @@ use garcon_link::{
     message_session::SessionError,
     rpc::{ExecutorRpc, RpcResult},
     rpc_lane::RpcLane,
+    rpc_protocol::RpcMethod,
 };
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -21,7 +22,7 @@ pub(super) const EXECUTOR: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 pub(super) struct Call {
     pub lane: RpcLane,
     pub integration_id: String,
-    pub method: String,
+    pub method: RpcMethod,
     pub request: Value,
 }
 
@@ -74,10 +75,10 @@ impl Worker {
                 calls.borrow_mut().push(Call {
                     lane,
                     integration_id: call.integration_id.clone(),
-                    method: call.method.clone(),
+                    method: call.method,
                     request: request.clone(),
                 });
-                answer(&call.method, &request, signal)
+                answer(call.method.as_str(), &request, signal)
             }));
             links.extend([client, worker]);
         }
@@ -93,7 +94,7 @@ impl Worker {
         self.calls
             .borrow()
             .iter()
-            .map(|call| (call.lane, call.method.clone()))
+            .map(|call| (call.lane, call.method.to_string()))
             .collect()
     }
 }

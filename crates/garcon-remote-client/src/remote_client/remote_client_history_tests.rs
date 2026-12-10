@@ -8,7 +8,7 @@ use garcon_interface::{
     transcript::AgentChatReference,
 };
 use garcon_js::json::Opaque;
-use garcon_link::rpc_lane::RpcLane;
+use garcon_link::{rpc_lane::RpcLane, rpc_protocol::RpcMethod};
 use serde_json::{Value, json};
 use tokio::{task::LocalSet, time};
 use tokio_util::sync::CancellationToken;
@@ -136,8 +136,8 @@ async fn a_page_without_a_done_flag_fails_the_stream_and_closes_the_reader() {
             drop(stream);
             settle().await;
             assert_eq!(
-                worker.calls.borrow().last().map(|call| call.method.clone()),
-                Some("history.close".to_owned())
+                worker.calls.borrow().last().map(|call| call.method),
+                Some(RpcMethod::HistoryClose)
             );
         })
         .await;
@@ -156,7 +156,7 @@ async fn dropping_a_partly_read_history_closes_its_reader() {
             let calls = worker.calls.borrow();
             let close = calls
                 .iter()
-                .find(|call| call.method == "history.close")
+                .find(|call| call.method == RpcMethod::HistoryClose)
                 .expect("the reader is closed");
             assert_eq!(close.request, reader());
         })

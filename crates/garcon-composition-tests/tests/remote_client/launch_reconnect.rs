@@ -28,6 +28,7 @@ use garcon_interface::{
 };
 use garcon_js::{json::parse, performance_now_ms};
 use garcon_ledger::contracts::{LedgerRowData, RunOrigin, RunOutcome};
+use garcon_link::rpc_protocol::RpcMethod;
 use remote_faults::{
     Fixture, FrozenTime, NativeProvider, assert_unknown, assistant_row, cancelled, context,
     in_both_directions, in_both_directions_with_grace, in_both_directions_with_provider,
@@ -299,7 +300,7 @@ async fn a_start_whose_credential_read_the_controller_could_not_answer_fails_its
                 rpc.handle(Rc::new(move |call, _, _, _| {
                     let reads = reads.clone();
                     Box::pin(async move {
-                        assert_eq!(call.method, "credentials.resolve");
+                        assert_eq!(call.method, RpcMethod::CredentialsResolve);
                         assert_eq!(call.integration_id, remote_faults::AGENT);
                         assert_eq!(call.request["reference"]["endpointId"], "endpoint");
                         reads.update(|count| count + 1);

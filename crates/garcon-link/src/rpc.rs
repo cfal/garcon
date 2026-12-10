@@ -21,7 +21,7 @@ use crate::rpc_admission::{RpcAdmission, RpcAdmissionBudgets, RpcAdmissionLease}
 use crate::rpc_journal::{RpcJournalOwner, RpcReplyJournal};
 use crate::rpc_lane::{BulkConnectionControl, RpcLane, parse_bulk_control};
 use crate::rpc_protocol::{
-    ExecutorRpcRequest, ProducerAckFrame, ProducerAcknowledgement, RpcContinuity,
+    ExecutorRpcRequest, ProducerAckFrame, ProducerAcknowledgement, RpcContinuity, RpcMethod,
     SESSION_INSTALLATION_METHODS,
 };
 use crate::session_transport::SessionTransport;
@@ -117,8 +117,8 @@ struct State {
     reconciled: bool,
     sent_reconcile: bool,
     installing: bool,
-    incoming_installation: HashSet<(String, String)>,
-    outgoing_installation: HashSet<(String, String)>,
+    incoming_installation: HashSet<(RpcMethod, String)>,
+    outgoing_installation: HashSet<(RpcMethod, String)>,
     recovery_resends: HashSet<String>,
     bulk_control: Option<BulkControlHandler>,
     reconciliation_complete: Option<Rc<dyn Fn()>>,
@@ -179,7 +179,7 @@ impl RpcJournalOwner for JournalOwner {
 }
 
 #[cfg(feature = "test-support")]
-type TestBeforeCall = Rc<dyn Fn(&str, &RpcCallOptions)>;
+type TestBeforeCall = Rc<dyn Fn(RpcMethod, &RpcCallOptions)>;
 
 pub struct ExecutorRpc {
     pub transport: Rc<SessionTransport>,
@@ -445,10 +445,10 @@ impl ExecutorRpc {
     fn admit_call(
         &self,
         direction: Direction,
-        method: &str,
+        method: RpcMethod,
         integration_id: &str,
     ) -> Result<Option<RpcAdmissionLease>, SessionError> {
-        if method == "calls.reconcile" {
+        if method == RpcMethod::CallsReconcile {
             return Ok(None);
         }
         let mut state = self.state.borrow_mut();
@@ -461,7 +461,7 @@ impl ExecutorRpc {
                 Direction::Outgoing => &mut state.outgoing_installation,
             };
             if seen.len() < RPC_INSTALLATION_CALL_LIMIT
-                && seen.insert((method.to_owned(), integration_id.to_owned()))
+                && seen.insert((method, integration_id.to_owned()))
             {
                 return Ok(None);
             }
@@ -584,12 +584,15 @@ impl ExecutorRpc {
                     .get("seq")
                     .and_then(positive_sequence)
                     .ok_or_else(|| protocol_error("Invalid RPC request sequence"))?;
+                let Some(method) = RpcMethod::parse(method) else {
+                    return self.refuse_unknown_request(id, seq);
+                };
                 self.receive_request(
                     ExecutorRpcRequest {
                         id: id.to_owned(),
                         seq,
                         integration_id: integration_id.to_owned(),
-                        method: method.to_owned(),
+                        method,
                         request: opaque_field(&frame, "request"),
                         prompt_had_unpaired_surrogate: prompt_had_unpaired_surrogate(
                             method, payload, &frame,
@@ -678,16 +681,8 @@ impl ExecutorRpc {
     }
 }
 
-fn rpc_activity(method: &str) -> String {
-    let valid = method.len() <= 64
-        && method
-            .as_bytes()
-            .first()
-            .is_some_and(u8::is_ascii_alphabetic)
-        && method
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.');
-    format!("rpc {}", if valid { method } else { "unknown" })
+fn rpc_activity(method: RpcMethod) -> String {
+    format!("rpc {}", method.as_str())
 }
 
 enum Direction {
@@ -730,7 +725,7 @@ mod coverage_tests {
     async fn provider_parse_failures_are_sanitized_and_logged_only_at_the_throwing_rpc() {
         tokio::task::LocalSet::new()
             .run_until(async {
-                for method in ["singleQuery.run", "execution.start"] {
+                for method in [RpcMethod::SingleQueryRun, RpcMethod::ExecutionStart] {
                     let journal = RpcReplyJournal::new(RpcReplyJournalOptions::default());
                     let controller_log = Rc::new(Warnings::default());
                     let worker_log = Rc::new(Warnings::default());
@@ -786,7 +781,7 @@ mod coverage_tests {
                         detail,
                         json!({
                             "callId": "synthetic-call", "integrationId": "synthetic-agent",
-                            "method": method, "reason": "Malformed data"
+                            "method": method.as_str(), "reason": "Malformed data"
                         })
                     );
                     assert!(!message.contains("SYNTHETIC_SENTINEL"));
@@ -815,7 +810,7 @@ mod coverage_tests {
                 let error = controller
                     .call(
                         "",
-                        "projects.inspect",
+                        RpcMethod::ProjectsInspect,
                         Opaque::from_value(Value::Null),
                         RpcCallOptions::default(),
                     )
@@ -862,7 +857,7 @@ mod coverage_tests {
                 let signal = CancellationToken::new();
                 let result = controller.call(
                     "",
-                    "forking.fork",
+                    RpcMethod::ForkingFork,
                     Opaque::from_value(Value::Null),
                     RpcCallOptions {
                         timeout: RpcTimeout::None,

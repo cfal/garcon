@@ -18,6 +18,7 @@ use garcon_link::{
     rpc::{DEFAULT_RPC_TIMEOUT_MS, ExecutorRpc, RpcCallOptions, RpcTimeout},
     rpc_admission::{RpcAdmissionBudgets, RpcAdmissionLease},
     rpc_lane::RpcLane,
+    rpc_protocol::RpcMethod,
     rpc_routing::rpc_lane,
 };
 use tokio::{
@@ -247,7 +248,7 @@ impl RemoteSessions {
     pub async fn call(
         &self,
         integration_id: &str,
-        method: &str,
+        method: RpcMethod,
         request: Opaque,
         options: HeldCallOptions,
     ) -> ExecutorResult<Option<Opaque>> {

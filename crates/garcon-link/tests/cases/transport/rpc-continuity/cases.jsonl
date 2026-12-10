@@ -57,7 +57,5 @@
 {"id":"rpcContinuity#60","fn":"rpcContinuity","args":["controllerCli.describe"],"result":"session","origin":"rust/garcon-link/tests/inputs/rpc-continuity.jsonl:61"}
 {"id":"rpcContinuity#61","fn":"rpcContinuity","args":["controllerCli.request"],"result":"session","origin":"rust/garcon-link/tests/inputs/rpc-continuity.jsonl:62"}
 {"id":"rpcContinuity#62","fn":"rpcContinuity","args":["files.list"],"result":"journaled","origin":"rust/garcon-link/tests/inputs/rpc-continuity.jsonl:63"}
-{"id":"rpcContinuity#63","fn":"rpcContinuity","args":["files.unknown"],"result":"journaled","origin":"rust/garcon-link/tests/inputs/rpc-continuity.jsonl:64"}
 {"id":"rpcContinuity#64","fn":"rpcContinuity","args":["git.getStatus"],"result":"journaled","origin":"rust/garcon-link/tests/inputs/rpc-continuity.jsonl:65"}
 {"id":"rpcContinuity#65","fn":"rpcContinuity","args":["gh.getStatus"],"result":"journaled","origin":"rust/garcon-link/tests/inputs/rpc-continuity.jsonl:66"}
-{"id":"rpcContinuity#66","fn":"rpcContinuity","args":["git.unknown"],"result":"session","origin":"rust/garcon-link/tests/inputs/rpc-continuity.jsonl:67"}

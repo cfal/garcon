@@ -9,6 +9,7 @@ use garcon_interface::{
     resources::{AgentProducerBindingKind, AgentResourceRef},
 };
 use garcon_js::json::Opaque;
+use garcon_link::rpc_protocol::RpcMethod;
 use garcon_link::{rpc::ExecutorRpc, rpc_lane::RpcLane, websocket_link::LinkClosureCause};
 use remote_faults::{
     assert_unknown, context, in_both_directions, in_both_directions_with_reverse_requests, start,
@@ -146,7 +147,7 @@ async fn producer_resume_requires_a_nonnegative_integer_acknowledgement() {
             let resume = |request| {
                 rpc.call(
                     &binding.scope.integration_id,
-                    "producers.resume",
+                    RpcMethod::ProducersResume,
                     Opaque::from_value(json!({"bindings":[request]})),
                     Default::default(),
                 )

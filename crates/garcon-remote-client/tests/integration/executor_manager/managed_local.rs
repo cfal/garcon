@@ -38,6 +38,7 @@ use garcon_interface::{
     terminals::{TerminalAttachKind, TerminalAttachRequest, TerminalAuthority, TerminalPeer},
 };
 use garcon_js::{Number, json::Opaque};
+use garcon_link::rpc_protocol::RpcMethod;
 use garcon_link::{
     link_handshake::LinkRole,
     message_session::SessionError,
@@ -98,31 +99,33 @@ fn ready_wire(instance: &str) -> String {
     )
 }
 
-const HELD: [&str; 3] = [
-    "projects.resolveFileMentions",
-    "files.read",
-    "execution.start",
+const HELD: [RpcMethod; 3] = [
+    RpcMethod::ProjectsResolveFileMentions,
+    RpcMethod::FilesRead,
+    RpcMethod::ExecutionStart,
 ];
 
 #[derive(Default)]
 struct Received {
-    calls: RefCell<Vec<(String, RpcLane)>>,
+    calls: RefCell<Vec<(RpcMethod, RpcLane)>>,
     arrived: Notify,
     release: Notify,
 }
 
 async fn serve(
-    method: &str,
+    method: RpcMethod,
     lane: RpcLane,
     instance: &str,
     hold: bool,
     received: &Received,
 ) -> RpcResult {
-    received.calls.borrow_mut().push((method.to_owned(), lane));
+    received.calls.borrow_mut().push((method, lane));
     received.arrived.notify_one();
     match method {
-        "executor.describe" => Ok(Some(Opaque::from_value(description(instance)))),
-        "lifecycle.start" | "producers.bind" | "terminals.attach" => Ok(None),
+        RpcMethod::ExecutorDescribe => Ok(Some(Opaque::from_value(description(instance)))),
+        RpcMethod::LifecycleStart | RpcMethod::ProducersBind | RpcMethod::TerminalsAttach => {
+            Ok(None)
+        }
         method if HELD.contains(&method) => {
             if hold {
                 received.release.notified().await;
@@ -173,7 +176,7 @@ impl Worker {
                         endpoint.handle(Rc::new(move |call, _, _, _| {
                             let received = received.clone();
                             Box::pin(async move {
-                                serve(&call.method, lane, instance, hold, &received).await
+                                serve(call.method, lane, instance, hold, &received).await
                             })
                         }));
                         Ok(())
@@ -197,7 +200,7 @@ impl Worker {
         self.serving.borrow().as_ref().unwrap().primary.clone()
     }
 
-    async fn call(&self, integration: &str, method: &str, request: Value) -> RpcResult {
+    async fn call(&self, integration: &str, method: RpcMethod, request: Value) -> RpcResult {
         self.primary()
             .call(
                 integration,
@@ -212,14 +215,14 @@ impl Worker {
         self.primary()
             .call(
                 integration,
-                "credentials.resolve",
+                RpcMethod::CredentialsResolve,
                 credential_reference(provider),
                 RpcCallOptions::default(),
             )
             .await
     }
 
-    async fn received(&self, method: &str) -> RpcLane {
+    async fn received(&self, method: RpcMethod) -> RpcLane {
         timeout(DEADLINE, async {
             loop {
                 let lane = self
@@ -227,7 +230,7 @@ impl Worker {
                     .calls
                     .borrow()
                     .iter()
-                    .find(|(received, _)| received == method)
+                    .find(|(received, _)| *received == method)
                     .map(|(_, lane)| *lane);
                 if let Some(lane) = lane {
                     return lane;
@@ -510,7 +513,7 @@ async fn managed_local_projects_the_local_wire_shape_and_serves_only_credential_
             assert_eq!(controller.resolutions.borrow().len(), 3);
 
             let cli = worker
-                .call("", "controllerCli.describe", Value::Null)
+                .call("", RpcMethod::ControllerCliDescribe, Value::Null)
                 .await
                 .unwrap_err();
             assert_eq!(
@@ -544,7 +547,7 @@ async fn worker_exit_after_link_loss_skips_the_reconnect_grace_and_a_replacement
             let first = controller.connect("first-instance", true).await;
             let in_flight = controller.resolve_mentions();
             assert_eq!(
-                first.received("projects.resolveFileMentions").await,
+                first.received(RpcMethod::ProjectsResolveFileMentions).await,
                 RpcLane::Primary
             );
 
@@ -630,7 +633,7 @@ async fn worker_exit_observed_before_socket_loss_never_enters_the_reconnect_grac
             let first = controller.connect("first-instance", true).await;
             let in_flight = controller.resolve_mentions();
             assert_eq!(
-                first.received("projects.resolveFileMentions").await,
+                first.received(RpcMethod::ProjectsResolveFileMentions).await,
                 RpcLane::Primary
             );
 
@@ -687,7 +690,9 @@ async fn an_exit_report_for_a_replaced_worker_leaves_the_replacement_serving() {
                 .await;
             let second = controller.connect("instance-b", true).await;
             let held = controller.resolve_mentions();
-            second.received("projects.resolveFileMentions").await;
+            second
+                .received(RpcMethod::ProjectsResolveFileMentions)
+                .await;
 
             let (changes, events) = (
                 controller.changes.get(),
@@ -746,7 +751,7 @@ async fn credential_resolution_cancellation_is_driven_by_the_worker() {
             let resolve = |provider: &str, signal: &CancellationToken| {
                 worker.primary().call(
                     "fixture",
-                    "credentials.resolve",
+                    RpcMethod::CredentialsResolve,
                     credential_reference(provider),
                     RpcCallOptions {
                         signal: Some(signal.clone()),
@@ -849,7 +854,7 @@ async fn exit_settles_bulk_producer_and_terminal_work(socket_lost_first: bool) {
             .map(|_| ())
             .map_err(|error| outcome(error.as_ref()))
     });
-    assert_eq!(first.received("files.read").await, RpcLane::Bulk);
+    assert_eq!(first.received(RpcMethod::FilesRead).await, RpcLane::Bulk);
 
     let integration = manager
         .require_integration(&AgentExecutionTarget {
@@ -878,7 +883,10 @@ async fn exit_settles_bulk_producer_and_terminal_work(socket_lost_first: bool) {
                 .map_err(|error| outcome(error.as_ref()))
         }
     });
-    assert_eq!(first.received("execution.start").await, RpcLane::Primary);
+    assert_eq!(
+        first.received(RpcMethod::ExecutionStart).await,
+        RpcLane::Primary
+    );
 
     let terminals = runtime.get_terminal_service(None).await.unwrap();
     let peer = Rc::new(Peer::default());
@@ -960,7 +968,8 @@ async fn exit_settles_bulk_producer_and_terminal_work(socket_lost_first: bool) {
             .calls
             .borrow()
             .iter()
-            .any(|(method, _)| method.starts_with("terminals.") || method.starts_with("producers."))
+            .any(|(method, _)| method.as_str().starts_with("terminals.")
+                || method.as_str().starts_with("producers."))
     );
     manager.dispose().await.unwrap();
     first.link.dispose().await;

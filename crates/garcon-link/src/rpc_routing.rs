@@ -8,49 +8,35 @@ use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
 use serde_json::Value;
 
 use crate::cli_protocol::{cli_policy, parse_controller_cli_request};
-use crate::git_protocol::is_git_rpc_method;
 use crate::limits::PRIMARY_SMALL_RPC_BYTES;
 use crate::rpc_lane::RpcLane;
-use crate::rpc_protocol::{RpcLanePolicy, method, rpc_method_policy};
+use crate::rpc_protocol::{RpcLanePolicy, RpcMethod};
 
 type RoutingError = Box<dyn Error>;
 
 pub fn rpc_lane(
-    method: &str,
+    method: RpcMethod,
     request: &Value,
     calling_lane: RpcLane,
 ) -> Result<RpcLane, RoutingError> {
-    if let Some((_, policy)) = rpc_method_policy(method) {
-        return Ok(match policy {
-            RpcLanePolicy::Fixed(lane) => lane,
-            RpcLanePolicy::CallingLane => calling_lane,
-            RpcLanePolicy::CliOperation => {
-                parse_controller_cli_request(request)?
-                    .http
-                    .operation
-                    .policy()
-                    .lane
-            }
-        });
-    }
-    if is_git_rpc_method(method) {
-        return Ok(if is_git_quick_summary(method) {
-            RpcLane::Primary
-        } else {
-            RpcLane::Bulk
-        });
-    }
-    Err(Box::new(AgentCallError::new(
-        AgentDeliveryOutcome::Rejected,
-        "Unknown executor RPC method",
-    )))
+    Ok(match method.policy().1 {
+        RpcLanePolicy::Fixed(lane) => lane,
+        RpcLanePolicy::CallingLane => calling_lane,
+        RpcLanePolicy::CliOperation => {
+            parse_controller_cli_request(request)?
+                .http
+                .operation
+                .policy()
+                .lane
+        }
+    })
 }
 
-fn is_git_quick_summary(method: &str) -> bool {
-    method.strip_prefix("git.") == Some(GitMethod::GetQuickSummary.as_str())
-}
-
-pub fn assert_rpc_lane(method: &str, request: &Value, lane: RpcLane) -> Result<(), RoutingError> {
+pub fn assert_rpc_lane(
+    method: RpcMethod,
+    request: &Value,
+    lane: RpcLane,
+) -> Result<(), RoutingError> {
     if rpc_lane(method, request, lane)? != lane {
         return Err(Box::new(AgentCallError::new(
             AgentDeliveryOutcome::NotDispatched,
@@ -61,7 +47,7 @@ pub fn assert_rpc_lane(method: &str, request: &Value, lane: RpcLane) -> Result<(
 }
 
 pub fn assert_rpc_request_size(
-    method: &str,
+    method: RpcMethod,
     lane: RpcLane,
     bytes: usize,
 ) -> Result<(), RoutingError> {
@@ -69,11 +55,11 @@ pub fn assert_rpc_request_size(
         return Ok(());
     }
     match method {
-        method if is_git_quick_summary(method) => Err(Box::new(GitServiceError::new(
+        RpcMethod::Git(GitMethod::GetQuickSummary) => Err(Box::new(GitServiceError::new(
             GitServiceErrorCode::GIT_REQUEST_TOO_LARGE,
             "Git summary request exceeds 64 KiB",
         ))),
-        method::CONTROLLER_CLI_REQUEST | method::CONTROLLER_CLI_DESCRIBE => {
+        RpcMethod::ControllerCliRequest | RpcMethod::ControllerCliDescribe => {
             Err(Box::new(DomainError::new(
                 ErrorCode::CLI_REQUEST_TOO_LARGE,
                 "Primary CLI request exceeds 64 KiB",
@@ -86,7 +72,7 @@ pub fn assert_rpc_request_size(
 }
 
 pub fn assert_rpc_reply_size(
-    method: &str,
+    method: RpcMethod,
     request: &Value,
     lane: RpcLane,
     bytes: usize,
@@ -95,12 +81,12 @@ pub fn assert_rpc_reply_size(
         return Ok(());
     }
     match method {
-        method if is_git_quick_summary(method) => Err(Box::new(GitServiceError::new(
+        RpcMethod::Git(GitMethod::GetQuickSummary) => Err(Box::new(GitServiceError::new(
             GitServiceErrorCode::GIT_RESULT_TOO_LARGE,
             "Git summary result exceeds 64 KiB",
         ))),
-        method::CONTROLLER_CLI_REQUEST | method::CONTROLLER_CLI_DESCRIBE => {
-            let mutating = if method == method::CONTROLLER_CLI_REQUEST {
+        RpcMethod::ControllerCliRequest | RpcMethod::ControllerCliDescribe => {
+            let mutating = if method == RpcMethod::ControllerCliRequest {
                 let http = parse_controller_cli_request(request)?.http;
                 cli_policy(http.operation, &http.body).mutation
             } else {
@@ -129,14 +115,15 @@ pub fn assert_rpc_reply_size(
 mod tests {
     use std::collections::HashSet;
 
-    use garcon_contract::{gh::GH_METHODS, git::GIT_METHODS};
+    use garcon_contract::gh::{GH_METHODS, GhMethod};
+    use garcon_contract::git::GIT_METHODS;
     use serde_json::json;
 
     use super::*;
-    use crate::rpc_protocol::{RPC_METHODS, RpcContinuity, rpc_continuity};
+    use crate::rpc_protocol::RpcContinuity;
 
     #[test]
-    fn declared_methods_have_unique_names_and_route_with_their_continuity_policy() {
+    fn every_method_parses_from_its_unique_wire_name_and_routes_by_its_policy() {
         let stop = json!({
             "expectedServerInstanceId": "synthetic",
             "http": {"operation": "POST /api/v1/chats/stop", "query": [], "body": {}}
@@ -146,13 +133,15 @@ mod tests {
             "http": {"operation": "POST /api/v1/chats/start", "query": [],
                      "body": {"executorId": "local"}}
         });
+        let git = GIT_METHODS.iter().map(|method| RpcMethod::Git(*method));
+        let gh = GH_METHODS.iter().map(|method| RpcMethod::Gh(*method));
         let mut names = HashSet::new();
-        for &method in RPC_METHODS {
-            assert!(names.insert(method), "Duplicate RPC method {method}");
-            let (continuity, policy) = rpc_method_policy(method).unwrap();
-            assert_eq!(rpc_continuity(method), continuity, "{method}");
+        for method in RpcMethod::DECLARED.iter().copied().chain(git).chain(gh) {
+            let name = method.as_str();
+            assert!(names.insert(name), "Duplicate RPC method {name}");
+            assert_eq!(RpcMethod::parse(name), Some(method), "{name}");
             for calling_lane in [RpcLane::Primary, RpcLane::Bulk] {
-                let lane = match policy {
+                let lane = match method.policy().1 {
                     RpcLanePolicy::Fixed(lane) => lane,
                     RpcLanePolicy::CallingLane => calling_lane,
                     RpcLanePolicy::CliOperation => RpcLane::Primary,
@@ -160,69 +149,67 @@ mod tests {
                 assert_eq!(
                     rpc_lane(method, &stop, calling_lane).unwrap(),
                     lane,
-                    "{method}"
+                    "{name}"
                 );
             }
         }
         assert_eq!(
-            rpc_lane(method::CONTROLLER_CLI_REQUEST, &start, RpcLane::Primary).unwrap(),
+            RpcMethod::Git(GitMethod::GetQuickSummary).policy(),
+            (
+                RpcContinuity::Journaled,
+                RpcLanePolicy::Fixed(RpcLane::Primary)
+            )
+        );
+        for method in [
+            RpcMethod::Git(GitMethod::GetStatus),
+            RpcMethod::Gh(GhMethod::GetStatus),
+        ] {
+            assert_eq!(
+                method.policy(),
+                (
+                    RpcContinuity::Journaled,
+                    RpcLanePolicy::Fixed(RpcLane::Bulk)
+                )
+            );
+        }
+        assert_eq!(
+            rpc_lane(RpcMethod::ControllerCliRequest, &start, RpcLane::Primary).unwrap(),
             RpcLane::Bulk
         );
         assert!(
             rpc_lane(
-                method::CONTROLLER_CLI_REQUEST,
+                RpcMethod::ControllerCliRequest,
                 &Value::Null,
                 RpcLane::Primary
             )
             .is_err()
         );
-
-        let git = GIT_METHODS.iter().map(|method| {
-            let lane = if *method == GitMethod::GetQuickSummary {
-                RpcLane::Primary
-            } else {
-                RpcLane::Bulk
-            };
-            (format!("git.{}", method.as_str()), lane)
-        });
-        let gh = GH_METHODS
-            .iter()
-            .map(|method| (format!("gh.{}", method.as_str()), RpcLane::Bulk));
-        for (name, lane) in git.chain(gh) {
-            assert!(
-                !names.contains(name.as_str()),
-                "Duplicate RPC method {name}"
-            );
-            assert_eq!(rpc_continuity(&name), RpcContinuity::Journaled, "{name}");
-            assert_eq!(
-                rpc_lane(&name, &Value::Null, RpcLane::Primary).unwrap(),
-                lane,
-                "{name}"
-            );
+        for name in [
+            "",
+            "unknown",
+            "files.unknown",
+            "git.unknown",
+            "gh.unknown",
+            "getStatus",
+            "git.",
+            "GIT.getStatus",
+        ] {
+            assert_eq!(RpcMethod::parse(name), None, "{name}");
         }
-
-        for method in ["unknown", "files.unknown", "git.unknown", "gh.unknown"] {
-            assert!(
-                rpc_lane(method, &Value::Null, RpcLane::Primary).is_err(),
-                "{method}"
-            );
-        }
-        assert_eq!(rpc_continuity("files.unknown"), RpcContinuity::Journaled);
     }
 
     #[test]
     fn primary_small_call_caps_preserve_git_and_cli_mutation_error_contracts() {
+        let summary = RpcMethod::Git(GitMethod::GetQuickSummary);
         let size = PRIMARY_SMALL_RPC_BYTES + 1;
-        assert!(assert_rpc_request_size("git.getQuickSummary", RpcLane::Primary, size - 1).is_ok());
-        let request =
-            assert_rpc_request_size("git.getQuickSummary", RpcLane::Primary, size).unwrap_err();
+        assert!(assert_rpc_request_size(summary, RpcLane::Primary, size - 1).is_ok());
+        let request = assert_rpc_request_size(summary, RpcLane::Primary, size).unwrap_err();
         assert_eq!(
             request.downcast_ref::<GitServiceError>().unwrap().code,
             GitServiceErrorCode::GIT_REQUEST_TOO_LARGE
         );
         let reply =
-            assert_rpc_reply_size("git.getQuickSummary", &Value::Null, RpcLane::Primary, size)
-                .unwrap_err();
+            assert_rpc_reply_size(summary, &Value::Null, RpcLane::Primary, size).unwrap_err();
         assert_eq!(
             reply.downcast_ref::<GitServiceError>().unwrap().code,
             GitServiceErrorCode::GIT_RESULT_TOO_LARGE
@@ -232,12 +219,12 @@ mod tests {
             "expectedServerInstanceId": "synthetic",
             "http": {"operation": "POST /api/v1/chats/stop", "query": [], "body": {}}
         });
-        let reply = assert_rpc_reply_size("controllerCli.request", &stop, RpcLane::Primary, size)
-            .unwrap_err();
+        let cli = RpcMethod::ControllerCliRequest;
+        let reply = assert_rpc_reply_size(cli, &stop, RpcLane::Primary, size).unwrap_err();
         assert_eq!(
             reply.downcast_ref::<DomainError>().unwrap().code,
             ErrorCode::CLI_OUTCOME_UNKNOWN
         );
-        assert!(assert_rpc_reply_size("controllerCli.request", &stop, RpcLane::Bulk, size).is_ok());
+        assert!(assert_rpc_reply_size(cli, &stop, RpcLane::Bulk, size).is_ok());
     }
 }

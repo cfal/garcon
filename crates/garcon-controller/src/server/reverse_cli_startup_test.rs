@@ -16,6 +16,7 @@ use super::{
     Controller, ControllerResources, ExecutorConfigStore, bind_listener, open_workspace,
     tests::config,
 };
+use garcon_link::rpc_protocol::RpcMethod;
 
 #[tokio::test]
 async fn reverse_cli_answers_while_the_controller_is_binding_its_listener() {
@@ -59,7 +60,7 @@ async fn reverse_cli_answers_while_the_controller_is_binding_its_listener() {
                         )?;
                         let ready = allow_description.clone();
                         connection.primary.handle(Rc::new(move |call, _, _, _| {
-                            assert_eq!(call.method, "executor.describe");
+                            assert_eq!(call.method, RpcMethod::ExecutorDescribe);
                             let reply = integration_reply.clone();
                             let ready = ready.clone();
                             Box::pin(async move {
@@ -116,7 +117,7 @@ async fn reverse_cli_answers_while_the_controller_is_binding_its_listener() {
                     .primary
                     .call(
                         "",
-                        "controllerCli.describe",
+                        RpcMethod::ControllerCliDescribe,
                         Opaque::from_value(Value::Null),
                         RpcCallOptions::default(),
                     )

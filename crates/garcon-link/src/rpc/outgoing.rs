@@ -18,7 +18,7 @@ use crate::failure_reason::{Failure as ReportFailure, failure_reason};
 use crate::message_session::SessionError;
 use crate::rpc_admission::{RpcAdmission, RpcAdmissionLease};
 use crate::rpc_protocol::{
-    OutstandingCall, OutstandingCallStatus, ReplyAckFrame, RpcContinuity, rpc_continuity,
+    OutstandingCall, OutstandingCallStatus, ReplyAckFrame, RpcContinuity, RpcMethod,
 };
 use crate::rpc_routing::{assert_rpc_lane, assert_rpc_reply_size, assert_rpc_request_size};
 
@@ -36,7 +36,7 @@ const CANCELLED_AFTER_SEND: &str = "The request was cancelled after it was sent 
 pub(super) struct OutgoingCall {
     id: String,
     integration_id: String,
-    method: String,
+    method: RpcMethod,
     request: Opaque,
     raw_request: Option<Box<RawValue>>,
     pub(super) journaled: bool,
@@ -63,7 +63,7 @@ struct OutgoingRequestFrame<'a> {
     id: &'a str,
     seq: u64,
     integration_id: &'a str,
-    method: &'a str,
+    method: RpcMethod,
     request: OutgoingRequestBody<'a>,
 }
 
@@ -272,7 +272,7 @@ impl ExecutorRpc {
     pub fn call(
         self: &Rc<Self>,
         integration_id: &str,
-        method: &str,
+        method: RpcMethod,
         request: Opaque,
         options: RpcCallOptions,
     ) -> impl Future<Output = RpcResult> + use<> {
@@ -282,13 +282,16 @@ impl ExecutorRpc {
     pub fn call_launch(
         self: &Rc<Self>,
         integration_id: &str,
-        method: &str,
+        method: RpcMethod,
         request: Opaque,
         raw: Option<Box<RawValue>>,
         options: RpcCallOptions,
     ) -> impl Future<Output = RpcResult> + use<> {
-        let started = if raw.is_some() && !matches!(method, "execution.start" | "execution.resume")
-        {
+        let started = if raw.is_some()
+            && !matches!(
+                method,
+                RpcMethod::ExecutionStart | RpcMethod::ExecutionResume
+            ) {
             Err(protocol_error(
                 "Only execution start and resume preserve raw prompts",
             ))
@@ -308,7 +311,7 @@ impl ExecutorRpc {
         await_reply(request.and_then(|request| {
             self.start_call(
                 "",
-                "controllerCli.request",
+                RpcMethod::ControllerCliRequest,
                 request,
                 Some(raw_request),
                 options,
@@ -319,7 +322,7 @@ impl ExecutorRpc {
     fn start_call(
         self: &Rc<Self>,
         integration_id: &str,
-        method: &str,
+        method: RpcMethod,
         request: Opaque,
         raw_request: Option<Box<RawValue>>,
         options: RpcCallOptions,
@@ -355,13 +358,13 @@ impl ExecutorRpc {
         assert_rpc_lane(method, &request, self.transport.lane).map_err(SessionError::from)?;
         {
             let mut state = self.state.borrow_mut();
-            if !state.outgoing_open && method != "calls.reconcile" {
+            if !state.outgoing_open && method != RpcMethod::CallsReconcile {
                 return Err(call_error(
                     NotDispatched,
                     "Executor bulk connection is recovering",
                 ));
             }
-            if method == "calls.reconcile" {
+            if method == RpcMethod::CallsReconcile {
                 if state.sent_reconcile {
                     return Err(call_error(
                         NotDispatched,
@@ -376,10 +379,10 @@ impl ExecutorRpc {
         let call = Rc::new(OutgoingCall {
             id: (self.new_id)(),
             integration_id: integration_id.to_owned(),
-            method: method.to_owned(),
+            method,
             request,
             raw_request,
-            journaled: self.parked.is_some() && rpc_continuity(method) == RpcContinuity::Journaled,
+            journaled: self.parked.is_some() && method.continuity() == RpcContinuity::Journaled,
             options,
             parked: self.parked.as_ref().map_or_else(Weak::new, Rc::downgrade),
             rpc: RefCell::default(),
@@ -418,7 +421,7 @@ impl ExecutorRpc {
             .collect();
         let reconciling = self.call(
             "",
-            "calls.reconcile",
+            RpcMethod::CallsReconcile,
             Opaque::from_value(json!({ "calls": outstanding })),
             RpcCallOptions::default(),
         );
@@ -498,13 +501,13 @@ impl ExecutorRpc {
             id: &call.id,
             seq,
             integration_id: &call.integration_id,
-            method: &call.method,
+            method: call.method,
             request: call.raw_request.as_deref().map_or(
                 OutgoingRequestBody::Parsed(&call.request),
                 OutgoingRequestBody::Raw,
             ),
         })?;
-        assert_rpc_request_size(&call.method, self.transport.lane, payload.len())
+        assert_rpc_request_size(call.method, self.transport.lane, payload.len())
             .map_err(SessionError::from)?;
         if !self.transport.channel.fits_frame(&payload) {
             return Err(call_error(
@@ -561,14 +564,13 @@ impl ExecutorRpc {
         } else {
             None
         };
-        let failure =
-            assert_rpc_reply_size(&call.method, &call.request, self.transport.lane, bytes)
-                .err()
-                .map(SessionError::from)
-                .or(failure);
+        let failure = assert_rpc_reply_size(call.method, &call.request, self.transport.lane, bytes)
+            .err()
+            .map(SessionError::from)
+            .or(failure);
         self.remove_pending(&call);
         call.cleanup();
-        if rpc_continuity(&call.method) == RpcContinuity::Journaled {
+        if call.method.continuity() == RpcContinuity::Journaled {
             self.acknowledge_reply(id.to_owned());
         }
         match failure {

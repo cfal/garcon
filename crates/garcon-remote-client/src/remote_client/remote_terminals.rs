@@ -16,7 +16,7 @@ use garcon_interface::{
     terminals::{ExecutionTerminalService, TerminalAttachRequest, TerminalAuthority, TerminalPeer},
 };
 use garcon_js::{Number, json::Opaque};
-use garcon_link::rpc_protocol::method;
+use garcon_link::rpc_protocol::RpcMethod;
 use garcon_link::{
     rpc::{ExecutorRpc, RpcCallOptions},
     rpc_lane::RpcLane,
@@ -189,7 +189,7 @@ impl ExecutionTerminalService for RemoteTerminalService {
             .rpc
             .call(
                 "",
-                method::TERMINALS_LIST,
+                RpcMethod::TerminalsList,
                 encode(List { authority })?,
                 held.rpc_options(&options),
             )
@@ -240,7 +240,7 @@ impl ExecutionTerminalService for RemoteTerminalService {
             .rpc
             .call(
                 "",
-                method::TERMINALS_CREATE,
+                RpcMethod::TerminalsCreate,
                 encode(AuthorityCall { request, authority })?,
                 held.rpc_options(&options),
             )
@@ -283,7 +283,7 @@ impl ExecutionTerminalService for RemoteTerminalService {
         })?;
         let reply = self
             .sessions
-            .call("", method::TERMINALS_RENAME, request, options.into())
+            .call("", RpcMethod::TerminalsRename, request, options.into())
             .await?;
         reply
             .as_deref()
@@ -313,7 +313,7 @@ impl ExecutionTerminalService for RemoteTerminalService {
         })?;
         let reply = self
             .sessions
-            .call("", method::TERMINALS_TERMINATE, request, options.into())
+            .call("", RpcMethod::TerminalsTerminate, request, options.into())
             .await?;
         reply
             .as_deref()
@@ -368,7 +368,7 @@ impl ExecutionTerminalService for RemoteTerminalService {
             })?;
             rpc.call(
                 "",
-                method::TERMINALS_ATTACH,
+                RpcMethod::TerminalsAttach,
                 input,
                 held.rpc_options(&options),
             )
@@ -403,7 +403,7 @@ impl ExecutionTerminalService for RemoteTerminalService {
         })?;
         rpc.call(
             "",
-            method::TERMINALS_INPUT,
+            RpcMethod::TerminalsInput,
             request,
             RpcCallOptions::default(),
         )
@@ -429,7 +429,7 @@ impl ExecutionTerminalService for RemoteTerminalService {
         })?;
         rpc.call(
             "",
-            method::TERMINALS_RESIZE,
+            RpcMethod::TerminalsResize,
             request,
             RpcCallOptions::default(),
         )

@@ -239,9 +239,9 @@ async fn worker_keeps_its_lease_until_an_admitted_bulk_save_commits() {
         }).await;
         let bulk = worker.connection.bulk.wait(None, None).await.unwrap();
         let target = json!({ "projectPath": data.to_str().unwrap(), "filePath": "held.txt" });
-        let revision = worker.connection.primary.call("", method::FILES_REVISION, Opaque::from_value(target.clone()), Default::default())
+        let revision = worker.connection.primary.call("", RpcMethod::FilesRevision, Opaque::from_value(target.clone()), Default::default())
             .await.unwrap().unwrap();
-        let save = bulk.call("", method::FILES_SAVE, Opaque::from_value(json!({
+        let save = bulk.call("", RpcMethod::FilesSave, Opaque::from_value(json!({
             "projectPath": target["projectPath"], "filePath": target["filePath"],
             "data": STANDARD.encode(SAVED), "expectedRevision": revision["revision"], "conflictResolution": "reject",
         })), Default::default());
@@ -364,7 +364,7 @@ async fn worker_keeps_its_lease_until_an_admitted_native_fork_commits() {
         }).await;
         let id = provider.integration_id();
         let settings = json!({ "ownerId": id, "schemaVersion": 1, "values": {} });
-        let fork = worker.connection.primary.call(id, method::FORKING_FORK, Opaque::from_value(json!({
+        let fork = worker.connection.primary.call(id, RpcMethod::ForkingFork, Opaque::from_value(json!({
             "chatId": "fork", "projectPath": data, "model": "synthetic",
             "permissionMode": "default", "thinkingMode": "none",
             "settings": settings, "providerMeta": null,

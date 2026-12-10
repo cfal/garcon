@@ -36,7 +36,7 @@ use garcon_link::rpc::{ExecutorRpc, ExecutorRpcContinuity, RpcCallOptions, own_r
 use garcon_link::rpc_admission::RpcAdmissionBudgets;
 use garcon_link::rpc_connection::{ExecutorRpcConnection, RpcConnectionOptions};
 use garcon_link::rpc_journal::RpcReplyJournal;
-use garcon_link::rpc_protocol::method;
+use garcon_link::rpc_protocol::RpcMethod;
 use garcon_link::session_transport::SessionTransport;
 use garcon_link::websocket_link::{
     ExecutorListenerTls, WebSocketLink, WebSocketLinkOptions, should_log_link_failure,
@@ -646,7 +646,7 @@ impl Worker {
             rpc.handle(Rc::new(move |call, _, _, _| {
                 let api = Rc::clone(&api);
                 Box::pin(async move {
-                    if call.method == method::EXECUTOR_DESCRIBE {
+                    if call.method == RpcMethod::ExecutorDescribe {
                         describe(api.info(), &[])
                     } else {
                         Err(not_dispatched(
@@ -792,7 +792,7 @@ async fn resolve_credential(
         .primary
         .call(
             &request.agent_id,
-            method::CREDENTIALS_RESOLVE,
+            RpcMethod::CredentialsResolve,
             Opaque::from_value(json!({"reference": request.reference})),
             RpcCallOptions {
                 signal: Some(request.signal),
@@ -1465,7 +1465,7 @@ mod tests {
                 pair.connection
                     .primary
                     .handle(Rc::new(move |call, _, _, _| {
-                        let _ = received.send(call.method.clone());
+                        let _ = received.send(call.method);
                         Box::pin(std::future::pending())
                     }));
                 pair.connection.activate().unwrap();
@@ -1508,7 +1508,7 @@ mod tests {
                     .await
                     .unwrap()
                     .unwrap();
-                assert_eq!(method, method::CREDENTIALS_RESOLVE);
+                assert_eq!(method, RpcMethod::CredentialsResolve);
                 signal.cancel();
                 assert!(aborted(
                     timeout(Duration::from_secs(5), pending)
@@ -1538,14 +1538,14 @@ mod tests {
                     } = ManagedPair::connect(root, named).await;
                     connection.primary.handle(Rc::new(|call, _, _, _| {
                         Box::pin(async move {
-                            assert_eq!(call.method, method::CREDENTIALS_RESOLVE);
+                            assert_eq!(call.method, RpcMethod::CredentialsResolve);
                             Ok(Some(Opaque::from_value(
                                 json!({"kind": "api-key", "value": "synthetic-secret"}),
                             )))
                         })
                     }));
                     connection.activate().unwrap();
-                    let call = |method: &'static str| {
+                    let call = |method: RpcMethod| {
                         connection.primary.call(
                             "",
                             method,
@@ -1557,7 +1557,7 @@ mod tests {
                         )
                     };
                     if named == LOCAL_EXECUTOR_ID {
-                        let described = call(method::EXECUTOR_DESCRIBE).await.unwrap().unwrap();
+                        let described = call(RpcMethod::ExecutorDescribe).await.unwrap().unwrap();
                         assert_eq!(described["info"]["executorId"], LOCAL_EXECUTOR_ID);
                         assert!(!described["integrations"].as_array().unwrap().is_empty());
                         let current = worker.serving.borrow().as_ref().unwrap().connection.clone();
@@ -1569,10 +1569,10 @@ mod tests {
                         .unwrap()
                         .unwrap();
                         assert_eq!(credential.value, "synthetic-secret");
-                        let inspected = call(method::PROJECTS_INSPECT).await.unwrap().unwrap();
+                        let inspected = call(RpcMethod::ProjectsInspect).await.unwrap().unwrap();
                         assert_eq!(inspected["resolution"]["kind"], "available");
                     } else {
-                        assert!(call(method::PROJECTS_INSPECT).await.is_err());
+                        assert!(call(RpcMethod::ProjectsInspect).await.is_err());
                         assert!(worker.serving.borrow().is_none());
                         let built = worker.executor.borrow();
                         assert_eq!(
@@ -1649,7 +1649,7 @@ mod tests {
                         let credential_requests = credential_requests.clone();
                         let reference = reference.clone();
                         Box::pin(async move {
-                            assert_eq!(call.method, "credentials.resolve");
+                            assert_eq!(call.method, RpcMethod::CredentialsResolve);
                             assert_eq!(call.integration_id, "direct-openai-compatible");
                             assert_eq!(call.request, Opaque::from_value(json!({"reference":reference})));
                             let count = credential_requests.get();
@@ -1676,7 +1676,7 @@ mod tests {
                 let request = || Opaque::from_value(json!({}));
                 let describe = connection
                     .primary
-                    .call("", "executor.describe", request(), options())
+                    .call("", RpcMethod::ExecutorDescribe, request(), options())
                     .await
                     .unwrap()
                     .unwrap();
@@ -1692,13 +1692,13 @@ mod tests {
                 assert_eq!(manifest["scope"]["instanceId"], describe["info"]["instanceId"]);
                 assert_eq!(manifest["capabilities"]["singleQuery"], true);
                 assert_eq!(manifest["capabilities"]["forking"], false);
-                let catalog = connection.primary.call(id, "catalog.snapshot", Opaque::from_value(json!({"strict":false})), options()).await.unwrap().unwrap();
+                let catalog = connection.primary.call(id, RpcMethod::CatalogSnapshot, Opaque::from_value(json!({"strict":false})), options()).await.unwrap().unwrap();
                 assert_eq!(&catalog["generation"], Opaque::from_value(json!({"priority":50,"model":""})).as_value());
                 let settings = Opaque::from_value(json!({"ownerId":id,"schemaVersion":1,"values":{}}));
-                assert_eq!(connection.primary.call(id, "settings.migrate", settings.clone(), options()).await.unwrap(), Some(settings));
-                assert!(connection.primary.call(id, "lifecycle.start", request(), options()).await.unwrap().is_none());
-                assert!(connection.primary.call(id, "lifecycle.stop", request(), options()).await.unwrap().is_none());
-                let absent = connection.primary.call(id, "forking.fork", request(), options()).await.unwrap_err();
+                assert_eq!(connection.primary.call(id, RpcMethod::SettingsMigrate, settings.clone(), options()).await.unwrap(), Some(settings));
+                assert!(connection.primary.call(id, RpcMethod::LifecycleStart, request(), options()).await.unwrap().is_none());
+                assert!(connection.primary.call(id, RpcMethod::LifecycleStop, request(), options()).await.unwrap().is_none());
+                let absent = connection.primary.call(id, RpcMethod::ForkingFork, request(), options()).await.unwrap_err();
                 let absent = absent.downcast_ref::<AgentCallError>().unwrap();
                 assert_eq!(absent.outcome, AgentDeliveryOutcome::Rejected);
                 assert_eq!(absent.code, AgentIntegrationErrorCode::OPERATION_UNSUPPORTED);
@@ -1709,7 +1709,7 @@ mod tests {
                     reference: serde_json::from_value(reference.clone()).unwrap(), signal: CancellationToken::new(),
                 }).await.unwrap().unwrap();
                 assert_eq!(credential.value, "synthetic-secret");
-                let denied = connection.primary.call(id, "singleQuery.run", Opaque::from_value(json!({
+                let denied = connection.primary.call(id, RpcMethod::SingleQueryRun, Opaque::from_value(json!({
                     "prompt":"synthetic", "model":"fixture", "thinkingMode":"none",
                     "settings":{"ownerId":id,"schemaVersion":1,"values":{}},
                     "endpoint":{
@@ -1741,7 +1741,7 @@ mod tests {
                     .primary
                     .call(
                         "",
-                        "projects.inspect",
+                        RpcMethod::ProjectsInspect,
                         Opaque::from_value(json!({ "projectPath": root })),
                         options(),
                     )
@@ -1751,7 +1751,7 @@ mod tests {
                 assert_eq!(inspected["resolution"]["kind"], "available");
                 for path in [project.path().join("missing"), project.path().parent().unwrap().into()] {
                     let error = connection.primary.call(
-                        "", "projects.ticketProjectDefault",
+                        "", RpcMethod::ProjectsTicketProjectDefault,
                         Opaque::from_value(json!({"projectPath": path.to_str().unwrap()})),
                         options(),
                     ).await.unwrap_err();
@@ -1767,7 +1767,7 @@ mod tests {
                     (json!({"projectPath": 3}), "projectPath must be well-formed Unicode text."),
                 ] {
                     let error = connection.primary.call(
-                        "", "projects.ticketProjectDefault", Opaque::from_value(request), options(),
+                        "", RpcMethod::ProjectsTicketProjectDefault, Opaque::from_value(request), options(),
                     ).await.unwrap_err();
                     let error = error.downcast_ref::<garcon_interface::errors::AgentIntegrationError>().unwrap();
                     assert_eq!(error.code, AgentIntegrationErrorCode::PROVIDER_FAILURE);
@@ -1778,7 +1778,7 @@ mod tests {
                     .primary
                     .call(
                         "unknown-integration",
-                        "execution.start",
+                        RpcMethod::ExecutionStart,
                         request(),
                         options(),
                     )
@@ -1792,7 +1792,7 @@ mod tests {
                     .primary
                     .call(
                         "",
-                        "apiProviders.discoverModels",
+                        RpcMethod::ApiProvidersDiscoverModels,
                         Opaque::from_value(json!({"protocol":"openai-compatible","baseUrl":"","modelDiscovery":"none"})),
                         options(),
                     )

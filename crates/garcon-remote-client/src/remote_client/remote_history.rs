@@ -9,7 +9,7 @@ use garcon_interface::{
     resources::{AgentInstanceCallOptions, ExecutorResult, assert_agent_resource_scope},
 };
 use garcon_js::json::Opaque;
-use garcon_link::rpc_protocol::method;
+use garcon_link::rpc_protocol::RpcMethod;
 use garcon_link::{
     rpc::{ExecutorRpc, RpcCallOptions, RpcResult, RpcTimeout},
     rpc_lane::RpcLane,
@@ -107,7 +107,7 @@ impl RemoteHistory {
             request,
         })?;
         let reference = rpc
-            .call(&self.integration_id, method::HISTORY_OPEN, open, call)
+            .call(&self.integration_id, RpcMethod::HistoryOpen, open, call)
             .await
             .map_err(own_rpc_error)?
             .ok_or("Missing history reader")?;
@@ -151,7 +151,7 @@ impl Reader {
             self.requested += 1;
             let call = self.rpc.call(
                 &self.integration_id,
-                method::HISTORY_NEXT,
+                RpcMethod::HistoryNext,
                 request,
                 RpcCallOptions {
                     signal: Some(self.signal.clone()),
@@ -196,7 +196,7 @@ fn close(
 ) -> impl Future<Output = RpcResult> + use<> {
     rpc.call(
         integration_id,
-        method::HISTORY_CLOSE,
+        RpcMethod::HistoryClose,
         reference,
         RpcCallOptions {
             timeout: RpcTimeout::Milliseconds(2_000),
