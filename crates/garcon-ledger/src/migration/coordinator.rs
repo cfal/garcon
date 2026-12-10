@@ -279,6 +279,24 @@ impl LedgerMigration {
         self.state.borrow().queue.contains(chat_id)
     }
 
+    pub fn is_urgent(&self, chat_id: &str) -> bool {
+        let state = self.state.borrow();
+        state
+            .current
+            .as_ref()
+            .filter(|current| current.chat_id == chat_id)
+            .map(|current| current.urgent)
+            .or_else(|| {
+                state
+                    .queue
+                    .items
+                    .iter()
+                    .find(|item| item.chat_id == chat_id)
+                    .map(|item| item.urgent)
+            })
+            .unwrap_or(false)
+    }
+
     pub fn is_exhausted(&self, chat_id: &str) -> bool {
         self.state.borrow().exhausted.contains(chat_id)
     }

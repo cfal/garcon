@@ -148,6 +148,7 @@ async fn joining_a_running_background_item_keeps_it_urgent_through_a_retry() {
             tokio::task::spawn_local(async move { migration.ensure_migrated("joined").await })
         };
         tokio::task::yield_now().await;
+        assert!(migration.is_urgent("joined"));
         held.release.store(true, Ordering::Release);
         tokio::time::timeout(WAIT, waiting)
             .await
