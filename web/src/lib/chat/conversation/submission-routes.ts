@@ -1,4 +1,5 @@
 import type { ChatImage } from '$shared/chat-types';
+import type { ChatListEntry } from '$shared/chat-list';
 import type { ChatSessionRecord, ChatStartupConfig } from '$lib/chat/sessions/chat-session-types';
 import type { SessionControllerDeps } from './conversation-session-controller.svelte.js';
 import type { AcceptedInputSubmissionService } from './accepted-input-submission-service.js';
@@ -16,6 +17,7 @@ import * as m from '$lib/paraglide/messages.js';
 import { ApiError } from '$lib/api/client.js';
 import type { ProjectTarget } from '$shared/project-resolution';
 import { effectiveExecutorId } from '$shared/executors';
+import type { AgentHandoffRequest, QueueDestination } from '$shared/chat-command-contracts';
 
 type RouteDeps = Pick<
 	SessionControllerDeps,
@@ -41,6 +43,9 @@ export interface SubmissionContext {
 	model?: string;
 	expectedAgentId?: string;
 	expectedAgentOwnershipEpoch?: string;
+	expectedQueueDestination?: QueueDestination;
+	// Hands the chat off before this message runs; same-agent overrides come from its target.
+	handoff?: AgentHandoffRequest;
 	images: ChatImage[];
 	previousText: string;
 	previousImages: File[];
@@ -101,6 +106,7 @@ export async function submitQueueRoute(
 	acceptedInputs: AcceptedInputSubmissionService,
 	queue: ConversationQueueController,
 	context: SubmissionContext,
+	trackHandoffReceipt?: (clientMessageId: string) => void,
 ): Promise<ConversationSubmissionOutcome> {
 	const sequence = queue.beginSubmission(context.chatId);
 	const response = deps.conversationUi.captureExecutionResponse();
@@ -112,11 +118,14 @@ export async function submitQueueRoute(
 		transcriptViewId: requireTranscriptView(deps, context.chatId),
 		content: context.content,
 		expectedModel: context.model,
+		...(context.expectedQueueDestination ? { expectedQueueDestination: context.expectedQueueDestination } : {}),
 		expectedAgentId: context.expectedAgentId,
 		expectedAgentOwnershipEpoch: context.expectedAgentOwnershipEpoch,
+		...(context.handoff ? { handoff: context.handoff } : {}),
 		images: context.images.length > 0 ? context.images : undefined,
 		excludedResendOrdinals: [...deps.chatState.excludedResendOrdinals],
 	});
+	trackHandoffReceipt?.(submission.clientMessageId);
 	try {
 		const result = await submission.submit();
 		response.setExecutionControlFromLiveUpdate(context.chatId, result.control);
@@ -138,7 +147,12 @@ export async function submitQueueRoute(
 					images: context.previousImages,
 				}),
 			refreshControl: () => queue.startControlRefresh(context.chatId),
-			onRejected: (failure) => refreshUnavailableProject(deps, context, failure),
+			onRejected: (failure) => {
+				if (failure instanceof ApiError && failure.errorCode === 'STALE_CHAT_OWNERSHIP') {
+					void queue.startControlRefresh(context.chatId);
+				}
+				refreshUnavailableProject(deps, context, failure);
+			},
 		});
 	} finally {
 		queue.finishSubmission(context.chatId);
@@ -308,9 +322,10 @@ export async function submitRunRoute(
 		chatId: context.chatId,
 		transcriptViewId: requireTranscriptView(deps, context.chatId),
 		command: context.text,
-		...(context.model === undefined ? {} : { model: context.model }),
+		...(context.model === undefined || context.handoff ? {} : { model: context.model }),
 		expectedAgentId: context.expectedAgentId,
 		expectedAgentOwnershipEpoch: context.expectedAgentOwnershipEpoch,
+		...(context.handoff ? { handoff: context.handoff } : {}),
 		images: context.images.length > 0 ? context.images : undefined,
 		excludedResendOrdinals: [...deps.chatState.excludedResendOrdinals],
 	});
@@ -324,6 +339,7 @@ export async function submitRunRoute(
 		const response = await submission.submit();
 		deps.chatState.markOptimisticUserInputDelivered(context.chatId, submission.clientMessageId);
 		deps.chatState.clearResendExclusions();
+		if (context.handoff && response.chat) reconcileRunHandoff(deps, context.handoff, response.chat);
 		pendingReply.apply(response);
 		if (response.tagMutation) {
 			void deps.sessions.observeCommandTagMutation(context.chatId, response.tagMutation);
@@ -345,17 +361,33 @@ export async function submitRunRoute(
 	}
 }
 
+// Applies the new owner at once, unless a newer projection already moved past this handoff.
+function reconcileRunHandoff(
+	deps: RouteDeps,
+	handoff: AgentHandoffRequest,
+	chat: ChatListEntry,
+): void {
+	if (deps.sessions.byId[chat.id]?.agentOwnershipEpoch !== handoff.expectedAgentOwnershipEpoch)
+		return;
+	deps.sessions.reconcileAcceptedHandoffProjection(chat);
+}
+
 function refreshUnavailableProject(
 	deps: RouteDeps,
 	context: SubmissionContext,
 	error: unknown,
 ): void {
 	if (!(error instanceof ApiError) || error.errorCode !== 'PROJECT_UNAVAILABLE') return;
-	const executorId = effectiveExecutorId(context.chat.executorId);
+	// A carried handoff runs in its target's folder, which may sit on another executor.
+	const handoffTarget = context.handoff?.target;
+	const chatExecutorId = effectiveExecutorId(context.chat.executorId);
+	const executorId = effectiveExecutorId(handoffTarget?.executorId ?? chatExecutorId);
+	const projectPath = handoffTarget?.projectPath ?? context.chat.projectPath;
+	const chatLocation = executorId === chatExecutorId && projectPath === context.chat.projectPath;
 	const target: ProjectTarget =
-		context.chat.status === 'draft'
-			? { kind: 'path', executorId, projectPath: context.chat.projectPath }
-			: { kind: 'chat', executorId, chatId: context.chatId, projectPath: context.chat.projectPath };
+		context.chat.status === 'draft' || !chatLocation
+			? { kind: 'path', executorId, projectPath }
+			: { kind: 'chat', executorId, chatId: context.chatId, projectPath };
 	try {
 		void Promise.resolve(deps.onProjectUnavailable?.(target)).catch(() => undefined);
 	} catch {

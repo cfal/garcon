@@ -27,6 +27,7 @@ use crate::{
     },
     control_projection::ClientChatExecutionControlState,
     control_state::{StoredChatExecutionControlState, to_client_chat_execution_control_state},
+    queued_handoffs::{QueueOwnerSource, QueuedHandoffs},
     registered_execution_commands::chat_execution_policy,
     types::{
         AcceptedExecutionCommand, AcceptedQueueCreate, AcceptedQueueDelete, AcceptedQueueMove,
@@ -65,6 +66,7 @@ pub struct QueueCommands {
     pub ledger: Rc<CommandLedger>,
     pub directory: Rc<AgentDirectory>,
     pub new_id: Rc<dyn Fn() -> String>,
+    pub handoffs: Option<Rc<QueuedHandoffs>>,
 }
 
 impl QueueCommands {
@@ -85,23 +87,36 @@ impl QueueCommands {
                         &input.transcript_view_id,
                     )
                     .await?;
-                owner.create_locked(input, raw_content, deadline).await
+                owner
+                    .create_entry_locked(input, raw_content, deadline, QueueOwnerSource::Tail)
+                    .await
             })
             .await
     }
 
     /// The caller holds the chat mutation lock and has checked the transcript view.
-    pub async fn create_locked(
+    pub async fn create_scheduled_locked(
         &self,
         input: QueueEntryCreateCommandRequest,
         raw_content: Option<String>,
         deadline: f64,
     ) -> ExecutionOperationResult<QueueEntryResponse> {
+        self.create_entry_locked(input, raw_content, deadline, QueueOwnerSource::Chat)
+            .await
+    }
+
+    async fn create_entry_locked(
+        &self,
+        input: QueueEntryCreateCommandRequest,
+        raw_content: Option<String>,
+        deadline: f64,
+        source: QueueOwnerSource,
+    ) -> ExecutionOperationResult<QueueEntryResponse> {
         let prepared_id = (self.new_id)();
         let mut payload = json!({"chatId": input.chat_id, "transcriptViewId": input.transcript_view_id,
             "clientMessageId": input.client_message_id, "excludedResendOrdinals": input.excluded_resend_ordinals,
             "content": input.content, "images": input.images, "expectedModel": input.expected_model,
-            "expectedAgentId": input.expected_agent_id, "expectedAgentOwnershipEpoch": input.expected_agent_ownership_epoch});
+            "expectedAgentId": input.expected_agent_id, "expectedAgentOwnershipEpoch": input.expected_agent_ownership_epoch, "handoff": input.handoff, "expectedQueueDestination": input.expected_queue_destination});
         if let Some(fields) = payload.as_object_mut() {
             fields.retain(|_, value| !value.is_null());
             if let Some(raw) = &raw_content {
@@ -121,6 +136,28 @@ impl QueueCommands {
         {
             self.assert_queue_selection(&input)?;
         }
+        let owner = match (&self.handoffs, &observed) {
+            (
+                Some(handoffs),
+                None
+                | Some(LedgerAcceptResult::Duplicate {
+                    record:
+                        CommandLedgerRecord {
+                            status: CommandLedgerStatus::Accepted,
+                            ..
+                        },
+                }),
+            ) => {
+                let control = self
+                    .queue
+                    .read_chat_execution_control(&input.chat_id)
+                    .await?;
+                handoffs
+                    .plan_enqueue(&input, &control, source, deadline)
+                    .await?
+            }
+            _ => None,
+        };
         let accepted = match observed {
             Some(accepted) => accepted,
             None => self.ledger.accept(&acceptance).await?,
@@ -136,6 +173,19 @@ impl QueueCommands {
                 .queue
                 .read_chat_execution_control(input.chat_id.as_str())
                 .await?;
+            if record.status == CommandLedgerStatus::Rejected
+                && let Some(QueueEntryMutationCode::StaleDestination) =
+                    mutation_code(record.error_code().map(String::as_str))
+            {
+                return Err(QueueEntryMutationError::new(
+                    QueueEntryMutationCode::StaleDestination,
+                    record
+                        .error()
+                        .map_or("The queue destination changed.", String::as_str),
+                    &control,
+                )
+                .into());
+            }
             return Ok(entry_response(
                 record,
                 input.chat_id,
@@ -147,6 +197,9 @@ impl QueueCommands {
         let result = self
             .queue
             .enqueue_accepted(AcceptedQueueCreate {
+                owner,
+                expected_queue_destination: input.expected_queue_destination,
+                handoff: input.handoff.map(Box::new),
                 command: accepted_command(&record, &input.chat_id, entry_id),
                 content: input.content,
                 raw_content,
@@ -534,6 +587,8 @@ fn mutation_code(code: Option<&str>) -> Option<QueueEntryMutationCode> {
         "QUEUE_ENTRY_IN_FLIGHT" => QueueEntryMutationCode::InFlight,
         "QUEUE_ENTRY_REVISION_CONFLICT" => QueueEntryMutationCode::RevisionConflict,
         "QUEUE_ENTRY_REORDER_CONFLICT" => QueueEntryMutationCode::ReorderConflict,
+        "OPERATION_UNSUPPORTED" => QueueEntryMutationCode::UnsupportedOrder,
+        "STALE_CHAT_OWNERSHIP" => QueueEntryMutationCode::StaleDestination,
         _ => return None,
     })
 }

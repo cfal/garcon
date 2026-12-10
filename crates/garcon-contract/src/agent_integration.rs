@@ -48,7 +48,7 @@ pub enum AgentConfigurationSource {
 }
 
 /// The settings a chat holds for one agent.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSettingsEnvelope {
     pub owner_id: String,

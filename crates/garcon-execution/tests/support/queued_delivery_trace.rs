@@ -319,6 +319,7 @@ pub async fn trace(spec: &Value) -> Value {
             .create(
                 CHAT,
                 &QueueEntryInput {
+                    owner: None,
                     raw_content: None,
                     content: "future turn".into(),
                     images: (spec["images"] == true).then(image).into_iter().collect(),
@@ -346,6 +347,8 @@ pub async fn trace(spec: &Value) -> Value {
                     entry_id: key,
                 },
                 &StoredQueueSubmissionIdentity {
+                    expected_queue_destination: None,
+                    handoff: None,
                     client_message_id: format!("message-{index}"),
                     transcript_view_id: VIEW.into(),
                     excluded_resend_ordinals: None,

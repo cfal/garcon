@@ -202,6 +202,7 @@ mod tests {
                 control.reorder_revision = 7;
                 control.updated_at = Some(AT.into());
                 control.entries.push(StoredQueueEntry {
+                    owner: None,
                     raw_content: None,
                     id: ENTRY.into(),
                     content: "Synthetic authorized guidance".into(),

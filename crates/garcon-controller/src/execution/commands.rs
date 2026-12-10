@@ -19,6 +19,7 @@ use garcon_execution::{
     command_support::CommandSupport,
     preamble_selection::StoredPreambleSelection,
     queue_commands::QueueCommands,
+    queued_handoffs::QueuedHandoffs,
     session_commands::SessionCommands,
     start_commands::{RemoveFailedStart, StartCommands},
     steer_commands::{SteerCommandOptions, SteerCommands},
@@ -96,6 +97,7 @@ impl ExecutionRuntimeHandles {
             runtime: Rc::new(HandoffRuntime {
                 registry: self.registry.clone(),
                 on_committed: surface.handoffs.on_committed,
+                coordinator: Rc::downgrade(&self.coordinator),
             }),
             new_ownership_epoch: None,
         });
@@ -115,7 +117,17 @@ impl ExecutionRuntimeHandles {
             tags: chat_tags.clone(),
             new_id: new_id.clone(),
         });
+        let queued_handoffs = Rc::new(QueuedHandoffs::new(
+            surface.support.clone(),
+            handoffs.clone(),
+            self.manager.clone(),
+            self.directory.clone(),
+            self.catalog.clone(),
+        ));
+        self.coordinator
+            .bind_queued_handoffs(queued_handoffs.clone());
         let queue_commands = Rc::new(QueueCommands {
+            handoffs: Some(queued_handoffs),
             support: surface.support.clone(),
             queue: self.coordinator.clone(),
             ledger: self.command_ledger.clone(),
@@ -174,6 +186,8 @@ struct ArchiveState(Rc<SettingsStore>);
 struct HandoffRuntime {
     registry: Rc<AgentRegistry>,
     on_committed: Rc<NotifyHandoff>,
+    coordinator:
+        std::rc::Weak<garcon_execution::chat_execution_coordinator::ChatExecutionCoordinator>,
 }
 
 #[async_trait(?Send)]
@@ -183,7 +197,11 @@ impl HandoffRuntimePorts for HandoffRuntime {
     }
 
     async fn on_committed(&self, chat_id: &str) -> ExecutionOperationResult<()> {
-        (self.on_committed)(chat_id)
+        (self.on_committed)(chat_id)?;
+        if let Some(coordinator) = self.coordinator.upgrade() {
+            coordinator.resume_queued_handoff_after_recovery(chat_id)?;
+        }
+        Ok(())
     }
 }
 

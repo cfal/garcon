@@ -205,6 +205,7 @@ async fn command_fixture(
     )?);
     transcripts.register_chat_key(CHAT)?;
     let commands = Rc::new(QueueCommands {
+        handoffs: None,
         support: CommandSupport {
             chats,
             adoption: Rc::new(Transcript),

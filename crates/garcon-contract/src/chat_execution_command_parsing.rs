@@ -37,7 +37,18 @@ pub fn optional_agent_handoff_request(
         return Ok(None);
     };
     let handoff = request_record(value)?;
-    let target = request_record(handoff.get("target").unwrap_or(&Value::Null))?;
+    let target = parse_agent_handoff_target(handoff.get("target").unwrap_or(&Value::Null))?;
+    Ok(Some(AgentHandoffRequest {
+        target,
+        expected_agent_ownership_epoch: required_string(handoff, "expectedAgentOwnershipEpoch")?
+            .to_owned(),
+    }))
+}
+
+pub(crate) fn parse_agent_handoff_target(
+    value: &Value,
+) -> Result<AgentHandoffTarget, ValidationError> {
+    let target = request_record(value)?;
     let raw_executor_id = target.get("executorId");
     let executor_id = parse_executor_id(raw_executor_id.unwrap_or(&Value::Null))
         .ok_or_else(|| ValidationError::new("handoff.target.executorId is invalid"))?;
@@ -64,22 +75,18 @@ pub fn optional_agent_handoff_request(
             "handoff.target.agentSettings must be owned by handoff.target.agentId",
         ));
     }
-    Ok(Some(AgentHandoffRequest {
-        target: AgentHandoffTarget {
-            executor_id: raw_executor_id.map(|_| executor_id),
-            project_path: project_path.map(str::to_owned),
-            agent_id: agent_id.to_owned(),
-            model: model.to_owned(),
-            api_provider_id,
-            model_endpoint_id,
-            model_protocol,
-            permission_mode,
-            thinking_mode,
-            agent_settings,
-        },
-        expected_agent_ownership_epoch: required_string(handoff, "expectedAgentOwnershipEpoch")?
-            .to_owned(),
-    }))
+    Ok(AgentHandoffTarget {
+        executor_id: raw_executor_id.map(|_| executor_id),
+        project_path: project_path.map(str::to_owned),
+        agent_id: agent_id.to_owned(),
+        model: model.to_owned(),
+        api_provider_id,
+        model_endpoint_id,
+        model_protocol,
+        permission_mode,
+        thinking_mode,
+        agent_settings,
+    })
 }
 
 pub fn optional_permission_mode(

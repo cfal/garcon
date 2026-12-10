@@ -307,11 +307,14 @@ impl AcceptedInputHandler {
                 .create(
                     &command.chat_id,
                     &QueueEntryInput {
+                        owner: input.owner,
                         content: input.content,
                         raw_content: input.raw_content,
                         images: input.images,
                         command: Some(queue_identity(&input.command)),
                         submission: Some(StoredQueueSubmissionIdentity {
+                            expected_queue_destination: input.expected_queue_destination,
+                            handoff: input.handoff,
                             client_message_id: input.client_message_id,
                             transcript_view_id: input.transcript_view_id,
                             excluded_resend_ordinals: input
@@ -383,6 +386,10 @@ impl AcceptedInputHandler {
                 .settlement
                 .settle_queue_mutation(&command, &result.entry_id)
                 .await?;
+            if !result.duplicate {
+                self.coordinator
+                    .request_drain(&command.chat_id, "queued entry delete")?;
+            }
             Ok(result)
         }
         .await;
@@ -414,6 +421,10 @@ impl AcceptedInputHandler {
                 .settlement
                 .settle_queue_mutation(&command, &result.entry_id)
                 .await?;
+            if !result.duplicate {
+                self.coordinator
+                    .request_drain(&command.chat_id, "queued entry move_entry")?;
+            }
             Ok(result)
         }
         .await;

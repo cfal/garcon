@@ -73,6 +73,7 @@ use crate::{
         QueueDispatchCallbacks, QueueDispatchDeps, QueueDrainLedger, QueueDrainOptionsResolver,
         QueueDrainer,
     },
+    queued_handoffs::QueuedHandoffs,
     queued_steer_delivery::{
         QueuedSteerContent, QueuedSteerDelivery, QueuedSteerDeliveryOptions, QueuedSteerHost,
     },
@@ -327,6 +328,7 @@ pub struct ChatExecutionCoordinator {
     get_drain_options: Rc<QueueDrainOptionsResolver>,
     options: ChatExecutionCoordinatorOptions,
     queue_drainer: QueueDrainer,
+    queued_handoffs: std::cell::OnceCell<Rc<QueuedHandoffs>>,
     controls: Rc<ChatExecutionControlOperations>,
     accepted_input: AcceptedInputHandler,
     input_transcript: AcceptedInputTranscript,
@@ -463,6 +465,7 @@ impl ChatExecutionCoordinator {
                 get_drain_options: deps.get_drain_options,
                 options: deps.options,
                 queue_drainer,
+                queued_handoffs: std::cell::OnceCell::new(),
                 controls,
                 accepted_input,
                 input_transcript,

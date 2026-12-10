@@ -135,6 +135,7 @@ impl LockedScheduledSend for Fixture {
                 })
             }
             Some("queued") => control.entries.push(StoredQueueEntry {
+                owner: None,
                 raw_content: None,
                 id: "existing".into(),
                 content: "existing".into(),

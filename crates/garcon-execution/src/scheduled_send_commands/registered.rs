@@ -77,7 +77,7 @@ impl LockedScheduledSend for ScheduledSendCommands {
     ) -> ExecutionOperationResult<String> {
         Ok(self
             .queue
-            .create_locked(input, raw_command, deadline)
+            .create_scheduled_locked(input, raw_command, deadline)
             .await?
             .entry_id)
     }

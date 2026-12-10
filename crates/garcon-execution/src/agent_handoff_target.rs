@@ -88,15 +88,34 @@ impl AgentHandoffTargetResolver {
                 .as_deref()
                 .or(input.chat.executor_id.as_deref()),
         );
-        if requested.agent_id == input.chat.agent_id
-            && executor_id == effective_executor_id(input.chat.executor_id.as_deref())
-        {
-            return Err(domain(
+        let same_integration = requested.agent_id == input.chat.agent_id
+            && executor_id == effective_executor_id(input.chat.executor_id.as_deref());
+        let unchanged = || {
+            domain(
                 ErrorCode::VALIDATION_FAILED,
                 "A handoff target must differ from the current chat owner.",
                 400,
-            ));
+            )
+        };
+        let current_path = input.chat.project_path.as_str();
+        if same_integration
+            && requested.project_path.as_deref().unwrap_or(current_path) == current_path
+        {
+            return Err(unchanged());
         }
+        let target = self.resolve_selection(input, executor_id).await?;
+        if same_integration && target.project_path.as_deref() == Some(current_path) {
+            return Err(unchanged());
+        }
+        Ok(target)
+    }
+
+    pub(crate) async fn resolve_selection(
+        &self,
+        input: ResolveHandoffTarget<'_>,
+        executor_id: String,
+    ) -> ExecutionOperationResult<ResolvedAgentHandoffTarget> {
+        let requested = &input.handoff.target;
         let read = || read_before(Some(input.deadline), input.signal.cloned());
         let project = requested
             .project_path

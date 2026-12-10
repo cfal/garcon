@@ -29,6 +29,7 @@ fn add(
     create_queue_entry(
         state,
         &QueueEntryInput {
+            owner: None,
             raw_content: None,
             content: content.into(),
             images,
@@ -48,6 +49,7 @@ fn queue_create_keeps_the_surrogate_token_on_the_entry() {
     let result = create_queue_entry(
         &empty_stored_chat_execution_control("server"),
         &QueueEntryInput {
+            owner: None,
             content: "content \u{fffd}".into(),
             raw_content: Some(r#""content \ud800""#.into()),
             images: Vec::new(),
@@ -212,6 +214,7 @@ fn retains_bounded_recently_dispatched_markers_after_dequeue() {
     let mut state = empty_stored_chat_execution_control("s");
     state.recently_dispatched = (0..MAX_RECENTLY_DISPATCHED_QUEUE_ENTRIES + 3)
         .map(|index| RecentlyDispatchedQueueEntry {
+            handoff_message_id: None,
             entry_id: format!("q{index}"),
             revision: (index + 1) as u64,
             dispatched_at: format!("2026-02-27T00:00:{index:02}.000Z"),
@@ -383,6 +386,7 @@ fn protects_unsettled_receipts_over_the_terminal_receipt_capacity() {
     let result = create_queue_entry(
         &state,
         &QueueEntryInput {
+            owner: None,
             raw_content: None,
             content: "next".into(),
             images: Vec::new(),

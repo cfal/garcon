@@ -549,6 +549,31 @@ describe('chat command request parsers', () => {
       .toThrow('content must be a string');
   });
 
+  it('carries a queued handoff and rejects a malformed one', () => {
+    const base = {
+      clientRequestId: 'request-queue-handoff',
+      clientMessageId: 'message-queue-handoff',
+      chatId: CHAT_ID,
+      transcriptViewId: TRANSCRIPT_VIEW_ID,
+      content: 'continue there',
+    };
+    const handoff = { target: { agentId: 'codex', model: 'synthetic-model' }, expectedAgentOwnershipEpoch: 'owner-1' };
+
+    const destination = { agentId: 'claude', executorId: 'local', projectPath: '/synthetic/folder ' };
+    for (const tailEntryId of [null, 'queue-entry-1']) {
+      const expectedQueueDestination = { ...destination, tailEntryId };
+      expect(parseQueueEntryCreateCommandRequest({ ...base, handoff, expectedQueueDestination }))
+        .toEqual({ ...base, handoff, expectedQueueDestination });
+    }
+    expect(() => parseQueueEntryCreateCommandRequest({ ...base, expectedQueueDestination: destination }))
+      .toThrow('tailEntryId');
+    expect(() => parseQueueEntryCreateCommandRequest({
+      ...base, expectedQueueDestination: { ...destination, tailEntryId: null, executorId: 'bogus' },
+    })).toThrow();
+    expect(() => parseQueueEntryCreateCommandRequest({ ...base, handoff: { ...handoff, target: { agentId: 'codex' } } }))
+      .toThrow();
+  });
+
   it('defers empty replacement text to the queued entry it edits', () => {
     const base = {
       clientRequestId: 'request-replace',

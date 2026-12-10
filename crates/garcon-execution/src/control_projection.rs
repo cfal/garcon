@@ -22,24 +22,30 @@ impl From<ClientQueueEntry> for QueueEntry {
 #[serde(rename_all = "camelCase")]
 struct QueueEntryWire<'a> {
     id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    handoff_message_id: Option<&'a str>,
     content: &'a str,
     kind: QueueEntryKind,
     revision: u64,
     created_at: &'a str,
     updated_at: &'a str,
     attachments: &'a [QueueEntryAttachment],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owner: &'a Option<garcon_contract::chat_command_contracts::AgentHandoffTarget>,
 }
 
 impl<'a> From<&'a QueueEntry> for QueueEntryWire<'a> {
     fn from(entry: &'a QueueEntry) -> Self {
         Self {
             id: &entry.id,
+            handoff_message_id: entry.handoff_message_id.as_deref(),
             content: &entry.content,
             kind: entry.kind,
             revision: entry.revision,
             created_at: &entry.created_at,
             updated_at: &entry.updated_at,
             attachments: &entry.attachments,
+            owner: &entry.owner,
         }
     }
 }

@@ -441,6 +441,7 @@ async fn trace_observed(
             .create(
                 CHAT,
                 &QueueEntryInput {
+                    owner: None,
                     raw_content: None,
                     content: if spec["slash"] == true {
                         "/blocked"
@@ -450,6 +451,8 @@ async fn trace_observed(
                     .into(),
                     images: (spec["images"] == true).then(image).into_iter().collect(),
                     submission: Some(StoredQueueSubmissionIdentity {
+                        expected_queue_destination: None,
+                        handoff: None,
                         client_message_id: "message-1".into(),
                         transcript_view_id: VIEW.into(),
                         excluded_resend_ordinals: Some(vec![Number(1.0), Number(3.0)]),
@@ -466,6 +469,7 @@ async fn trace_observed(
                 .create(
                     CHAT,
                     &QueueEntryInput {
+                        owner: None,
                         raw_content: None,
                         content: "later".into(),
                         images: Vec::new(),

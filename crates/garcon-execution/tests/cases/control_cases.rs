@@ -70,6 +70,8 @@ fn images(value: &Value) -> Result<Vec<AgentCommandImage>, CaseError> {
 
 fn submission(value: &Value) -> Result<StoredQueueSubmissionIdentity, CaseError> {
     Ok(StoredQueueSubmissionIdentity {
+        expected_queue_destination: None,
+        handoff: None,
         client_message_id: typed(&value["clientMessageId"])?,
         transcript_view_id: typed(&value["transcriptViewId"])?,
         excluded_resend_ordinals: optional(&value["excludedResendOrdinals"], |ordinals| {
@@ -80,6 +82,7 @@ fn submission(value: &Value) -> Result<StoredQueueSubmissionIdentity, CaseError>
 
 fn stored_entry(entry: &Value) -> Result<StoredQueueEntry, CaseError> {
     Ok(StoredQueueEntry {
+        owner: None,
         raw_content: None,
         id: typed(&entry["id"])?,
         content: typed(&entry["content"])?,
@@ -159,6 +162,7 @@ fn control(value: &Value) -> Result<StoredChatExecutionControlState, CaseError> 
         })?,
         recently_dispatched: list(&value["recentlyDispatched"], |entry| {
             Ok(RecentlyDispatchedQueueEntry {
+                handoff_message_id: None,
                 entry_id: typed(&entry["entryId"])?,
                 revision: typed(&entry["revision"])?,
                 dispatched_at: typed(&entry["dispatchedAt"])?,
@@ -249,6 +253,7 @@ fn transition_recordings() {
             "createQueueEntry" => serialized(create_queue_entry(
                 &state,
                 &QueueEntryInput {
+                    owner: None,
                     raw_content: None,
                     content: typed(&input["content"])?,
                     images: images(&input["images"])?,
@@ -260,6 +265,7 @@ fn transition_recordings() {
             "createQueuedSteer" => serialized(create_queued_steer(
                 &state,
                 &QueuedSteerInput {
+                    owner: None,
                     content: typed(&input["content"])?,
                     raw_content: None,
                     command: typed(&input["command"])?,

@@ -302,7 +302,16 @@ export interface ForkRunCommandRequest {
   modelProtocol?: ApiProtocol | null;
 }
 
+export interface QueueDestination {
+  executorId: string;
+  agentId: string;
+  projectPath: string;
+  // Null when the composer follows the durable owner rather than a pinned entry.
+  tailEntryId: string | null;
+}
+
 export interface QueueEntryCreateCommandRequest {
+  expectedQueueDestination?: QueueDestination;
   clientRequestId: string;
   clientMessageId: string;
   chatId: string;
@@ -313,6 +322,7 @@ export interface QueueEntryCreateCommandRequest {
   expectedModel?: string;
   expectedAgentId?: string;
   expectedAgentOwnershipEpoch?: string;
+  handoff?: AgentHandoffRequest; // Committed when the entry heads the queue; see QueueEntryAgentSwitch.
 }
 
 // Replacement edits text only; the entry keeps its attachments, so empty
@@ -716,11 +726,27 @@ export function parseForkRunCommandRequest(value: unknown): ForkRunCommandReques
   };
 }
 
+function optionalQueueDestination(value: unknown): QueueDestination | undefined {
+  if (value === undefined || value === null) return undefined;
+  const body = requestRecord(value);
+  const executorId = requiredString(body, 'executorId');
+  if (!isExecutorId(executorId)) {
+    throw new CommandRequestValidationError('expectedQueueDestination.executorId is invalid');
+  }
+  return {
+    executorId,
+    agentId: requiredString(body, 'agentId'),
+    projectPath: requiredContent(body, 'projectPath'),
+    tailEntryId: body.tailEntryId === null ? null : requiredQueueEntryId(body, 'tailEntryId'),
+  };
+}
+
 export function parseQueueEntryCreateCommandRequest(value: unknown): QueueEntryCreateCommandRequest {
   const body = requestRecord(value);
   rejectQuestionReply(body);
   const images = optionalImages(body.images);
   const content = requiredStringContent(body, 'content');
+  const expectedQueueDestination = optionalQueueDestination(body.expectedQueueDestination);
   const expectedModel = optionalString(body, 'expectedModel');
   const expectedAgentId = optionalNonEmptyString(body, 'expectedAgentId');
   const expectedAgentOwnershipEpoch = optionalNonEmptyString(body, 'expectedAgentOwnershipEpoch');
@@ -738,6 +764,8 @@ export function parseQueueEntryCreateCommandRequest(value: unknown): QueueEntryC
     ...(expectedModel === undefined ? {} : { expectedModel }),
     ...(expectedAgentId === undefined ? {} : { expectedAgentId }),
     ...(expectedAgentOwnershipEpoch === undefined ? {} : { expectedAgentOwnershipEpoch }),
+    ...(body.handoff === undefined ? {} : { handoff: optionalAgentHandoffRequest(body.handoff) }),
+    ...(expectedQueueDestination ? { expectedQueueDestination } : {}),
   };
 }
 

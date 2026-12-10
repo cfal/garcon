@@ -142,6 +142,7 @@ pub struct ObservedQueueEntry {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueueEntryInput {
+    pub owner: Option<crate::control_state::QueueOwnerPlan>,
     pub content: String,
     pub raw_content: Option<String>,
     pub images: Vec<AgentCommandImage>,
@@ -151,6 +152,7 @@ pub struct QueueEntryInput {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueuedSteerInput {
+    pub owner: Option<crate::control_state::QueueOwnerPlan>,
     pub content: String,
     pub raw_content: Option<String>,
     pub command: Option<QueueCommandIdentity>,
@@ -346,7 +348,7 @@ pub fn create_queue_entry(
         &input.images,
         input.command.as_ref(),
         input.submission.as_ref(),
-        QueueEntryKind::Turn,
+        (QueueEntryKind::Turn, input.owner.as_ref()),
         context,
     )
 }
@@ -362,7 +364,7 @@ pub fn create_queued_steer(
         &[],
         input.command.as_ref(),
         input.submission.as_ref(),
-        QueueEntryKind::Steer,
+        (QueueEntryKind::Steer, input.owner.as_ref()),
         context,
     )
 }
@@ -373,22 +375,32 @@ fn insert_queue_entry(
     images: &[AgentCommandImage],
     command: Option<&QueueCommandIdentity>,
     submission: Option<&StoredQueueSubmissionIdentity>,
-    kind: QueueEntryKind,
+    (kind, plan): (
+        QueueEntryKind,
+        Option<&crate::control_state::QueueOwnerPlan>,
+    ),
     context: &TransitionContext<'_>,
 ) -> ControlTransition<QueueMutationValue> {
     let (content, raw_content) = source;
+    let owner = plan.map(|plan| &plan.entry);
     let mut next = clone_stored_chat_execution_control(current);
     if let Some(identity) = submission
-        && let Some(submitted) = next.entries.iter().find(|entry| {
-            entry.submission.as_ref().is_some_and(|submitted| {
-                submitted.client_message_id == identity.client_message_id
-                    && submitted.transcript_view_id == identity.transcript_view_id
-            })
+        && let Some((entry, submitted)) = next.entries.iter().find_map(|entry| {
+            entry
+                .submission
+                .as_ref()
+                .filter(|submitted| {
+                    submitted.client_message_id == identity.client_message_id
+                        && submitted.transcript_view_id == identity.transcript_view_id
+                })
+                .map(|submitted| (entry, submitted))
         })
     {
-        if submitted.content != content
-            || submitted.raw_content.as_deref() != raw_content
-            || submitted.images != images
+        if entry.content != content
+            || entry.raw_content.as_deref() != raw_content
+            || entry.images != images
+            || submitted.handoff != identity.handoff
+            || submitted.expected_queue_destination != identity.expected_queue_destination
         {
             return rejected(
                 current,
@@ -397,7 +409,7 @@ fn insert_queue_entry(
                 },
             );
         }
-        let value = mutation(submitted, true);
+        let value = mutation(entry, true);
         return accepted(next, value, false);
     }
     if let Some(applied) = find_applied_command(&next, command) {
@@ -426,8 +438,17 @@ fn insert_queue_entry(
         created_at: context.now.to_owned(),
         updated_at: context.now.to_owned(),
         submission: submission.cloned(),
+        owner: owner.cloned().map(Box::new),
     };
     let value = mutation(&entry, false);
+    if let Some(pin) = plan.and_then(|plan| plan.pin_inherited.as_ref()) {
+        // Before the first queued switch, unpinned turns inherit the durable owner.
+        for pending in &mut next.entries {
+            if pending.owner.is_none() {
+                pending.owner = Some(Box::new(pin.clone()));
+            }
+        }
+    }
     if kind == QueueEntryKind::Steer {
         insert_pending_steer(&mut next.entries, entry);
     } else {
@@ -757,6 +778,7 @@ fn record_dispatch(
     next.recently_dispatched
         .retain(|old| old.entry_id != entry.id);
     next.recently_dispatched.push(RecentlyDispatchedQueueEntry {
+        handoff_message_id: entry.handoff_message_id(),
         entry_id: entry.id.clone(),
         revision: entry.revision,
         dispatched_at: now.to_owned(),

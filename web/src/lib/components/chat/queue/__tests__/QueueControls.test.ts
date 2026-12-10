@@ -411,6 +411,27 @@ describe('inline queue', () => {
 		expect(screen.getByText('synthetic.png')).toBeTruthy();
 	});
 
+	it('labels entries pinned to another owner and offers them no steering', () => {
+		const queue = makeQueue(['q0', 'q1', 'q2']);
+		const codex = { agentId: 'codex', executorId: 'local', model: 'gpt-5.5' };
+		queue.entries[0].owner = { agentId: 'claude', executorId: 'local', model: 'sonnet' };
+		queue.entries[1].owner = codex;
+		queue.entries[2].owner = codex;
+		renderControls(queue, {
+			canSteer: true,
+			onSteer: vi.fn(),
+			currentOwner: { agentId: 'claude', executorId: 'local' },
+			ownerLabel: (owner) => `Label for ${owner.agentId}`,
+		});
+		const label = m.chat_queue_switches_agent({ agent: 'Label for codex' });
+		expect(row('q1').getByText(label)).toBeTruthy();
+		expect(row('q0').queryByText(label)).toBeNull();
+		expect(row('q2').queryByText(label)).toBeNull();
+		expect(row('q0').getByRole('button', { name: m.chat_queue_steer() })).toBeTruthy();
+		expect(row('q1').queryByRole('button', { name: m.chat_queue_steer() })).toBeNull();
+		expect(row('q2').queryByRole('button', { name: m.chat_queue_steer() })).toBeNull();
+	});
+
 	it('keeps pending steers visible without offering another steering request', () => {
 		const queue = makeQueue(['q0']);
 		queue.entries[0].kind = 'steer';

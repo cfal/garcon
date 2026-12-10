@@ -207,6 +207,17 @@ impl AgentHandoffService {
         self.deps.resolver.resolve(input).await
     }
 
+    pub(crate) async fn resolve_queued_selection(
+        &self,
+        input: ResolveHandoffTarget<'_>,
+        executor_id: String,
+    ) -> ExecutionOperationResult<ResolvedAgentHandoffTarget> {
+        self.deps
+            .resolver
+            .resolve_selection(input, executor_id)
+            .await
+    }
+
     pub fn create_preparation(
         self: &Rc<Self>,
         input: HandoffPreparationInput,

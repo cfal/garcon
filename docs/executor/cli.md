@@ -364,6 +364,10 @@ Require explicit executor fields for bridged executor-sensitive requests where o
 
 Preserve existing ownership epochs, transcript-view checks, permission occurrence/control IDs, and stale-result handling. After an awaited chat lookup, a changed owner may require fresh selection or typed rejection; a matching agent name or filesystem path does not identify the same executor. Use portable executor paths at the shared boundary without applying controller-native path resolution to worker paths.
 
+Revision 75 adds optional queue-entry owners to forwarded chat snapshots. These
+describe future turns and do not change how the CLI selects the current chat
+owner. Queue writes remain outside the executor CLI allowlist.
+
 Catalog-dependent ordinary runs need an optional expected ownership epoch. Include it in the command fingerprint and check it under the existing chat mutation lock, after exact-command replay lookup. This prevents same-agent cross-executor handoffs from applying settings selected from the previous executor. Minimal resumes still use atomic server-side selection; handoffs retain their existing epoch fence.
 
 ## Process And Connection Lifetimes

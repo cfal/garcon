@@ -80,6 +80,7 @@ fn queue_mutation() -> QueueEntryMutationResult {
 
 fn queue_entry() -> StoredQueueEntry {
     StoredQueueEntry {
+        owner: None,
         raw_content: None,
         id: ENTRY.into(),
         content: "queued guidance".into(),
@@ -572,6 +573,9 @@ async fn trace_with_effects(spec: &Value, on_effect: impl Fn(&str) + 'static) ->
         "enqueue" => outcome(
             handler
                 .enqueue(AcceptedQueueCreate {
+                    expected_queue_destination: None,
+                    handoff: None,
+                    owner: None,
                     raw_content: None,
                     command: queue_command(),
                     content: "new work".into(),

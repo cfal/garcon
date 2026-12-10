@@ -1,6 +1,7 @@
 //! Stored queue entries and their submission identities and attachment bounds.
 
 use garcon_contract::attachments::MAX_CHAT_ATTACHMENT_TOTAL_BYTES;
+use garcon_contract::chat_command_contracts::{AgentHandoffRequest, AgentHandoffTarget};
 use garcon_contract::chat_execution_control::ChatExecutionControlState;
 pub use garcon_contract::queue_state::MAX_RECENTLY_DISPATCHED_QUEUE_ENTRIES;
 use garcon_contract::queue_state::{
@@ -17,10 +18,15 @@ use crate::control_projection::{ClientChatExecutionControlState, ClientQueueEntr
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredQueueSubmissionIdentity {
+    #[serde(skip)]
+    pub expected_queue_destination:
+        Option<garcon_contract::chat_command_contracts::QueueDestination>,
     pub client_message_id: String,
     pub transcript_view_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub excluded_resend_ordinals: Option<Vec<Number>>,
+    #[serde(skip)]
+    pub handoff: Option<Box<AgentHandoffRequest>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -45,9 +51,32 @@ pub struct StoredQueueEntry {
     pub updated_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub submission: Option<StoredQueueSubmissionIdentity>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<Box<AgentHandoffTarget>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct QueueOwnerPlan {
+    pub entry: AgentHandoffTarget,
+    pub pin_inherited: Option<AgentHandoffTarget>,
 }
 
 pub const MAX_QUEUED_ATTACHMENT_BYTES: u64 = 2 * MAX_CHAT_ATTACHMENT_TOTAL_BYTES;
+
+pub(crate) fn next_queued_turn(
+    control: &StoredChatExecutionControlState,
+) -> Option<&StoredQueueEntry> {
+    if control.pause.is_some()
+        || !control.control_entries.is_empty()
+        || control
+            .entries
+            .iter()
+            .any(|entry| entry.status == StoredQueueEntryStatus::Steering)
+    {
+        return None;
+    }
+    control.entries.first()
+}
 
 pub fn queued_attachment_bytes(images: &[AgentCommandImage]) -> i64 {
     images
@@ -88,12 +117,25 @@ pub fn queue_entry_attachments(images: &[AgentCommandImage]) -> Vec<QueueEntryAt
         .collect()
 }
 
+impl StoredQueueEntry {
+    pub(crate) fn handoff_message_id(&self) -> Option<String> {
+        let submission = self.submission.as_ref()?;
+        submission.handoff.as_ref()?;
+        Some(submission.client_message_id.clone())
+    }
+}
+
 pub fn to_client_queue_entry(entry: &StoredQueueEntry) -> ClientQueueEntry {
     ClientQueueEntry(QueueEntry {
+        handoff_message_id: entry.handoff_message_id(),
         id: entry.id.clone(),
         content: entry.content.clone(),
         kind: entry.kind,
         attachments: queue_entry_attachments(&entry.images),
+        owner: entry.owner.as_deref().cloned().map(|mut owner| {
+            owner.model_protocol = garcon_js::OptionalNullable::ABSENT;
+            owner
+        }),
         revision: entry.revision,
         created_at: entry.created_at.clone(),
         updated_at: entry.updated_at.clone(),

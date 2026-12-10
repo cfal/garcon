@@ -53,6 +53,30 @@ describe('queue state', () => {
     expect(parseChatQueueState({ ...BASE_QUEUE, entries: [{ ...entry, kind: 'later' }] })).toBeNull();
   });
 
+  it('parses the owner a queued turn runs on and rejects a malformed one', () => {
+    const at = '2026-07-22T00:00:00.000Z';
+    const entry = { id: 'entry-1', content: 'later', kind: 'turn', attachments: [], revision: 1, createdAt: at, updatedAt: at };
+    const owner = { agentId: 'codex', executorId: 'local', projectPath: '/synthetic', model: 'synthetic-model', permissionMode: 'default' };
+
+    expect(parseChatQueueState({ ...BASE_QUEUE, entries: [{ ...entry, owner }] })?.entries[0].owner).toEqual(owner);
+    expect(parseChatQueueState({ ...BASE_QUEUE, entries: [{ ...entry, owner: { ...owner, executorId: '' } }] }))
+      .toBeNull();
+    expect(parseChatQueueState({ ...BASE_QUEUE, entries: [{ ...entry, owner: { ...owner, permissionMode: 'any' } }] }))
+      .toBeNull();
+  });
+
+  it('correlates handoffs through both queue entries and recent dispatches', () => {
+    const at = '2026-07-22T00:00:00.000Z';
+    const receipt = { handoffMessageId: 'message-1' };
+    const entry = { ...receipt, id: 'entry-1', content: 'later', kind: 'turn', attachments: [], revision: 1, createdAt: at, updatedAt: at };
+    const dispatched = { ...receipt, entryId: entry.id, revision: 1, dispatchedAt: at };
+    const parsed = parseChatQueueState({ ...BASE_QUEUE, entries: [entry], recentlyDispatched: [dispatched] });
+    expect(parsed?.entries[0]).toEqual(entry);
+    expect(parsed?.recentlyDispatched).toEqual([dispatched]);
+    expect(parseChatQueueState({ ...BASE_QUEUE, entries: [{ ...entry, handoffMessageId: '' }] })).toBeNull();
+    expect(parseChatQueueState({ ...BASE_QUEUE, recentlyDispatched: [{ ...dispatched, handoffMessageId: 12 }] })).toBeNull();
+  });
+
   it('requires dispatched markers to retain the dispatched content revision', () => {
     const dispatchedAt = '2026-07-22T00:00:00.000Z';
     expect(parseChatQueueState({

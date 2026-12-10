@@ -356,6 +356,25 @@ impl SteerCommands {
                 None,
             )?);
         };
+        if entry.owner.as_deref().is_some_and(|owner| {
+            self.options
+                .support
+                .chats
+                .get_chat(chat)
+                .is_some_and(|binding| {
+                    crate::queued_handoffs::owner_differs_from_chat(owner, &binding)
+                })
+        }) {
+            let control = self.options.queue.read_chat_execution_control(chat).await?;
+            return Err(queue_error(
+                ErrorCode::OPERATION_UNSUPPORTED,
+                "A queued message for another owner cannot steer the active turn.",
+                409,
+                SteerDeliveryOutcome::NotSent,
+                Some(&control),
+                None,
+            )?);
+        }
         if !entry.images.is_empty() {
             let control = self.options.queue.read_chat_execution_control(chat).await?;
             return Err(queue_error(

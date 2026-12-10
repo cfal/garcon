@@ -176,6 +176,7 @@ fn subscribe_availability(
         let tasks = tasks.clone();
         move |id: &str| {
             if let Some(coordinator) = queue.upgrade() {
+                coordinator.resume_queued_handoffs_for_executor(id);
                 let coordinator: Rc<dyn ExecutorAvailabilityQueue> = coordinator;
                 recover_executor_queue(id, &chats, &coordinator, &logger, &tasks);
             }

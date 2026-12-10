@@ -1528,8 +1528,9 @@ continuations:
 
 - **In-place handoff** (12.1): acquire the existing per-chat execution
   reservation; require no active run with its `run-ended` committed and
-  an empty future-turn queue; close the sink; run the verified
-  checkpoint; then write the durable ownership decision.
+  an empty future-turn queue for a promptless command, or the same unpaused
+  queue head for a native queued handoff. Close the sink, run the verified
+  checkpoint, then write the durable ownership decision.
 - **Manual reload** (11): acquire the reservation; require no active run
   with its `run-ended` committed and an empty future-turn queue; close
   the sink; then stage. A staging failure issues a fresh sink bound to
@@ -1539,8 +1540,9 @@ continuations:
   cleared, the connection is closed, and the chat directory is removed.
 - **Shutdown**: close sinks; everything accepted is already committed.
 
-The UI directs the user to run or remove queued entries before reload or
-handoff; nothing is silently cleared or retargeted.
+The UI directs the user to run or remove queued entries before reload.
+A busy composer pick waits for a message to carry it. Nothing is silently
+cleared or retargeted.
 
 ## 6. Ordering and the Run Lifecycle
 
@@ -2392,8 +2394,9 @@ unambiguous:
 
 1. Core acquires the per-chat execution reservation, requires no active
    run with its `run-ended` committed, and requires an empty future-turn
-   queue (the UI directs the user to run or remove queued entries;
-   nothing is silently cleared or retargeted).
+   queue for a standalone command. The native controller can instead
+   hand off for the next runnable queue entry. It rechecks that exact
+   entry under queue-control ownership before the durable decision.
 2. Core closes the outgoing sink (5.3); everything accepted is already
    committed.
 3. Core validates the handoff as an in-memory plan — target identity and
@@ -2451,10 +2454,38 @@ the target, as for a cross-executor handoff. Selection-only changes do not
 plan carryover or invoke compaction; the next explicit dispatch plans against its
 actual input and final target. Switching selections, including switching back,
 must not issue a compaction query. Compaction configuration or generation failures
-are reported on dispatch without reverting the committed target. Model-only changes
-retain the existing owner and use the model PATCH command. An uncertain handoff
-response refreshes the authoritative chat projection; it never automatically
-retries the handoff or rolls back ownership.
+are reported on dispatch without reverting the committed target. When busy, a
+composer pick is attached to the next submission instead of committing immediately.
+Accepting the first queued switch pins existing
+entries to the durable owner and pins the new entry to the destination. Further
+entries inherit the queue tail, so deleting or reordering entries cannot
+retarget their integration, executor or folder. The browser submits the
+destination and the pinned tail it composed for. Under the queue-control
+lock, admission rejects a changed destination or an unprovable match to the
+displayed tail's settings. Browser queue projections correlate
+handoff acceptance by the original message identity, including in the recent
+dispatch markers, rather than by destination. A queued handoff returning to
+the current integration and executor still moves to its pinned folder if that
+folder differs from the current one. Without a queued switch, ordinary entries
+inherit the durable owner and omit explicit owner metadata. A retry of an
+existing queued input compares its original handoff request and does not
+re-resolve the destination against a changed queue.
+On reaching the head, an entry for another owner causes the drain to yield
+and commit the same promptless handoff under the chat mutation lock and
+transcript-snapshot reservation. The entry stays queued until that succeeds. A queued handoff revalidates the
+pinned folder and settings before committing. If the location already matches
+but the pinned settings differ, the queue pauses instead of running with the
+current settings. A queue edit cannot move work behind a switch that would
+require returning to a literal execution agent.
+A destination failure pauses the queue at that entry, except a configured
+but unavailable executor or pending ownership recovery can resume on readiness
+or recovery. Replacing a head waiting for an executor retires its wait and
+reevaluates the replacement. An entry for another owner cannot steer the
+active turn.
+
+Model-only changes retain the existing owner and use the model PATCH command.
+An uncertain handoff response refreshes the authoritative chat projection; it
+never automatically retries the handoff or rolls back ownership.
 
 ### 12.2 Continuation to a new chat (`/handoff`)
 
