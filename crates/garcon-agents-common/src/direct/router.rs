@@ -1,7 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_contract::api_providers::ApiProtocol;
 use garcon_interface::execution::AgentRunningSession;
@@ -30,7 +29,10 @@ use super::runtime_types::{
 use super::session_store::DirectSessionStore;
 use super::single_query_options::DirectSingleQueryOptions;
 
-#[async_trait(?Send)]
+#[expect(
+    async_fn_in_trait,
+    reason = "dispatch is static and the runtime is single-threaded, so callers need no Send bound"
+)]
 pub trait DirectCompatibleRuntime {
     async fn start_session(
         &self,
@@ -45,7 +47,6 @@ pub trait DirectCompatibleRuntime {
     async fn shutdown(&self);
 }
 
-#[async_trait(?Send)]
 impl<P: DirectChatProtocol + 'static> DirectCompatibleRuntime for DirectChatRuntimeBase<P> {
     async fn start_session(
         &self,

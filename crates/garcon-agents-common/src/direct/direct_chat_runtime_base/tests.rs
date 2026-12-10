@@ -1,6 +1,8 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
+use async_trait::async_trait;
+
 use garcon_contract::chat_modes::PermissionMode;
 use garcon_interface::{execution::AgentExecutionAdmission, producer::AgentRunFailureDetail};
 use tokio::sync::{mpsc, oneshot};
@@ -30,7 +32,6 @@ struct Observation {
 
 struct Protocol(Rc<Observation>);
 
-#[async_trait(?Send)]
 impl DirectChatProtocol for Protocol {
     type Message = String;
 
