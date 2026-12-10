@@ -524,7 +524,10 @@ async fn launch_turn(
     let execution = &request.execution;
     let signal = execution.signal();
     let launched = async {
+        runtime.assert_admitting()?;
         execution.mark_started().await?;
+        execution.assert_open()?;
+        runtime.assert_admitting()?;
         assert_turn_open(turn, execution)?;
         spawn_amp(runtime, session, turn, request).await?;
         assert_turn_open(turn, execution)
