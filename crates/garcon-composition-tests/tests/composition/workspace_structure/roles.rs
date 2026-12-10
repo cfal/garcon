@@ -32,6 +32,7 @@ fn role(package: &str) -> Option<Role> {
         | "garcon-chats"
         | "garcon-execution"
         | "garcon-http"
+        | "garcon-pull-request-reviews"
         | "garcon-remote-client" => Some(Role::Controller),
         "garcon-cli" => Some(Role::Client),
         "garcon-composition-tests" | "garcon-bench" => Some(Role::Composition),

@@ -7,7 +7,7 @@ use serde_json::json;
 use tokio::{task::LocalSet, time::timeout};
 
 use super::*;
-use crate::pull_request_reviews::test_support::{
+use crate::test_support::{
     Comment, Executors, GitHub, HEAD, NOW, REMOTE, deferred, pull, scan, stored_repository,
 };
 

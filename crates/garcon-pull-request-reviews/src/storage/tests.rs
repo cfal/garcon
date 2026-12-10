@@ -7,7 +7,7 @@ use serde_json::json;
 use tokio::task::LocalSet;
 
 use super::*;
-use crate::pull_request_reviews::test_support::{NOW, scan, stored_repository};
+use crate::test_support::{NOW, scan, stored_repository};
 
 async fn connect(storage: &ReviewStorage, id: &'static str) {
     storage

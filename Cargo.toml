@@ -32,6 +32,7 @@ members = [
   "crates/garcon-ledger",
   "crates/garcon-link",
   "crates/garcon-outbound",
+  "crates/garcon-pull-request-reviews",
   "crates/garcon-remote-client",
   "crates/garcon-runtime",
   "crates/garcon-search",
@@ -77,6 +78,7 @@ garcon-js = { path = "crates/garcon-js" }
 garcon-ledger = { path = "crates/garcon-ledger" }
 garcon-link = { path = "crates/garcon-link" }
 garcon-outbound = { path = "crates/garcon-outbound" }
+garcon-pull-request-reviews = { path = "crates/garcon-pull-request-reviews" }
 garcon-remote-client = { path = "crates/garcon-remote-client" }
 garcon-runtime = { path = "crates/garcon-runtime" }
 garcon-search = { path = "crates/garcon-search" }

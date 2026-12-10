@@ -20,6 +20,9 @@ pub mod storage;
 #[cfg(test)]
 pub(crate) mod test_support;
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_seeds;
+
 #[async_trait(?Send)]
 pub trait GhServiceSource {
     async fn gh(&self, executor_id: &str) -> ExecutorResult<Rc<dyn ExecutionGhService>>;

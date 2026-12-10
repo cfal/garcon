@@ -125,7 +125,7 @@ async fn hold_review_update(root: &Path) -> HeldReviewWrite {
     }
 }
 
-use crate::pull_request_reviews::test_support::seed_queued_review as seed_reviews;
+use garcon_pull_request_reviews::test_seeds::seed_queued_review as seed_reviews;
 
 async fn wait_for_boot_scan(controller: &Controller) -> Value {
     timeout(WAIT, async {

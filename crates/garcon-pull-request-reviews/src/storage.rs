@@ -137,7 +137,7 @@ impl ReviewStorage {
         Self::from_opened(publication, opened).await
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn open_with_test_options(
         workspace: &Path,
         now: i64,

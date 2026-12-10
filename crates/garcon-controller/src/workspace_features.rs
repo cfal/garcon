@@ -26,17 +26,16 @@ use garcon_stores::{
     telegram_settings_store::TelegramSettingsStore,
 };
 
+use garcon_pull_request_reviews::{
+    commands::WorkspaceReviewCommands,
+    host::WorkspaceReviewHost,
+    scanner_worker::ArchiveReviewChat,
+    setup_worker::{PreparedPullRequestReviews, PullRequestReviewsDeps, PullRequestReviewsRuntime},
+};
+
 use crate::{
     attention_tracker::{AttentionTracker, WorkspaceAttentionHost},
     execution::ExecutionHandles,
-    pull_request_reviews::{
-        commands::WorkspaceReviewCommands,
-        host::WorkspaceReviewHost,
-        scanner_worker::ArchiveReviewChat,
-        setup_worker::{
-            PreparedPullRequestReviews, PullRequestReviewsDeps, PullRequestReviewsRuntime,
-        },
-    },
     remote_settings::WorkspaceSettings,
     search::settings_coordinator::TranscriptSearchSettingsCoordinator,
     telegram::TelegramNotifier,

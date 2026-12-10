@@ -93,11 +93,11 @@ use super::chat_surface::{ChatSurfaceOptions, start_chat_surface};
 use super::config::{ServerConfig, help_text};
 use super::execution::LocalExecutor;
 use super::provider_configuration::{ProviderConfiguration, ProviderProfiles};
-use super::pull_request_reviews::setup_worker::PullRequestReviewsRuntime;
 use super::scheduled_prompts::{ScheduledPromptDeps, ScheduledPrompts};
 use super::workspace_features::{WorkspaceFeaturesOptions, compose_workspace_features};
 use super::workspace_lease::{ControllerLease, acquire_controller_lease};
 use super::workspace_version::open_workspace;
+use garcon_pull_request_reviews::setup_worker::PullRequestReviewsRuntime;
 
 pub use garcon_base::panic_containment::install_panic_hook;
 pub use garcon_base::runtime_thread::run_on_server_thread;
@@ -501,14 +501,14 @@ async fn bind_controller(
     )
     .await;
     #[cfg(not(test))]
-    let prepared_reviews = super::pull_request_reviews::setup_worker::prepare_reviews(
+    let prepared_reviews = garcon_pull_request_reviews::setup_worker::prepare_reviews(
         lease.workspace_dir(),
         clock.now_ms(),
     )
     .await;
     #[cfg(test)]
     let prepared_reviews =
-        super::pull_request_reviews::setup_worker::prepare_reviews_with_test_options(
+        garcon_pull_request_reviews::setup_worker::prepare_reviews_with_test_options(
             lease.workspace_dir(),
             clock.now_ms(),
             std::mem::take(&mut resources.test.review_store),
