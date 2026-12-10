@@ -49,7 +49,6 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
         pulls: [{ number: 7, headRefOid: HEAD, reviewRequests: ['synthetic-worker'] }],
       }));
 
-      // The shell agent's output is its final response, so the "review" is deterministic.
       const connected = await fixture.client.post<PullRequestReviewMutationResponse>('/api/v1/pull-request-reviews/repositories', {
         target: {
           type: 'new-chat', ...(executorId === 'local' ? {} : { executorId }), agentId: 'shell', model: 'sh', projectPath: project,
@@ -137,7 +136,6 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       await fixture.client.post('/api/v1/pull-request-reviews/scan', { repositoryId: repository.id });
       expect(await latestRun(fixture, (run) => run?.state === 'outdated')).toMatchObject({ state: 'outdated', post: { status: 'posted' } });
 
-      // A file barrier keeps the next review active across a push and scan.
       await fixture.client.put('/api/v1/pull-request-reviews/repositories', {
         id: repository.id,
         repository: {

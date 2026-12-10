@@ -510,8 +510,6 @@ async fn one_request_signal_uses_the_whole_generation_budget() {
         .await;
 }
 
-// The warning goes to the process console, so the parent below starts this
-// test once per configuration and reads what the child printed.
 #[test]
 fn title_model_warning_child() {
     let Ok(input) = std::env::var("GARCON_TITLE_MODEL_WARNING_INPUT") else {

@@ -46,7 +46,6 @@ test('chat sort presets atomically reorder every persisted group and survive res
   await withIntegrationFixture('chat-sort', async (fixture) => {
     const chatCount = 6;
     const firstCreatedAt = Date.now() - chatCount;
-    // Distinct past ID timestamps keep cold-cache sorting deterministic without outranking later activity.
     const chatIds = Array.from({ length: chatCount }, (_, index) =>
       chatIdFromTimestamp(firstCreatedAt + index, 0),
     );

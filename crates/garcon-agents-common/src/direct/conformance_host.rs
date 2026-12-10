@@ -1,5 +1,3 @@
-//! An isolated host for the Direct crates' integration-conformance tests.
-
 use std::{path::Path, rc::Rc};
 
 use async_trait::async_trait;

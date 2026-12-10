@@ -1,5 +1,3 @@
-//! Tests the composition of the OpenCode integration.
-
 use std::{cell::Cell, error::Error, time::Duration};
 
 use futures::FutureExt;

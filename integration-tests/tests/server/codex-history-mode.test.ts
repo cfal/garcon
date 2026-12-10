@@ -71,8 +71,6 @@ describe('Codex history modes', () => {
       const sessionDirectory = dirname(sourceNativePath);
       const sessionFiles = (await readdir(sessionDirectory)).filter((name) => name.endsWith('.jsonl'));
       expect(sessionFiles).toEqual([sourceNativePath.split('/').at(-1)!]);
-      // The user-message row anchors no native point, so the point fork stays the frozen
-      // session-less copy; only the whole fork reaches the app-server and is refused there.
       expect(await readFile(callLogPath, 'utf8')).toBe('thread/fork\n');
     }, {
       serverEnvironment,

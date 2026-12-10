@@ -7,7 +7,6 @@
 	import { agentProviderStyle } from '$lib/agents/agent-provider-style';
 
 	const DEFAULT_VARIANT = 'border-border bg-muted text-foreground';
-	// Direct agents are styled neutrally and never borrow their fallback agent's provider style.
 	const NEUTRAL_AGENT_IDS: ReadonlySet<string> = new Set([
 		DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID,
 		DIRECT_OPENAI_RESPONSES_COMPATIBLE_AGENT_ID,

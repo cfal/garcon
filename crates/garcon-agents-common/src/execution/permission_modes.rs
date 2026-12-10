@@ -1,5 +1,3 @@
-//! Permission mode rules shared by integrations.
-
 use garcon_contract::chat_modes::PermissionMode;
 
 pub fn is_manual_bypass_mode(mode: Option<PermissionMode>) -> bool {

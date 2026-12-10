@@ -51,7 +51,6 @@ for (const backend of backendsForTrace(BULK_BACKENDS)) {
       const same = await saveWithReplyHeld(initialBulk, 'saved before bulk disconnect', before.revision);
       const controllerDials = backend === 'remote-controller-dials';
       const lossCursor = client.markEvents();
-      // A new bulk preparation on primary would retire the worker's old socket before the browser sees the loss.
       primary.hold(controllerDials ? 'toTarget' : 'fromTarget');
       try {
         initialBulk.disconnectLeg(controllerDials ? 'dialer' : 'listener');

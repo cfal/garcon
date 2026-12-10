@@ -83,7 +83,6 @@ export class SidebarOrderController {
 		placement: RelativeChatOrderPlacement | null;
 	} | null>(null);
 	#disposed = false;
-	// Validates gestures against live peers without feeding the preview back into validation.
 	#canonicalRows = $derived.by(
 		() =>
 			buildSidebarRowModel({
@@ -239,7 +238,6 @@ export class SidebarOrderController {
 		const target = index >= 0 ? ids[index + input.offset] : undefined;
 		if (!target) return null;
 		const visible = this.#visibleScopeIds(row.reorderScopeKey);
-		// Crosses intervening context/cycle branches without also jumping over the eligible peer.
 		const adjacent = visible[visible.indexOf(input.chatId) + input.offset] === target;
 		let closestEdge: 'top' | 'bottom';
 		if (input.offset === -1) {
@@ -284,7 +282,6 @@ export class SidebarOrderController {
 	#valid(request: SidebarChatReorderRequest): boolean {
 		if (request.presentationKey !== presentationKey(this.#deps.input)) return false;
 		if (!this.#liveScope(request)?.includes(request.placement.referenceChatId)) return false;
-		// Visible context branches affect placement even though they cannot be anchors.
 		const ids = this.#visibleScopeIds(request.scopeKey);
 		const source = ids.indexOf(request.chatId);
 		const target = ids.indexOf(request.placement.referenceChatId);
@@ -315,7 +312,6 @@ export class SidebarOrderController {
 			result = await this.#deps.write({ chatId, placement: { kind: 'boundary', boundary } });
 			return false;
 		});
-		// Acknowledged commands stay consumed even when refreshing requires recovery.
 		return this.#disposed ? null : result;
 	}
 
@@ -323,7 +319,6 @@ export class SidebarOrderController {
 		try {
 			return await this.#deps.refresh();
 		} catch {
-			// The session owner reports fetch errors; ordering retains explicit recovery.
 			return false;
 		}
 	}

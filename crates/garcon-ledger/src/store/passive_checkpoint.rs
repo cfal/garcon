@@ -240,7 +240,6 @@ fn checkpoint(
     };
     let result = (|| {
         db.busy_timeout(Duration::ZERO)?;
-        // Opens the WAL pager before asking SQLite to checkpoint this connection.
         db.query_row("PRAGMA schema_version", [], |_| Ok(()))?;
         #[cfg(feature = "test-support")]
         crate::storage_gate::sqlite_entry("backgroundPassiveCheckpoint");

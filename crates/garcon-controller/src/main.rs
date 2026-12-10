@@ -1,6 +1,3 @@
-//! The controller binary. Local runs in a managed `garcon-executor` child
-//! (ADR-037) unless the controller starts without it (ADR-030).
-
 use garcon_controller::server;
 
 #[cfg(target_env = "musl")]

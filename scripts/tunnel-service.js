@@ -28,10 +28,8 @@ export function tunnelService({ platform, home, directory, command, uid, windows
   if (platform !== 'win32') throw new Error('Automatic tunnel startup supports Linux, macOS, and Windows.');
   const runner = paths.join(directory, 'run-tunnel.ps1');
   const powershell = path.win32.join(windowsDirectory, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  // Windows command-line quoting keeps a path containing spaces within one -File argument.
   if (runner.includes('"')) throw new Error('The tunnel directory cannot contain a double quote.');
   const args = `-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "${runner}"`;
-  // PowerShell 5 requires a BOM for Unicode paths and can treat native stderr as errors.
   const script = `\uFEFF$ErrorActionPreference = 'Continue'\n$exe = ${ps(command[0])}\n$argsForTunnel = @(${command.slice(1).map(ps).join(', ')})\nwhile ($true) {\n  & $exe @argsForTunnel *>> ${ps(paths.join(directory, 'tunnel.log'))}\n  Start-Sleep -Seconds 10\n}\n`;
   const registration = `$ErrorActionPreference = 'Stop'
 $exe = ${ps(powershell)}

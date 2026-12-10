@@ -1,5 +1,3 @@
-//! Adapts the controller's registry and directory to genesis adoption.
-
 use std::rc::Rc;
 
 use garcon_chats::{

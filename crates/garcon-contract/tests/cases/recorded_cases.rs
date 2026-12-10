@@ -1,5 +1,3 @@
-//! Edit tests/cases/<module>/cases.jsonl directly.
-
 use std::borrow::Cow;
 
 use garcon_cases::{
@@ -317,7 +315,6 @@ fn tool_schedule_cases_match() {
 }
 
 fn assert_all_match(module: &str, stats: Stats) {
-    // A wildcard would let the port return anything for that case.
     assert_eq!(
         stats.with_wildcards, 0,
         "{module}: the recording has wildcards"
@@ -325,14 +322,10 @@ fn assert_all_match(module: &str, stats: Stats) {
     assert_eq!(stats.passed, stats.total, "{module}: recorded cases differ");
 }
 
-/// An argument the original typed `string`. One that is absent or `null` is
-/// no string the port's parameter can hold, so the case is not handled.
 fn required_text<'a>(function: &str, argument: Option<&'a Value>) -> Result<&'a str, CaseError> {
     text(function, argument)?.ok_or_else(|| CaseError::unhandled(function))
 }
 
-/// An argument the original typed as an object, or `None` where it received
-/// `undefined` or no argument.
 fn object<'a>(
     function: &str,
     argument: Option<&'a Value>,
@@ -547,8 +540,6 @@ fn executor_path_cases_match() {
     assert_all_match("contract/executor-path.ts", stats);
 }
 
-/// The file types an agent accepts, as the original receives them: `"any"`,
-/// an array of MIME types, or another text.
 fn file_attachment_mime_types(
     function: &str,
     argument: Option<&Value>,
@@ -657,9 +648,6 @@ fn dispatch_input_format(function: &str, args: &[Value]) -> Result<Value, CaseEr
     }
 }
 
-/// A project target as the original receives it. The original tells a chat
-/// target from a path by `kind === 'chat'` alone, so a target of any other
-/// kind is a path target.
 fn project_target(function: &str, target: &Map<String, Value>) -> Result<ProjectTarget, CaseError> {
     let executor_id = match target.get("executorId") {
         None => OptionalNullable::ABSENT,
@@ -732,8 +720,6 @@ fn input_format_cases_match() {
     assert_all_match("contract/input-format.ts", stats);
 }
 
-/// The fallback a recorded call names, or the original's default when the
-/// call names none.
 fn mode_fallback<T: Copy>(
     function: &str,
     argument: Option<&Value>,

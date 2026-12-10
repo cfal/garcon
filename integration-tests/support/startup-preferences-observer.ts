@@ -170,7 +170,6 @@ export class StartupPreferencesObserver {
   async drain(timeoutMs = 5_000): Promise<void> {
     const pending = [...this.#pending];
     if (!pending.length) return;
-    // Captures socket evidence at the decision, before promise continuations or diagnostic IO.
     const failureAt = (message: string) => {
       const missing = pending.filter(item => !item.done.settled).map(item => ({
         operation: item.label,

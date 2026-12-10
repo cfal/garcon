@@ -41,9 +41,6 @@ export const rustWireFiles = new Set([
   ].map(module => `rust/garcon-interface/src/${module}.rs`),
 ]);
 
-// Published commits that touched a wire source without a trailer, each reviewed
-// afterwards. The branch's history is shared and is not rewritten, so the
-// declaration a trailer would have carried is recorded here against the commit.
 export const reviewedAfterPublication: Readonly<Record<string, string>> = {
   '2c0ea56f5e6c6487871fd3e86cdc63a79be7a12f':
     'Adds one unit test to rust/garcon-contract/src/git.rs; no wire type, method or encoding changes.',
@@ -71,7 +68,6 @@ export function requiresProtocolReview(path: string, rust = true): boolean {
 
 export interface TreeChange { path: string; before: string | null; after: string | null }
 
-/** Reads `git diff-tree -r -z --no-renames` raw output; a zero object name is an absent side. */
 export function parseTreeChanges(raw: string): TreeChange[] {
   const fields = raw.split('\0');
   const changes: TreeChange[] = [];
@@ -83,13 +79,6 @@ export function parseTreeChanges(raw: string): TreeChange[] {
   return changes;
 }
 
-/**
- * The paths of every file whose content a commit changed. Changes are grouped by
- * the file's path before the layout move. A group is unchanged only when it is
- * one path whose content stayed the same, or a move: one path deleted and
- * another added with the deleted content. Anything else is a change at every
- * path in the group.
- */
 export function changedFiles(changes: readonly TreeChange[]): string[] {
   const groups = new Map<string, TreeChange[]>();
   for (const change of changes) {
@@ -107,7 +96,6 @@ function unchanged(group: readonly TreeChange[]): boolean {
   return Boolean(deleted && added && deleted.before === added.after);
 }
 
-/** Fails a tree that holds a moved tree at both layouts. */
 export function layoutProblem(commit: string, present: readonly string[]): string | null {
   const conflicts = layoutConflicts(present);
   return conflicts.length ? `${commit}: a moved tree exists at both layouts: ${conflicts.join('; ')}` : null;
@@ -133,10 +121,8 @@ if (import.meta.main) {
   const base = process.argv[2];
   const head = process.argv[3] ?? 'HEAD';
   if (!base) throw new Error('Usage: bun scripts/protocol-review-gate.ts <base> [head]');
-  // A wide tree change, such as the layout move itself, overflows the default output buffer.
   const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 1 << 30 }).trim();
   const commonBase = git('merge-base', base, head);
-  // Each wire-changing commit must explain itself; a trailer on unrelated work is insufficient.
   const commits = git('rev-list', '--reverse', '--no-merges', '--parents', `${commonBase}..${head}`).split('\n').filter(Boolean)
     .map((line) => {
       const [commit, parent] = line.split(' ');
@@ -147,7 +133,6 @@ if (import.meta.main) {
       const split = entry.indexOf('\n');
       return [entry.slice(0, split), entry.slice(split + 1).trim()] as const;
     }));
-  // One listing per commit names its layout roots and its protocol sources, by blob.
   const watched = [...layoutPaths(rustProtocol), ...layoutPaths(typescriptProtocol)];
   const listings = new Map<string, ReturnType<typeof readLayoutTree>['entries']>();
   const listing = (commit: string) => {
@@ -161,7 +146,6 @@ if (import.meta.main) {
     }
     return entries;
   };
-  // The listing has refused a tree holding both layouts, so a file has at most one blob.
   const blobAt = (commit: string, file: string) => {
     const entries = listing(commit);
     return layoutPaths(file).map(path => entries.get(path)?.object).find(Boolean);
@@ -177,7 +161,6 @@ if (import.meta.main) {
     const blob = blobAt(commit, file);
     if (!blob) throw new Error(`${commit}: ${file} is missing at every layout path`);
     const value = blobRevision(blob);
-    // A historic dual-server tree still has to match its two peers.
     const original = rust ? blobAt(commit, typescriptProtocol) : undefined;
     if (original && blobRevision(original) !== value) {
       throw new Error(`${commit}: Rust protocol revision ${value} differs from TypeScript revision ${blobRevision(original)}`);
@@ -185,8 +168,6 @@ if (import.meta.main) {
     return value;
   };
   for (const commit of [commonBase, head]) listing(commit);
-  // The port's existing history predates Rust wire review; new commits opt in
-  // through the gate in their own history, not the checked-out PR head.
   const rustReview = 'export const rustWireFiles =';
   const activation = git('log', '--reverse', '--format=%H', '--no-merges', '-S', rustReview, head, '--', gateFile).split('\n')[0];
   const rustReviewDescendants = new Set(activation ? git('rev-list', '--ancestry-path', `${activation}..${head}`).split('\n') : []);
@@ -196,8 +177,6 @@ if (import.meta.main) {
       files: changedFiles(parseTreeChanges(git('diff-tree', '--no-commit-id', '-r', '-z', '--no-renames', commit))),
       before: revision(parent, rust),
       after: revision(commit, rust),
-      // A recorded declaration stands in for the missing trailer only; the
-      // other checks, such as a decreasing revision, still apply to the commit.
       message: [messages.get(commit)!, recordedDeclaration(commit)].join('\n'),
       rust,
     });

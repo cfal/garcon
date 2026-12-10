@@ -1,5 +1,3 @@
-//! The pure chat execution control queue transitions.
-
 use std::collections::HashSet;
 
 use garcon_contract::chat_command_contracts::QueueEntryPlacement;
@@ -632,7 +630,6 @@ pub fn move_queue_entry(
             .entries
             .iter()
             .position(|entry| entry.id == input.target_entry_id);
-        // Moving relative to itself leaves a -1 target index in the original splice.
         match (target, input.placement) {
             (Some(index), QueueEntryPlacement::Before) => index,
             (Some(index), QueueEntryPlacement::After) => index + 1,

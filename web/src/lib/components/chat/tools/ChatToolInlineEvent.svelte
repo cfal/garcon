@@ -1,7 +1,5 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
-	// Compact single-line tool display with action buttons.
-	// Renders as a card surface instead of a rail/border-l treatment.
 
 	import ChatEventCard from '../transcript/rows/ChatEventCard.svelte';
 	import HighlightedCodeText from '$lib/components/rich-text/HighlightedCodeText.svelte';

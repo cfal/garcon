@@ -1,9 +1,5 @@
-//! Terminal errors, shared with `contract/terminal-error.ts`.
-
 use crate::terminal::TerminalErrorCode;
 
-/// The error a terminal operation fails with. `status` is the HTTP status the
-/// controller answers with.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{message}")]
 pub struct TerminalError {

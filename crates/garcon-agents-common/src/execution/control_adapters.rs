@@ -1,5 +1,3 @@
-//! Adapts runtime steering to the agent steering facet.
-
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use async_trait::async_trait;

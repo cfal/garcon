@@ -1,6 +1,3 @@
-//! Omits stored non-tool-use permission requests and malformed preamble
-//! selection details that the original renders but its public parser rejects.
-
 use std::sync::LazyLock;
 
 use garcon_base::log::{Logger, ScopedLogger, create_logger};

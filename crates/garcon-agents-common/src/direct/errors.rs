@@ -1,5 +1,3 @@
-//! Classifies errors from direct integrations.
-
 use std::error::Error;
 
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};

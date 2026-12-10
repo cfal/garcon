@@ -935,7 +935,6 @@ describe('WsConnection', () => {
 		expect(connection.isConnected).toBe(true);
 		expect(mockSockets).toHaveLength(1);
 
-		// The next heartbeat and its retry both go unanswered.
 		await vi.advanceTimersByTimeAsync(27_000);
 		await flushPromises();
 		expect(first.close).toHaveBeenCalledOnce();
@@ -1115,7 +1114,6 @@ describe('WsConnection', () => {
 		const socket = mockSockets[0];
 		socket.open();
 
-		// Shorter than the heartbeat interval, so only the request can expire.
 		const request = connection.sendProgressRequest(
 			{ type: 'chat-reload', chatId: 'chat-1' },
 			{ type: 'chat-reload-progress', idleTimeoutMs: 5_000, onProgress: vi.fn() },

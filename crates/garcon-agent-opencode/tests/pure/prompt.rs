@@ -1,5 +1,3 @@
-//! Tests for OpenCode prompt requests.
-
 use garcon_agent_opencode::agents::opencode::prompt::{
     GARCON_OPERATION_PART_METADATA_KEY, build_prompt_body, parse_open_code_model,
 };
@@ -115,7 +113,6 @@ fn carries_the_resolved_thinking_variant_next_to_the_model() {
         json!({ "providerID": "anthropic", "modelID": "claude-sonnet-4-6" })
     );
     assert_eq!(body["variant"], json!("high"));
-    // `variant` follows `model`, as the original appends it.
     let keys: Vec<&str> = body
         .as_object()
         .expect("an object")

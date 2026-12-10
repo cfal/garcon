@@ -72,7 +72,6 @@ export class MermaidRenderQueue {
 
 	#cancel(job: RenderJob): void {
 		const index = this.#pending.indexOf(job);
-		// The running render cannot be interrupted. New consumers can still join it.
 		if (index === -1) return;
 		this.#pending.splice(index, 1);
 		this.#jobs.delete(job.key);

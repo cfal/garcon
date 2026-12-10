@@ -1,6 +1,3 @@
-//! Builds the controller's public settings snapshot and serves app settings
-//! host operations.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;

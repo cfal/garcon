@@ -59,7 +59,6 @@
 			element.scrollLeft = session.markdownScrollLeft;
 			element.scrollTop = session.markdownScrollTop;
 		});
-		// Scroll events persist offsets before detached browser elements report zero.
 		return () => cancelAnimationFrame(frame);
 	});
 

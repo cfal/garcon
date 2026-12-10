@@ -59,7 +59,6 @@ fn write(
         if let Some(previous) = read_operation(database, &context)? {
             return Ok((previous, false));
         }
-        // Reference checks are captured at admission, but a durable retry takes precedence.
         references.map_err(TicketFault::into_error)?;
         let initial_comment = matches!(
             payload,
@@ -235,7 +234,6 @@ impl TicketService {
         let payload = match prepare() {
             Ok(payload) => payload,
             Err(error) => {
-                // A durable receipt also wins over a failed local parse or project probe.
                 return permit
                     .read(move |store| store.read(|database| read_operation(database, &context)))
                     .await?

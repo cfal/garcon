@@ -1,6 +1,3 @@
-// Parses generic WebSocket events while excluding frames owned by the terminal transport.
-// Drops unknown or malformed payloads with a diagnostic log.
-
 import { parseTerminalStreamServerMessage } from '$shared/terminal';
 import type { ServerWsMessage, EventKey } from '$shared/ws-events';
 import { parseServerWsMessage } from '$shared/ws-events';

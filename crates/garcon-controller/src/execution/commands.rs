@@ -33,7 +33,6 @@ use tokio_util::sync::CancellationToken;
 
 use super::ExecutionRuntimeHandles;
 
-/// The one set of live command services used by the controller routes.
 pub struct ExecutionHandles {
     pub runtime: ExecutionRuntimeHandles,
     pub session_commands: Rc<SessionCommands>,

@@ -1,5 +1,3 @@
-//! A worktree record and its path ordering.
-
 use std::cmp::Ordering;
 
 use serde::{Deserialize, Serialize};

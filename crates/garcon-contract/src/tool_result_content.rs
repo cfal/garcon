@@ -1,5 +1,3 @@
-//! Recognizes empty tool output within a bounded UTF-16 prefix.
-
 use garcon_js::{trim, utf16};
 use serde_json::{Map, Value};
 
@@ -115,7 +113,6 @@ fn blank_prefix(text: &str, mut units: usize) -> bool {
         if units == 0 {
             break;
         }
-        // The first half of a surrogate pair is itself non-whitespace.
         if !trim(character.encode_utf8(&mut utf8)).is_empty() {
             return false;
         }

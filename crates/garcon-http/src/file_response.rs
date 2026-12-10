@@ -1,5 +1,3 @@
-//! Owns one open representation until the HTTP consumer finishes or disconnects.
-
 use std::{
     convert::Infallible,
     io::{self, Write},
@@ -68,8 +66,6 @@ impl FileResponseBody {
         if start != 0 {
             self.file.seek(SeekFrom::Start(start)).await?;
         }
-        // Limit the reader, not just its output, so a range never reads beyond
-        // the selected span. Hyper only polls it as the connection can write.
         let reader = self.file.take(length);
         Ok(match encoding {
             Some(encoding) => compressed_body(reader, encoding),
@@ -137,8 +133,6 @@ fn compressed_body(
         };
         loop {
             let input = reader.next().await.transpose()?;
-            // Offloads one input chunk at a time. A slow client holds encoder
-            // state, not a blocking thread or a queue of precompressed chunks.
             let (next, output) = tokio::task::spawn_blocking(move || {
                 let mut encoder = match encoder {
                     Some(encoder) => encoder,

@@ -246,13 +246,10 @@ class FileSearchPanel implements Panel {
 			'aria-invalid',
 			String(Boolean(this.#query.search && !this.#query.valid)),
 		);
-		// Clipping regex cursors changes boundary semantics and cannot bound a no-match scan.
-		// Large documents retain full search commands without automatic whole-document counting.
 		if (!this.#query.valid || this.#countUnavailable) {
 			this.#announce();
 			return;
 		}
-		// Counts stay off the typing path and selection-only updates reuse the bounded match cache.
 		this.#countTimer = setTimeout(() => {
 			this.#countTimer = undefined;
 			const cursor = this.#query.getCursor(this.view.state);

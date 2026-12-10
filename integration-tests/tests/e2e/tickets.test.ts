@@ -324,7 +324,6 @@ describe("Lightpanda Tickets", () => {
                   )
                     event.stopImmediatePropagation();
                 } catch {
-                  /* Other events remain untouched. */
                 }
               });
               return socket;

@@ -173,7 +173,6 @@ test('existing-chat schedules survive cold controller startup without remote inv
       label: 'Synthetic offline executor', direction: 'executor-connects', noTls: true,
     });
     await fixture.restartGarcon({ beforeStart: async () => {
-      // Seeds a durable remote chat before any inventory can arrive at the replacement controller.
       const path = join(fixture.dirs.workspace, 'chats.json');
       const registry = JSON.parse(await readFile(path, 'utf8'));
       registry.sessions[chatId].executorId = remote.id;

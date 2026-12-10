@@ -46,7 +46,6 @@ use crate::{
     store::ChatRegistry,
 };
 
-/// The ticket controller owns project resolution and its ticket-store transaction.
 pub trait AgentTicketCommands {
     fn request(&self, source: AgentCommandSource, command: GarconTicketCommand)
     -> LedgerResult<()>;

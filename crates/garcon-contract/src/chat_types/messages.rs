@@ -237,7 +237,6 @@ fn durable_cli_presentation_wire(value: &Value) -> Opaque {
         return Opaque::from_ref(value);
     }
     match coerce_durable_cli_presentation(value) {
-        // The fallback rebuilds the outer object but keeps the validated customStyle object.
         CliPresentation::Custom { .. } => serde_json::json!({
             "style": "custom",
             "customStyle": value["customStyle"],
@@ -298,7 +297,6 @@ pub fn parse_chat_message(data: &Value) -> Result<Option<ChatMessage>, InvalidAs
                 },
                 content: content(),
                 context,
-                // The predicate already validated the offset as a nonnegative safe integer.
                 offset: as_number(&data["offset"]).unwrap_or_default() as u64,
             })
         }

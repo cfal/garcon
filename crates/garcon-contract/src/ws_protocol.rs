@@ -1,6 +1,3 @@
-//! Primary WebSocket client and server messages, shared with
-//! `contract/ws-protocol.ts`.
-
 use serde::Serialize;
 use serde_json::Value;
 

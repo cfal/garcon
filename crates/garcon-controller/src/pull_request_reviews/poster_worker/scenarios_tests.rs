@@ -1,6 +1,3 @@
-//! Scenario tests for posting reviews: claims, executor preflight, unknown
-//! outcomes, and actor changes.
-
 use std::{rc::Rc, time::Duration};
 
 use garcon_base::tracked_tasks::TrackedTasks;

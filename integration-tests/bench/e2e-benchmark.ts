@@ -1,6 +1,4 @@
 #!/usr/bin/env bun
-// Measures chat turns and cold and warm Chromium transcript loads on the native controller.
-// Requires `bun run build` and `bun run rust:build`; see docs/rust/BENCHMARKS.md.
 
 import { parseArgs } from 'node:util';
 import { authenticateChromiumContext, withChromiumFixture, type ChromiumFixture } from '../support/chromium-fixture.js';
@@ -31,8 +29,6 @@ async function chatFlow(fixture: ChromiumFixture, iteration: number): Promise<{ 
   return { chatId, sample: { 'new chat turn': firstTurn, 'follow-up turn': followUpTurn, 'transcript fetch': transcriptFetch } };
 }
 
-// Loads the chat in a browser until its assistant reply is on screen and reads
-// the navigation timing the browser recorded.
 async function pageLoad(fixture: ChromiumFixture, chatId: string): Promise<Sample> {
   const context = await fixture.browser.newContext();
   try {
@@ -67,7 +63,6 @@ async function pageLoad(fixture: ChromiumFixture, chatId: string): Promise<Sampl
   }
 }
 
-// The median and 90th percentile of the samples.
 function summary(values: number[]): { median: number; p90: number } {
   const sorted = [...values].sort((left, right) => left - right);
   return { median: sorted[Math.floor(sorted.length / 2)]!, p90: sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.9))]! };

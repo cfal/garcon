@@ -1,12 +1,9 @@
-//! Replays the recorded cases of environment reads.
-
 use garcon_agents_common::environment::read_environment::read_environment;
 use garcon_cases::{CaseError, replay, round_tripped, text};
 use garcon_interface::host::AgentEnvironmentReader;
 use garcon_interface::resources::ExecutorResult;
 use serde_json::{Map, Value, json};
 
-// A reader over a record, as an injected environment reader is.
 struct RecordReader<'a>(&'a Map<String, Value>);
 
 impl AgentEnvironmentReader for RecordReader<'_> {

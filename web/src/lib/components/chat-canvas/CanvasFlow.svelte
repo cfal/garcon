@@ -45,7 +45,6 @@
 	const flow = useSvelteFlow<CanvasFlowNode>();
 	let flowStore = $state.raw<ReturnType<typeof useStore<CanvasFlowNode>>>();
 	const dnd = getWorkspaceWindowDnd();
-	// The engine's initial selection notification must reflect the retained document.
 	let nodes = $state.raw<CanvasFlowNode[]>(untrack(() => flowNodes(session.document.content, selectedIds)));
 	let edges = $state.raw<Edge[]>(untrack(() => flowEdges(session.document.content, selectedIds)));
 	let element: HTMLDivElement;
@@ -68,7 +67,6 @@
 		}
 	});
 
-	// Adapts durable document edits to the graph engine; graph gestures remain transient until release.
 	$effect(() => {
 		const content = session.document.content;
 		untrack(() => {
@@ -144,7 +142,6 @@
 		releaseInteraction ??= session.beginInteraction();
 	}
 	function endInteraction() {
-		// Click connections retain a separate source handle after pointer cancellation.
 		if (flowStore) flowStore.clickConnectStartHandle = null;
 		draggedIds = [];
 		releaseInteraction?.();
@@ -193,7 +190,6 @@
 		}
 	}
 
-	// Only document-owned connections are projected; Svelte Flow must not insert rejected edges.
 	function connect(connection: Connection) {
 		if (!editing || interactionCancelled || connection.source === connection.target) return;
 		const liveIds = new Set(session.document.content.nodes.map((node) => node.id));

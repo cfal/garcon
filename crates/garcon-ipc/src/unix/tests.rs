@@ -209,7 +209,6 @@ async fn peer_close_before_credential_check() {
             drop(server);
             client
         };
-        // EOF puts the opposite close before the credential check on both stream directions.
         assert_eq!(connected.read(&mut [0]).await.unwrap(), 0);
         let result = verify_peer(&connected, geteuid().as_raw());
         #[cfg(target_os = "linux")]

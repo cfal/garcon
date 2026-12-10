@@ -1,7 +1,3 @@
-//! A fake Garcon runtime for unit tests: a private CLI endpoint in a temporary
-//! config root that answers each HTTP request from a test-supplied handler, so
-//! `GarconClient` runs over its real IPC and HTTP transport.
-
 use std::{cell::RefCell, collections::VecDeque, future::Future};
 
 use bytes::Bytes;
@@ -24,7 +20,6 @@ pub(crate) const INSTANCE_ID: &str = "instance-1";
 pub(crate) const CHAT_ID: &str = "1785337200123456";
 pub(crate) const TIMESTAMP: &str = "2026-08-04T12:00:00.000Z";
 
-/// One request as the fake runtime received it.
 #[derive(Debug)]
 pub(crate) struct Recorded {
     pub(crate) method: Method,
@@ -40,7 +35,6 @@ impl Recorded {
             .map_or(self.target.as_str(), |(path, _)| path)
     }
 
-    /// The query parameters in request order.
     pub(crate) fn query(&self) -> Vec<(String, String)> {
         let query = self.target.split_once('?').map_or("", |(_, query)| query);
         url::form_urlencoded::parse(query.as_bytes())
@@ -55,7 +49,6 @@ impl Recorded {
     }
 }
 
-/// The fake runtime's answer to one request.
 pub(crate) struct Reply {
     status: u16,
     headers: Vec<(&'static str, String)>,
@@ -75,12 +68,10 @@ impl Reply {
         Self::json(200, body)
     }
 
-    /// A JSON error as the controller writes it.
     pub(crate) fn error(status: u16, code: &str, message: &str) -> Self {
         Self::json(status, json!({ "error": message, "errorCode": code }))
     }
 
-    /// A reply whose body is not JSON.
     pub(crate) fn text(status: u16, body: &str) -> Self {
         Self {
             status,
@@ -89,7 +80,6 @@ impl Reply {
         }
     }
 
-    /// Closes the connection after reading the request, without a response.
     pub(crate) fn hang_up() -> Self {
         Self {
             status: 0,
@@ -119,7 +109,6 @@ impl FakeRuntime {
         Self { root, listener }
     }
 
-    /// A client pinned to this runtime's endpoint generation and instance.
     pub(crate) async fn client(&self) -> GarconClient {
         GarconClient::new(RuntimeConnection {
             endpoint: Endpoint::resolve(self.root.path(), RuntimeKind::Controller)
@@ -132,8 +121,6 @@ impl FakeRuntime {
         })
     }
 
-    /// Answers requests in order from `replies` while `operation` runs, and
-    /// fails the test on a request beyond the last reply.
     pub(crate) async fn serve<T>(
         &mut self,
         replies: impl IntoIterator<Item = Reply>,
@@ -151,7 +138,6 @@ impl FakeRuntime {
         .await
     }
 
-    /// Answers each request with `handler` while `operation` runs.
     pub(crate) async fn serve_with<T>(
         &mut self,
         handler: impl FnMut(&Recorded) -> Reply,
@@ -209,7 +195,6 @@ async fn answer(
     Ok(response.body(Full::new(Bytes::from(body)))?)
 }
 
-/// The phase, message, and exit status of a failed call.
 pub(crate) fn failure<T: std::fmt::Debug>(
     result: Result<T, GarconClientError>,
 ) -> (CliErrorPhase, String, CliExitCode) {
@@ -222,7 +207,6 @@ pub(crate) fn failure<T: std::fmt::Debug>(
     )
 }
 
-/// A command acceptance for `commandType` on the test chat.
 pub(crate) fn acceptance(command_type: &str, request_id: &str) -> Value {
     json!({
         "success": true,
@@ -237,7 +221,6 @@ pub(crate) fn acceptance(command_type: &str, request_id: &str) -> Value {
     })
 }
 
-/// A chat list entry for `id`.
 pub(crate) fn chat_entry(id: &str, lineage: Value) -> Value {
     json!({
         "id": id,
@@ -273,7 +256,6 @@ pub(crate) fn chat_entry(id: &str, lineage: Value) -> Value {
     })
 }
 
-/// The lineage of a fork of `source` at the given view.
 pub(crate) fn fork_lineage(source: &str) -> Value {
     json!({
         "sourceChatId": source,
@@ -283,7 +265,6 @@ pub(crate) fn fork_lineage(source: &str) -> Value {
     })
 }
 
-/// A chat snapshot of the test chat whose transcript is `transcript`.
 pub(crate) fn snapshot(message_limit: u64, transcript: Value) -> Value {
     json!({
         "observedAt": TIMESTAMP,
@@ -319,7 +300,6 @@ pub(crate) fn snapshot(message_limit: u64, transcript: Value) -> Value {
     })
 }
 
-/// An available snapshot transcript of view `view-1` holding one message.
 pub(crate) fn available_transcript() -> Value {
     json!({
         "availability": "available",
@@ -333,7 +313,6 @@ pub(crate) fn available_transcript() -> Value {
     })
 }
 
-/// The execution control state of an idle chat.
 pub(crate) fn control() -> Value {
     json!({
         "serverInstanceId": INSTANCE_ID,
@@ -349,7 +328,6 @@ pub(crate) fn control() -> Value {
     })
 }
 
-/// A transcript message of `kind` with `content`.
 pub(crate) fn message(kind: &str, content: &str) -> Value {
     json!({ "type": kind, "timestamp": TIMESTAMP, "content": content })
 }

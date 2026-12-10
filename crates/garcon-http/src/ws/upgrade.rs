@@ -1,5 +1,3 @@
-//! Browser and executor upgrade routing and HTTP/1 handshakes.
-
 use std::rc::Rc;
 
 use base64::engine::{
@@ -194,7 +192,6 @@ fn browser_handshake<B>(request: &Request<B>) -> Result<BrowserHandshake, Invali
     digest.update(key.as_bytes());
     digest.update(WEBSOCKET_GUID);
     let accept = STANDARD.encode(digest.finalize());
-    // INFALLIBLE: SHA-1's base64 representation is visible ASCII.
     let accept = HeaderValue::from_str(&accept).expect("base64 WebSocket accept");
     let deflate = fetch_header_value(headers, &SEC_WEBSOCKET_EXTENSIONS).is_some_and(|offers| {
         offers

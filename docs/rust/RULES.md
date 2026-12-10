@@ -36,8 +36,9 @@ to maintain a second implementation or to keep unobservable JS quirks.
   `DomainError` and `AgentCallError` (code, message, status, retryable, kind).
 - Error codes and published error text are contract. Preserve them exactly
   unless the behavior change is intentional.
-- No `unwrap`, `expect`, or `panic!` for recoverable failures. For a genuinely
-  impossible state, write `// INFALLIBLE: <why>` on the line above.
+- No `unwrap`, `expect`, or `panic!` for recoverable failures. A genuinely
+  impossible state is counted in `PANIC_SITES`; where a reason is wanted, it
+  goes in the `expect("...")` message.
 - No `todo!` or `unimplemented!` on production paths.
 - Silence a lint with `#[expect(lint, reason = "...")]`, not `#[allow]`.
 - No `unsafe` without a `// SAFETY:` comment, and only where no safe API
@@ -331,8 +332,8 @@ to maintain a second implementation or to keep unobservable JS quirks.
   belong only in arguments that can receive those values. A dispatcher never
   skips a case.
 - A result with a wildcard is opted into by number:
-  `replay_with_expected_wildcards(dir, count, dispatch)`, with a comment
-  naming each one. Plain `replay` fails on any wildcard, so a nondeterministic
+  `replay_with_expected_wildcards(dir, count, dispatch)`, and the pull
+  request that adds one names it. Plain `replay` fails on any wildcard, so a nondeterministic
   recording cannot pass unnoticed. Prefer removing the randomness from the
   input.
 - Run `bun run parity:replay:native` for affected public HTTP, WebSocket and

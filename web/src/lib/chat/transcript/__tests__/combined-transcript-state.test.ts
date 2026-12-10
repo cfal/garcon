@@ -62,7 +62,6 @@ function fixture(combined = true) {
 		cache,
 	};
 }
-// Explicit cutoffs exercise the generic partial-response contract, not the server producer.
 function history(entries: TranscriptMessage[], cutoffRows = Infinity, head = entries.at(-1)?.ordinal ?? 0, view = viewId) {
 	const byOrdinal = new Map(entries.map(entry => [entry.ordinal, entry]));
 	return (request: TranscriptAnchorRequest): TranscriptAnchorPage => {
@@ -1821,7 +1820,6 @@ describe('combined transcript intervals', () => {
 			expect(overlay.resendCandidates).toEqual(candidates);
 			expect(overlay.includedResendCandidates).toEqual([]);
 			cache.flush();
-			// Injects a cache miss independently of visible-panel retention.
 			cache.setMountedChatIds([]);
 			cache.replace('synthetic-other-chat', 'synthetic-other-view', [assistant(1)], 1, null);
 			expect(cache.get(chatId)).toBeNull();
@@ -2090,7 +2088,6 @@ describe('combined transcript intervals', () => {
 			}, right.beginSnapshotLoad())).toBe('applied');
 			const newerEntries = right.entries;
 			const clearPeer = vi.spyOn(right, 'clearMessages');
-			// Injects a cache miss independently of visible-panel retention.
 			cache.setMountedChatIds([]);
 			cache.replace('synthetic-other-chat', 'synthetic-other-view', [assistant(1)], 1, null);
 			expect(cache.get(chatId)).toBeNull();

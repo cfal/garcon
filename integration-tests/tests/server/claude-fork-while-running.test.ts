@@ -42,15 +42,12 @@ describe('Claude fork while a turn is running', () => {
       expect((await fixture.client.waitForTurnTerminal(sourceChatId, settled.turnId)).type)
         .toBe('agent-run-finished');
 
-      // The first turn arrived on the event stream; rebuilding from native history is what makes
-      // its seqs resolvable while the next turn is in flight.
       await fixture.client.reloadChat(sourceChatId);
       const settledHistory = await fixture.client.getMessages(sourceChatId);
       expect(userContents(settledHistory.messages)).toEqual([SETTLED_PROMPT]);
       expect(assistantContents(settledHistory.messages)).toEqual([`echo:${SETTLED_PROMPT}`]);
       const settledLastSeq = settledHistory.lastOrdinal;
 
-      // This turn streams its assistant reply but holds it out of the transcript.
       const runCursor = fixture.client.markEvents();
       const running = await fixture.client.runChat({
         clientRequestId: randomUUID(),
@@ -62,12 +59,8 @@ describe('Claude fork while a turn is running', () => {
         agentSettings: claude.defaultSettings,
         model: claude.defaultModel,
       });
-      // Admission commits the user row before provider evidence, so the wait
-      // targets the streamed assistant reply itself rather than seq movement.
       const streaming = await waitForAssistantEcho(fixture, sourceChatId, `echo:${RUNNING_PROMPT}`);
 
-      // The ledger prefix is immediately forkable even when no provider-native
-      // position exists yet.
       const streamingPointChatId = fixture.newChatId();
       await fixture.client.forkChat({
         sourceChatId,
@@ -81,7 +74,6 @@ describe('Claude fork while a turn is running', () => {
       expect(assistantContents(streamingPoint.messages))
         .toEqual(assistantContents(streaming.messages));
 
-      // Settled history stays forkable at a point while the agent works.
       const pointChatId = fixture.newChatId();
       await fixture.client.forkChat({
         sourceChatId,
@@ -93,9 +85,6 @@ describe('Claude fork while a turn is running', () => {
       expect(userContents(pointForked.messages)).toEqual([SETTLED_PROMPT]);
       expect(assistantContents(pointForked.messages)).toEqual([`echo:${SETTLED_PROMPT}`]);
 
-      // A whole-chat fork branches natively and seeds from the forked session, so its feed
-      // holds what that session holds. The running turn is not in it yet, so the fork shows
-      // settled history rather than rows its own agent has no memory of.
       const sourceAtWholeFork = await fixture.client.getMessages(sourceChatId);
       expect(assistantContents(sourceAtWholeFork.messages))
         .toEqual([`echo:${SETTLED_PROMPT}`, `echo:${RUNNING_PROMPT}`]);
@@ -111,7 +100,6 @@ describe('Claude fork while a turn is running', () => {
       })).type).toBe('agent-run-finished');
       await fixture.client.reloadChat(sourceChatId);
 
-      // The same point forks once the transcript owns it.
       const reloaded = await fixture.client.getMessages(sourceChatId);
       expect(assistantContents(reloaded.messages)).toEqual([
         `echo:${SETTLED_PROMPT}`,

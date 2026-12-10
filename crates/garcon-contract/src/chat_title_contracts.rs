@@ -1,6 +1,3 @@
-//! Chat title limits, derived titles, and title update and generation requests,
-//! shared with `contract/chat-title-contracts.ts`.
-
 use garcon_js::{trim, utf16};
 use serde::Serialize;
 use serde_json::Value;

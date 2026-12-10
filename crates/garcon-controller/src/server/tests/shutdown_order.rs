@@ -45,7 +45,6 @@ async fn shutdown_joins_the_private_cli_request_before_closing_stores() {
             }).await.unwrap();
             assert_eq!(response, "HTTP/1.1 100 Continue\r\n\r\n");
 
-            // Hold the real CLI listener's stop signal through public shutdown entry.
             let cli_stop = std::mem::take(&mut controller.cli_listener.stop);
             let http_stop = controller.listener.stop.clone();
             let closed = controller.resources.test.closed.clone();
@@ -65,7 +64,6 @@ async fn shutdown_joins_the_private_cli_request_before_closing_stores() {
                         let mut reply = std::pin::pin!(client.read_to_string(&mut rest));
                         assert!(futures::poll!(&mut reply).is_pending());
                         cli_stop.cancel();
-                        // The existing connection shutdown cancels the unfinished request.
                         let _ = reply.await;
                     }
                     assert!(rest.is_empty(), "unexpected final response: {rest}");
@@ -132,8 +130,6 @@ fn check_lease_on_drop(
             build_server_runtime()
                 .unwrap()
                 .block_on(LocalSet::new().run_until(async {
-                    // Run the production retry policy without holding the
-                    // dropping thread until its lease could go stale.
                     tokio::time::pause();
                     match acquire_workspace_lease(path, WorkspaceLeaseOptions::default()).await {
                         Err(AcquireWorkspaceLeaseError::InUse(_)) => true,
@@ -171,7 +167,6 @@ async fn assert_claim_after_drop(refused: Rc<Cell<Option<DropObservation>>>, wor
         ]),
         "retained ticket and review stores did not close before lease release"
     );
-    // A Windows heartbeat may still have the deleted lock directory open.
     acquire_workspace_lease(workspace, WorkspaceLeaseOptions::default())
         .await
         .unwrap()

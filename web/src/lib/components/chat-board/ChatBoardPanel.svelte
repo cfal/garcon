@@ -128,7 +128,6 @@
 				getAllowedAxis: () => 'horizontal',
 			});
 		}).catch(() => {
-			// Dragging remains usable without auto-scroll.
 		});
 		return () => {
 			disposed = true;

@@ -23,23 +23,11 @@ pub enum ProducerWrite {
     NoOp,
 }
 
-/// Whether an event can be published inline under ADR-035 residency.
 pub enum WriterReadiness {
-    /// Publication commits inline. The pin, when present, keeps an idle
-    /// chat's writer installed until the caller drops it.
     Ready(Option<LedgerPin>),
-    /// No run pins the chat and its writer is evicted or checked out, so the
-    /// caller warms it with `warm_writer` before publishing.
     Cold,
 }
 
-/// The capability a transcript producer publishes through. Core closes it
-/// explicitly, after the run's terminal publication, as the original does.
-///
-/// It has no `Drop`. The ledger service holds every open lease until `close`
-/// removes it, so an open lease is dropped only with the service itself, when
-/// `on_close` has nothing left to release. Its close listeners spawn binding
-/// cleanup, which must not run from drop glue while the service unwinds.
 pub struct ProducerLease {
     closed: Cell<bool>,
     publish: Box<Publish>,
@@ -89,8 +77,6 @@ impl ProducerLease {
         self.closed.get()
     }
 
-    /// Pins an idle chat's installed writer for one inline event, or reports
-    /// that it must be warmed first. A closed lease is ready to reject inline.
     pub fn ready_writer(&self) -> WriterReadiness {
         match &self.writer {
             Some(writer) if !self.closed() => writer.readiness(),
@@ -98,8 +84,6 @@ impl ProducerLease {
         }
     }
 
-    /// Installs the chat's writer off the loop and pins it, waiting out a
-    /// maintenance checkout. Resolves to `None` when no ledger writer exists.
     pub fn warm_writer(&self) -> LocalBoxFuture<'static, ExecutorResult<Option<LedgerPin>>> {
         match &self.writer {
             Some(writer) if !self.closed() => writer.warm(),
@@ -107,8 +91,6 @@ impl ProducerLease {
         }
     }
 
-    /// Reports the registered commit or proved no-op separately from errors
-    /// in subsequent synchronous command dispatch.
     pub fn publish_with_disposition(
         &self,
         event: AgentProducerEvent,
@@ -129,7 +111,6 @@ impl ProducerLease {
         }
     }
 
-    /// Keeps binding cleanup attached even if its registration fails before close.
     pub fn retain_close_subscription(&self, subscription: Subscription) {
         if !self.closed() {
             self.close_subscriptions.borrow_mut().push(subscription);

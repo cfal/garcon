@@ -1,10 +1,3 @@
-//! The production-shaped Local every composition test uses. A controller
-//! started through [`start_controller`] spawns `garcon-composition-executor
-//! --managed-local` through its own supervisor; tests that compose execution
-//! below the controller launch the same worker with the same arguments and
-//! bootstrap line on a loopback link through [`ManagedLocalWorker`]. Nothing
-//! here composes an executor inside the test process (ADR-037).
-
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -31,15 +24,12 @@ use tokio::{
     time::timeout,
 };
 
-/// The managed Local worker, built with this crate's test hooks.
 pub(crate) const EXECUTOR: &str = env!("CARGO_BIN_EXE_garcon-composition-executor");
-/// `garcon-controller`, built with this crate's test hooks.
 #[cfg(unix)]
 pub(crate) const CONTROLLER: &str = env!("CARGO_BIN_EXE_garcon-composition-controller");
 
 const READY: Duration = Duration::from_secs(30);
 
-/// A controller configuration under `root` whose Local is the managed composition executor.
 pub(crate) fn config(root: &Path) -> ServerConfig {
     parse_server_config(
         &[
@@ -59,15 +49,11 @@ pub(crate) fn config(root: &Path) -> ServerConfig {
     .unwrap()
 }
 
-/// Starts the controller as `garcon-controller` does; Local is ready on return.
 pub(crate) async fn start_controller(config: ServerConfig) -> Controller {
     assert!(config.local_executor_enabled);
     Controller::start(config).await.unwrap()
 }
 
-/// A worker program that runs the composition executor with exactly
-/// `environment`, which its provider children then inherit. It stands in for
-/// the child environment an in-process executor was once given.
 #[cfg(unix)]
 pub(crate) fn executor_with_environment(
     directory: &Path,
@@ -102,15 +88,11 @@ pub(crate) fn executor_with_environment(
     program
 }
 
-/// A managed Local worker for tests that compose the executor manager
-/// themselves: the link is bound first, the manager starts on it, and the
-/// worker then dials it, in the order the controller's supervisor uses.
 pub(crate) struct ManagedLocalWorker {
     child: Child,
     stdin: Option<ChildStdin>,
 }
 
-/// Binds the controller side of a managed Local link on loopback.
 pub(crate) async fn bind_link() -> (Rc<WebSocketLink>, String, String) {
     let secret = create_executor_secret().unwrap();
     let mut options = WebSocketLinkOptions::new(LinkRole::Controller, secret.clone());
@@ -122,9 +104,6 @@ pub(crate) async fn bind_link() -> (Rc<WebSocketLink>, String, String) {
 }
 
 impl ManagedLocalWorker {
-    /// Spawns `program` as the managed worker of a controller rooted at
-    /// `root` (configuration in `root/config`, workspace and project base at
-    /// `root`), hands it the link, and waits until `manager` reports Local ready.
     pub(crate) async fn launch(
         program: &Path,
         root: &Path,
@@ -172,7 +151,6 @@ impl ManagedLocalWorker {
         worker
     }
 
-    /// Ends the worker's input, as the supervisor does at shutdown, and reaps it.
     pub(crate) async fn stop(mut self) -> ExitStatus {
         drop(self.stdin.take());
         timeout(READY, self.child.wait())

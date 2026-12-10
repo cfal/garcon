@@ -29,7 +29,6 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       expect(Buffer.byteLength(JSON.stringify(summary))).toBeLessThan(GIT_MAX_RESULT_BYTES);
       await client.post('/api/v1/git/discard', { ...target, file: 'example.txt' });
       expect(await readFile(join(project, 'example.txt'), 'utf8')).toBe('initial\n');
-      // Unbounded status inventory still fails at the serialized response boundary.
       expect(await rejectionOf(client.get(`/api/v1/git/status?${query}`))).toMatchObject({
         body: { errorCode: 'GIT_RESULT_TOO_LARGE' },
       });

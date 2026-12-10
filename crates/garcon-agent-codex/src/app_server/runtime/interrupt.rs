@@ -50,10 +50,6 @@ impl CodexInterrupt {
         }
         let generation = self.next_generation.get();
         self.next_generation.set(generation + 1);
-        // Armed before the spawn: an attempt that fails, panics or is dropped
-        // before it settles is cleared and rejected, so the caller can restore
-        // its turn state and the next interrupt sends again. An acknowledged
-        // attempt disarms it and stays current.
         let reject = defer({
             let owner = Rc::downgrade(self);
             let logger = logger.clone();

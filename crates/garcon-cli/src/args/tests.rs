@@ -8,8 +8,6 @@ const MANAGEMENT_SECTIONS: [&str; 3] = [
     "Ticket management:",
 ];
 
-/// The help's titled blocks: an unindented line ending in `:` and the lines
-/// after it up to the next blank line. Untitled paragraphs are prose.
 fn sections(help: &str) -> Vec<(&str, Vec<&str>)> {
     let mut sections = Vec::new();
     let mut lines = help.lines();
@@ -22,7 +20,6 @@ fn sections(help: &str) -> Vec<(&str, Vec<&str>)> {
     sections
 }
 
-/// The option tokens in `text`, such as `--json` in `[--json]` or `-B` in `-B,`.
 fn option_tokens(text: &str) -> impl Iterator<Item = &str> {
     text.split(|character: char| !character.is_ascii_alphanumeric() && character != '-')
         .filter(|token| {
@@ -32,7 +29,6 @@ fn option_tokens(text: &str) -> impl Iterator<Item = &str> {
         })
 }
 
-/// The leading flag column of an `Options:` row, without its description.
 fn option_row_flags(line: &str) -> Option<String> {
     let row = line.strip_prefix("  ")?;
     row.starts_with('-').then(|| {
@@ -43,15 +39,11 @@ fn option_row_flags(line: &str) -> Option<String> {
     })
 }
 
-/// Whether a management line is a command synopsis (`create --title <text>`,
-/// or its bracketed continuation) rather than a sentence.
 fn is_synopsis(line: &str) -> bool {
     line.trim_start()
         .starts_with(|character: char| character.is_ascii_lowercase() || character == '[')
 }
 
-/// The options a management sentence writes with their value syntax, as in
-/// `Access flags: --allow-controller-cli true|false`.
 fn options_with_values(line: &str) -> Vec<&str> {
     let tokens = line.split_whitespace().collect::<Vec<_>>();
     tokens
@@ -64,10 +56,6 @@ fn options_with_values(line: &str) -> Vec<&str> {
         .collect()
 }
 
-/// The options `help` declares: every option in a usage line, the flag column
-/// of each `Options:` row, and in the management sections every option in a
-/// command synopsis or written with its value syntax. Prose and descriptions
-/// that mention an option in passing declare nothing.
 fn declared_options(help: &str) -> HashSet<String> {
     let mut declared = HashSet::new();
     for (title, lines) in sections(help) {

@@ -1,6 +1,3 @@
-// Debounced outbox for batching read-receipt updates. Coalesces rapid
-// enqueues into periodic flushes to minimize server writes during streaming.
-
 import { markChatsReadBatch } from '$lib/api/chats';
 import type { ChatSessionsStore } from './chat-sessions.svelte';
 
@@ -25,7 +22,6 @@ export class ReadReceiptOutboxStore {
 		this.sessions = sessions;
 	}
 
-	/** Marks the given chats read immediately using their current lastActivityAt. */
 	async markChatsReadNow(chatIds: string[]): Promise<void> {
 		if (this.destroyed) return;
 		const batch = chatIds.flatMap((chatId) => {
@@ -43,12 +39,10 @@ export class ReadReceiptOutboxStore {
 		await this.flushNow();
 	}
 
-	/** Merges a read timestamp for a chat, resets debounce, checks maxWait. */
 	enqueue(chatId: string, readAt: string): void {
 		this.enqueueEntries([{ chatId, lastReadAt: readAt }]);
 	}
 
-	/** Cancels debounce and flushes immediately. */
 	async flushNow(): Promise<void> {
 		this.clearDebounce();
 		this.clearRetry();
@@ -110,7 +104,6 @@ export class ReadReceiptOutboxStore {
 			this.firstPendingAt = Date.now();
 		}
 
-		// Force flush if maxWait exceeded.
 		if (Date.now() - this.firstPendingAt >= MAX_WAIT_MS) {
 			void this.flushNow();
 			return;
@@ -158,7 +151,6 @@ export class ReadReceiptOutboxStore {
 		try {
 			const response = await markChatsReadBatch(batch);
 			if (this.destroyed) return false;
-			// Clear acknowledged entries.
 			for (const result of response.results) {
 				const pending = this.pendingByChatId[result.chatId];
 				if (pending && pending <= result.lastReadAt) {
@@ -175,7 +167,6 @@ export class ReadReceiptOutboxStore {
 			return false;
 		} catch {
 			if (this.destroyed) return false;
-			// Retry with backoff; pending entries remain.
 			const delay = RETRY_DELAYS[Math.min(this.retryIndex, RETRY_DELAYS.length - 1)];
 			this.retryIndex++;
 			this.scheduleRetry(delay);

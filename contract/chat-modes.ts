@@ -1,6 +1,3 @@
-// Shared execution mode contracts used across WS parsing, providers,
-// and frontend chat state.
-
 export const PERMISSION_MODE_VALUES = [
   'default',
   'acceptEdits',
@@ -25,8 +22,6 @@ export const THINKING_MODE_VALUES = [
 export type ThinkingMode = typeof THINKING_MODE_VALUES[number];
 export const DEFAULT_THINKING_MODE: ThinkingMode = 'none';
 
-// Pre-effort-label values persisted by older chats and settings.
-// Accepted on normalization so stored data keeps working.
 const LEGACY_THINKING_MODE_ALIASES: Record<string, ThinkingMode> = {
   'think': 'low',
   'think-hard': 'medium',
@@ -60,7 +55,6 @@ export function normalizePermissionMode(
   return isPermissionMode(value) ? value : fallback;
 }
 
-// Resolves canonical values and legacy aliases; returns null for anything else.
 export function coerceThinkingMode(value: unknown): ThinkingMode | null {
   if (isThinkingMode(value)) return value;
   if (typeof value === 'string' && Object.hasOwn(LEGACY_THINKING_MODE_ALIASES, value)) {

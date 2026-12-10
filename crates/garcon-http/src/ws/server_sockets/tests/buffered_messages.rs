@@ -679,7 +679,6 @@ async fn buffered_attach_publishes_before_detach() {
                 buffered_pair(&fixture.sockets, attach(&terminal), detach).await;
             let driver = tokio::task::spawn_local(driver);
             assert_eq!(reply(&mut client).await["type"], "terminal-attached");
-            // The ping acknowledges that the earlier detach was dispatched.
             client.write_all(&client_frame(9, b"")).await.unwrap();
             let pong = tokio::time::timeout(Duration::from_secs(3), server_frame(&mut client))
                 .await

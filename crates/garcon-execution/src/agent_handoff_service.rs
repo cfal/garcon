@@ -1,5 +1,3 @@
-//! Prepares a handoff, then rolls its durable decision forward in order.
-
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -80,7 +78,6 @@ use preparation::{HandoffPreparation, PlanningCancellation};
 
 #[async_trait(?Send)]
 pub trait HandoffRuntimePorts {
-    /// The handoff service holds the exact existing writer pin in managed mode.
     async fn reopen_producer(&self, chat_id: &str) -> ExecutionOperationResult<()>;
     async fn on_committed(&self, chat_id: &str) -> ExecutionOperationResult<()>;
 }
@@ -194,7 +191,6 @@ impl AgentHandoffService {
         }
     }
 
-    /// After shutdown cancels recovery, waits for retry timers and active steps.
     pub async fn drain(&self) {
         self.tasks.close();
         self.tasks.wait().await;

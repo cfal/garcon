@@ -1,6 +1,3 @@
-//! Process tests for the worker: startup arguments, lifecycle, listeners, and
-//! TLS.
-
 #![cfg(unix)]
 
 use std::{

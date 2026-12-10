@@ -1,5 +1,3 @@
-//! Discovers the models of an API provider.
-
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -228,7 +226,6 @@ pub async fn discover_api_provider_models(
         biased;
         () = signal.cancelled() => Err("The operation was aborted.".into()),
         () = async {
-            // Bun arms a zero timeout without aborting synchronous discovery work.
             if timeout.is_zero() {
                 tokio::task::yield_now().await;
             }

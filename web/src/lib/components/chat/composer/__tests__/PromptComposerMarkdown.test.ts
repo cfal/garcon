@@ -58,7 +58,6 @@ async function pasteAndSettle(editor: HTMLElement, text: string) {
 function expectEquivalentMarkdown(actual: string, expected: string) {
 	const parsed = parseComposerMarkdown({ source: expected });
 	expect(parsed).not.toBeNull();
-	// History preserves the document, not list-marker or heading-delimiter spelling.
 	expect(parseComposerMarkdown({ source: actual })?.document).toEqual(parsed?.document);
 }
 
@@ -246,7 +245,6 @@ describe('formatted composer integration', () => {
 			const pasted = `${source}\n\n* one\n* two`;
 			expect(textarea.value).toBe(pasted);
 			rich.commands.setTextSelection(position);
-			// The typo and correction share a history entry with no net document change.
 			rich.commands.insertContent('x');
 			rich.commands.deleteRange({ from: position, to: position + 1 });
 			await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
@@ -602,7 +600,6 @@ describe('formatted composer integration', () => {
 			await selectMode('formatted');
 			const editor = await screen.findByRole('textbox', { name: 'Formatted message' });
 			expect(editor.querySelector('em')?.textContent).toBe('target');
-			// A mode that takes its input verbatim gets the draft back exactly as typed.
 			await rerender({ ...props, model: 'sh' });
 			await waitFor(() =>
 				expect(screen.queryByRole('textbox', { name: 'Formatted message' })).toBeNull(),
@@ -699,7 +696,6 @@ describe('formatted composer integration', () => {
 		expect(textarea.value).toBe('/in');
 		await waitFor(() => expect(document.activeElement).toBe(textarea));
 		expect(textarea.selectionStart).toBe(3);
-		// The slash menu loads its commands once the plain editor reports the trigger.
 		await waitFor(() => expect(commands).toHaveBeenCalled());
 		commands.mockRestore();
 	});
@@ -731,7 +727,6 @@ describe('formatted composer integration', () => {
 	it('never submits a replayed Enter, with or without a preceding Shift key', async () => {
 		const { editor, onsubmit } = await formatted();
 		const rich = richEditor(editor);
-		// iOS delivers the real key event to the DOM and replays it to key handlers without modifiers.
 		editor.dispatchEvent(
 			new KeyboardEvent('keydown', { key: 'Shift', shiftKey: true, bubbles: true }),
 		);
@@ -802,7 +797,6 @@ describe('formatted composer integration', () => {
 	it('keeps an oversized paste where secure-context random identifiers are unavailable', async () => {
 		const { editor, textarea } = await formatted();
 		richEditor(editor).commands.setTextSelection(2);
-		// Plain HTTP origins other than loopback expose `crypto` without `randomUUID`.
 		const randomUUID = vi.spyOn(crypto, 'randomUUID').mockImplementation(() => {
 			throw new TypeError('crypto.randomUUID is not a function');
 		});

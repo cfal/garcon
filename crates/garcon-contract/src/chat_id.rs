@@ -1,6 +1,3 @@
-//! Canonical chat IDs: parsing and creation from timestamps, shared with
-//! `contract/chat-id.ts`.
-
 use std::fmt;
 use std::ops::Deref;
 use std::str::FromStr;
@@ -13,17 +10,13 @@ use garcon_js::{is_integer, is_safe_integer};
 
 pub const CHAT_ID_LENGTH: usize = 16;
 const MICROSECONDS_PER_MILLISECOND: u64 = 1_000;
-/// `Number.MAX_SAFE_INTEGER`.
 const MAX_SAFE_CHAT_ID: u64 = 9_007_199_254_740_991;
-/// The widest time a `Date` holds.
 const MAX_DATE_MS: f64 = 8_640_000_000_000_000.0;
 
-/// A canonical chat ID: a 16-digit Unix-microsecond timestamp.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub struct ChatId(String);
 
 impl ChatId {
-    /// Reads a canonical chat ID from a string.
     pub fn parse_str(text: &str) -> Result<Self, InvalidChatIdError> {
         microseconds_of(text)?;
         Ok(Self(text.to_owned()))
@@ -62,8 +55,6 @@ impl fmt::Display for ChatId {
     }
 }
 
-// A chat ID that comes from JSON is validated as it is read, so that a
-// `ChatId` is never an ID the original would reject.
 impl<'de> Deserialize<'de> for ChatId {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<ChatId, D::Error> {
         let text = String::deserialize(deserializer)?;
@@ -72,7 +63,6 @@ impl<'de> Deserialize<'de> for ChatId {
     }
 }
 
-/// The error `parseChatId` throws. `value` is the value that was rejected.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 #[error("Chat ID must be a valid 16-digit Unix-microsecond timestamp")]
 pub struct InvalidChatIdError {
@@ -108,8 +98,6 @@ impl InvalidChatIdError {
     }
 }
 
-/// Reads `text` as a number when it holds exactly `length` ASCII digits, the
-/// only digits `\d` admits in the original's patterns.
 fn ascii_digits(text: &str, length: usize) -> Option<u64> {
     let bytes = text.as_bytes();
     if bytes.len() != length || !bytes.iter().all(u8::is_ascii_digit) {
@@ -135,14 +123,12 @@ fn microseconds_of(text: &str) -> Result<u64, InvalidChatIdError> {
         return Err(invalid());
     }
     let epoch_ms = (epoch_micros / MICROSECONDS_PER_MILLISECOND) as f64;
-    // `Number.isFinite(new Date(epochMs).getTime())`: a Date holds ±8.64e15 ms.
     if !is_safe_integer(epoch_ms) || epoch_ms <= 0.0 || epoch_ms.abs() > MAX_DATE_MS {
         return Err(invalid());
     }
     Ok(epoch_micros)
 }
 
-/// Reads a canonical chat ID.
 pub fn parse_chat_id(value: &Value) -> Result<ChatId, InvalidChatIdError> {
     let text = value
         .as_str()
@@ -150,18 +136,14 @@ pub fn parse_chat_id(value: &Value) -> Result<ChatId, InvalidChatIdError> {
     ChatId::parse_str(text)
 }
 
-/// Reads a canonical chat ID from an input that may be absent.
 pub fn parse_chat_id_input(value: Option<&Value>) -> Result<ChatId, InvalidChatIdError> {
     parse_chat_id(value.ok_or_else(|| InvalidChatIdError::new(InvalidChatIdValue::Undefined))?)
 }
 
-/// Reads the microseconds of a canonical chat ID.
 pub fn chat_id_from_epoch_microseconds(epoch_micros: u64) -> Result<ChatId, InvalidChatIdError> {
     ChatId::parse_str(&epoch_micros.to_string())
 }
 
-/// Reads the chat ID of a millisecond timestamp and the microseconds within
-/// that millisecond. Both are JavaScript numbers and are checked as such.
 pub fn chat_id_from_timestamp(
     epoch_ms: f64,
     micros_within_ms: f64,
@@ -176,13 +158,10 @@ pub fn chat_id_from_timestamp(
             micros_within_ms,
         )));
     }
-    // Both are safe integers, so the sum below 2^63 is exact.
     let epoch_micros = epoch_ms as u64 * MICROSECONDS_PER_MILLISECOND + micros_within_ms as u64;
     chat_id_from_epoch_microseconds(epoch_micros)
 }
 
-/// The time of the `Date` a chat ID was created at, in milliseconds since the
-/// epoch.
 pub fn chat_id_created_at(chat_id: &str) -> Result<i64, InvalidChatIdError> {
     let epoch_micros = microseconds_of(chat_id)?;
     Ok((epoch_micros / MICROSECONDS_PER_MILLISECOND) as i64)
@@ -256,7 +235,6 @@ mod tests {
         ] {
             assert!(parse_chat_id(&value).is_err());
         }
-        // Arabic-Indic digits are not `[0-9]`.
         assert!(parse_chat_id(&json!("١٧٨٣٧٢٥٩٠٠٠٠٠١٢٣")).is_err());
     }
 
@@ -268,7 +246,6 @@ mod tests {
         assert!(chat_id_from_timestamp(f64::NAN, 0.0).is_err());
         assert!(chat_id_from_timestamp(1_783_725_900_000.5, 0.0).is_err());
         assert!(chat_id_from_timestamp(1_783_725_900_000.0, 0.5).is_err());
-        // `value` is the component that was rejected.
         assert_eq!(
             chat_id_from_timestamp(0.0, 7.0).unwrap_err().value,
             InvalidChatIdValue::Number(0.0)

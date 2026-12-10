@@ -1,5 +1,3 @@
-//! Process-wide timer resolution for the native server runtimes.
-
 use std::sync::Mutex;
 
 struct TimerResolution {
@@ -14,8 +12,6 @@ static PROCESS_TIMER: TimerResolution = TimerResolution {
     end: end_period,
 };
 
-/// Keeps the Windows 1 ms timer request active until the last guard drops.
-/// If Windows refuses the request, the guard does not hold a reference.
 #[must_use = "the timer request is held only for the lifetime of the guard"]
 pub struct HighResolutionTimerGuard {
     timer: &'static TimerResolution,

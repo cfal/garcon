@@ -77,7 +77,6 @@ export function restoreAutomaticStartDraft(
 	deps.composerState.restoreDraftIfRevision(chatId, draft.revision, retainedText, [
 		...new Set([...attachments, ...draft.attachments]),
 	]);
-	// A blocked automatic start becomes an editable draft, never a reconnect retry.
 	deps.sessions.patchDraftStartup(chatId, { firstMessage: '', initialImages: [] });
 }
 
@@ -104,7 +103,6 @@ export async function submitQueueRoute(
 ): Promise<ConversationSubmissionOutcome> {
 	const sequence = queue.beginSubmission(context.chatId);
 	const response = deps.conversationUi.captureExecutionResponse();
-	// Clears before awaiting the network so typing during the request survives.
 	const clearedRevision = clearOwnedComposer(deps, context);
 	if (clearedRevision !== null) queue.recordComposerClear(context.chatId, clearedRevision);
 	const submission = acceptedInputs.enqueue({
@@ -123,7 +121,6 @@ export async function submitQueueRoute(
 		deps.chatState.clearResendExclusions();
 		return 'accepted';
 	} catch (error) {
-		// Awaited so the failure is recorded before finishSubmission decides on restoration.
 		return await settleSubmissionFailure(deps, context, error, {
 			unknownNotice: m.chat_notice_queue_outcome_unconfirmed(),
 			rejectedNotice: (failure) =>
@@ -151,7 +148,6 @@ export async function submitSteerRoute(
 	context: SubmissionContext,
 ): Promise<ConversationSubmissionOutcome> {
 	const transcriptViewId = requireTranscriptView(deps, context.chatId);
-	// The acknowledgement stays bound to the submitting UI across the request.
 	const conversationUi = deps.conversationUi;
 	const chatId = context.chatId;
 	const response = conversationUi.captureExecutionResponse();
@@ -359,7 +355,6 @@ function refreshUnavailableProject(
 	try {
 		void Promise.resolve(deps.onProjectUnavailable?.(target)).catch(() => undefined);
 	} catch {
-		// Availability refresh is ancillary to the definitive submission result.
 	}
 }
 

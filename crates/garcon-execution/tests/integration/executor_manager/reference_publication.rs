@@ -1,5 +1,3 @@
-//! Executor removal against synchronous and durable chat registry publication.
-
 use std::{cell::Cell, path::Path, rc::Rc, time::Duration};
 
 use async_trait::async_trait;

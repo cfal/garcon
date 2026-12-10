@@ -689,7 +689,6 @@ describe("Chromium Tickets interaction", () => {
       const reportedFailures = fixture.browserErrors.filter(
         (error) => error === expectedFailure,
       );
-      // Superseded reads can abort before Chromium emits a resource diagnostic.
       expect(reportedFailures.length).toBeGreaterThan(0);
       expect(reportedFailures.length).toBeLessThanOrEqual(injectedReadFailures);
       for (let index = fixture.browserErrors.length - 1; index >= 0; index--) {

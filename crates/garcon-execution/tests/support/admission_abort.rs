@@ -40,10 +40,6 @@ async fn accepted_receipt() -> (AcceptedExecutionCommand, Rc<CommandLedger>) {
 
 const LINK_DROP: &str = "The connection to the executor dropped before it replied.";
 
-/// How the start fails. After its admission is aborted it reports the abort as
-/// an integration that reads the reason does, or as an executor link that
-/// forwards only the cancellation, or it fails with an unrelated provider
-/// error. A link drop fails it without an abort.
 #[derive(Clone, Copy)]
 enum StartFailure {
     AbortReason,
@@ -143,7 +139,6 @@ async fn initial_input_does_not_read_control_during_the_coordinators_first_poll(
             assert!(execution.owns_execution(CHAT));
             assert_eq!(ports.project_checks.get(), 0);
 
-            // This update completes without giving up the caller's poll.
             let mut control = ports.control_repository.load(CHAT);
             control.pause = Some(QueuePause {
                 id: "pause".into(),

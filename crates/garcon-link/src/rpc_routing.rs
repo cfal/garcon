@@ -1,5 +1,3 @@
-//! Chooses the lane for each RPC method and enforces request and reply sizes.
-
 use std::error::Error;
 
 use garcon_base::domain_error::DomainError;
@@ -209,7 +207,6 @@ mod tests {
                 "{method}"
             );
         }
-        // Unknown file methods retain their old continuity classification but never route.
         assert_eq!(rpc_continuity("files.unknown"), RpcContinuity::Journaled);
     }
 

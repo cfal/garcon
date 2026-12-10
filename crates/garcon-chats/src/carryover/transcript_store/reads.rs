@@ -438,7 +438,6 @@ impl ProjectionBuffer {
                 });
             }
         }
-        // The oldest non-ask is evicted first; asks are the irreducible floor.
         while self.bytes > max_bytes
             && let Some(item) = self.others.pop_front()
         {

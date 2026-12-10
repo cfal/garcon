@@ -1,5 +1,4 @@
 <script lang="ts">
-	// Adapts Git presentation to its host while retaining root-owned workbench state.
 
 	import AlertTriangle from '@lucide/svelte/icons/triangle-alert';
 	import Plus from '@lucide/svelte/icons/plus';

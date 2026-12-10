@@ -1,5 +1,3 @@
-//! Saved search routes.
-
 use std::rc::Rc;
 
 use garcon_base::{

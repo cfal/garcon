@@ -1,10 +1,3 @@
-// Installs the pinned Antigravity CLI used by the scripted-model integration
-// tier and prints its path. The archive comes from Google's public release
-// bucket and is verified against the SHA-512 its release manifest published.
-//
-//   bun scripts/install-antigravity-cli.ts [cache-dir]
-//   export ANTIGRAVITY_BIN="$(bun scripts/install-antigravity-cli.ts)"
-
 import { createHash } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
 import { access, chmod, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
@@ -16,10 +9,7 @@ export const ANTIGRAVITY_CLI_RELEASE = {
   platform: 'linux-x64',
   url: 'https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.13-5999302598852608/linux-x64/cli_linux_x64.tar.gz',
   sha512: '014b37387703acab1f47cd532c8bb60167a6a3537b0f9891de03f1b1ffa9614307bc83c4b2f7551273b0877d722716b0cd9e26782f6b2a50705db4f05e18c68f',
-  // The archive holds exactly this one executable.
   member: 'antigravity',
-  // The extracted executable. agy can replace its own binary, so a cached copy
-  // is trusted only while it still matches.
   binarySha512: 'fe899320c794f68ae843466b8644b210b225a47b55a12995a0e0d1cef66d205fe3888efd011abe57914e8c9391623a1ec729b6abaaf09ebc82ce149747fb5029',
 } as const;
 
@@ -49,13 +39,11 @@ export async function installAntigravityCli(cacheRoot: string, release: CliRelea
   const directory = join(cacheRoot, release.version);
   const binary = join(directory, 'agy');
   if (await Bun.file(binary).exists() && await fileSha512(binary) === release.binarySha512) {
-    // Verified executables are usable even on read-only shared caches.
     await access(binary, constants.X_OK).catch(() => chmod(binary, 0o755));
     return binary;
   }
 
   await mkdir(directory, { recursive: true });
-  // Concurrent cold installs publish only complete, verified binaries by rename.
   const staging = await mkdtemp(join(directory, '.install-'));
   try {
     const archive = join(staging, 'cli.tar.gz');

@@ -29,9 +29,6 @@ import {
 } from '../../support/scripted-pi.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
-// The real pinned Pi CLI runs the whole turn -- spawn, local tool execution, JSONL session
-// persistence -- while the model behind it is a deterministic script. This suite remains the
-// transport-neutral regression contract for the long-lived RPC runtime.
 let environment: ScriptedPiTestEnvironment | undefined;
 
 describe('Pi against a scripted model', () => {
@@ -77,8 +74,6 @@ describe('Pi against a scripted model', () => {
       });
       expectFinished(terminal.type);
 
-      // Session identity must be established before the turn settles; the transcript and the
-      // registry both expose it immediately after.
       const events = fixture.client.eventsSince(cursor);
       const createdIndex = events.findIndex((event) => event.type === 'chat-session-created');
       const terminalIndex = events.findIndex((event) =>
@@ -88,8 +83,6 @@ describe('Pi against a scripted model', () => {
 
       const native = await piNativeSession(fixture, chatId);
       expect(native.agentSessionId.length).toBeGreaterThan(0);
-      // Locked explicitly: findPiSessionFileBySessionId, the transcript index source, and
-      // fork all parse this shape.
       expect(native.path).toMatch(/\/\d{4}-\d{2}-\d{2}T[\d-]+Z_[0-9a-f-]+\.jsonl$/);
       const sessionDir = fixture.executionDirs.home.endsWith('/')
         ? fixture.executionDirs.home
@@ -101,7 +94,6 @@ describe('Pi against a scripted model', () => {
 
   test('publishes a boundary when the pinned Pi CLI automatically compacts', async () => {
     environment?.dispose();
-    // Distinguishes the old turn-prefix cap (half the 8192 reserve) from the model's 8192 output limit.
     environment = startScriptedPiTestEnvironment({ compaction: { keepRecentTokens: 1, reserveTokens: 8192 } });
     const testEnvironment = environment;
     const prompt = marker('COMPACTION_PROMPT');
@@ -219,8 +211,6 @@ describe('Pi against a scripted model', () => {
       expect(result?.isError).toBe(false);
       expect(JSON.stringify(result?.content)).toContain(toolMarker);
 
-      // WS order contract: every chat-messages delivery for the turn precedes its terminal
-      // events.
       const events = fixture.client.eventsSince(cursor);
       const lastMessages = events.map((event, index) => ({ event, index }))
         .filter(({ event }) => event.type === 'chat-messages' && event.chatId === chatId)
@@ -360,7 +350,6 @@ describe('Pi against a scripted model', () => {
       const pi = catalog.agents.find((agent) => agent.id === 'pi');
       if (!pi) throw new Error('Pi agent was not listed in the catalog.');
       expect(pi.models.map((model) => model.value)).toContain(PI_TEST_MODEL);
-      // The catalog derives the capability from the integration facet.
       expect((pi as { supportsSteering?: boolean }).supportsSteering ?? false).toBe(true);
 
       testEnvironment.model.scriptTurn([chatCompletionsText(marker('UNUSED_DEFAULT_REPLY'))]);
@@ -408,14 +397,10 @@ describe('Pi against a scripted model', () => {
   test('generates chat titles through the unchanged single-query path', async () => {
     const testEnvironment = requireEnvironment();
     const title = marker('SCRIPTED_TITLE');
-    // First scripted turn answers the chat's start turn; the second answers the title
-    // single query (runSingleQuery uses --mode text --no-session --no-tools).
     testEnvironment.model.scriptTurn([chatCompletionsText(marker('TITLE_TURN_REPLY'))]);
     testEnvironment.model.scriptTurn([chatCompletionsText(title)]);
 
     await withIntegrationFixture('pi-scripted-title', async (fixture) => {
-      // Explicit target with auto-generation disabled: only the explicit call below runs the
-      // single query, so the scripted turn is consumed deterministically.
       await fixture.client.updateSettings({
         ui: {
           chatTitle: {

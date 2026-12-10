@@ -1,6 +1,3 @@
-//! Chat details: transcript sources and carry-over handoffs, shared with
-//! `contract/chat-details.ts`.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

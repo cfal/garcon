@@ -1,5 +1,3 @@
-//! Git request, response and executor RPC method shapes shared with `contract/git.ts`.
-
 use garcon_js::Number;
 
 use crate::js_safe_u64::JsSafeU64;
@@ -23,7 +21,6 @@ pub use review::*;
 pub use tree::*;
 pub use workbench::*;
 
-/// The limits of a rendered diff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GitDiffLimits {
     pub max_batch_files: usize,
@@ -41,7 +38,6 @@ pub const GIT_DIFF_LIMITS: GitDiffLimits = GitDiffLimits {
     max_line_bytes: 20_000,
 };
 
-/// The limits of a review document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitReviewDocumentLimits {

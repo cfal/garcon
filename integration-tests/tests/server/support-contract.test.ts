@@ -144,7 +144,6 @@ describe('integration support contracts', () => {
       const settledEarly = startup.then(() => {
         throw new Error('Proxy startup accepted an incomplete record.');
       });
-      // The exit check acknowledges a poll of each incomplete file version.
       for (const next of ['', '{"port":', '{"port":43210}', '{"port":43210}\n']) {
         await Promise.race([observed.promise, settledEarly]);
         await writeFile(serverInfoPath, next);
@@ -349,8 +348,6 @@ describe('integration support contracts', () => {
     try {
       expect(resolutionRoots).toEqual([fixture.dirs.root]);
       await access(join(fixture.dirs.home, 'tmp'));
-      // Only the resolver value is audited on dispose, so persisting the overridden static
-      // value must not fail cleanup.
       await writeFile(join(fixture.dirs.root, 'overridden.txt'), 'static-secret-value');
       await fixture.restartGarcon();
       await fixture.crashAndRestartGarcon();
@@ -420,7 +417,6 @@ describe('integration support contracts', () => {
     const root = fixture.dirs.root;
     try {
       expect(fixture.garcon.pid).not.toBeNull();
-      // Every lane's controller runs a managed Local worker; remote lanes add their worker.
       pids = [...new Set([fixture.garcon.pid!, fixture.garcon.localWorkerPid, ...fixture.executionProcessIds])];
       expect(pids).toHaveLength(executionBackend === 'local' ? 2 : 3);
       for (const pid of pids) expect(() => process.kill(pid, 0)).not.toThrow();
@@ -620,7 +616,6 @@ describe('integration support contracts', () => {
       const prompt = JSON.stringify({
         method: 'session/prompt', source: 'synthetic-source', texts: ['Synthetic prompt'], rows: [],
       });
-      // A read that lands inside an append sees the record cut inside a string.
       const torn = prompt.slice(0, prompt.indexOf('Synthetic prompt') + 'Synthetic '.length);
       await writeFile(path, `${initialize}\n${torn}`);
       expect(await antigravityObservations(fixture)).toEqual([JSON.parse(initialize)]);
@@ -820,7 +815,6 @@ describe('integration support contracts', () => {
       exited: new Promise<number>(() => undefined),
     } satisfies BackendReadinessProcess;
 
-    // The OS-assigned port is known only from the readiness line.
     expect(await waitForBackendReady(backend)).toBe('http://127.0.0.1:43123');
   });
 
@@ -982,7 +976,6 @@ describe('integration support contracts', () => {
     await withProxiedConnection(async ({ client, path, delivered }) => {
       const before = path.received.toTarget;
       path.hold();
-      // A link heartbeat crossing the held lane first must not hide the request that follows it.
       const heartbeat = Buffer.alloc(20, 0x89);
       const payload = Buffer.alloc(4096, 0x61);
       client.write(heartbeat);
@@ -1004,7 +997,6 @@ describe('integration support contracts', () => {
       client.write(payload);
       await path.waitForBytes('toTarget', before + HELD_BUFFER_BYTES);
 
-      // Reverse traffic gives an unbounded reader time to pass the cap without a sleep.
       const reverse = Buffer.alloc(8 * 1024 * 1024, 0x62);
       peer.write(reverse);
       expect((await returned.atLeast(reverse.length)).equals(reverse)).toBe(true);
@@ -1493,7 +1485,6 @@ describe('integration support contracts', () => {
     const entered = new Deferred<Request>();
     const settled = new Deferred<void>();
     const readJson = Request.prototype.json;
-    // Observes the real body read so cancellation cannot precede request admission.
     const reading = spyOn(Request.prototype, 'json').mockImplementation(function (this: Request) {
       entered.resolve(this);
       return readJson.call(this).finally(() => { settled.resolve(); });
@@ -1989,7 +1980,6 @@ describe('integration support contracts', () => {
         },
       });
 
-      // Auxiliary traffic is not the next scripted request.
       expect(await (await stream('title')).text()).toContain('Scripted Title');
       expect(releases).toBe(0);
       expect(heldAnswered).toBe(false);
@@ -2310,7 +2300,6 @@ describe('fixture strays', () => {
     test('records the executable of a process whose arguments span lines, never the arguments', async () => {
       const configDir = `/tmp/garcon-stray-${crypto.randomUUID()}`;
       const marker = configDirMarker(configDir);
-      // Stops itself with a shell builtin, so it has no descendants left to carry the marker.
       const child = marked(configDir, ['/bin/sh', '-c', 'kill -STOP $$', 'secret=first\nsecond line']);
       try {
         const [stray] = findFixtureStrays([marker]);
@@ -2480,7 +2469,6 @@ async function withProxiedConnection(run: (connection: ProxiedConnection) => Pro
   const proxy = await tcpLinkProxy(new URL(`ws://127.0.0.1:${(target.address() as AddressInfo).port}/`));
   const client = connect(Number(new URL(proxy.url).port), '127.0.0.1');
   try {
-    // The proxy dials the target when it attaches the client, so an accepted target means a captured path.
     const peer = await accepted.promise;
     const [id] = proxy.activeConnectionIds;
     await run({ client, peer, path: proxy.capture(id!), delivered: collectProxyBytes(peer), returned: collectProxyBytes(client) });
@@ -2587,7 +2575,6 @@ for (const { name, start, path, requestBody } of [
       held.releaseText('synthetic release');
       expect((await response).status).toBe(200);
 
-      // Drives the admitted request's listener after release, even if the client already drained the response.
       (await incoming.promise).signal.dispatchEvent(new Event('abort'));
       expect(request.abortedAt).not.toBeNull();
       fake.assertNoProtocolViolations();

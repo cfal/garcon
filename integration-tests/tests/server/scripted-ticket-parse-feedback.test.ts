@@ -29,7 +29,6 @@ async function environmentFor(agent: 'claude' | 'codex') {
 }
 
 function controlEnvelope(input: string, opener: string): string {
-  // Providers may prepend their own steering guidance to the control content.
   const start = input.indexOf(opener);
   expect(start).toBeGreaterThanOrEqual(0);
   return input.slice(start);

@@ -1708,7 +1708,6 @@ describe('ConversationSlashCommandService', () => {
 			upToOrdinal: 12,
 			transcriptViewId: 'view-2',
 		});
-		// A different fork point is a new request, so it cannot conflict with the stale one.
 		expect(mockForkChat.mock.calls[1]?.[0].clientRequestId).not.toBe(
 			mockForkChat.mock.calls[0]?.[0].clientRequestId,
 		);

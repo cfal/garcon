@@ -1,6 +1,3 @@
-//! Ticket commands and their mutation and read payloads, shared with
-//! `contract/ticket-commands.ts`.
-
 use garcon_js::OptionalNullable;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

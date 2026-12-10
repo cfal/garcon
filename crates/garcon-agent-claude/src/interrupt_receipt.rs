@@ -47,7 +47,6 @@ pub fn handle_claude_interrupt_receipt(
     if steering.cancelled_count > 0 {
         (handlers.flush_deferred_idle)();
     }
-    // The flush can settle this turn before the interrupt acknowledgement is handled.
     let turn_is_current = (session.is_current)(active_turn);
     let protocol = active_turn.protocol.borrow();
     let input_started = protocol.input_started();

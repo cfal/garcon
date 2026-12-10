@@ -1,5 +1,3 @@
-//! The agent CLI update facet: reads update status and starts an update.
-
 use async_trait::async_trait;
 use garcon_contract::agent_cli_update::AgentCliUpdateStatus;
 use serde::{Deserialize, Serialize};

@@ -323,7 +323,6 @@ it.each(['stop', 'idle update', 'reconnect idle snapshot'] as const)(
 			}
 			expect(pendingReply.apply({ status: 'accepted', chatId, turnId: 'turn-1' })).toBe(false);
 			expect(lifecycles.get(chatId)).toBeNull();
-			// The same evidence must not block acceptance of a later request.
 			const next = lifecycles.trackTurnReply(chatId);
 			expect(next.apply({ status: 'accepted', chatId, turnId: 'turn-2' })).toBe(true);
 			next.dispose();
@@ -427,7 +426,6 @@ it.each(['start', 'resume', 'cold-start'] as const)(
 				native: [failedActivity, idle, failedActivity, idle, failedActivity, terminal],
 			},
 			'cold-start': {
-				// Bun's failure fallback republishes idle before deduplicating the terminal.
 				original: [idle, failedActivity, terminal, deleted, idle],
 				native: [idle, failedActivity, terminal, deleted],
 			},

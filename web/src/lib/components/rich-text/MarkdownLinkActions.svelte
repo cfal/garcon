@@ -5,7 +5,6 @@
 	let { children }: { children: Snippet } = $props();
 	let actions = $state.raw<Array<{ element: HTMLElement; render: Snippet }>>([]);
 
-	// Descendant image controls must remain outside the authored anchor.
 	setMarkdownLinkActions((element, render) => {
 		const action = { element, render };
 		untrack(() => {

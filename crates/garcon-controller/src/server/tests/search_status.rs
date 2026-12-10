@@ -51,7 +51,6 @@ fn open_browser_socket(address: SocketAddr) -> BlockingSocket {
     socket
 }
 
-// The blocking handshake runs on the blocking pool so the controller's own thread can answer it.
 async fn attach(address: SocketAddr) -> TcpStream {
     let socket = tokio::task::spawn_blocking(move || open_browser_socket(address))
         .await
@@ -92,7 +91,6 @@ async fn read_search_status(socket: &mut TcpStream) -> TranscriptSearchStatusV1 
     message.status().clone()
 }
 
-// A masked client text frame, as a browser sends it.
 fn client_frame(payload: &[u8]) -> Vec<u8> {
     let key = [1, 2, 3, 4];
     let mut frame = vec![
@@ -112,7 +110,6 @@ fn client_frame(payload: &[u8]) -> Vec<u8> {
     frame
 }
 
-// Awaits `future` while stepping paused time, so a frame that never comes fails instead of hanging.
 async fn within_paused_time<V>(future: impl Future<Output = V>) -> Option<V> {
     tokio::pin!(future);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
@@ -127,7 +124,6 @@ async fn within_paused_time<V>(future: impl Future<Output = V>) -> Option<V> {
     }
 }
 
-// Reports a repeated search status, then checks that the socket still answers a request.
 async fn quiet_window(mut socket: TcpStream) -> (bool, Value) {
     let repeated = tokio::time::timeout(
         Duration::from_secs(5),
@@ -147,7 +143,6 @@ async fn broadcasts_initial_disabled_transcript_search_status_to_browser_sockets
             let mut config = config(root.path());
             config.auth_disabled = true;
 
-            // The blocking handshake keeps the startup timer paused until the socket opens.
             let (address, target) = oneshot::channel();
             let socket = tokio::task::spawn_blocking(move || {
                 open_browser_socket(target.blocking_recv().unwrap())
@@ -221,7 +216,6 @@ async fn start_with_held_database_open(
             };
         }
     }
-    // Keep Tokio's clock from auto-advancing until the first browser is attached.
     let (address, target) = oneshot::channel();
     let browser =
         tokio::task::spawn_blocking(move || open_browser_socket(target.blocking_recv().unwrap()));
@@ -268,8 +262,6 @@ async fn assert_startup_status_order(held_database: Option<HeldDatabase>) {
             for _ in 0..2 {
                 tokio::task::yield_now().await;
             }
-            // Clock steps leave room for I/O turns, so a status published inside the window
-            // reaches its socket before the window's timeout.
             for _ in 0..100 {
                 tokio::time::advance(Duration::from_millis(50)).await;
                 tokio::task::yield_now().await;

@@ -1,5 +1,3 @@
-//! Executor-local GitHub CLI types.
-
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 

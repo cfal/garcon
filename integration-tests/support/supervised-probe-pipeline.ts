@@ -23,7 +23,6 @@ export async function superviseProbePipeline(inputCommand: string[], agentComman
     const outputExited = output.exited.then(() => 'output' as const);
     const stopOrDownstreamExit = Promise.race([stopping.promise, outputExited, agentExited]);
     first = await Promise.race([stopOrDownstreamExit, input.exited.then(() => 'input' as const)]);
-    // Input EOF gives the agent a chance to finish; a dead output relay does not.
     const ended = first === 'input'
       ? await withTimeout(stopOrDownstreamExit, EXIT_GRACE_MS, () => 'Probe agent did not exit after EOF').catch(() => undefined)
       : first;
@@ -51,7 +50,6 @@ export async function superviseProbePipeline(inputCommand: string[], agentComman
   }
   if (first === undefined) return 0;
   const [inputCode = 0, agentCode = 0, outputCode = 0] = codes;
-  // Cleanup signals to the relays are not failures; an agent forced to stop is.
   if (first === 'input' && inputCode !== 0) return inputCode;
   if (first === 'output' && outputCode !== 0) return outputCode;
   return agentCode || (exitedBeforeCleanup[2] ? outputCode : 0) || (exitedBeforeCleanup[0] ? inputCode : 0);

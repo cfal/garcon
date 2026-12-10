@@ -10,7 +10,6 @@ export function readGarconDebugFlag(key: string): boolean {
 		enabled = globalThis.localStorage?.getItem(key) === '1';
 		installStorageListener();
 	} catch {
-		// Debug flags must not affect application behavior when storage is unavailable.
 	}
 	cachedFlags.set(key, enabled);
 	return enabled;

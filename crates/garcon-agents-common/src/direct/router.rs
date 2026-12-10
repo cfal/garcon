@@ -1,6 +1,3 @@
-//! Routes direct requests to a runtime per endpoint, keyed by its fingerprint,
-//! and creates the direct runtime families.
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

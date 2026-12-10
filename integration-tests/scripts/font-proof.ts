@@ -1,4 +1,3 @@
-/** Captures identical synthetic application content with original and generated fonts. */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { expect } from 'playwright/test';
@@ -31,7 +30,6 @@ try {
   cases.settings = cases.ascii;
   cases.editor = cases.ascii;
   await writeFile(join(integration.dirs.project, 'font-proof.ts'), '// Italic comment: café ĀŽ\nconst value = "中文";\n');
-  // Clears unread/read-receipt presentation before either font revision is captured.
   await authenticateChromiumContext(fixture.context, integration);
   for (const path of new Set(Object.values(cases))) {
     await fixture.page.goto(integration.garcon.baseUrl + path);
@@ -53,7 +51,6 @@ try {
             if (new URL(response.url()).pathname.endsWith('.woff2')) fonts.set(new URL(response.url()).pathname.split('/').pop()!, Number(response.headers()['content-length'] ?? 0));
           });
           if (mode !== 'after') {
-            // The original application had no font preloads.
             await page.route(/\/_app\/immutable\/assets\/(?:InterVariable|JetBrainsMono|DepartureMono)[^/]*\.woff2$/, route => route.abort());
             await page.route('**/*.css', async route => {
               const response = await route.fetch();

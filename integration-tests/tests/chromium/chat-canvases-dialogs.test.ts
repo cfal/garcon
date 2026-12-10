@@ -64,7 +64,6 @@ test('suspends every Canvas modal when Chat activates and retains unfinished inp
             .getByLabel('Connection label', { exact: true })
             .fill('Unsubmitted label');
         }
-        // External navigation can activate a retained tab while its modal is open.
         await page
           .locator('[role="tab"][aria-controls*="-panel-chat-view:"]')
           .evaluate((tab) => (tab as HTMLElement).click());

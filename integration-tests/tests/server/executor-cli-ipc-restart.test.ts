@@ -5,8 +5,6 @@ import { backendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { holdOperation, probeBinary } from '../../support/ipc-cli-probe.js';
 
-// The held CLI probes fence stale operations across process replacement.
-// Fresh CLI commands and ticket readback verify that no stale mutation committed.
 const project = 'Synthetic independent replacement';
 type Role = 'controller' | 'executor';
 type Operation = 'read' | 'create';
@@ -51,7 +49,6 @@ for (const executionBackend of backendsForTrace(['remote-controller-dials', 'rem
               : [await direct.release(), await workerRead.release(), await workerCreate.release()];
             const [directOutcome, workerReadOutcome, workerWriteOutcome] = outcomes;
             if (replacement === 'controller') {
-              // The surviving worker rejects the stale controller fence.
               expect(freshDirect.snapshot.controllerInstance).not.toBe(direct.snapshot.controllerInstance);
               expect(freshDirect.snapshot.endpointGeneration).not.toBe(direct.snapshot.endpointGeneration);
               expect(freshWorker.snapshot.endpointGeneration).toBe(workerRead.snapshot.endpointGeneration);
@@ -59,7 +56,6 @@ for (const executionBackend of backendsForTrace(['remote-controller-dials', 'rem
               expect(workerReadOutcome).toMatchObject(controllerRefusal);
               expect(workerWriteOutcome).toMatchObject(controllerRefusal);
             } else {
-              // The unchanged direct client still works after the worker is replaced.
               expect(freshDirect.snapshot.controllerInstance).toBe(direct.snapshot.controllerInstance);
               expect(freshDirect.snapshot.endpointGeneration).toBe(direct.snapshot.endpointGeneration);
               expect(freshWorker.snapshot.endpointGeneration).not.toBe(workerRead.snapshot.endpointGeneration);

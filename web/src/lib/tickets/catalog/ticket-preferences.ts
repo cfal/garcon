@@ -35,7 +35,6 @@ export const browserTicketPreferences: TicketPreferencesPort = {
 		try {
 			globalThis.localStorage.setItem(key, JSON.stringify({ version: 1, ...preferences }));
 		} catch {
-			/* Preferences are optional; drafts have a separate recovery owner. */
 		}
 	},
 };

@@ -1,5 +1,3 @@
-//! The recorded cases of `contract/terminal.ts`.
-
 use garcon_cases::{CaseError, unknown};
 use garcon_contract::terminal::{
     clone_terminal_metadata, parse_terminal_create_request, parse_terminal_create_response,

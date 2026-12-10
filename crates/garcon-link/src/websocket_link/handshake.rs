@@ -36,7 +36,6 @@ fn hellos(state: &ConnectionState) -> Result<(&LinkHello, &LinkHello), SessionEr
 pub(super) fn hex(bytes: &[u8]) -> String {
     let mut hex = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
-        // INFALLIBLE: formatting into String cannot fail.
         write!(hex, "{byte:02x}").expect("writing to a String is infallible");
     }
     hex
@@ -84,9 +83,7 @@ impl WebSocketLink {
             session_id,
             primary_session_id: target.primary_session_id.clone(),
         };
-        // INFALLIBLE: LinkHello consists only of JSON scalars and a fixed type tag.
         let raw = serde_json::to_string(&parsed).expect("the local hello serializes");
-        // INFALLIBLE: the encoder produced JSON.
         let raw = Opaque::parse(&raw).expect("the local hello parses");
         Hello { parsed, raw }
     }
@@ -206,7 +203,6 @@ impl WebSocketLink {
             [peer.raw.as_value(), hello.raw.as_value()]
         };
         let value = json!(["garcon-executor", purpose.as_str(), ordered]);
-        // INFALLIBLE: HMAC accepts a key of any length.
         let mut mac =
             Hmac::new_from_slice(self.options.secret.as_bytes()).expect("HMAC accepts the key");
         mac.update(stringify(&value).as_bytes());

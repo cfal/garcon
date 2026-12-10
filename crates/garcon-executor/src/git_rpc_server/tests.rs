@@ -156,7 +156,6 @@ async fn validates_the_deadline_before_the_operation_and_uses_the_github_detail_
         .await;
 }
 
-// The isolated PATH uses symlinks and a shebang executable for fake gh.
 #[cfg(unix)]
 #[tokio::test]
 async fn serves_github_reads_and_writes_from_the_executor_environment() {

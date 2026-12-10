@@ -1,5 +1,3 @@
-//! The executor process's terminal runtime and the terminal service it exposes.
-
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
@@ -26,7 +24,6 @@ use crate::cancellation::check_cancelled;
 
 use super::terminal_manager::{TerminalManager, TerminalManagerOptions, expired, stopping};
 
-/// Owns terminals for the executor process, not any individual link session.
 pub struct TerminalRuntime {
     id: String,
     options: TerminalManagerOptions,
@@ -209,8 +206,6 @@ impl TerminalService {
             owner: Rc::downgrade(&self.0),
             active: Cell::new(true),
         });
-        // The original checks expiry inline, so an authority that runs out here is detached
-        // before the manager attaches it, not on a later poll.
         let deadline = wrapped.authority.expires_at_ms;
         let remaining =
             deadline.map(|deadline| i128::from(deadline) - i128::from(self.0.clock.now_ms()));

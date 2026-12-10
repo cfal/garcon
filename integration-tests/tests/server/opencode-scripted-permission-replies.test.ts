@@ -120,8 +120,6 @@ describe.skipIf(process.platform !== 'linux')('OpenCode permission replies on th
             expect(await rejectionOf(pending)).toMatchObject(outcomeUnknown);
           } else {
             expect(await pending).toMatchObject({ status: 'accepted' });
-            // A second provider reply could itself return 409. Holding it distinguishes that
-            // from a controller rejection that never sends another request.
             await transport.holdNextResponse(siblingPath, { beforeHeaders: true });
             expect(await rejectionOf(answer(sibling, true))).toMatchObject(notActionable);
           }

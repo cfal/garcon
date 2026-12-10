@@ -1,5 +1,3 @@
-//! The scheduled prompt scheduler: creation, validation, and timed dispatch.
-
 use std::{
     cell::{Cell, RefCell},
     future::Future,
@@ -245,8 +243,6 @@ impl ScheduledPromptScheduler {
         self.stop_jobs();
     }
 
-    /// Runs route work where `drain` awaits it. Dropping the returned handle leaves the
-    /// work running, because an admitted write outlives a disconnected client.
     pub fn spawn_tracked<T: 'static>(
         &self,
         work: impl Future<Output = T> + 'static,
@@ -254,8 +250,6 @@ impl ScheduledPromptScheduler {
         self.tasks.spawn_local(work)
     }
 
-    /// Awaits the callbacks and route work still in flight. The caller stops the timers
-    /// and the listener first, so nothing adds work while it waits.
     pub async fn drain(&self) {
         self.tasks.close();
         self.tasks.wait().await;

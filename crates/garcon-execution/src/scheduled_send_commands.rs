@@ -1,5 +1,3 @@
-//! The scheduled existing-chat path of the queue commands.
-
 mod registered;
 #[cfg(test)]
 mod tests;

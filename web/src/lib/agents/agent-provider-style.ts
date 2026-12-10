@@ -1,9 +1,6 @@
-// Provider identity styling shared by agent pills and usage chart series. Tailwind
-// reads these literal class names from source, so each must stay complete.
 export interface AgentProviderStyle {
 	readonly pillClass: string;
 	readonly leftBorderClass: string;
-	// A solid accent with contrast against the page background in every theme.
 	readonly accentColor: string;
 }
 
@@ -55,7 +52,6 @@ const PROVIDER_STYLES: Readonly<Record<string, AgentProviderStyle>> = {
 	},
 };
 
-/** The provider styling for an agent, or null for agents without a provider identity. */
 export function agentProviderStyle(agentId: string): AgentProviderStyle | null {
 	return Object.hasOwn(PROVIDER_STYLES, agentId) ? PROVIDER_STYLES[agentId]! : null;
 }

@@ -1,6 +1,4 @@
 <script lang="ts">
-	// Owns the singleton conversation runtime, composer, and dialogs while
-	// rendered panels own transcript presentation and scrolling.
 
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import type { ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
@@ -420,7 +418,6 @@
 
 	$effect(() => {
 		const chatId = sessions.selectedChatId;
-		// The selected record may hydrate after the route-selected ID.
 		void sessions.selectedChat;
 		untrack(() => controller.handleChatSwitchIfChanged(chatId));
 	});
@@ -508,7 +505,6 @@
 		void currentPanel()?.scroll.jumpToDomAnchor(anchorId);
 	}
 
-	// Exposes a chat submit function for sibling components (e.g. git review).
 	async function submitToActiveChat(message: string): Promise<boolean> {
 		const chatId = sessions.selectedChatId;
 		if (!chatId || !allowsConversationalActions(chatId)) return false;

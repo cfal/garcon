@@ -1,8 +1,3 @@
-//! Agents such as Antigravity report some failures as a marked message chunk
-//! and then end the turn normally. The chunk counts as a failure only if
-//! nothing follows it before the turn ends; any further output means the
-//! chunk was ordinary text that quoted the marker.
-
 use std::rc::Rc;
 
 use garcon_js::utf16;
@@ -10,14 +5,12 @@ use serde_json::{Map, Value};
 
 use super::event_converter::{acp_content_text, as_object, as_string};
 
-/// What a splitter reads in a message chunk: its text and the failure it reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcpSplitChunk {
     pub text: String,
     pub failure: Option<String>,
 }
 
-/// Splits a message chunk into its text and an in-band failure it reports.
 pub type AcpFailureSplitter = Rc<dyn Fn(&str) -> AcpSplitChunk>;
 
 const TEXT_OUTPUT_UPDATES: [&str; 3] = [
@@ -26,8 +19,6 @@ const TEXT_OUTPUT_UPDATES: [&str; 3] = [
     "agent_thought_chunk",
 ];
 
-/// Text and new calls disprove a candidate failure; progress on a known tool
-/// can arrive after one.
 pub const ACP_NEW_OUTPUT_UPDATES: [&str; 4] = [
     "agent_message_chunk",
     "agent_message",
@@ -50,8 +41,6 @@ fn is_empty_text(content: &Value) -> bool {
     }
 }
 
-/// The update type that new-output checks see: a tool_call_update reports on
-/// an earlier call, except when it is the first frame of a call.
 pub fn acp_output_update_type(
     update: &Map<String, Value>,
     is_known_call: impl Fn(&str) -> bool,
@@ -66,7 +55,6 @@ pub fn acp_output_update_type(
     if update_type != "tool_call_update" {
         return Some(update_type.to_owned());
     }
-    // Without a call id the update reports on an earlier call as well.
     let earlier_call = match update.get("toolCallId").and_then(as_string) {
         None | Some("") => true,
         Some(tool_call_id) => is_known_call(tool_call_id),
@@ -94,7 +82,6 @@ impl AcpInBandFailure {
         }
     }
 
-    /// Returns held-back text that turned out to be ordinary output, or ''.
     pub fn continue_on(&mut self, update_type: Option<&str>) -> String {
         let Some((_, text)) = self.pending.as_ref() else {
             return String::new();
@@ -107,10 +94,8 @@ impl AcpInBandFailure {
         text
     }
 
-    /// Returns the chunk's text to publish now; a candidate failure is held back.
     pub fn offer(&mut self, chunk: &str) -> String {
         let split = (self.split)(chunk);
-        // An empty failure is no failure.
         if let Some(failure) = split.failure.filter(|failure| !failure.is_empty()) {
             let held = utf16::slice(chunk, utf16::len(&split.text) as isize, None).to_owned();
             self.pending = Some((failure, held));

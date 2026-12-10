@@ -1,5 +1,3 @@
-//! The Factory model catalog.
-
 use std::{
     cell::{Cell, RefCell},
     process::Stdio,
@@ -128,19 +126,15 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
     status.code().unwrap_or(1)
 }
 
-static MODEL: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the static pattern is the original's literal regexp.
-    Regex::new(r"^\s{2}(\S+)\s{2,}(.+?)\s*$").expect("model listing pattern")
-});
+static MODEL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s{2}(\S+)\s{2,}(.+?)\s*$").expect("model listing pattern"));
 static DETAILS: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the static pattern is the original's literal regexp.
     Regex::new(
         r"^\s{2}- (.+?): supports reasoning: (Yes|No); supported: \[(.*?)\]; default: (.+)\s*$",
     )
     .expect("model details pattern")
 });
 static DEFAULT_TAG: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the static pattern is the original's literal regexp.
     Regex::with_flags(
         r"\(default\)\s*$",
         Flags {
@@ -151,7 +145,6 @@ static DEFAULT_TAG: LazyLock<Regex> = LazyLock::new(|| {
     .expect("model default pattern")
 });
 static LABEL_DEFAULT_TAG: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the static pattern is the original's literal regexp.
     Regex::with_flags(
         r"\s+\(default\)\s*$",
         Flags {
@@ -328,7 +321,6 @@ impl FactoryModelCatalogService {
         let running = shared_probe(&self.0.probes, &id.to_string(), || {
             async move {
                 let catalog = load_factory_model_catalog(&state.config).await;
-                // Even an immediate spawn refusal publishes after the caller installs its probe.
                 microtask_hop().await;
                 state
                     .cached

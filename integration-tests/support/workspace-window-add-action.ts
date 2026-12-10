@@ -37,7 +37,6 @@ export function interactWithWorkspaceWindowAddAction({
         (element.getAttribute('aria-label') || element.textContent?.trim()) === expectedLabel,
     );
   const action = inlineAction ?? menuAction;
-  // Views that live in a titlebar group menu rather than in the add menu itself.
   const viewGroup = ({
     'Open Workbench': 'git-views',
     'Open History': 'git-views',

@@ -1,10 +1,3 @@
-//! Supervises the controller-managed Local worker (ADR-037): a
-//! `garcon-executor --managed-local` child that dials the controller's
-//! loopback link. Startup waits for a ready Local before the listener binds.
-//! An unexpected exit settles Local at once and respawns with backoff until a
-//! crash limit. Shutdown confirms the child's exit before the workspace lease
-//! is released, and a child whose exit cannot be confirmed keeps the lease.
-
 use std::{
     cell::Cell,
     error::Error,
@@ -47,11 +40,8 @@ const EXECUTOR_FILE_NAME: &str = if cfg!(windows) {
 
 #[derive(Clone, Copy)]
 pub(crate) struct SupervisionTimings {
-    /// Bounds the first launch, from spawn to a ready Local.
     pub(crate) ready_timeout: Duration,
-    /// A worker that stayed ready this long before it exited resets the crash count.
     pub(crate) healthy_after: Duration,
-    /// Delays before respawning after consecutive crashes; one more crash stops respawning.
     pub(crate) respawn_delays: [Duration; 4],
     pub(crate) stop_grace: Duration,
     pub(crate) kill_grace: Duration,
@@ -74,13 +64,10 @@ pub(crate) const SUPERVISION: SupervisionTimings = SupervisionTimings {
 #[derive(Default)]
 pub(crate) struct LocalExecutorTestHooks {
     pub timings: Option<SupervisionTimings>,
-    /// Makes every shutdown wait for the child unconfirmed.
     pub hold_reap: bool,
-    /// Receives each spawned child's process ID.
     pub spawned: Option<tokio::sync::mpsc::UnboundedSender<u32>>,
 }
 
-/// The child's exit is unproven, so the workspace lease stays held (ADR-035).
 #[derive(Debug, thiserror::Error)]
 #[error("The Local executor's exit could not be confirmed{}; the workspace lease is kept", .pid.map(|pid| format!(" (process {pid})")).unwrap_or_default())]
 pub(super) struct LocalExecutorNotReaped {
@@ -101,7 +88,6 @@ struct Running {
 
 impl Drop for LocalExecutorSupervisor {
     fn drop(&mut self) {
-        // The task terminates and reaps its child; an unconfirmed child keeps the lease.
         if let Some(running) = &self.running {
             running.stop.cancel();
         }
@@ -109,7 +95,6 @@ impl Drop for LocalExecutorSupervisor {
 }
 
 impl LocalExecutorSupervisor {
-    /// Resolves the worker binary and binds the loopback link the worker dials.
     pub(super) async fn bind(
         config: &ServerConfig,
         #[cfg(test)] hooks: LocalExecutorTestHooks,
@@ -166,8 +151,6 @@ impl LocalExecutorSupervisor {
         self.link.clone()
     }
 
-    /// Starts the worker and waits until Local is ready, then supervises it.
-    /// A failed launch leaves the child for [`Self::stop`] to reap.
     pub(super) async fn launch(
         &mut self,
         manager: &Rc<ExecutorManager>,
@@ -185,12 +168,10 @@ impl LocalExecutorSupervisor {
         Ok(())
     }
 
-    /// Closes the link, stops the worker in order and confirms its exit.
     pub(super) async fn stop(mut self) -> Result<(), Box<dyn Error>> {
         self.link.dispose().await;
         if let Some(Running { stop, task }) = self.running.take() {
             stop.cancel();
-            // A panicked task dropped its child, which kept the lease.
             task.await
                 .map_err(|_| LocalExecutorNotReaped { pid: None })??;
         }
@@ -262,7 +243,6 @@ impl Launcher {
             lease,
         };
         if let Err(error) = worker.bootstrap(&self.url, &self.secret).await {
-            // The exit of a child that cannot take its line is observed like any other.
             self.logger.warn(&format!(
                 "Cannot hand the link to the Local executor: {error}"
             ));
@@ -302,7 +282,6 @@ impl Launcher {
         }
     }
 
-    /// Ends input, asks the worker to stop, then kills it after the grace.
     async fn terminate(&self, mut worker: WorkerProcess) -> Result<(), LocalExecutorNotReaped> {
         drop(worker.stdin.take());
         worker.request_stop();
@@ -337,8 +316,6 @@ impl Launcher {
     }
 }
 
-/// Keeps terminal Ctrl-C away from the worker, so the controller drains Local
-/// turns before it stops the worker.
 fn isolate(command: &mut Command) {
     #[cfg(unix)]
     command.process_group(0);
@@ -348,13 +325,9 @@ fn isolate(command: &mut Command) {
     stop_with_controller(command);
 }
 
-/// A new process group also turns Ctrl-C off in the worker.
 #[cfg(windows)]
 const WORKER_CREATION_FLAGS: u32 = windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
 
-/// Backs up the end-of-input watcher: the worker gets `SIGTERM`, which runs
-/// its orderly shutdown, when the spawning thread exits. The controller
-/// spawns from its server thread, which lives as long as the process.
 #[cfg(target_os = "linux")]
 fn stop_with_controller(command: &mut Command) {
     let controller = libc::pid_t::try_from(std::process::id()).unwrap_or(0);
@@ -373,8 +346,6 @@ fn stop_with_controller(command: &mut Command) {
     }
 }
 
-/// One worker process. Until its exit is confirmed, dropping it keeps the
-/// workspace lease for the rest of the controller's process.
 struct WorkerProcess {
     child: Child,
     stdin: Option<ChildStdin>,
@@ -385,7 +356,6 @@ struct WorkerProcess {
 impl Drop for WorkerProcess {
     fn drop(&mut self) {
         if !self.exited {
-            // Dropping stdin still ends the worker's input, so it stops in order.
             std::mem::forget(self.lease.clone());
         }
     }
@@ -451,8 +421,6 @@ fn describe_exit(status: &io::Result<ExitStatus>) -> String {
     }
 }
 
-/// The delay before the next launch after `crashes` consecutive crashes, or
-/// `None` once the crash limit is reached.
 fn respawn_delay(timings: &SupervisionTimings, crashes: usize) -> Option<Duration> {
     match crashes {
         0 => Some(Duration::ZERO),
@@ -460,7 +428,6 @@ fn respawn_delay(timings: &SupervisionTimings, crashes: usize) -> Option<Duratio
     }
 }
 
-/// Whether the current worker stayed ready long enough to count as healthy.
 #[derive(Default)]
 struct Health {
     ready_since: Cell<Option<Instant>>,
@@ -495,8 +462,6 @@ impl Health {
     }
 }
 
-/// Watches the current worker. Each exit is settled with the manager before
-/// the replacement is spawned, so a report can never reach a newer worker.
 struct Supervision {
     launcher: Rc<Launcher>,
     manager: Rc<ExecutorManager>,
@@ -552,7 +517,6 @@ impl Supervision {
                         describe_exit(&status)
                     );
                     if status.is_err() {
-                        // An unconfirmed child must not overlap a replacement.
                         self.manager.local_worker_exited(&reason);
                         self.launcher.logger.error(&reason);
                         return Err(LocalExecutorNotReaped {

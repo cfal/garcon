@@ -7,10 +7,6 @@ import { resolvePlaceholders } from '../placeholders.js';
 import type { ScenarioStep } from '../scenario.js';
 import { firstDifference } from '../wildcard.js';
 
-// A controller stand-in for the WebSocket capture: `/ws-accept` upgrades,
-// answers, and closes; `/ws-keep` upgrades and answers, including the
-// operational notices triggered by the activation endpoint; `/ws-twice`
-// answers the same request twice, the second time after `?delay=` ms.
 function standIn(reload?: (socket: Bun.ServerWebSocket<string>) => void): StartedServer {
   const activationSocketClosed = Promise.withResolvers<void>();
   const listener = Bun.serve({
@@ -75,7 +71,6 @@ function standIn(reload?: (socket: Bun.ServerWebSocket<string>) => void): Starte
   };
 }
 
-// What a step records, and what the recording holds after normalization.
 async function capture(step: ScenarioStep, reload?: Parameters<typeof standIn>[0], witness?: (evidence: ReloadCaptureEvidence) => void) {
   const server = standIn(reload);
   try {
@@ -94,20 +89,17 @@ describe('captureStep on a WebSocket step', () => {
       opened: false,
       protocol: '',
       frames: [],
-      // The client's close code and reason for a refused upgrade are its own invention.
       close: null,
       refusal: { status: 401, contentType: 'text/plain', body: 'Sign in first' },
     });
   });
 
   test('records the replies and the close code of a connection the server accepted and closed', async () => {
-    // The server closes long before the step's quiet time ends.
     const { raw, recorded } = await capture({
       name: 'accepted',
       ws: { path: '/ws-accept', auth: 'none', send: [{ type: 'ws-ping', clientRequestId: 'r1' }], quietMs: 5_000 },
     });
     expect(raw.opened).toBe(true);
-    // The raw HTTP request is repeated only for a refused upgrade.
     expect(raw.refusal).toBeNull();
     expect(raw.frames).toEqual([{ type: 'ws-pong', clientRequestId: 'r1' }]);
     expect(raw.close).toEqual({ code: 4001, reason: 'answered' });

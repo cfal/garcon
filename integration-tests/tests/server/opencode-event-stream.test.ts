@@ -35,10 +35,6 @@ import {
 import { droppedTranscriptSinkWarnings } from '../../support/transcript-sink-warnings.js';
 import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 
-// Locks the 119ecb4f transport contracts against the real pinned binary through the
-// supervisor's reverse proxy: readiness waits for the connected frame and a transient event
-// echo, a genuine socket reset fails the active turn before any reconnect, late provider events
-// cannot leak under the retired turn, and the replacement global stream recovers.
 let environment: ScriptedOpenCodeTestEnvironment | undefined;
 
 describe.skipIf(process.platform !== 'linux')('OpenCode global event stream through a real proxy', () => {
@@ -58,8 +54,6 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
 
     await withIntegrationFixture('opencode-held-connected-frame', async (fixture) => {
       const controller = OpenCodeTransportController.forFixture(fixture);
-      // Starting model discovery boots the pinned server and proxy without opening the
-      // global event stream, so the hold can be armed deterministically.
       await fixture.client.listAgentCatalog();
       await controller.holdNextConnectedFrame();
 
@@ -136,7 +130,6 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
         .then(() => 'reconnect' as const);
 
       await controller.resetGlobalConnection(activeConnection);
-      // A silent SDK-owned retry would open the second connection before failing the turn.
       expect(await Promise.race([terminalWinner, reconnectWinner])).toBe('terminal');
       const terminal = await terminalPromise;
       expect(terminal.type).toBe('agent-run-failed');
@@ -147,11 +140,8 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
         && event.turnId === turn.turnId);
       expect(terminalIndex).toBeGreaterThanOrEqual(0);
 
-      // Garcon's outer retry owns the replacement stream.
       await controller.waitForGlobalConnectionCount(2);
 
-      // The successor is admitted while the retired provider request remains held. Garcon
-      // must quiesce that provider run before submitting the next prompt.
       testEnvironment.model.scriptTurn([chatCompletionsText(successorReply)]);
       const successorCursor = fixture.client.markEvents();
       const successor = await fixture.client.runChat(scriptedOpenCodeRunRequest({
@@ -165,10 +155,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
         marker: successorReply,
         afterIndex: successorCursor,
       });
-      // The successor response proves that OpenCode cancelled the held request and started a
-      // new one. Releasing earlier lets the retired response beat the provider abort.
       held.release();
-      // The successor terminal is a stream-order barrier after the provider's late completion.
       expect(fixture.client.eventsSince(cursor).slice(terminalIndex + 1).some((event) =>
         event.type === 'chat-messages'
         && event.chatId === chatId
@@ -282,7 +269,6 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
 
       const sharedConnection = await controller.activeGlobalConnectionId();
       if (fixture.client.executorId !== 'local') {
-        // Local discovery must not overwrite the worker proxy's observations or directives.
         await fixture.client.get('/api/v1/models?executorId=local');
         expect(readOpenCodeSessionCount(openCodePaths(fixture.dirs, 'remote-controller').database)).toBe(0);
         expect(readOpenCodeSessionCount(openCodePaths(fixture.executionDirs).database)).toBe(1);
@@ -421,7 +407,6 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
 
       const database = new Database(ledger);
       try {
-        // Fails roll-forward only after the controller has durably decided the handoff.
         database.exec(`CREATE TRIGGER hold_handoff_boundary BEFORE INSERT ON transcript_rows
           WHEN NEW.kind = 'agent-switch' BEGIN SELECT RAISE(ABORT, 'Synthetic handoff boundary failure'); END;`);
       } finally {

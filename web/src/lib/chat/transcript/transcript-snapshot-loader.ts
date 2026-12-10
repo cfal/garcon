@@ -258,7 +258,6 @@ export class TranscriptSnapshotLoader {
 						? demand.page.transcriptViewId
 						: demand.pages[0]?.transcriptViewId;
 				}
-				// Independent snapshot owners must not restore a view replaced in the shared cache.
 				if (cachedView && cachedView !== cachedViewAtStart && cachedView !== responseView) {
 					this.host.abortSnapshotLoad(epoch);
 					if (this.installCachedSnapshot(chatId) === 'applied') return this.host.chatMessages;

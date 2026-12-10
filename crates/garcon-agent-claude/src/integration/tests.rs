@@ -576,7 +576,6 @@ printf ' synthetic answer \n'
     }).await;
 }
 
-// Runs in a process of its own because it replaces the temporary directory.
 #[cfg(target_os = "linux")]
 #[test]
 fn cancelled_single_query_does_not_create_a_working_directory() {
@@ -600,7 +599,6 @@ fn cancelled_single_query_does_not_create_a_working_directory() {
         let root = tempfile::tempdir().unwrap();
         let tmp = root.path().join("tmp");
         fs::create_dir(&tmp).unwrap();
-        // module_path!() starts with the crate name, which test names omit.
         let (_, module) = module_path!().split_once("::").unwrap();
         let test = format!("{module}::cancelled_single_query_does_not_create_a_working_directory");
         let output = Command::new(std::env::current_exe().unwrap())
@@ -623,7 +621,6 @@ fn cancelled_single_query_does_not_create_a_working_directory() {
         return;
     };
 
-    // Observes creation even if the cancelled operation has already cleaned up.
     // SAFETY: inotify_init1 takes only flags.
     let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
     assert!(fd >= 0, "{}", io::Error::last_os_error());

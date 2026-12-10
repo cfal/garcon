@@ -80,7 +80,6 @@ describe('transcript search v9 availability', () => {
       `).get(chatId, view)!.n;
       let current: Awaited<ReturnType<typeof client.getMessages>>;
       try {
-        // The old acknowledgement stays readable while the new view's writer is held.
         db.exec('PRAGMA busy_timeout = 3000; BEGIN IMMEDIATE');
         expect(state()).toEqual({ view: old.transcriptViewId, status: 'indexed', indexed: old.lastOrdinal, target: old.lastOrdinal });
         expect(count(old.transcriptViewId)).toBeGreaterThan(0);
@@ -90,7 +89,7 @@ describe('transcript search v9 availability', () => {
         current = await client.getMessages(chatId);
         expect(current.transcriptViewId).not.toBe(old.transcriptViewId);
         expect(current.messages).toEqual([]);
-        expect(current.lastOrdinal).toBe(1); // Clear retains the non-searchable session row.
+        expect(current.lastOrdinal).toBe(1);
         const pending = await client.searchChats(query);
         expect(pending.results).toEqual([]);
         expect(pending.index).toMatchObject({
@@ -98,7 +97,6 @@ describe('transcript search v9 availability', () => {
         });
 
         const quotedView = db.query<{ literal: string }, [string]>('SELECT quote(?) AS literal').get(current.transcriptViewId)!.literal;
-        // Reject completion, but not the worker's durable failure write for that view.
         db.exec(`CREATE TRIGGER reject_empty_view_finish BEFORE UPDATE OF status ON search_chat_state
           WHEN NEW.transcript_view_id = ${quotedView} AND NEW.status = 'indexed'
           BEGIN SELECT RAISE(ABORT, 'synthetic empty view completion failure'); END;
@@ -109,7 +107,6 @@ describe('transcript search v9 availability', () => {
           view: current.transcriptViewId, status: 'failed', indexed: current.lastOrdinal, target: current.lastOrdinal,
         });
         expect(count(current.transcriptViewId)).toBe(0);
-        // Remove the fault before a search reader can reopen and reject the extra trigger.
         db.exec('DROP TRIGGER reject_empty_view_finish');
         const failed = await client.waitForChatSearch(query, ({ index }) => index.failedChatCount === 1);
         expect(failed.results).toEqual([]);
@@ -172,7 +169,6 @@ describe('transcript search v9 availability', () => {
       `).get(chatId, view)!.n;
       let currentView: string;
       try {
-        // Holds the index writer, not the ledger writer or the read-only search worker.
         db.exec('PRAGMA busy_timeout = 3000; BEGIN IMMEDIATE');
         const oldChunks = count(before.transcriptViewId);
         expect(oldChunks).toBeGreaterThan(0);
@@ -234,12 +230,9 @@ describe('transcript search v9 availability', () => {
             throw new Error('The fixture registry does not contain the chat to remove.');
           }
           delete registry.sessions[absent];
-          // Leaves a genuinely indexed orphan without using the live delete notification.
           await writeFile(path, `${JSON.stringify(registry)}\n`);
           expect(readIndexedState(derivedPath)).toEqual(indexed);
         },
-        // The startup prune runs in the background. Attach the browser after
-        // it finishes so the trace starts at the same search state on both stacks.
         beforeConnect: async (replacement) => {
           await replacement.waitForSearchPhase(['ready'], { timeoutMs: 10_000 });
         },
@@ -260,7 +253,6 @@ describe('transcript search v9 availability', () => {
       const { client } = fixture;
       const afterIndex = client.markEvents();
       const { settings } = await client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
-      // The settings snapshot broadcasts independently of the HTTP response.
       await client.waitForEvent((event): event is SettingsChangedMessage =>
         event.type === 'settings-changed' && event.settings.version === settings.version
           && event.settings.features.transcriptSearch.enabled,
@@ -337,7 +329,6 @@ describe('transcript search v9 availability', () => {
         expect(found.results.map((entry) => entry.chatId)).toEqual([...corpus.denseChatIds]);
       }
 
-      // This covers public recovery, not the worker-only retirement schedule.
       const { client } = fixture;
       const pid = fixture.garcon.pid;
       expect(pid).not.toBeNull();

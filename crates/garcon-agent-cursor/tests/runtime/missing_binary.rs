@@ -1,8 +1,3 @@
-//! Checks the auth status, models, and warnings for an unavailable Cursor CLI.
-//! A PATH entry without the execute bit needs
-//! the PATH of a running process, which no test can change for another, so
-//! this test starts a copy of itself on that PATH to make the same launches.
-
 #![cfg(unix)]
 
 use std::{cell::RefCell, ffi::OsStr, os::unix::fs::PermissionsExt, rc::Rc};
@@ -20,9 +15,7 @@ use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::{fs, process::Command, task::LocalSet};
 
-// The name is nowhere on the PATH of a test machine.
 const MISSING_NAME: &str = "garcon-cursor-missing-3b8d51";
-// Marks the copy of this test that runs on the PATH holding the candidate.
 const UNLAUNCHABLE: &str = "GARCON_CURSOR_UNLAUNCHABLE";
 const REPORT: &str = "GARCON_CURSOR_UNLAUNCHABLE_OUTCOME ";
 const TEST: &str =
@@ -91,7 +84,6 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
             let not_found = format!("Executable not found in $PATH: \"{MISSING_NAME}\"");
             assert_eq!(actual, unavailable(&not_found));
 
-            // PATH discovery ignores candidates without the execute bit.
             let candidate = directory.path().join("cursor-agent");
             fs::write(&candidate, "#!/bin/sh\n").await.unwrap();
             fs::set_permissions(&candidate, std::fs::Permissions::from_mode(0o644))

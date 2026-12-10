@@ -141,7 +141,6 @@ impl CodexSourceThreadSettings {
     }
 
     pub(super) async fn wait_for_configuration(&self) {
-        // A queued reservation exists before its update task can lock the delivery lane.
         while self.has_pending_configuration() {
             self.0.configuration_settled.notified().await;
         }
@@ -190,7 +189,6 @@ impl CodexSourceThreadSettings {
                     None,
                 )));
             }
-            // Records explicit intent before a confirmation can arrive ahead of the RPC response.
             if target.effort.is_some() {
                 state.provider_owns_effort = false;
             }

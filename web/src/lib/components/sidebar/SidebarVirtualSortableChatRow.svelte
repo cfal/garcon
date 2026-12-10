@@ -37,8 +37,6 @@
 		isMultiSelectMode?: boolean;
 		isMultiSelected?: boolean;
 		displayOptions: SidebarDisplayOptions;
-		// The row can always be dragged to workspace windows when dragEnabled;
-		// reorderEnabled additionally allows it as a sidebar reorder target.
 		dragEnabled?: boolean;
 		reorderEnabled?: boolean;
 		isDragging?: boolean;

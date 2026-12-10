@@ -220,9 +220,6 @@ impl Stage {
             }
         };
 
-        // A reserved staging checkout has no other pins. There is no yield from
-        // reservation through submission; after submission the tracked task owns
-        // the writer independently of this requester.
         let store = store.clone();
         let view = self.view.view_id.clone();
         let job = tokio::task::spawn_blocking(move || {

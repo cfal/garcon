@@ -47,7 +47,6 @@ function loadResponse(
 	};
 }
 
-/** Seams matching the production transport ports. */
 type LoadPort = (
 	chatId: string,
 	expectedTranscriptViewId?: string,
@@ -319,8 +318,6 @@ describe('ChatPreambleSelectionController', () => {
 		let reconciledOnce = false;
 		const load = vi.fn(async () => {
 			if (failReconcile) throw new Error('reconciliation unavailable');
-			// Until reconciliation succeeds, the server keeps reporting the
-			// original saved state; afterwards it reflects the committed one.
 			if (!reconciledOnce) return loadResponse([], 0);
 			return loadResponse([ID_A], 1);
 		});
@@ -331,10 +328,8 @@ describe('ChatPreambleSelectionController', () => {
 		await expect(controller.save()).resolves.toBe(false);
 		expect(controller.status).toBe('refresh-required');
 		expect(controller.canSave).toBe(false);
-		// A dirty draft is preserved through the refresh-gated state.
 		expect(controller.draftIds).toEqual([ID_A]);
 
-		// Reconciliation still failing keeps the gate closed.
 		failReconcile = true;
 		await expect(controller.refreshBase()).resolves.toBe(false);
 		expect(controller.status).toBe('refresh-required');
@@ -360,8 +355,6 @@ describe('ChatPreambleSelectionController', () => {
 		await expect(controller.refreshBase()).resolves.toBe(true);
 		expect(controller.status).toBe('ready');
 		expect(controller.baseRevision).toBe(1);
-		// The pending identity from the ambiguous attempt is cleared by the
-		// reconciled base; a new edit saves against the reconciled revision.
 		controller.add(ID_B);
 		await expect(controller.save()).resolves.toBe(true);
 		expect(save.mock.calls[1]![0].expectedRevision).toBe(1);
@@ -381,7 +374,6 @@ describe('ChatPreambleSelectionController', () => {
 		expect(controller.status).toBe('ready');
 		expect(controller.error).toBeNull();
 		expect(controller.conflict).toEqual({ revision: 0 });
-		// Refresh preserves the dirty draft while rebasing the revision.
 		await expect(controller.refreshBase()).resolves.toBe(true);
 		expect(controller.draftIds).toEqual([ID_A]);
 		expect(controller.dirty).toBe(true);

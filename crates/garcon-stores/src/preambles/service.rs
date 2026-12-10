@@ -242,7 +242,6 @@ async fn resolve_rules(
         let rule = rule.clone();
         let send = send.clone();
         pending += 1;
-        // Promise.all rejects immediately without cancelling sibling inspections.
         spawn_started(async move {
             let result = resolve_project_path(&*inspect, rule.project_path, rule.executor_id).await;
             let _ = send.send((index, result));

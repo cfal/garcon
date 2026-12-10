@@ -1,5 +1,3 @@
-//! The controller's pull-request review domain.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;

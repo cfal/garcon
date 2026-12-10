@@ -255,7 +255,6 @@ export class ConversationFeedAnnouncerState {
 		}
 		if (!input.isLiveWindow) {
 			this.#rememberLineages(tailRows, input.floatingPermissionOccurrences);
-			// Detached mutation metadata carries message types but no command content.
 			const responseUpdatedOutsideWindow = Object.entries(
 				input.mutationClock.lastResponseRevisionByMessageType,
 			).some(
@@ -284,7 +283,6 @@ export class ConversationFeedAnnouncerState {
 		let lastKnownIndex = priorTailRowId ? tailRows.findIndex((row) => row.id === priorTailRowId) : -1;
 		if (lastKnownIndex < 0) lastKnownIndex = tailRows.findLastIndex((row) => priorRowIds.has(row.id));
 		const candidatesById = new Map<string, ChatDisplayRow>();
-		// Appends are announced before streamed revisions. Without overlap, only the last row is announced.
 		for (const row of tailRows.slice(lastKnownIndex < 0 ? -1 : lastKnownIndex + 1)) {
 			candidatesById.set(row.id, row);
 		}

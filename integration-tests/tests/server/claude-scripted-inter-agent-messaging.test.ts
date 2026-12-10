@@ -54,7 +54,6 @@ describe('scripted Claude inter-agent messaging', () => {
             command: `touch "${startedPath}"; while [ ! -f "${releasePath}" ]; do sleep 0.05; done`,
           }),
         ]);
-        // The independent delivery and the source tail otherwise race for the next ordinal.
         testEnvironment.model.scriptTurn([claudeText(command), claudeText(sourceReply)], {
           holdBlock: { index: 1, until: sourceTail.promise },
         });

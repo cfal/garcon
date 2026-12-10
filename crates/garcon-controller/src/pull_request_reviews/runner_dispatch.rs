@@ -32,7 +32,6 @@ impl RunDispatch {
         }
     }
 
-    /// Returns true only for the caller responsible for scheduling a pass.
     pub fn request(&self) -> bool {
         !self.pending.replace(true)
     }
@@ -75,7 +74,6 @@ impl RunDispatch {
                 break;
             };
             let id = candidate.id;
-            // Retry outside the current pass. A failed allocation owns no DB state.
             let chat = match allocate() {
                 Ok(chat) => chat,
                 Err(error) => {

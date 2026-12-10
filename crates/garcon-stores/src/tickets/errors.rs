@@ -60,7 +60,6 @@ pub(crate) fn ticket_conflict(
     ticket: Option<Ticket>,
     comment: Option<TicketComment>,
 ) -> Box<dyn Error> {
-    // INFALLIBLE: only registered ticket error codes are supplied by these callers.
     let code = TicketErrorCode::try_from(code).expect("registered ticket code");
     Box::new(TicketDomainError::new(code, message, ticket, comment))
 }

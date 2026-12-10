@@ -1,7 +1,6 @@
 import type { BrowserContext } from 'playwright';
 import type { TranscriptPage } from '../../contract/chat-view.js';
 
-// Seeds a genuine raw recent window so combined-mode activation must top up its anchor demand.
 export async function seedRecentTranscriptCache(context: BrowserContext, chatId: string, page: TranscriptPage): Promise<void> {
   await context.addInitScript(({ chatId, page }) => {
     if (location.hostname !== '127.0.0.1') return;

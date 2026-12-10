@@ -21,7 +21,6 @@ export class ChatTitleController {
 	}
 
 	noteConfirmation(): void {
-		// Same-value confirmations also supersede older in-flight list snapshots.
 		this.#revision += 1;
 	}
 

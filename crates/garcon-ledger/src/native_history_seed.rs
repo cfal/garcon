@@ -30,7 +30,6 @@ pub struct NativeHistorySeedInput<'a> {
     pub on_rows_read: Option<&'a NativeHistoryProgress<'a>>,
 }
 
-/// Imports the selected binding only; callers decide when that source is eligible.
 pub async fn import_native_history_drafts(
     input: NativeHistorySeedInput<'_>,
 ) -> LedgerResult<Vec<LedgerRowDraft>> {

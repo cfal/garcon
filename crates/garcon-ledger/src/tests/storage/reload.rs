@@ -355,8 +355,6 @@ async fn fixture_with_rows(
     fixture_with_restore_fault(store, rows, content_start_ordinal, false).await
 }
 
-/// Holds a pin for the fixture's synchronous reads; `reload_with` releases it
-/// because staging waits for every other pin to drain.
 async fn fixture_with_restore_fault(
     store: Rc<TranscriptLedgerStore>,
     rows: &[LedgerRowDraft],

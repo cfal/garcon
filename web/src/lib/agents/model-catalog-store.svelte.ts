@@ -63,7 +63,6 @@ export class ModelCatalogStore {
 	) {
 		this.#owner = owner;
 		this.pendingLogins = new PendingAgentLogins(executorId, (agentId, instanceId) => {
-			// Supersedes pre-login discovery without blocking other validated selections.
 			this.#supersedeRefresh();
 			if (this.#loginRefreshInstance !== instanceId) this.#loginAgents.clear();
 			this.#loginAgents.add(agentId);
@@ -231,8 +230,6 @@ export class ModelCatalogStore {
 		return this.agentMetadata[agentId]?.supportedThinkingModes ?? [];
 	}
 
-	// Catalog values identify explicit endpoint choices. Raw persisted names
-	// resolve only within their recorded endpoint or the native catalog.
 	getModelForSelection(
 		agentId: SessionAgentId,
 		model: string,

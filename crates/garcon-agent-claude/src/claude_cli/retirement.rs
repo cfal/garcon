@@ -1,5 +1,3 @@
-//! Releases, purges, aborts and retires session processes, and shuts the runtime down.
-
 use super::*;
 
 impl ClaudeCli {

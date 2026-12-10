@@ -35,7 +35,6 @@ fn launcher_url_allowed(url: &Url, dev_url: Option<&Url>) -> bool {
         (url.scheme(), url.host_str()),
         ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
     ) && url.port().is_none();
-    // Tauri development mode also supports release-profile Rust builds.
     let dev = tauri::is_dev() && dev_url.is_some_and(|dev| dev.origin() == url.origin());
     (local || dev)
         && url.username().is_empty()

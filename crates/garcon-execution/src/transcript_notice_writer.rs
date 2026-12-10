@@ -1,5 +1,3 @@
-//! The ledger must commit the notice and publish it through its subscription.
-
 use garcon_ledger::{contracts::TranscriptViewId, service::TranscriptLedgerService};
 
 pub use garcon_ledger::service::TranscriptNoticeInput;

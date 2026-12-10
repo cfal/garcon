@@ -1,6 +1,3 @@
-//! Workspace lease custody at controller shutdown.
-//! A separate OS process claims the workspace while the outgoing controller lives.
-
 use std::{
     io::{self, Write},
     path::{Path, PathBuf},
@@ -34,9 +31,7 @@ const CLAIMANT: &str = "GARCON_LEDGER_CUSTODY_CLAIMANT";
 const LEDGER: &str = "GARCON_LEDGER_CUSTODY_LEDGER";
 const OUTGOING: &str = "GARCON_LEDGER_CUSTODY_OUTGOING";
 const WAIT: Duration = Duration::from_secs(30);
-/// Outlives the shutdown phases that do not wait for ledger custody.
 const SETTLE: Duration = Duration::from_secs(3);
-/// One activity page. A reader held after it owns an open connection.
 const PAGE_ROWS: usize = 256;
 
 const NOT_DRAINED: &str = "Managed ledger is not physically drained";
@@ -54,7 +49,6 @@ struct Ledger {
 #[derive(Debug)]
 struct Decision {
     disposition: &'static str,
-    /// Descriptors the outgoing controller still holds on its ledger.
     outgoing_ledger: usize,
 }
 
@@ -107,7 +101,6 @@ async fn cancelled_reader(name: &str) {
             .expect("the read-only worker never reached its page hold");
             let live = ledger_descriptors(std::process::id(), &ledger.file);
             assert!(live > writer, "the held reader owns no descriptor");
-            // A disconnected requester drops its future; the worker keeps its connection.
             drop(read);
 
             let mut queued = Box::pin(read_outcome());
@@ -186,7 +179,6 @@ async fn joined_flush_failure(name: &str) {
             let ledger = Ledger::seed(&controller, vec![terminal()]).await;
             controller.chats().registry().flush().await.unwrap();
 
-            // Fails the chat registry's shutdown flush once its write has joined.
             let rename = hold_rename(&ledger.workspace.join("chats.json"), 0);
             let shutdown = tokio::task::spawn_local(controller.shutdown());
             timeout(WAIT, rename.entered)
@@ -255,7 +247,6 @@ async fn refused_close(name: &str) {
                 .join("transcript-ledgers")
                 .join(CHAT)
                 .join("ledger.sqlite");
-            // This process is the successor. The undrained controller must refuse it.
             let held = ledger_descriptors(child.id().unwrap(), &file);
             let refused = matches!(
                 acquire_workspace_lease(&workspace, without_retries()).await,
@@ -278,7 +269,6 @@ async fn refused_close(name: &str) {
             drop(input);
             let exit = timeout(WAIT, child.wait()).await.unwrap().unwrap();
             assert!(exit.success(), "{exit:?}");
-            // The lock directory survives exit; takeover uses the shipping stale-holder rule.
             let lease = acquire_workspace_lease(
                 &workspace,
                 WorkspaceLeaseOptions {
@@ -342,7 +332,6 @@ fn terminal() -> LedgerRowDraft {
     }
 }
 
-/// A terminal row one page older than the newest row.
 fn paged_rows() -> Vec<LedgerRowDraft> {
     let mut rows = vec![terminal()];
     rows.extend((0..PAGE_ROWS).map(|_| LedgerRowDraft {
@@ -363,7 +352,6 @@ fn without_retries() -> WorkspaceLeaseOptions {
     }
 }
 
-/// Rows a successor reads under its own lease.
 fn reopen(file: &Path) -> i64 {
     let db = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     let rows = db
@@ -373,7 +361,6 @@ fn reopen(file: &Path) -> i64 {
     rows
 }
 
-/// Descriptors a process still holds on the directory of `file`.
 fn ledger_descriptors(process: u32, file: &Path) -> usize {
     let directory = file.parent().unwrap();
     std::fs::read_dir(format!("/proc/{process}/fd"))
@@ -404,9 +391,6 @@ async fn next_line<R: tokio::io::AsyncBufRead + Unpin>(
         .unwrap_or_else(|| panic!("EOF at {phase}"))
 }
 
-/// Reads until a line contains `prefix` and returns what follows. The test
-/// harness prints the child's test name without a newline, so the child's
-/// first line does not start at a line boundary.
 async fn line_with<R: tokio::io::AsyncBufRead + Unpin>(
     lines: &mut tokio::io::Lines<R>,
     prefix: &str,
@@ -428,7 +412,6 @@ async fn line_with<R: tokio::io::AsyncBufRead + Unpin>(
     .unwrap_or_else(|_| panic!("timed out before {phase}"))
 }
 
-/// A separate process acquires the workspace lease while this controller lives.
 async fn claim(test: &str, ledger: &Ledger, rows: usize) -> Decision {
     let mut child = Command::new(std::env::current_exe().unwrap())
         .arg("--exact")
@@ -522,8 +505,6 @@ async fn claimant(workspace: &Path) {
     }
 }
 
-/// The undrained outgoing controller. Its refused writer must keep the lease
-/// until this process exits.
 async fn outgoing(root: &Path) {
     let controller = start(root).await;
     Ledger::seed(&controller, vec![terminal()]).await;
@@ -533,7 +514,6 @@ async fn outgoing(root: &Path) {
         .start_commands
         .transcript_store
         .clone();
-    // An unfinalized statement makes SQLite refuse the writer's close.
     let _statement = {
         let _pin = {
             let key = store.capture_chat_key(CHAT).unwrap();

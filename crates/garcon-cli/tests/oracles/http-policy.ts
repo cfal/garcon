@@ -295,7 +295,6 @@ async function handlePolicyRequest(request: Request, ipc?: { role: 'controller' 
       if (mode.endsWith('status-missing')) return Response.json({ error: 'Synthetic missing chat', errorCode: 'SESSION_NOT_FOUND' }, { status: 404 });
       if (mode === 'status-invalid') return Response.json({});
       const limit = Number(url.searchParams.get('limit'));
-      // Catalog lookup changes the owner visible to any subsequent snapshot read.
       const ownerChanged = mode === 'consult-held-catalog' && targetRequests.some(({ path }) => path === '/api/v1/models');
       const tool = mode === 'status-question' ? {
         type: 'ask-user-question-tool-use', timestamp: startedAt, toolId: 'tool-1', questions: [
@@ -858,7 +857,6 @@ try {
   }
   for (mode of ['proxy', 'no-proxy', 'redirect', 'redirect-without-location', 'controller-changed', 'outcome-unknown']) {
     const expected = recorded();
-    // A loopback controller is reached directly whatever the proxy variables say.
     if (mode === 'proxy' && (expected.proxyRequests !== 0 || expected.status !== 0)) {
       throw new Error(`A loopback CLI request used the proxy: ${JSON.stringify(expected)}`);
     }
@@ -876,7 +874,6 @@ try {
         : mode === 'gateway-ticket-default' ? ['ticket', 'create', '--title', 'Synthetic task', '--cwd', root, '--json']
         : ['list', 'agents', '--json'])];
     const expected = recorded();
-    // The executor's loopback gateway is reached directly whatever the proxy variables say.
     if (mode === 'gateway-proxy' && expected.proxyRequests !== 0) {
       throw new Error(`A loopback gateway request used the proxy: ${JSON.stringify(expected)}`);
     }
@@ -1756,7 +1753,6 @@ async function observeMaintenanceDeadline(command: string[], harness: string) {
           ...(generation ? { role: 'controller', endpointGeneration: generation } : {}) });
       case 'PUT /api/v1/app/settings': {
         const { features } = JSON.parse(await request.text());
-        // The response must outlast the ordinary 30-second request deadline.
         await Bun.sleep(31_000);
         return Response.json({ success: true, settings: { ...settings, features } });
       }
@@ -1863,7 +1859,6 @@ async function run(args: string[]) {
       entry.query = clean(entry.query);
       if (entry.body) entry.body = clean(JSON.stringify(JSON.parse(entry.body), sortedBody));
     }
-    // Start and handoff load settings and models concurrently.
     const paths = targetRequests.map((entry) => (entry as { path: string }).path);
     const models = paths.indexOf('/api/v1/models');
     const settings = paths.indexOf('/api/v1/app/settings');

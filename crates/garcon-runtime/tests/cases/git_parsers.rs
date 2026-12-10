@@ -1,5 +1,3 @@
-//! Replays the recorded cases of the pure Git parsers.
-
 use std::cmp::Ordering;
 use std::path::PathBuf;
 

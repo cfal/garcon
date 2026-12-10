@@ -29,9 +29,6 @@ import {
   type ScriptedOpenCodeTestEnvironment,
 } from '../../support/scripted-opencode.js';
 
-// Locks the provider-failure contract against the real binary: OpenCode retries normalized
-// provider failures at most five times, then Garcon turns session.error into one visible error
-// and agent-run-failed, never a false success.
 let environment: ScriptedOpenCodeTestEnvironment | undefined;
 
 describe.skipIf(process.platform !== 'linux')('scripted OpenCode provider failures', () => {
@@ -112,9 +109,6 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode provider failur
     }, withScriptedOpenCode());
   }, 120_000);
 
-  // Locks the process-death contract against the real binary: killing the pinned server
-  // fails the active turn exactly once and the next chat respawns a fresh server at once,
-  // never waiting out the unavailability cooldown.
   test('restarts a killed server process and starts a new chat immediately', async () => {
     const testEnvironment = requireEnvironment();
     const recoveryReply = marker('KILL_RECOVERY_REPLY');
@@ -149,11 +143,6 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode provider failur
       expectSingleFailedTerminal(fixture.client.eventsSince(cursor), chatId, turn.turnId);
       held.release();
 
-      // The wrapper is Garcon's direct child: once every supervised identity is gone,
-      // Garcon has been notified of the death. A start that still lands inside the
-      // death-handling window may fail once against the stale endpoint; the termination
-      // handler disarms the cooldown, so a bounded retry must succeed well before the
-      // 60-second unavailability cooldown could expire.
       await waitForSupervisorExit(supervisors);
 
       testEnvironment.model.scriptTurn([chatCompletionsText(recoveryReply)]);
@@ -190,8 +179,6 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode provider failur
       });
       expect(Date.now() - killedAt).toBeLessThan(30_000);
 
-      // Hermetic fixture: exactly the killed supervisor plus its single
-      // replacement, with the killed turn still owning exactly one terminal.
       const supervisorsAfter = await readExecutionSupervisorStates(fixture);
       expect(supervisorsAfter).toHaveLength(2);
       expect(supervisorsAfter.filter((state) => state.reason === 'provider-exited')).toHaveLength(1);
@@ -242,10 +229,6 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode provider failur
     }, withScriptedOpenCode());
   }, 120_000);
 
-  // OpenCode 1.18.34 continues the prompt loop after an unknown stream finish, so a
-  // clean-close truncated Chat Completions stream is recovered by the next response
-  // instead of ending the turn as an empty success.
-  // https://github.com/anomalyco/opencode/commit/57fa34f23599f65dd1027f9caac31e6c576ce644
   test('continues after a clean-close truncation and completes from the next response', async () => {
     const testEnvironment = requireEnvironment();
     const prompt = marker('TRUNCATION_PROMPT');
@@ -323,13 +306,10 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode provider failur
         marker: reply,
         afterIndex: cursor,
       });
-      // Real OpenCode retried the retryable 500 exactly once before succeeding.
       expect(testEnvironment.model.requestsSince(requestCursor)).toHaveLength(2);
 
       const transcript = await fixture.client.getMessages(chatId);
       expect(userContents(transcript.messages)).toEqual([prompt]);
-      // The upstream retry wait surfaced as one durable titled notice instead
-      // of dead air, and the turn still recovered.
       const retryNotices = messagesOfType(transcript.messages, 'transcript-notice');
       expect(retryNotices).toHaveLength(1);
       expect(retryNotices[0]).toMatchObject({ title: 'Provider retry' });
@@ -346,8 +326,6 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode provider failur
   test('does not let a failed chat disturb a concurrent healthy chat', async () => {
     const testEnvironment = requireEnvironment();
     const healthyReply = marker('HEALTHY_REPLY');
-    // The held first request belongs to the healthy chat; the second request consumes the
-    // 401, so arrival order is deterministic.
     const held = testEnvironment.model.scriptHeldTurn([chatCompletionsText(healthyReply)]);
     scriptOpenCodeRetryExhaustion(testEnvironment.model, {
       kind: 'http-error',

@@ -1,5 +1,3 @@
-//! Snapshots of tracked Antigravity tool calls and their results.
-
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 

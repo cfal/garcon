@@ -1,5 +1,3 @@
-// Tests the stdout protocol handling of the CLI runtime.
-
 use indexmap::IndexMap;
 
 use super::*;
@@ -437,7 +435,6 @@ async fn logs_an_unexpected_process_exit_at_error_severity() {
             &fixture.runtime,
             start_request(SESSION, published.operation("run-exit")),
         );
-        // The process dies from an unrelated fault before the runtime spawns it.
         fixture.fake.exit(137);
         assert_eq!(
             turn.await.unwrap().unwrap_err().to_string(),

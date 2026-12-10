@@ -58,7 +58,6 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
         await page.keyboard.press('Escape');
       }
       await browserExpect(editor).toBeVisible();
-      // Saving waits for the executor's model catalog, which a worker takes several seconds to report.
       await browserExpect(editor.getByRole('button', { name: 'Save Prompt', exact: true })).toBeEnabled({ timeout: 20_000 });
       await capture('desktop-editor');
 

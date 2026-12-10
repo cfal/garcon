@@ -1,6 +1,4 @@
 <script lang="ts">
-	// Renders a permission request inline in the message list. Shows
-	// pending/resolved/cancelled state via ChatEventCard status variants.
 
 	import type {
 		CursorPlanTodoStatus,
@@ -77,15 +75,12 @@
 	);
 	const projectBasePath = $derived(executors.get(executorId)?.projectBasePath ?? '');
 	const isPending = $derived(!terminal && actionable);
-	// An executor known to be away cannot receive an answer, and the request stays pending.
-	// Before the executor list loads, the server still reports an undelivered answer safely.
 	const canAnswer = $derived(isPending && (!executors.hasSnapshot || executors.isReady(executorId)));
 	const isResolved = $derived(terminal?.state === 'resolved');
 	const wasAllowed = $derived(isResolved && terminal?.allowed === true);
 
 	type CardVariant = 'info' | 'success' | 'warning' | 'error' | 'neutral';
 
-	// Maps lifecycle state to ChatEventCard variant for plan-mode rows.
 	const planCardVariant = $derived.by((): CardVariant => {
 		if (isPending) return 'info';
 		if (wasAllowed) return 'success';
@@ -93,7 +88,6 @@
 		return 'neutral';
 	});
 
-	// Maps lifecycle state to ChatEventCard variant for standard permission rows.
 	const permCardVariant = $derived.by((): CardVariant => {
 		if (isPending) return 'warning';
 		if (wasAllowed) return 'success';
@@ -289,7 +283,6 @@
 			{#if isPending}
 				<div class="flex flex-wrap items-center gap-2">
 					{@render executorWaitNotice()}
-					<!-- A new chat can start anywhere, so it does not wait for this chat's executor. -->
 					<button
 						type="button"
 						onclick={() => onExitPlanMode?.(request.permissionOccurrenceId, 'bypass-new', plan)}

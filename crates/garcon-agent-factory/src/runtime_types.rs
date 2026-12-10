@@ -1,5 +1,3 @@
-//! Requests of the Factory runtime: execution, start, and resume.
-
 use std::rc::Rc;
 
 use garcon_agents_common::execution::{

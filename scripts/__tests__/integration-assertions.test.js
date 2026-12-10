@@ -106,7 +106,6 @@ test('rejection helpers preserve exact values and fail on fulfillment', async ()
 });
 
 test('pending rejection assertions leave concurrent pipe readers responsive', async () => {
-  // Reproduces oven-sh/bun#32233 when rejectionOf is replaced with a pending .rejects matcher.
   let asserted = false;
   const expected = Array.from({ length: 34 }, (_, index) => `synthetic-${index}`);
   const commands = expected.map((output) => Bun.$`printf %s ${output}`.quiet());

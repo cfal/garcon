@@ -25,8 +25,6 @@ import {
   type ScriptedPiTestEnvironment,
 } from '../../support/scripted-pi.js';
 
-// Locks Pi's process-kill stop contract. The RPC abort command is deliberately not used because
-// it can restart queued steering as a continuation.
 let environment: ScriptedPiTestEnvironment | undefined;
 
 describe('scripted Pi interrupt lifecycle', () => {
@@ -207,8 +205,6 @@ export default function (pi) {
     }, withScriptedPi());
   }, 120_000);
 
-  // A stop before Pi persists the first turn leaves only the ready-time session identity. The
-  // steering stop suite bootstraps history before testing recovery from a held model response.
 });
 
 function requireEnvironment(): ScriptedPiTestEnvironment {

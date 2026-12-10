@@ -139,8 +139,6 @@ struct RawBody {
     body: String,
 }
 
-// These assertions supply a deliberately old instance, an ill-formed JSON string
-// value, or a path the shipped CLI intentionally cannot address.
 async fn raw_request(
     endpoint: &Endpoint,
     generation: Generation,

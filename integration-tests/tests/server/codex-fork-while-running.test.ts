@@ -67,8 +67,6 @@ describe('Codex fork while a turn is running', () => {
         'assistant-message',
       ]);
 
-      // Every streamed ledger point remains forkable through frozen carryover,
-      // regardless of whether the native rollout has reached it.
       for (const sourcePoint of running.messages.slice(3)) {
         const targetChatId = fixture.newChatId();
         await fixture.client.forkChat({
@@ -84,7 +82,6 @@ describe('Codex fork while a turn is running', () => {
         );
       }
 
-      // Settled history is still forkable at a point while the agent works.
       const pointChatId = fixture.newChatId();
       await fixture.client.forkChat({
         sourceChatId,
@@ -96,9 +93,6 @@ describe('Codex fork while a turn is running', () => {
       expect(pointForked.messages.map((entry) => entry.message))
         .toEqual(settled.messages.slice(0, 1).map((entry) => entry.message));
 
-      // A whole-chat fork branches natively and seeds from the forked session, so its feed
-      // holds what that session holds. The running turn is not in it yet, so the fork shows
-      // settled history rather than rows its own agent has no memory of.
       const sourceAtWholeFork = await fixture.client.getMessages(sourceChatId);
       const wholeChatId = fixture.newChatId();
       await fixture.client.forkChat({ sourceChatId, chatId: wholeChatId });
@@ -115,7 +109,6 @@ describe('Codex fork while a turn is running', () => {
       await fixture.client.waitForTurnTerminal(sourceChatId, run.turnId, { afterIndex: runCursor });
       await fixture.client.reloadChat(sourceChatId);
 
-      // The same point is forkable once the rollout owns those messages.
       const reloaded = await fixture.client.getMessages(sourceChatId);
       expect(reloaded.messages.map((entry) => entry.message.type)).toEqual([
         'user-message',

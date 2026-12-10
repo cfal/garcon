@@ -1,5 +1,3 @@
-//! Controller-owned persistence for auth, settings, and workspace catalogs.
-
 pub mod api_providers;
 pub mod auth;
 mod catalog_timestamp;

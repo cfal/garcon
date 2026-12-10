@@ -1,9 +1,3 @@
-//! Structured replies to a pending user question.
-//!
-//! The JSON boundary replaces an unpaired surrogate with U+FFFD. Bun
-//! rejects `{"questionId":"q","selectedOptionIds":[],"text":"\uD800"}`
-//! as an answer; the port accepts the projected text.
-
 use std::collections::{HashMap, HashSet};
 
 use garcon_js::{json::Opaque, trim};

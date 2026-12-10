@@ -1,6 +1,3 @@
-//! Recognition of GitHub repository and account identities, shared with
-//! `contract/gh-identity.ts`.
-
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -9,20 +6,15 @@ use serde_json::Value;
 use crate::gh::GhRepositoryIdentity;
 use garcon_js::utf16;
 
-// The original's patterns carry the `i` flag without `u`, which folds ASCII
-// letters only; the same is written as `(?i-u)` here.
 static REPOSITORY_NAME_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the original holds the same pattern as a regular expression literal.
     Regex::new(r"(?i-u)^[a-z0-9][a-z0-9-]*/[a-z0-9_.-]+$")
         .expect("the repository name pattern compiles")
 });
 static HOST_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the original holds the same pattern as a regular expression literal.
     Regex::new(r"(?i-u)^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
         .expect("the host pattern compiles")
 });
 
-/// Whether a host and an `owner/name` are spelled as GitHub spells them.
 fn is_repository_identity(host: &str, name_with_owner: &str) -> bool {
     utf16::len(host) <= 253
         && HOST_PATTERN.is_match(host)
@@ -30,8 +22,6 @@ fn is_repository_identity(host: &str, name_with_owner: &str) -> bool {
         && REPOSITORY_NAME_PATTERN.is_match(name_with_owner)
 }
 
-/// Whether `value` is the identity of a GitHub repository: a host and an
-/// `owner/name`, and nothing else.
 pub fn is_gh_repository_identity(value: &Value) -> bool {
     let Some(input) = value.as_object() else {
         return false;
@@ -49,8 +39,6 @@ pub fn is_gh_repository_identity(value: &Value) -> bool {
             .is_some_and(|(host, name_with_owner)| is_repository_identity(host, name_with_owner))
 }
 
-/// Whether `value` is the identity of a GitHub account: an ID and a login,
-/// and nothing else.
 pub fn is_gh_actor_identity(value: &Value) -> bool {
     let Some(input) = value.as_object() else {
         return false;
@@ -66,9 +54,6 @@ pub fn is_gh_actor_identity(value: &Value) -> bool {
         && is_identifier(input.get("login"))
 }
 
-/// The identity of the repository a `url` names, when the URL is the plain
-/// `https` address of `name_with_owner` on its host. Repository URLs bind
-/// persisted names to the GitHub host that owns them.
 pub fn gh_repository_identity(name_with_owner: &str, url: &str) -> Option<GhRepositoryIdentity> {
     let url = url::Url::parse(url).ok()?;
     let identity = GhRepositoryIdentity {
@@ -76,8 +61,6 @@ pub fn gh_repository_identity(name_with_owner: &str, url: &str) -> Option<GhRepo
         name_with_owner: name_with_owner.to_lowercase(),
     };
     let path = url.path();
-    // `search` and `hash` are empty for a bare `?` or `#`, which the original
-    // therefore reads as absent.
     let search = url.query().unwrap_or_default();
     let hash = url.fragment().unwrap_or_default();
     if url.scheme() != "https"
@@ -95,7 +78,6 @@ pub fn gh_repository_identity(name_with_owner: &str, url: &str) -> Option<GhRepo
     Some(identity)
 }
 
-/// Whether two identities name the same repository.
 pub fn same_gh_repository(left: &GhRepositoryIdentity, right: &GhRepositoryIdentity) -> bool {
     left.host.to_lowercase() == right.host.to_lowercase()
         && left.name_with_owner.to_lowercase() == right.name_with_owner.to_lowercase()

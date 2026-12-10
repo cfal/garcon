@@ -11,7 +11,6 @@ test('new chat keeps directory input focus after initial prompt focus', async ()
     await page.clock.install({ time: new Date('2030-01-01T00:00:00Z') });
     await page.goto(integration.garcon.baseUrl);
     const newChatButton = page.getByRole('button', { name: 'New Chat', exact: true }).first();
-    // Keeps startup timers running until authentication and the shell are ready.
     await browserExpect(newChatButton).toBeVisible();
     await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1_000);
     await newChatButton.click();
@@ -20,7 +19,6 @@ test('new chat keeps directory input focus after initial prompt focus', async ()
     await browserExpect(prompt).toBeFocused();
     await input.fill(join(root, 'al'));
 
-    // Advances past the former duplicate autofocus while the user edits the path.
     await page.clock.runFor(50);
     await browserExpect(input).toBeFocused();
     await browserExpect(input).toHaveValue(join(root, 'al'));

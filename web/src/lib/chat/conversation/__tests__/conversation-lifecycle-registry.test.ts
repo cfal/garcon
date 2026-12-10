@@ -83,7 +83,6 @@ describe('ConversationLifecycleRegistry', () => {
 			const { registry } = makeRegistry();
 			const request = registry.trackTurnReply('chat-a');
 			const lifecycle = registry.forChat('chat-a');
-			// A permission can arrive before the running projection.
 			lifecycle.pushLoadingStatus({ id: 'permission', text: 'Waiting for permission', tokens: 0, can_interrupt: true });
 			if (source === 'executor reconnect') registry.applyProcessingPhase('chat-a', 'reconnecting');
 			const entries = lifecycle.loadingStatusStack;

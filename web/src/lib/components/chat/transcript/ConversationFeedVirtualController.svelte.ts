@@ -609,7 +609,6 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 				const { viewportOffset } = options;
 				const align = viewportOffset === undefined ? (options.align ?? 'center') : 'start';
 				if (viewportOffset !== undefined && target.kind !== 'dom-anchor') {
-					// The saved clip can lie beyond the row's estimated height until it measures.
 					this.#readingRestore = { kind: 'item', token, key, viewportOffset };
 					this.#virt.scrollToAnchor(key, viewportOffset);
 				} else {
@@ -627,7 +626,6 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 						this.#virt.scrollBy(delta);
 					},
 					onSettledNode: (node) => {
-						// Once measurable, the inner node owns alignment; sizes still pin the wrapper's start.
 						if (this.#readingRestore?.token === token) delete this.#readingRestore.viewportOffset;
 						const wrapper = node.closest<HTMLElement>('[data-chat-virtual-item]');
 						if (wrapper) this.#virt.remeasure(wrapper);
@@ -659,7 +657,6 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 	#captureVirtualAnchor(preferTranscript: boolean): ConversationVirtualAnchor | null {
 		let eligibleTranscriptKeys = this.#configuredTranscriptKeys;
 		if (preferTranscript) {
-			// Structural anchors use mounted rows because native scrolling can outrun the snapshot range.
 			const mountedTranscriptKeys = this.#mountedItems.transcriptKeys(
 				this.#configuredGeometry.keys,
 				this.#configuredTranscriptKeys,

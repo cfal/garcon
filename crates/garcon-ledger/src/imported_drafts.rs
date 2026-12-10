@@ -120,7 +120,6 @@ fn imported_draft_for(
                 .then(|| user.metadata.as_ref()?.client_message_id.clone())
                 .flatten()
                 .filter(|id| !id.is_empty());
-            // Literal inputs never carry interpreted preamble evidence.
             let preamble_application = preamble_application.filter(|_| !literal);
             let (preamble_boundary, preamble_prefix_receipt, mut drafts) =
                 if let Some(evidence) = preamble_application {
@@ -172,7 +171,6 @@ fn imported_control_input(
     }
     if let Some(result) = parse_garcon_ticket_result(content) {
         let outcome = ticket_command_outcome(&serde_json::to_value(result)?);
-        // The result parser validates the identity and outcome fields used by the notice.
         let typed = parse_ticket_command_outcome(&outcome).ok_or_else(|| {
             crate::errors::LedgerError::Schema("Invalid imported ticket command outcome".into())
         })?;

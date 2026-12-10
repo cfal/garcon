@@ -1,6 +1,3 @@
-//! Publication routes and diagnostics: which operation receives each event,
-//! what the runtime logs, and how Stop and shutdown end a turn.
-
 use std::rc::Rc;
 
 use garcon_agent_pi::lazy_runtime::PiRuntime;
@@ -314,7 +311,6 @@ async fn stop_kills_the_process_emits_one_stop_terminal_and_resolves_the_turn() 
             fake.wait_killed().await;
             assert!(!runtime.is_running(SESSION_ID));
 
-            // The next turn respawns on the same session file.
             let (recovery, _next) = harness.resume(ExecutionOptions::default(), SESSION_ID, None);
             let recovery = spawn_turn(runtime.clone(), recovery);
             harness.wait_for_active(SESSION_ID).await;

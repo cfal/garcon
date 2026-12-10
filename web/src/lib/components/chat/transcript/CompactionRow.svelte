@@ -1,9 +1,5 @@
 <script lang="ts">
 	import type { ResolveMarkdownImageFile } from '$lib/chat/file-links/file-link-resolver.js';
-	// Renders a context-compaction boundary: a divider summarizing what the agent
-	// preserved when it summarized earlier history to free up context. Token
-	// counts are shown when the provider reports them, and the generated summary
-	// is available behind an expand toggle.
 
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import Layers from '@lucide/svelte/icons/layers';

@@ -67,7 +67,6 @@
 		return () => root.removeAttribute('data-reduce-motion');
 	});
 
-	// Projects presentation-only bounds without coupling Markdown loading to settings.
 	$effect(() => {
 		const root = document.documentElement;
 		root.dataset.inlineImageThumbnailSize = localSettings.inlineImageThumbnailSize;
@@ -84,7 +83,6 @@
 		};
 	});
 
-	// Projects the browser-local backdrop preference to portal-rendered overlays.
 	$effect(() => {
 		return projectOverlayBackdropEffects(
 			document.documentElement,
@@ -92,8 +90,6 @@
 		);
 	});
 
-	// Redirects unauthenticated users, checks onboarding status.
-	// Also guards /setup when account already exists.
 	$effect(() => {
 		if (auth.logoutPending) return;
 		if (auth.isLoading) return;
@@ -117,8 +113,6 @@
 		}
 	});
 
-	// Redirects authenticated users away from login/setup routes.
-	// Shared view routes are excluded -- they are public by design.
 	$effect(() => {
 		if (auth.isLoading) return;
 		if (auth.isUnavailable) return;

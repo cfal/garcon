@@ -28,7 +28,6 @@ async function assertRefusalTail(
       'refused resume error activity', { afterIndex },
     );
   }
-  // The extra start ping is a socket barrier, not a new golden reply.
   await client.ping(removed ? { trace: 'omit' } : {});
 
   const frames = client.eventsSince(afterIndex).filter(event => 'chatId' in event && event.chatId === chatId);
@@ -38,7 +37,6 @@ async function assertRefusalTail(
   const deletions = frames.filter(event => event.type === 'chat-session-deleted');
   const terminals = frames.filter(event => event.type === 'agent-run-failed' || event.type === 'agent-run-finished');
 
-  // Resume can still receive equal snapshots of the previous completed turn.
   expect(distinct(removed ? processing : [null, ...processing])).toEqual(removed ? ['running', null] : [null, 'running', null]);
   expect(distinct(removed ? activity : ['complete', ...activity])).toEqual(removed ? ['working'] : ['complete', 'working', 'error']);
   expect(rows.map(row => row.turnId === turnId ? 'failed row' : 'input row')).toEqual(['input row', 'failed row']);

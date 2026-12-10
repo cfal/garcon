@@ -79,7 +79,6 @@ function relativeFiles(directory, files) {
   return files.map(path => relative(directory, path).split(sep).join('/'));
 }
 
-// Returns the bundle's files relative to its root after checking them against its SHA256SUMS.
 export async function bundleFiles(directory) {
   const files = relativeFiles(directory, await filesUnder(directory));
   const text = await readFile(join(directory, 'SHA256SUMS'), 'utf8').catch(() => '');

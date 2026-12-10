@@ -5,8 +5,6 @@ use garcon_js::math_round;
 
 const QUERY_STATS_SAMPLE_LIMIT: usize = 512;
 
-/// Finite, nonnegative elapsed milliseconds from the monotonic clock. The
-/// rounded durations and their sum fit within a JavaScript safe integer.
 #[derive(Debug, Clone, Copy)]
 pub struct QueryLatencySample {
     pub admission_ms: f64,

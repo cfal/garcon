@@ -14,7 +14,6 @@ function repoPath(base: string, operand: string): string {
 const outsideCheckout = (path: string) => path === '..' || path.startsWith('../');
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const layoutPrefix = layoutReferencePrefixes.map(escapeRegex).join('|');
-// Slash-relative operands have their own anchors. Match whole repository path tokens only.
 const rootOperand = new RegExp(
   String.raw`(?<![\w./\\:%-])(?:\.[/\\])?(?:${layoutPrefix})[/\\](?:[\w./\\@*?-]|<[\w-]+>)*`, 'g',
 );
@@ -63,11 +62,8 @@ export function markdownLinkProblems(root: string, file: string, source: string)
   return problems;
 }
 
-// The combined garcon-server binary is retired: garcon-controller runs Local as its
-// managed garcon-executor worker (ADR-037). x-garcon-server-instance is a wire header.
 const retiredBinary = /\bgarcon[-_]server\b(?!-instance)/;
 
-/** Dated records that may name the retired binary, and the scan's own planted cases. */
 export const retiredBinaryRecords: ReadonlySet<string> = new Set([
   'docs/rust/BENCHMARKS.md',
   'docs/rust/DECISIONS.md',
@@ -77,13 +73,11 @@ export const retiredBinaryRecords: ReadonlySet<string> = new Set([
   'scripts/repository-layout-checks.ts',
 ]);
 
-/** Lines that name the retired combined binary outside its dated records. */
 export function retiredBinaryLines(file: string, source: string): number[] {
   if (retiredBinaryRecords.has(file) || /^docs\/rust\/research\//.test(file)) return [];
   return source.split('\n').flatMap((line, index) => retiredBinary.test(line) ? [index + 1] : []);
 }
 
-// Historical references are not instructions to run against the checkout.
 const historical = new Map<string, ReadonlySet<string>>([
   ['docs/transcript-ledger-v5-cts.md', new Set([
     'server/controller/chats/__tests__/share-transcript.test.js',
@@ -106,7 +100,6 @@ export function liveLayoutSites(file: string, source: string): PathSite[] {
   for (const [index, original] of source.split('\n').entries()) {
     let line = original;
     if (markdown) {
-      // The remainder of this file is the port's dated record.
       if (file === 'docs/rust/TODO.md' && line === '## Direction') break;
       const marker = /^\s*(`{3,}|~{3,})([^\s]*)/.exec(line);
       if (marker) {
@@ -123,14 +116,12 @@ export function liveLayoutSites(file: string, source: string): PathSite[] {
       });
     }
     line = line.replace(/(?:https?:\/\/|file:\/\/)[^\s"'<>]+/g, '');
-    // /target entries in the root ignore file are repository-root anchors.
     const operands: string[] = [];
     if (file === '.gitignore' || file === '.dockerignore') {
       line = line.replace(/^(!?)\//, '$1');
       if (line.replace(/^!/, '').trim() === workspaceTarget) operands.push(workspaceTarget);
     }
     if (fence === 'text') {
-      // In a directory outline, indented entries are relative to their displayed parent.
       const entry = /^([ \t]*)([\w.-]+(?:\/[\w.-]+)*\/)(?=\s|$)/.exec(line);
       if (entry) {
         const indent = entry[1]!.length;
@@ -142,7 +133,6 @@ export function liveLayoutSites(file: string, source: string): PathSite[] {
       }
     }
     for (const m of line.matchAll(rootOperand)) {
-      // Outside fences, a slash in prose (such as "server/UI") is not a path.
       if (markdown && fence === undefined && line.slice(0, m.index).split('`').length % 2 !== 0) continue;
       const path = repoPath('.', m[0]);
       if (!historical.get(file)?.has(path)) operands.push(path);
@@ -194,7 +184,6 @@ function inspectTsPaths(file: string, source: string, sharedOperands?: SharedPat
           if (!operand) return base;
           const parent = base.path.endsWith('/') ? base.path : repoPath(base.path, '..');
           const slash = /(?:\/|(?:^|\/)\.\.?)$/.test(operand) ? '/' : '';
-          // WHATWG URLs silently clamp an over-climb at /; keep it relative here.
           return { path: repoPath(parent, operand) + slash, climbed: base.climbed || climbs(operand) };
         }
       }
@@ -235,7 +224,6 @@ function inspectTsPaths(file: string, source: string, sharedOperands?: SharedPat
         const [first, ...rest] = node.arguments;
         const base = anchored(first, bindings);
         const directPathCall = ts.isIdentifier(node.expression) || /^(?:path|posix|win32)\./.test(node.expression.getText(tree));
-        // Literal-only path calls in repository tooling are relative to the checkout CWD.
         const operands = base ? rest : directPathCall ? node.arguments : [];
         let path = base?.path ?? '.';
         for (const operand of operands) {
@@ -273,7 +261,6 @@ const pathFunction = new RegExp(String.raw`\bfn (\w+)\(\)\s*->[^\n{]+\{\s*(?:(${
 
 export function rustPathSites(file: string, source: string, crate: string): PathSite[] {
   const sites: PathSite[] = [];
-  // Keep offsets while excluding commented-out examples.
   source = source.replace(/^\s*\/\/[^\n]*|\/\*[\s\S]*?\*\//gm, match => match.replace(/[^\n]/g, ' '));
   const add = (offset: number, path: string) => {
     sites.push({ line: source.slice(0, offset).split('\n').length, path });
@@ -307,7 +294,6 @@ export function rustPathSites(file: string, source: string, crate: string): Path
       if (use[1]) add(tailStart + use.index!, chainAt(path, use[1]));
     }
   }
-  // Follow zero-argument helpers returning only a manifest-rooted path chain.
   const functions = [...source.matchAll(pathFunction)];
   const roots = new Map<string, string>();
   for (let added = true; added;) {
@@ -335,7 +321,6 @@ export function rustPathSites(file: string, source: string, crate: string): Path
 }
 
 function isInstalledOrGenerated(root: string, path: string): boolean {
-  // Test lanes may run before the web build or before installing provider CLIs.
   if (path === 'web/build') return existsSync(join(root, 'web/package.json'));
   if (/^integration-tests\/node_modules\/(?:\.bin\/(?:claude|codex)|@earendil-works\/pi-coding-agent)$/.test(path)) {
     return existsSync(join(root, 'integration-tests/package.json'));
@@ -348,7 +333,6 @@ export function repositoryInputExists(root: string, files: readonly string[], la
   for (const file of files) {
     for (let path = file; !tracked.has(path); path = posix.dirname(path)) tracked.add(path);
   }
-  // An ignored directory left from an older checkout must not hide a bad climb.
   const exists = (path: string) => (tracked.has(path)
     || /\/node_modules\//.test(path) && tracked.has(path.split('/node_modules/')[0]! + '/package.json'))
     && existsSync(join(root, path));

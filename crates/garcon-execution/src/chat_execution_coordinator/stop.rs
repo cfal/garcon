@@ -1,5 +1,3 @@
-//! Stop tasks, provider interrupts and the start of shutdown.
-
 use super::*;
 
 pub(super) fn shutdown_reason() -> AdmissionAbortReason {
@@ -13,7 +11,6 @@ impl InterruptAgentTurnHost for ChatExecutionCoordinator {
     async fn abort_session(&self, chat: &str) -> ExecutionOperationResult<bool> {
         let acknowledged = self.turn_runner.abort_session(chat).await?;
         if self.shutting_down.get() {
-            // Shutdown starts aborts inline, but Bun awaits before retiring the attempt.
             microtask_hop().await;
         }
         Ok(acknowledged)
@@ -168,7 +165,6 @@ impl ChatExecutionCoordinator {
         let pause_completed = Cell::new(false);
         let release = || {
             self.ownership.clear_abort_suppression(chat_id);
-            // A pause that never completed keeps no manual-stop hold, as a rejected pause does.
             let drain_still_active =
                 pause_completed.get() && drain_was_active && self.ownership.is_draining(chat_id);
             self.ownership.exit_manual_stop(chat_id, drain_still_active);
@@ -182,7 +178,6 @@ impl ChatExecutionCoordinator {
             self.controls.pause(chat_id).await
         })
         .await;
-        // A panicking pause releases its suppression like a rejected pause.
         let outcome = match self.execution_result(paused) {
             Ok(_) => {
                 pause_completed.set(true);

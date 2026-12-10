@@ -1,7 +1,3 @@
-// An in-memory Claude CLI process for the runtime and abort timer tests: a
-// controllable stdout stream, a recording stdin, an exit the test resolves, and
-// a kill that resolves it with SIGTERM's 143.
-
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -59,7 +55,6 @@ struct OutputState {
 pub struct FakeOutput(Rc<RefCell<OutputState>>);
 
 impl FakeOutput {
-    /// Appends `text`, unless the stream already closed.
     pub fn write(&self, text: &str) {
         let mut output = self.0.borrow_mut();
         if output.closed {
@@ -229,7 +224,6 @@ impl AsyncWrite for FakeInput {
     }
 }
 
-/// The fake CLI process that a test spawns in place of the CLI.
 pub struct FakeClaude {
     pub stdout: FakeOutput,
     stderr: FakeOutput,
@@ -286,8 +280,6 @@ impl FakeClaude {
         self
     }
 
-    /// Answers the controls for which `respond` returns a response. `respond` also
-    /// receives how many user messages the process has been written so far.
     pub fn with_controls(
         self: Rc<Self>,
         respond: impl Fn(&Value, usize) -> Option<Value> + 'static,
@@ -295,18 +287,15 @@ impl FakeClaude {
         self.set_controls(true, Some(Box::new(respond)))
     }
 
-    /// Answers no control request until the test writes the response.
     pub fn without_auto_controls(self: Rc<Self>) -> Rc<Self> {
         self.set_controls(false, None)
     }
 
-    /// Leaves the exit unresolved when stdin closes, until the test ends the process.
     pub fn holding_exit(self: Rc<Self>) -> Rc<Self> {
         self.process.hold_exit.set(true);
         self
     }
 
-    /// Lets `on_kill` choose the exit code of a signal, or keep the process alive.
     pub fn killing_with(
         self: Rc<Self>,
         on_kill: impl Fn(ClaudeProcessSignal) -> Option<i32> + 'static,
@@ -317,7 +306,6 @@ impl FakeClaude {
 
     fn subprocess(&self) -> ClaudeSubprocess {
         let process = self.process.clone();
-        // A process that already ended reports it to a late transport at once.
         let exited = match process.exited.get() {
             Some(code) => async move { Ok::<i32, String>(code) }.boxed_local(),
             None => {
@@ -372,12 +360,10 @@ impl FakeClaude {
         self.stdout.fail(message);
     }
 
-    /// Ends the process as its own exit does, closing stdout with it.
     pub fn exit(&self, code: i32) {
         self.process.finish(code);
     }
 
-    /// Ends the process without closing stdout, as a crash does.
     pub fn crash(&self, code: i32) {
         if self.process.exited.replace(Some(code)).is_some() {
             return;
@@ -451,7 +437,6 @@ impl FakeClaude {
     }
 }
 
-/// Yields to the runtime until `condition` holds.
 pub async fn until(mut condition: impl FnMut() -> bool) {
     for _ in 0..10_000 {
         if condition() {
@@ -462,7 +447,6 @@ pub async fn until(mut condition: impl FnMut() -> bool) {
     panic!("the fake Claude CLI did not reach the expected state");
 }
 
-/// Waits for a user message other than the one last started, then starts it.
 pub async fn enqueue_input_started(fake: &FakeClaude) -> Value {
     let started = fake.started.borrow().clone();
     until(|| {
@@ -515,7 +499,6 @@ struct Spawned {
     environment: IndexMap<String, String>,
 }
 
-/// Answers every Claude subprocess the runtime starts while `run` executes.
 pub struct Spawner {
     next: RefCell<VecDeque<Step>>,
     always: RefCell<Option<Rc<FakeClaude>>>,
@@ -533,32 +516,27 @@ impl Spawner {
         })
     }
 
-    /// Hands `process` to the next session spawn.
     pub fn then(&self, process: Rc<FakeClaude>) -> &Self {
         self.next.borrow_mut().push_back(Step::Process(process));
         self
     }
 
-    /// Fails the next session spawn before a process exists.
     pub fn fails_next(&self, message: &str) {
         self.next
             .borrow_mut()
             .push_back(Step::Failure(message.to_owned()));
     }
 
-    /// Hands `process` to every session spawn that has no queued step.
     pub fn always(&self, process: Rc<FakeClaude>) {
         *self.always.borrow_mut() = Some(process);
     }
 
-    /// Leaves the version probe pending until the returned process reports its version.
     pub fn holds_version_probe(&self) -> Rc<FakeClaude> {
         let probe = FakeClaude::new();
         *self.version_probe.borrow_mut() = Some(probe.clone());
         probe
     }
 
-    /// The number of session spawns.
     pub fn count(&self) -> usize {
         self.spawns.borrow().len()
     }
@@ -615,7 +593,6 @@ impl Spawner {
     }
 }
 
-/// Runs `test` on a local task set with every Claude subprocess answered by `spawner`.
 pub async fn run<F: Future>(spawner: Rc<Spawner>, test: F) -> F::Output {
     let local = LocalSet::new();
     let _override = override_subprocess_spawn(Rc::new(move |options| spawner.spawn(options)));
@@ -709,7 +686,6 @@ pub fn steer_request(
     }
 }
 
-/// A delivery preparation that completes when the test releases or fails it.
 #[derive(Clone, Default)]
 pub struct Preparation(Rc<PreparationState>);
 
@@ -758,7 +734,6 @@ pub fn prepared() -> PrepareDelivery {
     Rc::new(|| Box::pin(async { Ok(()) }))
 }
 
-/// The events one run publishes, with the projections the tests compare.
 #[derive(Clone, Default)]
 pub struct Events(Rc<RefCell<Vec<AgentRuntimeEvent>>>);
 
@@ -793,7 +768,6 @@ impl Events {
             .collect()
     }
 
-    /// Each terminal event as its run and outcome; a final response keeps only its text.
     pub fn terminal(&self) -> Vec<(String, Outcome)> {
         self.0
             .borrow()
@@ -828,7 +802,6 @@ impl Events {
             .collect()
     }
 
-    /// The kind of each permission lifecycle.
     pub fn permission_kinds(&self) -> Vec<String> {
         self.permissions()
             .iter()
@@ -846,7 +819,6 @@ impl Events {
             .collect()
     }
 
-    /// Each published chat message as the JSON that crosses the wire.
     pub fn messages(&self) -> Vec<Value> {
         self.0
             .borrow()
@@ -868,7 +840,6 @@ impl Events {
             .collect()
     }
 
-    /// The lifecycle of each permission event, serialized without its decision.
     pub fn permissions(&self) -> Vec<Value> {
         self.0
             .borrow()
@@ -895,8 +866,6 @@ impl Events {
     }
 }
 
-/// Whether `actual` contains `expected`: each member of an expected object
-/// matches recursively, and arrays of equal length match element by element.
 pub fn matches(actual: &Value, expected: &Value) -> bool {
     match (actual, expected) {
         (Value::Object(actual), Value::Object(expected)) => expected
@@ -913,7 +882,6 @@ pub fn matches(actual: &Value, expected: &Value) -> bool {
     }
 }
 
-/// Asserts each published value against its expected subset, as `toMatchObject` does.
 pub fn assert_matches(actual: &[Value], expected: &[Value]) {
     assert!(
         matches(
@@ -924,7 +892,6 @@ pub fn assert_matches(actual: &[Value], expected: &[Value]) {
     );
 }
 
-/// Asserts the fields of the first log call at `level` with `message` against `expected`.
 pub fn assert_logged(logger: &Recorder, level: &str, message: &str, expected: Value) {
     let fields = logger
         .fields(level, message)
@@ -945,7 +912,6 @@ struct Log {
     fields: Option<IndexMap<String, Opaque>>,
 }
 
-/// A logger that keeps every call.
 #[derive(Default)]
 pub struct Recorder(Rc<RefCell<Vec<Log>>>);
 
@@ -978,7 +944,6 @@ impl Recorder {
         });
     }
 
-    /// The message and serialized fields of each call at `level`.
     pub fn at(&self, level: &str) -> Vec<(String, Value)> {
         self.0
             .borrow()
@@ -995,7 +960,6 @@ impl Recorder {
             .collect()
     }
 
-    /// The fields of the first call at `level` with `message`.
     pub fn fields(&self, level: &str, message: &str) -> Option<Value> {
         self.at(level)
             .into_iter()
@@ -1003,7 +967,6 @@ impl Recorder {
             .map(|(_, fields)| fields)
     }
 
-    /// Every call as JSON, to assert that a value was never logged.
     pub fn text(&self) -> String {
         ["debug", "info", "warn", "error"]
             .iter()
@@ -1012,7 +975,6 @@ impl Recorder {
     }
 }
 
-/// The steer result as the JSON the tests compare it with.
 pub fn steer_outcome(result: ExecutorResult<AgentSteerResult>) -> Value {
     serde_json::to_value(result.unwrap()).unwrap()
 }

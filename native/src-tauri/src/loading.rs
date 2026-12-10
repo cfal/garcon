@@ -77,7 +77,6 @@ pub fn prepared(app: &tauri::AppHandle, id: u64, result: tauri::Result<()>) {
                     .set_size(placement.size)
                     .map_err(|_| "Unable to restore window size.")?;
                 if let Some(position) = placement.position {
-                    // Compositors such as Wayland may not permit restoring position.
                     let _ = window.set_position(position);
                 }
                 if placement.maximized {
@@ -131,7 +130,6 @@ pub fn chooser_focus_changed(app: &tauri::AppHandle, focused: bool) {
     let id = {
         let binding = app.state::<Host>();
         let Ok(mut host) = binding.lock() else { return };
-        // Tauri's events include WebView2 child focus; its window query does not.
         host.chooser_focused = focused;
         host.attempt.as_ref().map(|attempt| attempt.id)
     };
@@ -154,7 +152,6 @@ fn reveal_when_ready(app: &tauri::AppHandle, id: u64) {
                         .attempt(id)
                         .is_ok_and(|attempt| attempt.document == document && attempt.can_reveal())
             });
-            // Showing a window activates it on Windows/macOS; background completion waits.
             if can_present && let Err(message) = reveal(&handle, id) {
                 fail(&handle, id, message);
             }

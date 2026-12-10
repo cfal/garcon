@@ -8,7 +8,6 @@ export {
 	Content,
 	Trigger,
 	Portal,
-	//
 	Root as Popover,
 	Content as PopoverContent,
 	Trigger as PopoverTrigger,

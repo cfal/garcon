@@ -1,6 +1,3 @@
-//! The Factory CLI runtime: sessions, turns, arguments, reasoning effort, and
-//! single queries.
-
 #[cfg(all(test, unix))]
 mod tests;
 
@@ -166,7 +163,6 @@ pub fn build_factory_args(
 }
 
 fn should_airgap_factory_invocation(model: &str, resume: bool) -> bool {
-    // Droid cannot resume a custom session with airgap enabled.
     !resume && is_factory_custom_model(model)
 }
 
@@ -255,7 +251,6 @@ async fn build_factory_prompt(
     })
 }
 
-// Buffer.from accepts either base64 alphabet, ignores non-alphabet bytes, and ends at padding.
 fn decode_image(data: &str) -> Result<Vec<u8>, base64::DecodeError> {
     let mut bytes = data
         .bytes()
@@ -782,7 +777,6 @@ impl FactoryCliRuntime {
         stdout: impl AsyncRead + Unpin,
         max_bytes: usize,
     ) {
-        // Pipe draining is independent of event routing, including native path discovery.
         let (send, mut receive) = mpsc::channel(256);
         let read = async {
             let mut stdout = BufReader::new(stdout);
@@ -863,7 +857,6 @@ impl FactoryCliRuntime {
         let exit = match exit {
             Ok(exit) => exit,
             Err(error) => {
-                // Drain accepted events before settling, but never wait for a bad peer to exit.
                 self.fail_reader(&session, &turn, child, error.into());
                 return;
             }
@@ -903,7 +896,6 @@ impl FactoryCliRuntime {
         retire_source(&session, &turn);
     }
 
-    /// Settles a turn whose reader ended unsettled as one whose process exited early.
     fn fail_abandoned_reader(
         &self,
         session: &Session,
@@ -927,7 +919,6 @@ impl FactoryCliRuntime {
         error: Box<dyn std::error::Error>,
     ) {
         if turn.termination.borrow().is_none() {
-            // Fences the next launch until the killed child's exit is observed.
             drop(self.0.exits.terminate(&session.exit_key(), child, || {}));
         }
         if !turn.completed.is_cancelled() && turn.termination.borrow().is_none() {
@@ -1023,7 +1014,6 @@ impl FactoryCliRuntime {
                             native_path: Some(native_path?),
                         };
                         if let Some(activate) = &tracker.on_activated {
-                            // A panicking activation fails startup as a thrown one does.
                             match contain_sync("factory_cli.session_activated", || activate(&next))
                             {
                                 Ok(activated) => activated?,
@@ -1147,7 +1137,6 @@ impl FactoryCliRuntime {
         );
     }
 
-    // A publisher failure must not leave a turn waiting for settlement.
     fn publish(&self, session: &Session, turn: &Turn, event: AgentRuntimeEvent) {
         let event_type = runtime_event_type(&event);
         if let Err(report) = publish_contained(&turn.operation.publish, event) {
@@ -1267,7 +1256,6 @@ impl FactoryCliRuntime {
                 let (runtime, session) = (self.clone(), session.clone());
                 self.0.session_tasks.spawn_local(async move {
                     let _ = termination.await;
-                    // A retired turn releases its files and waiter even if its exit stays fenced.
                     runtime.complete_turn(&session, &turn);
                 });
             }
@@ -1343,7 +1331,6 @@ fn fields<const N: usize>(entries: [(&str, Value); N]) -> IndexMap<String, Opaqu
         .collect()
 }
 
-/// The session ID a Factory log names, before Droid reports one.
 fn session_log_id(session: &Session) -> String {
     let id = session.id.borrow();
     if id.is_empty() {

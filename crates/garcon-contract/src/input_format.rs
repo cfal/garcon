@@ -1,10 +1,7 @@
-//! Model input formats, shared with `contract/input-format.ts`.
-
 use garcon_js::json::Opaque;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// How an integration reads a prompt: as plain text or as Markdown.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
@@ -24,11 +21,8 @@ impl InputFormat {
     }
 }
 
-/// The input format of each model, by model name. `is_input_format_by_model`
-/// says whether a value that came from outside is one.
 pub type InputFormatByModel = Opaque;
 
-/// Whether `value` maps every model name to `plain` or `markdown`.
 pub fn is_input_format_by_model(value: &Value) -> bool {
     let Some(formats) = value.as_object() else {
         return false;
@@ -42,9 +36,6 @@ fn is_input_format(value: &Value) -> bool {
     matches!(value.as_str(), Some("plain" | "markdown"))
 }
 
-/// The format an integration reads `model` in: the one declared for the
-/// model's own name, or `plain` when the model has no declaration of its own.
-/// A declaration is returned as it is stored.
 pub fn literal_input_format(formats: &InputFormatByModel, model: &str) -> Opaque {
     Opaque::from_value(
         formats
@@ -54,10 +45,6 @@ pub fn literal_input_format(formats: &InputFormatByModel, model: &str) -> Opaque
     )
 }
 
-/// Whether a message is plain literal text: its metadata declares literal
-/// content and not Markdown. `metadata` is the message's optional metadata
-/// (`ChatMessageMetadata` in `contract/chat-types.ts`), `None` when the message
-/// has none.
 pub fn is_plain_text_input(metadata: Option<&Value>) -> bool {
     let content_mode = metadata.and_then(|metadata| metadata.get("contentMode"));
     if content_mode.and_then(Value::as_str) != Some("literal") {
@@ -108,7 +95,6 @@ mod tests {
             literal_input_format(&formats, "markdown").as_value(),
             &json!("markdown")
         );
-        // A name every object has is not a declaration of its own.
         for inherited in [
             "constructor",
             "toString",
@@ -172,7 +158,6 @@ mod tests {
             "nothing": null,
         })
         .into();
-        // A key read from JSON is a declaration of its own.
         assert_eq!(
             literal_input_format(&stored, "__proto__").as_value(),
             &json!("markdown")
@@ -205,29 +190,23 @@ mod tests {
         });
         let parsed = parse_chat_message(&note).unwrap().unwrap();
         assert_eq!(serde_json::to_value(parsed).unwrap(), note);
-        // `new UserMessage('', '**Command**', undefined, { contentMode: 'literal' })`.
         assert!(is_plain_text_input(Some(
             &json!({ "contentMode": "literal" })
         )));
-        // Literal execution of Markdown is not plain text.
         assert!(!is_plain_text_input(Some(
             &json!({ "contentMode": "literal", "contentFormat": "markdown" })
         )));
-        // Markdown presentation without literal execution.
         assert!(!is_plain_text_input(Some(
             &json!({ "contentFormat": "markdown" })
         )));
-        // No metadata at all.
         assert!(!is_plain_text_input(None));
         assert!(!is_plain_text_input(Some(&Value::Null)));
-        // Any other format is plain text, as `!== 'markdown'` reads it.
         assert!(is_plain_text_input(Some(
             &json!({ "contentMode": "literal", "contentFormat": "html" })
         )));
         assert!(is_plain_text_input(Some(
             &json!({ "contentMode": "literal", "contentFormat": null })
         )));
-        // The comparison with `'literal'` is exact, and reads a string only.
         assert!(!is_plain_text_input(Some(
             &json!({ "contentMode": "Literal" })
         )));

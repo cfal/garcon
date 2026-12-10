@@ -1,5 +1,3 @@
-//! Worker client for carryover and handoff fitting.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -73,7 +71,6 @@ impl TokenFittingWorker {
         messages: Arc<Vec<ChatMessage>>,
         signal: Option<&CancellationToken>,
     ) -> TaskWorkerResult<TokenFittingResult> {
-        // Every attempt reads the same immutable transcript without cloning its rows.
         self.worker
             .run(
                 TokenFittingJob::Carryover { task, messages },

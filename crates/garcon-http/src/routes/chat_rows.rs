@@ -1,5 +1,3 @@
-//! The chat rows route.
-
 use std::{error::Error, rc::Rc};
 
 use garcon_base::{

@@ -250,7 +250,6 @@ fn nonempty_string(value: &Value) -> Option<&str> {
 
 fn rfc3339(value: &Value) -> Option<&str> {
     static FORMAT: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
         Regex::new(r"^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})$")
             .expect("Codex RFC 3339 metadata shape")
     });

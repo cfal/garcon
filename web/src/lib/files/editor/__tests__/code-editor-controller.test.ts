@@ -469,8 +469,6 @@ describe('CodeEditorController', () => {
 			}),
 		);
 
-		// Direct dispatch behavior is covered by CodeMirror; the controller keeps
-		// the stored string lazy until a save or renderer detach requests it.
 		expect(session.content).toBe('first\nsecond\nthird');
 		controller.detach();
 		expect(session.content).toBe(session.editorState?.doc.toString());

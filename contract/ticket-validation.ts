@@ -110,7 +110,6 @@ export function ticketNumber(value: string): number {
   return Number(ticketId(value).slice(TICKET_ID_PREFIX.length));
 }
 
-// Persisted snapshots retain their original spelling; new commands accept only G-n.
 export function storedTicketId(value: unknown): string {
   if (typeof value === 'string' && value.startsWith('ISS-')) {
     return ticketId(`${TICKET_ID_PREFIX}${value.slice(4)}`);

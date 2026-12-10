@@ -83,7 +83,6 @@ export class ChatDraftStore {
 
 	#editEntry(chatId: string): ChatDraftEntry {
 		const entry = this.#loadEntry(chatId);
-		// Edited entries retain attachments and revision fences until the chat is discarded.
 		this.#emptyUnedited.delete(chatId);
 		entry.revision += 1;
 		return entry;

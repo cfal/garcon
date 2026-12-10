@@ -1,12 +1,7 @@
-//! Non-negative integers that the browser reads as JavaScript numbers.
-
 use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
-/// A count the browser reads as a JavaScript number. The value is at most
-/// `Number.MAX_SAFE_INTEGER`, so it survives the round trip exactly and
-/// serializes as the same JSON integer a JavaScript number would.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct JsSafeU64(u64);
 
@@ -22,8 +17,6 @@ impl JsSafeU64 {
         }
     }
 
-    /// Converts a count, saturating at `MAX`. Only unsigned sources have a
-    /// saturating conversion, so a negative value cannot become `MAX`.
     pub const fn saturating_from_u64(value: u64) -> Self {
         if value > Self::MAX.0 {
             Self::MAX
@@ -32,12 +25,10 @@ impl JsSafeU64 {
         }
     }
 
-    /// Converts a length or count, saturating at `MAX`.
     pub fn saturating_from_usize(value: usize) -> Self {
         u64::try_from(value).map_or(Self::MAX, Self::saturating_from_u64)
     }
 
-    /// Converts a JavaScript number that is a non-negative safe integer.
     pub fn from_f64(value: f64) -> Option<Self> {
         if value.fract() == 0.0 && (0.0..=Self::MAX.as_f64()).contains(&value) {
             Self::new(value as u64)
@@ -46,9 +37,6 @@ impl JsSafeU64 {
         }
     }
 
-    /// Converts a JavaScript number that should be a count. A value above the
-    /// safe range saturates at `MAX`, and a negative, fractional or NaN value
-    /// is zero.
     pub fn saturating_from_f64(value: f64) -> Self {
         Self::from_f64(value).unwrap_or(if value > Self::MAX.as_f64() {
             Self::MAX
@@ -61,7 +49,6 @@ impl JsSafeU64 {
         self.0
     }
 
-    /// The value as a JavaScript number, which holds it exactly.
     pub const fn as_f64(self) -> f64 {
         self.0 as f64
     }

@@ -42,7 +42,6 @@ function fixtureSession(live: ChatListEntry, chat: FixtureChat, id: string): Cha
 
 async function rowInsets(page: Page, selector: string): Promise<number[]> {
   return page.locator(selector).evaluateAll((elements) => elements.map((element) => {
-    // Headers start at their disclosure chevron; chats start at their title.
     const start = element.querySelector('svg, [data-slot="chat-summary-header"]');
     return Math.round((start ?? element).getBoundingClientRect().left);
   }));
@@ -97,7 +96,6 @@ test('sidebar executor hierarchy separates executors, sections, projects, and ch
       { ...live, title: 'Feed error investigation' },
       ...fixtures.map((chat, index) => fixtureSession(live, chat, String((Date.now() - chat.ageMs) * 1000 + index))),
     ];
-    // Synthetic rows reproduce a dense multi-executor workspace; the live chat stays navigable.
     const snapshot: ChatListResponse = { ...listed, sessions, total: sessions.length };
     await page.route('**/api/v1/chats', (route) => route.fulfill({ json: snapshot }));
     await page.route('**/api/v1/executors', (route) => route.fulfill({ json: { executors } }));
@@ -127,7 +125,6 @@ test('sidebar executor hierarchy separates executors, sections, projects, and ch
     await expect(projectHeader.locator('[data-sidebar-group-header-label]')).toHaveText('atlas-service-gateway');
     await expect(projectHeader.locator('[data-sidebar-project-header-parent]')).toHaveCount(0);
     await expect(projectHeader.locator('[data-sidebar-group-header-count]')).toHaveCount(0);
-    // Projects that share a folder name under one executor show their parents to stay distinguishable.
     await expect(page.locator('[data-sidebar-project-header="/home/demo/forks/unified-deposit"] [data-sidebar-project-header-parent]'))
       .toHaveText('/home/demo/forks');
     await expect(page.locator('[data-sidebar-project-header="/home/demo/projects/ledger/unified-deposit"] [data-sidebar-project-header-parent]'))
@@ -137,7 +134,6 @@ test('sidebar executor hierarchy separates executors, sections, projects, and ch
     await expect(sectionHeader).toHaveAttribute('data-sidebar-row-depth', '1');
     await expect(page.locator(`[data-sidebar-virtual-row="${selectedId}"]`)).toHaveAttribute('data-sidebar-row-depth', '3');
 
-    // Children start to the right of their parent header so ownership reads left to right.
     const [executorInset] = await rowInsets(page, `[data-sidebar-executor-header="${studio}"]`);
     const [projectInset] = await rowInsets(page, `[data-sidebar-project-header="${gatewayPath}"]`);
     const [chatInset] = await rowInsets(page, `[data-sidebar-virtual-row="${selectedId}"]`);

@@ -1,5 +1,3 @@
-//! Tests for `OpenCodeSteeringController`.
-
 use std::error::Error;
 
 use futures::FutureExt;

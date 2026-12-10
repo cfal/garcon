@@ -63,7 +63,6 @@ export function parseFontSizePreference(value: unknown): FontSizePreference {
 export function typographyFontOverride(surface: TypographySurface, font: FontPreference): string {
 	if (font === 'default') return '';
 	if (font === 'departure-mono') {
-		// Keeps the existing owner-specific fallback for glyphs Departure does not provide.
 		if (['chat-list', 'chat-feed', 'chat-output'].includes(surface))
 			return '"Departure Mono", var(--system-ui-font)';
 		if (['chat-code', 'code-editor', 'expanded-editor', 'code-diff'].includes(surface))

@@ -1,5 +1,3 @@
-//! The Amp integration.
-
 pub mod amp_auth;
 pub mod amp_cli;
 mod amp_message;
@@ -221,8 +219,6 @@ struct AmpAuth(Rc<AmpConfig>);
 impl AgentAuth for AmpAuth {
     async fn status(&self, signal: CancellationToken) -> ExecutorResult<AgentAuthStatus> {
         check_signal(Some(&signal))?;
-        // A cancelled read drops the probe, which kills its `amp usage` child,
-        // so a stopping executor does not wait for a stuck CLI.
         tokio::select! {
             status = get_amp_auth_status(&self.0) => Ok(status),
             () = signal.cancelled() => Err(garcon_base::errors::abort_error()),
@@ -429,7 +425,6 @@ mod auth_tests {
                             .await
                             .unwrap();
                         let state = String::from_utf8_lossy(&ps.stdout);
-                        // A killed probe the runtime has not reaped yet is a zombie.
                         if state.trim().is_empty() || state.trim().starts_with('Z') {
                             break;
                         }

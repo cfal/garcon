@@ -202,8 +202,6 @@ describe('web build cache', () => {
 
   it('records the pre-build hash so concurrent source changes stay invalidated', async () => {
     const fixture = await createFixture();
-    // One explicit environment keeps every hash comparable, so only the simulated
-    // mid-build source change can invalidate the marker.
     const environment = { NODE_ENV: 'production' };
     const options = {
       ...fixture,

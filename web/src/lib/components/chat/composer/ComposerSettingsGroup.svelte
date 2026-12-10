@@ -127,7 +127,6 @@
 	{/if}
 {/snippet}
 
-<!-- Hidden triggers remain valid focus anchors for an enclosing dialog during resize. -->
 {#each ids as id (id)}
 	{@render control(id, layout.inline.has(id) ? 'inline' : 'hidden')}
 {/each}

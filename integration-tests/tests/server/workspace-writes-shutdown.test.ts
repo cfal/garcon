@@ -69,7 +69,6 @@ async function refuseClaimant(binary: string, options: GarconProcessOptions, oth
   }
 }
 
-/** Resolves once the workspace lease is released, with the listed processes that still existed then. */
 async function survivorsAtLeaseRelease(workspace: string, pids: readonly number[]): Promise<number[]> {
   const lock = join(workspace, '.garcon-workspace.lock');
   while (await readdir(lock).then(() => true, () => false)) await Bun.sleep(1);
@@ -90,7 +89,6 @@ for (const topology of ['local', 'remote-controller-dials', 'remote-executor-dia
     if (!binary || process.env.GARCON_TEST_CONTROLLER !== 'rust' || process.env.GARCON_TEST_WORKER !== 'rust') {
       throw new Error('Use the native workspace-shutdown-process fixture, CLI, and executor');
     }
-    // The example finds no worker beside itself, so the managed Local worker is named explicitly.
     const executorBinary = requireRustTestBinary(repoRoot, process.env.GARCON_EXECUTOR_BINARY, 'garcon-executor');
     const root = await realpath(await mkdtemp(join(homedir(), 'garcon-shut-')));
     const dirs = { root, config: join(root, 'c'), workspace: join(root, 'w'), project: join(root, 'p'), home: join(root, 'h') };
@@ -128,7 +126,6 @@ for (const topology of ['local', 'remote-controller-dials', 'remote-executor-dia
       await writeFile(join(dirs.workspace, 'workspace-version.json'), JSON.stringify({ version: CURRENT_WORKSPACE_VERSION }));
       await writeFile(join(dirs.workspace, 'api-provider-assignments.json'), JSON.stringify({ version: 1, revision: 0, assignments: {} }));
       const serving = controller = await backend.start(options, 'primary-and-bulk');
-      // Every topology's controller runs Local as its managed worker.
       const localWorkers = process.platform === 'linux' ? serving.localWorkerPids : [];
       if (process.platform === 'linux') expect(localWorkers).toHaveLength(1);
       if (topology !== 'local') {
@@ -165,11 +162,10 @@ for (const topology of ['local', 'remote-controller-dials', 'remote-executor-dia
       const released = survivorsAtLeaseRelease(dirs.workspace, localWorkers);
       await signal('release');
       await shutdown;
-      // Shutdown confirms the managed Local worker's exit before it releases the lease.
       expect(await withTimeout(released, 5_000, () => 'the workspace lease was not released')).toEqual([]);
       const reply = await pending;
       if (reply.code === 0) expect(JSON.parse(reply.stdout)).toMatchObject({ chatId: child, parentChatId: parent, changed: true });
-      else expect(reply.stdout).toBe(''); // Shutdown may drain a connection before its reply is sent.
+      else expect(reply.stdout).toBe('');
 
       successor = await GarconProcess.start({ ...options,
         environment: { GARCON_TEST_SHUTDOWN_CONTROL: successorControl, GARCON_EXECUTOR_BINARY: executorBinary },

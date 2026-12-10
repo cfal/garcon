@@ -131,7 +131,6 @@ async fn witness() {
 
         let foreign = |op| other.command(&fixture_path, role, op);
         assert!(run(&mut foreign("private")).await.contains("kernel denial"));
-        // Relax only the fixture's filesystem permissions to reach the accept-side credential check.
         mode(&dir, 0o755);
         assert!(run(&mut foreign("directory")).await.contains("mode 0700"));
         mode(&socket, 0o666);
@@ -160,7 +159,6 @@ async fn witness() {
         assert!(successor.wait().await.unwrap().success());
         assert!(fs::read_dir(&dir).unwrap().next().is_none());
 
-        // Pass one more metadata check at a time without changing the socket's kernel peer.
         let (mut raw, mut output, raw_uid) =
             start(&mut same.command(&fixture_path, role, "read-foreign")).await;
         assert_eq!(raw_uid, same.uid.to_string());
@@ -237,7 +235,6 @@ async fn child(operation: &str) {
         "read-foreign" => {
             let listener = UnixListener::bind(&endpoint.address.path).unwrap();
             println!("ready: {}", geteuid().as_raw());
-            // The client closes a refused stream before the observer can query its credentials.
             let (mut control, _) = listener.accept().await.unwrap();
             let peer = control.peer_cred().unwrap().uid();
             control.write_all(b"\0").await.unwrap();

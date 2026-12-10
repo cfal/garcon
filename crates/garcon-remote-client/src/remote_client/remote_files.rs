@@ -1,5 +1,3 @@
-//! The remote Files service over RPC.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;

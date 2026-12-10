@@ -94,7 +94,6 @@
 		selectedTileAction = false;
 	}
 	$effect(() => {
-		// The portaled menu otherwise remains interactive outside the inert sidebar.
 		if (actionsHidden) menuOpen = false;
 	});
 	function showDisplay(): void {

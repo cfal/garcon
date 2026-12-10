@@ -1,11 +1,3 @@
-// Scripted stand-in for the Gemini Developer API behind the real Antigravity CLI.
-// agy sends its agent turns to `GOOGLE_GEMINI_BASE_URL` as
-// `POST /v1beta/models/<model>:streamGenerateContent?alt=sse` when it authenticates
-// with `gemini-api-key`, so CLI behavior stays real while every model choice is
-// deterministic. Requests without tool declarations are the CLI's auxiliary
-// traffic (conversation titles, web-search grounding); they receive a canned
-// reply and stay outside the script.
-
 export type GeminiPart =
   | { readonly kind: 'text'; readonly text: string }
   | { readonly kind: 'thought'; readonly text: string }
@@ -43,9 +35,6 @@ type GeminiReply = GeminiPart[] | GeminiFault;
 export type GeminiTurn = GeminiReply | ((request: RecordedGeminiRequest) => GeminiReply | Promise<GeminiReply>);
 
 export interface GeminiStreamOptions {
-  // Spaces the response's frames this far apart instead of sending them at
-  // once. agy relays updates that arrive together as one batch, so only a paced
-  // stream shows how it relays output a real model streams over time.
   readonly frameIntervalMs?: number;
   readonly omitUsage?: boolean;
 }
@@ -167,7 +156,6 @@ export class FakeGeminiModel {
     this.#turns.push({ turn, options });
   }
 
-  // Holds the response before its first frame until the test releases it.
   scriptHeldTurn(turn: GeminiTurn, options: GeminiStreamOptions = {}): HeldGeminiTurn {
     const requested = Promise.withResolvers<RecordedGeminiRequest>();
     const gate = Promise.withResolvers<void>();
@@ -200,8 +188,6 @@ export class FakeGeminiModel {
     return this.#requests.slice(index);
   }
 
-  // Resolves with the scripted request recorded at `index`, once it arrives.
-  // Auxiliary traffic does not count.
   requestAt(index: number): Promise<RecordedGeminiRequest> {
     const recorded = this.#requests[index];
     if (recorded) return Promise.resolve(recorded);
@@ -210,17 +196,12 @@ export class FakeGeminiModel {
     return promise;
   }
 
-  // Releases a held turn only after the next scripted request arrives. agy can
-  // still relay a held reply that reaches it before it processes a best-effort
-  // Stop's cancel; once agy asks for its next turn, it has settled the stopped
-  // prompt, so the released reply can no longer land in it.
   async releaseAfterNextRequest(held: Pick<HeldGeminiTurn, 'release'>): Promise<RecordedGeminiRequest> {
     const request = await this.requestAt(this.#requests.length);
     held.release();
     return request;
   }
 
-  // Drops unrequested turns and releases held ones, for drivers shared across fixtures.
   reset(): void {
     this.#turns.length = 0;
     for (const release of [...this.#pendingReleases]) release();

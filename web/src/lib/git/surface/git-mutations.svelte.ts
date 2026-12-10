@@ -37,7 +37,6 @@ export class GitMutationCoordinator {
 			this.options.onMutationError?.(error, request.executorId, request.projectPath);
 			throw error;
 		} finally {
-			// Failed multi-command operations can still change refs or the index.
 			try {
 				const invalidation = this.#invalidate(request);
 				if (succeeded) await invalidation;

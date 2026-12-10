@@ -180,7 +180,6 @@ describe('scripted Claude Monitor', () => {
       environment.model.scriptTurn((request) => {
         expect(request.lastUserText).toContain('Synthetic fresh input');
         if (outcome === 'stop') {
-          // Native resume reports the retired source task once; it must not restart it.
           expect(request.lastUserText).toContain('<status>stopped</status>');
         } else expect(request.lastUserText).not.toContain('<task-notification>');
         return [claudeText('Synthetic fresh reply')];

@@ -1,17 +1,13 @@
 import type { ChatMaxWidth } from '$lib/stores/local-settings.svelte';
 import { cn } from '$lib/utils/cn';
 
-// Layout-only shell shared by every width option. Horizontal insets are owned
-// per-option so the "None" mode can reduce its inset independently.
 export const CHAT_FEED_CONTENT_BASE_CLASS = 'flex w-full flex-col gap-2 sm:gap-3';
 
-// The elevated composer uses this shared layout shell without repainting panel-owned status caps.
 export const CHAT_DOCK_SHELL_BASE_CLASS = 'flex-shrink-0';
 
 export const CHAT_DOCK_SURFACE_CLASS =
 	'overflow-hidden rounded-2xl border border-border bg-card shadow-sm';
 
-// Shrinks constrained gutters against each allocated chat pane while retaining their wide cap.
 const CHAT_CONSTRAINED_OUTER_GUTTER_CLASS =
 	'px-2 lg:px-[clamp(0.5rem,3%,1.5rem)]';
 const CHAT_CONSTRAINED_FEED_INSET_CLASS =

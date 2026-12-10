@@ -13,7 +13,6 @@ function alignProcessingPulse(element: HTMLElement, nowMs = performance.now()): 
 	}
 }
 
-// Aligns independently mounted processing animations to one document-wide timeline.
 export const attachProcessingPulse: Attachment<HTMLElement> = (element) => {
 	const handleAnimationStart = (event: AnimationEvent) => {
 		if (event.target === element) alignProcessingPulse(element);

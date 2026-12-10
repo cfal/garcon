@@ -1,5 +1,3 @@
-//! Loads patches for untracked files.
-
 use std::cell::RefCell;
 
 use garcon_interface::resources::ExecutorResult;

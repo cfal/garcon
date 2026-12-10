@@ -1,5 +1,3 @@
-//! Command identity is computed from the browser input, not resolved settings.
-
 use garcon_contract::chat_command_contracts::AgentRunCommandRequest;
 use garcon_js::{Number, json::Opaque};
 use serde_json::{Value, json};

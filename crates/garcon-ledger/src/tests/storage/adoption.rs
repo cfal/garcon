@@ -512,7 +512,6 @@ async fn managed_adoption_held_in_import_cannot_seed_notify_or_repair_a_same_id_
                 } => {}
             }
             f.store.delete_chat(&old).await.unwrap();
-            // Keep the registry epoch unchanged: the ledger incarnation is what rejects old work.
             let successor = f.store.register_chat_key(CHAT).unwrap();
             let view = f
                 .store
@@ -566,7 +565,6 @@ async fn native(root: &Path, read: bool) -> String {
     serde_json::to_string(&json!({ "view": view, "stored": stored, "session": session })).unwrap()
 }
 
-// TLV5-ADOPT.03, TLV5-ADOPT.09, TLV5-CHAT-ID-DISCOVERY.03
 #[tokio::test]
 async fn tlv5_adopt_03_genesis_order_and_existing_cache_repair_match_between_runtimes() {
     LocalSet::new()
@@ -583,7 +581,6 @@ async fn tlv5_adopt_03_genesis_order_and_existing_cache_repair_match_between_run
         .await;
 }
 
-// TLV5-ADOPT.01, TLV5-ADOPT.02, TLV5-ADOPT.04, TLV5-ADOPT.10
 #[tokio::test]
 async fn tlv5_adopt_02_04_10_a_failed_source_is_retryable_and_quarantine_skips_the_prefix() {
     LocalSet::new()
@@ -801,7 +798,6 @@ async fn does_not_recreate_a_ledger_deleted_just_after_the_final_ownership_check
         if staged == 0 {
             return Poll::Pending;
         }
-        // The final ownership check has returned and the first bounded seed batch is durable.
         assert!(f.registry.lookups.get() >= 3);
         assert_eq!(staged, 500);
         assert!(f.store.existing_current_view(CHAT).unwrap().is_none());

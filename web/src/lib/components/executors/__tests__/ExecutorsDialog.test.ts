@@ -78,7 +78,6 @@ describe('ExecutorsDialog', () => {
 		await fireEvent.input(screen.getByLabelText('Label'), { target: { value: 'Worker' } });
 		const direction = screen.getByLabelText('Connection direction') as HTMLSelectElement;
 		direction.options[1].selected = true;
-		// Happy DOM does not match selected options through :checked, which Svelte's binding reads.
 		const selectedOption = vi.spyOn(direction, 'querySelector').mockReturnValueOnce(direction.options[1]);
 		await fireEvent.change(direction);
 		selectedOption.mockRestore();

@@ -1,5 +1,3 @@
-//! The process services exposed on one authenticated executor session.
-
 use garcon_base::subscription::Subscription;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -861,7 +859,6 @@ fn decode<T: DeserializeOwned>(request: &Value) -> Result<T, serde_json::Error> 
 }
 
 pub(crate) fn decode_opaque<T: DeserializeOwned>(request: &Opaque) -> Result<T, serde_json::Error> {
-    // Opaque keeps JavaScript numbers as doubles; its wire form writes integral fields without ".0".
     garcon_js::json::from_slice_in_transcript_envelope(&garcon_js::json::to_vec(request)?)
 }
 

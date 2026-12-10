@@ -1,6 +1,3 @@
-//! An `AgentSettings` implementation over a versioned envelope: defaults,
-//! descriptor validation, and value migration between schema versions.
-
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_contract::agent_integration::{

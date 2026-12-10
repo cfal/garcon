@@ -1,5 +1,3 @@
-//! Runs the production worker with synthetic provider facets in integration tests.
-
 use super::*;
 use garcon_interface::{host::AgentHost, integration::AGENT_INTEGRATION_API_VERSION};
 

@@ -6,7 +6,6 @@ import { clickWorkspaceWindowAddAction, collapseCanonicalFilesWindow } from '../
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { setTypography } from '../../support/typography.js';
 
-// Headless Chromium hides scrollbars, while desktop browsers reserve the themed scrollbar width.
 async function withVisibleScrollbars(name: string, run: (fixture: ChromiumFixture) => Promise<void>): Promise<void> {
   const browser = await chromium.launch({ headless: true, ignoreDefaultArgs: ['--hide-scrollbars'] });
   try {
@@ -70,7 +69,6 @@ test('composer grows a line at a time, shrinks, caps long drafts, and refits wra
       await browserExpect(input).toHaveCSS('height', width === 1440 ? '52px' : '48px');
       await input.fill('Synthetic short draft');
       await browserExpect(input).toHaveCSS('height', width === 1440 ? '52px' : '48px');
-      // Every added line grows the field by one 24px line, including the first.
       await input.fill('Synthetic first line\nSynthetic second line');
       await browserExpect(input).toHaveCSS('height', width === 1440 ? '76px' : '72px');
       await input.fill('Synthetic first line\nSynthetic second line\nSynthetic third line');
@@ -126,7 +124,6 @@ test('New Chat rests at one line and a scheduled prompt at three, and both fit t
     await browserExpect(prompt).toHaveValue('Synthetic restored prompt');
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
-      // A long-form field rests at three lines so it reads as a multiline editor.
       await browserExpect(prompt).toHaveCSS('height', '90px');
       await prompt.fill(Array.from({ length: 4 }, () => 'Synthetic scheduled line').join('\n'));
       await browserExpect(prompt).toHaveCSS('height', '114px');
@@ -184,7 +181,6 @@ test('the latest message stays in view while the composer grows over a long tran
       const distanceFromBottom = () => viewport.evaluate(node => Math.round(node.scrollHeight - node.scrollTop - node.clientHeight));
       await input.waitFor();
       expect(await viewport.evaluate(node => node.scrollHeight > node.clientHeight)).toBe(true);
-      // The draft is saved per chat, so each pass starts from an empty composer.
       await input.fill('');
       await browserExpect.poll(distanceFromBottom).toBeLessThanOrEqual(1);
       await input.click();
@@ -214,7 +210,6 @@ test('a wrapped draft is sized at its full width, not the width a scrollbar woul
     expect(scrollbarWidth).toBeGreaterThan(0);
     await input.fill('');
     await browserExpect(input).toHaveCSS('height', '52px');
-    // Finds a draft that the collapsed field, showing its scrollbar, wraps onto one more line.
     const boundary = await input.evaluate((node: HTMLTextAreaElement) => {
       const { height, overflowY } = node.style;
       node.style.height = 'auto';
@@ -258,7 +253,6 @@ test('typing in a tall field leaves a scrolled dialog where it was', async () =>
     const input = page.getByRole('dialog').getByLabel('Description', { exact: true });
     await input.fill(Array.from({ length: 9 }, (_, i) => `Synthetic description line ${i + 1}`).join('\n'));
     await browserExpect(input).toHaveCSS('height', '196px');
-    // Scrolls the dialog to its end, then reports its position and whether the caret line shows.
     const scroller = (scrollToEnd: boolean) => input.evaluate((node: HTMLTextAreaElement, scrollToEnd) => {
       let ancestor = node.parentElement;
       while (ancestor && !(/auto|scroll/.test(getComputedStyle(ancestor).overflowY) && ancestor.scrollHeight > ancestor.clientHeight)) ancestor = ancestor.parentElement;
@@ -292,7 +286,6 @@ test('measurement does not add a line when its reserved space makes a fitting pa
     const input = page.getByRole('dialog').getByLabel('Description', { exact: true });
     await browserExpect(input).toHaveCSS('height', '76px');
     const boundary = await input.evaluate((node: HTMLTextAreaElement) => {
-      // Bounds the live field's parent at its resting size to isolate the scrollbar boundary.
       const dialog = document.createElement('div');
       dialog.dataset.measurementScroller = '';
       dialog.style.cssText = 'width:320px; max-height:400px; overflow-y:auto';
@@ -307,7 +300,6 @@ test('measurement does not add a line when its reserved space makes a fitting pa
       let found: { draft: string; height: number } | null = null;
       node.style.height = 'auto';
       node.style.overflowY = 'hidden';
-      // Chooses text that fits before the temporary parent scrollbar takes its width.
       for (let seed = 1; seed <= 40 && !found; seed += 1) {
         let randomValue = seed;
         let draft = '';

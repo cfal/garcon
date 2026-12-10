@@ -27,10 +27,6 @@ import {
   type ScriptedOpenCodeTestEnvironment,
 } from '../../support/scripted-opencode.js';
 
-// Fork matrix against the real binary: a fork taken while the first model
-// request is still held seeds only the committed prefix, a never-run chat
-// forks as an unmaterialized child that starts fresh, a settled fork carries
-// the materialized prefix, and a fork of a settled child preserves the chain.
 let environment: ScriptedOpenCodeTestEnvironment | undefined;
 
 describe.skipIf(process.platform !== 'linux')('scripted OpenCode fork matrix', () => {
@@ -80,8 +76,6 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode fork matrix', (
       expect(assistantContents((await fixture.client.getMessages(forkChatId)).messages))
         .not.toContain(reply);
 
-      // An unmaterialized fork seeds its committed prefix inline into the child's
-      // first command, so the provider sees one user message carrying both.
       testEnvironment.model.scriptTurn((request) => {
         expect(request.lastUserText).toContain(prompt);
         expect(request.lastUserText).toContain(childPrompt);
@@ -246,7 +240,6 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode fork matrix', (
           expect(existsSync(targetLedger)).toBe(false);
           const fork = { sourceChatId, chatId: targetChatId, clientRequestId: crypto.randomUUID() };
           const direction = controllerToWorkerDirection(backend);
-          // The history-open request follows the primary fork reply and is larger than keepalive traffic.
           const requestBytes = bulk.received[direction] + 256;
           bulk.hold();
           const pending = observePending(fixture.client.forkChat(fork));
@@ -256,7 +249,6 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode fork matrix', (
               pending.result.then(() => { throw new Error('Fork replied while bulk seed import was held.'); }),
             ]);
             expect(pending.settled).toBe(false);
-            // Rust does not open the target ledger before it has fetched native history.
             expect(existsSync(targetLedger)).toBe(process.env.GARCON_TEST_CONTROLLER === 'original');
             expect(readOpenCodeSessionCount(native.databasePath)).toBe(nativeCount + 1);
             await fixture.crashAndRestartGarcon({ preserveExecutorWorker: true, reusePort: true });

@@ -110,7 +110,6 @@ pub struct Controller {
     pub instance_id: String,
     listener: RunningListener,
     cli_listener: RunningListener<Result<(), garcon_http::cli_listener::CloseError>>,
-    // Drop order keeps both leases held through resource teardown.
     resources: ControllerResources,
     lease: Rc<ControllerLease>,
     lease_lost: CancellationToken,
@@ -120,21 +119,16 @@ pub struct Controller {
 }
 
 struct StartingController {
-    // A cancelled bind must drop opened resources while still holding the lease.
     resources: ControllerResources,
     lease: Rc<ControllerLease>,
 }
 
-/// What startup composes as Local.
 enum LocalStart {
     Managed(Box<LocalExecutorSupervisor>),
-    /// The controller tests' runtime double; production builds do not contain it.
     #[cfg(any(test, feature = "test-support"))]
     TestDouble(Rc<dyn ExecutionRuntimeApi>),
 }
 
-/// Runs `garcon-controller` on its server thread. Local is a managed
-/// `garcon-executor` child unless the configuration starts without it (ADR-030).
 pub fn run(startup: ControllerStartup) -> ExitCode {
     run_on_server_thread("garcon-controller", move || {
         let result = startup
@@ -158,8 +152,6 @@ pub fn run(startup: ControllerStartup) -> ExitCode {
     })
 }
 
-/// Binds the managed Local worker's link unless the configuration starts
-/// without Local (ADR-030).
 async fn start_configured_local(
     config: &ServerConfig,
     #[cfg(test)] hooks: local_executor::LocalExecutorTestHooks,
@@ -179,9 +171,6 @@ async fn start_configured_local(
 fn run_process(config: ServerConfig) -> Result<(), Box<dyn Error>> {
     let runtime = build_server_runtime()?;
     let result = tokio::task::LocalSet::new().block_on(&runtime, run_until_shutdown(config));
-    // The process exits once its orderly shutdown returns, so a blocking read left
-    // behind by the teardown cannot hold it open. Dropping the runtime would wait
-    // for that read.
     runtime.shutdown_background();
     result
 }
@@ -209,8 +198,6 @@ async fn wait_for_shutdown(
 }
 
 impl Controller {
-    /// Starts the controller on the caller's LocalSet, with a managed Local
-    /// worker unless the configuration starts without Local (ADR-030).
     pub async fn start(config: ServerConfig) -> Result<Self, Box<dyn Error>> {
         Self::start_with_local_resources(
             config,
@@ -229,14 +216,11 @@ impl Controller {
         .await
     }
 
-    /// Starts the controller without Local (ADR-030).
     pub async fn start_without_local(mut config: ServerConfig) -> Result<Self, Box<dyn Error>> {
         config.local_executor_enabled = false;
         Self::start(config).await
     }
 
-    /// Starts the controller with a runtime double as Local. This is the
-    /// controller tests' only Local seam; production builds do not contain it.
     #[cfg(any(test, feature = "test-support"))]
     pub async fn start_with_test_local(
         config: ServerConfig,
@@ -252,9 +236,6 @@ impl Controller {
         .await
     }
 
-    /// Starts with injected resources and, when `start_test_local` returns
-    /// one, a runtime double as Local; it runs after the stores open, where
-    /// a managed worker's link would bind.
     #[cfg(test)]
     async fn start_with_resources(
         config: ServerConfig,
@@ -433,7 +414,6 @@ impl Controller {
     }
 
     pub fn reviews(&self) -> Rc<PullRequestReviewsRuntime> {
-        // INFALLIBLE: successful startup has already installed the workspace features.
         self.resources
             .features
             .as_ref()
@@ -622,7 +602,6 @@ async fn bind_controller(
         Some(LocalStart::TestDouble(local)) => Some(LocalExecutor::TestDouble(local)),
         None => None,
     };
-    // A slow database open must not consume the chat surface's startup search publication window.
     #[cfg(not(test))]
     let prepared_tickets =
         garcon_stores::tickets::setup::prepare_tickets(lease.workspace_dir()).await;
@@ -696,7 +675,6 @@ async fn bind_controller(
         })
         .await?,
     );
-    // Local is ready before anything reads it.
     if let Some(local) = &mut resources.local_executor {
         local
             .launch(&chats.execution.runtime.manager, lease)
@@ -847,7 +825,6 @@ async fn bind_controller(
         tickets.clone(),
         garcon_stores::api_providers::service::ApiProviderService::new(providers.access()),
     )?;
-    // A due schedule can start a turn as soon as the scheduler starts.
     scheduled.start().await?;
     let idle = config.http_idle_timeout;
     let git_budget_ms = if idle.is_zero() {
@@ -932,8 +909,6 @@ async fn bind_controller(
     .with_workspace_writes(chats.http_workspace_writes.clone())
     .with_browser_sockets(browser_sockets.clone())
     .with_executor_sockets(executor_sockets.clone());
-    // Installed before the listener binds, as in the original: remote executors are already
-    // dialing and must not find the controller CLI still initializing.
     chats
         .execution
         .runtime
@@ -1488,8 +1463,6 @@ mod tests {
         (root, workspace, local, controller)
     }
 
-    /// Holds the chat lock, admits a write and drops its reply, and checks
-    /// that shutdown waits for the write before Local is disposed.
     async fn assert_shutdown_drains_parked_write(
         controller: Controller,
         local: &super::rollback_fixture::DisposeProbe,
@@ -1521,7 +1494,6 @@ mod tests {
             .unwrap();
         });
         held.await.unwrap();
-        // Polls the reply once, which admits the write, then drops it as a disconnected requester does.
         tokio::select! {
             biased;
             _ = reply => unreachable!("the chat lock is held"),
@@ -2047,7 +2019,6 @@ mod tests {
                     serde_json::json!({"enabled": true, "agentId": "synthetic", "model": "m"}),
                 );
                 settings.set_ui_settings(&patch).await.unwrap();
-                // Only the query is replaced; the store and settings stay the start path's.
                 let probe = Rc::new(Probe(RefCell::default()));
                 let routes = generation_routes::create_generation_routes(
                     settings,

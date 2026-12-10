@@ -1,5 +1,3 @@
-//! The chat ticket source route.
-
 use std::rc::Rc;
 
 use garcon_base::domain_error::DomainError;

@@ -1,5 +1,3 @@
-//! Scheduled prompts.
-
 use garcon_contract::scheduled_prompts::{
     CreateScheduledPromptResponse, ScheduledPromptsMutationResponse, ScheduledPromptsSnapshot,
 };

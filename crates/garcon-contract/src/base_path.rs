@@ -1,5 +1,3 @@
-//! Mount path validation and route prefix stripping.
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error(
     "Invalid base path: use an absolute path of unescaped letters, digits, dots, hyphens, underscores, or tildes, without empty or dot segments"

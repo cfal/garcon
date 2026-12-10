@@ -30,7 +30,6 @@ fn read<T: serde::de::DeserializeOwned>(
     function: &str,
     value: Option<&Value>,
 ) -> Result<T, CaseError> {
-    // JavaScript JSON writes negative zero as zero before it enters an integer field.
     let input = garcon_js::json::Opaque::from_value(unknown(function, value)?.into_owned());
     let wire = serde_json::to_string(&input).unwrap();
     garcon_js::json::from_str(&wire)

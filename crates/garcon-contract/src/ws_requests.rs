@@ -1,5 +1,3 @@
-//! Client WebSocket requests, shared with `contract/ws-requests.ts`.
-
 use std::collections::HashSet;
 
 use garcon_js::{Number, trim};

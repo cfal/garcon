@@ -282,7 +282,6 @@ impl<C: 'static> TranscriptReloadService<C> {
                 restore_producer = false;
                 return Err(error);
             }
-            // Staging checks out the writer after admitted reads have drained.
             drop(pin);
             let content_start_ordinal = frozen.len() as u64 + 1;
             frozen.push(LedgerRowDraft {
@@ -348,7 +347,6 @@ impl<C: 'static> TranscriptReloadService<C> {
                 .await?
                 .ok_or_else(session_not_found)?;
             signal.check()?;
-            // Notification can unwind after the store has promoted this exact view.
             attempted_view = Some(staged_view_id);
             let replacement = ledger.replace_managed_current_view(staged, &pin)?;
             staging = None;

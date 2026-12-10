@@ -84,8 +84,6 @@ export function formatScheduledTime(value: string): string {
 	return new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(new Date(value));
 }
 
-// Counts browser-local calendar days, so a run at 00:30 tomorrow is one day away even
-// when it is less than 24 hours from now.
 export function localCalendarDayOffset(value: string, now = new Date()): number {
 	const target = new Date(value);
 	const targetDay = Date.UTC(target.getFullYear(), target.getMonth(), target.getDate());
@@ -111,8 +109,6 @@ export function recurringOccurrences(
 	return occurrences;
 }
 
-// Moves a recurring anchor forward by whole intervals until it reaches `minimumMs`,
-// matching how the server skips occurrences that passed while a schedule was idle.
 export function advanceRecurringAnchor(
 	anchor: string,
 	intervalMinutes: number,

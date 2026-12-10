@@ -9,9 +9,6 @@ use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, Term
 #[cfg(unix)]
 use super::process_control::{TerminationSignal, signal_group, signal_process};
 
-/// Kills an abandoned child without replacing the owner's exit observation.
-/// Disarm in the poll that observes the exit, before invoking any callbacks.
-/// Do not drop an armed guard as part of a cooperative close.
 #[must_use]
 pub struct ChildKillGuard {
     armed: Rc<ArmedChild>,
@@ -33,11 +30,9 @@ impl ArmedChild {
     }
 }
 
-/// Lets the reaper disarm the guard without keeping it alive.
 pub struct ChildKillDisarm(Weak<ArmedChild>);
 
 impl ChildKillDisarm {
-    /// Call in the poll that observes exit, before notifications or another await.
     pub fn disarm(&self) {
         if let Some(armed) = self.0.upgrade() {
             armed.disarm();
@@ -46,15 +41,10 @@ impl ChildKillDisarm {
 }
 
 impl ChildKillGuard {
-    /// On Windows, arm immediately after spawn, before any await or reaping:
-    /// the guard opens the process by PID.
     pub fn new_process(pid: u32) -> Self {
         Self::new(pid, false)
     }
 
-    /// On Unix, the child must lead its own process group or session: a group
-    /// signal to a non-leader's PID does not kill the child.
-    /// On Windows, the same arming requirement as [`Self::new_process`] applies.
     pub fn new_process_group(pid: u32) -> Self {
         Self::new(pid, true)
     }
@@ -77,7 +67,6 @@ impl ChildKillGuard {
         ChildKillDisarm(Rc::downgrade(&self.armed))
     }
 
-    /// Disarms the guard when the caller observes the child's exit.
     pub fn disarm(&self) {
         self.armed.disarm();
     }

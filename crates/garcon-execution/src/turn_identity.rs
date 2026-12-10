@@ -1,5 +1,3 @@
-//! Turn identity and the turn receipt owner.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

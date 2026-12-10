@@ -112,14 +112,11 @@ async fn begins_preparing_a_steer_in_its_callers_step_and_runs_nothing_past_its_
         let mut request = steer_request(&h.runtime, &started.agent_session_id);
         request.prepare_delivery = {
             let entered = Rc::clone(&entered);
-            // A preparation that is already settled when it is called.
             Rc::new(move || {
                 entered.set(true);
                 Box::pin(async { Ok(()) })
             })
         };
-        // One poll of the steer is its caller's first step, and no other task
-        // has run since the turn became steerable.
         let mut steering = Box::pin(h.runtime.steer(request));
         assert!(futures::poll!(steering.as_mut()).is_pending());
         assert!(
@@ -472,7 +469,6 @@ async fn offers_no_steering_target_while_a_permission_answer_is_pending() {
     .await;
 }
 
-/// `openWireTurn()`: a turn the test answers by hand.
 struct WireTurn {
     h: Harness,
     id: String,
@@ -491,7 +487,6 @@ impl WireTurn {
         Self { h, id }
     }
 
-    /// A steer started now, as calling the async method does.
     fn steer(&self) -> LocalBoxFuture<'static, ExecutorResult<AgentSteerResult>> {
         let runtime = self.h.runtime.clone();
         let id = self.id.clone();
@@ -631,7 +626,6 @@ async fn a_refused_steer_cannot_supersede_its_predecessor_in_the_same_pipe_read(
         let refused = launch(turn.steer());
         turn.wait_for_prompts(2).await;
         let queued = launch(turn.steer());
-        // The second steer waits for the first to release the turn's prompt slot.
         yield_now().await;
         let agent = turn.h.agent.clone();
         agent.batch_output(|| {

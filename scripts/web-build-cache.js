@@ -9,7 +9,6 @@ export const webBuildDir = path.join(repoRoot, 'web', 'build');
 export const webBuildMarker = path.join(webBuildDir, '.garcon-build-input-hash');
 const webBuildMarkerVersion = 1;
 const webBuildEnvironmentPrefixes = ['PUBLIC_', 'VITE_'];
-// Excludes Paraglide output that Vite rewrites from the canonical messages and settings inputs.
 const webBuildIgnoredInputPaths = new Set([
   path.join(repoRoot, 'web', 'src', 'lib', 'paraglide'),
 ]);
@@ -98,7 +97,6 @@ export async function computeWebBuildHash(
     hash.update(await fs.readFile(file.absolutePath));
     hash.update('\0');
   }
-  // Captures variables that Vite and SvelteKit inline into client bundles.
   for (const [key, value] of buildEnvironmentEntries(environment)) {
     hash.update(`environment:${key}\0${value}\0`);
   }
@@ -178,7 +176,6 @@ export async function isWebBuildCurrent({
   ]);
   const marker = parseBuildMarker(markerContents);
   if (!marker || !await hasRecordedBuildAssets(buildDir, marker.assets)) return false;
-  // Published packages contain the compiled client but not its source tree.
   if (!sourceStat) return true;
   return marker.hash === await computeWebBuildHash(inputs, environment);
 }

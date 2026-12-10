@@ -345,7 +345,6 @@ async fn typescript_and_rust_share_file_identity_metadata_and_order() {
     if rustix::process::geteuid().is_root()
         && std::env::var_os("GARCON_FILES_WITHOUT_DAC").is_none()
     {
-        // Running as root would bypass the fixture's permission checks.
         let output = Command::new("setpriv")
             .args(["--bounding-set=-dac_override,-dac_read_search", "--"])
             .arg(std::env::current_exe().unwrap())
@@ -627,7 +626,6 @@ async fn large_directories_reject_tree_overflow_and_return_bounded_lists() {
         actual["browse"],
         json!([{"name":"folder","path":format!("{large}/folder"),"type":"directory"}])
     );
-    // Admission follows the filesystem's enumeration order; presentation is sorted.
     let mut names = std::fs::read_dir(&large)
         .unwrap()
         .map(Result::unwrap)

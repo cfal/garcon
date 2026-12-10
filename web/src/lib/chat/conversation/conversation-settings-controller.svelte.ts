@@ -156,7 +156,6 @@ export class ConversationSettingsController {
 		);
 		const wasLocal = modelCatalog.isLocalModel(agentId, currentModel, currentEndpointId);
 		const isLocal = modelCatalog.isLocalModel(agentId, model, selection.modelEndpointId);
-		// Unavailable selections need the server's historical classification.
 		if (previousSelection && wasLocal !== isLocal) {
 			const target = isLocal ? m.chat_model_kind_local() : m.chat_model_kind_cloud();
 			chatState.appendLocalNoticeForChat(

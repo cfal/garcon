@@ -35,7 +35,6 @@ function fitChatGrid(chatCount: number, host: WorkspaceHostSize | null) {
 	const maxRows = Math.floor(host.height / SPLIT_MIN_WINDOW_HEIGHT_PX);
 	const count = Math.min(chatCount, maxColumns * maxRows, WORKSPACE_WINDOW_RESOURCE_CEILING);
 
-	// Maximizes the smaller dimension relative to its minimum, preferring fewer rows on a tie.
 	const minRows = Math.ceil(count / maxColumns);
 	let rowCount = minRows;
 	let bestScale = 0;
@@ -70,7 +69,6 @@ export function planChatTiles(
 			retained.set(id, chat.chatId);
 		}
 	}
-	// Reordering mounted windows detaches their DOM and resets transcript scroll in Chromium.
 	const remaining = [...unplaced];
 	const tiles: WorkspaceChatTile[] = [];
 	for (const { id } of windows) {

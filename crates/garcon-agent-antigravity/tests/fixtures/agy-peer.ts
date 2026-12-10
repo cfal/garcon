@@ -12,8 +12,6 @@ const mode = {
   id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'default',
   options: [{ value: 'default' }, { value: 'accept-edits' }, { value: 'plan' }],
 };
-// The model-options setting mirrors agy 1.5.25, which selects a family through the
-// `model` option and its thinking level through `thought_level`.
 const families: Record<string, string[]> = {
   'gemini-test': ['low', 'medium', 'high', 'xhigh'],
   'gemini-test-compact': ['low', 'medium', 'high'],

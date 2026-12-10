@@ -1,7 +1,3 @@
-// Fails unless every tracked case corpus replayed. `garcon-cases` writes one
-// entry per replayed corpus into the directory GARCON_CASES_LEDGER names; after
-// `cargo test`, that ledger must name exactly the tracked corpus directories.
-
 import { readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
@@ -12,9 +8,6 @@ export interface LedgerComparison {
   untracked: string[];
 }
 
-// Compares replayed corpus directories, as canonical absolute paths, with the
-// tracked corpus directories relative to `root`. Corpora that tests write to
-// temporary directories outside the checkout are not tracked and are ignored.
 export function compareLedger(root: string, replayed: Iterable<string>, tracked: Iterable<string>): LedgerComparison {
   const inside = new Set<string>();
   for (const path of replayed) {

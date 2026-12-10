@@ -5,29 +5,15 @@ import { dayPattern, DAY_MS, dayName } from './placeholders.js';
 import type { Json } from './wildcard.js';
 
 export interface Normalization {
-  // `[value, placeholder]`: values the scenario took from earlier responses,
-  // which later responses must show under the same placeholder.
   carried?: ReadonlyArray<readonly [string, string]>;
-  // `[day, placeholder]`: the clock-relative days the scenario names.
   days?: ReadonlyArray<readonly [string, string]>;
-  // Values the scenario itself fixed, in a seed, a path, or a request body.
-  // They compare as written, although they look like a timestamp or an
-  // identifier the server made.
   fixed?: ReadonlyArray<string | number>;
-  // The run's clock. A number that holds a day in epoch milliseconds then
-  // shows that day's placeholder, as a timestamp shows the run's own day.
   clock?: Date;
 }
 
-// The placeholder of a UUID that nothing named: no fixture, scenario, or
-// earlier response.
 export type NameUuid = (id: string) => string;
 export type DiskNormalizer = (value: Json, nameUuid: NameUuid) => Json;
 
-// Numbers the unnamed UUIDs of one case, `{{uuid1}}`, `{{uuid2}}`, ..., in
-// order of first appearance, so replay still checks which values are one
-// identifier and which are different ones. Letter case does not make another
-// identifier.
 export function uuidNumbering(): NameUuid {
   const names = new Map<string, string>();
   return (id) => {
@@ -41,28 +27,18 @@ export function uuidNumbering(): NameUuid {
   };
 }
 
-// Shows every unnamed UUID alike. Only orders values before they are
-// numbered; a recording never holds it.
 export const anyUuid: NameUuid = () => '{{uuid}}';
 
 interface Context {
   pairs: ReadonlyArray<readonly [string, string]>;
   nameUuid: NameUuid;
   days: ReadonlyArray<readonly [RegExp, string]>;
-  // Matches any fixed text, which is set aside while the rest is normalized.
   shield?: RegExp;
-  // The run's clock in milliseconds, and the numbers the scenario fixed,
-  // which are not read as days.
   epochs?: { now: number; fixed: ReadonlySet<number> };
 }
 
-// The values of one server start: its directories, its origin and port, and
-// the credentials and fixture values the harness gave it.
 export type ServerValues = Pick<StartedServer, 'dirs' | 'origin' | 'port' | 'token' | 'credentials' | 'fixture'>;
 
-// Replaces values that belong to one server start (temporary directories, the
-// listening port, the session token) with stable placeholders, so a recording
-// made on one machine replays on another.
 function replacements(server: ServerValues, carried: Normalization['carried']): ReadonlyArray<readonly [string, string]> {
   const pairs: ReadonlyArray<readonly [string, string]> = [
     ...server.fixture,
@@ -78,36 +54,24 @@ function replacements(server: ServerValues, carried: Normalization['carried']): 
     [server.token, '{{token}}'],
     [server.credentials.password, '{{password}}'],
   ];
-  // A server without an account has no token or password to look for; an
-  // empty value would match between every two characters.
   return pairs.filter(([from]) => from.length > 0).sort((left, right) => right[0].length - left[0].length);
 }
 
-// Values whose format is part of the contract but whose content changes with
-// the clock or a random source, like rust-anything's built-in normalizers.
-// Keeping a placeholder still checks that a value of that kind is present.
-// A UUID is named by its case instead (`uuidNumbering`).
 const UUID_PATTERN = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const VOLATILE_FORMATS: Array<[RegExp, string]> = [
   [/\beyJ[\w-]+\.eyJ[\w-]+\.[\w-]+/g, '{{jwt}}'],
   [/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g, '{{timestamp}}'],
-  // A backup the server writes before it migrates a store is named by the
-  // time and a random suffix.
   [/\b\d{8}T\d{9}Z-[0-9a-f]{8}\b/g, '{{timestamp}}-{{random}}'],
 ];
 
-// The values of a volatile format that a text holds.
 export function volatileValues(text: string): string[] {
   return [...VOLATILE_FORMATS.map(([pattern]) => pattern), UUID_PATTERN]
     .flatMap((pattern) => [...text.matchAll(pattern)].map((match) => match[0]));
 }
 
-// A fixed text is set aside while the rest of its string is normalized, in a
-// slot of two private-use characters that no server writes.
 const SLOT_START = String.fromCharCode(0xE000);
 const SLOT_END = String.fromCharCode(0xE001);
 const SET_ASIDE = new RegExp(`${SLOT_START}(\\d+)${SLOT_END}`, 'g');
-// Epoch milliseconds of the years 2001 to 2286.
 const FIRST_EPOCH_MILLISECOND = 1e12;
 const PAST_LAST_EPOCH_MILLISECOND = 1e13;
 
@@ -136,7 +100,6 @@ function normalizeString(value: string, { pairs, days, shield, nameUuid }: Conte
   const volatile = VOLATILE_FORMATS
     .reduce((current, [pattern, placeholder]) => current.replace(pattern, placeholder), replaced)
     .replace(UUID_PATTERN, (id) => nameUuid(id));
-  // Days come last, so the date of an ISO timestamp is already a placeholder.
   const normalized = days.reduce((current, [pattern, placeholder]) => current.replace(pattern, placeholder), volatile);
   return setAside.length > 0 ? normalized.replace(SET_ASIDE, (_slot, index: string) => setAside[Number(index)]!) : normalized;
 }
@@ -153,8 +116,6 @@ function normalizeJson(value: Json, context: Context): Json {
   }
   if (Array.isArray(value)) return value.map((item) => normalizeJson(item, context));
   if (value && typeof value === 'object') {
-    // Fields are numbered in the order a recording sorts them, since the order
-    // a server writes them in is not part of the contract.
     const unnumbered = { ...context, nameUuid: anyUuid };
     return Object.fromEntries(Object.entries(value)
       .map(([key, item]) => [normalizeString(key, unnumbered), key, item] as const)
@@ -164,10 +125,6 @@ function normalizeJson(value: Json, context: Context): Json {
   return value;
 }
 
-// A body too large to record is kept as the digest and the byte length of its
-// normalized text. Hashing the text as sent would differ whenever the body
-// holds a value of the server start, and the digest would become a wildcard
-// that compares nothing.
 function textDigest(text: string): Json {
   const bytes = Buffer.from(text, 'utf8');
   return { kind: 'text-digest', sha256: createHash('sha256').update(bytes).digest('hex'), length: bytes.length };
@@ -178,18 +135,14 @@ function normalizeCapturedBody(body: CapturedBody, context: Context): Json {
   return normalizeJson(body, context);
 }
 
-// A capture is one case: its request, headers, and body share one numbering
-// of UUIDs.
 export function normalizeCapture(capture: Capture, server: ServerValues, extra: Normalization = {}): Json {
   const context = contextOf({ ...extra, carried: replacements(server, extra.carried) }, uuidNumbering());
   const { rawHeaders: _rawHeaders, ...rest } = capture;
   if (!('body' in rest)) return normalizeJson(rest as unknown as Json, context);
-  // The body comes first, as a recording sorts it before an exchange's other fields.
   const { body, ...exchange } = rest;
   return { body: normalizeCapturedBody(body, context), ...normalizeJson(exchange as unknown as Json, context) as Record<string, Json> };
 }
 
-// Each call is one case, with its own numbering of UUIDs.
 export function normalizeBody(body: CapturedBody, extra: Normalization = {}): Json {
   return normalizeCapturedBody(body, contextOf(extra, uuidNumbering()));
 }
@@ -198,10 +151,6 @@ export function normalizeValue(value: Json, extra: Normalization = {}): Json {
   return normalizeJson(value, contextOf(extra, uuidNumbering()));
 }
 
-// Normalizes what the server wrote to disk, under the same values of the start
-// as its responses: a path it was given, and every identifier a step named or
-// a response made. Built once for a directory, which holds many values; the
-// snapshot names the UUIDs of its case.
 export function diskNormalizer(server: ServerValues, extra: Normalization = {}): DiskNormalizer {
   const context = contextOf({ ...extra, carried: replacements(server, extra.carried) }, anyUuid);
   return (value, nameUuid) => normalizeJson(value, { ...context, nameUuid });

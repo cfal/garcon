@@ -1,5 +1,3 @@
-//! Builds the ordinary transcript export on a rendering worker.
-
 mod data_url_redaction;
 mod markdown;
 #[cfg(test)]

@@ -85,7 +85,6 @@ type ConfirmEventDelivery =
     Box<dyn Fn(ConfirmEventDeliveryInput) -> LocalBoxFuture<'static, ExecutorResult<()>>>;
 type HandleEvent = Box<dyn Fn(Rc<dyn OpenCodeClient>, SseEvent) -> ExecutorResult<()>>;
 
-/// An available host whose answers each test replaces as it needs.
 struct Host {
     get_client: GetClient,
     instance_generation: u64,

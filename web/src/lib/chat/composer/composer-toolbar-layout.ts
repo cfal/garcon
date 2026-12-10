@@ -19,7 +19,6 @@ export interface ComposerToolbarControls {
 	explainUnavailableImage?: boolean;
 }
 
-// Widths are in rem, matching the toolbar's size-9 controls and gap-1 spacing.
 const icon = 2.25;
 const gap = 0.25;
 
@@ -78,7 +77,6 @@ export function fitComposerToolbar(
 			if (id === 'image' && controls.explainUnavailableImage) continue;
 			inline.add(id);
 			const proposed = rowWidth();
-			// Even below the minimum width, an icon can replace its own overflow button for free.
 			if (proposed <= widthRem || (id !== 'model' && proposed <= occupied)) {
 				occupied = proposed;
 			} else {
@@ -91,7 +89,6 @@ export function fitComposerToolbar(
 			if (id !== 'image' && id !== 'snippet') inline.add(id);
 		}
 	}
-	// Labels expand only with space that cannot keep another button inline.
 	const modelDisplay: ModelTriggerDisplay = inline.has('model')
 		? fitModelTrigger(modelWidthsRem, modelWidthsRem.model + spare)
 		: 'overflow';

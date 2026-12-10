@@ -1,5 +1,3 @@
-//! Clear chat requests and responses, shared with `contract/chat-clear.ts`.
-
 use garcon_js::{is_safe_integer, json::as_number};
 use serde::Serialize;
 use serde_json::Value;

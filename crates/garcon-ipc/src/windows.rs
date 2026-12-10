@@ -295,7 +295,6 @@ pub(super) async fn listen(address: &Address) -> Result<Listener, Error> {
 impl Listener {
     pub(super) async fn accept(&mut self) -> Result<ServerStream, Error> {
         self.next.connect().await?;
-        // Keep the name occupied while handing the accepted handle to HTTP.
         match create_private(&self.address, false) {
             Ok(next) => Ok(std::mem::replace(&mut self.next, next)),
             Err(error) => {
@@ -309,9 +308,6 @@ impl Listener {
         let Self { address, next } = self;
         drop(next);
 
-        // Mio's pending overlapped operations retain handles until IOCP
-        // delivers their completions. Wait for the namespace, not a delay or
-        // a second CreateNamedPipe that might meet someone else's instance.
         tokio::time::timeout(OPEN_LIMIT, async {
             #[cfg(test)]
             let began = tokio::time::Instant::now();

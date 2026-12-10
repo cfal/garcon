@@ -95,7 +95,6 @@
 		const normalizedFilter = fileFilter.trim();
 		if (normalizedFilter === previousNormalizedFilter) return;
 		previousNormalizedFilter = normalizedFilter;
-		// Expands filtered results so stale disclosure state cannot hide matching files.
 		if (normalizedFilter) collapsedDirectories = new Set();
 	});
 

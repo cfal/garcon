@@ -44,7 +44,6 @@ pub struct AgentResumeFailure {
 
 #[async_trait(?Send)]
 pub trait AgentResumeCommands {
-    /// The source and target chat mutation locks are held by the caller.
     async fn submit_agent_command_resume_locked(
         &self,
         input: AgentResumeRequest<'_>,

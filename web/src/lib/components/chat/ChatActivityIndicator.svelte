@@ -43,7 +43,6 @@
 			aria-hidden="true"
 			{@attach attachProcessingPulse}
 		>
-			<!-- The size utility opts out of the row button's default SVG dimensions. -->
 			<LoaderCircle class="size-full" />
 		</span>
 	{:else if status === 'error'}

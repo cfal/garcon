@@ -53,7 +53,6 @@ function newline(editor: ReturnType<typeof mount>['editor'], shiftKey = true) {
 	);
 }
 
-// Mirrors the browser deletion path, which preserves marks for subsequent typing.
 function deleteText(editor: ReturnType<typeof mount>['editor'], from: number, to: number) {
 	const marks = editor.state.doc.resolve(from).marksAcross(editor.state.doc.resolve(to));
 	const transaction = editor.state.tr.delete(from, to);
@@ -517,7 +516,6 @@ describe('live formatted editor typing', () => {
 	});
 	it('ends a typed bold mark even when the caret marks were dropped before the first input', () => {
 		const { editor, onChange } = mount('Ship **two**', 12);
-		// A selection sync straight after focus discards stored marks.
 		editor.view.dispatch(editor.state.tr.setStoredMarks(null));
 		type(editor, ' and **three** now');
 		expect(

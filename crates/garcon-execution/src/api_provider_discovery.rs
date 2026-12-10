@@ -1,5 +1,3 @@
-//! Dispatches prepared provider discovery on the executor that owns the endpoint.
-
 use std::rc::Rc;
 
 use garcon_contract::api_providers::ApiProviderModelDiscoveryResponse;

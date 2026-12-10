@@ -17,7 +17,6 @@ export function composerMarkdownEditorExtensions() {
 			case 'heading':
 				return [extension, UndoRedo];
 			case 'horizontalRule':
-				// Typed dividers stay literal; other extensions use their native input rules.
 				return [HorizontalRule.extend({ addInputRules: () => [] })];
 			case 'listItem':
 				return [extension, ListKeymap];

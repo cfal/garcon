@@ -1,5 +1,3 @@
-//! Lists, creates, applies, pops, and drops stashes.
-
 use garcon_contract::git::{
     GitMutationResult, GitStashEntry, GitStashesResult, StashCreateOptions, StashRefOptions,
 };

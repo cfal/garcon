@@ -1,6 +1,3 @@
-//! The state machine of one encrypted connection, over any transport that hands
-//! it whole binary frames.
-
 use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::future::Future;
@@ -38,20 +35,16 @@ pub enum NoiseReadyState {
     Closed,
 }
 
-/// Internal adapter contract. A successful write includes queued bytes, never a dropped frame.
 pub trait NoiseTransport {
     fn buffered_amount(&self) -> usize;
-    /// Signals a reduction in buffered bytes. Manually driven transports may poll instead.
     fn write_drain(&self) -> Option<&Notify> {
         None
     }
-    /// Queues one frame. `Err` is a transport that rejected the write.
     fn write(&self, frame: Vec<u8>) -> Result<(), RejectedWrite>;
     fn close(&self);
     fn abort(&self);
 }
 
-/// A write the transport refused; the connection reports it as `TRANSPORT_ERROR`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RejectedWrite;
 
@@ -61,16 +54,12 @@ impl fmt::Display for RejectedWrite {
     }
 }
 
-/// What [`NoiseConnection::receive`] is handed: a binary WebSocket message, an
-/// `ArrayBuffer` or `Uint8Array` in the original, or a value of any other type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoiseFrame<'a> {
     Binary(&'a [u8]),
     Other,
 }
 
-/// What a handler returns. An `Err` is a handler that threw: the connection
-/// then fails as `HANDLER_ERROR` and the reason is dropped.
 pub type HandlerResult = Result<(), Box<dyn std::error::Error>>;
 
 type Handler<A> = dyn Fn(&Rc<NoiseConnection>, A) -> HandlerResult;
@@ -81,8 +70,6 @@ pub type OpenHandler = Rc<Handler<()>>;
 pub type ErrorHandler = Rc<Handler<NoiseError>>;
 pub type CloseHandler = Rc<Handler<NoiseCloseInfo>>;
 
-/// Adapts a handler that defers work. As with a JavaScript async callback, its
-/// synchronous prefix runs before dispatch returns, and rejection is deferred.
 pub fn async_handler<A: 'static, F>(
     handler: impl Fn(&Rc<NoiseConnection>, A) -> F + 'static,
 ) -> Rc<Handler<A>>
@@ -110,7 +97,6 @@ where
     })
 }
 
-/// `ready`: resolves when the handshake completes and rejects with the failure otherwise.
 pub struct Ready(Shared<oneshot::Receiver<Result<(), NoiseError>>>);
 
 impl Future for Ready {
@@ -119,14 +105,11 @@ impl Future for Ready {
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         match ready!(Pin::new(&mut self.0).poll(cx)) {
             Ok(result) => Poll::Ready(result),
-            // A connection dropped before it settles leaves its promise pending, as the
-            // original's would be.
             Err(_) => Poll::Pending,
         }
     }
 }
 
-/// `closed`: settles with how the connection ended.
 pub struct Closed(Shared<oneshot::Receiver<NoiseCloseInfo>>);
 
 impl Future for Closed {
@@ -135,8 +118,6 @@ impl Future for Closed {
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         match ready!(Pin::new(&mut self.0).poll(cx)) {
             Ok(info) => Poll::Ready(info),
-            // A connection dropped before it settles leaves its promise pending, as the
-            // original's would be.
             Err(_) => Poll::Pending,
         }
     }
@@ -150,7 +131,6 @@ pub struct NoiseConnection {
     closed: Shared<oneshot::Receiver<NoiseCloseInfo>>,
 }
 
-/// The name consumers hold an encrypted socket by.
 pub type NoiseWebSocket = NoiseConnection;
 
 struct State {
@@ -184,7 +164,6 @@ impl Handlers {
     }
 }
 
-/// `setTimeout(() => connection.fail(code), ms)`, cleared by aborting the task.
 fn arm(connection: &Rc<NoiseConnection>, ms: u64, code: NoiseErrorCode) -> JoinHandle<()> {
     let connection = Rc::clone(connection);
     let deadline = Instant::now() + Duration::from_millis(ms);
@@ -194,7 +173,6 @@ fn arm(connection: &Rc<NoiseConnection>, ms: u64, code: NoiseErrorCode) -> JoinH
     })
 }
 
-/// What `receive` leaves for the caller once the state borrow is released.
 enum Next {
     Stay,
     Open,
@@ -202,15 +180,12 @@ enum Next {
     PeerClosed,
 }
 
-/// Why a `send` failed: refused before anything was encrypted, which leaves the
-/// connection usable, or terminal once encryption started.
 enum SendFailure {
     Refused(NoiseError),
     Terminal(NoiseError),
 }
 
 impl NoiseConnection {
-    /// Use connect_noise_web_socket or create_noise_server rather than constructing a socket directly.
     pub fn new(
         initiator: bool,
         options: NoiseOptions,
@@ -310,7 +285,6 @@ impl NoiseConnection {
         self.finish(false, failure);
     }
 
-    /// Adapter lifecycle: invoked exactly once after the physical WebSocket opens.
     pub fn attach(self: &Rc<Self>, transport: Rc<dyn NoiseTransport>) {
         enum Attached {
             Done,
@@ -353,7 +327,6 @@ impl NoiseConnection {
         self.post_receive_turn.take()
     }
 
-    /// Adapter lifecycle: raw, complete binary WebSocket messages only.
     pub fn receive(self: &Rc<Self>, frame: NoiseFrame<'_>) {
         let received = {
             let mut state = self.state.borrow_mut();
@@ -373,7 +346,6 @@ impl NoiseConnection {
         }
     }
 
-    /// Adapter lifecycle: raw errors and close reasons must never be trusted as Noise messages.
     pub fn fail(self: &Rc<Self>, code: NoiseErrorCode) {
         self.finish(false, Some(NoiseError::new(code)));
     }
@@ -389,7 +361,6 @@ impl NoiseConnection {
         let Some(handler) = handler else {
             return;
         };
-        // Invocation is ordered; callers own any asynchronous work and its queue bounds.
         if handler(self, argument).is_err() {
             self.fail(NoiseErrorCode::HandlerError);
         }
@@ -399,7 +370,6 @@ impl NoiseConnection {
         let Some(transport) = self.settle(authenticated, error) else {
             return;
         };
-        // Transport teardown cannot prevent key cleanup or settlement.
         if let Some(transport) = transport {
             if error.is_some() {
                 transport.abort();

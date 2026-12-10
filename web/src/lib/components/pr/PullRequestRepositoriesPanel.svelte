@@ -33,7 +33,6 @@
 	});
 	const executors = getExecutors();
 
-	// The repository being edited; null connects a new one.
 	let editing = $state<{ repository: PullRequestReviewRepository | null } | null>(null);
 	let removing = $state<string | null>(null);
 	let error = $state<string | null>(null);

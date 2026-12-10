@@ -75,7 +75,6 @@ impl TranscriptLedgerStore {
         staging: CloseStaging,
     ) -> LedgerResult<()> {
         let store = self.clone();
-        // Dropping the waiter must not release the reader fence or lose the writer.
         self.lifecycle_tasks()
             .spawn_local(async move {
                 let _passive = store.retire_passive_checkpoints(key.chat_id()).await;
@@ -143,7 +142,6 @@ impl TranscriptLedgerStore {
                 let opener = self.opener();
                 let drain = self.begin_ledger_drain(DrainMode::Shutdown)?;
                 let store = self.clone();
-                // The task drains lifecycle_tasks, so it cannot belong to that tracker.
                 let task = tokio::task::spawn_local(async move {
                     store.run_managed_shutdown(&opener, drain).await
                 });
@@ -382,7 +380,6 @@ mod tests {
                     first.source().unwrap(),
                     second.source().unwrap()
                 ));
-                // Close the fixture without changing the recorded terminal outcome.
                 let entry = store
                     .state
                     .borrow_mut()

@@ -93,7 +93,6 @@ async function finishSample(
       .gitLoadingSample;
     return sample?.visibleReadyMs != null && sample.firstVisibleSyntaxMs != null;
   });
-  // Load-state networkidle can predate later SPA requests; each phase observes its own quiet window.
   const observingSince = performance.now();
   await browserExpect.poll(
     () => activity.pending.size === 0 &&
@@ -125,7 +124,6 @@ async function finishSample(
 
 function expectBoundedRequests(sample: LoadingSample): void {
   const paths = sample.requests.flatMap((request) => request.files);
-  // The fixed viewport fits at most ten one-line files plus two bootstrap neighbors.
   expect(paths.length).toBeLessThanOrEqual(12);
   expect(new Set(paths).size).toBe(paths.length);
   expect(sample.requests.every((request) => request.files.length <= 4)).toBe(true);

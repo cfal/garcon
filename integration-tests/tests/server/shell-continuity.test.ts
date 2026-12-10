@@ -10,9 +10,6 @@ import { rejectionOf } from '../../support/promise-assertions.js';
 import { executionBackend as selectedExecutionBackend } from '../../support/execution-backend.js';
 import { waitForReloadIdleActivity } from '../../support/reload-activity-barrier.js';
 
-// The controller publishes an executor's link failures at most this often (manager.ts
-// LINK_FAILURE_NOTICE_MS, executor_manager/remote.rs LINK_FAILURE_NOTICE_INTERVAL); a
-// second failure inside the window is published late, as one more snapshot.
 const LINK_FAILURE_NOTICE_MS = 1_000;
 
 for (const executionBackend of [selectedExecutionBackend()].filter(backend => backend !== 'local')) {
@@ -35,8 +32,6 @@ for (const executionBackend of [selectedExecutionBackend()].filter(backend => ba
         expect(await readFile(join(executionDirs.project, 'executions'), 'utf8')).toBe('once');
         expect((await client.getMessages(chatId)).messages.some(row => row.message.type === 'command-output')).toBe(false);
         const cursor = client.markEvents();
-        // The immediate redial is held open and unanswered rather than refused, so it
-        // succeeds on release instead of racing the proxy into the five-second backoff.
         proxy!.holdConnections();
         proxy!.disconnect();
         await client.waitForEvent(
@@ -44,8 +39,6 @@ for (const executionBackend of [selectedExecutionBackend()].filter(backend => ba
             && event.executors.some(executor => executor.id === client.executorId && executor.lastError !== null),
           'executor link failure notice', { afterIndex: cursor, timeoutMs: 20_000 },
         );
-        // Received no earlier than the controller published it, so the notice window is
-        // measured from no later than its true start.
         const failureNoticedAt = performance.now();
         await client.waitForEvent(
           (event): event is ExecutorsChangedMessage => event.type === 'executors-changed'
@@ -53,9 +46,7 @@ for (const executionBackend of [selectedExecutionBackend()].filter(backend => ba
           'executor reconnecting', { afterIndex: cursor, timeoutMs: 20_000 },
         );
         proxy!.releaseConnections();
-        // The worker crash below must not race the bulk lane's handshake.
         await waitForExecutorReconnect(fixture, cursor, { bulkReady: true });
-        // The command finishes on the restored link, never during its handshake.
         await writeFile(join(executionDirs.project, 'release'), '');
         expect((await client.waitForTurnTerminal(chatId, started.turnId, { afterIndex: cursor })).type).toBe('agent-run-finished');
         await client.waitForProcessing(chatId, false);
@@ -64,8 +55,6 @@ for (const executionBackend of [selectedExecutionBackend()].filter(backend => ba
           .filter(message => ['user-message', 'command-output', 'command-result'].includes(message.type));
         expect(before.flatMap(message => message.type === 'command-output' && message.channel === 'stdout'
           ? [message.content] : []).join('')).toBe('readyretained');
-        // The crash's link failure is published at once, never late from the first
-        // disconnect's notice window.
         await Bun.sleep(Math.max(0, failureNoticedAt + LINK_FAILURE_NOTICE_MS - performance.now()));
         await fixture.crashAndRestartExecutorWorker();
         const reloadCursor = client.markEvents();

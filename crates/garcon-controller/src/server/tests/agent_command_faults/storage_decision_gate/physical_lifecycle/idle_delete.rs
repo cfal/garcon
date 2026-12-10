@@ -87,7 +87,6 @@ async fn exercise(refuse_close: bool) {
     )
     .await;
 
-    // Unpinning this writer crosses the real idle limit and makes A the oldest idle writer.
     seed_writer(&gate, PRESSURE).await;
     let entered = timeout(WAIT, entered).await.unwrap().unwrap();
     let pressure = gate.store.capture_chat_key(PRESSURE).unwrap();

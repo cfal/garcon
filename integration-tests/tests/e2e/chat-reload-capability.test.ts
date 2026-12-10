@@ -30,7 +30,6 @@ test('a delayed pre-native chat list cannot leave Reload hidden after startup', 
           return response;
         }
         held = true;
-        // Models the chat-added snapshot captured before the native session exists.
         for (const chat of snapshot.sessions) chat.canReloadFromNativeHistory = false;
         document.documentElement.dataset.preNativeListHeld = 'true';
         await released;

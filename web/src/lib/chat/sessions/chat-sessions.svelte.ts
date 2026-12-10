@@ -1,8 +1,5 @@
 import { RecentChatHistoryState } from './recent-chat-history.svelte.js';
 import { SvelteMap } from 'svelte/reactivity';
-// Canonical chat session store. Single source of truth for chat entities,
-// selection state, and draft lifecycle. Replaces split ownership between
-// AppShell's local chats array and NavigationStore's selectedChat snapshot.
 
 import {
 	deleteChat as deleteChatApi,
@@ -177,7 +174,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 			const serverEntryGeneration = this.#nextServerEntryGeneration;
 			const titleRevision = this.#titles.revision;
 			const res = await fetchChats();
-			// Command responses and title events can supersede an in-flight list snapshot.
 			if (
 				serverEntryGeneration !== this.#nextServerEntryGeneration ||
 				titleRevision !== this.#titles.revision
@@ -226,12 +222,10 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		return this.#inFlightFetch;
 	}
 
-	/** Fetches the chat list with sidebar loading feedback. */
 	async refreshChats(): Promise<void> {
 		return this.#refresh(true);
 	}
 
-	/** Refreshes the chat list without changing sidebar loading state. */
 	async quietRefreshChats(): Promise<void> {
 		return this.#refresh(false);
 	}
@@ -294,7 +288,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		isArchived: boolean,
 		setRemoteArchived: typeof setChatArchivedApi,
 	): Promise<ArchiveMutationSettlement> {
-		// Lets the initiating handler navigate before archive I/O begins.
 		await Promise.resolve();
 		let result: ArchiveMutationSettlement['result'];
 		try {
@@ -307,7 +300,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		return {
 			chatId,
 			result,
-			// Only a fetch started after this mutation settles can reconcile it.
 			requiredRefreshGeneration: this.#nextFetchGeneration + 1,
 			serverEntryGenerationAtSettlement: this.#serverEntryGenerationByChatId.get(chatId) ?? 0,
 		};
@@ -359,7 +351,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		return result.status === 'fulfilled' && result.value.success && result.value.isArchived;
 	}
 
-	/** Deletes a chat server-side after callers apply any optimistic local removal. */
 	async deleteRemoteChat(chatId: string): Promise<void> {
 		try {
 			const removeRemoteChat = this.#deps.deleteChat ?? deleteChatApi;
@@ -446,19 +437,14 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		this.#selectionWriter.remember(chatId);
 	}
 
-	/** Returns true if the store contains a record for the given chat ID. */
 	hasChat(chatId: string): boolean {
 		return chatId in this.#baseById;
 	}
 
-	/** Returns true if the chat exists and is in draft status. */
 	isDraft(chatId: string): boolean {
 		return this.#baseById[chatId]?.status === 'draft';
 	}
 
-	/** Merges server-fetched sessions into the store. Preserves object identity
-	 *  for unchanged records to avoid unnecessary re-renders. Drafts that the
-	 *  server now owns get their startup config cleaned up. */
 	upsertFromServer(sessions: ChatListEntry[]): void {
 		this.#upsertFromServer(sessions);
 	}
@@ -477,7 +463,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 				.map((record) => record.id),
 		);
 
-		// Preserve drafts that the server doesn't know about yet.
 		for (const [id, record] of Object.entries(this.#baseById)) {
 			if (record.status === 'draft') {
 				nextById[id] = record;
@@ -510,7 +495,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 				this.#serverEntryFetchGenerationByChatId.set(next.id, fetchGeneration);
 			}
 
-			// Cleanup stale startup state once server has authoritative chat.
 			if (this.startupByChatId[next.id]) {
 				startupIdsToRemove.push(next.id);
 			}
@@ -524,7 +508,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 			this.startupByChatId = startup;
 		}
 
-		// Prepend draft IDs that aren't in the server order.
 		const serverIdSet = new Set(nextOrder);
 		for (const chatId of previousServerChatIds) {
 			if (serverIdSet.has(chatId)) continue;
@@ -562,7 +545,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		this.selectedChatId = id;
 	}
 
-	/** Updates startup configuration for an existing draft chat. */
 	patchDraftStartup(chatId: string, patch: Partial<ChatStartupConfig>): void {
 		const chat = this.#baseById[chatId];
 		if (!chat || chat.status !== 'draft') return;
@@ -592,7 +574,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 	#mergeServerEntry(entry: ChatListEntry, clearStartup: boolean): void {
 		const next = toRecord(entry);
 		const previous = this.#baseById[entry.id];
-		// Existing activity belongs to live events and list refreshes; command replies can lag both.
 		if (previous?.status === 'running') next.activityStatus = previous.activityStatus;
 		this.#projectBindings.publishIfChanged(
 			entry.id,
@@ -668,7 +649,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		this.#tags.reconciliation.pruneSettlements(records);
 	}
 
-	/** Patches preview text for a chat in the sidebar. */
 	patchPreview(chatId: string, content: string, timestamp?: string): void {
 		const chat = this.#baseById[chatId];
 		if (!chat) return;
@@ -689,7 +669,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		};
 	}
 
-	/** Advances live activity without changing the user/assistant preview text. */
 	patchActivity(chatId: string, timestamp: string): void {
 		const chat = this.#baseById[chatId];
 		if (!chat || (chat.lastActivityAt && timestamp < chat.lastActivityAt)) return;
@@ -701,10 +680,8 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		};
 	}
 
-	/** Updates a chat record field, such as title after rename. */
 	patchChat(chatId: string, patch: Partial<ChatSessionRecord>): void {
 		const chat = this.#baseById[chatId];
-		// Even an unchanged activity event supersedes a list requested before it.
 		if ('activityStatus' in patch) {
 			this.#fetchActivityUpdates?.set(chatId, patch.activityStatus ?? null);
 			if (chat?.activityStatus === patch.activityStatus && Object.keys(patch).length === 1) return;
@@ -736,9 +713,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		return this.#projectBindings.subscribe(listener);
 	}
 
-	/** Applies a server-confirmed lastReadAt and recomputes isUnread locally.
-	 *  Avoids the race where the server computes isUnread from a lastActivity
-	 *  that advances during streaming, overwriting the client's optimistic false. */
 	patchLastReadAt(chatId: string, lastReadAt: string): void {
 		const chat = this.#baseById[chatId];
 		if (!chat) return;
@@ -752,7 +726,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		};
 	}
 
-	/** Returns WebSocket-authoritative processing state before or after list hydration. */
 	isChatProcessing(chatId: string): boolean {
 		return this.processingPhase(chatId) !== null;
 	}
@@ -761,7 +734,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		return this.#resolveProcessing(chatId, this.#baseById[chatId]?.processingPhase ?? null);
 	}
 
-	/** Applies a WebSocket-authoritative processing event for one chat. */
 	applyProcessingEvent(
 		chatId: string,
 		phase: ChatProcessingPhase | null,
@@ -780,8 +752,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		return { chatId, previousPhase, phase };
 	}
 
-	/** Replaces processing state from a correlated snapshot. Later WebSocket
-	 *  events override this baseline; REST list responses never do. */
 	reconcileProcessing(entries: readonly ChatProcessingEntry[]): ChatProcessingTransition[] {
 		const snapshot = new Map(entries.map((entry) => [entry.chatId, entry.phase]));
 		const chatIds = new Set([

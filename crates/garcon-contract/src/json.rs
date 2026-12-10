@@ -1,28 +1,15 @@
-//! JSON value types and stable serialization, shared with `contract/json.ts`.
-
 use serde_json::{Map, Value};
 
-/// A JSON primitive: a string, a number, a boolean, or `null`. The values a
-/// JSON document holds are `serde_json::Value`, which is what the port passes
-/// where the original has a `JsonPrimitive`, a `JsonValue`, or `unknown`.
 pub type JsonPrimitive = Value;
 
-/// A JSON value.
 pub type JsonValue = Value;
 
-/// A JSON object.
 pub type JsonObject = Map<String, Value>;
 
-/// Serializes JSON semantics with recursively sorted object keys: every key
-/// is in code unit order, and among them the array indexes come first in
-/// numeric order, as `Object.fromEntries` orders them. The original throws
-/// for a value JSON cannot serialize; a `Value` is always JSON, so nothing is
-/// thrown here.
 pub fn stable_json_stringify(value: &Value) -> String {
     garcon_js::json::stable_stringify(value)
 }
 
-/// Whether `value` is an object and not an array or `null`.
 pub fn is_record(value: &Value) -> bool {
     value.is_object()
 }
@@ -64,8 +51,6 @@ mod tests {
             stable_json_stringify(&json!([2, 1])),
             stable_json_stringify(&json!([1, 2]))
         );
-        // An `undefined` property is omitted by `JSON.stringify`, which a
-        // `Value` cannot hold; `null` is kept.
         assert_eq!(
             stable_json_stringify(&json!({ "kept": null })),
             r#"{"kept":null}"#
@@ -74,15 +59,12 @@ mod tests {
 
     #[test]
     fn sorts_keys_as_javascript_sorts_strings() {
-        // Array indexes lead in numeric order; the rest follow in code unit
-        // order, where an astral character sorts before U+E000 and U+FF5E.
         assert_eq!(
             stable_json_stringify(
                 &json!({ "b": 1, "10": 2, "1": 3, "\u{FF5E}": 4, "\u{1F600}": 5 })
             ),
             "{\"1\":3,\"10\":2,\"b\":1,\"\u{1F600}\":5,\"\u{FF5E}\":4}"
         );
-        // A number prints as JavaScript prints it.
         assert_eq!(
             stable_json_stringify(&json!({ "a": 1.0, "b": [1e21] })),
             r#"{"a":1,"b":[1e+21]}"#

@@ -120,7 +120,6 @@ export function verifyOptionAWarmWriter(trial: Record<string, unknown>, hold: Re
 export function verifyBoundedScan(raw: Record<string, unknown>, entry: number, release: number, held: boolean, path: string) {
   const page = record(raw.page, `${path}/page`);
   const { startedUs, completedUs, rows, afterOrdinal, lastOrdinal, throughOrdinal } = page;
-  // Mirrors the row bound of the actual scanner; a shorter page can hit its payload limit.
   assert(numeric(rows) && rows > 0 && rows <= 1000 && numeric(afterOrdinal) && numeric(lastOrdinal) &&
     numeric(throughOrdinal) && lastOrdinal - afterOrdinal >= rows && lastOrdinal < throughOrdinal &&
     numeric(startedUs) && numeric(completedUs) && startedUs <= completedUs && completedUs <= entry,

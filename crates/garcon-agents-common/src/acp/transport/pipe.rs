@@ -1,10 +1,3 @@
-//! The process `defaultSpawn` starts, with Bun's pipes.
-//!
-//! The child gets three pipes and, unlike under Bun, leads a session of its
-//! own on Unix, so a kill and its exit reach its descendants. Its environment
-//! is the one it is given (leaving out a variable whose value is
-//! `undefined`), and `exited` resolves to 128 plus the signal.
-
 #[cfg(unix)]
 use std::cell::Cell;
 use std::cell::RefCell;
@@ -36,8 +29,6 @@ use crate::spawn_failure::spawn_failure_in_async;
 type Waited = Shared<LocalBoxFuture<'static, Result<i32, Rc<io::Error>>>>;
 const BUN_STDIN_CHUNK: usize = 4096;
 
-/// `defaultSpawn`: the command over three pipes, in its working directory
-/// and environment.
 pub(super) async fn spawn(spec: &AcpSpawnSpec) -> ExecutorResult<Box<dyn AcpProcess>> {
     let child = match spawn_child(spec) {
         Ok(child) => child,
@@ -118,8 +109,6 @@ pub(super) fn from_child(mut child: ProcessGroupChild) -> Box<dyn AcpProcess> {
             {
                 let mut stdin = waited.borrow_mut();
                 stdin.closed = true;
-                // Bun's sink keeps nothing for a child that exited: what it still
-                // held is dropped, and its pending writes fail with EPIPE.
                 stdin.buffer.clear();
                 stdin.head = 0;
                 for waiter in stdin.waiters.drain(..) {
@@ -147,7 +136,6 @@ async fn wait_after_kill<T>(
     kill: io::Result<()>,
     wait: impl Future<Output = io::Result<T>>,
 ) -> io::Result<T> {
-    // The child can exit between the wait poll and the signal attempt.
     let _ = kill;
     wait.await
 }
@@ -199,12 +187,10 @@ impl AcpProcess for SpawnedProcess {
     }
 }
 
-/// Bun's exit status: the code, or 128 plus the signal.
 fn exit_code(status: ExitStatus) -> i32 {
     #[cfg(unix)]
     {
         use std::os::unix::process::ExitStatusExt;
-        // INFALLIBLE: a reaped child exited by a code or by a signal.
         status
             .code()
             .or_else(|| status.signal().map(|signal| 128 + signal))
@@ -212,7 +198,6 @@ fn exit_code(status: ExitStatus) -> i32 {
     }
     #[cfg(windows)]
     {
-        // INFALLIBLE: a reaped child on Windows always exited by a code.
         status.code().expect("an exit status")
     }
 }
@@ -241,8 +226,6 @@ impl PipeWriter {
         context: Option<&mut Context<'_>>,
     ) -> Poll<io::Result<usize>> {
         let Some(context) = context else {
-            // Tokio may not have polled the reactor for the pipe's initial
-            // writable event yet. The nonblocking write can still succeed.
             return match nix::unistd::write(&self.0, bytes).map_err(io::Error::from) {
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => Poll::Pending,
                 result => Poll::Ready(result),
@@ -270,20 +253,17 @@ impl PipeWriter {
     }
 }
 
-/// The write end of the child's stdin, buffered as `FileSink` is.
 struct PipeStdin {
     stdin: Option<PipeWriter>,
     buffer: Vec<u8>,
     head: usize,
     written: u64,
-    /// The child exited, after which Bun's sink reports `true` for a write.
     closed: bool,
     waiters: Vec<Waker>,
     flush_error: Option<io::Error>,
 }
 
 impl PipeStdin {
-    /// Hands the buffered bytes to the child until it would block.
     fn push(&mut self, mut context: Option<&mut Context<'_>>) -> io::Result<()> {
         let previous = self.written;
         let result = self.push_bytes(&mut context);
@@ -321,13 +301,11 @@ impl PipeStdin {
         Ok(())
     }
 
-    /// The count of bytes written once everything buffered is handed over.
     fn target(&self) -> u64 {
         self.written + (self.buffer.len() - self.head) as u64
     }
 }
 
-/// A write to the pipe, once it was accepted: its byte count, or the flush.
 struct PipeWrite {
     stdin: Rc<RefCell<PipeStdin>>,
     target: u64,
@@ -364,7 +342,6 @@ impl Future for PipeWrite {
     }
 }
 
-/// `process.stdin` as the transport sees it.
 struct PipeStdinHandle(Rc<RefCell<PipeStdin>>);
 
 impl AcpStdin for PipeStdinHandle {
@@ -380,7 +357,6 @@ impl AcpStdin for PipeStdinHandle {
             if let Err(error) = stdin.push(None) {
                 let kept = previous.max(stdin.head);
                 stdin.buffer.truncate(kept);
-                // FileSink leaves small writes for the caller to flush.
                 if data.len() < BUN_STDIN_CHUNK {
                     stdin.flush_error = Some(error);
                     return Ok(StdinReport::Accepted(Some(data.len())));
@@ -410,8 +386,6 @@ impl AcpStdin for PipeStdinHandle {
 }
 
 impl PipeStdinHandle {
-    /// The sink's answer once it tried to hand over the bytes up to
-    /// `target`: the count `accepted`, or a future for the rest.
     fn report(&self, target: u64, taken: bool, accepted: Option<usize>) -> io::Result<StdinReport> {
         Ok(if taken {
             StdinReport::Accepted(accepted)
@@ -533,7 +507,6 @@ mod tests {
         use std::time::Duration;
         use tokio::io::AsyncReadExt;
 
-        // The first stage signals that it inherited stdin before the shell is killed.
         let spec = AcpSpawnSpec {
             command: "sh".into(),
             args: vec![
@@ -558,7 +531,6 @@ mod tests {
             b'R',
         );
         let stdin = process.stdin().unwrap();
-        // Wider than the pipe, so the sink cannot hand it over at once.
         let StdinReport::Pending(written) = stdin.borrow_mut().write(&[b'x'; 600_000]).unwrap()
         else {
             panic!("expected a pending write");

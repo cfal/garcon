@@ -1,5 +1,3 @@
-//! Creates a logger scoped to one agent.
-
 use std::rc::Rc;
 
 use garcon_interface::host::AgentLogger;
@@ -47,8 +45,6 @@ impl AgentLogger for ScopedAgentLogger {
     }
 }
 
-// The object literal `{ scope, ...value }`: `scope` leads unless `value` holds
-// an array index, which JavaScript enumerates before every other key.
 fn scoped_fields(scope: &str, value: Option<&LoggerFields>) -> LoggerFields {
     let mut fields = LoggerFields::with_capacity(1 + value.map_or(0, IndexMap::len));
     fields.insert(

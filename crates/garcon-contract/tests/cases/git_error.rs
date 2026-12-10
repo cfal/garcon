@@ -1,5 +1,3 @@
-//! The recorded cases of `contract/git-error.ts`.
-
 use garcon_cases::{CaseError, text, unknown};
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode, is_git_service_error_code};
 use serde_json::{Value, json};

@@ -2,8 +2,6 @@ use std::fmt;
 
 use thiserror::Error;
 
-/// The failure a Noise connection reports. Each code has one fixed message, so
-/// a peer without the secret cannot steer what a log line says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum NoiseErrorCode {
     AuthenticationFailed,
@@ -38,7 +36,6 @@ impl NoiseErrorCode {
         }
     }
 
-    /// The code under the name the original gives it, as a log line prints it.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::AuthenticationFailed => "AUTHENTICATION_FAILED",
@@ -57,7 +54,6 @@ impl NoiseErrorCode {
     }
 }
 
-/// A failure of a Noise connection, sanitized to its code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 #[error("{}", .code.message())]
 pub struct NoiseError {
@@ -82,8 +78,6 @@ impl fmt::Display for NoiseErrorCode {
     }
 }
 
-/// A configuration the original refuses with a `TypeError`, before it opens a
-/// transport. The message is the original's.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("{message}")]
 pub struct TypeError {
@@ -97,7 +91,6 @@ impl TypeError {
         }
     }
 
-    /// The message, as `error.message` reads it. `to_string` adds nothing.
     pub fn message(&self) -> &str {
         &self.message
     }

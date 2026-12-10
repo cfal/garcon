@@ -58,7 +58,6 @@ export function remapForkAtMessage(
 	transcriptViewId: string,
 	selection: ForkAtMessageSelection,
 ): ForkAtMessageSelection | null {
-	// Content and tool IDs cannot identify a row across replaced, bounded history windows.
 	if (!selection.clientMessageId || !transcriptViewId) return null;
 	const matches = entries.filter(
 		(entry) => forkClientMessageId(entry) === selection.clientMessageId,

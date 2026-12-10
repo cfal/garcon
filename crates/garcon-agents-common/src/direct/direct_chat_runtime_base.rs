@@ -1,6 +1,3 @@
-//! The runtime shared by direct integrations: streamed turns over a pluggable
-//! chat protocol.
-
 use std::cell::RefCell;
 use std::future::Future;
 use std::rc::Rc;
@@ -209,7 +206,6 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
         let mut turn = Box::pin(self.0.turns.track_future(async move {
             let _ = owner.run_turn_internal(&session, &request.execution).await;
         }));
-        // Native admission begins before publishing the asynchronous start reply.
         if futures::poll!(&mut turn).is_pending() {
             spawn_local(turn);
         }
@@ -261,7 +257,6 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
             session.mark_running();
             session.history_needs_refresh
         };
-        // Marks the session idle unless the turn succeeds, as the original's catch does.
         let idle_unless_succeeded = defer(|| {
             if let Ok(mut session) = session.try_borrow_mut() {
                 session.mark_idle();
@@ -303,7 +298,6 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
         work: impl Future<Output = ExecutorResult<T>> + 'static,
     ) -> ExecutorResult<T> {
         self.assert_open()?;
-        // The turn still owns its session-store writes when the caller drops the wait.
         let mut work = Box::pin(self.0.turns.track_future(work));
         match futures::poll!(&mut work) {
             Poll::Ready(result) => result,
@@ -509,14 +503,12 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
             finish_aborted_turn(session, &operation);
             return Ok(());
         }
-        // Settles the session as the original's finally does, however the turn ends.
         let _settled = defer(|| {
             if let Ok(mut session) = session.try_borrow_mut() {
                 session.is_finalizing = false;
                 session.mark_idle();
             }
         });
-        // A panicking turn fails its run like a thrown error.
         let result = match contain_future(
             "direct_chat_runtime.turn",
             self.complete_turn(&id, session, request, &operation),

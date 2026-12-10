@@ -27,7 +27,6 @@ function readPatch(chat: ChatSessionRecord, fields: ChatSettingsPatch): ChatSett
 	);
 }
 
-/** Owns outstanding settings writes by chat, independently of the mounted composer. */
 export class ChatSettingsMutations {
 	#mutations = new Map<string, SettingMutation>();
 	#requests = new Map<string, Promise<boolean>>();
@@ -76,7 +75,6 @@ export class ChatSettingsMutations {
 
 		const run = async () => {
 			try {
-				// Superseded successes still advance the rollback baseline for the next request.
 				mutation.confirmed = await request(epoch);
 				if (isCurrent()) apply(mutation.confirmed);
 				return true;
@@ -89,7 +87,6 @@ export class ChatSettingsMutations {
 			} finally {
 				try {
 					if (isCurrent()) {
-						// A lost reply may follow a durable write, so rollback alone is not authority.
 						await sessions.quietRefreshChats();
 						if (isCurrent()) apply(readPatch(sessions.byId[chatId], patch));
 					}

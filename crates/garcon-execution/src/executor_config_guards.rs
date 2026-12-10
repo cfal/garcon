@@ -1,5 +1,3 @@
-//! Admission guards for replacing or removing a configured executor.
-
 use std::rc::Rc;
 
 use garcon_base::domain_error::DomainError;

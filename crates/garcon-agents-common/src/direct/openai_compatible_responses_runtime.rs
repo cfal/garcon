@@ -1,5 +1,3 @@
-//! The OpenAI-compatible Responses protocol for direct integrations.
-
 use std::time::Duration;
 
 use async_trait::async_trait;

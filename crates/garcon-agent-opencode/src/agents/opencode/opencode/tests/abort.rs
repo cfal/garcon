@@ -261,7 +261,6 @@ pub(super) async fn next_request(instance: &mut InstanceFixture, expected: OpenC
     );
 }
 
-/// The original's `waitFor`.
 pub(super) async fn wait_for(mut predicate: impl FnMut() -> bool) {
     for _ in 0..100 {
         if predicate() {
@@ -272,7 +271,6 @@ pub(super) async fn wait_for(mut predicate: impl FnMut() -> bool) {
     panic!("Timed out waiting for condition");
 }
 
-/// The call logs of each provider process, in the order the runtime used them.
 pub(super) fn calls(clients: &[&Client]) -> Vec<Call> {
     clients
         .iter()
@@ -287,7 +285,6 @@ pub(super) fn called(clients: &[&Client], operation: OpenCodeRequest) -> usize {
         .count()
 }
 
-/// The position of the `occurrence`-th call of `operation` in the call log.
 pub(super) fn nth_call(
     clients: &[&Client],
     operation: OpenCodeRequest,

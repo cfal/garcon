@@ -121,7 +121,6 @@
 		focusOrigin = null;
 		if (!origin || origin.trigger.isConnected) return;
 		event.preventDefault();
-		// Changing paths can remove the opener; the originating chat remains focusable.
 		void tick().then(() => {
 			if (origin.panel.dataset.conversationPanelChatId !== origin.chatId) return;
 			origin.panel

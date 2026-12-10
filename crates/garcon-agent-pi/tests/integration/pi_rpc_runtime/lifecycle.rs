@@ -1,6 +1,3 @@
-//! Session lifecycle of the RPC runtime: handshake, reuse and respawn,
-//! retirement, release and resume paths.
-
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use garcon_agent_pi::{
@@ -92,8 +89,6 @@ async fn scrubs_nested_pi_session_environment_and_preserves_extension_configurat
     LocalSet::new()
         .run_until(async {
             let harness = Harness::new(None).await;
-            // Request overrides stand in for inherited variables: the builder
-            // merges both before it scrubs the nested session metadata.
             let (request, _unused) = harness.start(ExecutionOptions {
                 env: vec![
                     ("PI_SESSION_FILE", "/home/someone/session.jsonl".to_owned()),
@@ -321,7 +316,6 @@ async fn reuses_a_warm_session_for_matching_turns_and_respawns_on_model_drift() 
             fake.push_event(settled()).await;
             joined(second_turn).await.unwrap();
             assert_eq!(harness.spawn_count(), 1);
-            // Steering mode is part of every readiness handshake, including the single spawn.
             assert_eq!(steering_modes(&fake), 1);
 
             fs::create_dir_all(harness.root().join("moved-project"))
@@ -450,7 +444,6 @@ async fn awaits_old_process_exit_and_fences_its_buffered_events_before_a_drift_r
             assert_eq!(old.signals(), ["SIGTERM"]);
             assert_eq!(harness.spawn_count(), 1);
 
-            // Output buffered after retirement belongs to the old generation and is ignored.
             old.push_event(settled()).await;
             old.close(143).await;
             harness.wait_for_active(SESSION_ID).await;
@@ -502,7 +495,6 @@ async fn releases_without_retiring(phase: &'static str) {
     harness.wait_for_active("pi-sibling").await;
     let sibling = harness.fake(1).await;
 
-    // A release for another chat, or for a session the chat does not own, retires nothing.
     runtime
         .release_session("different-chat", SESSION_ID)
         .await
@@ -601,7 +593,6 @@ async fn keeps_active_sessions_through_purge_ticks_and_awaits_an_idle_purge_tomb
             joined(first).await.unwrap();
             fake.wait_killed().await;
 
-            // The tombstone is awaited: nothing respawns until the purged process exits.
             let (request, _next) = harness.resume(ExecutionOptions::default(), SESSION_ID, None);
             let next = spawn_turn(runtime.clone(), request);
             sleep(Duration::from_millis(20)).await;

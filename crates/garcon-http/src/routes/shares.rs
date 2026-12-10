@@ -1,5 +1,3 @@
-//! Share publication, status, revocation and the public JSON snapshot.
-
 mod page;
 #[cfg(test)]
 mod route_tests;
@@ -77,7 +75,6 @@ impl Clock for ShareClock {
 }
 
 pub fn shared_chat_limiter(trust_proxy: bool, clock: Rc<dyn Clock>) -> Rc<RateLimiter<ShareClock>> {
-    // INFALLIBLE: the fixed window, request limit and capacity are positive integers.
     RateLimiter::new(
         RateLimits::new(60_000.0, 60.0, 10_000.0).expect("fixed share limits"),
         trust_proxy,
@@ -109,7 +106,6 @@ pub fn create_share_api_routes(deps: &Rc<ShareApiRoutes>) -> RouteMap<Route> {
         async move {
             let signal = request.body().cancellation().clone();
             let body = read_json_body(request).await?;
-            // The capture slot and store locks outlive a disconnected caller's wait.
             let writes = deps.writes.clone();
             context
                 .workspace_write(async move {
@@ -158,7 +154,6 @@ pub fn create_share_api_routes(deps: &Rc<ShareApiRoutes>) -> RouteMap<Route> {
             {
                 return Ok(rate_limited());
             }
-            // Reading a legacy share can upgrade its stored format.
             context
                 .workspace_write(
                     async move { share_storage_errors(public_snapshot(&deps, &url).await) },

@@ -21,7 +21,6 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
         const entriesBefore = await runFixtureGit(project, 'ls-files', '--stage', '-z');
         const snapshot = await client.post<ExecutionGitResults['getWorkbenchSnapshot']>('/api/v1/git/workbench/snapshot', { ...target, mode: 'working', context: 2 });
         if (snapshot.status !== 'ready') throw new Error('Expected workbench');
-        // Snapshot probes may refresh stat-cache metadata; loading a body must not write the index.
         const indexBefore = await readFile(join(project, '.git/index'));
         const document = { executorId: client.executorId, instanceId: snapshot.instanceId, documentId: snapshot.reviewSummary.documentId };
         const bodies = await client.post<ExecutionGitResults['getReviewDocumentFileBodies']>('/api/v1/git/review-documents/files', { ...target, document, files: [file], purpose: 'visible' });

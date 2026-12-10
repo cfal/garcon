@@ -1,6 +1,3 @@
-//! The current ownership journal. Accepted objects are kept in their stored
-//! wire order so an unrelated intent update does not reshape them.
-
 use std::rc::Rc;
 
 use garcon_contract::{
@@ -129,7 +126,6 @@ impl ReleaseReference {
         let mut wire = if connected {
             serde_json::to_value(&chat)?
         } else {
-            // The directory-unavailable fallback produces a different literal order.
             json!({
                 "chatId": chat.chat_id, "agentId": chat.agent_id, "agentSessionId": chat.agent_session_id,
                 "nativeSession": chat.native_session, "nativeSeedReceipt": chat.native_seed_receipt,
@@ -486,7 +482,6 @@ fn parse_release_ref(raw: &Value) -> Option<ReleaseReference> {
         model,
         native_session,
         carry_over_revision,
-        // The original journal validator does not inspect this optional release detail.
         native_seed_receipt: parse_native_seed_receipt(&raw["nativeSeedReceipt"]),
         settings,
     };

@@ -1,6 +1,3 @@
-//! Reads of the catalogs a command resolves against: settings, preambles and
-//! the model catalog.
-
 use garcon_contract::{
     preambles::{PreamblesSnapshot, normalize_preambles_snapshot},
     settings::{RemoteSettingsSnapshot, normalize_remote_settings_snapshot},

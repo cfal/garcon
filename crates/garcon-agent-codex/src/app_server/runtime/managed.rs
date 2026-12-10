@@ -217,7 +217,6 @@ impl CodexAppServerRuntime {
             } else {
                 events.discard();
                 if !admission_closed {
-                    // Publish before the launch error can trigger controller compensation.
                     let op = &request.execution.operation;
                     publish_failed(self.0.logger.as_ref(), &op.chat_id, message, Some(op));
                 }

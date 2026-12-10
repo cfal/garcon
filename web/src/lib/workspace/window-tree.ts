@@ -133,12 +133,6 @@ interface BalancedWindowRow {
 	readonly windowIds: readonly WorkspaceWindowId[];
 }
 
-/**
- * Gives every column in a window's row an equal width. The row is the outermost run of
- * horizontal partitions enclosing the window; the windows and vertical partitions inside it are
- * its columns. Returns null when the window has no row or an equal share needs a ratio outside
- * the partition bounds.
- */
 export function balanceWindowRow(
 	root: DesktopWorkspaceNode,
 	windowId: WorkspaceWindowId,

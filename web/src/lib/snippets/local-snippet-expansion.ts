@@ -84,7 +84,6 @@ export function findLoadedSelectableSnippetByShortName(
 	const preamble = options.preambles?.hasLoaded
 		? options.preambles.preambles.find((entry) => entry.snippetShortName === shortName)
 		: undefined;
-	// Treat cross-catalog duplicates as ambiguous so callers reconcile and defer to server precedence.
 	if (snippet && preamble) return null;
 	if (snippet) return snippetToSelectable(snippet);
 	if (preamble) return preambleToSelectable(preamble);
@@ -114,9 +113,6 @@ export function isSelectedSnippetStaleInLoadedCatalog(
 	);
 }
 
-// Returns catalogs to refresh when a palette selection no longer matches loaded catalogs
-// or the server response, or null when current. Cross-catalog conflicts run before mismatch
-// checks so a same-source server response cannot refresh only one catalog.
 export function staleSelectionRefreshSources(
 	selected: SelectableSnippet,
 	catalogs: SnippetCatalogLookups,
@@ -165,7 +161,6 @@ function expandPreambleLocally(
 	try {
 		return {
 			kind: 'expanded',
-			// Active date tokens already fell back above, so placeholder dates are never substituted.
 			expandedText: renderPreambleContent(preamble.content, {
 				...TEMPLATE_VALIDATION_VALUES,
 				chat_id: chatId,
@@ -211,7 +206,6 @@ function expandSnippetLocally(
 			kind: 'expanded',
 			expandedText: expandSnippetTemplate(template, {
 				...values,
-				// Active date tokens already fell back above, so placeholder dates are never substituted.
 				context: { ...TEMPLATE_VALIDATION_VALUES, chat_id: chatId },
 			}),
 		};

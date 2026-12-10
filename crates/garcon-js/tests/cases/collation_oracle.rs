@@ -47,7 +47,6 @@ fn english_collations_match_frozen_comparison_matrix() {
                 if actual == sign(expected) {
                     continue;
                 }
-                // The native ICU data intentionally retains its own Han ordering.
                 let first_difference = left.chars().zip(right.chars()).find(|(a, b)| a != b);
                 if first_difference.is_some_and(|(a, b)| han.contains(&a) && han.contains(&b)) {
                     han_differences[mode] += 1;

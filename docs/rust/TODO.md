@@ -32,7 +32,6 @@ use frozen Rust assertions; live client and wire peers still use Bun.
   Callers whose corpora or external formats need `Date.parse` keep it:
   provider history and usage files, HTTP dates, search filters, chat
   ordering, and the canvas, preamble, CLI-update and file-tree validators.
-- Remove stale `//! Ports ...` comments.
 
 ## Platforms and Profile-Guided Performance
 

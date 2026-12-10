@@ -19,8 +19,6 @@ export interface PreambleApplicationNoticeDetail {
   readonly preambles: readonly AppliedPreambleReference[];
 }
 
-// Configuration-change fact, distinct from application: it may list zero entries
-// and is never fed into native sanitation evidence.
 export interface PreambleSelectionChangedNoticeDetail {
   readonly type: 'preamble-selection-changed';
   readonly preambles: readonly AppliedPreambleReference[];
@@ -132,8 +130,6 @@ function appliedPreambleReferences(
     const raw = entry as Record<string, unknown>;
     if (typeof raw.id !== 'string' || !isPreambleId(raw.id) || ids.has(raw.id)) return null;
     const title = normalizePreambleTitle(raw.title);
-    // Canonical equality: the stored title must already be its normalized
-    // form, so edge whitespace never survives validation.
     if (title === null || title !== raw.title) return null;
     if (!Object.keys(raw).every((key) => key === 'id' || key === 'title')) return null;
     ids.add(raw.id);

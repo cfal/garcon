@@ -1,5 +1,3 @@
-//! Joins the two provider files to the controller's executor configuration.
-
 use std::{cell::RefCell, error::Error, path::Path, rc::Rc};
 
 use garcon_base::{reference_retention::RetainReferences, subscription::Subscription};
@@ -74,7 +72,6 @@ impl ProviderConfiguration {
         }
     }
 
-    /// Provider changes clear the model catalog before browsers refetch it.
     pub(crate) fn routes(
         &self,
         sockets: &Rc<BrowserSockets>,

@@ -90,7 +90,6 @@ test('chat host selectors fit narrow containers and commit cancellable handoffs 
       phase(`composer controls at ${width}px`);
       await page.setViewportSize({ width, height: 900 });
       await browserExpect(host()).toBeVisible();
-      // Crossing the mobile breakpoint switches the workspace presentation asynchronously.
       await browserExpect.poll(() => controls().evaluate(element => {
         const outer = element.getBoundingClientRect();
         const buttons = [...element.querySelectorAll<HTMLButtonElement>('button')]

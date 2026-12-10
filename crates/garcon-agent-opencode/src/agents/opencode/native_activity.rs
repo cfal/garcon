@@ -1,5 +1,3 @@
-//! Reads the native activity of OpenCode sessions.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;

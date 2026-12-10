@@ -441,7 +441,6 @@ describe('FileSessionRegistry', () => {
 		await vi.waitFor(() => expect(first.loadError).toBe('Read failed'));
 		await harness.registry.retryRecoveryDiscovery();
 		const body = deferred<FileDraft | null>();
-		// Closes after Resume publishes its body but before the awaiting open replaces the document.
 		let pendingAtDisposal: string | null = null;
 		const dispose = first.document.dispose.bind(first.document);
 		vi.spyOn(first.document, 'dispose').mockImplementation(() => {

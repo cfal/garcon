@@ -127,7 +127,6 @@ impl CanvasStore {
                 .compare(&right.updated_at, &left.updated_at)
                 .then_with(|| compare.compare(&left.id, &right.id))
         });
-        // Canvas IDs are ASCII, so this is also UTF-16 code-unit order.
         catalog.unavailable_ids.sort();
         Ok(catalog)
     }
@@ -241,7 +240,6 @@ impl CanvasStore {
                     .persistence
                     .run_exclusive(&store.lock, &key, || async {
                         let current = store.get(&id).await?;
-                        // Repeating an identical update confirms durability before checking the revision.
                         if current.content == content {
                             sync_directory(&store.directory).await?;
                             return Ok(current);

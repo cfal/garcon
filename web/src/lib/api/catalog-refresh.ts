@@ -1,4 +1,3 @@
-/** Coalesces invalidations while ensuring a read that predates them is followed by a fresh read. */
 export class CatalogRefresh {
 	#running: Promise<void> | null = null;
 	#requested = false;
@@ -31,6 +30,5 @@ export async function runCatalogLoad(load: () => Promise<unknown>): Promise<void
 	try {
 		await load();
 	} catch {
-		// Refresh failures are already exposed on the requesting store.
 	}
 }

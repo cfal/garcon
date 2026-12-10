@@ -45,7 +45,6 @@ async fn bootstrap(
 
     let (paired, pairing) = oneshot::channel();
     let (closed, eof) = oneshot::channel();
-    // The blocking pipe cannot own the LocalSet, including while the controller is held inline.
     std::thread::spawn(move || {
         let _ = closed.send(read_input(paired, release));
     });

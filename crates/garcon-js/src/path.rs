@@ -1,9 +1,3 @@
-//! Node's `path` functions, which normalize `.` and `..` lexically where
-//! `std::path` keeps them. `posix` is `path` on Linux; `win32` is the flavor
-//! the ported code selects for Windows-style executor paths on any platform.
-
-/// Resolves `.` and `..` elements in a path with directory names. Mirrors
-/// Node's `normalizeString`.
 fn normalize_string(
     path: &str,
     allow_above_root: bool,
@@ -28,7 +22,6 @@ fn normalize_string(
 
         if is_separator(code) {
             if last_slash == index as isize - 1 || dots == 1 {
-                // NOOP
             } else if dots == 2 {
                 let done = result.as_bytes();
                 if done.len() < 2
@@ -103,15 +96,11 @@ fn is_windows_device_root(code: u8) -> bool {
     code.is_ascii_alphabetic()
 }
 
-/// `path.posix`, which is `path` on Linux.
 pub mod posix {
     use super::{is_posix_separator, normalize_string};
 
-    /// `path.sep`.
     pub const SEP: &str = "/";
 
-    /// `path.resolve(...args)`. Node reads `process.cwd()` when no argument is
-    /// absolute; the caller passes that directory as `cwd`.
     pub fn resolve(cwd: &str, args: &[&str]) -> String {
         let mut resolved_path = String::new();
         let mut resolved_absolute = false;
@@ -140,7 +129,6 @@ pub mod posix {
         }
     }
 
-    /// `path.normalize(path)`.
     pub fn normalize(path: &str) -> String {
         if path.is_empty() {
             return ".".to_owned();
@@ -166,12 +154,10 @@ pub mod posix {
         }
     }
 
-    /// `path.isAbsolute(path)`.
     pub fn is_absolute(path: &str) -> bool {
         path.as_bytes().first() == Some(&b'/')
     }
 
-    /// `path.join(...args)`.
     pub fn join(args: &[&str]) -> String {
         let parts: Vec<&str> = args
             .iter()
@@ -184,8 +170,6 @@ pub mod posix {
         normalize(&parts.join("/"))
     }
 
-    /// `path.relative(from, to)`. As `resolve`, it reads `process.cwd()` for a
-    /// relative argument; the caller passes that directory as `cwd`.
     pub fn relative(cwd: &str, from: &str, to: &str) -> String {
         if from == to {
             return String::new();
@@ -218,19 +202,15 @@ pub mod posix {
         if index == length {
             if to_len > length {
                 if to_bytes[to_start + index] == b'/' {
-                    // `from` is the exact base path of `to`.
                     return to[to_start + index + 1..].to_owned();
                 }
                 if index == 0 {
-                    // `from` is the root.
                     return to[to_start + index..].to_owned();
                 }
             } else if from_len > length {
                 if from_bytes[from_start + index] == b'/' {
-                    // `to` is the exact base path of `from`.
                     last_common_sep = Some(index);
                 } else if index == 0 {
-                    // `to` is the root.
                     last_common_sep = Some(0);
                 }
             }
@@ -250,7 +230,6 @@ pub mod posix {
         format!("{out}{}", &to[rest as usize..])
     }
 
-    /// `path.dirname(path)`.
     pub fn dirname(path: &str) -> String {
         if path.is_empty() {
             return ".".to_owned();
@@ -287,7 +266,6 @@ pub mod posix {
         }
     }
 
-    /// `path.basename(path)`.
     pub fn basename(path: &str) -> String {
         let bytes = path.as_bytes();
         let mut start = 0;
@@ -311,14 +289,11 @@ pub mod posix {
     }
 }
 
-/// `path.win32`: Windows path rules, applied on any platform.
 pub mod win32 {
     use super::{is_windows_device_root, is_windows_separator, normalize_string};
 
-    /// `path.win32.sep`.
     pub const SEP: &str = "\\";
 
-    /// `path.win32.resolve(...paths)`, with the current directory supplied.
     pub fn resolve(cwd: &str, args: &[&str]) -> String {
         let mut device = String::new();
         let mut absolute = false;
@@ -402,7 +377,6 @@ pub mod win32 {
         None
     }
 
-    /// `path.win32.join(...paths)`.
     pub fn join(args: &[&str]) -> String {
         let mut parts = args.iter().copied().filter(|part| !part.is_empty());
         let Some(first) = parts.next() else {
@@ -427,7 +401,6 @@ pub mod win32 {
         normalize(&joined)
     }
 
-    /// `path.win32.relative(from, to)`, with the current directory supplied.
     pub fn relative(cwd: &str, from: &str, to: &str) -> String {
         let from = resolve(cwd, &[from]);
         let to = resolve(cwd, &[to]);
@@ -455,7 +428,6 @@ pub mod win32 {
             .join(SEP)
     }
 
-    /// `path.win32.basename(path)`, without an optional suffix.
     pub fn basename(path: &str) -> String {
         let bytes = path.as_bytes();
         let tail = if bytes.len() >= 2 && is_windows_device_root(bytes[0]) && bytes[1] == b':' {
@@ -470,7 +442,6 @@ pub mod win32 {
             .into()
     }
 
-    /// `path.win32.isAbsolute(path)`.
     pub fn is_absolute(path: &str) -> bool {
         let bytes = path.as_bytes();
         match bytes.first() {
@@ -485,7 +456,6 @@ pub mod win32 {
         }
     }
 
-    /// `path.win32.normalize(path)`.
     pub fn normalize(path: &str) -> String {
         let bytes = path.as_bytes();
         let len = bytes.len();
@@ -504,13 +474,11 @@ pub mod win32 {
         let mut device: Option<String> = None;
         let mut is_absolute = false;
         if is_windows_separator(code) {
-            // A leading separator makes the path absolute, as a UNC root or otherwise.
             is_absolute = true;
             if is_windows_separator(bytes[1]) {
                 if let Some(unc) = match_unc(bytes, 2) {
                     let (first_part, last, rest) = unc;
                     if rest.is_none() {
-                        // A UNC root only.
                         return format!("\\\\{first_part}\\{}\\", &path[last..]);
                     }
                     if let Some(j) = rest {
@@ -559,20 +527,14 @@ pub mod win32 {
         }
     }
 
-    /// Matches a UNC root that starts at `start`: two separators, a server,
-    /// separators, and a share. Returns the server, where the share begins,
-    /// and where the share ends when anything follows it.
     fn match_unc(bytes: &[u8], start: usize) -> Option<(&str, usize, Option<usize>)> {
         let len = bytes.len();
-        // The server runs to the first separator after `start`.
         let server_end = (start..len).find(|at| is_windows_separator(bytes[*at]));
         let server_end = match server_end {
             Some(end) if end > start => end,
             _ => return None,
         };
         let first_part = std::str::from_utf8(&bytes[start..server_end]).ok()?;
-        // The share starts after the separators that follow and runs to the
-        // next separator, when there is one.
         let separators_end = (server_end..len).find(|at| !is_windows_separator(bytes[*at]))?;
         let share_end = (separators_end..len).find(|at| is_windows_separator(bytes[*at]));
         if separators_end == share_end.unwrap_or(len) {
@@ -581,7 +543,6 @@ pub mod win32 {
         Some((first_part, separators_end, share_end))
     }
 
-    /// `path.win32.dirname(path)`.
     pub fn dirname(path: &str) -> String {
         let bytes = path.as_bytes();
         let len = bytes.len();
@@ -602,9 +563,7 @@ pub mod win32 {
             let mut at = 1;
             if is_windows_separator(bytes[1]) {
                 match match_unc(bytes, 2) {
-                    // A UNC root only.
                     Some((_, _, None)) => return path.to_owned(),
-                    // The separator after the UNC root is kept in the root.
                     Some((_, _, Some(end))) => at = end + 1,
                     None => {}
                 }
@@ -642,7 +601,6 @@ pub mod win32 {
         }
     }
 
-    /// The `root` of `path.win32.parse(path)`.
     pub fn parse_root(path: &str) -> &str {
         let bytes = path.as_bytes();
         let len = bytes.len();
@@ -660,9 +618,7 @@ pub mod win32 {
                 && let Some((_, _, share_end)) = match_unc(bytes, 2)
             {
                 match share_end {
-                    // A UNC root only.
                     None => root_end = len,
-                    // The separator after the UNC root is part of the root.
                     Some(end) => root_end = end + 1,
                 }
             }

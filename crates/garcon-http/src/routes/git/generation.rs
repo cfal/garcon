@@ -1,5 +1,3 @@
-//! Git-specific generation routes. Repository and model executors are selected independently.
-
 #[cfg(test)]
 mod tests;
 

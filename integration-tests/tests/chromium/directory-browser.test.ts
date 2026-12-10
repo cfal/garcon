@@ -6,7 +6,6 @@ import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { descriptorPathsDirectory } from '../../support/filesystem-fixture.js';
 
 for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
-  // Creating needs executors that name open descriptors by path; elsewhere the picker hides the controls.
   test.skipIf(descriptorPathsDirectory() === null)(`directory browser selects and creates directories on the owning executor (${executionBackend})`, async () => {
     await withChromiumFixture(`directory-browser-${executionBackend}`, async ({ page, context, integration, browserErrors, failedResponses }, phase) => {
       const root = integration.executionDirs.project;
@@ -93,7 +92,6 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       await browserExpect(input).toHaveValue(touchCreated);
       expect(await readdir(join(root, 'alpha'))).not.toContain('ghost');
 
-      // The touch field opens the sheet on focus, so the stale path is written without focusing it.
       const stalePath = join(root, 'alpha', 'ghost', 'deeper');
       await input.evaluate((element, value) => {
         (element as HTMLInputElement).value = value;
@@ -155,7 +153,6 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       expect((await readdir(join(root, 'alpha'))).sort()).toEqual(['desktop created', 'nested', 'notes', 'touch created']);
       if (executionBackend !== 'local') expect(await readdir(integration.dirs.project)).toEqual([]);
       expect((await integration.client.listChats()).sessions).toEqual([]);
-      // Listing the stale path and its missing parent are the only requests expected to fail.
       expect(failedResponses.map((response) => {
         const [status, method, url] = response.split(' ');
         return `${status} ${method} ${new URL(url!).pathname} ${new URL(url!).searchParams.get('path')}`;

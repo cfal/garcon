@@ -1,5 +1,3 @@
-//! The Cursor ACP policy: auth, capabilities, and child environment.
-
 use std::{collections::BTreeMap, rc::Rc};
 
 use garcon_agents_common::acp::policy::{

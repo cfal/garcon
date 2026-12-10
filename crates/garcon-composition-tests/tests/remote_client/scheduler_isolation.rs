@@ -1,5 +1,3 @@
-//! Tests that a slow remote project check does not delay Local schedules.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::{

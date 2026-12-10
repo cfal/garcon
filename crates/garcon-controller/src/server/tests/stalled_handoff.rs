@@ -75,7 +75,6 @@ impl HandoffRuntimePorts for StalledReopen {
     }
 
     async fn on_committed(&self, _: &str) -> ExecutorResult<()> {
-        // The real reopen is synchronous; a managed stall must not invent a live writer pin.
         self.stall().await
     }
 }
@@ -261,7 +260,6 @@ async fn tlv5_handoff_05_recovers_a_peer_while_the_first_chat_is_parked_reopenin
             tokio::time::timeout(Duration::from_secs(10), async {
                 runtime.parked.notified().await;
                 assert_eq!(completed.recv().await.as_deref(), Some(HEALTHY));
-                // Reopening publishes after the durable intents have been discharged.
                 assert!(ownership.pending_handoffs().is_empty());
                 assert!(!scan.is_finished());
                 let healthy = surface.registry().get_chat(HEALTHY).unwrap();
@@ -306,7 +304,6 @@ async fn shutdown_disposes_local_when_producer_recovery_stalls() {
                 .await
                 .unwrap()
                 .with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
-                // Wait for the real startup scan before planting an intent for the fixture.
                 let startup_tasks = controller.chats().startup_tasks();
                 startup_tasks.close();
                 startup_tasks.wait().await;
@@ -359,7 +356,6 @@ async fn shutdown_disposes_local_when_producer_recovery_stalls() {
 
                 let mut chats_closed = None;
                 let mut listener_stopped = None;
-                // Guards a hung fixture, not the duration of mandatory write settlement.
                 let result = tokio::time::timeout(TEST_SHUTDOWN_TIMEOUT, poll_fn(|cx| {
                     let result = shutdown.as_mut().poll(cx);
                     if chats_closed.is_none() && closed.borrow().contains(&"chats") {

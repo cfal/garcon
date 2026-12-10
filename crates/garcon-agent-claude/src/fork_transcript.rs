@@ -38,7 +38,6 @@ fn strip_task_activation(entry: &mut Map<String, Value>) {
     else {
         return;
     };
-    // Resume cannot adopt source-owned task IDs. Monitor additionally needs a numeric timeout.
     let monitor = result.get("taskId").is_some_and(Value::is_string)
         && result.get("timeoutMs").is_some_and(Value::is_number);
     for field in TASK_ACTIVATION_FIELDS {
@@ -156,8 +155,6 @@ fn transform_owned_entries(
         .filter_map(|entry| transcript_entry(entry))
         .collect();
 
-    // The SDK resolves links over the full selection, including parents later in physical order.
-    // https://github.com/anthropics/claude-agent-sdk-python/blob/f8b9ec923982082a02c485924e0f60367949c3a1/src/claude_agent_sdk/_internal/session_mutations.py#L385-L418
     let mut by_uuid = IndexMap::new();
     let mut uuid_map = IndexMap::new();
     for &(uuid, entry) in &transcript {
@@ -170,7 +167,6 @@ fn transform_owned_entries(
         if entry.get("type").and_then(Value::as_str) == Some("progress") {
             continue;
         }
-        // INFALLIBLE: The preceding indexing pass assigns a target ID to every transcript UUID.
         let target_uuid = uuid_map.get(uuid).expect("indexed native UUID");
         let parent = remap_claude_parent(
             entry.get("parentUuid").and_then(Value::as_str),
@@ -283,7 +279,6 @@ async fn digest_on_worker(
         on_start();
         semantic_digest(std::iter::from_fn(|| receiver.blocking_recv()).flatten())
     });
-    // Bound queued clones while the digest worker owns the serialized rows.
     for batch in messages.chunks(32) {
         let mut owned = Vec::with_capacity(batch.len());
         steps.for_each(batch, |row| owned.push(row.clone())).await;

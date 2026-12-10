@@ -18,7 +18,6 @@ import { usageWindow } from './usage-window.js';
 
 export type UsageBreakdownKind = 'model' | 'day';
 
-// A revealed surface rereads summaries older than this; transcripts keep growing while it is hidden.
 const STALE_AFTER_MS = 5 * 60 * 1000;
 
 export interface UsageControllerDeps {
@@ -32,14 +31,6 @@ interface UsageRequest {
 	readonly abort: AbortController;
 }
 
-/**
- * Owns the Usage surface: the selected executor, window, and metric, and the
- * summary read for them. Each read is fenced by generation, so a slow reply for
- * a previous selection never replaces a newer one, and the previous summary
- * stays visible, marked stale, while its replacement loads. A selected executor
- * that disappears stays selected and reports its unavailability; the surface never
- * falls back to Local on its own.
- */
 export class UsageController implements PortableSingletonController {
 	windowDays = $state<UsageWindowDays>(30);
 	metric = $state<UsageMetric>('cost');
@@ -84,7 +75,6 @@ export class UsageController implements PortableSingletonController {
 		return this.#loading;
 	}
 
-	/** Whether the shown summary belongs to a previous executor or window selection. */
 	get stale(): boolean {
 		const summary = this.#summary;
 		if (!summary) return false;
@@ -183,7 +173,6 @@ export class UsageController implements PortableSingletonController {
 		this.selectedModelKey = null;
 	}
 
-	// A hidden surface rereads when it is next revealed.
 	#refreshIfVisible(): void {
 		if (this.#visible) void this.refresh();
 	}

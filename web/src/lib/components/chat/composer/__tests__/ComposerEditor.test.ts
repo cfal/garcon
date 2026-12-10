@@ -1,7 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { EditorView } from '@codemirror/view';
 import { afterEach, describe, expect, it } from 'vitest';
-// Keeps the lifecycle assertion independent of lazy-module transform latency.
 import '$lib/components/prompt-editor/PromptEditor.svelte';
 import PromptComposerTestHost from './PromptComposerTestHost.svelte';
 

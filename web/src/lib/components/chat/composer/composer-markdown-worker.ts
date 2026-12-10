@@ -7,7 +7,6 @@ import type {
 export type ComposerMarkdownTask =
 	| { type: 'parse'; request: ComposerMarkdownRequest }
 	| { type: 'paste'; request: ComposerMarkdownPasteRequest };
-/** Sent once the Worker's script has loaded and it can start on the queued task. */
 export interface ComposerMarkdownReady {
 	type: 'ready';
 }
@@ -30,8 +29,6 @@ export async function serializeComposerMarkdownPasteInWorker(
 	return result?.type === 'pasted' ? result.source : null;
 }
 
-// A paste runs without a deadline: the browser paste was already prevented, so giving up
-// would drop the clipboard text. The pending paste blocks submission and stays cancellable.
 function runComposerMarkdownWorker(
 	request: ComposerMarkdownTask,
 	signal: AbortSignal,
@@ -118,7 +115,6 @@ function createWorker(): Worker {
 
 function armDeadline(): void {
 	const deadlineMs = activeWork?.deadlineMs;
-	// Bounds execution rather than loading the cold worker script.
 	if (deadlineMs !== undefined) {
 		deadline = setTimeout(() => finishActiveWork(null, true), deadlineMs);
 	}

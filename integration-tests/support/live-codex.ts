@@ -91,8 +91,6 @@ export interface LiveCodexTestEnvironment {
 interface LiveCodexTestEnvironmentOptions {
   supportedTools?: readonly string[];
   upstreamUrl?: string;
-  // Scripted-model environments proxy to a local fake, so any placeholder key works and no
-  // credential needs to exist in the environment.
   testingKey?: string;
   gitTransport?: 'file-only';
   toolMode?: CodexTestToolMode;
@@ -116,7 +114,7 @@ function testingResponsesUrl(): string {
   try {
     const url = new URL('responses', baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`);
     if (url.protocol === 'http:' || url.protocol === 'https:') return url.href;
-  } catch { /* Invalid configuration must not expose the private URL. */ }
+  } catch { }
   throw new Error('CODEX_TESTING_BASE_URL must be an HTTP(S) API base URL.');
 }
 
@@ -139,8 +137,6 @@ export async function waitForProxyBaseUrl(
   while (Date.now() < deadline) {
     try {
       const record = await readFile(serverInfoPath, 'utf8');
-      // Codex creates the file before writing its newline-terminated record.
-      // https://github.com/openai/codex/blob/ff6aec96948b70d94983af2641a6b67c94faeff5/codex-rs/responses-api-proxy/src/lib.rs#L145-L160
       if (record.endsWith('\n')) {
         const parsed = JSON.parse(record) as { port?: unknown } | null;
         if (
@@ -267,7 +263,6 @@ export async function startLiveCodexTestEnvironment(
   const serverEnvironment = {
     GARCON_CODEX_CLI: CODEX_BINARY,
     PATH: `${dirname(nodeBinary)}:${SYSTEM_PATH}`,
-    // Trace2 makes transport denials visible even when Codex handles Git's error internally.
     ...(gitTracePath ? {
       GIT_ALLOW_PROTOCOL: 'file',
       GIT_TRACE2_EVENT: gitTracePath,
@@ -300,10 +295,6 @@ export async function startLiveCodexTestEnvironment(
       await writeFile(join(codexHome, 'config.toml'), [
         'model_provider = "garcon-live-testing"',
         'web_search = "disabled"',
-        // Prevents background marketplace fetches from escaping fixture teardown.
-        // https://github.com/openai/codex/blob/83086188ae0614bd882818ff1aa23f3194962012/codex-rs/features/src/lib.rs#L1619-L1624
-        // https://github.com/openai/codex/blob/83086188ae0614bd882818ff1aa23f3194962012/codex-rs/app-server/src/message_processor.rs#L542-L560
-        // https://github.com/openai/codex/blob/83086188ae0614bd882818ff1aa23f3194962012/codex-rs/core-plugins/src/manager.rs#L2824-L2834
         'features.plugins = false',
         ...(useFixtureModelCatalog
           ? [`model_catalog_json = ${JSON.stringify(catalogPath)}`]

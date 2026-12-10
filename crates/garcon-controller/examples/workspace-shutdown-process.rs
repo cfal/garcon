@@ -1,6 +1,3 @@
-//! Test-only entry point for workspace-writes-shutdown.test.ts. The controller
-//! runs Local as its managed worker, named by `GARCON_EXECUTOR_BINARY`.
-
 use std::{env, error::Error, path::Path, process::ExitCode, time::Duration};
 
 use garcon_base::{

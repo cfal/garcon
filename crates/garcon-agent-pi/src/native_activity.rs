@@ -1,5 +1,3 @@
-//! Probes the native activity of Pi sessions.
-
 use std::rc::Rc;
 
 use garcon_agents_common::native_session::{

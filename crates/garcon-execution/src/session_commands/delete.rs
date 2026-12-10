@@ -46,7 +46,6 @@ impl SessionCommands {
             .await
     }
 
-    /// The caller holds the target chat's mutation lock.
     pub async fn delete_chat_locked(
         &self,
         chat_id: ChatId,
@@ -56,8 +55,6 @@ impl SessionCommands {
         self.support.require_chat(&chat_id)?;
         let logger = create_logger("commands:sessions");
         self.ledger.begin_chat_deletion(&chat_id);
-        // Until deletion commits or a rejection path finishes its own rollback, a panic or a
-        // dropped task rolls back a surviving chat.
         let rollback = defer(|| self.abandon_deletion(&chat_id));
 
         let retired = self.queue.abort_for_chat_deletion(&chat_id).await;
@@ -78,8 +75,6 @@ impl SessionCommands {
         }
 
         test_fault::maybe_panic("execution.deletion.retired");
-        // Retirement resolves the agent through the registry entry. A panic takes the
-        // rejected-deletion path: roll back a surviving chat, else leave it to the journal.
         let deleted = contain_future("execution.deletion.journal", async {
             test_fault::maybe_panic("execution.deletion.journal");
             ownership.delete(&chat_id).await
@@ -118,16 +113,10 @@ impl SessionCommands {
 
     fn abandon_deletion(&self, chat_id: &str) {
         let _ = contain_sync("execution.deletion.rollback", || {
-            // A removed chat belongs to ownership-journal recovery.
             if !self.support.chats.has_chat(chat_id) {
                 return;
             }
             let logger = create_logger("commands:sessions");
-            // cancel_chat_deletion drops the fence before its first await, so starting it
-            // inline lifts the fence before the queue resumes and before a retried deletion can
-            // set its own. The LocalSet owns the terminal publication it then awaits; if the
-            // LocalSet is dropped first, the process is exiting, the fence is in-memory
-            // command-ledger state, and the durable ownership journal is never touched here.
             let ledger = self.ledger.clone();
             let chat = chat_id.to_owned();
             let fence_logger = logger.clone();

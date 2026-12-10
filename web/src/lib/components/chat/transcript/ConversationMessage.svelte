@@ -73,10 +73,8 @@
 		onExitPlanMode?: (permissionOccurrenceId: string, choice: string, plan: string) => void;
 		showThinking?: boolean;
 		chatContext?: ConversationMessageChatContext | null;
-		/** Forks the current chat from the in-chat action. Omitted when the agent cannot fork. */
 		onForkChat?: (upToSeq?: number) => void;
 		onClearBefore?: (ordinal: number) => void;
-		/** Appends a formatted block to the active chat draft. Omitted when no composer owns the chat. */
 		onAppendToDraft?: (block: string) => void;
 		onGenerateTitleFromMessage?: (message: string, messageSeq?: number) => void | Promise<void>;
 		canForkAtMessageNow?: boolean;

@@ -1,6 +1,5 @@
 import { CommandOutputMessage, type ChatMessage } from './chat-types.js';
 
-// Markdown requires complete capture and delivery evidence in the loaded window.
 export function projectCommandOutput(messages: readonly (ChatMessage | null)[]): Map<number, CommandOutputMessage> {
   const outputEvidence = new Map<string, { firstIndex: number; stdoutCount: number }>();
   const results = new Map<string, { index: number; complete: boolean; lastGapIndex: number }>();

@@ -118,8 +118,6 @@
 	const observeDetailsWidth = observeContainerWidth((width) => {
 		containerWidth = width;
 	});
-	// Matches GitWorkbench: below the wide breakpoint the panes collapse into a
-	// single segmented pane, so the resizable tree and its toggle only exist in wide.
 	let containerPresentation = $derived<'narrow' | 'wide'>(
 		isMobile || containerPresentationForWidth(containerWidth, gitContainerBreakpoints) !== 'wide'
 			? 'narrow'

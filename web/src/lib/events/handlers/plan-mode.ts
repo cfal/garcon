@@ -1,6 +1,3 @@
-// Handles plan mode transitions from tool-use messages with
-// EnterPlanMode / ExitPlanMode tool types.
-
 import { isToolUseMessage } from '$shared/chat-types';
 import type { ChatMessage } from '$shared/chat-types';
 import type { PermissionMode } from '$lib/types/chat';

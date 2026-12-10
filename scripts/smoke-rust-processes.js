@@ -106,7 +106,6 @@ async function readTicketFromPty(origin, terminal, inventory, executorId, projec
         description, { afterIndex: cursor, timeoutMs: remaining });
       }
     }
-    // A real terminal answers the startup cursor query before typing at the prompt.
     if (windows) await waitForOutput(() => cursorReplies > 0 || /\bPS [^\r\n]*> /.test(output), 'PowerShell PTY startup');
     else readOutput();
 
@@ -214,8 +213,6 @@ try {
   await api('terminals', 'DELETE', { terminalId: terminal.terminalId, requestId: 'smoke-close' });
   assert.deepEqual((await api(terminalList)).terminals, []);
   if (staticExecutor) {
-    // The same executable path worked with a shebang; musl does not retry naked text through sh.
-    // The PTY child cannot report its failed exec, so the terminal is created and exits at once.
     const git = Bun.which('git');
     assert.ok(git, 'The smoke needs git on PATH');
     await writeFile(shell, shellBody);
@@ -236,7 +233,6 @@ try {
     await api('terminals', 'DELETE', { terminalId: naked.terminalId, requestId: 'smoke-no-shebang-close' });
     assert.deepEqual((await api(terminalList)).terminals, []);
 
-    // A child launched through PATH, here Git through a shebang-less wrapper, fails to start.
     for (const args of [['init', '-q'], ['-c', 'user.name=Smoke', '-c', 'user.email=smoke@example.invalid',
       'commit', '-q', '--allow-empty', '-m', 'smoke']]) {
       assert.equal(Bun.spawnSync([git, ...args], { cwd: project }).exitCode, 0);
@@ -258,7 +254,6 @@ try {
   for (const { child, executable, log, output } of processes.reverse()) {
     if (child.exitCode === null) child.kill();
     await child.exited;
-    // A managed Local worker inherits the controller's pipes; they close when it exits.
     await Promise.all(output);
     if (failed) console.error(`${executable}:\n${log.values().join('\n')}`);
   }

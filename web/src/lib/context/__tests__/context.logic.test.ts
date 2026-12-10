@@ -1,5 +1,3 @@
-// Verifies that all typed context factory exports are properly defined.
-
 import { describe, it, expect } from 'vitest';
 import {
 	getAuth,

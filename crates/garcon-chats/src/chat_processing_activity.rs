@@ -21,8 +21,6 @@ pub struct ChatProcessingActivity {
 }
 
 impl ChatProcessingActivity {
-    /// Transcript ownership can outlive visible processing; only active turns
-    /// and their reservations are included here.
     pub fn phase(&self, chat_id: &str) -> Option<ChatProcessingPhase> {
         use ChatProcessingPhase::{Reconnecting, Running, Stopping};
 

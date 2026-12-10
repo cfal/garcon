@@ -1,10 +1,3 @@
-// Test-only supervisor between Garcon and the pinned OpenCode binary. The fixture PATH shim
-// executes this module; it verifies the pinned binary hermetically, records the exact provider
-// process tree, and stops every recorded descendant when a crashed Garcon parent disappears.
-// It optionally reverse-proxies the real server so transport tests can hold selected stream
-// frames or HTTP responses and reset the real /global/event socket. It records and signals only
-// PIDs it created.
-
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import { appendFileSync, readdirSync, readFileSync } from 'node:fs';
 import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
@@ -32,7 +25,6 @@ export interface OpenCodeProcessState {
   parentStartTimeTicks: string;
   mode: 'direct' | 'proxy';
   status: 'running' | 'stopping' | 'stopped';
-  // Proxy-only test access to the backend; shutdown clears it before persisting stopped state.
   backendUrl?: string;
   reason?: 'signal' | 'parent-exited' | 'provider-exited' | 'startup-failed';
   version?: string;
@@ -99,8 +91,6 @@ export interface HeldResponseObservation {
   replacementStatus?: 500;
 }
 
-// Live per-connection proxy state; directives act on it immediately instead of waiting for
-// the next upstream chunk.
 interface GlobalConnectionRuntime {
   observation: GlobalConnectionObservation;
   holdsConnectedFrame: boolean;
@@ -140,7 +130,6 @@ const DIRECTIVE_POLL_MS = 15;
 const PARENT_WATCH_MS = 25;
 const PROVIDER_PROCESS_WATCH_MS = 50;
 const PROVIDER_STOP_GRACE_MS = 250;
-// Shutdown kills must land well inside Garcon's 500ms wrapper SIGKILL budget.
 const SHUTDOWN_KILL_GRACE_MS = 100;
 
 export async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
@@ -149,7 +138,6 @@ export async function writeJsonAtomic(path: string, value: unknown): Promise<voi
   await rename(temporary, path);
 }
 
-// Returns null when the file does not exist; malformed JSON throws so a torn write is loud.
 export async function readJsonFile<T>(path: string): Promise<T | null> {
   try {
     return JSON.parse(await readFile(path, 'utf8')) as T;
@@ -159,7 +147,6 @@ export async function readJsonFile<T>(path: string): Promise<T | null> {
   }
 }
 
-// SIGTERM first, then SIGKILL after the grace window; only ever the supplied child.
 export async function stopChildWithEscalation(
   child: SupervisedChild,
   graceMs: number = PROVIDER_STOP_GRACE_MS,
@@ -210,8 +197,6 @@ async function stopProviderProcesses(input: {
   return await input.provider.exited;
 }
 
-// Runs the pinned binary's --version under the exact sanitized environment the provider child
-// will receive, so version validation never touches the test runner's ambient home.
 export async function verifyPinnedBinaryVersion(input: {
   binary: string;
   env: Record<string, string>;
@@ -261,7 +246,6 @@ export function buildOpenCodeProviderEnvironment(
     if (name.startsWith('GARCON_TEST_OPENCODE_')) continue;
     env[name] = value;
   }
-  // Empty auth is injected here, never through the Garcon environment audit surface.
   env.OPENCODE_AUTH_CONTENT = '{}';
   return env;
 }
@@ -277,7 +261,6 @@ function linuxProcessStat(pid: number): LinuxProcessStat | null {
     const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
     const commandEnd = stat.lastIndexOf(') ');
     if (commandEnd < 0) return null;
-    // The suffix begins at field 3 (state); parent/group are fields 4/5 and start time is field 22.
     const fields = stat.slice(commandEnd + 2).trim().split(/\s+/);
     const parentProcessId = Number(fields[1]);
     const processGroupId = Number(fields[2]);
@@ -291,7 +274,6 @@ function linuxProcessStat(pid: number): LinuxProcessStat | null {
   }
 }
 
-// Linux start-time ticks distinguish a live test process from a later process that reused its PID.
 export function linuxProcessStartTimeTicks(pid: number): string | null {
   return linuxProcessStat(pid)?.startTimeTicks ?? null;
 }
@@ -324,7 +306,6 @@ function linuxProviderOwnedProcesses(
         ownerRoots.push({ pid, startTimeTicks: stat.startTimeTicks });
       }
     } catch {
-      // Exited and inaccessible processes are omitted from the current snapshot.
     }
   }
   const children = new Map<number, number[]>();
@@ -374,7 +355,6 @@ function signalProcessIdentity(identity: OpenCodeProcessIdentity, signal: NodeJS
   try {
     process.kill(identity.pid, signal);
   } catch {
-    // The exact process exited between identity verification and delivery.
   }
 }
 
@@ -385,8 +365,6 @@ function parseServeArguments(argv: string[]): { hostname: string; port: number }
     if (argument.startsWith('--hostname=')) hostname = argument.slice('--hostname='.length);
     if (argument.startsWith('--port=')) port = Number(argument.slice('--port='.length));
   }
-  // Port 0 requests an OS-assigned port, matching the production spawn; the
-  // proxy reports the bound port in its synthesized readiness line.
   if (!Number.isInteger(port) || port < 0) {
     throw new Error(`Supervisor could not parse the requested port from: ${argv.join(' ')}`);
   }
@@ -410,8 +388,6 @@ async function waitForProviderStartGate(
 }
 
 export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<number> {
-  // Capturing the original parent before any await prevents adoption from changing the owner
-  // that this wrapper is responsible for watching.
   const parentPid = process.ppid;
   const parentStartTimeTicks = linuxProcessStartTimeTicks(parentPid);
   const binary = process.env.GARCON_TEST_OPENCODE_REAL_BINARY;
@@ -463,9 +439,6 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
     return write;
   };
 
-  // Garcon SIGKILLs this wrapper 500ms after SIGTERM, so shutdown must kill the provider
-  // well inside that budget. Every await before spawn is followed by a stopping check, and
-  // the child is registered before process-group verification, so shutdown owns every spawn.
   let stopping = false;
   let exitCode = 0;
   let provider: Bun.Subprocess | null = null;
@@ -506,7 +479,6 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
     state.status = 'stopping';
     state.reason = reason;
     shutdownPromise = (async () => {
-      // Diagnostics IO must not consume Garcon's wrapper SIGKILL budget before child cleanup.
       if (provider) {
         exitCode = await stopProviderProcesses({
           provider,
@@ -621,8 +593,6 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
         await shutdownPromise;
         return exitCode;
       }
-      // Port 0 lets the OS assign the backend's port; the readiness line carries it.
-      // A port reserved and released here could be taken before the backend binds.
       const backend = Bun.spawn([
         setsidBinary,
         binary,
@@ -667,8 +637,6 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
         await shutdownPromise;
         return exitCode;
       }
-      // Garcon parses the readiness line it would have seen from the real server;
-      // the bound address covers an OS-assigned port when the request was port 0.
       const boundAddress = frontend!.address();
       const boundPort = typeof boundAddress === 'object' && boundAddress
         ? boundAddress.port
@@ -715,7 +683,6 @@ export function waitForBackendReady(backend: BackendReadinessProcess): Promise<s
       const lines = pendingLine.split('\n');
       pendingLine = flush ? '' : lines.pop() ?? '';
       for (const line of lines) {
-        // The backend readiness line is consumed here; the supervisor prints the proxy URL.
         const match = /^opencode server listening on\s+(https?:\/\/[^\s]+)/.exec(line.trim());
         if (match) {
           succeed(match[1]);
@@ -751,7 +718,6 @@ function omitBufferedPermissionReply(
   write: (bytes: Buffer) => void,
 ): number {
   const bytes = Buffer.concat(buffered);
-  // Latin-1 keeps delimiter offsets in bytes, including when the last chunk ends mid-character.
   const delimiters = /\r?\n\r?\n/g;
   const framed = bytes.toString('latin1');
   let offset = 0;
@@ -822,7 +788,6 @@ function startTransportProxy(input: {
     try {
       await writeJsonAtomic(observationsPath, observations);
     } catch {
-      // The proxy directory disappears during fixture teardown; observations are best effort.
     } finally {
       writingObservations = false;
       if (observationsDirty) await flushObservations();
@@ -877,7 +842,6 @@ function startTransportProxy(input: {
       try {
         const ledgerPath = readFileSync(ledgerAddressPath, 'utf8');
         try {
-          // Read through a separate SQLite connection before forwarding to the real binary.
           observation.ledger = { rows: probeTranscriptLedger(ledgerPath) };
         } catch (error) {
           observation.ledger = { error: String(error) };
@@ -1027,8 +991,6 @@ function startTransportProxy(input: {
           capture(connection.id, { kind: 'reset' });
           connection.reset = true;
           connection.closed = true;
-          // A genuine network error: destroying both sockets makes the generated SDK reader
-          // see a reset, not a clean EOF.
           backendResponse.destroy(new Error('Intentional OpenCode SSE reset'));
           response.destroy(new Error('Intentional OpenCode SSE reset'));
           markObservationsDirty();

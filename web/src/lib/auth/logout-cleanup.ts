@@ -54,7 +54,6 @@ export function clearTabPrivateData(): boolean {
 	}
 }
 
-// A reopened or duplicated tab may retain sessionStorage after missing every event.
 export function reconcileTabPrivateData(): boolean {
 	try {
 		const epoch = readBrowserLogoutEpoch() ?? '';
@@ -83,7 +82,6 @@ function clearDatabaseData(
 				try {
 					transaction?.abort();
 				} catch {
-					/* Already settled. */
 				}
 			}
 			database?.close();
@@ -92,7 +90,6 @@ function clearDatabaseData(
 		const timer = setTimeout(() => finish(false), Math.max(0, logout.deadline - Date.now()));
 		const request = indexedDB.open(name);
 		request.onupgradeneeded = () => {
-			// An absent database needs no cleanup; preserve its owner's schema initialization.
 			request.transaction?.abort();
 			finish(true);
 		};

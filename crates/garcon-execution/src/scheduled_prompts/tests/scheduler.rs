@@ -131,8 +131,6 @@ impl ScheduledPromptValidation for Validation {
         &self,
         _: &NewChatScheduledPromptTarget,
     ) -> ExecutorResult<()> {
-        // The controller's directory decides which efforts exist; here the switch
-        // stands for an effort that catalog does not offer.
         if self.reject_effort.get() {
             return Err(DomainError::new(
                 ErrorCode::VALIDATION_FAILED,
@@ -903,7 +901,6 @@ async fn drain_awaits_a_callback_left_running_by_a_stopped_timer() {
                 f.dispatcher.hold.set(true);
                 let created = f.scheduler.create(0, &definition(FIRST)).await.unwrap();
                 f.time(FIRST);
-                // The timer task is not what the scheduler tracks; the callback it runs is.
                 let callback = f.cron.at(FIRST).callback.clone();
                 let firing = tokio::task::spawn_local(async move { callback().await });
                 f.dispatcher.entered.notified().await;
@@ -946,7 +943,6 @@ async fn rechecks_time_and_agent_after_create_and_update_finish_project_inspecti
                 .await
                 .unwrap()
                 .scheduled_prompt;
-            // The project inspection is in flight when the clock or the catalog changes.
             f.inspector.hold.set(true);
             let saving = async {
                 let definition = new_chat_definition(FIRST);
@@ -1098,7 +1094,6 @@ async fn reports_uncertain_creation_with_its_schedule_id_after_a_renamed_write_o
         if renamed_write {
             writer.0.set(Some(WriteFault::AfterRename));
         } else {
-            // Registration fails, and the rollback write fails with it.
             f.cron.fail.set(true);
             writer.0.set(Some(WriteFault::BeforeRenameAfter(1)));
         }

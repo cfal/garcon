@@ -1,6 +1,3 @@
-//! Tests the configured model of one generation target, such as chat titles or
-//! commit messages.
-
 use std::error::Error;
 
 use garcon_base::{

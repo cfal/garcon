@@ -1,5 +1,3 @@
-//! The executor Files service.
-
 use std::cell::Cell;
 use std::future::Future;
 use std::rc::Rc;
@@ -63,7 +61,6 @@ pub struct FilesServiceOptions {
     pub assert_available: Option<Rc<AssertAvailable>>,
     pub resolve_save_target: Option<Rc<ResolveSaveTarget>>,
     pub read_directory: Option<Rc<ReadDirectory>>,
-    /// Absent detects descriptor paths; an explicit None forces unsupported.
     pub descriptor_paths: Option<Option<String>>,
     #[cfg(any(test, feature = "test-support"))]
     pub before_write: Option<Rc<dyn Fn() -> LocalBoxFuture<'static, ()>>>,
@@ -188,7 +185,6 @@ impl FilesService {
         self.available(options)?;
         let permit = ContentPermit::acquire()?;
         let operation = operation(self.clone());
-        // A dropped reply cannot release admission or a save lock mid-operation.
         spawn_started(async move {
             let _permit = permit;
             let result = operation.await;

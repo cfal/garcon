@@ -1,5 +1,3 @@
-//! The direct OpenAI-compatible Responses integration.
-
 use garcon_agents_common::direct::{
     integration::{DirectIntegrationOptions, create_direct_integration},
     router::create_direct_open_ai_responses_runtime,

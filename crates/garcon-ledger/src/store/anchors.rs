@@ -103,7 +103,6 @@ impl TranscriptLedgerStore {
                 .into());
             }
             self.staging.assert_generation(chat_id, generation)?;
-            // The ordinary read would create a database if this chat were deleted.
             self.existing_current_view(chat_id)?.ok_or_else(|| {
                 LedgerError::ViewNotInitialized {
                     chat_id: chat_id.into(),

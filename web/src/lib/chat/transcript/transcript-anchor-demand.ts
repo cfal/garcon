@@ -51,7 +51,6 @@ export async function loadTranscriptAnchorChunk(
 	}
 	if (!isCurrent()) return { kind: 'invalidated' };
 	if (!isCompleteTranscriptAnchorResponse(response)) return { kind: 'unavailable', response };
-	// Compares operation-start heads, not commits received while the read was pending.
 	if (options.knownHeads?.some(head => head.transcriptViewId === response.transcriptViewId
 		&& response.lastOrdinal < head.lastOrdinal)) {
 		return { kind: 'cursor-ahead', transcriptViewId: response.transcriptViewId };

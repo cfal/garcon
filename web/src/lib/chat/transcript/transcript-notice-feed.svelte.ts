@@ -3,10 +3,6 @@ import { createRandomId } from '$lib/utils/random-id';
 
 const SERVER_NOTICE_RETENTION_LIMIT = 8;
 
-// Overlay notices for the active conversation plus a bounded per-chat buffer
-// of server-issued notices addressed to background chats. Rows carry a
-// monotonic revision so live appends can clear exactly the notices that
-// preceded them; the buffer drains into the feed when its chat activates.
 export class TranscriptNoticeFeed {
 	rows = $state<(LocalNoticeRow & { revision: number })[]>([]);
 	#revision = 0;

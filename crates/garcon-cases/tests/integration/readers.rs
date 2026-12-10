@@ -1,6 +1,3 @@
-//! The readers of recorded arguments against a recording on disk: a case
-//! whose argument a dispatcher cannot receive as JSON fails the replay.
-
 use std::fs;
 use std::path::Path;
 
@@ -8,12 +5,10 @@ use serde_json::{Value, json};
 
 use garcon_cases::{javascript_number, markers, replay, text, unknown};
 
-// NaN as a recording holds it.
 fn nan() -> Value {
     json!({ "$": "number", "value": "NaN" })
 }
 
-// A one-case corpus for the replay diagnostics.
 fn recording(directory: &Path, origin: &str, argument: Value, result: Value) {
     let case =
         json!({ "id": "f#0", "fn": "f", "args": [argument], "result": result, "origin": origin });

@@ -1,5 +1,3 @@
-//! The delegated stop and removal entry point of the session commands.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;
@@ -23,7 +21,6 @@ use crate::{
 pub trait DelegatedStopLifecycle {
     fn cancel_handoff_preparation(&self, chat_id: &str);
 
-    /// Runs the shared deletion transaction with the target's mutation lock already held.
     async fn delete_chat_locked(&self, chat_id: &str) -> ExecutionOperationResult<()>;
 }
 

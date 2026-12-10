@@ -1,5 +1,3 @@
-//! Per-socket terminal authority, framing, and bounded delivery.
-
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},

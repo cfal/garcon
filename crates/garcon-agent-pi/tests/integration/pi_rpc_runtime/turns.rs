@@ -1,6 +1,3 @@
-//! Turn semantics of the RPC runtime: prompt acceptance, settle, final
-//! capture and event routing.
-
 use garcon_agent_pi::lazy_runtime::PiRuntime;
 use serde_json::json;
 use tokio::{fs, task::LocalSet};
@@ -320,7 +317,6 @@ async fn fails_the_turn_and_retires_the_session_when_pi_rejects_the_prompt() {
             );
             assert_contains(&events[0]["error"]["message"], "scripted prompt rejection");
 
-            // The retired process is replaced by a fresh spawn on the next turn.
             let (recovery, _next) = harness.resume(ExecutionOptions::default(), SESSION_ID, None);
             let recovery = spawn_turn(runtime.clone(), recovery);
             harness.wait_for_active(SESSION_ID).await;
@@ -388,8 +384,6 @@ async fn routes_tool_and_assistant_events_and_settles_only_on_agent_settled() {
             let turn = spawn_turn(runtime.clone(), request);
             harness.wait_for_active(SESSION_ID).await;
             let fake = harness.fake(0).await;
-            // Finalized message occurrences carry the rendered rows, tools included;
-            // per-run tool execution events are progress-only.
             fake.push_event(json!({
                 "type": "message_end",
                 "message": {
@@ -435,7 +429,6 @@ async fn routes_tool_and_assistant_events_and_settles_only_on_agent_settled() {
             wait_until("publish the final row", || published.rows().len() == 3).await;
             assert!(run_ended(&published).is_empty());
 
-            // agent_end is a per-run event, not a terminal one.
             fake.push_event(json!({ "type": "agent_end", "messages": [] })).await;
             settle_io().await;
             assert!(run_ended(&published).is_empty());
@@ -629,7 +622,6 @@ async fn publishes_successful_live_compactions_through_the_active_turn() {
 
             fake.push_event(settled()).await;
             joined(turn).await.unwrap();
-            // Nothing is owned by the turn once it settles.
             fake.push_event(json!({
                 "type": "compaction_end",
                 "reason": "threshold",
@@ -656,8 +648,6 @@ async fn settles_a_tool_only_turn_without_waiting_for_native_persistence() {
             let turn = spawn_turn(runtime.clone(), request);
             harness.wait_for_active(SESSION_ID).await;
             let fake = harness.fake(0).await;
-            // The finalized assistant carries only a tool call and renders no text,
-            // and the tool result finalizes as its own native message.
             fake.push_event(json!({
                 "type": "message_end",
                 "message": {

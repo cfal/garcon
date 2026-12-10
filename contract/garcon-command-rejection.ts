@@ -66,7 +66,6 @@ export function parseGarconCommandRejection(content: string): GarconCommandRejec
     if (typeof sourceOrdinal !== 'number' || !Number.isSafeInteger(sourceOrdinal) || sourceOrdinal < 1) return null;
     if (typeof message !== 'string' || !message.trim() || !message.isWellFormed()) return null;
     if (new TextEncoder().encode(message).byteLength > 2048) return null;
-    // Edge extraction reports at most one rejected candidate at each end.
     if (!Array.isArray(rawIssues) || rawIssues.length < 1 || rawIssues.length > 2) return null;
     const issues: GarconCommandIssue[] = [];
     for (const issue of rawIssues) {

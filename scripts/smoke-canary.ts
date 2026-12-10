@@ -222,7 +222,6 @@ async function smokeController(install: string, cwd: string) {
       const token = await fixtureAuthToken(baseUrl, credentials);
       const request = requestFrom(baseUrl, token);
       await smokeAssets(install, request);
-      // The controller starts the garcon-executor beside it as Local by default.
       assert.equal(await localAvailability(request), 'ready', 'The canary controller has no ready Local');
       await smokePages(request);
       const page = await smokeLocal(baseUrl, token, project);

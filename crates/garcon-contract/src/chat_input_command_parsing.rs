@@ -1,6 +1,3 @@
-//! Parsing of chat input commands, including question replies, shared with
-//! `contract/chat-input-command-parsing.ts`.
-
 use serde_json::{Map, Value};
 
 use crate::async_user_questions::{

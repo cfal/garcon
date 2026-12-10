@@ -1,5 +1,3 @@
-//! Coordinates a durable delegation-parent change with chat lifecycle locks.
-
 use std::{error::Error, rc::Rc};
 
 use garcon_base::{
@@ -42,7 +40,6 @@ impl ChatParentMutationService {
     ) -> Result<SetChatParentResponse, Box<dyn Error>> {
         let registry = self.registry.clone();
         let lock = self.mutation_lock.clone();
-        // Dropping a reply must not release the chat locks during an admitted write.
         spawn_started(self.writes.track_future(async move {
             let child_key = format!("chat:{}", input.chat_id);
             let parent_key = input.parent_chat_id.as_ref().map(|id| format!("chat:{id}"));

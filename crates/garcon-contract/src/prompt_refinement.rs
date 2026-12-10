@@ -1,6 +1,3 @@
-//! Prompt refinement requests and limits, shared with
-//! `contract/prompt-refinement.ts`.
-
 use garcon_js::{trim, utf16};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -100,7 +97,6 @@ pub fn normalize_refine_prompt_response(
 }
 
 fn fits_ticket_text(text: &str, target: PromptRefinementTarget) -> bool {
-    // Rust str is already well-formed after the JSON boundary.
     !matches!(
         target,
         PromptRefinementTarget::TicketDescription | PromptRefinementTarget::TicketComment

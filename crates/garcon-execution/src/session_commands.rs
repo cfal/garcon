@@ -1,5 +1,3 @@
-//! Existing-chat input admission, deletion, Stop, Interrupt and Send, and permission decisions.
-
 mod compact;
 mod delete;
 mod permission;
@@ -107,8 +105,6 @@ pub struct SessionCommands {
 }
 
 impl SessionCommands {
-    /// Admits only direct requests. The caller must route handoff requests
-    /// separately; this method does not silently downgrade them to a run.
     pub async fn submit_direct_run(
         self: &Rc<Self>,
         input: AgentRunCommandRequest,
@@ -124,7 +120,6 @@ impl SessionCommands {
             .await
     }
 
-    /// The caller holds the chat mutation lock and supplies its original deadline.
     pub async fn submit_direct_run_locked(
         &self,
         input: AgentRunCommandRequest,
@@ -178,9 +173,6 @@ impl SessionCommands {
         Ok(self.apply_post_admission_tags(response, &input).await)
     }
 
-    /// Admits a prepared non-handoff request directly through the command
-    /// ledger. The caller holds the mutation lock and has validated selection
-    /// and transcript view; this does not apply the browser replay policy.
     pub async fn submit_http_run_locked(
         &self,
         input: &AgentRunCommandRequest,
@@ -220,9 +212,6 @@ impl SessionCommands {
             .await?)
     }
 
-    /// Schedules a ledger acceptance while the caller holds the affected chat
-    /// locks. Fork and handoff supply their preparation; they project their own
-    /// response after admission.
     pub async fn schedule_accepted_http_run_locked(
         &self,
         accepted: LedgerAcceptResult,

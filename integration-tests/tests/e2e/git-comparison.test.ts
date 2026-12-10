@@ -312,7 +312,6 @@ describe('Lightpanda Git comparison', () => {
       await fixture.page.waitForSelector(
         `[data-workspace-window-id="${compareWindowId}"] [data-window-tab-measure-id="singleton:git-compare"]`,
       );
-      // Restored inactive tabs mount their panels only when selected.
       expect(await fixture.page.$('[data-workspace-surface-id="singleton:git-compare"]')).toBeNull();
       await app.selectWorkspaceWindowSurfaceById('singleton:git-compare', compareWindowId);
       await waitForComparisonMarkers(

@@ -1,6 +1,3 @@
-//! The ACP agent runtime: sessions, turns, aborts, steering, settings and
-//! project path updates, and shutdown.
-
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::{Rc, Weak};
@@ -182,7 +179,6 @@ impl AcpAgentRuntime {
                 }
             });
             let task = self.0.shutdown.admit()?;
-            // Reserves the turn and binds its source before scheduling configuration.
             let turn = self.run_prompt(Rc::clone(&session), execution, prompt, Some(activated))?;
             spawn_local(async move {
                 let _task = task;
@@ -984,7 +980,6 @@ struct RuntimeSignal {
 impl RuntimeSignal {
     fn new(reasons: SignalReasons) -> Self {
         let token = reasons.lifetime.child_token();
-        // Polled here, so an admission or release already cancelled cancels the token now.
         let forward = spawn_started({
             let token = token.clone();
             let admission = reasons

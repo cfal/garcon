@@ -9,8 +9,6 @@ vi.mock('$lib/api/commands.js', () => ({
 import { getSlashCommands } from '$lib/api/commands.js';
 import SlashCommandMenuTestHost from './SlashCommandMenuTestHost.svelte';
 
-// An empty projectPath skips agent discovery, so these cases exercise the
-// always-present built-in commands without hitting the network.
 const baseProps = {
 	agent: 'claude',
 	projectPath: '',

@@ -1,12 +1,5 @@
-//! Reads the agent's `configOptions` list: each entry is a select option with an
-//! `id`, a `currentValue`, and `options` choices that may be nested in groups.
-//!
-//! Every reader is lenient: a malformed list, option, or choice reads as absent,
-//! and the caller decides whether that is an error.
-
 use serde_json::Value;
 
-/// The option with `id`, if the list is an array that has one.
 pub fn find_config_option<'a>(options: &'a Value, id: &str) -> Option<&'a Value> {
     options
         .as_array()?
@@ -14,12 +7,10 @@ pub fn find_config_option<'a>(options: &'a Value, id: &str) -> Option<&'a Value>
         .find(|option| option.get("id").and_then(Value::as_str) == Some(id))
 }
 
-/// The option's string `currentValue`.
 pub fn config_option_value(option: &Value) -> Option<&str> {
     option.get("currentValue").and_then(Value::as_str)
 }
 
-/// The string values the option offers, flattening grouped choices.
 pub fn config_option_choices(option: &Value) -> Vec<&str> {
     choices(option)
         .flat_map(|choice| match choice.get("value") {

@@ -1,4 +1,3 @@
-// Run in the page console, then call measureGarconInteraction('type', 'switch' or 'scroll').
 globalThis.measureGarconInteraction?.cancel?.();
 globalThis.measureGarconInteraction = (kind) => {
   if (!['type', 'switch', 'scroll'].includes(kind)) throw new Error('Unknown interaction');

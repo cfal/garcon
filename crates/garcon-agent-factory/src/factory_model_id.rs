@@ -1,5 +1,3 @@
-//! Recognizes Factory custom models and their image support.
-
 pub fn is_factory_custom_model(model: &str) -> bool {
     model.starts_with("custom:")
 }

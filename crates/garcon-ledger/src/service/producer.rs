@@ -63,7 +63,6 @@ pub(super) struct ActiveRun {
     pin: Rc<LedgerPin>,
 }
 
-/// The incarnation a ledger-backed lease publishes into, for readiness and warming.
 pub(crate) struct LeaseWriter {
     service: Weak<TranscriptLedgerService>,
     chat_id: String,
@@ -93,7 +92,6 @@ impl LeaseWriter {
             {
                 WriterReadiness::Cold
             }
-            // Other refusals are fences, which the inline publication reports.
             Err(_) => WriterReadiness::Ready(None),
         }
     }
@@ -210,9 +208,6 @@ impl TranscriptLedgerService {
         self.producers.run_abandoned.subscribe_unique(listener)
     }
 
-    /// Opens the chat's sink while the caller holds a pin. The lease pins the
-    /// writer only per publication, so an idle chat's writer can be evicted
-    /// while its session stays registered.
     pub fn open_producer(
         self: &Rc<Self>,
         chat_id: &str,
@@ -299,8 +294,6 @@ impl TranscriptLedgerService {
         Ok(lease)
     }
 
-    /// An active run's pin covers its publications. Otherwise only an
-    /// installed writer is pinned; a cold one refuses rather than opening.
     fn publication_pin(&self, chat_id: &str, key: &LedgerKey) -> LedgerResult<Rc<LedgerPin>> {
         let run_pin = self
             .producers
@@ -461,7 +454,6 @@ impl TranscriptLedgerService {
                     return Ok(());
                 }
                 let run = self.active_run_id(chat_id);
-                // A command can append and register its outcome synchronously.
                 notify_rows(rows.clone());
                 settled(disposition);
                 return dispatch_garcon_commands(
@@ -668,7 +660,6 @@ impl TranscriptLedgerService {
             chat_id: chat_id.into(),
             run_id: run_id.into(),
         });
-        // Prior commits reach their fanout before storage-failure lifecycle state.
         self.notifications.dispatch_later(async move {
             for control in &controls {
                 for listener in retired.iter_live() {
@@ -714,7 +705,6 @@ fn project_final_response(response: AgentFinalResponse) -> AgentFinalResponse {
                         .map_or_else(String::new, |message| message.content),
                 };
             }
-            // INFALLIBLE: the message was just assembled as an assistant message.
             let ChatMessage::Assistant(message) = message else {
                 unreachable!()
             };

@@ -1,5 +1,3 @@
-//! Discovers the shells the shell integration offers and serves its catalog.
-
 use std::{
     ffi::{OsStr, OsString},
     path::PathBuf,

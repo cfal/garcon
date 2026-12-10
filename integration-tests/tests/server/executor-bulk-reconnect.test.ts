@@ -25,7 +25,6 @@ for (const backend of backendsForTrace(BULK_BACKENDS)) {
       const requestDirection = backend === 'remote-controller-dials' ? 'toTarget' : 'fromTarget';
       const replyDirection = backend === 'remote-controller-dials' ? 'fromTarget' : 'toTarget';
 
-      // Only part of the encrypted request reaches the worker before this socket ends.
       const beforeRequest = initialBulk.received[requestDirection];
       initialBulk.throttle(12 * 1024);
       const content = 'Synthetic partial save\n'.repeat(16_000);
@@ -42,7 +41,6 @@ for (const backend of backendsForTrace(BULK_BACKENDS)) {
       expect(primary.connected).toBe(true);
       expect(proxy.activeConnectionIds).toContain(primary.id);
 
-      // A revision-checked retry would fail: success must come from the retained reply.
       current = await client.get<ReadTextResponse>(route);
       const replyBulk = proxy.capture(proxy.activeConnectionIds.find(id => id !== primary.id)!);
       const beforeReply = replyBulk.received[replyDirection];
@@ -60,7 +58,6 @@ for (const backend of backendsForTrace(BULK_BACKENDS)) {
       expect(await readFile(file, 'utf8')).toBe(secondContent);
       await waitForBulk(fixture);
 
-      // Holds the reply until the request direction can block its acknowledgement.
       const ackBulk = proxy.capture(proxy.activeConnectionIds.find(id => id !== primary.id)!);
       const thirdContent = 'Synthetic acknowledged by caller';
       const cancelObservation = new AbortController();

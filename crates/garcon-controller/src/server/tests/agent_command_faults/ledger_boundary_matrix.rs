@@ -133,7 +133,6 @@ async fn tlv5_search_09_serves_the_committed_prefix_while_a_rebuild_adopts_anoth
                 assert_eq!(status, 200, "{settings}");
                 ready(&mut browser).await;
 
-                // The registry still owns the legacy binding; the rebuild must discover its missing view.
                 f.remove_fixture_view(PEER).await;
                 *f.provider.history.borrow_mut() =
                     vec![imported("assistant-message", RESULT_AT, TERM)];

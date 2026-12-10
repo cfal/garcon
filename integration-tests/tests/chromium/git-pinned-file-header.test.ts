@@ -131,7 +131,6 @@ async function waitForPinnedPath(
 }
 
 async function diffGeometry(page: Page, panelSelector: string) {
-  // Modal menus release their body pointer lock after unmount, independently of diff layout.
   await page.waitForFunction(() => getComputedStyle(document.body).pointerEvents !== 'none');
   return page.locator(panelSelector).evaluate((panel) => {
     const viewport = panel.querySelector<HTMLElement>('[data-git-virtual-diff-root]');

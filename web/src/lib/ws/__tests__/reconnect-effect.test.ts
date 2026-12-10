@@ -14,7 +14,6 @@ describe('createWsReconnectEffect', () => {
 		expect(onConnect).toHaveBeenLastCalledWith(1000);
 		expect(cleanup).not.toHaveBeenCalled();
 
-		// Replacing the status object on stability reset, disconnect, or retry preserves lastConnectedAt.
 		harness.setStatus({ lastConnectedAt: 1000 });
 		harness.setStatus({ lastConnectedAt: 1000 });
 		expect(onConnect).toHaveBeenCalledTimes(1);

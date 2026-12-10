@@ -1,5 +1,3 @@
-//! Refines a draft prompt with the prompt refinement model.
-
 use std::{borrow::Cow, error::Error};
 
 use garcon_base::{

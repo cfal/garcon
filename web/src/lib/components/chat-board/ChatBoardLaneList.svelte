@@ -65,7 +65,6 @@
 			return 6;
 		},
 		get measurementAnchor() {
-			// A saved pixel offset is relative to the lane origin, not the first estimated visible row.
 			return restoreOrigin ? { kind: 'item' as const, key: restoreOrigin } : 'geometric' as const;
 		},
 	});
@@ -156,7 +155,6 @@
 
 	$effect(() => {
 		if (!restoreOrigin || !viewportRef) return;
-		// Each geometry publication restarts the wait through the next ResizeObserver delivery.
 		void virtual.snapshot.revision;
 		let frame = requestAnimationFrame(() => {
 			frame = requestAnimationFrame(() => (restoreOrigin = undefined));
@@ -177,7 +175,6 @@
 				getAllowedAxis: () => 'vertical',
 			});
 		}).catch(() => {
-			// Dragging remains usable without auto-scroll.
 		});
 		return () => {
 			disposed = true;

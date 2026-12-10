@@ -92,8 +92,6 @@ describe('Lightpanda hidden Bash command settings', () => {
         await saveGate.dispose();
       }
 
-      // The settings-changed broadcast can render the patterns before the save's own response
-      // re-enables the trigger.
       await app.waitForButtonEnabled('Add preset');
       await app.clickButton('Add preset');
       await app.waitForMenuItemEnabled('Garcon-amp rules');

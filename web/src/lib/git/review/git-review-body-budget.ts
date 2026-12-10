@@ -65,7 +65,6 @@ export function decideGitReviewBodyBudget(
 	}
 
 	const rowsExceeded = loadedRows + body.renderedRowCount > limits.maxLoadedRows;
-	// Visible admission uses the server's patch units; retained estimates constrain cold work.
 	const bytesExceeded =
 		(purpose === 'visible' ? loadedPatchBytes + body.patchBytes : loadedBytes + bodyBytes) >
 		limits.maxLoadedPatchBytes;

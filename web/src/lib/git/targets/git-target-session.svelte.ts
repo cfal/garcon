@@ -226,7 +226,6 @@ export class GitTargetSessionController implements PortableSingletonController {
 			(this.#sessionRefreshPending || this.#appliedIdentity === null)
 		) {
 			const key = JSON.stringify([this.executorId, this.effectiveProjectKey]);
-			// A fresh activation snapshot includes prior executor invalidations.
 			storeMostRecent(
 				this.#handledInvalidationVersions,
 				key,

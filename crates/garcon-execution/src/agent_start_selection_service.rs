@@ -1,5 +1,3 @@
-//! Resolves delegated starts against the selected executor's strict catalog.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;

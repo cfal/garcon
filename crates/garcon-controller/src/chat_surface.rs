@@ -1,5 +1,3 @@
-//! Controller composition for the ledger-backed chat read surface.
-
 mod agent_commands;
 mod artifacts;
 mod carryover;
@@ -124,7 +122,6 @@ impl ChatReadStorage {
         })
     }
 
-    // Startup builds this once, before the agent registry.
     pub(crate) fn transcript_adoption(
         &self,
         directory: Rc<AgentDirectory>,
@@ -629,11 +626,6 @@ fn activity_binding(
         }))
 }
 
-/// Whether reading `chat_id`'s resend candidates can return any. This is the
-/// one gate for both the read and a commit fanout's decision to pin the
-/// ledger for it: false means the read returns none without touching the
-/// ledger, because the chat is not registered, has no integration for its
-/// agent and executor, or its integration executes literal input itself.
 fn reads_resend_candidates(
     registry: &ChatRegistry,
     directory: &AgentDirectory,
@@ -688,8 +680,6 @@ impl MetadataOutcomeReader for LedgerOutcomes {
         transcript_view_id: &str,
     ) -> ExecutorResult<Option<ChatRunOutcome>> {
         let key = self.0.capture_chat_key(chat_id)?;
-        // The scan validates its view against the writer on both sides of the read.
-        // Retirement cancels activity reads before waiting for their writer pins.
         let _pin = self.0.probe_existing_pinned(&key).await?.ok_or_else(|| {
             LedgerError::ViewNotInitialized {
                 chat_id: chat_id.to_string(),

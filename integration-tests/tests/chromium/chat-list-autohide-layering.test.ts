@@ -5,8 +5,6 @@ import { withChromiumFixture, type ChromiumFixture } from '../../support/chromiu
 const CHAT_LIST_SELECTOR = '[data-workspace-chat-list]';
 const CHAT_LIST_PANEL_SELECTOR = '[data-workspace-chat-list-panel]';
 const WINDOW_SELECTOR = '[data-workspace-window-id]';
-// Wide enough that the canonical 0.62 window separator lands inside the panel
-// for both dock sides, keeping the traversal check meaningful.
 const SIDEBAR_WIDTH = 1000;
 
 type ChatListDock = 'left' | 'right';
@@ -60,8 +58,6 @@ async function openChat(fixture: ChromiumFixture, chatId: string): Promise<void>
   await fixture.page.locator(CHAT_LIST_PANEL_SELECTOR).waitFor({ state: 'attached' });
 }
 
-// The canonical desktop layout opens Chat on the left and Files on the right,
-// so the edge windows are read positionally instead of opened per test.
 async function edgeWindowIds(page: Page): Promise<{ left: string; right: string }> {
   const windows = await page.locator(WINDOW_SELECTOR).evaluateAll((workspaceWindows) =>
     workspaceWindows.flatMap((workspaceWindow) => {
@@ -166,7 +162,6 @@ async function verifyEdgeReveal(
   if (!viewport) throw new Error('Chromium viewport is unavailable.');
   const edgeX = dock === 'left' ? 4 : viewport.width - 4;
   const edgeY = 200;
-  // Modal-menu teardown briefly suspends body hit testing after moving a workspace view.
   await waitForPointToBelongToChatList(page, edgeX, edgeY);
 
   await page.mouse.move(edgeX, edgeY);

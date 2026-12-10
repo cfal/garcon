@@ -1,5 +1,3 @@
-//! Maps GitHub CLI JSON and parsed patches to the shared pull request DTOs.
-
 use std::cmp::Ordering;
 use std::sync::LazyLock;
 
@@ -132,7 +130,6 @@ fn projected_pr_number(
     author: Option<&Value>,
 ) -> Result<Number, GitServiceError> {
     let number = required_number(&raw["number"], method)?;
-    // The original copies these values verbatim and rejects the wrong type at the RPC boundary.
     let text_fields = [
         "title",
         "headRefName",
@@ -247,7 +244,6 @@ pub(super) fn actor(raw: &Value) -> Option<GhActorIdentity> {
 }
 
 static CANONICAL_MARKER: LazyLock<regress::Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the original's marker pattern is a fixed regular expression.
     regress::Regex::new(
         r"<!-- garcon-review [^\s#]+/[^\s#]+#[1-9]\d* (?:[a-f0-9]{40}|[a-f0-9]{64}) -->\s*$",
     )

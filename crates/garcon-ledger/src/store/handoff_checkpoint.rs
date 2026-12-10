@@ -41,7 +41,6 @@ impl TranscriptLedgerStore {
                 let _passive = store.retire_passive_checkpoints(key.chat_id()).await;
                 let _readers = store.retire_activity_readers(key.chat_id()).await;
                 let (ticket, entry) = store.take_reserved_writer(ticket).await?;
-                // The residency contract never takes a FULL ticket without a writer.
                 let entry = entry.ok_or("Handoff checkpoint did not take a ledger writer")?;
                 if let Err(error) = require_current(&entry) {
                     return store.finish_return(ticket, entry, Err(error));

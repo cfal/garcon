@@ -1,6 +1,3 @@
-//! Fixtures of the review tests: a synthetic GitHub, scripted chat commands,
-//! and the stores the services read.
-
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
@@ -84,7 +81,6 @@ pub(super) const NOW: i64 = 1_792_238_400_000;
 
 pub(super) type LocalFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 pub(super) type Reply<T> = ExecutorResult<ExecutionGhResult<T>>;
-/// A scripted answer of one GitHub method.
 pub(super) type Answer<Request, T> =
     Box<dyn Fn(Request) -> LocalFuture<'static, Reply<T>> + 'static>;
 
@@ -140,7 +136,6 @@ pub(super) fn reject<Request, T: 'static, E: std::error::Error + 'static>(
     })
 }
 
-/// An answer that the test releases while the caller is waiting.
 pub(super) struct Deferred<T> {
     answer: RefCell<Option<tokio::sync::oneshot::Sender<T>>>,
     started: Notify,
@@ -184,8 +179,6 @@ pub(super) fn deferred<Request, T: 'static>() -> (Answer<Request, T>, Rc<Deferre
     (step, handle)
 }
 
-/// A scripted GitHub method: a queue of one-shot answers, then a persistent
-/// answer, then the default the harness installs.
 pub(super) struct Mock<Request, T> {
     once: RefCell<VecDeque<Answer<Request, T>>>,
     always: RefCell<Option<Answer<Request, T>>>,
@@ -229,7 +222,6 @@ impl<Request: Clone + 'static, T: 'static> Mock<Request, T> {
     }
 }
 
-/// The GitHub service of one harness.
 pub(super) struct Gh {
     pub list: Mock<ListPullRequestsRequest, PullRequestListResult>,
     pub target: Mock<GetPullRequestReviewTargetRequest, PullRequestReviewTarget>,
@@ -303,7 +295,6 @@ impl ExecutionGhService for Gh {
     }
 }
 
-// `executors: { requireExecutor: () => ({ getGhService: async () => gh }) }`.
 pub(super) struct Executors(pub Rc<Gh>);
 
 #[async_trait(?Send)]
@@ -319,7 +310,6 @@ pub(super) struct Comment {
     pub minimized: bool,
 }
 
-/// A synthetic GitHub: its pull requests and the comments posted to them.
 pub(super) struct GitHub {
     pub pulls: RefCell<Vec<PullRequestSummary>>,
     pub comments: RefCell<Vec<Comment>>,
@@ -341,8 +331,6 @@ impl GitHub {
             .collect()
     }
 
-    /// The review service tests' GitHub: the viewer posts, and every comment
-    /// carries the marker of its review.
     pub fn service(self: &Rc<Self>) -> Gh {
         let list = {
             let github = self.clone();
@@ -449,7 +437,6 @@ pub(super) fn list_result(
     }
 }
 
-// `/<!--.*-->/.exec(body)![0]`: the first marker, to the last close on its line.
 pub(super) fn marker(body: &str) -> String {
     let start = body
         .find("<!--")
@@ -477,7 +464,6 @@ fn pull_from(overrides: Value) -> PullRequestSummary {
     from(value)
 }
 
-/// `pull(overrides)` of the review service tests.
 pub(super) fn pull(overrides: Value) -> PullRequestSummary {
     pull_from(overrides)
 }
@@ -559,7 +545,6 @@ fn extend_settings(settings: &Value) -> Value {
     merged
 }
 
-/// A stored repository as the scanner, poster, and queue policy harnesses seed it.
 pub(super) fn stored_repository(
     id: &str,
     name_with_owner: &str,
@@ -582,8 +567,6 @@ pub(super) fn scan(scanned_at: Option<&str>) -> PullRequestReviewScan {
     }
 }
 
-// The chat commands of the review tests, over a real command ledger: each
-// started chat owns a `chat-start` record whose terminal the test settles.
 pub(super) struct Start {
     pub chat_id: String,
     pub command: String,
@@ -624,12 +607,10 @@ impl Commands {
         commands
     }
 
-    /// Whether the runner started the chat.
     pub fn started(&self, chat: &str) -> bool {
         self.keys.borrow().contains_key(chat)
     }
 
-    /// The record that owns the started chat's turn.
     pub fn record(&self, chat: &str) -> String {
         self.keys
             .borrow()
@@ -638,7 +619,6 @@ impl Commands {
             .expect("the runner started this chat")
     }
 
-    /// `turns.get(chat)(text)`: the turn ends with the final response `text`.
     pub async fn finish_turn(&self, chat: &str, text: &str) {
         let key = self.record(chat);
         let turn = format!("turn-{chat}");
@@ -733,7 +713,6 @@ pub(super) fn ledger(clock: Rc<ManualClock>) -> Rc<CommandLedger> {
     Rc::new(CommandLedger::new(CommandLedgerOptions::default(), clock).expect("a ledger opens"))
 }
 
-/// The agent registry and chat registry as the review service sees them.
 pub(super) struct Host {
     pub has_chat: Cell<bool>,
     pub ready_error: RefCell<Option<String>>,
@@ -790,7 +769,6 @@ impl ReviewRepositoryHost for Host {
     }
 }
 
-/// A point where a scripted call waits for its test.
 pub(super) struct Gate {
     started: Notify,
     released: Notify,
@@ -820,7 +798,6 @@ impl Gate {
 
 type ArchiveAnswer = Box<dyn Fn(&str) -> LocalFuture<'static, ExecutorResult<()>> + 'static>;
 
-/// `archiveChat` with scripted answers; unscripted calls succeed.
 #[derive(Default)]
 pub(super) struct Archive {
     pub calls: RefCell<Vec<String>>,
@@ -839,7 +816,6 @@ impl Archive {
         self.answers.borrow_mut().push_back(Box::new(answer));
     }
 
-    /// A call that signals the test and waits to be released.
     pub fn gated(&self, failure: Option<&'static str>) -> Rc<Gate> {
         let gate = Gate::new();
         self.once({
@@ -871,7 +847,6 @@ impl ArchiveReviewChat for Archive {
     }
 }
 
-/// Waits for spawned work to reach a state.
 pub(super) async fn until(mut check: impl FnMut() -> bool) {
     tokio::time::timeout(Duration::from_secs(15), async {
         let mut attempts = 0usize;
@@ -879,8 +854,6 @@ pub(super) async fn until(mut check: impl FnMut() -> bool) {
             tokio::task::yield_now().await;
             attempts += 1;
             if attempts >= 32 {
-                // Yields OS CPU to background SQLite and Windows symbol-loading threads
-                // without advancing Tokio's paused virtual clock.
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
@@ -889,7 +862,6 @@ pub(super) async fn until(mut check: impl FnMut() -> bool) {
     .expect("the condition was not reached");
 }
 
-/// Lets spawned work run for a turn, as `await new Promise(setImmediate)` does.
 pub(super) async fn settle() {
     for _ in 0..8 {
         tokio::task::yield_now().await;
@@ -900,7 +872,6 @@ pub(super) async fn on_local_set(test: impl Future<Output = ()>) {
     tokio::task::LocalSet::new().run_until(test).await;
 }
 
-/// Writes review history rows directly into the review database.
 pub(super) fn seed_history(
     directory: &Path,
     repository_id: &str,
@@ -950,7 +921,6 @@ pub(super) fn seed_history(
     transaction.commit().expect("the history is committed");
 }
 
-/// A loopback server for a route map, with a plain `200` on `/health`.
 pub(super) struct Server {
     port: u16,
     shutdown: CancellationToken,
@@ -1031,7 +1001,6 @@ impl Server {
         self.task.await.expect("the fixture server stops");
     }
 
-    /// One request over a fresh connection; the reply as status and body text.
     pub async fn fetch(&self, method: &str, path: &str, body: Option<&Value>) -> (u16, String) {
         let body = body.map(garcon_js::json::stringify).unwrap_or_default();
         let head = format!(

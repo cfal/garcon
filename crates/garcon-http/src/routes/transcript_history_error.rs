@@ -1,5 +1,3 @@
-//! Maps transcript history read failures to route responses and redacted logs.
-
 use std::error::Error;
 
 use garcon_base::{

@@ -10,7 +10,6 @@ export interface DirectoryBrowserHarnessOptions {
 	supportsCreation?: boolean;
 }
 
-/** Runs a browser against a path field that applies each published selection. */
 export function openDirectoryBrowser(initial: DirectoryBrowserHarnessOptions = {}) {
 	let executorId = $state(initial.executorId ?? 'local');
 	let executorContextKey = $state(initial.executorContextKey ?? 'instance-1');

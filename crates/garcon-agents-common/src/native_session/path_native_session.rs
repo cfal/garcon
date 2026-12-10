@@ -1,5 +1,3 @@
-//! Encodes and decodes native sessions identified by a path.
-
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::transcript::AgentNativeSessionRef;
 use serde::{Deserialize, Serialize};

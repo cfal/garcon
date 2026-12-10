@@ -1,5 +1,3 @@
-//! Opt-in timing receipts shared by the controller storage decision gate.
-
 mod tail_scan;
 
 pub(crate) use tail_scan::TailScanObserver;
@@ -410,7 +408,6 @@ fn hold_io(kind: IoKind, path: PathBuf, inline: bool) -> LedgerResult<StorageIoH
     })
 }
 
-/// Chooses placement without consuming the hold. The physical entry consumes it.
 pub(crate) fn is_inline_io_armed(kind: InlineIoKind, path: &Path) -> bool {
     RECORDER.get().is_some_and(|recorder| {
         recorder

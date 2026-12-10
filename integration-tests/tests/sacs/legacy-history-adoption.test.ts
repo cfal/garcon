@@ -63,8 +63,6 @@ test('[TLV5-ADOPT.07-SACS-CAPABILITY-01] disables Direct legacy migration and re
     'native-history-import',
     'native-sessions',
   ]));
-  // A non-Direct provider adopts legacy history from the native history it
-  // reads; one without readable native history, such as Antigravity, has neither.
   expect(allSacsScriptedDriverFactories
     .filter((driver) => !DIRECT_DRIVER_IDS.includes(
       driver.id as typeof DIRECT_DRIVER_IDS[number],
@@ -233,9 +231,6 @@ for (const driverFactory of sacsScriptedDriverFactories) {
       }, activeDriver.fixtureOptions);
     }, SACS_TIMEOUT_MS);
 
-    // Directory-scoped providers treat a recorded session the provider cannot
-    // return as loss rather than absence; their absence and loss cases live in
-    // the directory-scoped block below.
     if (!driverFactory.legacyHistoryImport?.directoryScoped) {
       test('[TLV5-ADOPT.01-SACS-ABSENCE-01] adopts a valid empty view when the supported legacy source is absent', async () => {
         const activeDriver = requireDriver(driver, driverFactory.label);
@@ -596,8 +591,6 @@ for (const driverFactory of sacsScriptedDriverFactories) {
   });
 }
 
-// Direct providers own their history natively, with nothing to adopt; a
-// provider with neither facet has no history to reload at all.
 for (const driverFactory of sacsScriptedDriverFactories.filter((candidate) => (
   candidate.legacyHistoryImport === null && candidate.nativeHistoryImport !== null
 ))) {

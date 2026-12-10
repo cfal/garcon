@@ -1,5 +1,3 @@
-//! Revision comparison snapshots and freshness checks.
-
 use super::*;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

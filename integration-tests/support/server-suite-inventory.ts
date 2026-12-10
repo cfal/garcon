@@ -32,7 +32,6 @@ export const SERVER_TITLE_PLATFORM_LIMITS = Object.freeze({
   },
 } as const);
 
-// New server suites join all three lanes unless an explicit exception is recorded here.
 export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze({
   'auth-request-bounds': 'Controller HTTP authentication body limits; no executor dispatch.',
   'browser-logout': 'Owns its browser-session and Local/remote execution matrix.',

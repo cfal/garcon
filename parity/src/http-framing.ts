@@ -27,8 +27,6 @@ export function validateBodyLength(length: number | bigint | null, advertised: s
 }
 
 export function validateHeadHeaders(headers: Pick<Headers, 'get'>): void {
-  // HEAD may advertise the GET representation's length or transfer coding,
-  // but RFC 9112 forbids sending both fields in one message.
   validateBodyLength(null, headers.get('content-length'), headers.get('transfer-encoding'));
   const type = headers.get('content-type');
   if (type !== null) {
@@ -60,8 +58,6 @@ function framingCase(value: Json) {
   return { kind, method: value.request.method, status: value.status, headers: value.headers, body: value.body };
 }
 
-// The checked-in ranges predate byte capture. Only exact, lossless text can
-// stand in for a recorded byte slice, never a new capture.
 function readHttpFraming(value: Json): Json {
   const framed = framingCase(value);
   if (!framed || !isObject(value)) return value;
@@ -114,7 +110,6 @@ export function projectHttpFraming(value: Json): Json {
 export function replayHttpFraming(expected: Json, actual: Json): [Json, Json] {
   const recorded = framingCase(expected);
   const received = framingCase(actual);
-  // A status wildcard or a different method/status cannot select a relaxation.
   if (!recorded || !received || recorded.kind !== received.kind
     || recorded.method !== received.method || recorded.status !== received.status) {
     return [expected, actual];

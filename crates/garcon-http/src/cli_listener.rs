@@ -1,5 +1,3 @@
-//! The controller's account-private CLI HTTP listener.
-
 use std::{cell::Cell, error::Error, path::Path, rc::Rc, time::Duration};
 
 use bytes::Bytes;
@@ -48,7 +46,6 @@ struct Context {
 }
 
 impl CliListener {
-    /// Called while the controller holds its config root lease.
     pub async fn bind(
         root: &Path,
         controller: CliContext,

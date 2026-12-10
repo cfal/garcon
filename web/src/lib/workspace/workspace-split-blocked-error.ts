@@ -46,7 +46,6 @@ export function requireWorkspaceNewWindowEdge(
 	targetWindowId: WorkspaceWindowId,
 ): WorkspaceWindowEdge | null {
 	let blockedReason: WorkspaceSplitBlockReason | null = null;
-	// Opposite edges have identical geometry; prefer beside, then below the anchor.
 	for (const edge of ['right', 'bottom'] as const) {
 		const admission = resolveAdmission(snapshot, { targetWindowId, edge });
 		if (!admission) return null;

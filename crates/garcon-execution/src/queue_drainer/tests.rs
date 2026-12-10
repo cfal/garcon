@@ -73,7 +73,6 @@ impl QueueSelectionAdmission for Harness {
         _: &str,
         operation: SelectionAdmissionOperation<'_>,
     ) -> ExecutionOperationResult<Option<DequeuedTurn>> {
-        // A retained staging view prevents eviction; the other cases enter cold.
         if self.replacement.borrow().is_none() {
             assert_eq!(
                 self.store

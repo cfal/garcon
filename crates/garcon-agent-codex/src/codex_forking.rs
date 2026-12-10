@@ -172,12 +172,10 @@ fn is_empty_source(error: &(dyn Error + 'static)) -> bool {
 
 pub fn is_codex_thread_not_found(error: &(dyn Error + 'static)) -> bool {
     static NO_ROLLOUT: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expressions are valid.
         Regex::with_flags(r"^no rollout found for thread id [0-9a-f-]{36}$", "i")
             .expect("Codex missing rollout pattern")
     });
     static MISSING_PATH: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
         Regex::new(r"^failed to resolve rollout path `[^`]+`: file does not exist$")
             .expect("Codex missing path pattern")
     });

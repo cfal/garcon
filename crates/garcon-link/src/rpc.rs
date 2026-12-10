@@ -1,6 +1,3 @@
-//! Request and reply RPC over a session transport, with handlers for producer,
-//! terminal, and bulk control messages.
-
 use garcon_base::subscription::Subscription;
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -377,7 +374,6 @@ impl ExecutorRpc {
         self.state.borrow_mut().terminal = Some(handler);
     }
 
-    /// Publishes the delivery parts of one terminal message, all or none.
     pub fn publish_terminal_batch(&self, frames: &[TerminalNotification]) -> bool {
         !self.retired()
             && frames
@@ -702,7 +698,6 @@ enum Direction {
 #[cfg(test)]
 mod tests;
 
-// These tests are cited by file and name in the parity coverage inventory.
 #[cfg(test)]
 mod coverage_tests {
     use std::time::Duration;
@@ -887,7 +882,6 @@ mod coverage_tests {
                         ..RpcCallOptions::default()
                     },
                 );
-                // A call that never reaches its handler must fail here, not hang.
                 tokio::time::timeout(Duration::from_secs(2), running)
                     .await
                     .expect("the call reaches its handler")

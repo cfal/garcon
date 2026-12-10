@@ -1,5 +1,3 @@
-//! The delegated resume entry point of the session commands.
-
 use std::error::Error;
 
 use async_trait::async_trait;

@@ -1,5 +1,3 @@
-//! The shell integration.
-
 pub mod catalog;
 mod execution;
 mod native_store;

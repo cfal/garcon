@@ -1,5 +1,3 @@
-//! The agent integration and execution runtime contracts (ADR-024).
-
 pub mod abort_signal;
 pub mod cli_updates;
 pub mod diagnostics;

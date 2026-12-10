@@ -232,8 +232,6 @@ export class GitPorcelainState {
 		});
 	}
 
-	// A selection from an outdated listing reloads the list and still fails, so the user chooses
-	// again rather than the action being retried against whichever stash now holds the selector.
 	private async submitStashAction<T>(
 		project: GitProjectTarget,
 		context: PorcelainLoadContext,

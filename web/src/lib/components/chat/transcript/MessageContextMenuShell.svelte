@@ -41,7 +41,6 @@
 		Boolean(onGenerateTitleFromMessage && messageMenuText.trim() && forkUpToSeq !== undefined),
 	);
 
-	// Undefined keeps unopened portals out of document.body; false retains their close and focus lifecycle.
 	let messageMenuOpen = $state<boolean>();
 	let messageMenuTriggerRef = $state<HTMLElement | null>(null);
 	let messageMenuContentRef = $state<HTMLElement | null>(null);
@@ -151,7 +150,6 @@
 		handleMessageMenuOpenChange(false);
 	}
 
-	// Closes touch context menus on pointerdown because Bits UI defers touch dismissal to click.
 	$effect(() => {
 		if (!messageMenuOpen || typeof document === 'undefined') return;
 		document.addEventListener('pointerdown', closeMessageMenuFromOutsidePointer, true);
@@ -160,7 +158,6 @@
 		};
 	});
 
-	// Opens message context menus faster than Bits UI's default long-press delay.
 	$effect(() => {
 		const trigger = messageMenuTriggerRef;
 		if (!isVisible || !trigger || typeof window === 'undefined') return;
@@ -180,8 +177,6 @@
 		};
 	});
 
-	// Snapshots the live selection on the capture-phase contextmenu event, before Bits UI
-	// focus management can collapse it. Each menu open overwrites the previous snapshot.
 	function captureMessageSelection(): void {
 		const trigger = messageMenuTriggerRef;
 		const selection = window.getSelection();

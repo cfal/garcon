@@ -64,8 +64,6 @@ async function raceProjectors(
       expect(checkpoint.get(threadId)?.offset).toBe(start);
 
       outcomes = Promise.allSettled(readers.map(({ client }) => client.request(frame.method, frame.params, 12_000)));
-      // An attempted WAL writer lock proves each real reader has already read the old
-      // checkpoint. Releasing after a sleep would not ensure they read the same suffix.
       await Promise.all(readers.map(({ trace }, index) => observe(`reader ${index} at the WAL writer lock`, async () => {
         const lines = (await readFile(trace)).subarray(traceOffsets[index]).toString().split('\n');
         return lines.find(line => line.includes(`${databasePath}-shm`) && line.includes('F_SETLK')
@@ -78,7 +76,6 @@ async function raceProjectors(
     expect(checkpoint.get(threadId)?.offset).toBeGreaterThan(start);
     const rejected = results.flatMap(result => result.status === 'rejected' ? [result.reason] : []);
     const [refused, ...others] = rejected;
-    // The source writer can win the lock too. Both readers then report the same refusal.
     if (!(refused instanceof CodexAppServerRpcError)
       || others.some(other => !(other instanceof CodexAppServerRpcError)
         || other.code !== refused.code || other.message !== refused.message)) {
@@ -162,7 +159,6 @@ for (const fork of [
                 || (typeof frame.params.lastTurnId === 'string') !== fork.point) {
                 throw new Error('Unexpected Codex fork request.');
               }
-              // Sends the actual losing reader's error, irrespective of which reader wins.
               providerRefusal = raceProjectors(frame, readers, databasePath, threadId, rollout, held.release);
               const error = await providerRefusal;
               return Response.json({ id: frame.id, error: { code: error.code, message: error.message, data: error.data } });

@@ -1,5 +1,3 @@
-//! Authenticates browser WebSocket upgrades.
-
 use std::rc::Rc;
 
 use garcon_base::domain_error::DomainError;
@@ -83,7 +81,6 @@ pub(crate) fn select_web_socket_protocol(headers: &HeaderMap) -> Option<HeaderVa
     if offered.is_empty() {
         return None;
     }
-    // Bun echoes the first field up to the comma, including its trailing whitespace.
     let first = offered.split(',').next()?;
     HeaderValue::from_bytes(&first.chars().map(|c| c as u8).collect::<Vec<_>>()).ok()
 }

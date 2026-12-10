@@ -1,5 +1,3 @@
-//! Controller-owned transcript storage.
-
 pub mod adoption;
 pub mod anchor_page;
 mod blocking_store;

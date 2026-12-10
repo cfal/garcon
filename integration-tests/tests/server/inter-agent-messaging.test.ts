@@ -219,7 +219,6 @@ describe('inter-agent messaging', () => {
       const envelope = `<garcon-message from="${sourceChatId}">\n${body}\n</garcon-message>`;
       const command = `<garcon-send-message to="${targetChatId}" hide-sender="false">\n${body}\n</garcon-send-message>`;
 
-      // Direct agents cannot be steered, so the message waits for this turn to settle.
       const heldTarget = fixture.fakeProviders.openAi.holdNext({ lastUserText: targetPrompt });
       const targetStarted = await fixture.client.startDirectChat({
         chatId: targetChatId,
@@ -275,8 +274,6 @@ describe('inter-agent messaging', () => {
         },
       }));
 
-      // The message waited outside the target's queue when Stop arrived, so Stop
-      // paused nothing, and the message runs once the stopped turn settles.
       expect((await fixture.client.getExecutionControl(targetChatId)).queue.pause).toBeNull();
       expect((await hiddenTargetTurn.received).lastUserText).toBe(envelope);
       const hiddenCursor = fixture.client.markEvents();

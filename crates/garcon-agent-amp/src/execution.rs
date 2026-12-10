@@ -1,5 +1,3 @@
-//! The execution facet of the Amp integration.
-
 use std::{cell::RefCell, rc::Rc};
 
 use async_trait::async_trait;

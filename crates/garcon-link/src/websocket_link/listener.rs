@@ -170,7 +170,6 @@ fn upgrade_http<B>(
         *head.version_mut() = request.version();
         *head.headers_mut() = request.headers().clone();
         if upgrade_headers(&request) {
-            // Tungstenite checks only the first field value.
             head.headers_mut().insert(
                 hyper::header::CONNECTION,
                 hyper::header::HeaderValue::from_static("Upgrade"),
@@ -187,7 +186,6 @@ fn upgrade_http<B>(
                     pending.open(TokioIo::new(socket)).await;
                 }
             });
-            // INFALLIBLE: admission succeeded only when the WebSocket response was built.
             response.expect("an admitted upgrade has an HTTP response")
         }
         Err(UpgradeFailure::ServiceUnavailable) => empty_response(StatusCode::SERVICE_UNAVAILABLE),
@@ -291,7 +289,6 @@ impl WebSocketLink {
         admitted
     }
 
-    /// Hands off a Hyper upgrade to this link's Noise server.
     pub fn upgrade_http<B>(
         self: &Rc<Self>,
         request: Request<B>,
@@ -371,13 +368,10 @@ impl WebSocketLink {
         Ok(address.into())
     }
 
-    /// The dedicated listener could not recover; its process owner must shut down.
     pub async fn wait_for_listener_failure(&self) {
         self.listener_failed.cancelled().await;
     }
 
-    /// Test support: whether the accept task has stopped, so the listening socket is closed.
-    /// `None` until the link listened and was disposed.
     #[cfg(any(test, feature = "test-support"))]
     pub fn listener_stopped(&self) -> Option<bool> {
         self.state.borrow().listener_stopped
@@ -391,7 +385,6 @@ impl WebSocketLink {
         if let Some(listener) = listener {
             listener.noise.close();
             listener.stop.cancel();
-            // The task is borrowed, not handed over, so its state can be reported afterwards.
             let mut task = listener.task;
             let _ = timeout(Duration::from_millis(LISTENER_STOP_SETTLE_MS), &mut task).await;
             #[cfg(any(test, feature = "test-support"))]

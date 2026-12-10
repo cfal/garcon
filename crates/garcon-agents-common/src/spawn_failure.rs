@@ -1,19 +1,3 @@
-//! The failure reported for a provider executable that cannot be launched.
-//!
-//! The text of a failed launch reaches users through auth labels, discovery
-//! errors, and run failures. `tests/integration/spawn_failure_oracle.rs` pins the rules
-//! below on synthetic Unix PATH layouts, run as an unprivileged user, with the
-//! expected codes and messages in `tests/cases/spawn-failure/matrix.jsonl`.
-//!
-//! - A name without a separator is searched on PATH as `which` searches it,
-//!   before the working directory is entered. A failed search is `ENOENT`
-//!   with `Executable not found in $PATH: "name"`, whatever also stopped the
-//!   launch: the name is missing, a candidate is not an executable file, or
-//!   no process can enter the working directory.
-//! - A name with a separator is not searched. Missing and non-executable paths
-//!   report `ENOENT` and `EACCES` respectively, with the failing `posix_spawn`.
-//! - Any other launch failure keeps the operating system's text.
-
 use std::{ffi::OsStr, io};
 
 use crate::which::which_in;
@@ -26,15 +10,11 @@ struct LaunchDiagnostic {
     error: io::Error,
 }
 
-/// The failure to report for a process that could not be started with
-/// `binary`: the module's diagnostic for an executable it cannot find or run,
-/// or `error` unchanged. A translated error keeps the original OS error as its source.
 pub fn spawn_failure(binary: impl AsRef<OsStr>, error: io::Error) -> io::Error {
     let path = std::env::var_os("PATH");
     spawn_failure_in(binary, path.as_deref(), error)
 }
 
-/// Classifies a launch failure against the PATH supplied to the child.
 pub fn spawn_failure_in(
     binary: impl AsRef<OsStr>,
     path: Option<&OsStr>,
@@ -50,13 +30,11 @@ pub fn spawn_failure_in(
     diagnose(binary, explicit, found, error)
 }
 
-/// Classifies a failed launch without probing PATH on the async runtime.
 pub async fn spawn_failure_async(binary: impl AsRef<OsStr>, error: io::Error) -> io::Error {
     let path = std::env::var_os("PATH");
     spawn_failure_in_async(binary, path.as_deref(), error).await
 }
 
-/// Uses the child's PATH for off-loop launch diagnostics.
 pub async fn spawn_failure_in_async(
     binary: impl AsRef<OsStr>,
     path: Option<&OsStr>,

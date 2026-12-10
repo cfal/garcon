@@ -73,7 +73,6 @@ export async function highlightCodeFence(
 		else {
 			const loadedLanguage = await loadCodeFenceLanguage(language);
 			if (signal?.aborted) return plainCodeSegments(text);
-			// Another consumer may have completed the same fence while the language loaded.
 			const shared = highlightCache.get(key);
 			if (shared) return shared;
 			if (!loadedLanguage) return plainCodeSegments(text);

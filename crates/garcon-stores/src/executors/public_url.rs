@@ -1,5 +1,3 @@
-//! Public addresses used to advertise executor connections.
-
 use garcon_base::domain_error::DomainError;
 use garcon_js::{encode_uri_component, trim};
 use url::{Position, Url};

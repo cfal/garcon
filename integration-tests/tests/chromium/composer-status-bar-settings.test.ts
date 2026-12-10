@@ -68,7 +68,6 @@ test('Composer status bar categories and included items follow Appearance settin
     await setOptions({ 'Commit button with diff': false });
     await browserExpect(bar).toHaveCount(0);
 
-    // Processing and Stop remain present even with no optional content.
     const held = integration.fakeProviders.openAi.holdNext({ lastUserText: 'Synthetic hidden status bar' });
     let turnId: string | null = null;
     try {

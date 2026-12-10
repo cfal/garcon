@@ -1,6 +1,3 @@
-//! Restarts the existing execution and cleanup work when an executor returns.
-//! Browser lifecycle publications still go through server event wiring.
-
 use garcon_base::subscription::Subscription;
 
 use std::rc::Rc;

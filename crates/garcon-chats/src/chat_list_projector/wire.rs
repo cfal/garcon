@@ -1,6 +1,3 @@
-//! The controller literals and the common boundary parsers order the same
-//! typed fields differently.
-
 use std::ops::Deref;
 
 use garcon_contract::{chat_list::ChatListEntry, chat_snapshot::ChatSnapshotChat};

@@ -180,7 +180,6 @@ describe('live Claude protocol probe observation files', () => {
       });
       const spawn: LiveClaudeLedgerObservation = { kind: 'spawn', rows: [] };
       const input = JSON.stringify({ kind: 'input', input: 'Synthetic steer', rows: [] });
-      // A read that lands inside an append sees the record cut inside a string.
       const torn = input.slice(0, input.indexOf('steer'));
       await writeFile(join(root, 'claude-ledger-observations'), `${JSON.stringify(spawn)}\n${torn}`);
       expect(await probe.readLedgerObservations()).toEqual([spawn]);

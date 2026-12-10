@@ -232,7 +232,6 @@ async function prepareScrollableImage(page: Page, fileName: string): Promise<voi
     ].find((candidate) => candidate.querySelector('h2')?.title.endsWith(`/${expectedFileName}`));
     const target = surface?.querySelector<HTMLImageElement>(`img[alt="${expectedFileName}"]`);
     if (!target) throw new Error(`Missing image: ${expectedFileName}`);
-    // Supplies layout dimensions because Lightpanda does not decode blob-backed SVG metadata.
     const style = document.createElement('style');
     style.textContent = `img[alt="${expectedFileName}"] { width: 2400px !important; height: 1800px !important; }`;
     document.head.append(style);

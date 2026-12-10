@@ -7,7 +7,6 @@ export async function pauseDialogResize(control: HTMLElement): Promise<Animation
   return animation;
 }
 
-// Runs inside locator.evaluate so all three measurements see the same dialog and animation.
 export async function measureDialogHeightChange(control: HTMLElement, options?: { widthSelector?: string }) {
   const dialog = control.closest<HTMLElement>('[role="dialog"]')!;
   const field = options?.widthSelector ? dialog.querySelector<HTMLElement>(options.widthSelector) : null;

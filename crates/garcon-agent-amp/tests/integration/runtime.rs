@@ -42,7 +42,6 @@ use tokio_util::sync::CancellationToken;
 
 const ID: &str = "T-00000000-0000-4000-8000-000000000001";
 const SIBLING_ID: &str = "T-00000000-0000-4000-8000-000000000002";
-// The name is nowhere on the PATH of a test machine.
 const MISSING: &str = "garcon-amp-missing-91d3c6";
 
 mod process_exit;
@@ -326,7 +325,6 @@ async fn names_a_thread_export_that_is_not_json_without_echoing_it() {
     assert_eq!(error.to_string(), "Amp thread export is not valid JSON");
 }
 
-/// An Amp stand-in that answers every command with `script`'s output.
 fn scripted_amp(root: &Path, script: &str) -> AmpConfig {
     let binary = root.join("scripted-amp");
     garcon_cases::fixtures::write_executable(&binary, script.as_bytes(), 0o700).unwrap();
@@ -336,8 +334,6 @@ fn scripted_amp(root: &Path, script: &str) -> AmpConfig {
 #[tokio::test]
 async fn exports_a_thread_larger_than_a_pipe_buffer_without_truncation() {
     let root = tempfile::tempdir().unwrap();
-    // A full stderr pipe before any stdout: reading one stream to its end
-    // before the other would deadlock.
     let config = scripted_amp(
         root.path(),
         "#!/bin/sh\n\
@@ -364,8 +360,6 @@ async fn exports_a_thread_larger_than_a_pipe_buffer_without_truncation() {
 #[tokio::test]
 async fn cancelling_an_export_mid_output_kills_the_child_and_returns_an_abort_error() {
     let root = tempfile::tempdir().unwrap();
-    // The marker follows 4 MiB of output, more than a pipe holds, so the export
-    // has read most of it when the child goes quiet with stdout still open.
     let config = scripted_amp(
         root.path(),
         "#!/bin/sh\n\
@@ -549,7 +543,6 @@ async fn cancelling_an_in_flight_export_returns_an_abort_error() {
     assert_eq!(error.code, None);
 }
 
-// Answers the thread-creating CLI once and the missing binary afterwards.
 struct Vanishing {
     thread_cli: String,
     missing: String,
@@ -637,7 +630,6 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
             ];
             runtime.shutdown().await.unwrap();
 
-            // The thread is created by a CLI that exists; the turn is launched by the missing one.
             let vanishing = Rc::new(create_amp_config(Rc::new(Vanishing {
                 thread_cli,
                 missing: MISSING.to_owned(),
@@ -1570,7 +1562,6 @@ async fn overlapping_turns(close_publisher: bool) {
     .unwrap();
 }
 
-/// Live processes whose command line names every marker; a zombie has exited.
 #[cfg(target_os = "linux")]
 fn live_processes_naming(markers: &[&str]) -> usize {
     std::fs::read_dir("/proc")
@@ -1600,7 +1591,6 @@ async fn a_panicking_stdout_handler_kills_the_child_fails_the_turn_and_admits_a_
                 let root = tempfile::tempdir().unwrap();
                 let marker = root.path().to_str().unwrap().to_owned();
                 let logger = Rc::new(RecordingLogger::default());
-                // The reader's failure log panics too, before the turn is settled.
                 let runtime = AmpCliRuntime::new(
                     config(root.path()),
                     Rc::new(PanicsOnError {
@@ -1637,7 +1627,6 @@ async fn a_panicking_stdout_handler_kills_the_child_fails_the_turn_and_admits_a_
                 }
                 assert!(runtime.running_sessions().is_empty());
 
-                // The fence admits the next turn once it observes the killed child's exit.
                 let resumed = loop {
                     let resumed = Rc::new(RefCell::new(Vec::new()));
                     match runtime
@@ -1669,7 +1658,6 @@ async fn a_panicking_stdout_handler_kills_the_child_fails_the_turn_and_admits_a_
         .await;
 }
 
-/// Records every call, then panics on one error message.
 #[cfg(target_os = "linux")]
 struct PanicsOnError {
     message: &'static str,
@@ -1735,7 +1723,6 @@ async fn a_reader_dropped_before_its_first_poll_still_kills_the_child_and_ends_t
                 Rc::new(Notify::new()),
             ));
             let mut start = std::pin::pin!(start);
-            // Stops at the poll that spawns the turn process and, with it, its reader.
             timeout(Duration::from_secs(10), async {
                 while futures::poll!(&mut start).is_pending()
                     && live_processes_naming(&turn_process) == 0
@@ -1766,7 +1753,6 @@ async fn a_reader_dropped_before_its_first_poll_still_kills_the_child_and_ends_t
     .expect("the dropped reader left its child running");
 }
 
-/// Whether the process exists and has not exited; a zombie has exited.
 #[cfg(target_os = "linux")]
 fn process_running(pid: i32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
@@ -1775,8 +1761,6 @@ fn process_running(pid: i32) -> bool {
     })
 }
 
-/// Waits for a process to end within two seconds, which only the kill guard
-/// can do for a child that ignores TERM under a minute-long fence.
 #[cfg(target_os = "linux")]
 async fn assert_ends_promptly(pid: i32) {
     timeout(Duration::from_secs(2), async {
@@ -1804,8 +1788,6 @@ async fn wait_for_pid(root: &Path, name: &str) -> i32 {
     }
 }
 
-/// An Amp stand-in whose processes ignore TERM, so a fence cannot end them
-/// before its minute-long grace, and whose turn waits for `go` to report init.
 #[cfg(target_os = "linux")]
 fn guard_only_amp(root: &Path) -> Rc<AmpConfig> {
     let binary = root.join("amp");
@@ -1897,8 +1879,6 @@ async fn the_kill_guard_alone_ends_a_thread_creation_child_when_its_scope_panics
                     Rc::new(ManualClock::new(0)),
                     PATIENT_FENCE,
                 );
-                // The creation scope panics right after its spawn, so the child is
-                // found by its command line rather than observed beforehand.
                 let marker = [root.path().to_str().unwrap(), "threads", "new"];
                 let fault = test_fault::arm_once("amp_cli.thread_creation");
                 let unwound = contain_future(

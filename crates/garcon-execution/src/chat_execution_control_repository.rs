@@ -1,6 +1,3 @@
-//! The process-local chat execution control repository; it has no persistence
-//! API.
-
 use std::{cell::RefCell, collections::HashMap};
 
 use crate::control_state::{

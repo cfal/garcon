@@ -8,7 +8,6 @@ export interface TerminalReference {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// The opaque ID carries the complete reference through existing workspace placements.
 export function terminalId(reference: TerminalReference): string {
   return `${reference.executorId}/${reference.terminalRuntimeId}/${reference.sessionId}`;
 }

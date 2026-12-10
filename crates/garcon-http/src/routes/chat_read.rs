@@ -1,5 +1,3 @@
-//! Serves POST /api/v1/chats/read.
-
 use std::rc::Rc;
 
 use garcon_base::{

@@ -1,6 +1,3 @@
-//! Pi configuration: the binary, the agent and session directory overrides, and
-//! the home directory.
-
 use std::rc::Rc;
 
 use garcon_agents_common::environment::{

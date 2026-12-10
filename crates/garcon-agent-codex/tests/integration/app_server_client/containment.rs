@@ -19,7 +19,6 @@ async fn dead_reader_kills_the_app_server(fault_hits: usize) {
         }
     }));
     {
-        // A second hit panics after the reader's failure and before its cleanup runs.
         let _fault = test_fault::arm_times(STDOUT_READER_SITE, fault_hits);
         let error = client.request("ping", None::<&()>, None).await.unwrap_err();
         assert_eq!(error.to_string(), "Codex app-server exited with code 137");
@@ -64,7 +63,6 @@ async fn a_panicking_exit_listener_still_fails_pending_calls_and_the_client_rest
                 })),
             ];
             {
-                // Planted in the first Exit listener's emission.
                 let _fault = test_fault::arm_once("codex.app_server.exit");
                 let error = client
                     .request("thread/list", Some(&json!({})), None)
@@ -140,7 +138,6 @@ async fn a_panicking_startup_settles_its_waiters_and_the_next_connect_succeeds()
             let fixture = Fixture::new(FIXTURE);
             let client = CodexAppServerClient::new(fixture.options(""));
             {
-                // Planted after the process is spawned and initialized.
                 let _fault = test_fault::arm_once("codex.app_server.start");
                 let (first, second) = tokio::join!(client.connect(), client.connect());
                 for error in [first.unwrap_err(), second.unwrap_err()] {
@@ -173,7 +170,6 @@ async fn a_panicking_shutdown_releases_its_slot_and_the_next_shutdown_settles() 
             let client = CodexAppServerClient::new(fixture.options(""));
             client.connect().await.unwrap();
             {
-                // Planted after the process has exited and before the release.
                 let _fault = test_fault::arm_once("codex.app_server.shutdown");
                 let error = client.shutdown().await.unwrap_err();
                 assert!(
@@ -371,7 +367,6 @@ async fn after_a_panicking_interrupt_a_natural_completion_is_finished() {
                     break outcome;
                 }
             };
-            // An aborted completion is also reported as Finished, without its answer.
             assert!(matches!(
                 outcome,
                 ProviderRunOutcome::Finished {

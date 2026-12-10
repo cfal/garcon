@@ -96,7 +96,6 @@ async fn real_second_account_cannot_open_private_pipe_or_receive_http_from_clien
         let endpoint = Endpoint::resolve(root.path(), role).await.unwrap();
         let owner_sid = &endpoint.address.sid;
         assert_ne!(owner_sid, &foreign_sid);
-        // The two SIDs are evidence; no account passwords or tokens are logged.
         eprintln!("IPC test role={role:?} owner={owner_sid} second={foreign_sid}");
         let mut listener = endpoint.listen().await.unwrap();
         {

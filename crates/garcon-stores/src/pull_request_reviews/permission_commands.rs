@@ -49,8 +49,6 @@ impl PullRequestReviewStore {
         self.update_run(
             id,
             |mut run| {
-                // A started run is never rebound. Removal can clear its link
-                // before the already-admitted overflow reaches this row.
                 let owns_attempt = match run.payload.chat_id.as_deref() {
                     Some(current) => current == chat,
                     None => run.payload.chat_archived && run.payload.started_at.is_some(),

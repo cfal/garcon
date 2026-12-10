@@ -124,7 +124,6 @@ async fn keeps_preamble_applications_visible_but_outside_conversational_folds() 
         .await;
 }
 
-// TLV5-REPLAY.04: Presentation can hide rows without changing raw coverage.
 #[tokio::test]
 async fn a_stored_non_tool_use_permission_preserves_raw_page_and_replay_progress() {
     tokio::task::LocalSet::new()
@@ -265,7 +264,6 @@ async fn native_folds(root: &Path) -> serde_json::Value {
     serde_json::json!({"edges":edges,"preview":preview,"frozen":frozen,"exported":exported,"wideBytes":wide.len()})
 }
 
-// Store-level evidence for TLV5-L01.02-CORE-EXPORT-01 (bounded fixture).
 #[tokio::test]
 async fn read_folds_match_bun_on_ledgers_from_both_writers() {
     tokio::task::LocalSet::new()

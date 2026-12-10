@@ -1,6 +1,3 @@
-//! Manifest rules: the workspace lint table, test-support features, and the
-//! number of integration test binaries.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{metadata, strings};
@@ -32,14 +29,8 @@ fn a_test_support_feature_is_requested_only_by_a_dev_dependency() {
     assert!(violations.is_empty(), "{}", violations.join("\n"));
 }
 
-/// Crates allowed a third integration-test binary, each for a process of its
-/// own: `http_policy` replaces the libtest harness to serve its fixture modes.
-/// An entry records the exact count it allows.
 const TEST_BINARY_EXCEPTIONS: [(&str, usize); 1] = [("garcon-cli", 3)];
 
-/// Each `tests/*.rs` file or `tests/<suite>/main.rs` links its crate and
-/// dev-dependencies once more, so a crate keeps its integration tests in at
-/// most two binaries with one module per subject.
 #[test]
 fn every_crate_keeps_its_integration_tests_in_at_most_two_binaries() {
     let metadata = metadata();
@@ -93,7 +84,6 @@ fn every_crate_keeps_its_integration_tests_in_at_most_two_binaries() {
     );
 }
 
-/// Whether a manifest inherits the workspace lint table.
 fn takes_workspace_lints(manifest: &str) -> bool {
     let mut in_lints = false;
     manifest.lines().map(str::trim).any(|line| {

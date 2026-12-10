@@ -1,6 +1,3 @@
-//! The Amp CLI runtime: threads, arguments, sessions, turns, steering, and
-//! single queries.
-
 #[cfg(all(test, unix))]
 mod tests;
 
@@ -406,7 +403,6 @@ impl AmpCliRuntime {
         self.0.exits.assert_clear(&key)?;
         let mut child =
             spawn_amp_command(&create_thread_args(), Some(cwd), false, &self.0.config).await?;
-        // Every settled return disarms this; only an unwind kills the creation process.
         let kill_on_unwind = ChildKillGuard::new_process_group(child.pid());
         let stdout = child.take_stdout();
         let stderr = child.take_stderr();
@@ -422,7 +418,6 @@ impl AmpCliRuntime {
             let (code, stdout, stderr) = tokio::select! {
                 biased;
                 () = self.0.stop_thread_creation.cancelled() => {
-                    // Register the native writer before releasing its tracked creation task.
                     drop(self.0.exits.terminate(&key, process.clone(), || {}));
                     return Err("Amp runtime has shut down".into());
                 }
@@ -747,7 +742,6 @@ impl AmpCliRuntime {
         self.retire_source(&session, &turn);
     }
 
-    /// Settles a turn whose reader ended unsettled as one whose process exited early.
     fn fail_abandoned_reader(
         &self,
         session: &Session,
@@ -770,7 +764,6 @@ impl AmpCliRuntime {
         message: String,
     ) {
         if turn.termination.borrow().is_none() {
-            // Fences the next launch until the killed child's exit is observed.
             drop(self.0.exits.terminate(&session.id, child, || {}));
         }
         if !turn.completed.is_cancelled() && turn.termination.borrow().is_none() {
@@ -984,7 +977,6 @@ impl AmpCliRuntime {
 
     pub async fn steer(&self, request: RuntimeSteerRequest) -> ExecutorResult<AgentSteerResult> {
         let runtime = self.clone();
-        // The acknowledgement or process exit settles a dispatched write even if its caller disconnects.
         spawn_started(async move { runtime.steer_owned(request).await }).await?
     }
 
@@ -1013,7 +1005,6 @@ impl AmpCliRuntime {
             .set(turn.delivery_reservations.get() + 1);
         let result = async {
             let prepared = (request.prepare_delivery)().await;
-            // Preparation and writing keep the original's microtask boundary, including on failure.
             microtask_hop().await;
             prepared?;
             if let Some(result) = self.reject_steer(&request, target) {
@@ -1148,7 +1139,6 @@ impl AmpCliRuntime {
                 let (runtime, session) = (self.clone(), session.clone());
                 self.0.session_tasks.spawn_local(async move {
                     let _ = termination.await;
-                    // A retired turn releases its waiter even if its exit stays fenced.
                     runtime.complete_turn(&session, &turn);
                 });
             }
@@ -1269,7 +1259,6 @@ fn unknown_steer(message: String) -> AgentSteerResult {
 }
 
 fn publish(turn: &Turn, event: AgentRuntimeEvent) {
-    // A publisher failure must not leave a turn waiting for settlement.
     let event_type = runtime_event_type(&event);
     if let Err(report) = publish_contained(&turn.operation.publish, event) {
         report.warn_agent(

@@ -26,8 +26,6 @@ import {
 } from '../../support/scripted-opencode.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
-// Permission flows through the real binary: Garcon answers OpenCode's permission and question
-// blockers while manualBypass remains automatic only for ordinary tool approval.
 let environment: ScriptedOpenCodeTestEnvironment | undefined;
 
 const PERMISSION_OCCURRENCE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

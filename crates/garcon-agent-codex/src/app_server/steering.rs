@@ -94,7 +94,6 @@ pub fn classify_codex_steer_rejection(error: &CodexAppServerRpcError) -> AgentSt
         return rejected_codex_steer(Reason::NoActiveTurn, "No active Codex turn");
     }
     static INVALID_INPUT: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
         Regex::with_flags(
             r"empty input|input.*(?:too large|limit|exceeds.*maximum length)|invalid input",
             "i",
@@ -118,7 +117,6 @@ pub fn classify_codex_steer_rejection(error: &CodexAppServerRpcError) -> AgentSt
 
 pub fn is_no_active_turn_error(error: &(dyn Error + 'static)) -> bool {
     static NO_ACTIVE: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
         Regex::with_flags(r"no active turn|expected turn.*(?:not active|mismatch|active turn)|active turn.*not found", "i")
             .expect("Codex inactive turn pattern")
     });
@@ -138,7 +136,6 @@ pub fn is_active_turn_not_steerable_error(error: &(dyn Error + 'static)) -> bool
         return true;
     }
     static NOT_STEERABLE: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
         Regex::with_flags(r"cannot steer (?:a )?(?:review|compact) turn", "i")
             .expect("Codex nonsteerable turn pattern")
     });
@@ -147,7 +144,6 @@ pub fn is_active_turn_not_steerable_error(error: &(dyn Error + 'static)) -> bool
 
 pub fn actual_turn_id_from_steer_mismatch(error: &(dyn Error + 'static)) -> Option<String> {
     static MISMATCH: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
         Regex::new(r"^expected active turn id `[^`]+` but found `([^`]+)`$")
             .expect("Codex turn ID mismatch pattern")
     });

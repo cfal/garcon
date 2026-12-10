@@ -164,7 +164,6 @@ describe('scripted Codex synchronous questions', () => {
             await reloadUntilNativeContains(fixture, chatId, reply);
             const reloaded = await fixture.client.getMessages(chatId);
             expect(reloaded.transcriptViewId).not.toBe(transcript.transcriptViewId);
-            // Paginated Codex history omits question calls; legacy JSONL import has separate coverage.
             expect((await fixture.client.getChatSnapshot(chatId, 0)).transientFeed.rows).toEqual([]);
           }
           environment.model.assertSettled();
@@ -259,7 +258,6 @@ describe('scripted Codex synchronous questions', () => {
             await fixture.client.stopChat({ chatId, clientRequestId: crypto.randomUUID() });
             await fixture.client.waitForProcessing(chatId, false, { afterIndex: stopCursor });
             if (process.env.GARCON_TEST_TRACE_DIR) {
-              // Cancelling the pending question appends a permission-cancelled row after the turn settles.
               await fixture.client.waitForEvent(
                 (event): event is ChatMessagesMessage =>
                   event.type === 'chat-messages' && event.chatId === chatId

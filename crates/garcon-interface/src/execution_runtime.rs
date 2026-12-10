@@ -1,6 +1,3 @@
-//! The execution runtime contract each executor implements: its services,
-//! project inspection, and availability.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;

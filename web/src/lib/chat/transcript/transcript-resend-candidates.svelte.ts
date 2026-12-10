@@ -1,7 +1,5 @@
 import type { ResendCandidate } from '$shared/chat-view';
 
-// Unanswered inputs the server offers to resend, minus the ones the user has dismissed. The
-// exclusions outlive a candidate refresh, so a dismissal survives until the row itself does not.
 export class TranscriptResendCandidates {
 	#candidates = $state<ResendCandidate[]>([]);
 	#excludedOrdinals = $state<number[]>([]);

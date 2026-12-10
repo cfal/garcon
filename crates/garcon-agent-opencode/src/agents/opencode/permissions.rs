@@ -1,6 +1,3 @@
-//! OpenCode permission rules, modes, and decisions, and the controller that
-//! answers permission requests.
-
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -32,9 +29,6 @@ use super::{
 };
 use crate::logging::log_fields;
 
-// Source of OpenCode permission keys:
-// - https://github.com/anomalyco/opencode/blob/f5eade1d2b95562c7fb58e3041e662a8b2b611b6/packages/web/src/content/docs/permissions.mdx
-// - https://github.com/anomalyco/opencode/blob/f5eade1d2b95562c7fb58e3041e662a8b2b611b6/packages/opencode/src/agent/agent.ts
 pub const OPENCODE_PERMISSION_KEYS: &[&str] = &[
     "read",
     "edit",
@@ -66,10 +60,6 @@ pub struct PermissionRule {
     pub action: &'static str,
 }
 
-// Native plan transitions create unmarked synthetic continuations that cannot be safely
-// affiliated with an operation, so bypass mode keeps them unavailable. The original reads
-// its mode table with the caller's key, so a key such as "constructor" finds an inherited
-// member and yields no rules; here every other mode takes the path of the default.
 pub fn map_permission_mode(mode: &str) -> Vec<PermissionRule> {
     let rule = |permission: &'static str, action: &'static str| PermissionRule {
         permission,
@@ -103,8 +93,6 @@ pub fn map_permission_mode(mode: &str) -> Vec<PermissionRule> {
     }
 }
 
-/// `allow ? (alwaysAllow ? "always" : "once") : "reject"` over the two flags
-/// as the original reads them, by truthiness.
 pub fn map_permission_decision(decision: Option<&Value>) -> &'static str {
     let allow = decision.is_some_and(|decision| is_truthy(&decision["allow"]));
     let always_allow = decision.is_some_and(|decision| is_truthy(&decision["alwaysAllow"]));
@@ -318,7 +306,6 @@ impl OpenCodeDecisionController {
         {
             return Err(not_pending().into());
         }
-        // OpenCode publishes the stream reply before completing the HTTP request.
         pending.answer.set(AnswerState::Answering);
         let dispatched = Cell::new(false);
         let _finish = garcon_base::panic_containment::defer(|| {

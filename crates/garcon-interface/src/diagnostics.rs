@@ -19,12 +19,10 @@ impl<'a> ErrorMetadata<'a> {
     }
 }
 
-/// Explicitly preserves a typed error's metadata across the diagnostic boundary.
 pub trait DiagnosticError: Error + 'static {
     fn diagnostic_metadata(&self) -> ErrorMetadata<'_>;
 }
 
-/// A foreign error with an explicit name and optional structured code.
 #[derive(Debug)]
 pub struct NamedError {
     pub name: String,
@@ -49,7 +47,6 @@ impl DiagnosticError for NamedError {
     }
 }
 
-/// The `AbortError` an aborted operation reports when nothing gave it a reason.
 pub fn abort_error() -> Box<dyn Error> {
     Box::new(default_abort_error())
 }
@@ -58,7 +55,6 @@ pub(crate) fn default_abort_error() -> NamedError {
     abort_error_with_message("The operation was aborted.")
 }
 
-/// An `AbortError` with the operation's own cancellation message.
 pub fn abort_error_with_message(message: impl Into<String>) -> NamedError {
     NamedError {
         name: "AbortError".to_owned(),
@@ -67,7 +63,6 @@ pub fn abort_error_with_message(message: impl Into<String>) -> NamedError {
     }
 }
 
-/// Keeps one non-cloneable failure, and its diagnostics, for multiple waiters.
 #[derive(Clone, Debug)]
 pub struct SharedDiagnosticError {
     source: Rc<dyn Error>,

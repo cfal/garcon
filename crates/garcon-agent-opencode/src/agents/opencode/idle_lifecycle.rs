@@ -1,5 +1,3 @@
-//! Closes the OpenCode server instance after a period without activity.
-
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -28,8 +26,6 @@ use crate::logging::{log_contained, log_fields};
 const DEFAULT_RETIREMENT_DELAY_MS: f64 = 30_000.0;
 const DEFAULT_RETIREMENT_CHECK_INTERVAL_MS: f64 = 5_000.0;
 
-/// The runtime state the idle lifecycle reads and the transitions it asks of
-/// the runtime that owns it.
 pub trait OpenCodeIdleLifecycleHost {
     fn sessions(&self) -> Vec<(String, OpenCodeSession)>;
     fn purge_session(&self, id: String);
@@ -45,8 +41,6 @@ pub trait OpenCodeIdleLifecycleHost {
 
 pub struct OpenCodeIdleLifecycleOptions {
     pub logger: Rc<dyn AgentLogger>,
-    /// Held weakly because the host owns the lifecycle; a dropped host has
-    /// nothing left to purge or retire.
     pub host: Weak<dyn OpenCodeIdleLifecycleHost>,
     pub endpoint: Rc<OpenCodeEndpointCoordinator>,
     pub clock: Rc<dyn Clock>,
@@ -125,9 +119,6 @@ impl OpenCodeIdleLifecycle {
         })));
     }
 
-    /// Claims the in-progress check and runs it on its own task. The release
-    /// is armed before the spawn, so a check dropped before its first poll, or
-    /// one that unwinds after it settles, does not leave later ticks skipping.
     fn spawn_retirement_check(self: Rc<Self>) {
         if self.retirement_check.replace(true) {
             return;
@@ -184,7 +175,6 @@ impl OpenCodeIdleLifecycle {
                 move || async move {
                     let retired =
                         contain_sync("opencode.idle_retirement", || lifecycle.retire_if_idle());
-                    // The next tick checks again from the runtime's current state.
                     Ok(retired.unwrap_or_else(|report| {
                         report.log_agent(
                             lifecycle.options.logger.as_ref(),
@@ -268,7 +258,6 @@ mod tests {
         fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
     }
 
-    /// An instance with no sessions whose only other owner is a pending decision.
     #[derive(Default)]
     struct Host {
         decision_pending: Cell<bool>,

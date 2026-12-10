@@ -1,5 +1,3 @@
-//! Tests for turn events.
-
 use std::rc::Rc;
 
 use crate::support::FIXED_NOW;
@@ -73,7 +71,6 @@ fn clears_retired_turn_control_state_when_a_successor_activates() {
     assert_eq!(data.permission_mode, PermissionMode::Plan);
     assert_eq!(data.directory.as_deref(), Some("/successor"));
     assert!(OpenCodeTurnContext::ptr_eq(&data.turn, &successor_turn));
-    // The original reads the wall clock; the port takes the clock it is given.
     assert!(data.last_activity_at > 0.0);
 }
 

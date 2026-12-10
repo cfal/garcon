@@ -1,6 +1,3 @@
-//! Resolves the controller configuration, which is retained for the lifetime of
-//! the controller.
-
 use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::path::PathBuf;
@@ -20,7 +17,6 @@ pub fn help_text() -> String {
     format!("Garcon Server\n\nUsage:\n  garcon-controller [options]\n\n{HELP_OPTIONS}")
 }
 
-/// A help flag after the refused executor subcommand still reports the refusal.
 pub fn is_help_requested(args: &[String]) -> bool {
     args.first().is_none_or(|arg| arg != "executor")
         && args
@@ -38,7 +34,6 @@ pub struct ServerConfig {
     pub public_url: Option<String>,
     pub base_path: String,
     pub jwt_token_expiry: String,
-    /// The Local executor's default project root, an executor path.
     pub project_base_path: String,
     pub home_directory_path: PathBuf,
     pub user_shell: String,
@@ -58,8 +53,6 @@ pub struct ServerConfig {
     pub executor_binary: Option<PathBuf>,
 }
 
-/// Process inputs used by the configuration parser. The original takes the
-/// OS home and the user's shell independently of other configuration.
 pub struct ConfigEnvironment<'a> {
     pub variables: &'a BTreeMap<String, String>,
     pub server_root: &'a str,
@@ -110,8 +103,6 @@ pub fn parse_server_config(
     let process_home = Some(environment.process_home).filter(|home| !trim(home).is_empty());
     let configured_home = configured_home(environment.variables, process_home, cfg!(windows));
     let config_from_env = environment.value("GARCON_CONFIG_DIR").map(str::to_owned);
-    // Select the fallback from this snapshot before the shared resolver can
-    // consult the live process home.
     let default_config = if explicit_config.is_none() && config_from_env.is_none() {
         let home = configured_home.ok_or_else(|| {
             let variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
@@ -242,8 +233,6 @@ const BOOLEAN_FLAGS: [&str; 5] = [
     "--without-local-executor",
 ];
 
-/// Refuses an option the controller does not know, so a mistyped or retired
-/// option cannot start a server on the workspace. A value never starts with `--`.
 fn reject_unknown_options(args: &[String]) -> Result<(), ConfigError> {
     for argument in args.iter().filter(|argument| argument.starts_with("--")) {
         let name = argument
@@ -550,9 +539,6 @@ impl ConfigEnvironment<'_> {
 mod tests {
     use super::*;
 
-    /// Whether a row of the help's `Options:` block, at its two-space
-    /// indentation, declares `option`. Descriptions, wrapped lines, and the
-    /// other sections declare nothing.
     fn declares(help: &str, option: &str) -> bool {
         help.lines()
             .skip_while(|line| *line != "Options:")

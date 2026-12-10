@@ -1,5 +1,3 @@
-//! Tests that cancelled history reads release late readers on their own session.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use futures::{StreamExt, poll};

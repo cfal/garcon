@@ -210,7 +210,6 @@ pub(super) fn sanitize_execution_defaults_settings(raw: &Value) -> (RemoteExecut
                 json!(patch.permission_mode),
                 json!(patch.thinking_mode),
             );
-            // Assignment to this accessor on a plain JavaScript record doesn't create a key.
             if normalized != "__proto__" {
                 defaults.by_agent.insert(normalized.into(), patch);
             }
@@ -231,9 +230,11 @@ pub(super) fn order_execution_defaults_keys(defaults: &mut RemoteExecutionDefaul
 }
 
 fn execution_fields_changed(raw: &Value, permission_mode: Value, thinking_mode: Value) -> bool {
-    raw.get("permissionMode").is_some_and(|old| old != &permission_mode)
-        || raw.get("thinkingMode").is_some_and(|old| old != &thinking_mode)
-        // The original compares against the newly parsed object by identity.
+    raw.get("permissionMode")
+        .is_some_and(|old| old != &permission_mode)
+        || raw
+            .get("thinkingMode")
+            .is_some_and(|old| old != &thinking_mode)
         || raw.get("agentSettingsById").is_some()
 }
 

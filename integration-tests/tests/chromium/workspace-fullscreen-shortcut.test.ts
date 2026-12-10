@@ -6,7 +6,6 @@ import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction } from '../../support/chromium-workspace.js';
 
 async function expectFullscreen(page: Page, windowId: string, fullscreen: boolean): Promise<void> {
-  // Allows a wrongly dispatched toggle to publish before checking unchanged state.
   await page.evaluate(
     () =>
       new Promise<void>((resolve) => {

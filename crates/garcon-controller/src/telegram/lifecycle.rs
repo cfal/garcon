@@ -1,5 +1,3 @@
-//! Tests the Telegram link lifecycle across client disconnects.
-
 use std::{
     cell::{Cell, RefCell},
     future::ready,
@@ -96,20 +94,17 @@ impl AuthenticateHttpRequest for LocalPrincipal {
     }
 }
 
-// The Telegram routes on a real listener, with the real notifier and store.
 struct Fixture {
     address: SocketAddr,
     script: Rc<TelegramScript>,
     gate: Rc<WriteGate>,
     requests: TrackedTasks,
     writes: TaskTracker,
-    // Each request's cancellation, in arrival order: it fires once its client is gone.
     cancellations: Rc<RefCell<Vec<CancellationToken>>>,
     changes: Rc<Cell<usize>>,
     notifications: PathBuf,
     stop: CancellationToken,
     server: tokio::task::JoinHandle<()>,
-    // The router keeps the routes' services alive, and the root their files.
     _router: Rc<HttpRouter>,
     _changes: Subscription,
     _root: tempfile::TempDir,
@@ -207,7 +202,6 @@ impl Fixture {
         }
     }
 
-    // Whether a Telegram handler is still running.
     fn busy(&self) -> bool {
         !self.requests.is_empty() || !self.writes.is_empty()
     }
@@ -223,7 +217,6 @@ impl Fixture {
     }
 }
 
-// A request on a connection the test keeps open until it drops the stream.
 async fn parked(address: SocketAddr, method: &str, pathname: &str, body: &str) -> TcpStream {
     send(address, method, pathname, body, false).await
 }
@@ -269,7 +262,6 @@ fn start_update(code: &str) -> Value {
     }])
 }
 
-// Stores a token and begins a link. Returns the code of the link.
 async fn begin_link(f: &Fixture) -> String {
     call(f.address, "DELETE", "/token", None).await;
     call(f.address, "PUT", "/token", Some(TOKEN)).await;
@@ -290,8 +282,6 @@ async fn arrive(promise: impl std::future::Future<Output = ()>) {
         .expect("reached in time");
 }
 
-// Sends from a client that disconnects once its handler waits on the held
-// reply. Returns whether the handler had already settled.
 async fn disconnect_during(
     f: &Fixture,
     method: &str,
@@ -311,7 +301,6 @@ async fn disconnect_during(
     !f.busy()
 }
 
-// Waits for every handler to settle and reports whether they did.
 async fn settles(f: &Fixture) -> bool {
     f.requests.close();
     f.writes.close();
@@ -321,9 +310,6 @@ async fn settles(f: &Fixture) -> bool {
     tokio::time::timeout(WAIT, idle).await.is_ok()
 }
 
-// The scenarios of the oracle. `whileHeld` says whether the handler had
-// settled while its client was gone and its reply still held; `afterAnswer`,
-// whether it settled once released.
 async fn scenario(f: &Fixture, name: &str) -> Value {
     match name {
         "resolve" => {

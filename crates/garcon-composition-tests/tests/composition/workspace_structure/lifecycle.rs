@@ -1,6 +1,3 @@
-//! Persistence, shutdown, and unwinding rules: atomic JSON writes, shutdown
-//! ordering, and leases and guards that release on drop.
-
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -56,7 +53,6 @@ fn fences_agent_actions_synchronously_and_stops_handoff_recovery_before_shutdown
         panic!("the quiesced block aborts execution exactly once");
     };
     assert!(quiesced.position("StartedChatSurface::quiesce_execution") < abort);
-    // The abort phase is the first suspension and precedes every drain.
     assert!(quiesced.awaits().iter().all(|position| abort < *position));
     assert!(abort < quiesced.macro_position("drain", "browser socket drain"));
 
@@ -68,25 +64,14 @@ fn fences_agent_actions_synchronously_and_stops_handoff_recovery_before_shutdown
     assert!(actions < queue && queue < handoffs);
 }
 
-/// Lease and guard types released by something other than their own `Drop`,
-/// by crate directory and type name.
 const RELEASED_WITHOUT_DROP: [(&str, &str); 5] = [
-    // Its MutexGuard and TaskTrackerToken fields release on drop.
     ("garcon-base", "WriteGuard"),
-    // Its WriteGuard field releases on drop.
     ("garcon-stores", "CatalogRevisionLease"),
-    // Its CatalogRevisionLease field releases on drop.
     ("garcon-controller", "BoardLease"),
-    // Its WorkspaceLease fields release on drop.
     ("garcon-controller", "ControllerLease"),
-    // Core closes it explicitly; its documentation says why it has no Drop.
     ("garcon-ledger", "ProducerLease"),
 ];
 
-/// A lease or guard that releases nothing when a panic unwinds past it leaks
-/// what it holds, so each type with such a name implements `Drop`. Types are
-/// read from the workspace's `src` trees, outside `#[cfg(test)]` modules, and
-/// keyed by crate as well as name, since a `Drop` impl lives in its type's crate.
 #[test]
 fn lease_and_guard_types_release_on_drop() {
     type Key = (String, String);
@@ -190,9 +175,6 @@ fn lease_and_guard_types_release_on_drop() {
     }
 }
 
-/// A guard that asks `std::thread::panicking()` does not run when a contained
-/// future is dropped, which happens after `catch_unwind` has returned, nor when
-/// its task is simply dropped.
 #[test]
 fn production_code_does_not_ask_whether_the_thread_is_panicking() {
     #[derive(Default)]

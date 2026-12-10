@@ -24,7 +24,6 @@ impl Drop for ProspectiveLedger {
         let mut state = self.store.state.borrow_mut();
         let residency = &mut state.connections.residency;
         if residency.require_admitting().is_err() {
-            // The drain owns writer retirement and invalidates this prospective key.
             return;
         }
         let Ok(slot) = residency.slot_mut(&self.key) else {
@@ -33,7 +32,6 @@ impl Drop for ProspectiveLedger {
         if slot.registration != Registration::Prospective {
             return;
         }
-        // A later drain joins this close instead of taking its writer.
         let staging = CloseStaging::for_retained(
             !slot.deleting && self.store.staging.abandon_retained_chat(self.key.chat_id()),
         );
@@ -103,7 +101,6 @@ impl TranscriptLedgerStore {
             return;
         };
         if slot.deleting {
-            // The terminal Delete now owns this slot, including failed custody.
             slot.registration = Registration::ReleaseFailed;
         } else if let Err(error) = result {
             slot.registration = Registration::ReleaseFailed;

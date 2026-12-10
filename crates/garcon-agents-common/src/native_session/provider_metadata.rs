@@ -1,5 +1,3 @@
-//! Reads the provider metadata of a natively sourced message.
-
 use garcon_interface::native_message_source::{NativeSourced, get_native_message_revision_source};
 use garcon_js::json::Opaque;
 use serde_json::{Map, Value};

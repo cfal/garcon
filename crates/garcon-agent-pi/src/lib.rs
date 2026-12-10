@@ -1,5 +1,3 @@
-//! The Pi integration.
-
 pub mod config;
 mod execution;
 pub mod history_loader;
@@ -200,7 +198,6 @@ impl AgentIntegrationClass for PiAgentIntegration {
             })),
         });
         let steering = create_agent_steering(producer.clone(), execution, new_id);
-        // INFALLIBLE: Pi uses the fixed positive default tail size.
         let native_activity = create_pi_native_activity_probe(native_sessions)
             .expect("default Pi native activity probe");
         AgentIntegration {
@@ -234,8 +231,6 @@ impl AgentIntegrationClass for PiAgentIntegration {
     }
 }
 
-// Cleanup of the catalog and of the sessions is awaited together, and the
-// session result is the one reported.
 async fn stop_services(
     catalog: impl Future<Output = ()>,
     sessions: impl Future<Output = ExecutorResult<()>>,

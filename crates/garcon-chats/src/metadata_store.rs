@@ -1,6 +1,3 @@
-//! Derived chat previews. A persisted entry is visible only after its ledger
-//! view and content identity have been checked.
-
 pub mod ledger_transcript_source;
 mod preview;
 
@@ -87,7 +84,6 @@ pub struct AgentPreviewMetadata {
     pub first_message: String,
 }
 
-/// A view exists, but might not yet have a usable preview.
 pub struct ExistingTranscriptPreview {
     pub preview: Option<AgentPreviewMetadata>,
 }
@@ -141,7 +137,6 @@ pub struct MetadataIndexOptions {
     pub clock: Rc<dyn Clock>,
     pub outcome_reader: Option<Rc<dyn MetadataOutcomeReader>>,
     pub writer: Rc<dyn MetadataWriter>,
-    /// Receives the report of a background repair that panicked.
     pub repair_logger: Rc<dyn Logger>,
 }
 
@@ -342,7 +337,6 @@ impl MetadataIndex {
         };
         if start {
             let index = self.clone();
-            // Wakes every waiter when the repair finishes, unwinds or is dropped unpolled.
             let release_waiters = defer({
                 let index = Rc::downgrade(self);
                 move || {
@@ -432,7 +426,6 @@ impl MetadataIndex {
             }
             outcomes.push((chat_id, epoch));
         }
-        // A ledger outcome scan must not delay bounded preview reads for other chats.
         for (chat_id, epoch) in outcomes {
             yield_to_event_loop().await;
             if self.closed.get() {

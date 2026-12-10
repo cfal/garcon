@@ -1,5 +1,3 @@
-//! The chat session-name route.
-
 use std::rc::Rc;
 
 use garcon_chats::store::ChatRegistry;

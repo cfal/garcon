@@ -289,7 +289,6 @@ export class FileDraftCoordinator {
 		try {
 			if ('cleanContent' in record) {
 				const owned = this.#ownedCheckpoints.get(documentId);
-				// A queued cleanup may outlive the confirmed baseline that authorized it.
 				const stillSaved = () =>
 					this.#pending.get(document.identityKey) === pending &&
 					pending.savedContent === record.cleanContent &&
@@ -322,7 +321,6 @@ export class FileDraftCoordinator {
 	}
 
 	#enqueue(documentId: string, operation: () => Promise<void>): Promise<void> {
-		// Orders backup writes across close/reopen without holding the editor lifecycle open.
 		const write = (this.#writes.get(documentId) ?? Promise.resolve())
 			.then(operation)
 			.finally(() => {

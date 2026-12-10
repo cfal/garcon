@@ -1,5 +1,3 @@
-//! Chat lineage and relationships, shared with `contract/chat-parentage.ts`.
-
 use garcon_js::is_safe_integer;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

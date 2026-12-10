@@ -28,7 +28,6 @@ export class TranscriptSearchStatusController {
 			const status = await this.getStatus({ signal: abortController.signal });
 			if (!abortController.signal.aborted) this.onStatus(status);
 		} catch {
-			// Retains the last known status until a later refresh or WebSocket update.
 		} finally {
 			if (this.#refreshAbort === abortController) this.#refreshAbort = null;
 		}

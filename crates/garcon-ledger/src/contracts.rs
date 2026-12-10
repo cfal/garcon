@@ -309,8 +309,6 @@ pub enum RunOrigin {
     Core,
 }
 
-// The stored decoder accepts any normalized message with a toolId. The
-// provider API only emits ToolUse, but a stored ToolResult also passes.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum LedgerPermissionTool {

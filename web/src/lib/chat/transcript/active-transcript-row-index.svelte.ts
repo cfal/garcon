@@ -9,7 +9,6 @@ export class ActiveTranscriptRowIndex {
 	subagentMessages = $state.raw<ChatMessage[]>([]);
 	hasSubagentEvents = $state(false);
 	#subagentToolIds = new Set<string>();
-	// Keeps the latest result for each unmatched ID within the loaded window.
 	#unmatchedResults = new Map<string, ToolResultMessage>();
 
 	replace(entries: readonly TranscriptMessage[]): void {

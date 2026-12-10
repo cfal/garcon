@@ -14,8 +14,6 @@ function dataUrl(mimeType: string, content: string): string {
   return `data:${mimeType};base64,${Buffer.from(content).toString('base64')}`;
 }
 
-// Spreadsheets reach the real Claude CLI as files on disk that its own tools
-// read, while CSV stays inline prompt text.
 describe('Claude file attachments against a scripted model', () => {
   let environment: ScriptedClaudeTestEnvironment | undefined;
 
@@ -76,7 +74,6 @@ describe('Claude file attachments against a scripted model', () => {
         request.toolResults.some((toolResult) =>
           toolResult.toolUseId === 'toolu_read_sheet' && toolResult.content.includes(sheetMarker)));
       if (!followUp) throw new Error('The spreadsheet file was not readable by the Claude tool.');
-      // Cleanup follows turn completion, which can publish the reply first.
       const deadline = Date.now() + 5_000;
       while (await Bun.file(sheetPath).exists() && Date.now() < deadline) await Bun.sleep(25);
       expect(await Bun.file(sheetPath).exists()).toBe(false);

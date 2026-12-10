@@ -146,15 +146,11 @@ impl TranscriptArtifactRoutes {
         self.limiter.dispose();
     }
 
-    /// Drains share mutations and chat-removal revocations. Rendering stays
-    /// open for requests the listeners admitted.
     pub(super) async fn drain_writes(&self) {
         self.seal_writes();
         self.writes.wait().await;
     }
 
-    /// Closes share reads and joins the rendering thread once the listeners
-    /// that route to it have drained.
     pub(crate) async fn close_rendering(&self) {
         self.rendering.close_and_join().await;
     }

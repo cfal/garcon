@@ -1,5 +1,3 @@
-//! The gate that decides whether a chat's resend candidates are read.
-
 use garcon_chats::store::NewChatRegistryEntry;
 use garcon_contract::{
     chat_id::ChatId, executors::AgentExecutionTarget, preambles::ChatPreambleSelection,
@@ -71,10 +69,6 @@ async fn chats_without_a_non_literal_integration_read_no_resend_candidates() {
                 ordinal: 4,
             };
 
-            // The sealed ledger fails every read, so an empty successful read
-            // can only come from the gate. A literal-execution integration
-            // takes the same branch of that one gate; building one needs a
-            // whole agent integration, which this crate has no double for.
             assert!(store.resend_candidates(REGISTERED_CHAT).is_err());
             for chat in [ABSENT_CHAT, REGISTERED_CHAT] {
                 assert!(

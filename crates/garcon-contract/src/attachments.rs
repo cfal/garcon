@@ -1,11 +1,3 @@
-//! Attachment media types and limits, shared with `contract/attachments.ts`.
-//!
-//! Known difference: with an empty declared type, filenames `constructor` and
-//! `__proto__` make the TypeScript lookup return `Object` and
-//! `Object.prototype`, respectively, via an inherited lookup. A declared type of
-//! `__proto__` also throws instead of inferring the type from the file name.
-//! The Rust lookup treats inherited names as unknown.
-
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -13,8 +5,6 @@ use serde::{Deserialize, Serialize, Serializer, de};
 
 use garcon_js::trim;
 
-/// Image types sent to image-capable providers as image content. Other
-/// `image/*` types, such as HEIC or TIFF, are ordinary files.
 pub const IMAGE_ATTACHMENT_MIME_TYPES: &[&str] = &[
     "image/gif",
     "image/jpeg",
@@ -39,8 +29,6 @@ pub const VIDEO_FILE_ATTACHMENT_MIME_TYPES: &[&str] = &[
     "video/x-matroska",
 ];
 
-/// Agents that read attachments from disk with their own tools accept every
-/// file type rather than a fixed list.
 pub const ANY_FILE_ATTACHMENT_MIME_TYPE: &str = "any";
 
 pub const MAX_CHAT_ATTACHMENT_COUNT: u64 = 5;
@@ -48,18 +36,12 @@ pub const MAX_CHAT_ATTACHMENT_TOTAL_BYTES: u64 = 25 * 1024 * 1024;
 pub const MAX_CHAT_ATTACHMENT_FILE_BYTES: u64 = 10 * 1024 * 1024;
 pub const MAX_CHAT_VIDEO_ATTACHMENT_FILE_BYTES: u64 = 25 * 1024 * 1024;
 pub const MAX_CHAT_ATTACHMENT_NAME_BYTES: u64 = 255;
-/// Text attachments larger than this cannot be inlined into a prompt whole.
 pub const MAX_INLINE_TEXT_ATTACHMENT_BYTES: u64 = 120_000;
 
-/// The non-image file types an agent accepts: every file type (`"any"` on the
-/// wire) or a fixed list of MIME types.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum FileAttachmentMimeTypes {
     Any,
     Listed(Vec<String>),
-    /// A text that is neither `"any"` nor a list, which the declared type
-    /// leaves no room for. The original reads one as text: it takes a MIME
-    /// type it holds, and it counts as support unless it is empty.
     Text(String),
 }
 
@@ -158,27 +140,17 @@ fn mime_type_alias(mime_type: &str) -> Option<&'static str> {
     })
 }
 
-// Without the `u` flag the pattern runs on code units, and its classes are ASCII.
 static MIME_TYPE_RE: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: this fixed MIME type pattern is valid.
     Regex::new(r"^[a-z0-9][a-z0-9!#$&^_.+-]*[/][a-z0-9][a-z0-9!#$&^_.+-]*$")
         .expect("MIME_TYPE_RE compiles")
 });
 
-/// The MIME type of a chat attachment. `declared_type` is the type the
-/// browser reports, if any.
-///
-/// A known extension outranks the declared type because browsers disagree on
-/// common files: Windows Chrome declares CSV as `application/vnd.ms-excel`. A
-/// declared image type is kept, since providers check it against the bytes.
 pub fn chat_attachment_mime_type(name: &str, declared_type: Option<&str>) -> String {
     let raw_declared = declared_type.map(trim).unwrap_or_default().to_lowercase();
     let declared = mime_type_alias(&raw_declared).unwrap_or(raw_declared.as_str());
     if is_image_attachment_mime_type(declared) {
         return declared.to_owned();
     }
-    // The last dot-separated piece of the name, which is the whole name
-    // without a dot and empty for an empty name.
     let extension = name.rsplit('.').next().unwrap_or_default().to_lowercase();
     mime_type_by_extension(&extension)
         .map(str::to_owned)
@@ -191,12 +163,10 @@ pub fn chat_attachment_mime_type(name: &str, declared_type: Option<&str>) -> Str
         })
 }
 
-/// The file extension a MIME type is attached with, when the chat knows it.
 pub fn chat_attachment_extension(mime_type: &str) -> Option<&'static str> {
     extension_by_mime_type(&mime_type.to_lowercase())
 }
 
-/// Whether `mime_type` is a well-formed MIME type.
 pub fn is_valid_attachment_mime_type(mime_type: &str) -> bool {
     MIME_TYPE_RE.is_match(mime_type)
 }
@@ -213,7 +183,6 @@ pub fn is_video_attachment_mime_type(mime_type: &str) -> bool {
     VIDEO_FILE_ATTACHMENT_MIME_TYPES.contains(&mime_type.to_lowercase().as_str())
 }
 
-/// Whether an agent that accepts `supported` file types takes `mime_type`.
 pub fn accepts_file_attachment_mime_type(
     supported: &FileAttachmentMimeTypes,
     mime_type: &str,
@@ -228,12 +197,10 @@ pub fn accepts_file_attachment_mime_type(
     }
 }
 
-/// Whether an agent takes file attachments at all.
 pub fn has_file_attachment_support(supported: &FileAttachmentMimeTypes) -> bool {
     match supported {
         FileAttachmentMimeTypes::Any => true,
         FileAttachmentMimeTypes::Listed(types) => !types.is_empty(),
-        // `supported.length > 0`, which a text has when it is not empty.
         FileAttachmentMimeTypes::Text(text) => !text.is_empty(),
     }
 }
@@ -290,12 +257,10 @@ mod tests {
         assert!(is_image_attachment_mime_type("image/png"));
         assert!(!is_image_attachment_mime_type("image/heic"));
         assert!(!is_image_attachment_mime_type("image/tiff"));
-        // A declared image type is kept even when the name says otherwise.
         assert_eq!(
             chat_attachment_mime_type("table.csv", Some("image/png")),
             "image/png"
         );
-        // Trimmed and in lower case, as the browser may pad it.
         assert_eq!(
             chat_attachment_mime_type("x", Some("  IMAGE/WEBP ")),
             "image/webp"
@@ -337,7 +302,6 @@ mod tests {
         }
         assert_eq!(chat_attachment_extension("application/zip"), None);
         assert_eq!(chat_attachment_extension(""), None);
-        // A declared alias is read as the type it names.
         assert_eq!(
             chat_attachment_mime_type("clip", Some("video/matroska")),
             "video/x-matroska"
@@ -346,7 +310,6 @@ mod tests {
             chat_attachment_mime_type("clip", Some("video/x-m4v")),
             "video/mp4"
         );
-        // Without a dot the whole name is the extension.
         assert_eq!(chat_attachment_mime_type("png", None), "image/png");
         assert_eq!(
             chat_attachment_mime_type("", None),
@@ -382,7 +345,6 @@ mod tests {
     #[test]
     fn a_text_that_is_neither_any_nor_a_list_is_read_as_text() {
         let text = FileAttachmentMimeTypes::Text("xtext/csv".to_owned());
-        // A MIME type the text holds is accepted, also as part of a longer type.
         assert!(accepts_file_attachment_mime_type(&text, "TEXT/CSV"));
         assert!(!accepts_file_attachment_mime_type(&text, "application/zip"));
         assert!(has_file_attachment_support(&text));
@@ -392,8 +354,6 @@ mod tests {
 
     #[test]
     fn lowercases_as_javascript_does() {
-        // The Kelvin sign, the Angstrom sign, and the dotted capital I each
-        // lower to other code points; a symbol for a letter is not that letter.
         assert_eq!(
             chat_attachment_mime_type("clip", Some("video/x-matros\u{212A}a")),
             "video/x-matroska"
@@ -408,7 +368,6 @@ mod tests {
         );
         assert!(!is_image_attachment_mime_type("\u{1D62}mage/png"));
         assert!(!is_image_attachment_mime_type("image/png\u{A0}"));
-        // `trim` also removes a byte-order mark and line terminators.
         assert_eq!(
             chat_attachment_mime_type("x", Some("\u{FEFF}image/png")),
             "image/png"

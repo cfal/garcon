@@ -44,7 +44,6 @@ async function typeDraft(value: string): Promise<HTMLTextAreaElement> {
 }
 
 async function settleExpandedDialogOpen(): Promise<void> {
-	// Lets Bits UI finish delayed dismissible-layer registration before tests close the dialog.
 	await new Promise<void>((resolve) => setTimeout(resolve, 10));
 }
 

@@ -223,7 +223,6 @@ export class SingletonSurfaceRegistry {
 		const existing = this.#controllers.get(kind);
 		if (existing) return existing.controller as SingletonControllerByKind[K];
 		let controller!: SingletonControllerByKind[K];
-		// A registry-owned root keeps lazy rune state alive across presentation remounts.
 		const destroyRoot = $effect.root(() => {
 			controller = this.#factories[kind]();
 			controller.setProjectState(kind === 'files' ? this.#filesProjectState : this.#projectState);

@@ -76,8 +76,6 @@ async fn hold_review_update(root: &Path) -> HeldReviewWrite {
         })),
         ..Default::default()
     };
-    // The initial scan of the seeded repository fails without a Local executor.
-    // Settle its invalidation before attaching the browsers for the later update.
     let controller = Controller::start_with_test_hooks(
         options,
         None,
@@ -644,7 +642,6 @@ async fn controller_drop_joins_the_held_review_worker_with_retained_routes() {
                 reviews.references_api_provider("unreferenced"),
                 "retained handle did not fail closed"
             );
-            // The lease is released once the asynchronous ledger drain retires the store.
             timeout(WAIT, async {
                 while workspace.join(WORKSPACE_LOCK_NAME).exists() {
                     tokio::task::yield_now().await;

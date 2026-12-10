@@ -1,5 +1,3 @@
-//! Opening chat storage, ownership, carryover, adoption and metadata for startup.
-
 use super::*;
 
 pub(super) struct OpenedChatStores {
@@ -115,7 +113,6 @@ pub(super) async fn open_chat_stores(
     )
     .await;
     ownership_transcript.bootstrap_chats.borrow_mut().take();
-    // Ledger retirement stays with LedgerRetirement, which the startup cleanup drains.
     let ownership = ownership?;
     let carryover_lifecycle =
         match CarryoverLifecycle::start(&storage.registry, &ownership, &carryover).await {

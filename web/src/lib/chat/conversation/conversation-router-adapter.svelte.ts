@@ -1,7 +1,3 @@
-// Assembles the EventRouterStores contract from workspace dependencies
-// and mounts the WS event router. Isolates protocol-store wiring from
-// the UI component so ConversationWorkspace stays composition-focused.
-
 import { goto } from '$app/navigation';
 import { resolve } from '$app/paths';
 import {
@@ -103,7 +99,6 @@ export function buildRouterStores(deps: ConversationRouterStoreDeps): EventRoute
 				try {
 					await deps.panels.loadChatSnapshot(chatId);
 				} catch {
-					// Leaves the stale cache flag set so a later activation retries.
 				}
 			},
 			markRenderedChatStale: (chatId) => {
@@ -174,9 +169,6 @@ export function buildRouterStores(deps: ConversationRouterStoreDeps): EventRoute
 	};
 }
 
-// Mounts the event router by assembling the store contract and invoking
-// createEventRouter. Must be called during component initialization
-// (inside a Svelte 5 $effect scope).
 export function mountConversationRouter(deps: ConversationRouterDeps): void {
 	const stores = buildRouterStores(deps);
 	createEventRouter(deps.ws, deps.drainHandle, stores);

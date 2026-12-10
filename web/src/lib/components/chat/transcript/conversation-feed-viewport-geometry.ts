@@ -42,7 +42,6 @@ export function shouldPreserveConversationVirtualEdge(input: {
 	);
 }
 
-// Rejects a stale or disjoint range that could add a visible row after reveal.
 export function isConversationVirtualViewportCovered(
 	virtualItems: readonly { start: number; end: number }[],
 	input: {

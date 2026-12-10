@@ -98,7 +98,6 @@ export class ScheduledPromptsStore {
 			return this.applySnapshot(result.snapshot);
 		} catch (error) {
 			if (error instanceof ApiMutationOutcomeUnknownError) {
-				// An earlier read cannot reconcile a later creation. Visibility never proves non-creation.
 				await this.#loadPromise?.catch(() => {});
 				await this.refresh().catch(() => {});
 			}
@@ -198,7 +197,6 @@ export class ScheduledPromptsStore {
 			try {
 				await this.refresh();
 			} catch {
-				// The original conflict remains the actionable error.
 			}
 		}
 	}

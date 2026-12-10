@@ -1,6 +1,3 @@
-//! Tests for Noise over real WebSockets: streaming, admission, TLS
-//! verification, and downgrade rejection.
-
 use std::cell::Cell;
 use std::rc::Rc;
 

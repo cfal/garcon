@@ -17,8 +17,6 @@ import {
   type ScriptedOpenCodeTestEnvironment,
 } from '../../support/scripted-opencode.js';
 
-// Queue lifecycle against the real binary: FIFO dispatch, pause/resume, cancel, client-request
-// dedupe, and failure-triggered pause all hold while OpenCode runs one turn at a time.
 let environment: ScriptedOpenCodeTestEnvironment | undefined;
 
 const describeOnLinux = process.platform === 'linux' ? describe : describe.skip;
@@ -135,7 +133,6 @@ describeOnLinux('scripted OpenCode queue lifecycle', () => {
         afterIndex: firstCursor,
         timeoutMs: LIVE_TURN_TIMEOUT_MS,
       });
-      // The pause survives the active turn settling and the queued entry never ran.
       expect((await fixture.client.getExecutionControl(chatId)).queue.pause?.kind)
         .toBe('manual');
       expect(testEnvironment.model.requestsSince(requestCursor)).toHaveLength(1);
@@ -274,7 +271,6 @@ describeOnLinux('scripted OpenCode queue lifecycle', () => {
         timeoutMs: LIVE_TURN_TIMEOUT_MS,
       })).type);
 
-      // Exactly one extra model request: the duplicate never became a turn.
       expect(assistantContents((await fixture.client.getMessages(chatId)).messages)
         .filter((content) => content.includes(queuedReply))).toHaveLength(1);
       testEnvironment.model.assertSettled();

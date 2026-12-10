@@ -18,7 +18,6 @@ export interface Golden {
   cases: GoldenCase[];
 }
 
-// Merges two native runs into a golden expectation for review.
 export function mergeRuns(scenario: Scenario, first: CaseRun[], second: CaseRun[]): Golden {
   if (first.length !== second.length) throw new Error(`${scenario.name}: the two recording runs produced different case counts`);
   for (const runs of [first, second]) {

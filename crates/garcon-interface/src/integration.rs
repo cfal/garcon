@@ -1,5 +1,3 @@
-//! The agent integration: its facets, API version, and contract validation.
-
 use std::{collections::HashSet, hash::Hash, rc::Rc};
 
 use garcon_contract::{
@@ -38,7 +36,6 @@ pub struct AgentIntegration {
     pub catalog: Rc<dyn AgentCatalog>,
     pub settings: Rc<dyn AgentSettings>,
     pub lifecycle: Rc<dyn AgentLifecycle>,
-    // The capability order on the executor link.
     pub readiness: Option<Rc<dyn AgentReadiness>>,
     pub auth: Option<Rc<dyn AgentAuth>>,
     pub commands: Option<Rc<dyn AgentCommands>>,
@@ -61,7 +58,6 @@ pub struct AgentIntegration {
 pub const AGENT_INTEGRATION_API_VERSION: u64 = 5;
 
 impl AgentIntegration {
-    /// Validates the runtime contract before the integration is registered.
     pub fn validate_contract(&self, integration_id: &str, api_version: u64) -> ExecutorResult<()> {
         let descriptor = &self.descriptor;
         let agent_id = &descriptor.id;

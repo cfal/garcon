@@ -32,7 +32,6 @@ pub fn parse_claude_usage_line(line: &str) -> Option<UsageLine> {
         .filter(|model| !model.is_empty() && *model != CLAUDE_SYNTHETIC_MODEL)?;
     let message_id = message["id"].as_str();
     let request_id = entry["requestId"].as_str();
-    // Every content block repeats the parent request's usage, including in copied sessions.
     let dedupe_key = (message_id.is_some() || request_id.is_some()).then(|| {
         format!(
             "{}:{}",

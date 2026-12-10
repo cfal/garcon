@@ -39,7 +39,6 @@
 	let commandContext = $derived(commandRegistry.context());
 	let commands = $state.raw<readonly WorkbenchCommand[]>([]);
 
-	// Captures one catalog per opening so typing does not rebuild the search index.
 	function captureCommands(): readonly WorkbenchCommand[] {
 		return [
 			...commandRegistry.paletteCandidates(commandContext),
@@ -97,7 +96,6 @@
 	}
 
 	function close() {
-		// The chat composer cannot receive the focus trap's restore until its inert flag is removed.
 		flushSync(() => {
 			isOpen = false;
 			commands = [];
@@ -124,7 +122,6 @@
 			if (e.key === 'Escape') e.stopPropagation();
 			return;
 		}
-		// Starts the trap's reverse Tab cycle at its first tabbable after a background click.
 		if (e.key === 'Tab' && e.shiftKey && e.target === e.currentTarget) inputRef?.focus();
 		if (e.target instanceof HTMLButtonElement) {
 			if (!e.target.matches('[role="option"]')) return;

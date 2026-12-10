@@ -1,8 +1,3 @@
-//! Tests the handshake against fixed vectors, and replays the transcripts that
-//! `fixtures/record_flynn_noise.ts` records from the Go reference program the
-//! package ships for its own interop check: random keys and prologues, empty
-//! and maximum lengths, and counters crossing 255 and 256 in both directions.
-
 use garcon_js::json::from_slice;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -38,8 +33,6 @@ fn key(bytes: Vec<u8>) -> [u8; 32] {
     bytes.try_into().expect("a 32-byte key")
 }
 
-// Public-domain vector from the independent Haskell Noise implementation.
-// https://github.com/centromere/cacophony/blob/8ee9d41e34a1a596cfa3ab12aa4069ff87dc1247/vectors/cacophony.txt#L8716-L8750
 #[test]
 fn matches_the_published_cacophony_nnpsk0_handshake_hash_and_every_transport_ciphertext() {
     let vector: Value =
@@ -104,7 +97,6 @@ fn matches_the_published_cacophony_nnpsk0_handshake_hash_and_every_transport_cip
     }
 }
 
-/// The hash stream the recording script names its inputs by.
 fn stream(label: &str, length: usize) -> Vec<u8> {
     let mut bytes = vec![0_u8; length];
     for (block, chunk) in bytes.chunks_mut(32).enumerate() {

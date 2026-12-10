@@ -1,5 +1,3 @@
-//! Shared HTTP handling for ticket routes: principals, bodies, and responses.
-
 use std::error::Error;
 
 use bytes::Bytes;
@@ -148,7 +146,6 @@ pub(super) async fn read_ticket_body(request: &mut HttpRequest) -> Result<Value,
 fn parse_ticket_body(bytes: &[u8]) -> Result<Value, Box<dyn Error>> {
     let text = std::str::from_utf8(bytes).map_err(|_| invalid_json())?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    // The mutation validator rejects an ill-formed string like a non-string.
     json::parse_replacing_unpaired_surrogate_values(text, false).map_err(|_| invalid_json())
 }
 

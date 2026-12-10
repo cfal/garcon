@@ -1,5 +1,3 @@
-//! Adapts shared generation selection and one-shot queries for carryover.
-
 use std::{future::Future, rc::Rc};
 
 use async_trait::async_trait;
@@ -51,7 +49,6 @@ fn persisted_compaction_selection(
     selection: &GenerationSelectionUiSettings,
 ) -> Result<serde_json::Value, serde_json::Error> {
     let mut persisted = serde_json::to_value(selection)?;
-    // The caller only sends selections from explicitly enabled compaction.
     persisted["enabled"] = serde_json::Value::Bool(true);
     Ok(persisted)
 }

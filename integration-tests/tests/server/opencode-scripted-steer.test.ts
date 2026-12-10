@@ -25,10 +25,6 @@ import {
 } from '../../support/scripted-opencode.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
-// Steering rides OpenCode's promptAsync delivery against the active session loop:
-// the steer lands as a committed user row before the provider consumes it, joins
-// the next model request at the tool boundary, and cannot disturb a paused
-// future queue. Locked at the public server boundary against the real binary.
 let environment: ScriptedOpenCodeTestEnvironment | undefined;
 
 describe.skipIf(process.platform !== 'linux')('scripted OpenCode steering', () => {
@@ -198,7 +194,6 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode steering', () =
     const bootstrapReply = marker('BATCH_BOOTSTRAP_REPLY');
     const firstPrompt = marker('BATCH_FIRST_PROMPT');
     const firstReply = marker('BATCH_FIRST_REPLY');
-    // Distinct inputs in the assertions share one trace placeholder; either concurrent request may win.
     const firstSteer = crypto.randomUUID();
     const secondSteer = crypto.randomUUID();
     const steeredReply = marker('BATCH_STEERED_REPLY');

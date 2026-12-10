@@ -61,7 +61,6 @@
 
 <div class={shellClass} data-conversation-panel-status-dock>
 	<div class={frameClass}>
-		<!-- The detached composer and panel dock establish matching processing variables separately. -->
 		<div
 			class={cn(
 				'relative h-0 shrink-0',

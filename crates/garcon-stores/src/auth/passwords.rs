@@ -20,7 +20,6 @@ pub trait Passwords {
     async fn hash(&self, password: &str) -> Result<String, BoxError>;
 }
 
-/// Bun writes bcrypt and detects the algorithm of an existing hash.
 pub struct BunPasswords;
 
 fn bcrypt_input(password: &[u8]) -> Cow<'_, [u8]> {
@@ -36,8 +35,6 @@ fn verify_password(password: &[u8], hash: &str) -> Result<bool, VerificationErro
         return Ok(false);
     }
     if hash.starts_with("$2") {
-        // The input is at most 72 bytes after Bun's prehash; bcrypt's
-        // non-truncating API also rejects the exactly-72-byte case.
         return bcrypt::verify(bcrypt_input(password), hash)
             .map_err(|_| VerificationError::InvalidEncoding);
     }

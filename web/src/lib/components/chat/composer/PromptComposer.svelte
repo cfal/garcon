@@ -122,7 +122,6 @@
 	$effect(() => {
 		if (!sessions.selectedChatId || !executors.isReady(agentState.executorId)) return;
 		const catalog = modelCatalog;
-		// Repeated invalidation must wake consumers even before the first validation.
 		void catalog.version;
 		untrack(() => void catalog.refreshIfStale());
 	});
@@ -300,7 +299,6 @@
 			onRetryCatalog: () => void catalog.forceRefresh(),
 		};
 	});
-	// The owning panel renders notices above its status cap, outside the measured composer.
 	$effect(() => {
 		const presentation = noticePresentation;
 		untrack(() => onAvailabilityNoticeChange?.(presentation));
@@ -354,8 +352,6 @@
 	});
 	ui.previousChatId = sessions.selectedChatId;
 	let previousSnippetProjectPath = sessions.selectedChat?.projectPath ?? null;
-	// Resets ephemeral UI state when switching chats without remounting the composer.
-	// Explicit navigation owns focus requests; pane focus must remain on the control the user chose.
 	$effect(() => {
 		const chatId = sessions.selectedChatId;
 		if (!ui.resetOnChatSwitch(chatId)) return;
@@ -385,7 +381,6 @@
 		if (restored && markdownInput) untrack(() => markdown.restore());
 	});
 
-	// Cancels path-bound expansion when a selected chat moves to another project.
 	$effect(() => {
 		const projectPath = sessions.selectedChat?.projectPath ?? null;
 		if (projectPath === previousSnippetProjectPath) return;
@@ -393,10 +388,8 @@
 		snippetExpansion.cancel();
 	});
 
-	// Keeps shell focus requests durable while navigation changes ownership.
 	$effect(() => focusDelivery.acceptShellRequest(appShell.composerFocusRequest));
 
-	// Keeps focus pending through transient visibility during window moves.
 	$effect(() => focusDelivery.deliver());
 
 	const imageAttachments = new ImageAttachmentState();
@@ -423,7 +416,6 @@
 		imageAttachments.revokeAll();
 	});
 
-	// Reveals blocks appended from another surface without moving focus away from that surface.
 	$effect(() => {
 		const request = composerState.draftAppendRequest;
 		const selectedChatId = sessions.selectedChatId;
@@ -610,7 +602,6 @@
 		if (isClearCommand(composerState.inputText)) return true;
 		return executionAgent !== null && isControllerSlashCommand(composerState.inputText, executionAgent.executionPolicy);
 	});
-	// Loading is explained by the disabled send button so the composer keeps its height.
 	const modelsLoading = $derived(
 		executors.isReady(agentState.executorId) && !modelCatalog.isValidated && !modelCatalog.error,
 	);
@@ -833,14 +824,11 @@
 {/snippet}
 
 {#snippet composerFrame()}
-	<!-- The detached composer and panel status dock apply the same processing treatment independently. -->
 	<div
 		class="relative"
 		class:composer-thinking-active={selectedIsProcessing}
 		class:composer-reduce-motion={thinkingReducedMotion}
 	>
-		<!-- Rendered outside the composer surface, which clips with overflow-hidden,
-		     so the upward-opening menu is not cut off. -->
 		<SlashCommandMenu
 			executorContextKey={executors.pathContextKey(agentState.executorId)}
 			bind:this={slashCommandMenu}

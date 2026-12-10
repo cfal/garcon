@@ -12,30 +12,17 @@ export const SEED_CONTEXT_OPEN = '<carried-context>';
 export const SEED_CONTEXT_CLOSE = '</carried-context>';
 export const CARRIED_CONTEXT_VERSION = 3 as const;
 
-// Ceiling on the accepted compacted summary plus newest-turn spine.
 export const CARRYOVER_INJECTION_MAX_CHARS = 250_000;
 
 const CARRIED_CONTEXT_OPEN_PREFIX = '<carried-context';
 const CARRIED_CONTEXT_PREAMBLE =
   'Previous conversation context follows. Continue from it without repeating it.';
-// Only the legacy renderer uses this, and it must stay at the value older
-// releases shipped: the migration hashes that output to strip a legacy seed, so
-// changing the cap would change the reproduced bytes.
 const LEGACY_SEED_MAX_CHARS = 12_000;
 const TOOL_SUMMARY_MAX_CHARS = 200;
 const MESSAGE_PROJECTION_MAX_CHARS = 4_000;
-// Collapsing whitespace can only shorten a body, so scanning twice the per-message
-// cap is enough to fill it.
 const PROJECTED_BODY_MAX_CHARS = MESSAGE_PROJECTION_MAX_CHARS * 2;
 const TRUNCATION_ELEMENT = '    <earlier-turns-truncated/>';
 const PUBLICATION_GAP_ELEMENT = '    <publication-gap>Some earlier output was not delivered. Retained command results do not establish complete output.</publication-gap>';
-// The newest turns are admitted whole, at every level, before the ladder runs.
-// The ladder admits by class, so without this the newest turn keeps its prose but
-// can lose the commands that went with it, leaving the working set uncompressed
-// yet incomplete.
-// Exported so the compaction service splits the transcript on exactly the
-// boundary the assembler pins. Two independent copies would let a change to one
-// leave turns that were excluded from summarization to be laddered away instead.
 export const RECENT_TURNS_VERBATIM = 3;
 
 const READ_LEVEL = 2;
@@ -55,9 +42,6 @@ type ProjectedEntry = PrioritizedProjectionEntry;
 
 export interface CarriedContext {
   readonly prefix: string;
-  // Set when a supplied summary had to be shortened to protect the spine. The
-  // compaction caller treats it as an overflow and falls back rather than
-  // shipping a silently clipped account of the older history.
   readonly summaryTruncated?: boolean;
 }
 
@@ -90,9 +74,6 @@ export type SanitizeCarriedContextResult =
       readonly reason: string;
     };
 
-// Assembles the carried-context envelope within a character budget. Callers pass
-// the injection ceiling directly, or the larger compaction-input ceiling when a
-// model will reduce the result before it reaches a provider.
 export function createCarryoverTranscript(
   messages: readonly ChatMessage[],
   maxChars: number,
@@ -108,19 +89,7 @@ export function createCarryoverTranscript(
     throw new RangeError(`Carried-context budget must be at least ${truncatedMinimum.length} characters`);
   }
 
-  // The newest request is the one thing the receiving agent cannot reconstruct
-  // from anything else, so room for it is reserved before the summary is
-  // measured. An unbounded summary otherwise lands under the ceiling while
-  // displacing the very instruction it was summarizing for, and because the
-  // result fits, no caller can detect the loss. The summary is still never
-  // dropped, only bounded by what the floor leaves behind.
   const frame = opening.length + closing.length + 2 + TRUNCATION_ELEMENT.length + 1;
-  // The whole spine is reserved, not just its asks. The only caller that supplies
-  // a summary passes exactly the pinned turns as `messages`, and those turns are
-  // promised verbatim: a summary that fits the remaining room would otherwise
-  // displace the commands, reads and conclusions inside them while still landing
-  // under the ceiling, so nothing downstream could tell. Costing every entry
-  // matches the design's `CARRYOVER_INJECTION_MAX_CHARS - spine.length` ceiling.
   const reserved = entries.length > 0 ? body.length + 1 : 0;
   const fittedSummary = options.summary
     ? fitElement(
@@ -218,7 +187,6 @@ function prepareCarryoverProjection(
   return { opening, closing, summaryElement, turns, entries, body, full };
 }
 
-// Retained for callers that want the injection ceiling without naming it.
 export function renderCarriedContext(
   messages: readonly ChatMessage[],
   options: { readonly maxChars?: number } = {},
@@ -226,8 +194,6 @@ export function renderCarriedContext(
   return createCarryoverTranscript(messages, options.maxChars ?? CARRYOVER_INJECTION_MAX_CHARS);
 }
 
-// A turn is a user message and the activity that follows it, up to the next user
-// message. Leading activity with no user message forms its own turn.
 function groupIntoTurns(messages: readonly ChatMessage[]): ChatMessage[][] {
   const turns: ChatMessage[][] = [];
   for (const message of messages) {
@@ -237,19 +203,11 @@ function groupIntoTurns(messages: readonly ChatMessage[]): ChatMessage[][] {
   return turns;
 }
 
-// Collapses a turn's file access into one element per kind. Ten edits of one file
-// are one fact, not ten, and the ordering inside a burst carries little meaning;
-// keeping the aggregate inside the turn preserves which request caused which
-// change, which is the part that does.
 function renderTurn(turn: readonly ChatMessage[], turnIndex: number): ProjectedEntry[] {
   const entries: ProjectedEntry[] = [];
   const reads: string[] = [];
   const edits = new Map<string, number>();
   for (const message of turn) {
-    // A tool that names no path falls through to its own element rather than
-    // being aggregated into nothing: Codex reports file changes as a `changes[]`
-    // array with no top-level path, and swallowing those would lose the durable
-    // state this aggregation exists to carry.
     if (AGGREGATED_READS.has(message.type)) {
       const path = toolFilePath(message);
       if (path) {
@@ -303,9 +261,6 @@ function toolFilePath(message: ChatMessage): string {
   return 'filePath' in message && typeof message.filePath === 'string' ? message.filePath : '';
 }
 
-// Edits carry their paths one of two ways. Claude sets `filePath`; the Codex
-// app-server sets `changes[]` and leaves `filePath` undefined
-// in the canonical tool-use message.
 function editedPaths(message: ChatMessage): string[] {
   const direct = toolFilePath(message);
   if (direct) return [direct];
@@ -429,7 +384,6 @@ export function sanitizeRecordedCarriedContext(input: {
   return { kind: 'absent', messages };
 }
 
-// Retains the pre-v2 helpers only for importing legacy provider transcripts.
 export function renderTranscriptSeed(
   messages: ChatMessage[],
   options: { maxChars?: number; fromAgentLabel?: string } = {},
@@ -446,11 +400,6 @@ export function renderTranscriptSeed(
   ].join('\n');
 }
 
-// Tool results are never projected. They are reproducible by the agent that
-// inherits the work, and often should be reproduced rather than trusted, since a
-// file's contents at handoff time may already be stale. Their durable meaning is
-// normally restated in the assistant's next message, which the ladder admits
-// before any tool class.
 export function isProjectableMessage(message: ChatMessage): boolean {
   return message.type === 'user-message'
     || message.type === 'assistant-message'
@@ -464,17 +413,9 @@ export function isPublicationGapMessage(message: ChatMessage): boolean {
   return message.type === 'transcript-notice' && message.detail?.type === 'publication-gap';
 }
 
-// Returns a copy holding only what the projection can render. `boundedCollapse`
-// reads at most `MESSAGE_PROJECTION_MAX_CHARS * 2` code units of a body and the
-// renderer never looks at images, so discarding the rest cannot change a single
-// byte of output. The loader uses this to keep its byte guard a real bound: user
-// messages are deliberately never evicted, so without it one oversized ask
-// defeats the guard entirely.
-// Command evidence retains its body and is fitted by the document budget instead.
 export function boundProjectedMessage(message: ChatMessage): ChatMessage {
   if (message.type === 'user-message') {
     if (message.content.length <= PROJECTED_BODY_MAX_CHARS && !message.images?.length) return message;
-    // The extra literal code unit lets the renderer identify truncation itself.
     return new UserMessage(
       message.timestamp,
       message.content.slice(0, PROJECTED_BODY_MAX_CHARS + (message.metadata?.contentMode === 'literal' ? 1 : 0)),
@@ -629,7 +570,6 @@ function toolName(message: ToolUseChatMessage): string {
 export interface ProjectedToolUseSummary {
   readonly text: string;
   readonly abridged: boolean;
-  // A tighter document budget may omit the literal, but must never cut its escaping.
   readonly prefixBeforeLiteral?: string;
 }
 
@@ -637,7 +577,6 @@ export function projectToolUseSummary(message: ToolUseChatMessage, redact?: (val
   if (message.type === 'update-plan-tool-use') return summarizePlan(message.todos);
   if (message.type === 'schedule-tool-use') return summarizeSchedule(message.request, redact);
   if (message.type === 'background-task-tool-use' && message.input !== undefined) {
-    // Collapsing whitespace here would change the literal input sent to the task.
     const raw = `${message.action} ${message.taskId ?? ''} Input: ${JSON.stringify(message.input.slice(0, TOOL_SUMMARY_MAX_CHARS))}`;
     const text = truncate(raw, TOOL_SUMMARY_MAX_CHARS);
     return { text, abridged: text !== raw };
@@ -666,7 +605,6 @@ function summarizeSchedule(request: ToolScheduleRequest, redact?: (value: string
     return { text: prefix.slice(0, TOOL_SUMMARY_MAX_CHARS) + '...', abridged: true };
   }
   const prompt = redact?.(request.prompt) ?? request.prompt;
-  // Stops at a complete escaped character so the retained prefix is a readable literal.
   let literal = '';
   for (const char of prompt) {
     const escaped = JSON.stringify(char).slice(1, -1);
@@ -679,12 +617,6 @@ function summarizeSchedule(request: ToolScheduleRequest, redact?: (value: string
   return { text: `${prefix} "${literal}"`, abridged: safeHeader !== header || prompt !== request.prompt, prefixBeforeLiteral: prefix };
 }
 
-// Frozen alongside `stringifyLegacyToolResult` and for the same reason: the
-// legacy renderer reproduces bytes older releases injected, and the v3 migration
-// hashes that output to strip a legacy seed. Teaching it the tool cases
-// `extractToolDetail` gained would change `Assistant used exec: ` into
-// `Assistant used exec: pytest -q tests/`, so an unmigrated workspace holding any
-// of those tools would fail its exact-prefix strip and archive a nested seed.
 function legacyToolSummary(message: ToolUseChatMessage): string {
   return truncate(legacyCollapse(extractLegacyToolDetail(message)), TOOL_SUMMARY_MAX_CHARS);
 }
@@ -712,8 +644,6 @@ function extractLegacyToolDetail(message: ToolUseChatMessage): string {
 function extractToolDetail(message: ToolUseChatMessage): string {
   switch (message.type) {
     case 'bash-tool-use': return message.description || message.command;
-    // Codex expresses shell work as exec rather than bash; without this the
-    // busiest tool in a Codex transcript carried only its own name.
     case 'exec-tool-use': return message.code;
     case 'pi-tool-search-tool-use':
     case 'claude-tool-search-tool-use': return message.query;
@@ -763,7 +693,6 @@ function summarizePlan(steps: readonly PlanStep[] | undefined): ProjectedToolUse
   if (!parts.length) return { text: `${steps.length} item(s), all completed`, abridged: false };
   const summary = parts.join('; ');
   if (summary.length <= TOOL_SUMMARY_MAX_CHARS) return { text: summary, abridged };
-  // Reserves room for each represented status even when the first title is long.
   const budget = Math.floor((TOOL_SUMMARY_MAX_CHARS - 2 * (parts.length - 1)) / parts.length);
   const text = parts.map(part => part.length > budget ? truncate(part, budget - 3) : part).join('; ');
   return { text, abridged: true };
@@ -775,9 +704,6 @@ function summarizeTodos(todos: readonly TodoItem[] | undefined): string {
   return `${todos.length} item(s), current: ${active.content}`;
 }
 
-// Providers wrap payloads differently: Claude nests text under `items`, Codex
-// carries a `raw` string, and shells report `stdout`. Without these the summary
-// budget is spent on serialized envelope keys instead of the actual content.
 function stringifyToolPayload(content: Record<string, unknown>): string {
   const direct = content.text ?? content.output ?? content.content ?? content.stdout ?? content.raw;
   if (typeof direct === 'string') return direct;
@@ -795,10 +721,6 @@ function stringifyToolPayload(content: Record<string, unknown>): string {
   }
 }
 
-// Deliberately not `stringifyToolPayload`. The legacy renderer reproduces the
-// exact bytes older releases injected, and the migration hashes that output to
-// strip a legacy seed; widening the probe here would change those bytes and turn
-// `stripped-exact` into `absent` for every v3 workspace still being migrated.
 function stringifyLegacyToolResult(content: Record<string, unknown>): string {
   const text = content.text ?? content.output ?? content.content ?? content.stdout;
   if (typeof text === 'string') return text;
@@ -815,11 +737,6 @@ function isTextItem(value: unknown): value is { readonly text: string } {
     && typeof (value as { text?: unknown }).text === 'string';
 }
 
-// The pre-migration renderer collapsed the whole string with no length bound.
-// `boundedCollapse` slices to 8,000 code units first, which changes the bytes for
-// any legacy message longer than that — and those bytes are what the v3 migration
-// hashes to strip a legacy seed. Frozen here for the same reason as
-// `stringifyLegacyToolResult` and `extractLegacyToolDetail`.
 function legacyCollapse(value: string): string {
   return value.replace(/\s+/g, ' ').trim();
 }

@@ -1,5 +1,3 @@
-//! Bun-compatible default client trust shared by HTTPS and WSS.
-
 use std::env;
 use std::ffi::OsString;
 use std::fs;
@@ -17,9 +15,6 @@ pub fn client_config_builder() -> Result<ConfigBuilder<ClientConfig, WantsVerifi
         .with_safe_default_protocol_versions()
 }
 
-/// Builds a client configuration that trusts the default roots. The first call
-/// loads them from the process environment and caches them, so only its `warn`
-/// receives the certificate sources that were skipped.
 pub fn verified_client_config(warn: impl FnMut(&str)) -> Result<ClientConfig, Error> {
     static DEFAULT: OnceLock<Arc<RootCertStore>> = OnceLock::new();
     let builder = client_config_builder()?;
@@ -36,8 +31,6 @@ fn default_roots(
     let mut roots = RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
 
-    // Bun adds OpenSSL's default paths even without NODE_USE_SYSTEM_CA, and
-    // OpenSSL passes over a default path that does not exist.
     let file = env("SSL_CERT_FILE").unwrap_or_else(|| "/etc/ssl/cert.pem".into());
     add_default_pem_file(&mut roots, Path::new(&file), &mut warn);
     let directories = env("SSL_CERT_DIR").unwrap_or_else(|| "/etc/ssl/certs".into());
@@ -77,7 +70,6 @@ fn is_hashed_certificate(name: &str) -> bool {
     })
 }
 
-/// The certificates one PEM file added, and why each of the others was skipped.
 struct PemFile {
     added: usize,
     skipped: Vec<String>,
@@ -106,7 +98,6 @@ fn add_pem_file(roots: &mut RootCertStore, path: &Path) -> io::Result<PemFile> {
 }
 
 fn describe_pem_error(error: &pem::Error) -> String {
-    // The marker variants carry raw bytes, which their `Display` prints as a list.
     match error {
         pem::Error::MissingSectionEnd { .. } => "missing PEM section end marker".to_owned(),
         pem::Error::IllegalSectionStart { .. } => "malformed PEM section start".to_owned(),

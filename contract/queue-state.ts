@@ -1,9 +1,5 @@
-// A turn entry waits to start the next turn. A steer entry is guidance for the active turn,
-// delivered once the turn can take it; with no turn running it starts the next turn.
 export type QueueEntryKind = 'turn' | 'steer';
 
-// Attachment payloads stay on the server; queue state only describes them so
-// every control update stays small enough to broadcast.
 export interface QueueEntryAttachment {
   name: string;
   mimeType: string;

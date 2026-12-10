@@ -66,8 +66,6 @@ export function buildChatToolDiff(oldContent: string, newContent: string): ChatT
 		}
 	}
 
-	// Backtracking may match a duplicate across the shared prefix. Inside that
-	// prefix the shorter sequence is already a subsequence of the longer one.
 	function lengthAt(i: number, j: number): number {
 		if (i <= prefix || j <= prefix) return Math.min(i, j);
 		return prefix + lengths[i - prefix][j - prefix];

@@ -1,7 +1,3 @@
-//! Drives accepted commands through the coordinator and queue-control ports.
-//! Queued input is only recorded here as queue control; the drainer owns the
-//! synchronous durable admission before it dispatches the turn.
-
 use std::{error::Error, future::Future, rc::Rc};
 
 use async_trait::async_trait;

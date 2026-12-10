@@ -238,7 +238,6 @@ for (const combined of [true, false]) {
       if (!combined) await browserExpect(feed.locator('[data-chat-tool-group-count="585"]')).toBeVisible();
       await browserExpect(refresh).toHaveCount(0);
       const newEndpoint = combined ? '/api/v1/chats/messages' : '/api/v1/chats/combined-messages';
-      // The pre-panel snapshot fallback remains raw even when combined paging is active.
       await browserExpect.poll(() => reads).toContain(newEndpoint);
       if (combined) expect(reads.every(path => path === newEndpoint)).toBe(true);
     });
@@ -296,7 +295,6 @@ for (const change of ['collapse', 'filter'] as const) {
         if (change === 'collapse') await group.click();
         await browserExpect.poll(() => feed.evaluate(element => element.scrollHeight / element.clientHeight)).toBeGreaterThan(3.5);
         phase('detaching during held continuation');
-        // Detaches below the earlier-page trigger without explicitly requesting history.
         await feed.evaluate(element => {
           element.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -100 }));
           element.scrollTop = element.scrollHeight - element.clientHeight - 100;
@@ -410,7 +408,6 @@ test('cold combined history refreshes commits received after its snapshot was ca
       await browserExpect(stop).toBeVisible();
       provider.releaseEcho();
       await integration.client.waitForTurnTerminal(chatId, live.turnId);
-      // Terminal handling flushes the browser's message accumulator before clearing processing.
       await browserExpect(stop).toHaveCount(0);
       await browserExpect(feed.getByText(marker, { exact: true })).toHaveCount(0);
       const beforeRelease = combined.length;

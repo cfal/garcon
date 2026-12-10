@@ -65,7 +65,6 @@ export class GitRepositoryController {
 				!this.isCurrentContext(project, contextGeneration)
 			)
 				return;
-			// The Git surface reports executor outages itself and refreshes once the executor returns.
 			if (!(err instanceof ApiError && err.errorCode === 'EXECUTOR_UNAVAILABLE')) {
 				console.error('[Git] Error fetching remote status:', err);
 			}

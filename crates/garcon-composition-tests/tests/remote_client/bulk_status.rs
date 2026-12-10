@@ -1,5 +1,3 @@
-//! Tests that the controller broadcasts bulk lane readiness for a bound worker.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::{cell::RefCell, collections::BTreeMap, net::SocketAddr, path::Path, rc::Rc};

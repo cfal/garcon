@@ -208,8 +208,6 @@ async fn bounds_streamed_bodies_without_trusting_content_length_and_cancels_exce
             assert_eq!(status, 413);
             assert_eq!(body["errorCode"], "TICKET_REQUEST_TOO_LARGE");
 
-            // Keep the upload open after the application reply. The transport cap,
-            // not EOF or the idle timer, ends the discard on the first excess byte.
             write_chunk(&mut socket, &chunk).await;
             assert!(
                 tokio::time::timeout(Duration::from_millis(50), socket.fill_buf()).await.is_err(),

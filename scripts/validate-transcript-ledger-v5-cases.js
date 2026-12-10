@@ -85,7 +85,6 @@ export function discoverTranscriptConformanceCases(sources) {
   return occurrences;
 }
 
-// Only direct registrations are supported. Aliases and computed registrations do not count.
 function testRegistration(expression) {
   expression = unwrapExpression(expression);
   if (!expression) return undefined;
@@ -120,8 +119,6 @@ function isEmptyTable(node) {
   return value && ts.isArrayLiteralExpression(value) && value.elements.length === 0;
 }
 
-// Resolves literal title fragments and the repository's table-driven for-of declarations,
-// without evaluating test code or treating arbitrary strings/comments as coverage.
 function titleValues(node, bindings) {
   node = unwrapExpression(node);
   if (!node) return [];

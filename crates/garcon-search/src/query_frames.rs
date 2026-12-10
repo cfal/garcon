@@ -1,5 +1,3 @@
-//! Frames a reader request without changing allowlist priority.
-
 use garcon_contract::chat_search::TranscriptSearchAllowedChat;
 
 use crate::worker_protocol::{

@@ -114,9 +114,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 	#snapshotLoads = new Map<string, SnapshotLoad>();
 	#reconnectReplayEpoch = 0;
 	#reconnectReplays = new Map<string, ActivePanelReconnectReplay>();
-	// Reconciliation updates this reactive revision after mutating the plain panel map.
 	#mounted = $state.raw<readonly ConversationPanelDescriptor[]>([]);
-	// Parked transcripts must not retain the reconciliation scope and its retired panels.
 	#onSnapshotResendCandidates: NonNullable<ActiveTranscriptStateOptions['onSnapshotResendCandidates']> = (chatId, candidates, frontier) => {
 		this.publishSnapshotResendCandidates(chatId, candidates, frontier);
 	};
@@ -176,7 +174,6 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		const destinationPanel = this.#panels.get(transfer.destinationSurfaceId);
 		const preserveDestination = destinationPanel?.chatId === transfer.chatId;
 		const pendingSource = this.#pendingSurfaceTransfers.get(transfer.sourceSurfaceId);
-		// A hidden Chat can move again before its previous transfer is consumed.
 		const sourceTransfer = pendingSource?.chatId === transfer.chatId ? pendingSource : null;
 		const target = sourceTransfer?.target ?? this.#captureSurfaceTransferTarget(transfer);
 		let previousTransfer: PendingSurfaceTransfer | undefined;
@@ -227,7 +224,6 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 			panel.prepareForHide();
 			mounted.push(host);
 		}
-		// Protects the whole incoming set before any panel hydrates or transfers its transcript.
 		this.options.cache.setMountedChatIds(mounted.map((item) => item.chatId));
 		const desired = new Map(mounted.map((item) => [item.surfaceId, item]));
 		const admittedChatIds = new Set<string>();
@@ -432,7 +428,6 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 			const pending = this.#snapshotLoads.get(chatId)!;
 			const refreshRequired = pending.refreshRequired;
 			if (refreshRequired) {
-				// A reload after a rejected commit must read newer history, not join the captured snapshot.
 				pending.refreshRequired = false;
 				recoveringContinuity = true;
 				this.markChatStale(chatId);
@@ -588,7 +583,6 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 	}
 
 	markOptimisticInputDelivered(chatId: string, clientMessageId: string): void {
-		// Direct acceptance retires a live-tail steer without waiting for its echo.
 		if (this.#pendingOptimisticInput(chatId, clientMessageId)?.placement === 'live-tail') {
 			this.clearOptimisticInput(chatId, clientMessageId);
 			return;
@@ -685,7 +679,6 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		const previousViewId = this.options.cache.readAppliedCursor(chatId)?.transcriptViewId
 			?? this.panelsForChat(chatId)[0]?.transcript.transcriptViewId ?? '';
 		return page => {
-			// A broadcast may have installed this view and newer commits before the reply.
 			if (this.options.cache.readAppliedCursor(chatId)?.transcriptViewId === page.transcriptViewId) return;
 			if (!this.resetForViewReplacement(chatId, previousViewId)) return;
 			this.options.cache.replaceFromPage(chatId, page);

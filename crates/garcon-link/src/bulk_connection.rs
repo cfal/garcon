@@ -1,6 +1,3 @@
-//! The bulk RPC lane of an executor connection: its connection attempts, phase,
-//! status, and current RPC endpoint.
-
 use garcon_base::subscription::Subscription;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;

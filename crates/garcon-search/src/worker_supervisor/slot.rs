@@ -17,7 +17,6 @@ pub enum WorkerSlotError {
     Spawn(#[from] std::io::Error),
 }
 
-/// Owns a connection's worker generation even after that generation stops delivering replies.
 pub struct WorkerSlot<R, E> {
     spawn: fn(u64) -> std::io::Result<SearchWorker<R, E>>,
     open: fn(PathBuf) -> R,

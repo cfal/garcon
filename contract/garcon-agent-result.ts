@@ -171,7 +171,6 @@ export function parseGarconAgentResult(content: string): AgentChildOutcomeNotice
     }
     const attrs = envelope.attributes;
     if (attrs.output === 'available' && attrs['output-reason'] === undefined) {
-      // Removes only serializer-owned LF framing; a preceding CR belongs to the answer.
       const text = envelope.body.replace(/^\n/, '').replace(/\n$/, '');
       raw.output = { availability: 'available', completeness: attrs.completeness, text };
     } else if (attrs.output === 'unavailable' && attrs.completeness === undefined && envelope.selfClosing) {

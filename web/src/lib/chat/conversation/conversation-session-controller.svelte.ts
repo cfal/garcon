@@ -1,5 +1,3 @@
-// Owns chat lifecycle and delegates all viewport operations through the dependency interface.
-
 import { getChatSnapshot, handoffChat, interruptAndSendChat, stopChat } from '$lib/api/chats.js';
 import { literalInputFormat } from '$shared/input-format';
 import { isStopSatisfied, type ChatImage } from '$shared/chat-types';
@@ -218,7 +216,6 @@ export class ConversationSessionController {
 			if (current?.agentOwnershipEpoch === handoff.expectedAgentOwnershipEpoch) {
 				this.deps.sessions.reconcileAcceptedHandoffProjection(response.chat);
 			} else {
-				// A newer projection may already include later settings or another handoff.
 				await this.deps.sessions.quietRefreshChats();
 			}
 			this.#reconcileExecutionSelection(chatId);
@@ -256,7 +253,6 @@ export class ConversationSessionController {
 		if (selection) this.#applyExecutionSelection(selection);
 	}
 
-	// Deduplicates chat-switch calls so the component effect can be stateless.
 	handleChatSwitchIfChanged(chatId: string | null): void {
 		if (this.executorHandoff.target && this.executorHandoff.target.chatId !== chatId)
 			this.executorHandoff.cancel();
@@ -265,8 +261,6 @@ export class ConversationSessionController {
 			return;
 		}
 		this.clearHistory.handleChatSwitch(chatId);
-		// Route selection can arrive before the chat-list record. Defers the
-		// transition so hydration can retry without poisoning the dedupe key.
 		if (chatId && !this.deps.sessions.byId[chatId]) return;
 		if (this.#lastChatId) {
 			this.deps.composerState.saveDraft(this.#lastChatId);
@@ -275,7 +269,6 @@ export class ConversationSessionController {
 		this.handleChatSwitch(chatId);
 	}
 
-	// Resets per-chat state and loads messages when the selected chat changes.
 	handleChatSwitch(chatId: string | null): void {
 		const { deps } = this;
 		if (!chatId) {
@@ -294,7 +287,6 @@ export class ConversationSessionController {
 			deps.setInitialBottomRestorePending(selected.status === 'draft' ? null : chatId);
 		}
 
-		// Restores cached messages immediately while the server round-trip completes.
 		const restored = deps.chatState.activateChat(chatId);
 		if (!preservesMountedPresentation && restored) {
 			requestAnimationFrame(() => deps.scrollToBottom());
@@ -369,7 +361,6 @@ export class ConversationSessionController {
 		try {
 			await this.#loadChat(chatId, options);
 		} catch {
-			// Leaves restored messages visible until reconnect or a manual retry.
 		}
 	}
 
@@ -381,7 +372,6 @@ export class ConversationSessionController {
 		try {
 			await this.#loadChat(chatId, { restoreBottom: false }, transcript, loadPanelSnapshot);
 		} catch {
-			// Leaves the panel's load error visible for another explicit retry.
 		}
 	}
 
@@ -396,8 +386,6 @@ export class ConversationSessionController {
 			options.minimumMessageLimit ??
 			Math.min(transcript.chatMessages.length, INITIAL_VISIBLE_MESSAGES);
 
-		// Restore from cache if no messages are loaded yet (e.g., WS reconnect path).
-		// The primary restore happens earlier in handleChatSwitch.
 		if (transcript.chatMessages.length === 0) {
 			const restored = transcript.activateChat(chatId);
 			minimumMessageLimit = Math.max(minimumMessageLimit, restored?.count ?? 0);
@@ -490,7 +478,6 @@ export class ConversationSessionController {
 		);
 	}
 
-	// Accepts an explicit chat ID so draft startup cannot race selection changes.
 	submitForChat(
 		chatId: string,
 		messageOverride?: string,
@@ -636,7 +623,6 @@ export class ConversationSessionController {
 			if (!directAdmission) return 'no-op';
 		}
 		if (source === 'automatic-start') {
-			// Consumes the one-shot trigger even when delivery later becomes uncertain.
 			deps.sessions.patchDraftStartup(chatId, { firstMessage: '', initialImages: [] });
 		}
 
@@ -763,10 +749,6 @@ export class ConversationSessionController {
 		});
 	}
 
-	// Forks a chat without sending a new message, then selects the fork. Backs
-	// both the in-chat Fork button and the bare `/fork` command. For agents that
-	// support it the server snapshots the transcript up to the last completed
-	// turn, so this works while the source chat is still processing.
 	get handoffForkConfirmation(): HandoffForkConfirmationState {
 		return this.#handoffForkConfirmation;
 	}

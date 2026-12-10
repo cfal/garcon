@@ -61,8 +61,6 @@ interface SacsWholeThreadNativeForkingFacet {
 interface SacsPointNativeForkingFacet {
   readonly kind: 'native-forking';
   readonly pointForks: true;
-  // Removes every native history entry containing the marker, so a ledger row
-  // rendered from one of them no longer has a provider-native fork position.
   unsettle(
     fixture: IntegrationFixture,
     chatId: string,

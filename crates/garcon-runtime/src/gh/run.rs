@@ -1,5 +1,3 @@
-//! GitHub CLI child process supervision.
-
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::future::{Future, pending};
@@ -319,7 +317,6 @@ fn start_gh(
         let timeout = scoped.options.timeout_ms.unwrap_or(GH_DEFAULT_TIMEOUT_MS);
         let deadline = Instant::now() + Duration::from_millis(timeout as u64);
         let environment = environment(&scoped.options);
-        // Mutations still dispatch before yielding.
         let mut command = Command::new("gh");
         command
             .args(&args)
@@ -360,7 +357,6 @@ pub fn run_gh(
 }
 
 static HTTP_REJECTION: LazyLock<regress::Regex> = LazyLock::new(|| {
-    // INFALLIBLE: this is the original's fixed stderr line pattern.
     regress::Regex::with_flags(r"^gh: [^\r\n]*\(HTTP (4\d{2})\)\s*$", "m")
         .expect("valid HTTP rejection pattern")
 });

@@ -1,5 +1,3 @@
-//! Splits NUL-separated Git log output into records.
-
 use super::git_domain_error::GitDomainError;
 
 pub fn nul_records<'a>(

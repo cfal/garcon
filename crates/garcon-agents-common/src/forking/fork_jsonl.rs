@@ -668,7 +668,6 @@ impl<F: Fn() -> ExecutorResult<String>> TargetWriter<F> {
             }
             Err(error) => return Err(error.into()),
         };
-        // Unlike the original, cleanup owns the path only after exclusive creation succeeds.
         self.path = Some(path);
         self.file = Some(file);
         Ok(())

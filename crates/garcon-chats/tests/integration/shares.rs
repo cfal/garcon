@@ -204,7 +204,6 @@ async fn evicts_least_recently_read_snapshots_when_their_combined_bytes_exceed_t
             let c = publish_for(&writer, "1795856400000002", &rows).await;
             let clock = Rc::new(ManualClock::new(0));
             let mut options = ShareStoreOptions::new(rendering);
-            // Two equal ASCII snapshots fit their UTF-16 cache budget; three do not.
             let snapshot_bytes = root
                 .path()
                 .join("shares")

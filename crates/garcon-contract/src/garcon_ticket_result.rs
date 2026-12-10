@@ -1,6 +1,3 @@
-//! Garcon ticket command results and notices, shared with
-//! `contract/garcon-ticket-result.ts`.
-
 mod text_sources;
 
 use garcon_js::{

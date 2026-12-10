@@ -1,6 +1,3 @@
-//! Diagnostics of Git commands, operations, and review routes, shared with
-//! `contract/git-diagnostics.ts`.
-
 use garcon_js::Number;
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 
@@ -60,7 +57,6 @@ pub struct GitOperationDiagnostics {
 
 impl Serialize for GitOperationDiagnostics {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // The runtime assigns cache and batch counts before final file and row totals.
         let metrics = &self.metrics;
         let optional = [
             ("cacheHits", metrics.cache_hits),

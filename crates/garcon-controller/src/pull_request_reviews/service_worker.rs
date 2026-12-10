@@ -1,6 +1,3 @@
-//! The saved review repositories and their snapshot, run, and run detail
-//! projections.
-
 use garcon_base::{
     errors::abort_error,
     reference_retention::{ReferenceLease, RetainReferences},

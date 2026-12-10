@@ -63,7 +63,6 @@ fn writes_the_original_prompt_token_without_changing_other_launch_fields() {
 
 pub(crate) fn decode<T: DeserializeOwned>(value: Option<&Opaque>) -> ExecutorResult<T> {
     match value {
-        // Integral JavaScript numbers in Opaque serialize without a decimal point.
         Some(value) => Ok(from_slice_in_transcript_envelope(&to_vec(value)?)?),
         None => Ok(T::deserialize(Value::Null)?),
     }

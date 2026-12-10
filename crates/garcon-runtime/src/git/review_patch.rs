@@ -1,5 +1,3 @@
-//! Splits raw diffs into per-file patches and limits their bodies.
-
 use garcon_base::errors::NamedError;
 use garcon_contract::git::{
     GIT_REVIEW_DOCUMENT_LIMITS, GitFileReviewCategory, GitReviewBodyState, GitReviewFilePatchBody,
@@ -297,7 +295,6 @@ pub fn create_review_patch_body(
         limit_message: None,
         error: None,
     };
-    // INFALLIBLE: the body contains only strings and finite counts, as in JSON.stringify.
     let encoded = serde_json::to_vec(&body).expect("serializable review patch body");
     if encoded.len() > MAX_ENCODED_BODY_BYTES {
         return limited_patch_file_body(

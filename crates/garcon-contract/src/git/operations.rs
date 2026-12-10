@@ -1,5 +1,3 @@
-//! Repository, staging, conflict, stash, history and worktree operation shapes.
-
 use serde::{Serializer, ser::SerializeStruct};
 
 use super::*;
@@ -46,7 +44,6 @@ impl Serialize for GitCommitResult {
         let mut result = serializer.serialize_struct("GitCommitResult", 4)?;
         result.serialize_field("success", &self.success)?;
         result.serialize_field("output", &self.output)?;
-        // The selected-file branch appends its scope after spreading the commit result.
         match self.commit_scope {
             GitCommitScope::SelectedFiles => {
                 result.serialize_field("indexSynchronized", &self.index_synchronized)?;

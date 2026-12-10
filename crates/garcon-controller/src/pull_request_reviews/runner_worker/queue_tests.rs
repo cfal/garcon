@@ -1,5 +1,3 @@
-//! Tests for the review queue policy.
-
 use std::{path::Path, rc::Rc, time::Duration};
 
 use garcon_base::tracked_tasks::TrackedTasks;

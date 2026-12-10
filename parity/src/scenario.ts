@@ -3,18 +3,13 @@ import { join } from 'node:path';
 import { MODEL_FIXTURES, PROJECT_FIXTURES, type ModelFixture, type ProjectFixture } from './environment.js';
 import { isObject, type Json } from './wildcard.js';
 
-// `auth` selects the credential a request carries: the parity session token
-// (default), none, or a syntactically valid token signed with another secret.
 export type RequestAuth = 'token' | 'none' | 'forged';
 
 export interface HttpStep {
   method: string;
-  // Relative to the server's base URL. `originPath` addresses the origin root
-  // instead, for requests outside a base-path mount.
   path?: string;
   originPath?: string;
   headers?: Record<string, string>;
-  // Appended as separate HTTP/1.1 fields after the regular headers and credential.
   rawHeaders?: [name: string, value: string][];
   json?: Json;
   body?: string;
@@ -30,17 +25,9 @@ export interface WebSocketStep {
   auth?: RequestAuth;
   protocols?: string[];
   send?: Json[];
-  // After opening the socket, activate this chat and collect its drift notice.
   activateChat?: string;
-  // Replies carry a `clientRequestId` or terminal `attachmentId` the step sent.
-  // They are collected until `frames` arrive, the socket closes, or the
-  // socket stays quiet for `quietMs`. Unsolicited broadcasts are not
-  // recorded, since their timing is not controlled by the step. Without a
-  // terminal attachment, the step keeps listening for `quietMs` after `frames`
-  // arrive and fails if another correlated reply follows.
   frames?: number;
   quietMs?: number;
-  // An opened socket must see the correlated reload result or request error before it settles.
   waitForReloadTerminal?: true;
 }
 
@@ -56,13 +43,9 @@ export interface ScenarioStep {
   name: string;
   http?: HttpStep;
   ws?: WebSocketStep;
-  // Stops the server and starts it again on the same directories. Its case
-  // holds what the stopped server left, and later steps read it back.
   restart?: true;
 }
 
-// The case after a scenario's steps that holds what the stopped server left
-// in config/ and workspace/. No step can take its name.
 export const DISK_SNAPSHOT = 'disk-snapshot';
 
 export interface Scenario {
@@ -77,13 +60,10 @@ export interface Scenario {
     terminalFixture?: 'quiet-shell';
     agentCliFixture?: 'fail-start';
     modelFixture?: ModelFixture;
-    // `none` starts the server without a provisioned account.
     account?: 'provisioned' | 'none';
-    // `disabled` starts the server with authentication disabled.
     auth?: 'enabled' | 'disabled';
   };
   steps: ScenarioStep[];
-  // Generates trap variants for every step; see traps.ts.
   traps?: boolean;
 }
 

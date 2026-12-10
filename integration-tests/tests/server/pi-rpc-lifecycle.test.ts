@@ -66,16 +66,11 @@ describe('Pi RPC lifecycle', () => {
       expect(persisted).toEqual(native);
       const transcript = await fixture.client.getMessages(chatId);
       expect(userContents(transcript.messages)).toContain(missingFilePrompt);
-      // A visible failed run is a resend boundary; the user decides whether to retry it.
       expect(transcript.resendCandidates).toEqual([]);
       expect(assistantContents(transcript.messages).some((text) => text.includes(firstReply))).toBe(true);
       testEnvironment.model.assertSettled();
     }, withScriptedPi());
   }, 120_000);
-  // Journal-first crash: rows committed to the ledger while Pi's native
-  // persistence was lost. The reopened segment serves the committed rows
-  // unchanged, fences the unpersisted tail instead of diverging, and the
-  // next turn resumes from the truncated provider context.
   test('serves journalled rows and resumes after a crash lost native persistence', async () => {
     const testEnvironment = requireEnvironment();
     const firstPrompt = marker('CRASH_FIRST_PROMPT');
@@ -118,8 +113,6 @@ describe('Pi RPC lifecycle', () => {
         afterIndex: lostCursor,
       });
 
-      // The crash loses Pi's native persistence of the finished turn while
-      // the ledger keeps its committed rows.
       await writeFile(native.path, beforeLostTurn);
       await fixture.restartGarcon();
 

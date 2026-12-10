@@ -125,7 +125,6 @@ export class BrowserNotificationsRouter {
 	}
 
 	releasePermissions(): void {
-		// Retains bounded identifiers for authoritative resolution after reconnect.
 		for (const [key, entry] of this.#permissions) {
 			entry.announced = true;
 			this.delivery.closeOwned(key);

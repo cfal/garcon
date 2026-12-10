@@ -17,7 +17,6 @@
 		children: Snippet;
 	} = $props();
 
-	// Keeps the portal owner until Bits completes the exit.
 	let exitingOrOpen = $state(false);
 
 	$effect.pre(() => {

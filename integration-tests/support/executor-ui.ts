@@ -6,7 +6,6 @@ export async function openModelSelector(page: Page, scope = '[role="dialog"]'): 
   const trigger = `${scope} button[data-slot="model-selector-trigger"]:not(:disabled)`;
 
   async function clickModelControl() {
-    // A lost inline reply must reach the expansion check, not dispatch another click.
     if (await clickInlineComposerButton(page, trigger)) return;
 
     const overflowTrigger = `${scope} :is([data-composer-overflow="settings"], [data-slot="model-selector-overflow"]):not([hidden])`;

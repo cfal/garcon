@@ -366,7 +366,6 @@ impl TranscriptLedgerService {
         &self,
         action: &ChatTransientControlAction,
     ) -> LedgerResult<(Rc<PermissionResolutionClaim>, Rc<LedgerPin>)> {
-        // The run already authorizes warm access; the delivery can outlive Stop and its pin.
         let pin = self
             .active_run_pin(&action.chat_id, &action.run_id)
             .ok_or(LedgerError::PermissionNotActionable)?;

@@ -1,6 +1,3 @@
-// Shared API provider contracts. API providers are user-managed
-// compatible endpoint configurations consumed by agents.
-
 import type { AgentModelOption } from './agents.js';
 
 export type ApiProtocol =

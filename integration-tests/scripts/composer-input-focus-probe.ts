@@ -1,4 +1,3 @@
-// Separate from timing. Observes the native drawer handoff; never focuses or cancels an event.
 export function drawerFocusProbe(ids: string[], drafts: string[]) {
   const q = (s: string) => document.querySelector<HTMLElement>(s);
   const firstTwo = ids.slice(0, 2);
@@ -48,7 +47,6 @@ export function drawerFocusProbe(ids: string[], drafts: string[]) {
   function frame() { record('state'); raf = requestAnimationFrame(frame); }
   frame();
   return async () => {
-    // Includes delayed close-focus and editor-focus callbacks, after the attempted key.
     await new Promise(resolve => setTimeout(resolve, 350));
     record('end');
     cancelAnimationFrame(raf); a.abort(); observer.disconnect();

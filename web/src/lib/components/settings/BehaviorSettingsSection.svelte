@@ -1,4 +1,3 @@
-<!-- Browser-stored settings. All values render immediately from persisted storage. -->
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { Switch } from '$lib/components/ui/switch/index.js';
@@ -57,7 +56,6 @@
 	let snippetTriggerDraft = $state(ls.snippetTrigger);
 	let snippetTriggerError = $state<string | null>(null);
 
-	// Keeps the draft aligned with externally applied values (other tabs).
 	$effect(() => {
 		const stored = ls.snippetTrigger;
 		untrack(() => {

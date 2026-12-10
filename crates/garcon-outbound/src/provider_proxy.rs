@@ -1,5 +1,3 @@
-//! Environment proxy selection for Bun's provider requests.
-
 use std::net::IpAddr;
 
 use ipnet::IpNet;

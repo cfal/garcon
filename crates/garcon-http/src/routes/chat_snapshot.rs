@@ -1,5 +1,3 @@
-//! The chat snapshot route.
-
 use std::{error::Error, ops::Deref, rc::Rc};
 
 use garcon_base::{

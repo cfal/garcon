@@ -52,7 +52,6 @@ impl AuthenticateHttpRequest for FixtureAuth {
     }
 }
 
-/// The fixture authentication, counting the requests it is asked to authenticate.
 struct CountingAuth(Rc<Cell<u32>>);
 
 impl AuthenticateHttpRequest for CountingAuth {
@@ -85,7 +84,6 @@ async fn exchange_bytes(addr: SocketAddr, method: &str, path: &str, headers: &st
     response
 }
 
-/// One reply from the listener, with its header names in lower case.
 struct Reply {
     status: u16,
     headers: Vec<(String, String)>,
@@ -109,7 +107,6 @@ fn json(bytes: &[u8]) -> serde_json::Value {
     garcon_js::json::from_slice(bytes).unwrap()
 }
 
-/// Sends a request without a body and reads the listener's reply.
 async fn request(addr: SocketAddr, method: &str, path: &str, headers: &str) -> Reply {
     let raw = exchange_bytes(addr, method, path, headers).await;
     let end = raw
@@ -130,7 +127,6 @@ async fn request(addr: SocketAddr, method: &str, path: &str, headers: &str) -> R
         .map(|line| line.split_once(": ").unwrap())
         .map(|(name, value)| (name.to_ascii_lowercase(), value.to_owned()))
         .collect();
-    // A compressed reply has no length and arrives in chunks.
     let body = if headers.iter().any(|(name, _)| name == "transfer-encoding") {
         dechunk(body)
     } else {
@@ -143,7 +139,6 @@ async fn request(addr: SocketAddr, method: &str, path: &str, headers: &str) -> R
     }
 }
 
-/// Removes chunk framing, which a compressed reply uses instead of a length.
 fn dechunk(mut body: &[u8]) -> Vec<u8> {
     let mut plain = Vec::new();
     while let Some(end) = body.iter().position(|&byte| byte == b'\n') {
@@ -155,12 +150,10 @@ fn dechunk(mut body: &[u8]) -> Vec<u8> {
     plain
 }
 
-/// One method of one path.
 fn one_route(path: &str, method: Method, route: Route) -> compose_routes::RouteMap<Route> {
     [(path.into(), [(method, route)].into())].into()
 }
 
-/// A route that answers `{"ok":true}` and counts its runs.
 fn ok_route(metadata: RouteMetadata, runs: Rc<Cell<u32>>) -> Route {
     Route::new(metadata, move |_, _, _| {
         runs.set(runs.get() + 1);
@@ -905,7 +898,6 @@ async fn redirects_the_bare_mount_without_auth_and_honors_subsequent_shutdown() 
             };
             let router = HttpRouter::new(compose_routes::RouteMap::new(), config, auth.clone());
             let (addr, shutdown) = start(router).await;
-            // The mount registers GET alone, so another method is not found.
             assert_eq!(
                 request(addr, "POST", "/tools/garcon", HOST).await.status,
                 404
@@ -951,7 +943,6 @@ async fn bypasses_auth_for_all_handlers_when_auth_is_globally_disabled() {
         .await;
 }
 
-/// Requests a public JSON route that accepts `accept_encoding`.
 async fn wrapped_route_reply(config: HttpRouteOptions, accept_encoding: &str) -> Reply {
     let router = HttpRouter::new(
         one_route(
@@ -1219,7 +1210,6 @@ async fn native_routes_cover_the_original_inventory() {
     let actual: std::collections::BTreeSet<_> = routes
         .iter()
         .flat_map(|(path, methods)| methods.keys().map(move |method| format!("{method} {path}")))
-        // The controller mounts these with live execution state and chat stores.
         .chain(
             [
                 "GET /api/v1/agents",

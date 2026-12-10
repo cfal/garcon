@@ -45,7 +45,6 @@ pub(super) struct SessionGuard {
 
 impl Drop for SessionGuard {
     fn drop(&mut self) {
-        // The session stays visible to the store until the lock is released.
         drop(self.lock.take());
     }
 }
@@ -61,8 +60,6 @@ impl SessionGuard {
 
 type Job = Box<dyn FnOnce(&Connection) + Send>;
 
-/// A single worker owns SQLite from open through physical close. Dropping the
-/// sender stops it after any admitted request; the session guard outlives close.
 pub(super) struct Database {
     jobs: mpsc::Sender<Job>,
     closed: oneshot::Receiver<rusqlite::Result<()>>,

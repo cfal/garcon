@@ -1,5 +1,3 @@
-//! Shared generation deadline and execution-specific error classification.
-
 use std::error::Error;
 
 use garcon_base::errors::error_metadata;

@@ -1,5 +1,3 @@
-//! The state of one ACP runtime session and its turns.
-
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 

@@ -79,7 +79,6 @@ async fn shutdown_keeps_the_lease_for_a_revoke_held_past_chat_disposal() {
                 .write_all(format!("DELETE /fixture/api/v1/chats/share?chatId={CHAT} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").as_bytes())
                 .await
                 .unwrap();
-            // DELETE ignores the body; the real revoke is already parked in its write.
             wait_for_held_rename(&mut client, &mut rename).await;
             let lock = workspace.join(WORKSPACE_LOCK_NAME);
             let closed = controller.resources.test.closed.clone();
@@ -238,7 +237,6 @@ async fn park_share_creation(
             .with_stored_snapshot(
                 CHAT,
                 |capture| async move {
-                    // As in the share POST, publication holds the snapshot's writer pin.
                     park.send(()).unwrap();
                     held.await.unwrap();
                     let publication = SharePublication {
@@ -324,8 +322,6 @@ async fn shutdown_bounds_a_parked_share_creation() {
                     }
                 } => {}
             }
-            // Advances the background phase deadline, not a wall-clock bound
-            // on subsequent disposal and filesystem flushes.
             tokio::time::pause();
             tokio::time::advance(SHUTDOWN_TIMEOUT).await;
             tokio::time::resume();

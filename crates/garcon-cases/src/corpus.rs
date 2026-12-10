@@ -1,5 +1,3 @@
-//! A native table test corpus: one case per line in `cases.jsonl`.
-
 use std::{
     collections::HashSet,
     fs,

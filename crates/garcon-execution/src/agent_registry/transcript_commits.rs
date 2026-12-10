@@ -1,6 +1,3 @@
-//! Ledger dispatch is asynchronous. Session and terminal events follow the
-//! transcript listeners on that same dispatch, not the synchronous terminal hook.
-
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use futures::{
@@ -42,8 +39,6 @@ impl AgentRegistry {
         self.transcript_listeners.subscribe_unique(listener)
     }
 
-    /// Processing invalidations that follow a failed or interrupted turn wait
-    /// for its lifecycle enqueue, not the browser fanout itself.
     pub async fn wait_for_terminal_enqueue(
         self: &Rc<Self>,
         ledger: &TranscriptLedgerService,
@@ -135,8 +130,6 @@ impl AgentRegistry {
                 let (registry, event) = (registry.clone(), event.clone());
                 async move { registry.dispatch_transcript_listeners(&event).await }
             });
-            // JS invokes the synchronous prefix during the subscriber call,
-            // but awaits fanout before publishing to the bus, even if all listeners are synchronous.
             let fanout_complete = fanout.as_mut().now_or_never().is_some();
             let command_ledger = command_ledger.clone();
             TranscriptCommitWork::Pending(Box::pin(async move {
@@ -163,8 +156,6 @@ impl AgentRegistry {
                                 "Transcript listener failed ({chat_id}, run-ended): {error}"
                             ));
                         }
-                        // The original awaits the result write in its transcript
-                        // listener before the registry enqueues terminal events.
                         microtask_hop().await;
                         let LedgerRowData::RunEnded { outcome, error, .. } = &row.data else {
                             return Err(
@@ -186,8 +177,6 @@ impl AgentRegistry {
                             outcome,
                             working_directory.clone(),
                         ));
-                        // Start the lifecycle listeners in registration order. The
-                        // browser listener enqueues synchronously before it waits on its tail.
                         if let Some((key, enqueued)) = terminal {
                             let complete = publication.as_mut().now_or_never().is_some();
                             registry.terminal_dispatch.borrow_mut().remove(&key);

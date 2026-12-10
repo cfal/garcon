@@ -73,7 +73,6 @@ impl SettingsStore {
             })
             .await;
         if let Err(error) = result {
-            // Startup preferences are advisory, after the chat has been dispatched.
             create_logger("settings:startup-defaults").warn(&format!(
                 "settings: failed to record chat startup preferences: {error}"
             ));

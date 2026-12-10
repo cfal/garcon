@@ -1,5 +1,3 @@
-//! Reads and updates a chat's preamble selection.
-
 use std::rc::Rc;
 
 use garcon_base::{KeyedLock, domain_error::DomainError, event_loop::spawn_started};
@@ -192,7 +190,6 @@ impl ChatPreambleSelectionService {
         let service = self.clone();
         spawn_started(self.writes.track_future(async move {
             let key = format!("chat:{}", input.chat_id);
-            // The chat mutation lock always precedes the selection and admission lock.
             service
                 .deps
                 .chat_mutation_lock

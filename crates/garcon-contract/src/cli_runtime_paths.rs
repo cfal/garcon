@@ -1,5 +1,3 @@
-//! Local runtime roles and the executor's storage directory.
-
 use garcon_js::path::native;
 use serde::{Deserialize, Serialize};
 

@@ -1,5 +1,3 @@
-//! Shared construction of the facets common to the three Direct integrations.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;

@@ -13,7 +13,6 @@
 	let { tone = 'idle', announcementsEnabled = true, busy = false, children }: Props = $props();
 </script>
 
-<!-- The composer overlaps the out-of-flow frame; notice/queue/feed owns its reserved space. -->
 <div class="absolute bottom-full left-0 right-0 z-10 translate-y-3">
 	<div
 		class={cn(

@@ -53,7 +53,6 @@ for (const backend of ['local', 'remote-controller-dials', 'remote-executor-dial
       const listed = (await fixture.client.listChats()).sessions;
       expect(listed.map((chat) => chat.id)).toEqual(expect.arrayContaining([missingChat, healthyChat, legacyChat]));
 
-      // Uses a retained view ID so the command, not a preceding history request, repairs the cache.
       const resumed = await fixture.client.runChat({
         ...fixture.client.directRunRequest({
           chatId: healthyChat, content: 'Synthetic resumed without activation', agent: fixture.directAgents.openAi,

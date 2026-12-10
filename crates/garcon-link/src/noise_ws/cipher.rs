@@ -9,11 +9,6 @@ use super::options::{MAX_FRAME_BYTES, MAX_RECORDS_PER_DIRECTION, is_safe_integer
 
 const TAG_BYTES: usize = 16;
 
-/// Noise AESGCM: 32 zero bits followed by a big-endian 64-bit counter.
-///
-/// The expanded key schedule is built once per key. The `aes` and `polyval`
-/// `zeroize` features this crate enables erase it when the state is destroyed
-/// or dropped; polyval's aarch64 backend does not yet erase its hash key.
 pub struct NoiseCipher {
     cipher: Option<Aes256Gcm>,
     counter: u64,
@@ -25,8 +20,6 @@ impl NoiseCipher {
         Self::with_limit(key, MAX_RECORDS_PER_DIRECTION as u64)
     }
 
-    /// Checks before every encryption and decryption, and terminates at `limit`
-    /// records. There is no nonce reset, ciphertext retry, or rekey.
     pub fn with_limit(key: &[u8], limit: u64) -> Result<Self, TypeError> {
         let invalid = || TypeError::new("Invalid Noise cipher configuration");
         if !is_safe_integer(limit) || limit < 1 || limit > MAX_RECORDS_PER_DIRECTION as u64 {
@@ -47,7 +40,6 @@ impl NoiseCipher {
         }
     }
 
-    /// Any failure destroys this state; the returned bytes end with the tag.
     pub fn encrypt(
         &mut self,
         plaintext: &[u8],
@@ -83,8 +75,6 @@ impl NoiseCipher {
         }
     }
 
-    /// A failed tag destroys this state. Decrypted bytes are never returned
-    /// before the tag is validated.
     pub fn decrypt(
         &mut self,
         ciphertext: &[u8],
@@ -101,7 +91,6 @@ impl NoiseCipher {
             self.destroy();
             return Err(NoiseErrorCode::ProtocolError.into());
         }
-        // The length is at least the tag's, so the split point is inside.
         let (body, tag) = ciphertext.split_at(ciphertext.len() - TAG_BYTES);
         let mut plaintext = body.to_vec();
         let decrypted = cipher.decrypt_in_place_detached(

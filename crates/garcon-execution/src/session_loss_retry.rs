@@ -1,5 +1,3 @@
-//! Retries replay-safe setup work on a replacement executor session.
-
 use std::{error::Error, future::Future};
 
 use garcon_base::executor_disconnect::ExecutorSessionLostError;

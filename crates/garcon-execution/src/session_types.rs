@@ -1,6 +1,3 @@
-//! Controller-side session option types. The stored chat entry and its
-//! carryover references are projected from the chats registry at assembly.
-
 use std::{error::Error, rc::Rc};
 
 use indexmap::{IndexMap, IndexSet};
@@ -204,7 +201,6 @@ pub type ContextPreparationListener =
 #[derive(Clone)]
 pub struct StartSessionOptions {
     pub on_context_preparation: Option<ContextPreparationListener>,
-    /// Original JSON string token when the submitted command was ill-formed.
     pub raw_command: Option<String>,
     pub images: Option<Vec<AgentCommandImage>>,
     pub model: Option<String>,
@@ -232,7 +228,6 @@ pub struct CompactSessionOptions {
 
 #[derive(Clone)]
 pub struct RunAgentTurnOptions {
-    /// Original JSON string token when the submitted command was ill-formed.
     pub raw_command: Option<String>,
     pub images: Option<Vec<AgentCommandImage>>,
     pub model: Option<String>,

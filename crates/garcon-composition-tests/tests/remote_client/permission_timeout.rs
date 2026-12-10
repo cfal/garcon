@@ -1,6 +1,3 @@
-//! Tests that permission replies cap caller timeouts and reject invalid values
-//! before the RPC.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::{cell::RefCell, rc::Rc};

@@ -1,5 +1,3 @@
-//! Tests for the native store.
-
 use std::rc::Rc;
 
 use crate::native_store::ShellNativeStore;
@@ -317,7 +315,6 @@ async fn history_closes_before_eof_decode_error_and_cancellation() {
     assert!(closed.load(Ordering::Acquire));
 }
 
-/// The original reads the rows the port reconciled and prints the same bytes.
 #[tokio::test]
 async fn original_reads_the_same_reconciled_database() {
     let directory = tempfile::tempdir().unwrap();

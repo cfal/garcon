@@ -22,7 +22,6 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       const started = await client.startChat({
         ...client.directStartRequest({ chatId: sourceId, agent, projectPath: integration.executionDirs.project,
           content: 'Synthetic source history, not part of the copied chat.', orderedPreambleIds: [] }),
-        // CLI starts keep the source configuration out of New Chat defaults.
         origin: 'cli',
         tags: ['source-tag'],
       });

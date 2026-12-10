@@ -1,6 +1,3 @@
-//! The Garcon resume-agent command, shared with
-//! `contract/garcon-resume-agent.ts`.
-
 use garcon_js::trim;
 use serde::Serialize;
 use serde_json::json;

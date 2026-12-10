@@ -186,7 +186,6 @@ async fn continuation_refuses_an_unsettled_startup_delete_before_command_accepta
                 body["errorCode"], "OWNERSHIP_TRANSFER_PENDING",
                 "{status}: {body}"
             );
-            // Unit 9 supplies managed seeding; this pins acceptance independently of that step.
             assert!(
                 controller
                     .chats()

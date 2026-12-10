@@ -1,5 +1,3 @@
-//! Launch diagnostic cases on a synthetic Unix PATH.
-
 #![cfg(unix)]
 
 use std::{

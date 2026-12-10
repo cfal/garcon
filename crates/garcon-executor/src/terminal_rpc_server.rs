@@ -1,5 +1,3 @@
-//! Serves terminal RPC calls on the worker.
-
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
@@ -32,7 +30,6 @@ use tokio::task::JoinHandle;
 
 use crate::executor_rpc_server::{reply, shared_error};
 
-// The pressure fixtures drive a POSIX shell and a FIFO through the PTY.
 #[cfg(all(test, unix))]
 #[path = "terminal_rpc_server/terminal_pressure.rs"]
 mod terminal_pressure;
@@ -236,8 +233,6 @@ impl TerminalRpcServer {
             attachments.insert(id.clone(), Rc::clone(&peer));
             peer
         };
-        // An attach dropped before it completes, by a panic or by its caller, retires the
-        // attachment; a successor under the same id is kept.
         let rollback = defer(|| {
             let failed = contain_sync("terminals.attach_cleanup", || {
                 let current = self

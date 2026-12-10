@@ -1,5 +1,3 @@
-//! Chat canvas document routes.
-
 use std::{error::Error, rc::Rc};
 
 use garcon_base::http_error::{json_error, status_code};

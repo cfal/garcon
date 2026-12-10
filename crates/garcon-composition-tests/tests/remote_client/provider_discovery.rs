@@ -1,5 +1,3 @@
-//! Tests that provider endpoint discovery runs on the worker.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use garcon_base::executor_disconnect::as_agent_call_error;

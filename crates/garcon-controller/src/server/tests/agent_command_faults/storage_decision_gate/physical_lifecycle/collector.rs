@@ -91,7 +91,6 @@ pub(in super::super) async fn idle_eviction(
     save: impl FnMut(Value),
 ) {
     let healthy = gate.store.capture_chat_key(HEALTHY_CHAT).unwrap();
-    // B is not a victim of the cache pressure applied to A.
     let _healthy = gate.store.pin_installed(&healthy).unwrap();
     let (key, view) = seed_writer(gate, CHAT).await;
     run_cell(
@@ -120,7 +119,6 @@ pub(in super::super) async fn idle_eviction(
                 let pin = reopen.await.unwrap().unwrap();
                 assert_eq!(gate.store.high_watermark(CHAT).unwrap().view_id, view);
                 assert_eq!(gate.store.high_watermark(CHAT).unwrap().ordinal, 1);
-                // Reset the pressure source before the next trial can select its victim.
                 delete(gate, &pressure).await;
                 drop(pin);
             })
@@ -139,7 +137,6 @@ pub(in super::super) async fn explicit_last_close(
     let (key, view) = seed_writer(gate, CHAT).await;
     run_cell(gate, healthy_view, "Explicit last close", &[], async |spec| {
         let (key, view) = (key.clone(), view.clone());
-        // Keep the exact writer installed until the close owns its checkout.
         let setup = gate.store.probe_existing_pinned(&key).await.unwrap().unwrap();
         trial(gate, spec, IoKind::PhysicalClose, async move |entered| {
             let mut close = Box::pin(gate.ledger.close_managed_chat(CHAT));

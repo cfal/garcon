@@ -100,7 +100,6 @@ enum Change {
     QueryFailure,
 }
 
-// TLV5-PAGE.05: A held old-view scan cannot enter a replacement or reopen deleted storage.
 #[tokio::test]
 async fn revalidates_ownership_and_data_after_a_held_anchor_batch() {
     tokio::task::LocalSet::new()

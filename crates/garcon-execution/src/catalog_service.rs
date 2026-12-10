@@ -1,5 +1,3 @@
-//! Projects executor-scoped integration capabilities and model discovery.
-
 use std::{cell::RefCell, collections::HashSet, error::Error, rc::Rc};
 
 use futures::future::try_join_all;
@@ -363,7 +361,6 @@ impl AgentCatalogService {
             let require_native_discovery = confirming_agents
                 .contains(&agent_id)
                 .then_some(RequireNativeDiscovery);
-            // Like Promise.all, an early failure does not cancel the other catalog reads.
             let task = spawn_local(async move {
                 owner
                     .get_agent_catalog_entry(
@@ -421,7 +418,6 @@ impl AgentCatalogService {
                 dispatch_deadline: query.dispatch_deadline,
             })
             .await;
-        // Delegated start awaits catalog discovery before competing for the source chat lock.
         microtask_hop().await;
         match snapshot {
             Ok(snapshot) => {

@@ -1,5 +1,3 @@
-//! The recorded cases of `contract/gh-identity.ts`.
-
 use garcon_cases::{CaseError, round_tripped, unknown};
 use garcon_contract::gh::GhRepositoryIdentity;
 use garcon_contract::gh_identity::{
@@ -28,7 +26,6 @@ fn dispatch_gh_identity(function: &str, args: &[Value]) -> Result<Value, CaseErr
             Ok(json!(is_gh_actor_identity(&value)))
         }
         "ghRepositoryIdentity" => {
-            // The original takes a typed repository, of a name and a URL.
             let repository = round_tripped(function, args.first())?;
             let text = |key: &str| -> Result<&str, CaseError> {
                 repository

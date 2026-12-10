@@ -1,5 +1,3 @@
-//! Scheduled prompt routes.
-
 use std::{error::Error, rc::Rc};
 
 use garcon_base::{
@@ -208,7 +206,6 @@ pub fn create_scheduled_prompt_routes(
                     }
                     _ => (read_json_body(request).await?, None),
                 };
-                // The original lets an admitted write settle after a client disconnects.
                 let writing = Rc::clone(&scheduler);
                 scheduler
                     .spawn_tracked(async move {
@@ -384,7 +381,6 @@ mod tests {
             ManualClock::new(date_parse("2030-01-02T01:00:00.000Z").unwrap()),
             Cell::new(0),
         );
-        // The render routes take a clock and no scheduler, so no schedule can run here.
         let response = render_prompt(
             &json!({
                 "chatId":"1000000000000001",
@@ -647,7 +643,6 @@ mod tests {
         );
     }
 
-    // Sends a request the way the listener hands one to a route.
     async fn call(
         routes: &RouteMap<Route>,
         method: Method,
@@ -927,7 +922,6 @@ mod tests {
         }
     }
 
-    // Builds a request the way the listener hands one to the route.
     fn create_request(
         routes: &RouteMap<Route>,
         body: &Value,
@@ -986,7 +980,6 @@ mod tests {
                         });
                     scheduler.start(clock.now_ms()).await.unwrap();
                     let routes = create_scheduled_prompt_routes(&scheduler);
-                    // The create is admitted, then parks inside its project inspection.
                     let writing = tokio::task::spawn_local(create_request(
                         &routes,
                         &json!({

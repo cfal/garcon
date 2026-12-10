@@ -1,5 +1,3 @@
-// Image types sent to image-capable providers as image content. Other image/*
-// types, such as HEIC or TIFF, are ordinary files.
 export const IMAGE_ATTACHMENT_MIME_TYPES = [
   'image/gif',
   'image/jpeg',
@@ -24,8 +22,6 @@ export const VIDEO_FILE_ATTACHMENT_MIME_TYPES = [
   'video/x-matroska',
 ] as const;
 
-// Agents that read attachments from disk with their own tools accept every
-// file type rather than a fixed list.
 export const ANY_FILE_ATTACHMENT_MIME_TYPE = 'any';
 
 export type FileAttachmentMimeTypes = readonly string[] | typeof ANY_FILE_ATTACHMENT_MIME_TYPE;
@@ -35,7 +31,6 @@ export const MAX_CHAT_ATTACHMENT_TOTAL_BYTES = 25 * 1024 * 1024;
 export const MAX_CHAT_ATTACHMENT_FILE_BYTES = 10 * 1024 * 1024;
 export const MAX_CHAT_VIDEO_ATTACHMENT_FILE_BYTES = 25 * 1024 * 1024;
 export const MAX_CHAT_ATTACHMENT_NAME_BYTES = 255;
-// Text attachments larger than this cannot be inlined into a prompt whole.
 export const MAX_INLINE_TEXT_ATTACHMENT_BYTES = 120_000;
 
 const CHAT_ATTACHMENT_MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
@@ -86,9 +81,6 @@ const CHAT_ATTACHMENT_MIME_ALIASES: Readonly<Record<string, string>> = {
 
 const MIME_TYPE_RE = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/;
 
-// A known extension outranks the declared type because browsers disagree on
-// common files: Windows Chrome declares CSV as application/vnd.ms-excel. A
-// declared image type is kept, since providers check it against the bytes.
 export function chatAttachmentMimeType(file: {
   readonly name: string;
   readonly type?: string | null;

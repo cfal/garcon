@@ -101,7 +101,6 @@ impl Workspace {
         )
     }
 
-    /// Reads the chat's current rows through a short-lived side store.
     async fn ledger_rows(&self, chat: &str) -> Vec<garcon_ledger::contracts::LedgerRow> {
         let store = self.ledger_store();
         tokio::task::LocalSet::new()
@@ -143,7 +142,6 @@ impl Workspace {
     }
 
     fn age_lease(&self, directory: &str) {
-        // Restart exercises normal stale-lock recovery.
         let lock = self
             .path(directory)
             .join(garcon_base::workspace_lease::WORKSPACE_LOCK_NAME);
@@ -425,7 +423,6 @@ async fn controller_crash_after_settings_rename_restores_the_archive_decision() 
     .expect("crashing after settings rename");
 }
 
-// Original committed-input retry: persistence-lifecycle.test.ts, TLV5-L04.04-SERVER-RESTART-01.
 #[tokio::test]
 async fn controller_crash_at_ledger_commit_preserves_only_committed_rows() {
     timeout(LIMIT, async {
@@ -460,7 +457,6 @@ async fn controller_crash_at_ledger_commit_preserves_only_committed_rows() {
     }).await.expect("crashing inside ledger append");
 }
 
-// Original restart policy: persistence-lifecycle.test.ts, TLV5-L03.04-SERVER-RESTART-01.
 #[tokio::test]
 async fn controller_crash_discards_queued_input_and_command_receipts_but_not_committed_input() {
     timeout(LIMIT, async {
@@ -505,7 +501,6 @@ fn run_input(view: &Value, id: &str, text: &str) -> Value {
         "clientMessageId": id, "command": text})
 }
 
-// Original atomic boundary contract: preambles-scripted-boundaries.test.ts and ledger L3.
 #[tokio::test]
 async fn controller_crash_does_not_split_the_preamble_and_input_append_batch() {
     for (phase, committed) in [("before-commit", false), ("after-commit", true)] {
@@ -579,7 +574,6 @@ async fn assert_empty_control(controller: &Controller, previous: &Value) {
     assert_eq!(controller.chat().await["isProcessing"], false);
 }
 
-// Original prepared-delete recovery: executor-reference-deletion.test.ts.
 #[tokio::test]
 async fn controller_crash_recovers_a_prepared_ownership_deletion() {
     timeout(LIMIT, async {

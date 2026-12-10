@@ -265,7 +265,6 @@ fn snapshot(stats: &QueryLatencyStats) -> Value {
     wire(stats.snapshot())
 }
 
-/// `toMatchObject`: only the named fields of a JSON value.
 fn fields(value: &Value, keys: &[&str]) -> Value {
     json!(
         keys.iter()
@@ -274,12 +273,10 @@ fn fields(value: &Value, keys: &[&str]) -> Value {
     )
 }
 
-/// The search row a message projects to, as it crosses the JSON boundary.
 fn projected(message: ChatMessage) -> Value {
     wire(project_search_message(&message).expect("a projected row"))
 }
 
-/// The message parsed from the shape the original constructs.
 fn parsed(value: Value) -> ChatMessage {
     parse_chat_message(&value).unwrap().unwrap()
 }

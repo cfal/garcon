@@ -1,5 +1,3 @@
-//! Tests the permission decision, request, tool, and mode mappings.
-
 use crate::support::event;
 use garcon_agent_opencode::agents::opencode::permission_tool_converter::convert_opencode_permission_tool;
 use garcon_agent_opencode::agents::opencode::permissions::{

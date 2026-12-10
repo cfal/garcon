@@ -1,5 +1,3 @@
-//! Shares one in-flight probe among concurrent callers.
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::error::Error;
@@ -27,8 +25,6 @@ use crate::execution::runtime_events::panic_error;
 
 type SharedResult<T> = Result<T, Rc<dyn Error>>;
 
-/// An operation that concurrent callers share. Every clone settles with the
-/// same outcome, and a caller that stops waiting leaves it running.
 pub struct SharedProbe<T>(Shared<LocalBoxFuture<'static, SharedResult<T>>>);
 
 impl<T> Clone for SharedProbe<T> {
@@ -39,8 +35,6 @@ impl<T> Clone for SharedProbe<T> {
 
 #[cfg(feature = "test-support")]
 impl<T> SharedProbe<T> {
-    /// Counts the live handles to this probe: its in-flight entry and each
-    /// caller still waiting on it.
     pub fn handles(&self) -> usize {
         self.0.strong_count().unwrap_or_default()
     }
@@ -56,11 +50,8 @@ impl<T: Clone> Future for SharedProbe<T> {
     }
 }
 
-/// The operations running, one for each key.
 pub type InFlightProbes<T> = Rc<RefCell<HashMap<String, SharedProbe<T>>>>;
 
-/// Lets concurrent callers that would run an identical probe share one
-/// operation; the entry clears once it settles.
 pub fn shared_probe<T, F>(in_flight: &InFlightProbes<T>, key: &str, start: F) -> SharedProbe<T>
 where
     T: Clone + 'static,
@@ -80,13 +71,11 @@ where
     let key = key.to_owned();
     in_flight.borrow_mut().insert(key.clone(), probe.clone());
     spawn_started(async move {
-        // Frees the key for a retry however the task ends; dropped waiters fail closed.
         let release = defer(move || {
             if let Ok(mut in_flight) = in_flight.try_borrow_mut() {
                 in_flight.remove(&key);
             }
         });
-        // A panicking operation settles its waiters as a failing one does.
         let result = match contain_future("shared_probe.operation", operation).await {
             Ok(result) => result.map_err(Rc::from),
             Err(report) => {
@@ -94,7 +83,6 @@ where
                 Err(Rc::from(panic_error(&report)))
             }
         };
-        // The original's finally callback never clears a completed probe inline.
         microtask_hop().await;
         test_fault::maybe_panic("shared_probe.settle");
         release.run_now();
@@ -117,8 +105,6 @@ fn box_shared_error(error: Rc<dyn Error>) -> Box<dyn Error> {
     Box::new(SharedDiagnosticError::new(error.clone(), metadata))
 }
 
-/// Stops waiting on an operation when the caller aborts, without ending the
-/// operation for the other callers that share it.
 pub async fn wait_unless_aborted<T, E>(
     operation: impl Future<Output = Result<T, E>>,
     signal: Option<&CancellationToken>,
@@ -130,11 +116,9 @@ where
         return operation.await.map_err(Into::into);
     };
     check_signal(Some(signal))?;
-    // A caller that stops waiting leaves the operation running.
     tokio::select! {
         biased;
         _ = signal.cancelled() => {
-            // INFALLIBLE: the signal is cancelled here, so the check fails.
             Err(check_signal(Some(signal)).unwrap_err())
         }
         result = operation => result.map_err(Into::into),
@@ -161,7 +145,6 @@ mod tests {
             .is_some_and(|error| error.name == "AbortError")
     }
 
-    // A probe that counts entry into its returned future and answers what the gate sends.
     struct Gated {
         starts: Rc<Cell<usize>>,
         gate: watch::Sender<Option<Result<i32, String>>>,
@@ -258,7 +241,6 @@ mod tests {
         const PLANTED: &str = "shared_probe.test_operation";
         LocalSet::new()
             .run_until(async {
-                // The panic lands in the inline prefix, then after a suspension.
                 for suspended in [false, true] {
                     let in_flight: InFlightProbes<i32> = Rc::default();
                     let (gate, opened) = watch::channel(!suspended);
@@ -346,7 +328,6 @@ mod tests {
                     .unwrap_err();
                 assert!(aborted(error.as_ref()));
 
-                // The probe fails with nobody waiting on it, which is not an error anywhere.
                 gated
                     .gate
                     .send_replace(Some(Err("probe failed".to_owned())));

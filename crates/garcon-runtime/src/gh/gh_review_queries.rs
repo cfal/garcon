@@ -1,5 +1,3 @@
-//! GitHub CLI GraphQL query text, including every continuation.
-
 pub const LIST_QUERY: &str = "query($owner:String!,$name:String!,$endCursor:String){
   viewer{id login}
   repository(owner:$owner,name:$name){

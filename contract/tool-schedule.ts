@@ -9,7 +9,6 @@ interface WakeupRequest {
   exactTiming?: false;
   reason?: string;
   noop?: boolean;
-  // Agy can explicitly send zero values for the inactive cron options.
   expression?: '';
   maxIterations?: 0;
 }
@@ -23,12 +22,10 @@ interface CronRequest {
   daemon?: boolean;
   maxIterations?: number;
   exactTiming?: boolean;
-  // Agy can explicitly send zero values for the inactive timer options.
   delaySeconds?: 0;
   timerCondition?: '';
 }
 
-// Describes a provider tool request, not a controller-owned scheduled prompt.
 export type ToolScheduleRequest =
   | WakeupRequest
   | CronRequest

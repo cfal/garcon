@@ -1,5 +1,3 @@
-//! The current `chats.json` format. Transcript rows never live here.
-
 use std::rc::Rc;
 
 use garcon_contract::{
@@ -143,7 +141,6 @@ const ADDED_ORDER: &[EntryField] = {
     ]
 };
 
-// Object assignment keeps an existing field's position and appends new ones.
 #[derive(Debug, Clone)]
 pub(crate) struct StoredEntry {
     pub(crate) entry: ChatRegistryEntry,

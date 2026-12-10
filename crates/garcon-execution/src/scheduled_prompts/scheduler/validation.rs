@@ -1,5 +1,3 @@
-//! Validation of definitions, chat targets and schedule-for-chat requests.
-
 use super::*;
 
 pub(super) fn run_source(prompt: &ScheduledPrompt) -> ScheduledPromptRunSource {

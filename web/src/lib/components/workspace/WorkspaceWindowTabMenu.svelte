@@ -140,13 +140,11 @@
 	}
 
 	function dropdownEscapeFocusTarget(): HTMLElement {
-		// A changed owner keeps its focus instead of restoring the control focused at first mount.
 		const focused = document.activeElement;
 		return currentDropdownTrigger() ?? (focused instanceof HTMLElement ? focused : document.body);
 	}
 
 	function handleDropdownCloseAutoFocus(event: Event): void {
-		// Removed windows can still expose their old focus owner during Svelte teardown.
 		if (!currentDropdownTrigger()) event.preventDefault();
 	}
 </script>

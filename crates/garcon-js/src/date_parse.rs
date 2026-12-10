@@ -1,18 +1,3 @@
-//! Bun's Date.parse, local Date fields, and Intl calendar days.
-//!
-//! Bundled IANA tzdb 2026b follows permanent UTC-7 in America/Vancouver and
-//! Canada/Pacific from 2026-11-01T09:00Z; Bun 1.4.3's ICU uses UTC-8 that
-//! winter. Asia/Gaza and Asia/Hebron also differ around 2025-03-29.
-//! Across the 597 compared zones, offsets differed in 164 zones in 1900 and
-//! 36 in 1950 (see docs/rust/research/date-parse.md).
-//! An unset TZ uses the host's detected IANA name, or UTC when no name can be
-//! found. Like Bun, this does not interpret TZ as a POSIX rule string or as a
-//! path to a zoneinfo file. An unrecognized process TZ falls back to UTC;
-//! this does not emulate ICU's host-dependent fallback. As with other Rust
-//! string helpers, a lone UTF-16 surrogate is not a representable input. Bun
-//! can also fold vertical tabs in a Latin-1 string stored internally as UTF-16;
-//! the port selects the fold by the characters present, not the storage.
-
 mod parser;
 #[cfg(test)]
 mod tests;
@@ -32,7 +17,6 @@ fn valid_date(epoch_ms: i64) -> bool {
     epoch_ms.unsigned_abs() <= DATE_LIMIT as u64
 }
 
-/// Parses a date string as Bun's Date.parse does. None is JavaScript's NaN.
 pub fn date_parse(text: &str) -> Option<i64> {
     let (wall_ms, offset_ms) = parser::parse(text)?;
     let utc_ms = match offset_ms {
@@ -62,7 +46,6 @@ fn local_wall_time_to_utc(wall_ms: i64, zone: TimeZoneRef<'_>) -> Option<i64> {
         zone,
     )
     .ok()?;
-    // Uses the earlier instant in a fold and the pre-transition offset in a gap.
     match found.data().first().copied().flatten()? {
         FoundDateTimeKind::Normal(date) => {
             Some(date.unix_time() * 1000 + i64::from(fields.millisecond))
@@ -76,20 +59,16 @@ fn local_wall_time_to_utc(wall_ms: i64, zone: TimeZoneRef<'_>) -> Option<i64> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LocalCalendarFields {
     pub year: i64,
-    /// Zero-based, like Date.getMonth().
     pub month: u8,
     pub day: u8,
-    /// Sunday is zero, like Date.getDay().
     pub weekday: u8,
     pub hour: u8,
     pub minute: u8,
     pub second: u8,
     pub millisecond: u16,
-    /// UTC minus local time in minutes, like Date.getTimezoneOffset().
     pub timezone_offset: i32,
 }
 
-/// Returns the local Date fields for an epoch millisecond instant.
 pub fn local_calendar_fields(epoch_ms: i64) -> Option<LocalCalendarFields> {
     valid_date(epoch_ms).then_some(())?;
     let offset = offset_seconds(process_time_zone(), epoch_ms)?;
@@ -123,7 +102,6 @@ fn offset_seconds(zone: TimeZoneRef<'_>, epoch_ms: i64) -> Option<i32> {
 }
 
 fn named_zone(name: &str) -> Option<TimeZoneRef<'static>> {
-    // ICU keeps these aliases after their removal from IANA.
     if name.eq_ignore_ascii_case("US/Pacific-New") {
         return tzdb::tz_by_name("America/Los_Angeles");
     }
@@ -148,8 +126,6 @@ fn process_time_zone() -> TimeZoneRef<'static> {
     if let Some(zone) = named_zone(name) {
         return zone;
     }
-    // ICU's three-letter compatibility names apply to the process default,
-    // but Intl rejects them as explicitly supplied zone names.
     let alias = match name {
         "ACT" => "Australia/Darwin",
         "AET" => "Australia/Sydney",
@@ -181,7 +157,6 @@ fn process_time_zone() -> TimeZoneRef<'static> {
     tzdb::tz_by_name(alias).unwrap_or_else(TimeZoneRef::utc)
 }
 
-/// A zone accepted by Intl.DateTimeFormat('en-US', { timeZone }).
 #[derive(Clone, Copy, Debug)]
 pub struct IntlTimeZone(Zone);
 
@@ -213,10 +188,8 @@ impl fmt::Display for InvalidCalendarInstant {
 
 impl std::error::Error for InvalidCalendarInstant {}
 
-/// Numeric Gregorian date parts as formatted by Intl with 'en-US' and 'latn'.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CalendarDay {
-    /// Year of era, not the astronomical year: 1 BCE is 1.
     pub year: u64,
     pub month: u8,
     pub day: u8,

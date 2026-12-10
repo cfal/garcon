@@ -202,8 +202,6 @@ impl ChatExecutionCoordinatorHost for IdleExecution {
     async fn wait_for_transcript_commit_dispatch(&self, chat: &str) {
         if let Some((ledger, activity)) = &self.rejected_launch {
             ledger.capture_after_commit_dispatch(chat, || ()).await;
-            // Makes the old failure-path wait cover the interleaving where
-            // terminal activity runs before the coordinator is polled again.
             if self.launch_rejected.get() {
                 activity.notified().await;
             }
@@ -459,7 +457,6 @@ struct Fixture {
     processing: Rc<Processing>,
     clock: Rc<ManualClock>,
     subscriptions: [Subscription; 3],
-    /// Holds the chat's writer for the fixture's synchronous ledger calls.
     pin: RefCell<Option<garcon_ledger::store::LedgerPin>>,
 }
 
@@ -536,7 +533,6 @@ impl Fixture {
             )
             .unwrap(),
         );
-        // Startup registers and probes every persisted chat before serving it.
         for chat in registry.list_chat_ids() {
             let key = store.register_chat_key(&chat).unwrap();
             drop(store.probe_existing_pinned(&key).await.unwrap());
@@ -706,8 +702,6 @@ impl Fixture {
                     Ok(())
                 }),
         );
-        // The original dispatches commit listeners in a microtask. Wait for
-        // their synchronous prefix but keep the enqueued fanout blocked.
         let (delivery, delivered) = oneshot::channel();
         let delivery = RefCell::new(Some(delivery));
         let unsubscribe = self.ledger.subscribe(Rc::new(move |_| {

@@ -1,5 +1,3 @@
-//! Parses and resolves file mentions in commands.
-
 use std::collections::HashSet;
 
 use garcon_base::path_boundary::realpath;

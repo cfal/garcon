@@ -15,7 +15,6 @@ use serde_json::{Value, json};
 
 const FORK_COPY_MAX_GAP_MS: f64 = 1000.0;
 
-// https://github.com/openai/codex/blob/ccf9be8cc458bd6b8336fe84d68d8893f2691a5e/codex-rs/protocol/src/protocol.rs#L2576-L2599
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 struct CodexTokenUsage {
     input_tokens: f64,
@@ -197,7 +196,6 @@ fn usage_record(
     })
 }
 
-// A skipped billed response still makes its delayed token_count context-only.
 fn parse_usage_record(
     entry: &Value,
     payload: &Value,
@@ -424,7 +422,6 @@ pub fn parse_codex_usage_line(line: &str, state: &mut CodexUsageState) -> Option
     let cumulative = cumulative
         .as_ref()
         .map_or_else(String::new, CodexTokenUsage::signature);
-    // Verbatim forks keep the event time and counters under a new session ID.
     let dedupe_key = format!(
         "codex:{timestamp_ms}:{}:{signature}:{cumulative}",
         state.model

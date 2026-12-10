@@ -486,7 +486,6 @@ impl HeldRun {
         )
     }
 
-    /// Publishes provider output on the run's binding, also after its terminal.
     pub(super) fn rows(&self, content: &str) -> ExecutorResult<()> {
         publish(
             &self.listeners,

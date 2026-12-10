@@ -64,7 +64,6 @@
 			return;
 		}
 		if (!bodyElement) return;
-		// The full-width flow root reports reflow even when the outer body stays clamped.
 		void contentSize;
 		measureOverflow(bodyElement);
 	});

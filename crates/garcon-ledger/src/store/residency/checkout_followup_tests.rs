@@ -167,7 +167,6 @@ async fn only_an_explicit_physical_close_clears_a_close_failure() {
     managed(async |_, store| {
         let key = store.register_chat_key("a").unwrap();
         drop(store.ensure_open_pinned(&key).await.unwrap());
-        // A logical fence exercises these settlements without failed-handle custody.
         store
             .state
             .borrow_mut()
@@ -253,7 +252,6 @@ async fn shutdown_joins_a_prospect_releasing_after_partial_reset() {
         {
             let mut join = std::pin::pin!(store.wait_for_ledger_transfers(&shutdown));
             assert!(futures::poll!(join.as_mut()).is_pending());
-            // The tracked releaser joining without settling the slot is not enough.
             tokio::time::timeout(std::time::Duration::from_secs(5), join)
                 .await
                 .expect("shutdown must not hang on a Releasing prospect")

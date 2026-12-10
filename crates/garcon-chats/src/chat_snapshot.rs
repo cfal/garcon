@@ -1,5 +1,3 @@
-//! The snapshot reply in the order written by the controller.
-
 use garcon_contract::{
     chat_snapshot::ChatSnapshotTranscript, chat_transient_feed::ChatTransientFeedSnapshot,
     chat_types::ChatProcessingPhase,

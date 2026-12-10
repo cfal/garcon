@@ -160,7 +160,6 @@ class ChatTranscriptPersistenceQueue {
 			} else {
 				this.#batchChatIds = [];
 				this.#batchIndex = 0;
-				// New traffic waits for the next coalescing window, even during a long drain.
 				if (this.#pending.size > 0) this.#scheduleDrain(this.#delayMs);
 			}
 		}
@@ -382,7 +381,6 @@ export class ChatTranscriptCache {
 		}
 		if (!applied.changed && applied.lastOrdinal === entry.lastOrdinal) {
 			this.#lastAccessedAt.set(chatId, nowIso());
-			// Retains recovery for failed writes and evictions without serializing a current snapshot.
 			if (!entry.stale && !this.#persistence.hasPending(chatId) && !this.#storage.hasCurrentCursor(entry)) {
 				this.#persistence.schedule(entry);
 			}
@@ -408,7 +406,6 @@ export class ChatTranscriptCache {
 
 	markStale(chatId: string): void {
 		if (!chatId) return;
-		// Per-chat staleness must not cancel the snapshot read that repairs it.
 		this.#invalidateGuards(this.#replayValidations, chatId);
 		this.#persistence.remove(chatId);
 		const current = this.#entries.get(chatId);
@@ -417,7 +414,6 @@ export class ChatTranscriptCache {
 	}
 
 	markStaleExcept(chatIds: ReadonlySet<string>): void {
-		// Includes drafts and reads whose entries have already left the memory cache.
 		this.#persistence.removeExcept(chatIds);
 		for (const guard of [...this.#snapshotReads, ...this.#replayValidations]) {
 			if (!chatIds.has(guard.chatId)) guard.current = false;
@@ -434,7 +430,6 @@ export class ChatTranscriptCache {
 		if (!current) return;
 		const validated = { ...current, stale: false };
 		this.#entries.set(chatId, validated);
-		// Persists the validated frontier, not an older snapshot whose draft was cancelled.
 		this.#persistence.schedule(validated);
 	}
 

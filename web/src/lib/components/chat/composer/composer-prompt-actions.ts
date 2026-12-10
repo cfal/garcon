@@ -82,7 +82,6 @@ export function composerPromptActions(options: PromptActionOptions) {
 	}
 	return {
 		actions,
-		// A disabled image stays in the menu so its explanation does not depend on hover.
 		explainUnavailableImage: options.image?.supported === false && !disabled,
 	};
 }

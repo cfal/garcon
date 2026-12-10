@@ -493,7 +493,6 @@
 				</div>
 			{/if}
 
-			<!-- Keeps adjacent diff backgrounds in one flow layout; per-row transforms create fractional-DPR paint seams. -->
 			<div class="absolute inset-x-0" style:top={`${windowStart}px`} data-git-virtual-row-window>
 				{#each renderedVirtualItems as rendered (rendered.virtualItem.key)}
 					{@const isPinnedOriginal = pinnedFileHeader?.id === rendered.row.id}

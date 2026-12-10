@@ -59,7 +59,6 @@ pub fn rewrite_codex_code_mode_command_prefix(commands: &[String]) -> String {
     let calls = commands
         .iter()
         .map(|command| {
-            // INFALLIBLE: Serialization of a Rust string to JSON cannot fail.
             let quoted = serde_json::to_string(command).expect("serialize a command string");
             format!("  tools.exec_command({{ cmd: {quoted} }})")
         })

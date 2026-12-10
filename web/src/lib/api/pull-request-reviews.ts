@@ -39,7 +39,6 @@ export async function getPullRequestReviews(): Promise<PullRequestReviewsSnapsho
 export async function connectPullRequestReviewRepository(
 	repository: PullRequestReviewRepositoryInput,
 ): Promise<PullRequestReviewsSnapshot> {
-	// Resolving the repository runs `gh` on the executor, which can take longer than a plain save.
 	return snapshotFrom(
 		await apiPost<PullRequestReviewMutationResponse>(`${BASE}/repositories`, repository, {
 			timeoutMs: 75_000,
@@ -124,7 +123,6 @@ export async function stopPullRequestReview(runId: string): Promise<PullRequestR
 }
 
 export async function postPullRequestReview(runId: string): Promise<PullRequestReviewsSnapshot> {
-	// Posting re-reads the pull request on the executor before it comments.
 	return snapshotFrom(
 		await apiPost<PullRequestReviewMutationResponse & { run: PullRequestReviewRun }>(
 			`${BASE}/runs/post`,

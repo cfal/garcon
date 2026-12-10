@@ -1,7 +1,3 @@
-// Root-owned state of automatic pull request review: connected repositories,
-// the cross-repository inbox, and recent review runs. Server invalidations
-// refresh it; revisions are comparable within a confirmed server instance.
-
 import { untrack } from 'svelte';
 import {
 	abandonPullRequestReviewPost,
@@ -24,7 +20,6 @@ import { errorMessage } from '$lib/utils/error-message.js';
 
 export type PullRequestReviewsStatus = 'idle' | 'loading' | 'ready' | 'error';
 
-// A requested scan that publishes no change, such as a repeated identical failure, stops showing as pending after this.
 const SCAN_FEEDBACK_TIMEOUT_MS = 30_000;
 
 export interface PullRequestReviewsApi {
@@ -56,7 +51,6 @@ export class PullRequestReviewsStore {
 	snapshot = $state.raw<PullRequestReviewsSnapshot | null>(null);
 	error = $state<string | null>(null);
 	isRefreshing = $state(false);
-	// Repositories with a requested scan, keyed to their scan state when it was requested.
 	scanning = $state.raw<ReadonlyMap<string, string>>(new Map());
 	#scanTimer: ReturnType<typeof setTimeout> | null = null;
 	#refreshing: Promise<void> | null = null;
@@ -121,7 +115,6 @@ export class PullRequestReviewsStore {
 		return this.refresh();
 	}
 
-	// Coalesces overlapping requests into one more read after the current one.
 	refresh(): Promise<void> {
 		if (this.#refreshing) {
 			this.#refreshAgain = true;
@@ -152,7 +145,6 @@ export class PullRequestReviewsStore {
 		return this.#refreshing;
 	}
 
-	// Refreshes after a server change this store has not seen; an unloaded store stays unloaded.
 	invalidate(revision?: number): void {
 		if (this.status === 'idle') return;
 		if (revision !== undefined && this.snapshot && revision <= this.snapshot.revision) return;
@@ -184,7 +176,6 @@ export class PullRequestReviewsStore {
 		await this.#applyReply(() => this.api.remove(id));
 	}
 
-	// The server scans in the background; a repository stays pending until its scan state changes.
 	async scan(repositoryId?: string): Promise<void> {
 		const requested = repositoryId
 			? this.repositories.filter((repository) => repository.id === repositoryId)

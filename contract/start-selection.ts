@@ -44,7 +44,6 @@ export class StartSelectionError extends Error {
 
 export interface RequestedModelSelection {
   readonly model: string;
-  /** A selector resolves by ID or exact unique name; null selects native models, omission searches all routes. */
   readonly providerId?: string | null;
   readonly endpointId?: string;
 }

@@ -1,5 +1,3 @@
-//! Tests remote call deadlines, offline facades, and single query cancellation.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::{

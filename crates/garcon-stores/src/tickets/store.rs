@@ -1,5 +1,3 @@
-//! The ticket worker's private SQLite connection and transaction boundary.
-
 use std::cell::RefCell;
 use std::path::Path;
 

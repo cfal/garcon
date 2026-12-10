@@ -5,8 +5,6 @@ import type { DirectStartInput, GarconTestClient } from './garcon-client.js';
 import type { IntegrationFixture } from './integration-fixture.js';
 import { matchesStartupSelection, startupSelection } from './startup-preferences-observer.js';
 
-// A restart closes the controller's sockets, so a settings-changed still being built is never
-// delivered. Only trace capture records that frame, so the wait applies only while tracing.
 export async function waitForFixtureSettings(client: GarconTestClient, version?: number): Promise<void> {
   if (!process.env.GARCON_TEST_TRACE_DIR) return;
   await client.waitForEvent(
@@ -42,7 +40,6 @@ export async function startAndObserveStartupPreferences(
     await client.waitForStartupPreferences();
     return accepted;
   }
-  // The fixture serializes starts, so the next version and its first recent identify this start.
   const snapshot = await client.get<RemoteSettingsSnapshot>('/api/v1/app/settings');
   const expectedVersion = snapshot.version + 1;
   const afterIndex = client.markEvents();

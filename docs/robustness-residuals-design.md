@@ -23,7 +23,7 @@ where a limitation below says otherwise.
   held the loop for over a second before the #791 work.
 - Change: `MAX_PING_ROUND_TRIP_MS = 200` in
   `integration-tests/tests/server/long-chat-responsiveness.test.ts`, with the
-  reason in its comment, and the Responsiveness summary in
+  reason in the Responsiveness summary in
   `docs/transcript-ledger-v5-design.md`.
 - Trade-off: slow-step reports cover only `EventLoopSteps` work, so an
   uninstrumented synchronous pass of 100 to 200 ms no longer fails this test.

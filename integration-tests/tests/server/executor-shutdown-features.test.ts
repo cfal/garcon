@@ -84,7 +84,6 @@ async function withSettingsProbe(
     async prepareControllerWorkspace(dirs) {
       const binary = join(dirs.root, 'probe-amp');
       serverEnvironment.AMP_BINARY = binary;
-      // Auto generation consults Amp auth, but a signed-out result leaves the settings projection unchanged.
       await writeFile(binary, `#!${process.execPath}
 import { appendFileSync, existsSync, watch, writeFileSync } from 'node:fs';
 const marker = name => new URL('probe-' + name, import.meta.url);

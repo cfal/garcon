@@ -516,7 +516,6 @@ async fn auto_approves_with_the_allow_option_in_bypass_modes() {
             Some(json!({ "outcome": { "outcome": "selected", "optionId": "allow" } }))
         );
         assert_eq!(count(&h.events, "permission"), 0);
-        // Bypass runs in agy's default mode; the runtime answers its requests.
         assert_eq!(
             h.agent
                 .requests("session/set_config_option")
@@ -677,7 +676,6 @@ async fn rejects_malformed_mode_options_instead_of_treating_them_as_omitted() {
     support::bounded(async {
         let h = Harness::default();
         h.agent.on_prompt(end_prompt);
-        // The native options arrive malformed, as the setter would read them.
         h.agent
             .new_session_config_options
             .replace(Some(json!(false)));
@@ -740,7 +738,6 @@ async fn rejects_a_second_turn_that_starts_while_the_first_is_still_being_config
         let started = h.runtime.start_session(h.start()).await.unwrap();
         wait_ended(&h.events, 1).await;
 
-        // The held reply keeps the first turn configuring while the second arrives.
         let gate = Deferred::<()>::new();
         h.agent.config_reply_gate.replace(Some(gate.clone()));
         let mut request = h.request();
@@ -909,7 +906,6 @@ async fn gives_a_session_resumed_first_the_default_a_later_new_session_reveals()
         let started = h.runtime.start_session(h.starting(request)).await.unwrap();
         wait_ended(&h.events, 1).await;
         h.runtime.shutdown().await.unwrap();
-        // A server restart: a new runtime whose first act is resuming the chat.
         let restarted = restarted_runtime(&h.agent);
 
         let mut request = h.request();
@@ -922,7 +918,6 @@ async fn gives_a_session_resumed_first_the_default_a_later_new_session_reveals()
         request.chat_id = "chat-2".into();
         let other = restarted.start_session(h.starting(request)).await.unwrap();
         wait_ended(&h.events, 3).await;
-        // The fake serves one process at a time, so both chats let go of theirs.
         restarted.release_session("chat-2", Some(&other.agent_session_id));
         restarted.release_session("chat-1", Some(&started.agent_session_id));
 
@@ -1160,7 +1155,6 @@ async fn reports_one_error_row_when_the_prompt_fails_after_an_in_band_error() {
     .await;
 }
 
-/// The pending permissions in event order: occurrence, requested command and answer.
 fn pending_permissions(
     events: &Events,
 ) -> Vec<(String, serde_json::Value, Rc<dyn RuntimePermissionResponse>)> {
@@ -1188,8 +1182,6 @@ fn pending_permissions(
         .collect()
 }
 
-/// `requestIds` and `toolCallIds` each name two permission requests, as a reused
-/// native id does. Both stay separately actionable occurrences.
 async fn keeps_reused_native_ids_on_two_actionable_occurrences(
     request_ids: [&'static str; 2],
     tool_call_ids: [&'static str; 2],
@@ -1231,7 +1223,6 @@ async fn keeps_reused_native_ids_on_two_actionable_occurrences(
     }
     assert_ne!(pending[0].0, pending[1].0);
 
-    // Each decision reaches agy as one callback addressed to its own request.
     let callbacks = || {
         h.agent
             .received()
@@ -1246,7 +1237,6 @@ async fn keeps_reused_native_ids_on_two_actionable_occurrences(
     let allow = || json!({ "outcome": { "outcome": "selected", "optionId": "allow" } });
     let deny = || json!({ "outcome": { "outcome": "selected", "optionId": "deny" } });
 
-    // Both are actionable while both are open; the later one answers first.
     respond(Rc::clone(&pending[1].2), true).await;
     assert_eq!(callbacks(), [allow()]);
     respond(Rc::clone(&pending[0].2), false).await;

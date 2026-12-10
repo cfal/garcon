@@ -25,7 +25,6 @@ function browseTree(): void {
 	});
 }
 
-// Renders a browser whose field applies each selection, as the path forms do.
 function renderBrowser(options: { currentPath: string; isMobile: boolean }) {
 	const onSelect = vi.fn((path: string) => void view.rerender({ currentPath: path }));
 	const onClose = vi.fn();

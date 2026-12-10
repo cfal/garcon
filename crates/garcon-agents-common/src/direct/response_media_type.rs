@@ -1,5 +1,3 @@
-//! Recognizes JSON response media types.
-
 pub fn is_json_response(content_type: Option<&str>) -> bool {
     content_type
         .and_then(|header| header.split(';').next())

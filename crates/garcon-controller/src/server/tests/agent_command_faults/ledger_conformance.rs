@@ -456,7 +456,6 @@ async fn tlv5_a03_retries_a_submission_after_crashing_between_commit_and_dispatc
             let mut resumed_config = config(child_root.as_ref());
             resumed_config.auth_disabled = true;
             resumed_config.project_base_path = child_root.clone();
-            // The fixture process has exited; its lease grace period is not under test.
             for directory in [&resumed_config.config_dir, &resumed_config.workspace_dir] {
                 std::fs::remove_dir(PathBuf::from(directory).join(garcon_base::workspace_lease::WORKSPACE_LOCK_NAME)).unwrap();
             }

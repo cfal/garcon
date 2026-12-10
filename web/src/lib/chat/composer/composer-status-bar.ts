@@ -27,7 +27,6 @@ export function composerStatusBarNeedsGit(preferences: ComposerStatusBarPreferen
 	const gitControls =
 		preferences.composerStatusBarGitProjects &&
 		(preferences.composerStatusBarGitBranch || preferences.composerStatusBarCommit);
-	// Category filtering needs classification even when no Git control is rendered yet.
 	const pathNeedsClassification =
 		preferences.composerStatusBarProjectPath &&
 		preferences.composerStatusBarGitProjects !== preferences.composerStatusBarNonGitProjects;
@@ -51,7 +50,6 @@ export function composerStatusBarPresentation(
 			categoryEnabled = preferences.composerStatusBarNonGitProjects;
 			break;
 		case 'unknown':
-			// An unclassified project waits unless both categories show the bar.
 			categoryEnabled =
 				preferences.composerStatusBarGitProjects && preferences.composerStatusBarNonGitProjects;
 			break;

@@ -1,6 +1,3 @@
-//! Transcript entry categories, shared with
-//! `contract/transcript-entry-categories.ts`.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

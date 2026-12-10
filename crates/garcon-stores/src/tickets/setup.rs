@@ -18,7 +18,6 @@ impl PreparedTickets {
     }
 }
 
-/// Shuts down the database even when a route still holds the serving handle.
 pub struct TicketRuntimeOwner {
     runtime: Rc<TicketRuntime>,
 }

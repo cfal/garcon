@@ -33,7 +33,6 @@ const CHAT: &str = "1783725900000000";
 const RUN: &str = "synthetic-run";
 const DEADLINE: Duration = Duration::from_secs(15);
 
-/// The managed worker's providers find the blocked fixture for Amp and Factory.
 fn local_executor(root: &Path, binary: &Path) -> std::path::PathBuf {
     let path = std::env::var_os("PATH").unwrap();
     executor_with_environment(
@@ -176,7 +175,6 @@ async fn receipt(root: &Path, binary: &Path, provider: &str, cause: &'static str
                     if shell {
                         previous_shell_launch(executor_provider.as_ref(), &request).await;
                     }
-                    // As the launch path does, the admission's signal cancels the call.
                     let call = ExecutorCallOptions {
                         signal: Some(admission.signal().clone()),
                         ..Default::default()
@@ -252,9 +250,6 @@ async fn previous_shell_launch(shell: &dyn AgentExecutionV5, request: &AgentStar
     previous.cancel();
 }
 
-/// The link forwards an aborted admission's cancellation, so the managed
-/// worker's providers stop, and the coordinator settles each receipt with the
-/// recorded cause.
 #[tokio::test]
 async fn provider_admission_receipts_for_stop_shutdown_and_deletion_match_bun() {
     LocalSet::new()

@@ -72,7 +72,6 @@ exit 2
       await writeFile(versionFile, INSTALLED_VERSION);
       await mkdir(join(npmPrefix(directories), 'bin'), { recursive: true });
       await symlink(join(packageDir, 'cli.sh'), join(npmPrefix(directories), 'bin', 'claude'));
-      // Holds the install until the test releases it, so the running state can be observed.
       await writeExecutable(join(toolsDirectory(directories), 'npm'), `#!/bin/sh
 case "$1" in
   view) echo '"${LATEST_VERSION}"' ;;

@@ -1,6 +1,3 @@
-// Persists project collapse state separately from general local settings because
-// project keys are dynamic and can grow with the user's chat history.
-
 import {
 	LOCAL_STORAGE_KEYS,
 	getLocalStorageItem,

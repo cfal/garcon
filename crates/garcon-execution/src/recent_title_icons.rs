@@ -1,5 +1,3 @@
-//! Records the icons of recent chat titles.
-
 use std::{cell::RefCell, sync::LazyLock};
 
 use garcon_js::is_safe_integer;
@@ -12,7 +10,6 @@ pub const RECENT_TITLE_ICON_LIMIT: usize = 20;
 
 pub fn extract_title_icons(title: &str) -> Vec<String> {
     static EMOJI: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The pattern is extracted from the pinned emoji-regex package.
         Regex::new(include_str!("recent_title_icons/emoji-pattern.txt"))
             .expect("emoji-regex pattern")
     });

@@ -1,5 +1,3 @@
-//! References to native sessions, chats, and transcript source locations.
-
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope, transcript_seed::NativeSeedReceipt,
 };

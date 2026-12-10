@@ -1577,7 +1577,6 @@ async fn trace(scenario: &str) -> Value {
                 },
             ))
         };
-        // Each notification returns to the link callback normally.
         announce();
         announce();
         for _ in 0..3 {
@@ -2373,7 +2372,6 @@ async fn does_not_begin_or_track_a_run_after_stop_during_preparatory_adoption() 
         .run_until(trace("seed-stop-during-adoption"))
         .await;
     assert_eq!(result["error"]["message"], "Synthetic stop");
-    // Launch checks admission as soon as the adopted writer is pinned.
     assert_eq!(operations(&result), ["adopt"]);
     assert_eq!(result["rows"], json!([]));
     assert_eq!(result["tracked"], false);

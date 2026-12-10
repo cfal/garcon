@@ -307,8 +307,6 @@ async fn returns_403_when_worktree_path_is_outside_the_configured_base() {
 async fn returns_typed_error_code_when_no_staged_changes_are_found() {
     LocalSet::new()
         .run_until(async {
-            // Credentials are released only to a starting agent, so an empty
-            // selection must fail before the managed worker launches Claude.
             let worker = tempfile::tempdir().unwrap();
             let launched = worker.path().join("claude-launched");
             let claude = worker.path().join("claude");

@@ -38,7 +38,6 @@ export interface AgentAuthLoginCompleteResult {
   sessionId: string;
 }
 
-// Browser confirmation and discovery belong to the worker that finished the login.
 export type AgentAuthLoginHttpStatus = Exclude<AgentAuthLoginStatus, { state: 'succeeded' }>
   | (Extract<AgentAuthLoginStatus, { state: 'succeeded' }> & { instanceId: string });
 

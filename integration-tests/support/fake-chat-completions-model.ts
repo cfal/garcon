@@ -1,8 +1,3 @@
-// Scripted stand-in for the model behind real chat-completions agents. Pi and OpenCode keep
-// their native process, tool, and persistence behavior while every model choice remains
-// deterministic. This is the Chat Completions sibling of FakeClaudeModel/FakeCodexModel;
-// FakeOpenAiServer remains the plan-based strict double for the direct-* Garcon agents.
-
 export interface ChatCompletionsUsage {
   readonly prompt_tokens: number;
   readonly completion_tokens: number;
@@ -38,10 +33,8 @@ export type ChatCompletionsFault =
       readonly code?: string;
       readonly retryAfterMs?: number;
     }
-  // Clean close before the [DONE] sentinel; some SDKs accept this as a complete response.
   | { readonly kind: 'stream-error'; readonly message: string }
   | { readonly kind: 'stream-stall'; readonly text?: string }
-  // A provider error frame mid-stream, as OpenAI emits for overloaded models.
   | { readonly kind: 'stream-error-frame'; readonly message: string };
 
 export interface HeldChatCompletionsTurn {
@@ -125,8 +118,6 @@ function toolResults(
   return results;
 }
 
-// Validates the conversation contract Pi owes the model; deliberately lenient about extra
-// fields -- the CLI's request shape is its own business (same posture as FakeClaudeModel).
 function validateRequest(body: unknown): string[] {
   const issues: string[] = [];
   if (!isRecord(body)) return ['Chat completions request body was not an object'];
@@ -258,7 +249,6 @@ function sseResponse(chunks: Chunk[], options: {
   });
 }
 
-// Emits the leading chunks, then a provider error frame, then closes without [DONE].
 function sseErrorFrameResponse(chunks: Chunk[], message: string): Response {
   const encoder = new TextEncoder();
   return new Response(new ReadableStream<Uint8Array>({
@@ -352,8 +342,6 @@ export class FakeChatCompletionsModel {
       releaseGate();
     };
     this.#pendingReleases.add(release);
-    // Holds the response before its first SSE chunk. The CLI enforces request timeouts, so
-    // callers release the turn promptly.
     this.#turns.push(async (request) => {
       resolveRequested(request);
       await gate;
@@ -382,13 +370,10 @@ export class FakeChatCompletionsModel {
     return this.#violations.slice();
   }
 
-  // For tests that provoke violations on purpose (e.g. scripted exhaustion).
   clearProtocolViolations(): void {
     this.#violations.length = 0;
   }
 
-  // Non-completions traffic the CLI generated, kept for inspection rather than failure:
-  // catalog or auxiliary endpoints are the CLI's business, not the conversation contract.
   otherRequests(): readonly string[] {
     return this.#otherRequests.slice();
   }
@@ -465,8 +450,6 @@ export class FakeChatCompletionsModel {
     this.#requests.push(recorded);
     const turn = this.#turns.shift();
     if (!turn) {
-      // Exhaustion is a protocol violation: real clients can retry transient failures, so the
-      // scripted sequence must account for retry traffic; cleanup fails on unexpected requests.
       this.#violations.push(
         `Request ${recorded.id} arrived with no scripted turn (lastUserText: ${JSON.stringify(recorded.lastUserText)})`,
       );

@@ -1,5 +1,3 @@
-//! Normalizes Cursor tool results.
-
 use std::sync::LazyLock;
 
 use garcon_agents_common::{
@@ -133,7 +131,6 @@ fn line_match(raw: &Value) -> Option<Value> {
 
 fn search_text(raw: &str) -> Option<Value> {
     static TOTAL: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: constant pattern from the original.
         Regex::with_flags(r"\btotal\s+(\d+)\s+files?\b", "i").expect("valid search total pattern")
     });
     let filenames: Vec<_> = raw

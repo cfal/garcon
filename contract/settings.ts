@@ -1,7 +1,3 @@
-// Shared remote settings contract. Defines the canonical snapshot shape
-// returned by GET /api/v1/app/settings and broadcast via the
-// settings-changed WebSocket message.
-
 import type { PermissionMode, ThinkingMode } from './chat-modes';
 import {
   DEFAULT_PERMISSION_MODE,
@@ -58,8 +54,6 @@ export interface TicketChatUiSettings {
   customPrompt?: string;
 }
 
-// Names the model that compacts a carried-over transcript when a chat hands off
-// to another agent, or continues in a new chat through `/handoff`.
 export interface AgentSwitchCompactionUiSettings extends GenerationSelectionUiSettings {
   enabled?: boolean;
   contextWindowTokens?: AgentSwitchContextWindowTokens;
@@ -320,7 +314,6 @@ function normalizeGenerationSelection(
 
   const normalized: GenerationSelectionUiSettings = {};
   if (raw.executorId !== undefined) {
-    // Retains an invalid explicit target as unavailable rather than converting it to Local.
     normalized.executorId = raw.executorId === null || typeof raw.executorId === 'string' ? raw.executorId : '';
   }
   if (isAgentId(raw.agentId)) normalized.agentId = raw.agentId;

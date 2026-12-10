@@ -1,6 +1,3 @@
-//! Tests transcript entry categories, mirroring
-//! `contract/__tests__/transcript-entry-categories.test.js`.
-
 use garcon_contract::chat_types::parse_chat_message;
 use garcon_contract::transcript_entry_categories::{
     TranscriptEntryCategory::{Conversation, Optional},

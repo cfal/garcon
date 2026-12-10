@@ -1,5 +1,3 @@
-//! Reads project directories: listings, breadcrumbs, and project file lists.
-
 use std::cmp::Ordering;
 use std::time::UNIX_EPOCH;
 

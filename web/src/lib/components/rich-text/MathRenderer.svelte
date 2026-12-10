@@ -1,8 +1,3 @@
-<!--
-@component
-Renders a tokenized TeX expression through the lazy KaTeX boundary.
-Preserves escaped source while loading or when rendering fails.
--->
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages.js';
 	import { readCachedMath, renderMath } from '$lib/components/rich-text/katex-loader';

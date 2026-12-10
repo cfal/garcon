@@ -1,5 +1,3 @@
-//! Steering of OpenCode turns.
-
 use std::{cell::RefCell, rc::Rc};
 
 use futures::future::LocalBoxFuture;

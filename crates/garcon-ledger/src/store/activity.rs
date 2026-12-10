@@ -27,7 +27,7 @@ use crate::{
 
 use super::{TranscriptLedgerStore, assert_current};
 
-const MAX_ACTIVITY_READS: usize = 9; // One running, eight queued.
+const MAX_ACTIVITY_READS: usize = 9;
 const ACTIVITY_PAGE_ROWS: u32 = 256;
 
 pub(super) struct ActivityReads {
@@ -153,8 +153,6 @@ impl Drop for ActivityRetirement<'_> {
 }
 
 impl TranscriptLedgerStore {
-    /// Cancels and joins this chat's readers. Hold the guard through the
-    /// protected checkpoint, close, or delete so no new reader can enter.
     #[must_use = "hold the retirement guard through the protected operation"]
     pub async fn retire_activity_readers<'a>(&'a self, chat_id: &str) -> impl Drop + use<'a> {
         let reads = &self.activity_reads;
@@ -166,7 +164,6 @@ impl TranscriptLedgerStore {
         guard
     }
 
-    /// Permanently stops activity admission and joins all readers before shutdown.
     pub async fn seal_activity_readers(&self) {
         self.activity_reads.sealed.set(true);
         self.activity_reads.close();
@@ -269,7 +266,6 @@ impl TranscriptLedgerStore {
                 },
             )
         });
-        // The join belongs to the store's drain, not to the request polling it.
         let (send, receive) = oneshot::channel();
         tokio::spawn(async move {
             let result = worker.await;
@@ -349,7 +345,6 @@ enum ReadOutcomeError {
 
 impl ReadOutcomeError {
     fn into_worker_error(self) -> NamedError {
-        // TaskWorker transfers only the message and code, not the error class.
         let (message, code) = match self {
             Self::Sqlite(error) => {
                 let error = SqliteError::new(error);
@@ -390,7 +385,6 @@ fn read_ledger_run_outcome(
         #[cfg(feature = "test-support")]
         between_pages,
     );
-    // The worker retires its handle before it returns, so a joined reader owns no connection.
     db.close().map_err(|(_, error)| error)?;
     outcome
 }
@@ -496,7 +490,6 @@ fn read_outcome_page(
 }
 
 fn read_deep_activity_field(raw: &str, field: &str) -> Result<Option<String>, ReadOutcomeError> {
-    // RawValue validates nested JSON iteratively without building a recursive Value.
     type Object = std::collections::HashMap<String, Box<RawValue>>;
     let root: Box<RawValue> = from_str(raw).map_err(|_| ReadOutcomeError::Undecodable)?;
     if !root.get().starts_with('{') {
@@ -958,7 +951,6 @@ mod tests {
         let mut active = Box::pin(store.last_run_outcome("chat", &view));
         wait_until_activity_holds(held, active.as_mut()).await;
         assert!(open_ledger_descriptors(&ledger) > writer);
-        // Neither requester survives: one owns a worker, the other still waits for a permit.
         let mut queued = Box::pin(store.last_run_outcome("chat", &view));
         assert!(futures::poll!(queued.as_mut()).is_pending());
         drop(queued);
@@ -975,8 +967,6 @@ mod tests {
             .expect("seal did not finish after releasing its reader");
         let after_seal = open_ledger_descriptors(&ledger);
         if after_seal != writer {
-            // SQLite's Unix VFS can park the closed reader's database descriptor
-            // while the writer holds POSIX locks. A live reader's fd is not reusable.
             assert_eq!(after_seal, writer + 1, "unexpected ledger descriptors");
             let _reopened = Connection::open_with_flags(
                 ledger.join("ledger.sqlite"),

@@ -16,7 +16,6 @@ fn destination(deployment: &Deployment, source: &str, target: &str) -> Option<Ur
         return None;
     }
     let url = Url::parse(target).ok()?;
-    // Requires the platform's canonical absolute URL, not a second interpretation of it.
     if url.as_str() != target
         || !matches!(url.scheme(), "http" | "https")
         || url.host_str().is_none()
@@ -125,7 +124,6 @@ pub fn install(window: &tauri::WebviewWindow, window_id: u64) -> tauri::Result<(
             if kind != PolicyDecisionType::NewWindowAction {
                 return false;
             }
-            // Leaves Wry's existing document-navigation guard and popup denial intact.
             decision.ignore();
             let Some(mut action) = decision
                 .downcast_ref::<NavigationPolicyDecision>()
@@ -153,7 +151,6 @@ pub fn install(window: &tauri::WebviewWindow, window_id: u64) -> tauri::Result<(
             }
             let parent = view.toplevel().and_then(|widget| widget.downcast::<gtk::Window>().ok());
             if gtk::show_uri_on_window(parent.as_ref(), url.as_str(), gtk::current_event_time()).is_err() {
-                // Does not log potentially private URLs or retry an uncertain OS dispatch.
                 let dialog = gtk::MessageDialog::new(
                     parent.as_ref(),
                     gtk::DialogFlags::DESTROY_WITH_PARENT,
@@ -170,7 +167,6 @@ pub fn install(window: &tauri::WebviewWindow, window_id: u64) -> tauri::Result<(
     })
 }
 
-// Tauri's portable callbacks do not attest a user gesture. Other hosts stay fail-closed.
 #[cfg(not(target_os = "linux"))]
 pub fn install(_window: &tauri::WebviewWindow, _window_id: u64) -> tauri::Result<()> {
     Ok(())

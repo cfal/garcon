@@ -1,5 +1,3 @@
-//! Catalog refreshes, full resynchronization and committed-frontier indexing.
-
 use super::*;
 
 const LEDGER_FENCED_VIEW: &str = "ledger-fenced";

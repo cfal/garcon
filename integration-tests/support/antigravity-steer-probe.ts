@@ -84,7 +84,6 @@ async function relayPermissionRace(toolCallId: string): Promise<void> {
     const frame = JSON.parse(line);
     if (waitingForPermission && frame.method === 'session/request_permission'
       && frame.params?.toolCall?.toolCallId === toolCallId) {
-      // agy is waiting already, but the controller cannot see the gate until the steer is refused.
       permission = line;
       waitingForPermission = false;
       for (const update of toolUpdates ?? []) await forward(update);

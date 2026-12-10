@@ -367,7 +367,6 @@ describe('Chromium Chat Board interactions', () => {
       expect(readyScrollTop).toBeGreaterThan(0);
 
       markPhase('switching lanes after entering narrow presentation');
-      // Delivers the last Review scroll and the resize in the same browser task.
       const reviewScrollTop = await setLaneScroll(fixture, REVIEW_COLUMN_ID, 0.7, 480);
       expect(reviewScrollTop).toBeGreaterThan(0);
       await fixture.page.locator('[data-chat-board-panel][data-presentation-band="narrow"]').waitFor();

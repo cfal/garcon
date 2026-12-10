@@ -1,5 +1,3 @@
-//! Paged ledger replay frames projected for historical search indexing.
-
 use super::*;
 use garcon_base::event_loop::EventLoopSteps;
 

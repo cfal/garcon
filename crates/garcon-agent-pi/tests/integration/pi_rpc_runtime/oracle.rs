@@ -1,6 +1,3 @@
-//! Compares a failed handshake and a failed spawn with what the original
-//! reports for the same Pi CLI.
-
 use std::{cell::Cell, rc::Rc};
 
 use garcon_agent_pi::{lazy_runtime::PiRuntime, runtime_types::PiStartRequest};
@@ -66,7 +63,6 @@ async fn a_cli_that_cannot_be_started_fails_the_start_before_a_session_exists() 
                 error.to_string(),
                 format!("Executable not found in $PATH: \"{missing}\"")
             );
-            // A dropped sender ends the channel without a run outcome.
             settle_io().await;
             assert_eq!(json!(published.events()), json!([]));
         })

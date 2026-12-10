@@ -309,14 +309,12 @@ describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted A
       CronExpression: '', MaxIterations: 0,
     })]);
     environment.model.scriptTurn([geminiText('Synthetic reply before the wakeup')]);
-    // The wakeup asks the model two seconds after the prompt settles; its answer is held until the test releases it.
     const woken = environment.model.scriptHeldTurn([geminiText('Synthetic reply after the wakeup')]);
     try {
       await withIntegrationFixture('antigravity-ledger-wakeup', async (fixture) => {
         const { client, executionDirs } = fixture;
         const chatId = fixture.newChatId();
         const path = await watchAntigravityLedger(fixture, chatId);
-        // The probe holds agy's wakeup output until the terminal row is committed.
         const held = join(executionDirs.home, 'agy-held-tool-update');
         await writeFile(held, 'wakeup-call');
         const cursor = client.markEvents();
@@ -353,8 +351,6 @@ describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted A
         expect(storedValue(final.at(-1)!)).toMatchObject({
           type: 'assistant-message', content: expect.stringContaining('Synthetic reply after the wakeup'),
         });
-        // The wakeup's updates reached Garcon after the terminal row was committed, and only the
-        // first of them added a row before the second arrived.
         const late = (await antigravityAcpFrames(fixture)).filter(frame => frame.kind === 'update'
           && ['tool_call_update', 'agent_message_chunk'].includes(frame.update ?? '') && frame.rows.length >= settled.length);
         expect(late.length).toBeGreaterThanOrEqual(2);
@@ -385,8 +381,6 @@ describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted A
         expectFinished((await client.waitForTurnTerminal(sourceChatId, source.turnId, {
           afterIndex: sourceCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
         })).type);
-        // A fork-run hands the forked chat its first turn off the reply's lock. The probe holds the
-        // wide prompt mid-write, so agy has a session Garcon has not been told about yet.
         const hold = join(executionDirs.home, 'agy-hold-prompt');
         await writeFile(hold, '');
         const cursor = client.markEvents();
@@ -412,14 +406,11 @@ describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted A
         expectFinished((await client.waitForTurnTerminal(chatId, next.turnId, {
           afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
         })).type);
-        // The interrupted start published no session fact before or after the terminal. The next turn
-        // opens a new session whose fact precedes its output.
         const final = readScriptedLedgerRows(path);
         expect(final.slice(0, stopped.length)).toEqual(stopped);
         expect(final.slice(stopped.length).map(row => row.kind)).toEqual(['user-input', 'session', 'provider-row', 'run-ended']);
         expect(await antigravityAgentSessionId(fixture, chatId))
           .toBe((storedValue(final[stopped.length + 1]!) as { agentSessionId: string }).agentSessionId);
-        // The interrupted start never handed agy its prompt.
         expect((await antigravityObservations(fixture)).map(entry => entry.method)).toEqual([
           'source-start', 'initialize', 'session/new', 'session/prompt',
           'source-start', 'initialize', 'session/new', 'prompt-writing',

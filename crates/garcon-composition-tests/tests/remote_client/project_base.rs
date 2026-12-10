@@ -1,5 +1,3 @@
-//! Tests project root changes across fresh and superseded executor sessions.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::rc::Rc;

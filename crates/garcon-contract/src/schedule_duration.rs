@@ -1,5 +1,3 @@
-//! Schedule durations, shared with `contract/schedule-duration.ts`.
-
 use std::sync::LazyLock;
 
 use garcon_js::{
@@ -33,7 +31,6 @@ pub struct ScheduleDuration {
 pub type ScheduleDurationResult = Result<ScheduleDuration, ScheduleDurationError>;
 
 static DURATION_RE: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the original's ASCII suffixes and digits form a valid pattern.
     Regex::new(r"^(?:([0-9]+)[dD])?(?:([0-9]+)[hH])?(?:([0-9]+)[mM])?$").expect("duration pattern")
 });
 

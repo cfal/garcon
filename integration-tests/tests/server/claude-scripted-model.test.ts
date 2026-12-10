@@ -25,8 +25,6 @@ import {
   type ScriptedClaudeTestEnvironment,
 } from '../../support/scripted-claude.js';
 
-// The real pinned Claude CLI runs the whole turn -- spawn, local tool execution, JSONL
-// transcript persistence -- while the model behind it is a deterministic script.
 describe('Claude against a scripted model', () => {
   let environment: ScriptedClaudeTestEnvironment | undefined;
 
@@ -134,7 +132,6 @@ describe('Claude against a scripted model', () => {
     const childPrompt = `Inspect the scripted project ${crypto.randomUUID()}.`;
     const childReply = `SCRIPTED_CHILD_${crypto.randomUUID().replaceAll('-', '')}`;
     const reply = `SCRIPTED_PARENT_${crypto.randomUUID().replaceAll('-', '')}`;
-    // An unknown custom ID reproduces Claude Code's Opus fallback; a Haiku alias cannot.
     const wireModel = 'integration-custom-claude-model';
     const selectedModel = `${wireModel}${suffix}`;
     const requestStart = testEnvironment.model.markRequests();

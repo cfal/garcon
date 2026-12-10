@@ -4,7 +4,6 @@ import { pathToFileURL } from 'node:url';
 import { composerMarkdownCodec } from '../src/lib/components/chat/composer/composer-markdown-codec.js';
 import { createTextProtection } from '../src/lib/components/chat/composer/composer-markdown-text.js';
 
-// Compares the complete edited-block codec, not the parser or native key latency.
 const stockRoot = process.argv[2];
 if (!stockRoot) throw new Error('Usage: bun web/scripts/benchmark-composer-labels.ts <stock-tree>');
 const moduleUrl = (file: string) =>

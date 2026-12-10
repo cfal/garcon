@@ -1,4 +1,3 @@
-// Chart geometry in a fixed view box; the SVG scales to its container without preserving ratio.
 export const CHART_VIEW_WIDTH = 960;
 export const CHART_VIEW_HEIGHT = 260;
 const PLOT_TOP = 8;
@@ -7,15 +6,12 @@ export interface UsageChartSeries {
 	readonly id: string;
 	readonly label: string;
 	readonly color: string;
-	// One value per charted day.
 	readonly values: readonly number[];
-	// Days whose value is unknown rather than zero, such as cost with no known price.
 	readonly unknown?: readonly boolean[];
 }
 
 export interface UsageChartAxis {
 	readonly format: (value: number) => string;
-	// The finest tick step worth labeling, such as one cent or one token.
 	readonly minStep: number;
 }
 
@@ -29,7 +25,6 @@ interface Point {
 	readonly y: number;
 }
 
-/** Rounds the peak up to a 1-2-5 step, no finer than `minStep`, so axis labels stay readable and distinct. */
 export function niceScale(peak: number, minStep = 0, tickCount = 4): ChartScale {
 	if (!(peak > 0)) return { max: 0, ticks: [0] };
 	const rawStep = Math.max(peak / tickCount, minStep);
@@ -52,8 +47,6 @@ export function indexToX(index: number, count: number): number {
 	return count < 2 ? CHART_VIEW_WIDTH / 2 : (index * CHART_VIEW_WIDTH) / (count - 1);
 }
 
-// Fritsch-Carlson tangents keep the curve monotone between points, so it never
-// overshoots below zero or above a day's actual value.
 function monotoneTangents(points: readonly Point[]): number[] {
 	const count = points.length;
 	const slopes: number[] = [];
@@ -90,7 +83,6 @@ function monotoneTangents(points: readonly Point[]): number[] {
 
 const coordinate = (value: number) => value.toFixed(2);
 
-/** Smooth line and filled area for one series, in view-box coordinates. */
 export function seriesPaths(
 	values: readonly number[],
 	max: number,
@@ -125,7 +117,6 @@ export function seriesPaths(
 	};
 }
 
-/** Nearest data index for a pointer position across the plot's width. */
 export function indexAtFraction(fraction: number, count: number): number {
 	if (count <= 1) return 0;
 	return Math.min(count - 1, Math.max(0, Math.round(fraction * (count - 1))));

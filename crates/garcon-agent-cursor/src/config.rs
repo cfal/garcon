@@ -1,5 +1,3 @@
-//! Cursor configuration: the binary, the API key, and shutdown.
-
 use std::rc::Rc;
 
 use garcon_agents_common::{

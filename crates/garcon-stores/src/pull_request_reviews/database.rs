@@ -86,7 +86,6 @@ impl ReviewDb {
         .await
     }
 
-    /// Opens through the production path with hooks around the database open and commits.
     #[cfg(any(test, feature = "test-support"))]
     pub async fn open_with_test_options(
         workspace: &Path,
@@ -293,8 +292,6 @@ impl ReviewPermit {
             };
             let mut references = None;
             let result = write(store, &mut references);
-            // Some commands preserve multiple commits. An error in a later
-            // logical step does not undo an earlier revision.
             let committed = store
                 .revision()
                 .ok()
@@ -322,7 +319,6 @@ impl ReviewPermit {
             .submit(
                 move |store| {
                     let (result, committed) = command(store);
-                    // Run credit covers the lifecycle slot even after local publication.
                     (
                         (result.map_err(ReplyError::capture), self.run_credit),
                         committed,

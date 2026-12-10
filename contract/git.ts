@@ -578,7 +578,6 @@ export interface GitQuickSummaryReady {
   branch: string;
   hasChanges: boolean;
   hasUntracked: boolean;
-  /** Null when tracked line totals could not be collected within the summary budget. */
   diffStats: { additions: number; deletions: number } | null;
 }
 
@@ -616,7 +615,6 @@ export interface WorktreeInfo {
   isCurrent: boolean;
   isMain: boolean;
   isPathMissing: boolean;
-  /** Reports the worktree root directory mtime as ISO-8601, or null when unavailable. */
   lastModifiedAt: string | null;
 }
 
@@ -666,8 +664,6 @@ export interface GitConflictDetails {
   truncated: boolean;
 }
 
-// `ref` is the reflog selector `stash@{index}`: unique within one listing, but it moves to
-// another stash whenever stashes are created or dropped. `hash` is the stash commit.
 export interface GitStashEntry {
   index: number;
   ref: string;
@@ -719,7 +715,6 @@ export interface StashCreateOptions extends ProjectOptions {
 
 export interface StashRefOptions extends ProjectOptions {
   stashRef: string;
-  /** Stash commit listed at `stashRef`; the action is rejected once that entry holds another. */
   expectedHash: string;
 }
 
@@ -745,7 +740,6 @@ export interface CreateWorktreeOptions extends ProjectOptions {
   baseRef?: string;
   worktreePath: string;
   branch?: string;
-  /** Requires a fresh branch; unlike branch, never checks out an existing ref. */
   newBranch?: string;
   detach?: boolean;
 }

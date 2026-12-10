@@ -143,8 +143,6 @@ impl Snapshot {
                 Err(error) => return Err(error),
             };
             let (created, _) = process_times(&handle)?;
-            // ToolHelp has no creation time. For a potentially reused PID, reread the
-            // row while the handle pins the process object and its PID.
             let refreshed;
             let entry = if created >= file_time(before) {
                 refreshed = process_snapshot()?;
@@ -223,8 +221,6 @@ pub(super) async fn run(
         id: root_id,
         exited: Some(process_times(&root)?.1),
     }];
-    // A managed Local worker stops on its own once the controller's end of its
-    // stdin closes, so descendants share a bounded exit deadline.
     let child_deadline = Instant::now() + Duration::from_secs(5);
     let remaining = || {
         u32::try_from(
@@ -259,7 +255,6 @@ pub(super) async fn run(
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    // The fixture exclusively owns this root. Bind only the pipe, never touch either lease.
     let listener = endpoint.listen().await?;
     let new_generation = listener.generation();
     listener.close().await?;
@@ -293,7 +288,6 @@ pub(super) async fn survivor_fixture(
 pub(super) fn hold_survivor(port: u16) -> io::Result<()> {
     let mut release = TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
     super::report(json!(std::process::id()))?;
-    // The test holds this connection independently of the fixture root.
     io::copy(&mut release, &mut io::sink())?;
     Ok(())
 }

@@ -83,8 +83,6 @@ pub fn open_connection(
     )
 }
 
-/// Observes one ledger open: it wraps the journal-mode pragma, inside that
-/// phase's measurement, and receives the open's slow-open diagnostic.
 pub(crate) trait OpenObserver {
     fn around_journal_mode(
         &mut self,
@@ -94,8 +92,6 @@ pub(crate) trait OpenObserver {
     fn slow_open(&mut self, line: &str);
 }
 
-/// Runs the pragma and logs the diagnostic, as every shipping open does. With
-/// `test-support`, both also feed the storage decision gate's receipts.
 pub(crate) struct ShippingObserver;
 
 impl OpenObserver for ShippingObserver {
@@ -123,7 +119,6 @@ impl OpenObserver for ShippingObserver {
     }
 }
 
-/// Runs [`open_connection`] under `observer`.
 pub(crate) fn open_connection_observed(
     root_directory: &str,
     chat_id: &str,
@@ -158,13 +153,13 @@ fn open_connection_with_resend(
             observer,
             timings,
         )?;
-        if managed && let Some(view) = &entry.current {
-            // Only the serving read/write boundary may fence a corrupt row.
-            if let Ok(cache) = timings.measure("resendTail", || {
+        if managed
+            && let Some(view) = &entry.current
+            && let Ok(cache) = timings.measure("resendTail", || {
                 ResendCache::load(&entry.db, &view.view_id, entry.next_ordinal - 1)
-            }) {
-                *entry.memory.resend.get_mut() = cache;
-            }
+            })
+        {
+            *entry.memory.resend.get_mut() = cache;
         }
         if managed {
             timings
@@ -270,9 +265,6 @@ fn configure_connection(
     observer: &mut impl OpenObserver,
     timings: &mut OpenTimings<'_>,
 ) -> LedgerResult<()> {
-    // Setting the timeout before the journal mode lets setup wait for a
-    // connection that holds the database exclusively; the original sets it
-    // last and fails at once.
     timings
         .measure("busyTimeout", || {
             db.execute_batch("PRAGMA busy_timeout = 5000")
@@ -405,7 +397,6 @@ fn measure_open<T, O: OpenObserver>(
             phases_ms: &'a IndexMap<&'static str, f64>,
             succeeded: bool,
         }
-        // A diagnostic failure cannot replace the storage result.
         let _ = catch_unwind(AssertUnwindSafe(|| {
             if let Ok(payload) = serde_json::to_string(&SlowOpen {
                 wall_ms,
@@ -454,7 +445,6 @@ pub fn rehydrate_connection(entry: &mut ConnectionEntry) -> LedgerResult<()> {
         Some(view) => next_ordinal(&entry.db, view.view_id.as_str())?,
         None => 1,
     };
-    // A rolled-back warm write leaves the committed view and cache intact.
     if entry.next_ordinal != ordinal
         || entry.current.as_ref().map(|view| &view.view_id)
             != current.as_ref().map(|view| &view.view_id)

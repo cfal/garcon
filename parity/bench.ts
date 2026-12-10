@@ -1,5 +1,4 @@
 #!/usr/bin/env bun
-// Measures the shipped (dist profile) native server.
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -86,7 +85,6 @@ interface ProcessStats {
   pids: number[];
 }
 
-// Reaped descendants contribute through cutime/cstime; live descendants through their own /proc records.
 function processTree(...roots: number[]): ProcessStats {
   const byParent = new Map<number, number[]>();
   const stats = new Map<number, number>();
@@ -102,7 +100,7 @@ function processTree(...roots: number[]): ProcessStats {
       byParent.set(parent, children);
       const ticks = fields.slice(11, 15).reduce((sum, field) => sum + Number(field), 0);
       stats.set(pid, ticks);
-    } catch { /* A process exited while /proc was being sampled. */ }
+    } catch { }
   }
   const pids = new Set<number>();
   const pending = [...roots];
@@ -118,7 +116,7 @@ function processTree(...roots: number[]): ProcessStats {
     try {
       const status = readFileSync(`/proc/${pid}/status`, 'utf8');
       rssMiB += Number(/VmRSS:\s+(\d+) kB/.exec(status)?.[1] ?? 0) / 1024;
-    } catch { /* The CPU snapshot can outlive a process. */ }
+    } catch { }
     pending.push(...(byParent.get(pid) ?? []));
   }
   return { cpuMicros, rssMiB, pids: [...pids] };

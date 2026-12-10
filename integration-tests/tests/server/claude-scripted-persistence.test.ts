@@ -142,7 +142,6 @@ describe('scripted Claude persistence', () => {
       expect((await client.waitForTurnTerminal(chatId, follow.turnId, { timeoutMs: LIVE_TURN_TIMEOUT_MS })).type)
         .toBe('agent-run-finished');
 
-      // The CLI prepends its own attribution reminder before Garcon's input.
       const providerInputs = model.requestsSince(requestStart).map(({ lastUserText }) =>
         lastUserText.replace(/^(?:<system-reminder>[\s\S]*?<\/system-reminder>\n\n)*/u, ''));
       const [a, b] = definitions.map(({ body }) => body.replace('{{chat_id}}', chatId));
@@ -484,8 +483,6 @@ describe('scripted Claude persistence', () => {
         .filter((entry) => entry.type === 'assistant' || entry.type === 'user')
         .map((entry) => entry.parentUuid)
         .filter((parent): parent is string => typeof parent === 'string');
-      // A single parent-chain walk would lose a branch of this real CLI transcript.
-      // https://github.com/anthropics/claude-agent-sdk-python/blob/0e89b298e771259378a6cd3734e00d323dff5703/src/claude_agent_sdk/_internal/sessions.py#L1095-L1115
       expect(new Set(parents).size).toBeLessThan(parents.length);
 
       const forkChatId = fixture.newChatId();
@@ -801,7 +798,6 @@ describe('scripted Claude persistence', () => {
         entry.message.type === 'user-message' && entry.message.content === queuedPrompt);
       if (!reloadedQueuedPrompt) throw new Error('Reloaded queued prompt was not imported.');
 
-      // Replacement views assign fresh ordinals, so ordinals cannot be ordered across views.
       expect(reloadedQueuedPrompt.ordinal).not.toBe(liveQueuedPrompt.ordinal);
       expect(userContents(reloaded.messages)).toEqual([sourcePrompt, queuedPrompt]);
       expect(assistantContents(reloaded.messages)).toEqual([sourceReply, queuedReply]);

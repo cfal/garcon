@@ -1,5 +1,3 @@
-//! The Pi runtime over the long-lived Pi RPC process.
-
 #[cfg(all(test, unix))]
 mod tests;
 
@@ -179,7 +177,6 @@ impl PiRuntime for PiRpcRuntime {
             if let Some(activated) = &request.on_session_activated {
                 activated(&started)?;
             }
-            // Binds the initial identity before an unbounded prompt preflight can stall.
             self.dispatch_prompt(&session, &request.execution, prompt)
                 .await?;
             Ok::<_, Box<dyn std::error::Error>>(started)
@@ -257,7 +254,6 @@ impl PiRuntime for PiRpcRuntime {
             state.last_activity_at = self.now();
             turn
         };
-        // RPC abort can restart queued steering as a new run.
         self.complete_turn(&session, &turn, Completion::Stopped, None);
         self.retire_in_background(&session, "stop requested", PiRetireOptions::default());
         Ok(true)
@@ -316,7 +312,6 @@ impl PiRuntime for PiRpcRuntime {
 
     async fn steer(&self, request: RuntimeSteerRequest) -> ExecutorResult<AgentSteerResult> {
         let runtime = self.clone();
-        // The provider owns a dispatched steer until its acknowledgement or failure.
         spawn_started(async move { runtime.steer_owned(request).await }).await?
     }
 
@@ -476,7 +471,6 @@ impl PiRpcRuntime {
     }
 
     async fn resolve_resume_path(&self, request: &PiResumeRequest) -> ExecutorResult<String> {
-        // A missing path must not become a new session or an interactive confirmation.
         if let Some(path) = &request.native_path
             && !path.starts_with(ARTIFICIAL_NATIVE_PATH_PREFIX)
             && let Some(path) = canonical_existing_pi_session_path(path).await?
@@ -590,7 +584,6 @@ impl PiRpcRuntime {
                                 ),
                             ]
                         };
-                        // A panicking handler is contained like a throwing one; the reader continues.
                         match contain_sync("pi_rpc_runtime.route_event", || {
                             test_fault::maybe_panic("pi_rpc_runtime.route_event");
                             runtime.route_event(&session, generation, event.as_value())
@@ -603,7 +596,6 @@ impl PiRpcRuntime {
                                     event_type,
                                     ("error", json!(error.to_string())),
                                 ]);
-                                // A panicking logger must not unwind the stdout reader.
                                 if let Err(failed) = contain_sync("pi_rpc_runtime.warn", || {
                                     runtime
                                         .0
@@ -1016,7 +1008,6 @@ impl PiRpcRuntime {
                     session.native_run_open = false;
                     session.turn.clone()
                 };
-                // Extension preflight can settle before the prompted run is accepted.
                 if turn.is_some_and(|turn| {
                     let turn = turn.borrow();
                     turn.bound && !turn.settle_observed
@@ -1270,7 +1261,6 @@ impl PiRpcRuntime {
     }
 
     fn publish(&self, session: &Session, turn: &Turn, event: AgentRuntimeEvent) {
-        // A publisher failure must not leave a turn waiting for settlement.
         let event_type = runtime_event_type(&event);
         let publish = turn.borrow().operation.publish.clone();
         if let Err(report) = publish_contained(&publish, event) {
@@ -1332,7 +1322,6 @@ impl PiRpcRuntime {
                     async move {
                         if let Some(process) = process {
                             let terminated = terminate_pi_process(&process).await;
-                            // The original clears the session a microtask after the exit, on failure too.
                             microtask_hop().await;
                             terminated?;
                         }
@@ -1477,7 +1466,6 @@ impl PiRpcRuntime {
             session: &captured.session,
         };
         let prepared = (request.prepare_delivery)().await;
-        // The original resumes after the preparation in a microtask, on failure too.
         microtask_hop().await;
         prepared?;
         if let Some(rejection) = validate() {

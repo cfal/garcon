@@ -1,5 +1,3 @@
-//! Parsing of ticket queries, shared with `contract/ticket-query.ts`.
-
 use garcon_js::json::{self, Opaque};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -182,7 +180,6 @@ pub fn ticket_query_params(params: &str) -> Result<Opaque, TicketValidationError
                 {
                     return ticket_invalid("Invalid numeric query parameter.");
                 }
-                // A decimal too large for a JavaScript number becomes null at the JSON boundary.
                 json!(text.parse::<f64>().unwrap_or(f64::INFINITY))
             }
             "includeClosed" | "ready" | "includeDescription" => match text.as_ref() {
@@ -198,7 +195,6 @@ pub fn ticket_query_params(params: &str) -> Result<Opaque, TicketValidationError
     Ok(Value::Object(raw).into())
 }
 
-/// Encodes a typed ticket query in its serialized field order.
 pub fn ticket_search_params(query: &impl Serialize) -> Result<String, serde_json::Error> {
     let query = serde_json::to_value(query)?;
     let mut params = form_urlencoded::Serializer::new(String::new());

@@ -1,5 +1,3 @@
-//! Discovers OpenCode models and resolves their thinking variants.
-
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -32,7 +30,6 @@ use crate::logging::log_fields;
 const DEFAULT_CACHE_TTL_MS: f64 = 5.0 * 60_000.0;
 const DEFAULT_DISCOVERY_TIMEOUT_MS: f64 = 10_000.0;
 
-/// The runtime availability that model discovery consults and reports to.
 #[async_trait(?Send)]
 pub trait OpenCodeModelDiscoveryHost {
     async fn is_available(&self) -> bool;
@@ -47,8 +44,6 @@ pub struct OpenCodeModelDiscoveryOptions {
     pub discovery_timeout_ms: Option<f64>,
     pub logger: Rc<dyn AgentLogger>,
     pub endpoint: Rc<OpenCodeEndpointCoordinator>,
-    /// Held weakly because the host owns the discovery; without a host no
-    /// models are available.
     pub host: Weak<dyn OpenCodeModelDiscoveryHost>,
     pub clock: Rc<dyn Clock>,
 }
@@ -110,8 +105,6 @@ impl OpenCodeModelDiscovery {
                 .boxed_local()
                 .shared();
             self.pending.replace(Some(pending.clone()));
-            // Armed before the spawn, so a discovery task dropped or unwinding
-            // before it settles still lets a later caller discover again.
             let release = defer({
                 let discovery = self.clone();
                 move || {
@@ -208,8 +201,6 @@ impl OpenCodeModelDiscovery {
                 None,
             )
             .await;
-        // The generation the lease ran against, or the current one when no
-        // lease was granted; absent only once the host is gone.
         let generation = generation.get().or_else(|| self.instance_generation());
         match result {
             Ok(models) => {

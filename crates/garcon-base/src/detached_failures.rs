@@ -1,8 +1,3 @@
-//! Reports failures from explicitly detached work without stopping the server.
-//!
-//! Work that nothing awaits supplies its terminal error here, since no caller
-//! is left to receive it.
-
 use std::cell::Cell;
 use std::rc::Rc;
 

@@ -70,8 +70,6 @@ type SnippetInvocation =
 			readonly argumentsInput: SnippetArgumentsInput;
 	  };
 
-// Coordinates palette and slash-command snippet expansion for immediate composers,
-// applying a best-effort local fast path when eligible and falling back to server expansion otherwise.
 export class ComposerSnippetController<Prepared> {
 	readonly #expansion = new SnippetExpansionController();
 
@@ -103,7 +101,6 @@ export class ComposerSnippetController<Prepared> {
 			range,
 		});
 		if (result === 'inserted') palette.complete();
-		// Keep the arguments dialog open only when an arguments-bearing snippet fails so the user can edit inputs.
 		else if (
 			result !== 'failed' ||
 			snippet.source !== 'snippet' ||

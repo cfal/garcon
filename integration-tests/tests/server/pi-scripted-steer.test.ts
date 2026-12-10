@@ -125,7 +125,6 @@ describe('scripted Pi steering', () => {
     const bootstrapReply = marker('BATCH_BOOTSTRAP_REPLY');
     const firstPrompt = marker('BATCH_FIRST_PROMPT');
     const firstReply = marker('BATCH_FIRST_REPLY');
-    // Either request can win admission; the trace normalizes these distinct inputs alike.
     const firstSteer = crypto.randomUUID();
     const secondSteer = crypto.randomUUID();
     const steeredReply = marker('BATCH_STEERED_REPLY');

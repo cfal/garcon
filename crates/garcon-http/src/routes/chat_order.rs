@@ -1,5 +1,3 @@
-//! Orders chats through the durable settings owner.
-
 use std::{future::Future, rc::Rc};
 
 use garcon_base::{KeyedLock, event_loop::spawn_started};
@@ -120,7 +118,6 @@ impl ChatOrderRoutes {
                 None,
             ));
         };
-        // Keeps the chat lock through the settings write if the requester disconnects.
         let pending = self.pending.clone();
         let toggle = async move {
             self.chat_mutation_lock

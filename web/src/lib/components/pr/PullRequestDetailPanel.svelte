@@ -16,7 +16,6 @@
 		controller: PullRequestsStore;
 		currentTime: Date;
 		onOpenChat: (chatId: string) => void;
-		// Absent in narrow layouts, where the back link closes the detail.
 		onClose?: () => void;
 	}
 
@@ -34,7 +33,6 @@
 		{ id: 'checks', label: m.pull_request_tab_checks },
 	];
 
-	// Arrow keys move between tabs, as the tab pattern expects.
 	function handleTabKeydown(event: KeyboardEvent, index: number): void {
 		if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
 		event.preventDefault();

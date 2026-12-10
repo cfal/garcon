@@ -1,10 +1,5 @@
 #!/usr/bin/env bun
 
-// Smoke-tests a packaged Rust bundle with Bun absent from PATH: the bundle's checksums, the
-// controller serving its own web build with its managed Local worker ready, the CLI against
-// that controller, and the controller and executor processes through
-// scripts/smoke-rust-processes.js.
-
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
@@ -96,7 +91,6 @@ async function smokeControllerAndCli(env) {
       { env, cwd: root, stdout: 'pipe', stderr: 'pipe' });
     assert.equal(cli.exitCode, 0, cli.stderr.toString());
     const { executors } = JSON.parse(cli.stdout.toString());
-    // The controller runs the bundle's garcon-executor as its managed Local worker.
     const local = executors.find((executor) => executor.id === 'local');
     assert.equal(local?.availability, 'ready', cli.stdout.toString());
     console.log(`garcon-controller served ${assetPath} from the bundle with its managed Local worker ready, and garcon-cli listed its executors, without bun on PATH.`);

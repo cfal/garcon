@@ -155,8 +155,6 @@ async fn fixture_with_registry(
     chat.entry.pending_preamble_boundary =
         matches!(scenario, "boundary" | "slash" | "repair" | "literal").then(boundary);
     chats.add_chat(chat).unwrap();
-    // Registered input reads its transcript synchronously under a writer pin
-    // its caller holds, as the queue drainer does, also when no view exists.
     let pin = store.pin_chat_for_test(CHAT).await.unwrap();
     if scenario != "missing-view" {
         store

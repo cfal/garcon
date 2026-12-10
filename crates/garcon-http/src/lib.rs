@@ -1,5 +1,3 @@
-//! The controller's HTTP and WebSocket surface.
-
 pub mod app_title;
 mod asset_cache;
 mod auth_body;

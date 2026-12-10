@@ -4,7 +4,6 @@ use garcon_interface::host::AgentLogger;
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
 
-/// A configured log level. `Silent` logs nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LogLevel {
     Debug,
@@ -14,7 +13,6 @@ pub enum LogLevel {
     Silent,
 }
 
-/// A method that logs. `Silent` is a level only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LogMethod {
     Debug,
@@ -64,8 +62,6 @@ impl fmt::Display for LogLevel {
 
 const DEFAULT_LOG_LEVEL: LogLevel = LogLevel::Info;
 
-/// The level `GARCON_LOG_LEVEL` names, from its raw value: trimmed, in lower
-/// case, and `info` when it is empty or names no level.
 pub fn configured_level(raw: Option<&str>) -> LogLevel {
     let Some(raw) = raw else {
         return DEFAULT_LOG_LEVEL;
@@ -84,21 +80,16 @@ fn should_log(method: LogMethod, configured: LogLevel) -> bool {
     method.rank() >= configured.rank()
 }
 
-/// Writes log lines where they go.
 pub trait Sink {
-    /// Writes one line of `method`, already prefixed.
     fn write(&self, method: LogMethod, line: &str);
 }
 
-/// The standard stream a line is written to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stream {
     Stdout,
     Stderr,
 }
 
-/// Where the console writes `method`: `debug` and `info` to stdout, `warn`
-/// and `error` to stderr.
 fn stream_of(method: LogMethod) -> Stream {
     match method {
         LogMethod::Debug | LogMethod::Info => Stream::Stdout,
@@ -106,7 +97,6 @@ fn stream_of(method: LogMethod) -> Stream {
     }
 }
 
-/// The console, as `console[method]` writes.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Console;
 
@@ -125,9 +115,6 @@ impl<T: Sink + ?Sized> Sink for &'_ T {
     }
 }
 
-/// Logs through `debug`, `info`, `warn`, and `error`. The original takes any
-/// number of arguments and lets the console inspect them; a port passes the
-/// line it wants written.
 pub trait Logger {
     fn debug(&self, message: &str);
     fn info(&self, message: &str);
@@ -135,7 +122,6 @@ pub trait Logger {
     fn error(&self, message: &str);
 }
 
-/// A logger with a scope and the level it was created at.
 #[derive(Debug, Clone)]
 pub struct ScopedLogger<S: Sink = Console> {
     prefix: String,
@@ -143,10 +129,8 @@ pub struct ScopedLogger<S: Sink = Console> {
     sink: S,
 }
 
-/// The environment variable that names the log level.
 pub const LOG_LEVEL_VARIABLE: &str = "GARCON_LOG_LEVEL";
 
-/// Creates the logger of a scope at the level `GARCON_LOG_LEVEL` names.
 pub fn create_logger(scope: &str) -> ScopedLogger {
     let raw = std::env::var(LOG_LEVEL_VARIABLE).ok();
     ScopedLogger::with_sink(scope, configured_level(raw.as_deref()), Console)
@@ -160,7 +144,6 @@ struct AgentLoggerAdapter<S: Sink>(ScopedLogger<S>);
 
 pub(crate) type AgentLogFields = IndexMap<String, Opaque>;
 
-/// Writes fields after the message as JSON, as an agent logger writes them.
 pub(crate) fn line_with_fields(message: &str, fields: &AgentLogFields) -> String {
     match serde_json::to_string(fields) {
         Ok(fields) => format!("{message} {fields}"),
@@ -196,7 +179,6 @@ impl<S: Sink> AgentLogger for AgentLoggerAdapter<S> {
 }
 
 impl<S: Sink> ScopedLogger<S> {
-    /// Creates the logger of a scope at a level, writing to `sink`.
     pub fn with_sink(scope: &str, level: LogLevel, sink: S) -> ScopedLogger<S> {
         ScopedLogger {
             prefix: format!("[{scope}]"),
@@ -256,7 +238,6 @@ mod tests {
 
     use super::*;
 
-    /// Stands in for the console methods a test replaces.
     #[derive(Debug, Default)]
     struct RecordedConsole {
         lines: RefCell<Vec<(LogMethod, String)>>,
@@ -332,9 +313,6 @@ mod tests {
 
     #[test]
     fn captures_the_configured_level_when_the_logger_is_created() {
-        // The level is read when the logger is created. A later value of the
-        // environment does not reach a logger that exists already, so the
-        // logger keeps the level a first read gave it.
         let console = RecordedConsole::default();
         let first_read = configured_level(Some("warn"));
         let logger = ScopedLogger::with_sink("stable-level", first_read, &console);
@@ -408,8 +386,6 @@ mod tests {
         assert_eq!(console.written(LogMethod::Error), ["[test] failed"]);
     }
 
-    // Reading the variable itself is not exercised here: changing the
-    // process environment is not safe beside tests that run at the same time.
     #[test]
     fn reads_the_level_from_the_log_level_variable() {
         assert_eq!(LOG_LEVEL_VARIABLE, "GARCON_LOG_LEVEL");

@@ -178,7 +178,6 @@ async fn does_not_quarantine_state_after_non_enoent_read_failures() {
 async fn quarantines_state_that_is_not_json_without_logging_or_keeping_its_content() {
     const CHILD: &str = "GARCON_TEST_JSON_LOG_REDACTION_CHILD";
     const SENTINEL: &str = "SYNTHETIC_SENTINEL";
-    // Captures the actual console without changing the process environment.
     if std::env::var_os(CHILD).is_none() {
         let output = Command::new(std::env::current_exe().unwrap())
             .args([

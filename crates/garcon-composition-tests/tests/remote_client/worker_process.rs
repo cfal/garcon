@@ -1,5 +1,3 @@
-//! Process tests for worker shutdown and executor identity changes.
-
 use std::{
     cell::RefCell, os::unix::process::ExitStatusExt, path::Path, process::Stdio, rc::Rc,
     time::Duration,

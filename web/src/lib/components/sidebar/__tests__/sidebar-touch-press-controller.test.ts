@@ -107,7 +107,6 @@ describe('sidebar touch press', () => {
 			expect(onFinish).not.toHaveBeenCalled();
 			expect(clickRow(row)).toBe(false);
 
-			// An immediate follow-up tap is a new touch whose click must land.
 			row.dispatchEvent(touch('touchstart', 0));
 			window.dispatchEvent(touch('touchend', 0));
 			expect(clickRow(row)).toBe(true);
@@ -194,7 +193,6 @@ describe('sidebar touch press', () => {
 			expect(onSelect).toHaveBeenCalledExactlyOnceWith('one');
 			expect(onActivate).not.toHaveBeenCalled();
 
-			// Scrolling stays native after selection, and the trailing click is swallowed.
 			expect(window.dispatchEvent(touch('touchmove', 40))).toBe(true);
 			expect(window.dispatchEvent(touch('touchend', 40))).toBe(false);
 			expect(clickRow(row)).toBe(false);

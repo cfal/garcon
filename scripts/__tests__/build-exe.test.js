@@ -185,8 +185,6 @@ grep -q '^test result: ok\. 10 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/code-
 `,
 };
 
-// Every Rust Parity test command runs on ci-test except the Code Mode stack
-// tests, whose production stack budgets differ when debug assertions are on.
 function expectParityTestProfiles(steps) {
   const build = steps.findIndex(step => step.run === 'cargo build --locked --release --workspace');
   expect(build).toBeGreaterThanOrEqual(0);

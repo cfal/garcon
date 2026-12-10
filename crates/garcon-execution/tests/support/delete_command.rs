@@ -239,7 +239,6 @@ async fn deletion_panics_roll_back_a_surviving_chat_but_not_a_removed_one() {
             .await
             .unwrap();
             let request = || parse_delete_chat_command_request(&json!({"chatId":CHAT})).unwrap();
-            // Before the journal commits, a contained or escaping panic rolls back the chat.
             for site in ["execution.deletion.journal", "execution.deletion.retired"] {
                 let deleted = {
                     let _fault = test_fault::arm_once(site);
@@ -290,7 +289,6 @@ async fn deletion_panics_roll_back_a_surviving_chat_but_not_a_removed_one() {
                 step("execution owners", queue.wait_for_execution_owners()).await;
             }
 
-            // After the journal removes the chat, a panic leaves cleanup to the journal.
             let deleted = {
                 let _fault = test_fault::arm_once("execution.deletion.settle");
                 step(
@@ -363,7 +361,6 @@ async fn a_retried_deletion_keeps_its_fence_after_a_rolled_back_one() {
                 .await;
                 assert!(deleted.is_err());
             }
-            // A retried deletion sets its fence before the rolled-back one's tail runs.
             ledger.begin_chat_deletion(CHAT);
             for _ in 0..3 {
                 tokio::task::yield_now().await;

@@ -2,7 +2,6 @@ import { Extension, type JSONContent } from '@tiptap/core';
 import { Plugin, TextSelection } from '@tiptap/pm/state';
 import { MAX_COMPOSER_MARKDOWN_LENGTH } from './composer-markdown-limits.js';
 
-/** Converts a completed table header and delimiter without reparsing the surrounding draft. */
 export function composerMarkdownTableInput(parse: (source: string) => JSONContent) {
 	return Extension.create({
 		name: 'composerMarkdownTableInput',
@@ -27,7 +26,6 @@ export function composerMarkdownTableInput(parse: (source: string) => JSONConten
 							const header = lines.at(-2);
 							if (!header?.includes('|') || !/^\s*\|?\s*:?-+:?\s*\|/.test(delimiter)) return false;
 							const start = source.length - delimiter.length - header.length - 1;
-							// Existing inline formatting and resources remain owned by their document nodes.
 							let plain = true;
 							paragraph.nodesBetween(start, paragraph.content.size, (node) => {
 								if (node.marks.length || (!node.isText && node.type.name !== 'hardBreak'))

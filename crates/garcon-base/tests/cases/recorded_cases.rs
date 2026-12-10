@@ -1,11 +1,8 @@
-//! Edit tests/cases/<module>/cases.jsonl directly.
-
 use garcon_base::domain_error::transcript_unavailable_message;
 use garcon_cases::{CaseError, Stats, replay};
 use serde_json::{Value, json};
 
 fn assert_all_match(module: &str, stats: Stats) {
-    // A wildcard would let the port return anything for that case.
     assert_eq!(
         stats.with_wildcards, 0,
         "{module}: the recording has wildcards"

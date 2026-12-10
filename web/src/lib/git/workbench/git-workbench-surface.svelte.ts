@@ -130,8 +130,6 @@ export class GitWorkbenchSurfaceController implements PortableSingletonControlle
 				{ refresh: false },
 			);
 			this.repository.resetForProject(target, { deferMetadata: true });
-			// A retained same-path document must not carry the previous surface
-			// identity's open composer or line selection into the new identity.
 			this.workbench.resetReviewInteraction();
 			const retainedTarget = target && targetKey(this.workbench.target) === targetKey(target);
 			await this.workbench.setTarget(target, snapshot?.diffTab ?? 'unstaged');

@@ -95,7 +95,6 @@ export class ApiProvidersStore {
 		} catch (error) {
 			this.error = error instanceof Error ? error.message : String(error);
 		} finally {
-			// Even a failed response may follow a durable mutation.
 			const error = this.error;
 			this.invalidate();
 			await this.refresh();

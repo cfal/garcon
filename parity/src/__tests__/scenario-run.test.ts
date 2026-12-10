@@ -10,9 +10,6 @@ import { isObject, type Json } from '../wildcard.js';
 const repoRoot = resolve(import.meta.dir, '../../..');
 const probe = { label: 'probe', command: [process.execPath, resolve(import.meta.dir, 'fixtures/probe-server.ts')] };
 
-// Steps whose responses hold a value a later step names, days relative to the
-// clock, a body too large to record, and a value that differs from one start
-// to the next.
 const scenario: Scenario = {
   name: 'probe',
   description: 'Exercises the placeholders, the days, the large body, and the shaped wildcard.',
@@ -32,7 +29,6 @@ async function recording(): Promise<Golden> {
   return mergeRuns(scenario, await runScenario(repoRoot, probe, scenario), await runScenario(repoRoot, probe, scenario));
 }
 
-// A case's recorded expectation, which has the shape of a capture.
 function recorded(golden: Golden, name: string): { status: number; request: { path: string }; body: { value?: Json; kind: string } } {
   return golden.cases.find((entry) => entry.name === name)!.expected as unknown as ReturnType<typeof recorded>;
 }
@@ -69,14 +65,11 @@ describe('a scenario run against the stand-in controller', () => {
   test('a later step names a value of an earlier response, and later responses repeat it', async () => {
     const golden = await recording();
     const create = golden.cases.find((entry) => entry.name === 'create')!;
-    // The response that gave the value shows it under the case's first UUID number.
     expect(create.expected).toMatchObject({ body: { value: { id: '{{uuid1}}', name: 'one' } } });
     expect(create.noise).toEqual([]);
-    // The recorded request is the template, and the response shows the value under the placeholder.
     expect(recorded(golden, 'rename').request.path).toBe('/api/v1/things/{{create.body.id}}');
     expect(recorded(golden, 'rename').body.value).toEqual({ id: '{{create.body.id}}', name: '{{create.body.id}}' });
     expect(recorded(golden, 'list').body.value).toEqual({ items: [{ id: '{{create.body.id}}' }], proof: '[..hex:64]' });
-    // The proof differs per start, in one alphabet and of one length.
     expect(golden.cases.find((entry) => entry.name === 'list')!.noise).toEqual(['$.body.value.proof']);
   });
 
@@ -90,7 +83,6 @@ describe('a scenario run against the stand-in controller', () => {
   test('a body too large to record is compared by the digest of its normalized text', async () => {
     const golden = await recording();
     const large = golden.cases.find((entry) => entry.name === 'large')!;
-    // Its port and timestamp differ per start; neither leaves a wildcard.
     expect(large.noise).toEqual([]);
     const normalized = JSON.stringify({ baseUrl: '{{origin}}', createdAt: '{{timestamp}}', text: 'x'.repeat(70_000) });
     expect((large.expected as { body: Json }).body).toEqual({
@@ -115,7 +107,6 @@ describe('a scenario run against the stand-in controller', () => {
     expect(disk.files['config/probe-state.json']).toEqual({
       kind: 'json', mode: '0600', value: { version: 1, things: [['{{create.body.id}}', 'one']] },
     });
-    // The secrets the harness wrote are compared as themselves, wherever the server keeps them.
     expect(disk.files['config/auth.json']).toMatchObject({
       value: { username: 'parity', passwordHash: '{{passwordHash}}', jwtSecret: '{{jwtSecret}}' },
     });
@@ -128,7 +119,6 @@ describe('a scenario run against the stand-in controller', () => {
     ] as const) {
       const planted = { ...probe, command: [...probe.command, flag] };
       const result = compareScenario(golden, await runScenario(repoRoot, planted, scenario), 'probe');
-      // Every answer still matches; only the disk differs, and that fails the replay.
       expect(result.cases.flatMap((entry) => (entry.difference ? [[entry.name, entry.difference] as const] : [])))
         .toEqual([[DISK_SNAPSHOT, difference]]);
       expect(replayPassed([result])).toBe(false);
@@ -152,10 +142,8 @@ describe('a scenario run against the stand-in controller', () => {
       files: Record<string, { value?: { things?: Json } }>;
     }).files;
     expect(disk('restart')['config/probe-state.json']?.value?.things).toEqual([['{{create.body.id}}', 'one']]);
-    // The new process loaded what the stopped one saved: the thing is still there to rename and to list.
     expect(recorded(golden, 'rename')).toMatchObject({ status: 200, body: { value: { id: '{{create.body.id}}', name: 'renamed' } } });
     expect(recorded(golden, 'list').body.value).toEqual({ items: [{ id: '{{create.body.id}}' }], proof: '[..hex:64]' });
-    // A build that loses the save answers alike until the readback after the restart.
     const lost = { ...probe, command: [...probe.command, '--lose-disk-write'] };
     const result = compareScenario(golden, await runScenario(repoRoot, lost, restarted), restarted.name);
     expect(result.cases.flatMap((entry) => (entry.difference ? [[entry.name, entry.difference?.path, entry.difference?.kind] as const] : [])))
@@ -179,7 +167,6 @@ describe('a scenario run against the stand-in controller', () => {
       ],
     };
     const golden = mergeRuns(disabled, await runScenario(repoRoot, probe, disabled), await runScenario(repoRoot, probe, disabled));
-    // Every request counts as authenticated, and the sign-in route refuses.
     expect(recorded(golden, 'status').body.value).toEqual({ needsSetup: false, isAuthenticated: true, authDisabled: true });
     expect(recorded(golden, 'login').status).toBe(403);
     expect(recorded(golden, 'login').body.value).toMatchObject({ errorCode: 'AUTH_CHANGE_FORBIDDEN' });

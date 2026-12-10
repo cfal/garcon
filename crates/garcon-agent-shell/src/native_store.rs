@@ -1,5 +1,3 @@
-//! The native SQLite store of shell sessions.
-
 use std::{cell::RefCell, collections::HashMap, io, rc::Rc, sync::Arc};
 
 use futures::{StreamExt, stream};
@@ -56,7 +54,6 @@ impl ShellNativeStore {
             .directory
             .get_or_try_init(|| async {
                 let directory = self.storage.directory("sessions-v1").await?;
-                // Scoped storage may create the whole hierarchy; persist every ancestor entry.
                 let mut current = directory.clone();
                 loop {
                     persist_directory(&current).await?;
@@ -146,7 +143,6 @@ impl ShellNativeStore {
         let (id, owner) = (session_id.to_owned(), chat_id.to_owned());
         let directory = self.directory().await?;
         let opened = Database::open(path.clone(), guard.clone(), move |db| {
-            // EXTRA syncs the directory after each DELETE-journal commit.
             db.execute_batch("PRAGMA journal_mode = DELETE; PRAGMA synchronous = EXTRA;")?;
             db.execute_batch(SCHEMA)?;
             db.execute("INSERT INTO session VALUES (1, ?, ?)", params![id, owner])?;
@@ -241,17 +237,13 @@ async fn persist_directory(path: &str) -> ExecutorResult<()> {
     sync_directory(path).await.map_err(Into::into)
 }
 
-/// Fault injection for the store, standing in for the original's spies on the
-/// prototype and on `syncDirectory`.
 #[cfg(test)]
 pub mod testing {
     use std::{cell::RefCell, rc::Rc};
 
     use super::NativeLog;
 
-    /// Runs each time a native log is created or reopened, before it is returned.
     pub type AfterOpen = Rc<dyn Fn(&NativeLog)>;
-    /// Replaces the fsync of one directory of the storage hierarchy.
     pub type DirectorySync = Rc<dyn Fn(&str) -> Result<(), String>>;
 
     thread_local! {
@@ -328,8 +320,6 @@ impl NativeLog {
         &self,
         message: &CommandResultMessage,
     ) -> ExecutorResult<()> {
-        // The Shell execution outcome literal stores cwd before capture. Recovery
-        // and the normalized chat message retain their own field order.
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct ProcessOutcome<'a> {
@@ -431,15 +421,12 @@ impl NativeLog {
         Ok(())
     }
 
-    /// Runs SQL against the native log's database, as the original's tests do
-    /// through a second connection.
     #[cfg(test)]
     pub fn execute_batch(&self, sql: &str) -> rusqlite::Result<()> {
         let sql = sql.to_owned();
         self.db.query_for_test(move |db| db.execute_batch(&sql))
     }
 
-    /// Reads the durability the log was opened with.
     #[cfg(test)]
     pub fn synchronous(&self) -> rusqlite::Result<i64> {
         self.db

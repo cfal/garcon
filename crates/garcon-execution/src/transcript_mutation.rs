@@ -1,6 +1,3 @@
-//! Controller adapters for ledger Clear and Reload. Both use the same
-//! adoption service, chat lock, and registry-owned producer when composed.
-
 use std::{future::ready, rc::Rc};
 
 use futures::future::LocalBoxFuture;

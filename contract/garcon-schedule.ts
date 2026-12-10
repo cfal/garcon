@@ -82,11 +82,8 @@ export function parseGarconScheduleAction(content: string): { readonly body: str
   return body === null ? null : { body: normalizeGarconCommandBody(body) };
 }
 
-// Names a scheduled prompt by the first line of its text, or of its schedule action's
-// body, bounded for display and for the run log. Empty only for an action without a body.
 export function scheduledPromptLabel(prompt: string): string {
   const text = parseGarconScheduleAction(prompt)?.body ?? prompt;
   const firstLine = text.split(/\r?\n/, 1)[0]?.trim() ?? '';
-  // Drops a surrogate half left dangling by the length bound.
   return firstLine.slice(0, SCHEDULED_PROMPT_LABEL_MAX_LENGTH).replace(/[\uD800-\uDBFF]$/, '');
 }

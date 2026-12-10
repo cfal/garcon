@@ -49,7 +49,6 @@ async function environmentFor(
         ...environment,
         extraDiagnostics: () => ({ codexModelIssues: environment.model.issues() }),
       },
-      // Runs synthetic shell barriers independently of host sandbox support.
       startRequest: (input) => ({ ...liveCodexStartRequest({ ...input, permissionMode: 'bypassPermissions' }), model }),
       script: (reply) => environment.model.scriptTurn(async (request) => {
         const output = await reply(request.lastUserText);
@@ -158,7 +157,6 @@ describe('scripted provider agent commands', () => {
           };
           const accepted = await childOutcome(fixture, source, 'accepted', cursor);
           await child.received;
-          // The outcome notice precedes delivery, including the remote steer round trip.
           if (pi) await waitForCommandDeliveryCount(fixture, 1);
           await nativePersistence(garconCommandResultContent(accepted));
           await writeFile(paths[0]!, 'release', 'utf8');
@@ -190,10 +188,6 @@ describe('scripted provider agent commands', () => {
   }
 
   for (const agent of ['claude', 'codex']) {
-    // Codex can acknowledge terminal-adjacent steering after its final pending-input check,
-    // then persist the input during finalization without sampling it. Command turns hold a tool
-    // until admission is delivered; admission responses wait for child completion.
-    // Tracks https://github.com/openai/codex/issues/15842; candidate fix: https://github.com/openai/codex/pull/30341.
     test(`${agent} reports exact snapshot-child results and repairs a malformed resume with literal prompts through its real binary`, async () => {
       const gates: string[] = [];
       const environment = await environmentFor(agent, { commandGate: agent === 'codex' ? (output) => {
@@ -363,11 +357,9 @@ describe('scripted provider agent commands', () => {
             const active = await fixture.client.startChat(start);
             if (claudeCommandEnd) {
               await childOutcome(fixture, source, 'accepted', cursor);
-              // The notice precedes capture and delivery of the steer, including over the executor link.
               await waitForCommandDeliveryCount(fixture, 1);
               claudeCommandEnd.resolve();
             } else if (commandGate) {
-              // Keep the source turn steerable until the private result has been delivered.
               await waitForCommandDeliveryCount(fixture, 1);
               await writeFile(commandGate, 'release', 'utf8');
             }
@@ -395,7 +387,6 @@ describe('scripted provider agent commands', () => {
             expect(outcome).toMatchObject({ status: createsChild ? 'accepted' : 'created' });
             if (outcome?.type !== 'agent-start-outcome' && outcome?.type !== 'agent-schedule-outcome') throw new Error('Missing typed outcome');
             const result = garconCommandResultContent(outcome);
-            // Claude can attach an active steer to a tool result instead of a top-level user block.
             const deliveries = received.map(({ fullInput }) => fullInput).filter((input) =>
               claudeCommandEnd || (agent === 'claude' && holdScheduleTurn)
               ? input.includes(result)
@@ -453,7 +444,6 @@ describe('scripted provider agent commands', () => {
     }
   }
 
-  // The schedule save barrier relies on Linux dynamic loading.
   (process.platform === SERVER_TITLE_PLATFORM_LIMITS[PI_SCHEDULE_RESULT_TITLE].platform ? test : test.skip)(
     PI_SCHEDULE_RESULT_TITLE, witnessPiScheduleResult, 120_000,
   );

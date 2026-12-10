@@ -1,5 +1,3 @@
-//! Resolves endpoint metadata. Credential release remains an access-policy operation.
-
 use std::rc::Rc;
 
 use garcon_base::{
@@ -127,7 +125,6 @@ pub struct ApiProviderEndpointResolver {
 }
 
 impl ApiProviderEndpointResolver {
-    /// The callback receives the agent ID and the effective executor ID.
     pub fn new(
         access: Rc<ApiProviderAccess>,
         supported_protocols: SupportedEndpointProtocols,

@@ -1,5 +1,3 @@
-//! Routes compaction parts to the turn whose compaction produced them.
-
 use std::error::Error;
 
 use garcon_contract::chat_types::{CompactionMessage, CompactionTrigger};
@@ -52,8 +50,6 @@ pub struct OpenCodeCompactionPartRouteInput<'a> {
     pub session_id: &'a str,
 }
 
-// Classifies the compaction control part of an event so it is adopted by the
-// turn that owns it, or dropped once with a fixed warning.
 pub fn adopt_open_code_compaction_part_route(
     input: OpenCodeCompactionPartRouteInput<'_>,
 ) -> Option<Route> {
@@ -75,8 +71,6 @@ pub fn adopt_open_code_compaction_part_route(
     if session.borrow().status != SessionStatus::Running {
         return drop(OpenCodeCompactionPartDropCode::SessionNotRunning);
     }
-    // A manual compaction control part is the compaction turn's own source message:
-    // adopting it supplies the provider identity the summarize route never returns.
     let manual_source = {
         let turn = turn.borrow();
         is_truthy(part) && part["auto"].as_bool() != Some(true) && turn.compaction
@@ -167,7 +161,6 @@ fn drop_compaction_part(
     None
 }
 
-// A string property as a log field writes it, and `null` for any other value.
 fn string_or_null(value: &Value) -> Value {
     value
         .as_str()
@@ -177,13 +170,9 @@ fn string_or_null(value: &Value) -> Value {
 #[derive(Debug, Clone, PartialEq)]
 pub struct OpenCodeCompactionBoundary {
     pub row: CompactionMessage,
-    // Manual boundaries retain their reload-stable point-fork anchor. Automatic
-    // boundaries use the same live anchor but are intentionally absent after Reload.
     pub summary_message_id: String,
 }
 
-// Classifies every internal compaction event so control parts, summary parts,
-// and the successful boundary all stay out of the ordinary message converter.
 pub fn compaction_event_trigger(
     event: &SseEvent,
     turn: &OpenCodeTurnContext,
@@ -205,8 +194,6 @@ pub fn compaction_event_trigger(
     .then_some(CompactionTrigger::Auto)
 }
 
-// Only a summary assistant that finished successfully replaced prior context.
-// Summary text and control parts stay internal to the native session.
 pub fn compaction_boundary_row(
     event: &SseEvent,
     trigger: CompactionTrigger,
@@ -229,7 +216,6 @@ pub fn compaction_boundary_row(
     if !completed.is_number() {
         return Ok(None);
     }
-    // INFALLIBLE: a JSON number has a double.
     let completed = garcon_js::json::as_number(completed).expect("a JSON number");
     let timestamp =
         to_iso_string(completed as i64).map_err(|_| error("RangeError", "Invalid Date"))?;

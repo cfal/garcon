@@ -32,7 +32,6 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
     if (!environment) throw new Error('Scripted Antigravity environment was not initialized.');
     const { model } = environment;
     const firstPrompt = 'Synthetic batch prompt.';
-    // Either request may win the lock; the trace treats the test-only IDs alike.
     const firstSteer = crypto.randomUUID();
     const secondSteer = crypto.randomUUID();
     const steeredReply = 'Synthetic steered reply.';
@@ -159,15 +158,12 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
     }).finally(() => { held.release(); model.reset(); });
   }, 120_000);
 
-  // agy refuses a prompt while it waits for an answer, so the steer waits in
-  // the queue and reaches the same turn once the command is approved.
   test('holds a steer while a command awaits approval and delivers it into the same turn', async () => {
     if (!environment) throw new Error('Scripted Antigravity environment was not initialized.');
     const { model } = environment;
     const prompt = marker('APPROVAL_PROMPT');
     const steer = marker('APPROVAL_STEER');
     const steeredReply = marker('APPROVAL_STEERED_REPLY');
-    // The command waits for the barrier, so the steer arrives while the tool runs.
     const command = 'while [ ! -f steer-delivered ]; do sleep 0.05; done; echo ran';
     const requestCursor = model.markRequests();
     const held = model.scriptHeldTurn([geminiFunctionCall('approval-command', 'run_command', {

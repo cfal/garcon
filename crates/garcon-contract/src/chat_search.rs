@@ -1,6 +1,3 @@
-//! Chat search queries, requests, results, and limits, and transcript search
-//! status and rebuild responses, shared with `contract/chat-search.ts`.
-
 use std::collections::{HashSet, VecDeque};
 
 use garcon_js::{
@@ -610,7 +607,6 @@ fn parse_coerced_name<T>(
             return parse_coerced_name(item, array, parse)
                 .map(|item| item.map(|name| array([Box::new(name)])));
         }
-        // Only a singleton can stringify to a valid name, but any element can throw.
         for item in items {
             parse_coerced_name(item, array, parse)?;
         }

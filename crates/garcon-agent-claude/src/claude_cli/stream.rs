@@ -1,5 +1,3 @@
-//! Handles control, lifecycle, content and result messages from the CLI stream.
-
 use super::*;
 
 impl ClaudeCli {
@@ -239,7 +237,6 @@ impl ClaudeCli {
             post_tokens: compaction.post_tokens,
         }));
         if let Some(entry_id) = message["uuid"].as_str().filter(|id| !id.is_empty()) {
-            // The summary UUID and ordinal also identify the imported native row.
             attach_native_message_source(
                 &mut row,
                 Some(NativeMessageSourceInput {
@@ -252,8 +249,6 @@ impl ClaudeCli {
         self.publisher.messages(&session.id, &turn, vec![row]);
     }
 
-    // A conversation reset does not change Garcon's native binding.
-    // https://github.com/anthropics/claude-agent-sdk-python/blob/a8b1e285/src/claude_agent_sdk/types.py#L1417-L1440
     fn handle_conversation_reset(
         self: &Rc<Self>,
         session: &Rc<ClaudeRunningSession>,

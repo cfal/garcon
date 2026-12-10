@@ -21,10 +21,6 @@ import {
   type ScriptedOpenCodeTestEnvironment,
 } from '../../support/scripted-opencode.js';
 
-// Thinking effort rides as a per-model OpenCode variant: the server derives
-// low/medium/high variants for a reasoning-capable model, Garcon resolves the
-// requested mode against the declared set, and the provider SDK lowers the
-// selected variant onto the Chat Completions body as reasoning_effort.
 let environment: ScriptedOpenCodeTestEnvironment | undefined;
 
 const describeOnLinux = process.platform === 'linux' ? describe : describe.skip;
@@ -145,8 +141,6 @@ describeOnLinux('scripted OpenCode thinking effort', () => {
     }, withScriptedOpenCode());
   }, 120_000);
 
-  // Configured options replace generated variants before explicit variant overrides apply.
-  // https://github.com/anomalyco/opencode/blob/e3c4eb242585dcd77be1a867391b7c25fd47ce52/packages/opencode/src/provider/provider.ts#L1619-L1631
   const configuredReasoningCases: {
     name: string;
     modelConfig: Record<string, unknown>;
@@ -176,8 +170,6 @@ describeOnLinux('scripted OpenCode thinking effort', () => {
     },
     {
       name: 'selects the explicit none variant generated from a native null effort',
-      // The native config accepts null even though the generated SDK declares string[].
-      // https://github.com/anomalyco/opencode/blob/e3c4eb242585dcd77be1a867391b7c25fd47ce52/packages/core/src/v1/config/provider.ts#L13-L15
       modelConfig: { reasoning_options: [{ type: 'effort', values: [null, 'low'] }] },
       thinkingMode: 'none',
       reasoningEffort: 'none',
@@ -192,7 +184,6 @@ describeOnLinux('scripted OpenCode thinking effort', () => {
 
       await withIntegrationFixture('opencode-effort-configured', async (fixture) => {
         if (scenario.thinkingMode === 'none') {
-          // Default effort avoids discovery to preserve native defaults; declared none needs a warm catalog.
           const catalog = await fixture.client.listAgentCatalog();
           expect(catalog.agents.find((agent) => agent.id === 'opencode')?.models
             .some((model) => model.value === OPENCODE_TEST_REASONING_MODEL)).toBe(true);

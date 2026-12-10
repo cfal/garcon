@@ -1,5 +1,3 @@
-//! Reads the Pi auth status.
-
 use garcon_agents_common::execution::admission::check_signal;
 use garcon_base::errors::is_abort_error;
 use garcon_contract::agent_execution::{AgentAuthSource, AgentAuthStatus};

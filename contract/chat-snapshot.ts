@@ -62,7 +62,6 @@ export interface AvailableChatSnapshotTranscript {
   hasMore: boolean;
 }
 
-// Carries a typed ledger read failure without making the rest of the snapshot unusable.
 export interface UnavailableChatSnapshotTranscript {
   availability: 'unavailable';
   errorCode: string;

@@ -1,6 +1,3 @@
-//! The host an integration receives: scoped storage, logging, environment, and
-//! credential and API provider access.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;

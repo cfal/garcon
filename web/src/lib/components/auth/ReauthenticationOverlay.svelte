@@ -8,7 +8,6 @@
 	let dialog: HTMLDialogElement;
 	onMount(() => {
 		const focused = document.activeElement;
-		// Native modal inertness includes existing portaled dialogs without unmounting them.
 		dialog.showModal();
 		return () => {
 			dialog.close();

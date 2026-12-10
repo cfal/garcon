@@ -13,7 +13,6 @@ fn load() -> Cases {
     from_str(include_str!("../fixtures/unicode-semantics.json")).unwrap()
 }
 
-// The frozen table stores each mask once per consecutive code-point range.
 fn masks(ranges: Vec<(u32, u8)>) -> impl Iterator<Item = (u32, u8)> {
     assert_eq!(ranges.last().unwrap().0, 0x11_0000);
     ranges

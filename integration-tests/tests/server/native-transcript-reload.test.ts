@@ -419,7 +419,6 @@ describe('native transcript reload', () => {
       const result = reloadEvents.find((event) => event.type === 'chat-reloaded');
       const progress = reloadEvents.filter((event): event is ChatReloadProgressMessage =>
         event.type === 'chat-reload-progress' && event.clientRequestId === result?.clientRequestId);
-      // The reload acknowledges at once and names each phase before its result.
       expect(progress.map((event) => event.phase)).toEqual(
         expect.arrayContaining(['preparing', 'reading', 'saving']),
       );

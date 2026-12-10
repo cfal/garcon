@@ -17,7 +17,6 @@ interface NewChatMarkdownOptions {
 	onUnavailable(): void;
 }
 
-/** Binds the shared formatted input lifecycle to one unsent New Chat draft. */
 export class NewChatMarkdownState {
 	readonly ui = new PromptComposerUiState();
 	readonly controller: PromptComposerMarkdownController;

@@ -193,7 +193,6 @@ impl AuthTokens {
         token: Option<&str>,
     ) -> Result<Option<VerifiedAuthClaims>, DomainError> {
         self.verify_current_claims(store, token, async {
-            // The upgrade handler rechecks shutdown after authentication.
             microtask_hop().await;
             store.cached_snapshot()
         })
@@ -240,7 +239,6 @@ impl AuthTokens {
 }
 
 static DURATION: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the fixed pattern matches the ms package's time-span grammar.
     Regex::new(r"(?i-u)^(-?(?:[0-9]+)?\.?[0-9]+) *(milliseconds?|msecs?|ms|seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w|years?|yrs?|y)?$").expect("JWT duration grammar")
 });
 

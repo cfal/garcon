@@ -1,6 +1,3 @@
-//! Preambles: definitions, scopes, chat selections, mutation requests, and
-//! limits, shared with `contract/preambles.ts`.
-
 use std::{collections::HashSet, fmt, sync::LazyLock};
 
 use garcon_js::{
@@ -89,7 +86,6 @@ pub fn same_preamble_boundary(
 pub type PreambleId = String;
 
 static PREAMBLE_ID_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the UUID pattern is a valid regular expression.
     Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
         .expect("preamble ID pattern")
 });

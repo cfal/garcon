@@ -1,5 +1,3 @@
-//! Errors of the Files service.
-
 use std::error::Error;
 
 use garcon_base::domain_error::DomainError;

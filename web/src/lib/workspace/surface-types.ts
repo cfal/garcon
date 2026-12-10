@@ -1,6 +1,5 @@
 export const TERMINAL_LAUNCHER_ID = 'terminal-launcher' as const;
 export const MAX_MOBILE_RETURN_TARGETS = 32;
-// Bounds visible transcript retention and stays within the restore depth and node budgets.
 export const WORKSPACE_WINDOW_RESOURCE_CEILING = 25;
 export const MIN_PARTITION_RATIO = 0.15;
 export const MAX_PARTITION_RATIO = 0.85;
@@ -21,7 +20,6 @@ export const PORTABLE_SINGLETON_KINDS = Object.keys(
 	singletonMetadata,
 ) as readonly PortableSingletonKind[];
 
-// Prefixes keep durable layout identities disjoint from reserved mobile and dialog hosts.
 export type WorkspaceWindowId = `window-${string}`;
 export type WorkspacePartitionId = `partition-${string}`;
 export type WorkspacePartitionDirection = 'horizontal' | 'vertical';
@@ -132,7 +130,6 @@ export interface WorkspaceLayoutReader {
 }
 
 export interface WorkspaceLayoutCommitPort {
-	// Publishes a snapshot already validated by the layout reducer.
 	publish(expectedRevision: number, next: WorkspaceLayoutSnapshot): boolean;
 }
 

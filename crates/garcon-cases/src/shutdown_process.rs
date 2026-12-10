@@ -243,8 +243,6 @@ async fn shutdown(
     }
 }
 
-/// `controller` runs without Local (ADR-030); `controller-with-local` runs its
-/// managed Local worker, which must reap a provider child it started.
 pub async fn assert_signal_shutdown(binary: &str, role: &str) {
     assert!(matches!(
         role,
@@ -258,7 +256,6 @@ pub async fn assert_signal_shutdown(binary: &str, role: &str) {
     .await;
 }
 
-/// A standalone worker that `activate` drives to start a provider child.
 pub async fn assert_worker_signal_shutdown(binary: &str, activate: impl AsyncFn(&Path, &str)) {
     signal_shutdown(binary, "executor", Some(&activate)).await;
 }

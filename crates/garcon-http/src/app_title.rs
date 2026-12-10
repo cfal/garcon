@@ -36,15 +36,12 @@ pub fn resolve_public_app_title(ui: &Value, version: u64) -> PublicAppTitle {
     }
 }
 
-static TITLE_ELEMENT: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the pattern is fixed.
-    Regex::new(r"<title>[^<]*</title>").expect("literal HTML title pattern")
-});
+static TITLE_ELEMENT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"<title>[^<]*</title>").expect("literal HTML title pattern"));
 
 static APPLE_META_TITLE: LazyLock<Regex> = LazyLock::new(|| {
     const S: &str =
         r"[\t-\r \x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]";
-    // INFALLIBLE: the pattern uses the fixed ECMAScript whitespace set.
     Regex::new(&format!(
         r#"<meta{S}+name="apple-mobile-web-app-title"{S}+content="[^"]*"{S}*/?>"#
     ))
@@ -86,7 +83,6 @@ fn head_end(html: &str) -> Option<Range<usize>> {
     Some(start..start + END.len())
 }
 
-// The original passes a replacement string, not a callback, to JS replace.
 fn replace_first(source: &str, range: Range<usize>, replacement: &str) -> String {
     let mut result = String::with_capacity(source.len() + replacement.len());
     let before = &source[..range.start];
@@ -171,6 +167,5 @@ pub fn apply_manifest_title(
     Opaque::from_value(Value::Object(manifest)).serialize(
         &mut serde_json::Serializer::with_formatter(&mut text, formatter),
     )?;
-    // INFALLIBLE: the serializer writes UTF-8.
     Ok(String::from_utf8(text).expect("serde_json writes UTF-8"))
 }

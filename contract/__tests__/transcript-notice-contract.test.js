@@ -42,7 +42,6 @@ describe('preamble selection-changed notice contracts', () => {
     expect(parseTranscriptNoticeDetail(populated)).toEqual(populated);
     expect(isPreambleSelectionChangedNoticeDetail(empty)).toBe(true);
     expect(isPreambleSelectionChangedNoticeDetail(populated)).toBe(true);
-    // Zero entries remain invalid for the application notice.
     expect(isPreambleSelectionChangedNoticeDetail({
       type: 'preamble-application',
       preambles: [],

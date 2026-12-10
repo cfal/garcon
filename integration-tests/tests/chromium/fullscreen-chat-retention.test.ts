@@ -143,7 +143,6 @@ async function openLayout(
     body: "<!doctype html><title>Layout setup</title>",
   }));
   try {
-    // Unloads the app and its pending persistence before replacing its layout.
     await fixture.page.goto(setupUrl);
     await fixture.page.evaluate((layout) => {
       localStorage.setItem("workspace_layout_v2", JSON.stringify(layout));
@@ -262,7 +261,6 @@ test("seeds a replacement layout after outgoing persistence flushes", async () =
     const previousLayout = chatLayout(chatIds.slice(0, 2));
     await fixture.page.addInitScript((layout) => {
       window.addEventListener("pagehide", () => {
-        // Models a pending app-owned write without relying on the debounce timing.
         if (document.scripts.length === 0) return;
         localStorage.setItem("workspace_layout_v2", JSON.stringify(layout));
         sessionStorage.setItem("fixture:outgoing-layout-flushed", "true");

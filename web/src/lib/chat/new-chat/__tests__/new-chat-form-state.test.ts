@@ -1884,7 +1884,6 @@ describe('NewChatFormState preamble selection', () => {
 		formState.validationStatus = 'valid';
 
 		const first = formState.validatePath();
-		// A path change supersedes the in-flight request before it lands.
 		await vi.advanceTimersByTimeAsync(310);
 		formState.projectPath = '/other';
 		const second = formState.validatePath();
@@ -1892,7 +1891,6 @@ describe('NewChatFormState preamble selection', () => {
 		void first;
 		void second;
 
-		// Only the response for the current path was adopted.
 		expect(formState.preambles.preview?.eligiblePreambles.map((entry) => entry.id)).toEqual([
 			ID_A,
 			ID_B,
@@ -1914,7 +1912,6 @@ describe('NewChatFormState preamble selection', () => {
 		await vi.advanceTimersByTimeAsync(320);
 		formState.preambles.resetToDefaults();
 		await vi.advanceTimersByTimeAsync(200);
-		// The stale explicit response is discarded; the defaults preview wins.
 		expect(formState.preambles.choice.mode).toBe('defaults');
 		expect(formState.preambles.orderedIds).toBeUndefined();
 	});

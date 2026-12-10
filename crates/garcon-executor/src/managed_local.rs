@@ -1,8 +1,3 @@
-//! Controller-managed Local mode (ADR-037). The controller spawns this worker,
-//! writes one bootstrap line naming its loopback link to stdin, and holds the
-//! pipe open for the worker's lifetime, so end of input means the controller
-//! is gone.
-
 use std::fs::File;
 use std::io::{self, ErrorKind, Read};
 
@@ -14,7 +9,6 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use url::Host;
 
-/// Bounds the bootstrap line, newline included, before it is parsed.
 pub(crate) const MAX_BOOTSTRAP_BYTES: usize = 4096;
 
 const INVALID_BOOTSTRAP: &str = "Invalid managed-local bootstrap line";
@@ -26,18 +20,13 @@ pub(crate) struct ManagedLocalOptions {
     pub(crate) user_shell: String,
 }
 
-/// The controller's loopback link and the lifetime of the controller process.
 pub(crate) struct ManagedLocalBootstrap {
     pub(crate) url: String,
     pub(crate) secret: String,
-    /// Cancelled when the controller closes stdin or the pipe fails.
     pub(crate) parent_exited: CancellationToken,
 }
 
 impl ManagedLocalBootstrap {
-    /// Reads the bootstrap line from stdin, then watches stdin for the
-    /// controller's exit on a thread of its own. A blocked read on that thread
-    /// never delays runtime shutdown, unlike Tokio's stdin.
     pub(crate) fn read_from_parent() -> ExecutorResult<Self> {
         let mut pipe =
             parent_pipe().map_err(|_| "--managed-local requires the controller's stdin pipe")?;
@@ -60,8 +49,6 @@ impl ManagedLocalBootstrap {
     }
 }
 
-/// Reads stdin without the process-wide buffer, which would keep a copy of
-/// the secret, through a duplicate that provider children do not inherit.
 fn parent_pipe() -> io::Result<File> {
     #[cfg(unix)]
     let pipe = std::os::fd::AsFd::as_fd(&io::stdin()).try_clone_to_owned()?;
@@ -77,7 +64,6 @@ struct BootstrapLine {
     secret: String,
 }
 
-/// Reads one byte at a time so nothing after the newline is consumed.
 fn read_bootstrap(input: &mut impl Read) -> ExecutorResult<(String, String)> {
     let mut line = Vec::with_capacity(MAX_BOOTSTRAP_BYTES);
     let result = read_line(input, &mut line).and_then(|()| parse_bootstrap(&line));
@@ -109,7 +95,6 @@ fn parse_bootstrap(line: &[u8]) -> ExecutorResult<(String, String)> {
         garcon_js::json::from_slice(line).map_err(|_| INVALID_BOOTSTRAP)?;
     let url = loopback_link_url(&url)
         .ok_or("The managed-local bootstrap URL must be a ws: loopback address")?;
-    // The pattern check takes a JSON value; wrapping moves the secret without a copy.
     let secret = Value::String(secret);
     let (true, Value::String(secret)) = (is_executor_secret(&secret), secret) else {
         return Err("The managed-local bootstrap secret is invalid".into());
@@ -117,7 +102,6 @@ fn parse_bootstrap(line: &[u8]) -> ExecutorResult<(String, String)> {
     Ok((url, secret))
 }
 
-/// The controller's Local link never leaves the host and never uses TLS.
 fn loopback_link_url(url: &str) -> Option<String> {
     let url = parse_executor_socket_url(
         url,
@@ -135,7 +119,6 @@ fn loopback_link_url(url: &str) -> Option<String> {
     (url.scheme() == "ws" && loopback).then(|| url.into())
 }
 
-/// Discards anything after the bootstrap line until end of input or a failed read.
 fn wait_for_end_of_input(input: &mut impl Read) {
     let mut discarded = [0; 64];
     loop {
@@ -148,7 +131,6 @@ fn wait_for_end_of_input(input: &mut impl Read) {
     }
 }
 
-/// Overwrites the bootstrap bytes, which hold the link secret, before release.
 fn wipe(bytes: &mut [u8]) {
     for byte in bytes.iter_mut() {
         // SAFETY: `byte` is a valid, aligned and exclusive reference into the slice.

@@ -35,8 +35,6 @@ const packageDirectory = (directories: InstallerDirectories) => join(npmPrefix(d
 const claudeLauncher = (directories: IntegrationDirectories) => join(npmPrefix(directories), 'bin', 'claude');
 const codexLauncher = (directories: IntegrationDirectories) => join(toolsDirectory(directories), 'custom-codex');
 const installerLog = (directories: InstallerDirectories) => join(directories.root, 'cli-update-npm.jsonl');
-// The fake installer holds `npm install` until this file exists, so the test
-// observes the run while it is still in progress.
 const installRelease = (directories: InstallerDirectories) => join(directories.root, 'cli-update-npm-release');
 
 test(`Claude Code updates through its npm installer on its executor (${executionBackend()})`, async () => {
@@ -163,8 +161,6 @@ exit 2
 `;
 }
 
-// Answers `npm view` with the latest version and installs it on `npm install`,
-// recording each run with the process that started it.
 function fakeNpmSource(directories: InstallerDirectories, releaseTimeoutMs = 15_000): string {
   return `#!${process.execPath}
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs';

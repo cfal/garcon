@@ -1,4 +1,3 @@
-/** Checks real service-worker installation and on-demand font caching. */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { expect } from 'playwright/test';

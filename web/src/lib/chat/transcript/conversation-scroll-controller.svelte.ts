@@ -237,8 +237,6 @@ export class ConversationScrollController {
 		this.#deferredLiveEdgeIntent = null;
 		this.#nativeScrollHandoff = null;
 		const cancellation = this.deps.getViewport()?.cancelForUserIntent(direction);
-		// Continued scrolling owns the page's viewport position without cancelling its
-		// data request. Explicit navigation still advances the shared operation epoch.
 		if (this.#isPageMutationInProgress) {
 			this.deps.chatState.invalidatePendingWindowNavigation();
 		} else {
@@ -255,8 +253,6 @@ export class ConversationScrollController {
 		};
 		this.#coverage.armIntentWake();
 		this.#recordNativeScrollHandoff(cancellation, intentEpoch, direction);
-		// Evaluates a clamped edge after the gesture because another wheel or key input
-		// at that edge may not produce the usual scroll event.
 		if (direction) {
 			const chatId = this.deps.getChatId();
 			queueMicrotask(() => {
@@ -273,7 +269,6 @@ export class ConversationScrollController {
 	}
 
 	prepareInitialBottomRestore(chatId: string | null): void {
-		// Prevents a prior surface's deferred restore from completing the next paint gate.
 		this.deps.getViewport()?.cancelPendingLayoutMutation();
 		this.cancelNativeScroll();
 		this.#cancelViewportOperations();
@@ -289,7 +284,6 @@ export class ConversationScrollController {
 		this.#initialBottomRestoreChatId = null;
 		this.wakeCoverage();
 		const intentEpoch = this.#userScrollIntent.epoch;
-		// Defers filling until a cancelling gesture has recorded its intent.
 		queueMicrotask(async () => {
 			await waitForReady().catch(() => undefined);
 			if (
@@ -412,7 +406,6 @@ export class ConversationScrollController {
 				this.#preserveHistoryBrowsing();
 			}
 		} else if (!nearBottom && (this.isPinnedToBottom || !this.deps.chatState.isUserScrolledUp)) {
-			// Resize observers correct layout drift; scroll events preserve explicit positioning.
 			return;
 		}
 
@@ -434,13 +427,10 @@ export class ConversationScrollController {
 		const requestBoundarySignature =
 			direction === 'earlier' ? this.#earlierBoundarySignature() : null;
 
-		// Records the crossed boundary before awaiting data. Earlier history advances
-		// its signature, while later paging re-arms only after leaving or continuing.
 		if (direction === 'later') this.#laterBoundaryArmed = false;
 		if (requestBoundarySignature) {
 			this.#earlierBoundaryRequestSignature = requestBoundarySignature;
 		}
-		// Requires a fresh post-page downward gesture before near-end geometry resumes live following.
 		this.#followLiveRequiresIntentAfter = Math.max(
 			this.#followLiveRequiresIntentAfter,
 			this.#userScrollIntent.epoch,
@@ -467,8 +457,6 @@ export class ConversationScrollController {
 			const latestIntentEpoch = this.#userScrollIntent.epoch;
 			continuedPageIntent =
 				reason === 'scroll' && this.#hasContinuedPageIntent(direction, requestIntentEpoch);
-			// Layout-generated scroll events cannot chain pages because they add no input
-			// epoch. A newer same-direction gesture remains eligible after layout settles.
 			this.#followLiveRequiresIntentAfter = Math.max(
 				this.#followLiveRequiresIntentAfter,
 				latestIntentEpoch,
@@ -657,7 +645,6 @@ export class ConversationScrollController {
 		void this.#restoreVisibleViewport();
 	}
 
-	// Scrolls the feed through its virtual viewport and reconciles pinning state.
 	scrollFeedHalfPage(direction: TranscriptPageDirection): void {
 		const scrollContainer = this.deps.getScrollContainer();
 		if (!scrollContainer) return;
@@ -944,9 +931,6 @@ export class ConversationScrollController {
 		this.wakeCoverage();
 	}
 
-	// Show-time measurements and deferred scale invalidation can land after the end
-	// convergence loop was superseded by a concurrent publication, leaving a pinned
-	// viewport short of the physical end; bounded layout waits and rechecks restore it.
 	async #reverifyEndAfterShow(operationEpoch: number): Promise<void> {
 		await this.fillUnderfilledViewport();
 		for (let attempt = 0; attempt < 3; attempt += 1) {

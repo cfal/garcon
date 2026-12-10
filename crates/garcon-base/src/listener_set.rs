@@ -1,5 +1,3 @@
-//! Insertion-ordered subscriptions with snapshot and live dispatch.
-
 use std::{
     cell::RefCell,
     collections::BTreeMap,
@@ -93,12 +91,10 @@ impl<T: ?Sized> Default for ListenerSet<T> {
 }
 
 impl<T: ?Sized + 'static> ListenerSet<T> {
-    /// Registers a separate delivery, even when the same callback is already registered.
     pub fn subscribe(&self, listener: Rc<T>) -> Subscription {
         self.insert(listener, false)
     }
 
-    /// Delivers once per callback, while each registration owns its own lifetime.
     pub fn subscribe_unique(&self, listener: Rc<T>) -> Subscription {
         self.insert(listener, true)
     }
@@ -121,7 +117,6 @@ impl<T: ?Sized + 'static> ListenerSet<T> {
         self.0.borrow().snapshot()
     }
 
-    /// Follows live Set iteration, even when callbacks add or remove registrations.
     pub fn iter_live(&self) -> impl Iterator<Item = Rc<T>> {
         live(|last| self.0.borrow().next(last))
     }
@@ -132,9 +127,6 @@ impl<T: ?Sized + 'static> ListenerSet<T> {
     }
 }
 
-/// The shared counterpart to [`ListenerSet`]. Callbacks run outside the registry lock.
-/// Removing a registration prevents future fetches, but a callback already
-/// fetched by another thread can still run or finish after removal returns.
 pub struct SendListenerSet<T: ?Sized>(Arc<Mutex<State<Arc<T>>>>);
 
 impl<T: ?Sized> Default for SendListenerSet<T> {
@@ -290,8 +282,6 @@ mod tests {
                 let state = Arc::downgrade(&listeners.0);
                 move || {
                     let state = state.upgrade().unwrap();
-                    // If a mutant holds the lock, leave the nested guard for the
-                    // assertion instead of deadlocking on its destructor.
                     let unlocked = state.try_lock().is_ok();
                     if unlocked {
                         let registered = nested.lock().unwrap().take();

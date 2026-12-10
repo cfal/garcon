@@ -13,7 +13,6 @@ export const PREAMBLE_TAG_FILTER_MAX_COUNT = 32;
 export const PREAMBLE_TAG_MAX_CODE_POINTS = 64;
 export const PREAMBLE_FILE_CONTEXT_SEPARATOR = '\n\nReferenced file contents from @file mentions:\n\n';
 export const PREAMBLE_CHAT_ID_TOKEN = CHAT_ID_TEMPLATE_TOKEN;
-// Lifetime bounds cover active plus retired IDs; tombstones are never pruned.
 export const PREAMBLE_ID_LIFETIME_MAX_COUNT = 100_000;
 export const PREAMBLES_FILE_MAX_BYTES = 64 * 1024 * 1024;
 
@@ -38,8 +37,6 @@ export type PendingPreambleBoundary =
       readonly selectionRevision: number;
     };
 
-// A selection-change boundary is repeatable within one ownership epoch, so its
-// full identity includes the selection revision it was armed for.
 export function samePreambleBoundary(
   left: PendingPreambleBoundary,
   right: PendingPreambleBoundary,
@@ -301,8 +298,6 @@ export function normalizePendingPreambleBoundary(value: unknown): PendingPreambl
   return { kind: raw.kind, ownershipEpoch };
 }
 
-// Persistence parsing performs no catalog lookup: missing IDs stay saved, order is
-// preserved, and nothing is truncated, deduplicated, or sorted.
 export function normalizeChatPreambleSelection(value: unknown): ChatPreambleSelection | null {
   const raw = asRecord(value);
   if (

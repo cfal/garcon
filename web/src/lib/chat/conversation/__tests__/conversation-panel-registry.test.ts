@@ -583,7 +583,6 @@ describe('ConversationPanelRegistry', () => {
 				cache.flush();
 			}
 			expect(cache.get(visible[0]!.chatId)).toBeNull();
-			// Hydration runs during reconciliation, before asynchronous snapshot loading.
 			registry.reconcile(visible);
 			for (const { chatId, surfaceId } of visible) {
 				expect(cache.get(chatId)?.messages).toEqual([message(1)]);

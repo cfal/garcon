@@ -6,7 +6,6 @@ import { layoutPaths } from '../layout-paths.ts';
 import { protocolReviewProblem, protocolRevision, recordedDeclaration, requiresProtocolReview, reviewedAfterPublication, rustWireFiles, sharedWireFiles } from '../protocol-review-gate.ts';
 
 const rustProtocol = 'rust/garcon-link/src/rpc_protocol.rs';
-// The curated paths name the layout before the move; the repository has each at one layout.
 const present = file => layoutPaths(file).find(path => existsSync(new URL(`../../${path}`, import.meta.url)));
 
 test('every curated wire source names an existing module', () => {
@@ -87,7 +86,6 @@ test('reviews Rust wire changes after adoption, including when Rust is the only 
 }, 20_000);
 
 test('wire review covers both historical missed protocol bumps', () => {
-  // 27eb5a41d added a rendered Pi message; a8a913dea added Shell Notes manifest fields.
   for (const [before, files] of [
     [2, ['contract/chat-types.ts', 'contract/transcript-seed.ts']],
     [26, ['contract/agents.ts', 'server-agents/interface/src/contracts/services.ts']],

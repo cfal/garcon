@@ -30,8 +30,6 @@ test('resumes a legacy active goal without native goal tools or autonomous turns
       const goalDatabasePath = join(fixture.executionDirs.home, '.codex', 'goals_1.sqlite');
       await fixture.restartGarcon({
         beforeStart: async () => {
-          // Matches the pinned Codex goal schema; only this isolated fixture DB is changed.
-          // https://github.com/openai/codex/blob/fe74a774532af67b5a4a3dec03ce9469e17f89af/codex-rs/state/goals_migrations/0001_thread_goals.sql#L1-L19
           using database = new Database(goalDatabasePath, { readwrite: true });
           database.query(`INSERT INTO thread_goals
             (thread_id, goal_id, objective, status, created_at_ms, updated_at_ms)
@@ -48,8 +46,6 @@ test('resumes a legacy active goal without native goal tools or autonomous turns
       await waitForVisibleResponse({
         fixture, chatId, turnId: resumed.turnId, marker: 'SCRIPTED_GOAL_RESUMED', afterIndex: resumedCursor,
       });
-      // Bounded absence only: 0.171.0 sends TurnComplete before running the idle hooks and scheduler.
-      // https://github.com/openai/codex/blob/ccf9be8cc458bd6b8336fe84d68d8893f2691a5e/codex-rs/core/src/tasks/mod.rs#L1083-L1115
       await Bun.sleep(1_000);
       const requests = environment.model.requests();
       expect(requests.map((request) => request.lastUserText)).toEqual([

@@ -1,5 +1,3 @@
-//! Shared HTTP error status, body, and redaction policy.
-
 use bytes::Bytes;
 use garcon_contract::http_error::HttpErrorResponse;
 use garcon_interface::errors::{
@@ -32,8 +30,6 @@ pub fn default_retryable_for_status(status: StatusCode) -> bool {
     status.as_u16() >= 500
 }
 
-/// Converts a status held as a number by an error type. A value outside
-/// 400..=599 is not an error status, so it answers 500.
 pub fn status_code(status: u16) -> StatusCode {
     StatusCode::from_u16(status)
         .ok()
@@ -54,7 +50,6 @@ pub fn json_error(
         retryable.unwrap_or_else(|| default_retryable_for_status(status)),
         details,
     );
-    // INFALLIBLE: the envelope holds only strings and booleans.
     let body = serde_json::to_vec(&payload).expect("serialize the HTTP error envelope");
     let mut response = Response::new(Bytes::from(body));
     *response.status_mut() = status;

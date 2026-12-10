@@ -9,7 +9,6 @@ async function pausedBrowser(baseUrl: string, authToken: string | null) {
   const releaseSocketBuffers = limitNextBackpressureConnection(Number(url.port));
   const socket = createConnection({ host: url.hostname, port: Number(url.port) });
   const closed = new Promise<void>((resolve) => socket.once('close', () => resolve()));
-  // A reset is the expected outcome when the server drops a slow consumer.
   socket.on('error', () => {});
   const upgraded = new Promise<void>((resolve, reject) => {
     let response = '';

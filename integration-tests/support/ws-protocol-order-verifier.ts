@@ -36,7 +36,6 @@ export class WsProtocolOrderVerifier {
       case 'chat-session-created':
         this.#recreateIfDeleted(frame.chatId);
         break;
-      // Processing and list insertion can precede native session publication.
       case 'chat-processing-updated':
         if (frame.phase !== null) this.#recreateIfDeleted(frame.chatId);
         break;
@@ -55,7 +54,6 @@ export class WsProtocolOrderVerifier {
         if (!frame.hasMore && !this.#deleted.has(frame.chatId)) {
           const views = this.#frontiers.get(frame.chatId);
           const last = views?.get(frame.transcriptViewId);
-          // A newer replay sets a new observation boundary. Its reply and live fanout are not ordered.
           if (last !== undefined && frame.nextAfterOrdinal > last) views?.delete(frame.transcriptViewId);
         }
         break;
@@ -64,7 +62,6 @@ export class WsProtocolOrderVerifier {
         if (frame.turnId) {
           const turns = this.#endedTurns.get(frame.chatId) ?? new Set<string>();
           if (turns.has(frame.turnId)) {
-            // ADR-028 accepts a late launch failure only on the TypeScript reference.
             if (this.controller === 'original' && frame.type === 'agent-run-failed') break;
             this.#fail('duplicateTerminal', `${frame.type} repeated terminal for turn ${frame.turnId} in chat ${frame.chatId}`);
           }

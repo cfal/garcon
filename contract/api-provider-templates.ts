@@ -1,6 +1,3 @@
-// Non-secret API provider templates used to prefill the settings dialog and
-// let the server apply provider-specific managed metadata.
-
 import {
   ALIBABA_CLOUD_MODELS,
   FIREWORKS_MODELS,

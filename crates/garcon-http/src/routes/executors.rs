@@ -1,5 +1,3 @@
-//! Connection export uses the durable configuration, not executor readiness.
-
 use std::{error::Error, rc::Rc};
 
 use garcon_base::{domain_error::DomainError, http_body::fetch_header_value};

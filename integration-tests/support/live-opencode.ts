@@ -24,8 +24,6 @@ import {
 export const LIVE_OPENCODE_THINKING_MODE = 'none';
 export const DEFAULT_LIVE_OPENCODE_MODEL = 'deepseek/deepseek-flash';
 
-// Testing credentials are named for the model provider whose quota they spend,
-// so the same secret drives every agent lane that bills that provider.
 export interface LiveOpenCodeProvider {
   readonly providerId: string;
   readonly model: string;

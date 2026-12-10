@@ -253,7 +253,6 @@ impl CarryOverTranscriptStore {
         .await
     }
 
-    /// Holds page custody so sweeps and drains also wait for index reads and page stats.
     pub(super) async fn read_segment_file<T: Send + 'static>(
         &self,
         read: impl FnOnce() -> io::Result<T> + Send + 'static,

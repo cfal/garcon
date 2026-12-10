@@ -9,7 +9,6 @@ import { initializeFixtureRepository, runFixtureGit, runFixtureGitAt } from '../
 import { SpaDriver } from '../../support/spa-driver.js';
 
 const GIT_PANEL = '[role="tabpanel"][data-workspace-surface-id="singleton:git"][aria-hidden="false"]';
-// Stashes pushed at one timestamp share a reflog second, which once gave their rows one key.
 const SAME_SECOND = '2026-01-01T00:00:00Z';
 
 async function openGit(fixture: E2eFixture): Promise<void> {
@@ -452,7 +451,6 @@ test('selected lines from multiple remote files use one review document before r
       ['Synthetic second selection', 3],
       ['Synthetic second final selection', 5],
     ] as const;
-    // Each file's rows load separately, so one file's lines do not imply the other's.
     for (const [text] of selections) await waitForDiff(fixture, text);
     await fixture.page.$eval(GIT_PANEL, (panel, selections) => {
       for (const [text, number] of selections) {

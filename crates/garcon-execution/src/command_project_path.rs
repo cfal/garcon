@@ -1,5 +1,3 @@
-//! Resolves command project paths without interpreting executor paths locally.
-
 use std::future::Future;
 
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};
