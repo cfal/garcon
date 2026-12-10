@@ -97,6 +97,7 @@ libc = "0.2"
 memchr = "2"
 mimalloc = { version = "=0.1.52", default-features = false }
 portable-pty = "0.9"
+proptest = { version = "1", default-features = false, features = ["std"] }
 rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
 regex = "1"
 regress = "0.12"
