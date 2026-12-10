@@ -13,6 +13,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  PROPTEST_RNG_SEED: "20261210"
+
 jobs:
   windows-smoke:
     runs-on: windows-latest

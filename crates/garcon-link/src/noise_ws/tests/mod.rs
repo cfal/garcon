@@ -5,6 +5,6 @@ mod helpers;
 mod interop;
 mod limits;
 mod listener;
-mod records;
+mod record_properties;
 mod vectors;
 mod websocket;

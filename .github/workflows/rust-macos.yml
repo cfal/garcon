@@ -12,6 +12,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  PROPTEST_RNG_SEED: "20261210"
+
 jobs:
   macos-smoke:
     runs-on: macos-15
