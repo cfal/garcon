@@ -169,6 +169,47 @@ fn home_unavailable() -> &'static str {
     }
 }
 
+/// Where a worker flag is accepted.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FlagScope {
+    /// Worker startup only.
+    Startup,
+    /// Worker startup and `connection-url`.
+    Shared,
+    /// The managed Local mode, which `prepare` routes before `parse_flags`;
+    /// deliberately absent from HELP.
+    Internal,
+}
+
+#[derive(Clone, Copy)]
+struct WorkerFlag {
+    name: &'static str,
+    takes_value: bool,
+    scope: FlagScope,
+}
+
+const fn worker_flag(name: &'static str, takes_value: bool, scope: FlagScope) -> WorkerFlag {
+    WorkerFlag {
+        name,
+        takes_value,
+        scope,
+    }
+}
+
+/// Every flag the worker parses. HELP documents each one that is not internal.
+const WORKER_FLAGS: [WorkerFlag; 10] = [
+    worker_flag("config-dir", true, FlagScope::Shared),
+    worker_flag("advertise-url", true, FlagScope::Shared),
+    worker_flag("no-tls", false, FlagScope::Shared),
+    worker_flag("allow-unverified-tls", false, FlagScope::Startup),
+    worker_flag("listen", true, FlagScope::Startup),
+    worker_flag("project-base-dir", true, FlagScope::Startup),
+    worker_flag("bind-address", true, FlagScope::Startup),
+    worker_flag("tls-cert", true, FlagScope::Startup),
+    worker_flag("tls-private-key", true, FlagScope::Startup),
+    worker_flag(MANAGED_LOCAL, false, FlagScope::Internal),
+];
+
 type Flags<'a> = HashMap<&'a str, Option<&'a str>>;
 
 fn parse_flags(args: &[String], reveal: bool) -> Option<Flags<'_>> {
@@ -182,26 +223,21 @@ fn parse_flags(args: &[String], reveal: bool) -> Option<Flags<'_>> {
         let (name, inline) = raw
             .split_once('=')
             .map_or((raw, None), |(name, value)| (name, Some(value)));
-        let value = match name {
-            "no-tls" => {
-                if inline.is_some() {
-                    return None;
-                }
-                None
-            }
-            "allow-unverified-tls" if !reveal => {
-                if inline.is_some() {
-                    return None;
-                }
-                None
-            }
-            "config-dir" | "advertise-url" => Some(string_flag(inline, &mut input)?),
-            "listen" | "project-base-dir" | "bind-address" | "tls-cert" | "tls-private-key"
-                if !reveal =>
-            {
-                Some(string_flag(inline, &mut input)?)
-            }
-            _ => return None,
+        let spec = WORKER_FLAGS.iter().find(|spec| spec.name == name)?;
+        let accepted = match spec.scope {
+            FlagScope::Shared => true,
+            FlagScope::Startup => !reveal,
+            FlagScope::Internal => false,
+        };
+        if !accepted {
+            return None;
+        }
+        let value = if spec.takes_value {
+            Some(string_flag(inline, &mut input)?)
+        } else if inline.is_some() {
+            return None;
+        } else {
+            None
         };
         flags.insert(name, value);
     }
@@ -606,6 +642,148 @@ mod tests {
                 .map(|(key, value)| ((*key).into(), (*value).into()))
                 .collect(),
         )
+    }
+
+    #[test]
+    fn parse_flags_accepts_each_flag_only_where_it_applies() {
+        let parsed = |arguments: &[&str], reveal: bool| {
+            parse_flags(&args(arguments), reveal).map(|flags| {
+                let mut flags = flags
+                    .into_iter()
+                    .map(|(name, value)| (name.to_owned(), value.map(str::to_owned)))
+                    .collect::<Vec<_>>();
+                flags.sort();
+                flags
+            })
+        };
+        let value = |name: &str, value: &str| Some(vec![(name.to_owned(), Some(value.to_owned()))]);
+        let switch = |name: &str| Some(vec![(name.to_owned(), None)]);
+        for name in [
+            "listen",
+            "project-base-dir",
+            "bind-address",
+            "tls-cert",
+            "tls-private-key",
+        ] {
+            let option = format!("--{name}");
+            assert_eq!(parsed(&[&option, "v"], false), value(name, "v"));
+            assert_eq!(parsed(&[&format!("{option}=v")], false), value(name, "v"));
+            assert_eq!(parsed(&[&option, "v"], true), None, "{name}");
+        }
+        for name in ["config-dir", "advertise-url"] {
+            let option = format!("--{name}");
+            for reveal in [false, true] {
+                assert_eq!(parsed(&[&option, "v"], reveal), value(name, "v"));
+                assert_eq!(parsed(&[&option, "-"], reveal), value(name, "-"));
+                assert_eq!(parsed(&[&option, "--no-tls"], reveal), None);
+            }
+        }
+        assert_eq!(parsed(&["--no-tls", "--"], true), switch("no-tls"));
+        assert_eq!(
+            parsed(&["--allow-unverified-tls"], false),
+            switch("allow-unverified-tls")
+        );
+        assert_eq!(parsed(&["--allow-unverified-tls"], true), None);
+        for refused in [
+            "--no-tls=true",
+            "--allow-unverified-tls=true",
+            "--managed-local",
+            "--help",
+            "--workspace-dir",
+            "--unknown",
+            "listen",
+        ] {
+            assert_eq!(parsed(&[refused], false), None, "{refused}");
+        }
+    }
+
+    /// Whether `help` names `option` anywhere as a whole word rather than
+    /// inside a longer one.
+    fn mentions(help: &str, option: &str) -> bool {
+        let word = |character: char| character.is_ascii_alphanumeric() || character == '-';
+        help.match_indices(option).any(|(start, _)| {
+            !help[..start].ends_with(word) && !help[start + option.len()..].starts_with(word)
+        })
+    }
+
+    /// The lines after `title` up to the next blank line.
+    fn block<'a>(help: &'a str, title: &'a str) -> impl Iterator<Item = &'a str> {
+        help.lines()
+            .skip_while(move |line| *line != title)
+            .skip(1)
+            .take_while(|line| !line.is_empty())
+    }
+
+    /// The synopsis of each `Usage:` line, without its description.
+    fn usage_synopses(help: &str) -> impl Iterator<Item = &str> {
+        block(help, "Usage:").map(|line| line.trim_start().split("  ").next().unwrap_or_default())
+    }
+
+    /// The long flags in `text`, such as `--no-tls` in `[--no-tls]`.
+    fn long_flags(text: &str) -> impl Iterator<Item = &str> {
+        text.split(|character: char| !character.is_ascii_alphanumeric() && character != '-')
+            .filter(|token| {
+                token
+                    .strip_prefix("--")
+                    .is_some_and(|name| name.starts_with(|c: char| c.is_ascii_alphabetic()))
+            })
+    }
+
+    /// The flags `help` declares: those in a `Usage:` synopsis and the flag
+    /// column of each `Options:` row. Descriptions and prose declare nothing.
+    fn declared_flags(help: &str) -> Vec<&str> {
+        let option_rows = block(help, "Options:").filter_map(|line| {
+            let row = line.strip_prefix("  ")?;
+            row.starts_with('-')
+                .then(|| row.split("  ").next().unwrap_or_default())
+        });
+        usage_synopses(help)
+            .chain(option_rows)
+            .flat_map(long_flags)
+            .collect()
+    }
+
+    #[test]
+    fn help_declares_every_flag_and_never_names_the_internal_one() {
+        let declared = declared_flags(HELP);
+        for spec in WORKER_FLAGS {
+            let option = format!("--{}", spec.name);
+            if spec.scope == FlagScope::Internal {
+                assert!(!mentions(HELP, &option), "{option}");
+            } else {
+                assert!(declared.contains(&option.as_str()), "{option}");
+            }
+        }
+        let connection_url = usage_synopses(HELP)
+            .find(|synopsis| synopsis.contains(" connection-url "))
+            .unwrap();
+        for spec in WORKER_FLAGS
+            .iter()
+            .filter(|spec| spec.scope == FlagScope::Shared)
+        {
+            let option = format!("--{}", spec.name);
+            assert!(
+                long_flags(connection_url).any(|flag| flag == option),
+                "{option}"
+            );
+        }
+    }
+
+    #[test]
+    fn descriptions_and_prose_declare_no_flag() {
+        let help = "\
+Usage:
+  garcon-executor --listen <port> [options]   Listens; see --usage-description
+
+Options:
+  --tls-cert <path>            Listener certificate; requires --tls-private-key.
+                               Wrapped text naming --wrapped.
+
+Footer prose names --no-tls.
+";
+        let mut declared = declared_flags(help);
+        declared.sort();
+        assert_eq!(declared, ["--listen", "--tls-cert"]);
     }
 
     #[test]
