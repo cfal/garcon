@@ -1,0 +1,331 @@
+use super::*;
+
+fn row<'a>(payload_json: &'a str) -> BlockRowRef<'a> {
+    BlockRowRef {
+        kind: "notice",
+        at: "2026-01-01T00:00:00.000Z",
+        client_message_id: None,
+        payload_json,
+    }
+}
+
+fn seal(start_ordinal: u64, rows: &[BlockRowRef<'_>]) -> SealedBlock {
+    BlockEncoder::new().unwrap().seal(start_ordinal, rows).unwrap()
+}
+
+fn reopen(block: &SealedBlock) -> Vec<BlockRow> {
+    open_block(block.extent, &block.payload_zstd).unwrap()
+}
+
+fn owned(rows: &[BlockRowRef<'_>]) -> Vec<BlockRow> {
+    rows.iter()
+        .map(|row| BlockRow {
+            kind: row.kind.into(),
+            at: row.at.into(),
+            client_message_id: row.client_message_id.map(str::to_owned),
+            payload_json: row.payload_json.into(),
+        })
+        .collect()
+}
+
+fn layout(version: u8, count: u32, fields: &[&[u8]]) -> Vec<u8> {
+    let mut raw = vec![version];
+    raw.extend_from_slice(&count.to_le_bytes());
+    for field in fields {
+        raw.extend_from_slice(field);
+    }
+    raw
+}
+
+fn text_field(text: &[u8]) -> Vec<u8> {
+    let mut field = (text.len() as u32).to_le_bytes().to_vec();
+    field.extend_from_slice(text);
+    field
+}
+
+fn compressed(raw: &[u8], start_ordinal: u64, end_ordinal: u64) -> (BlockExtent, Vec<u8>) {
+    (
+        BlockExtent {
+            start_ordinal,
+            end_ordinal,
+            raw_bytes: raw.len() as u64,
+        },
+        zstd::bulk::compress(raw, 3).unwrap(),
+    )
+}
+
+#[test]
+fn refuses_an_empty_block() {
+    assert!(matches!(
+        BlockEncoder::new().unwrap().seal(1, &[]),
+        Err(BlockError::Empty)
+    ));
+}
+
+#[test]
+fn single_rows_round_trip_with_and_without_identity() {
+    for client_message_id in [None, Some("client-1"), Some("")] {
+        let rows = [BlockRowRef {
+            kind: "user-input",
+            at: "2026-01-01T00:00:00.000Z",
+            client_message_id,
+            payload_json: r#"{"providerMeta":null,"value":{}}"#,
+        }];
+        let block = seal(7, &rows);
+        assert_eq!(block.extent.start_ordinal, 7);
+        assert_eq!(block.extent.end_ordinal, 7);
+        assert_eq!(block.max_row_bytes, rows[0].payload_json.len() as u64);
+        assert_eq!(reopen(&block), owned(&rows));
+    }
+}
+
+#[test]
+fn full_blocks_round_trip_and_one_more_row_is_over_budget() {
+    let payloads: Vec<String> = (0..=BLOCK_MAX_ROWS)
+        .map(|index| format!(r#"{{"providerMeta":null,"value":{{"index":{index}}}}}"#))
+        .collect();
+    let rows: Vec<_> = payloads.iter().map(|payload| row(payload)).collect();
+    let block = seal(1, &rows[..BLOCK_MAX_ROWS]);
+    assert_eq!(block.extent.end_ordinal, BLOCK_MAX_ROWS as u64);
+    assert_eq!(reopen(&block), owned(&rows[..BLOCK_MAX_ROWS]));
+    assert!(matches!(
+        BlockEncoder::new().unwrap().seal(1, &rows),
+        Err(BlockError::OverBudget)
+    ));
+}
+
+#[test]
+fn an_oversized_row_seals_alone_but_never_with_another_row() {
+    let large = format!(
+        r#"{{"providerMeta":null,"value":{{"text":"{}"}}}}"#,
+        "x".repeat(BLOCK_MAX_PAYLOAD_BYTES * 2)
+    );
+    let block = seal(3, &[row(&large)]);
+    assert_eq!(block.max_row_bytes, large.len() as u64);
+    assert!(block.extent.raw_bytes > BLOCK_MAX_PAYLOAD_BYTES as u64);
+    assert_eq!(reopen(&block), owned(&[row(&large)]));
+    assert!(matches!(
+        BlockEncoder::new().unwrap().seal(3, &[row(&large), row("{}")]),
+        Err(BlockError::OverBudget)
+    ));
+    let half = "y".repeat(BLOCK_MAX_PAYLOAD_BYTES / 2);
+    assert_eq!(reopen(&seal(1, &[row(&half), row(&half)])).len(), 2);
+}
+
+#[test]
+fn text_round_trips_byte_for_byte() {
+    let astral = "\u{1f642}\u{10ffff}\u{1d11e}";
+    let payloads = [
+        r#"{"providerMeta":null,"value":{"n":1e+21,"m":1.5,"z":0,"x":-1e-7}}"#.to_owned(),
+        format!(r#"{{"providerMeta":{{"k":"{astral}"}},"value":{{"t":"é漢字"}}}}"#),
+        format!(r#"{{"providerMeta":null,"value":"{astral} \\ud83d\\ude42 \\u0000"}}"#),
+        "\u{feff}\u{a0}\u{212a}\u{131}".to_owned(),
+    ];
+    let rows: Vec<_> = payloads
+        .iter()
+        .map(|payload| BlockRowRef {
+            kind: "provider-row",
+            at: "2026-01-01T00:00:00.000Z",
+            client_message_id: Some(astral),
+            payload_json: payload,
+        })
+        .collect();
+    let reopened = reopen(&seal(11, &rows));
+    assert_eq!(reopened, owned(&rows));
+    for (decoded, original) in reopened.iter().zip(&payloads) {
+        assert_eq!(decoded.payload_json.as_bytes(), original.as_bytes());
+    }
+}
+
+#[test]
+fn the_deepest_stored_payload_round_trips() {
+    let depth = garcon_js::json::MAX_JSON_DEPTH - 2;
+    let payload = format!(
+        r#"{{"providerMeta":null,"value":{}{}}}"#,
+        "[".repeat(depth),
+        "]".repeat(depth)
+    );
+    garcon_js::json::check_depth(payload.as_bytes()).unwrap();
+    let reopened = reopen(&seal(1, &[row(&payload)]));
+    assert_eq!(reopened[0].payload_json, payload);
+    garcon_js::json::check_depth(reopened[0].payload_json.as_bytes()).unwrap();
+}
+
+#[test]
+fn a_damaged_frame_is_a_typed_error() {
+    let rows = [row(r#"{"providerMeta":null,"value":{"text":"synthetic"}}"#)];
+    let block = seal(1, &rows);
+
+    let mut flipped = block.payload_zstd.clone();
+    let middle = flipped.len() / 2;
+    flipped[middle] ^= 0xff;
+    assert!(open_block(block.extent, &flipped).is_err());
+
+    let truncated = &block.payload_zstd[..block.payload_zstd.len() - 1];
+    assert!(matches!(
+        open_block(block.extent, truncated),
+        Err(BlockError::Decompression(_))
+    ));
+    assert!(matches!(
+        open_block(block.extent, &[]),
+        Err(BlockError::Decompression(_))
+    ));
+
+    let smaller = BlockExtent {
+        raw_bytes: block.extent.raw_bytes - 1,
+        ..block.extent
+    };
+    assert!(matches!(
+        open_block(smaller, &block.payload_zstd),
+        Err(BlockError::Decompression(_))
+    ));
+    let larger = BlockExtent {
+        raw_bytes: block.extent.raw_bytes + 1,
+        ..block.extent
+    };
+    assert!(matches!(
+        open_block(larger, &block.payload_zstd),
+        Err(BlockError::SizeMismatch { .. })
+    ));
+    let empty = BlockExtent {
+        raw_bytes: 0,
+        ..block.extent
+    };
+    assert!(matches!(
+        open_block(empty, &block.payload_zstd),
+        Err(BlockError::SizeMismatch { .. })
+    ));
+}
+
+#[test]
+fn a_range_that_disagrees_with_the_rows_is_a_typed_error() {
+    let rows = [row("{}"), row("{}")];
+    let block = seal(5, &rows);
+    let shorter = BlockExtent {
+        end_ordinal: 5,
+        ..block.extent
+    };
+    assert!(matches!(
+        open_block(shorter, &block.payload_zstd),
+        Err(BlockError::RowCountMismatch {
+            expected: 1,
+            actual: 2
+        })
+    ));
+    for (start_ordinal, end_ordinal) in [(6, 5), (0, 1), (1, BLOCK_MAX_ROWS as u64 + 1)] {
+        let extent = BlockExtent {
+            start_ordinal,
+            end_ordinal,
+            ..block.extent
+        };
+        assert!(matches!(
+            open_block(extent, &block.payload_zstd),
+            Err(BlockError::InvalidRange)
+        ));
+    }
+    assert!(matches!(
+        BlockEncoder::new().unwrap().seal(0, &rows),
+        Err(BlockError::InvalidRange)
+    ));
+    assert!(matches!(
+        BlockEncoder::new().unwrap().seal(u64::MAX, &rows),
+        Err(BlockError::InvalidRange)
+    ));
+}
+
+#[test]
+fn a_malformed_layout_is_a_typed_error() {
+    let kind = text_field(b"notice");
+    let at = text_field(b"2026-01-01T00:00:00.000Z");
+    let payload = text_field(b"{}");
+    let valid = layout(BLOCK_LAYOUT_VERSION, 1, &[&kind, &at, &[ABSENT], &payload]);
+    let (extent, frame) = compressed(&valid, 1, 1);
+    assert_eq!(open_block(extent, &frame).unwrap().len(), 1);
+
+    let cases: [(Vec<u8>, fn(&BlockError) -> bool); 6] = [
+        (
+            layout(2, 1, &[&kind, &at, &[ABSENT], &payload]),
+            |error| matches!(error, BlockError::UnsupportedVersion(2)),
+        ),
+        (
+            layout(BLOCK_LAYOUT_VERSION, 1, &[&kind, &at, &[7], &payload]),
+            |error| matches!(error, BlockError::InvalidMarker),
+        ),
+        (
+            layout(BLOCK_LAYOUT_VERSION, 1, &[&kind, &at, &[ABSENT], &payload, &[0]]),
+            |error| matches!(error, BlockError::TrailingBytes),
+        ),
+        (
+            layout(BLOCK_LAYOUT_VERSION, 1, &[&kind, &at, &[ABSENT]]),
+            |error| matches!(error, BlockError::Truncated),
+        ),
+        (
+            layout(
+                BLOCK_LAYOUT_VERSION,
+                1,
+                &[&kind, &at, &[ABSENT], &text_field(&[0xff, 0xfe])],
+            ),
+            |error| matches!(error, BlockError::InvalidUtf8),
+        ),
+        (
+            layout(BLOCK_LAYOUT_VERSION, 1, &[&kind, &at, &[ABSENT], &[0xff; 4]]),
+            |error| matches!(error, BlockError::Truncated),
+        ),
+    ];
+    for (raw, expected) in cases {
+        let (extent, frame) = compressed(&raw, 1, 1);
+        let error = open_block(extent, &frame).unwrap_err();
+        assert!(expected(&error), "{error}");
+    }
+}
+
+#[test]
+fn plans_complete_blocks_and_leaves_a_short_tail() {
+    let small = |count| vec![100; count];
+    let cases = [
+        (vec![], vec![], 0),
+        (small(63), vec![], 63),
+        (small(64), vec![64], 0),
+        (small(130), vec![64, 64], 2),
+        (vec![300 * 1024, 300 * 1024, 10], vec![1], 2),
+        (vec![600 * 1024], vec![1], 0),
+        (vec![600 * 1024, 10], vec![1], 1),
+        (vec![10, 600 * 1024, 10], vec![1, 1], 1),
+        (
+            vec![BLOCK_MAX_PAYLOAD_BYTES / 2, BLOCK_MAX_PAYLOAD_BYTES / 2],
+            vec![2],
+            0,
+        ),
+    ];
+    for (sizes, block_rows, tail_rows) in cases {
+        let plan = plan_blocks(&sizes);
+        assert_eq!(plan.block_rows, block_rows, "{sizes:?}");
+        assert_eq!(plan.tail_rows, tail_rows, "{sizes:?}");
+        assert_eq!(
+            plan.block_rows.iter().sum::<usize>() + plan.tail_rows,
+            sizes.len()
+        );
+    }
+}
+
+#[test]
+fn every_planned_block_seals() {
+    let payloads: Vec<String> = [10, 400 * 1024, 200 * 1024, 5, 700 * 1024, 1, 2]
+        .iter()
+        .map(|&size| "z".repeat(size))
+        .collect();
+    let sizes: Vec<usize> = payloads.iter().map(String::len).collect();
+    let plan = plan_blocks(&sizes);
+    let mut encoder = BlockEncoder::new().unwrap();
+    let mut start = 0;
+    for rows in plan.block_rows {
+        let group: Vec<_> = payloads[start..start + rows]
+            .iter()
+            .map(|payload| row(payload))
+            .collect();
+        let block = encoder.seal(start as u64 + 1, &group).unwrap();
+        assert_eq!(reopen(&block), owned(&group));
+        start += rows;
+    }
+    assert_eq!(start + plan.tail_rows, payloads.len());
+}

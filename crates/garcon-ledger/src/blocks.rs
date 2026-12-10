@@ -1,0 +1,358 @@
+use std::{cell::RefCell, io};
+
+use zstd::bulk::{Compressor, Decompressor};
+
+pub const BLOCK_MAX_ROWS: usize = 64;
+pub const BLOCK_MAX_PAYLOAD_BYTES: usize = 512 * 1024;
+pub const BLOCK_LAYOUT_VERSION: u8 = 1;
+const COMPRESSION_LEVEL: i32 = 3;
+const ABSENT: u8 = 0;
+const PRESENT: u8 = 1;
+
+thread_local! {
+    static DECOMPRESSOR: RefCell<Option<Decompressor<'static>>> = const { RefCell::new(None) };
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlockRowRef<'a> {
+    pub kind: &'a str,
+    pub at: &'a str,
+    pub client_message_id: Option<&'a str>,
+    pub payload_json: &'a str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockRow {
+    pub kind: String,
+    pub at: String,
+    pub client_message_id: Option<String>,
+    pub payload_json: String,
+}
+
+impl BlockRow {
+    pub fn borrowed(&self) -> BlockRowRef<'_> {
+        BlockRowRef {
+            kind: &self.kind,
+            at: &self.at,
+            client_message_id: self.client_message_id.as_deref(),
+            payload_json: &self.payload_json,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlockExtent {
+    pub start_ordinal: u64,
+    pub end_ordinal: u64,
+    pub raw_bytes: u64,
+}
+
+impl BlockExtent {
+    pub fn row_count(self) -> Result<usize, BlockError> {
+        let span = self
+            .end_ordinal
+            .checked_sub(self.start_ordinal)
+            .filter(|_| self.start_ordinal >= 1)
+            .ok_or(BlockError::InvalidRange)?;
+        usize::try_from(span)
+            .ok()
+            .and_then(|span| span.checked_add(1))
+            .filter(|&count| count <= BLOCK_MAX_ROWS)
+            .ok_or(BlockError::InvalidRange)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SealedBlock {
+    pub extent: BlockExtent,
+    pub max_row_bytes: u64,
+    pub payload_zstd: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BlockBudget {
+    rows: usize,
+    payload_bytes: usize,
+}
+
+impl BlockBudget {
+    pub fn admits(self, payload_bytes: usize) -> bool {
+        self.rows == 0
+            || (self.rows < BLOCK_MAX_ROWS
+                && self.payload_bytes.saturating_add(payload_bytes) <= BLOCK_MAX_PAYLOAD_BYTES)
+    }
+
+    pub fn add(&mut self, payload_bytes: usize) {
+        self.rows += 1;
+        self.payload_bytes = self.payload_bytes.saturating_add(payload_bytes);
+    }
+
+    pub fn is_full(self) -> bool {
+        self.rows >= BLOCK_MAX_ROWS || self.payload_bytes >= BLOCK_MAX_PAYLOAD_BYTES
+    }
+
+    pub fn rows(self) -> usize {
+        self.rows
+    }
+
+    pub fn payload_bytes(self) -> usize {
+        self.payload_bytes
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockPlan {
+    pub block_rows: Vec<usize>,
+    pub tail_rows: usize,
+}
+
+pub fn plan_blocks(payload_bytes: &[usize]) -> BlockPlan {
+    let mut block_rows = Vec::new();
+    let mut budget = BlockBudget::default();
+    for &bytes in payload_bytes {
+        if !budget.admits(bytes) {
+            block_rows.push(budget.rows());
+            budget = BlockBudget::default();
+        }
+        budget.add(bytes);
+    }
+    if budget.is_full() {
+        block_rows.push(budget.rows());
+        budget = BlockBudget::default();
+    }
+    BlockPlan {
+        block_rows,
+        tail_rows: budget.rows(),
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum BlockError {
+    #[error("Transcript block has no rows")]
+    Empty,
+    #[error("Transcript block exceeds its row or payload budget")]
+    OverBudget,
+    #[error("Transcript block field is too large to encode")]
+    FieldTooLarge,
+    #[error("Transcript block ordinal range is invalid")]
+    InvalidRange,
+    #[error("Transcript block compression failed: {0}")]
+    Compression(#[source] io::Error),
+    #[error("Transcript block decompression failed: {0}")]
+    Decompression(#[source] io::Error),
+    #[error("Transcript block holds {actual} bytes where {expected} were recorded")]
+    SizeMismatch { expected: u64, actual: u64 },
+    #[error("Transcript block layout version {0} is not supported")]
+    UnsupportedVersion(u8),
+    #[error("Transcript block is truncated")]
+    Truncated,
+    #[error("Transcript block has trailing bytes")]
+    TrailingBytes,
+    #[error("Transcript block holds {actual} rows where its range needs {expected}")]
+    RowCountMismatch { expected: usize, actual: usize },
+    #[error("Transcript block has an invalid presence marker")]
+    InvalidMarker,
+    #[error("Transcript block text is not valid UTF-8")]
+    InvalidUtf8,
+}
+
+pub struct BlockEncoder {
+    compressor: Compressor<'static>,
+}
+
+impl BlockEncoder {
+    pub fn new() -> Result<Self, BlockError> {
+        let mut compressor =
+            Compressor::new(COMPRESSION_LEVEL).map_err(BlockError::Compression)?;
+        compressor
+            .include_checksum(true)
+            .map_err(BlockError::Compression)?;
+        Ok(Self { compressor })
+    }
+
+    pub fn seal(
+        &mut self,
+        start_ordinal: u64,
+        rows: &[BlockRowRef<'_>],
+    ) -> Result<SealedBlock, BlockError> {
+        let count = rows.len();
+        if count == 0 {
+            return Err(BlockError::Empty);
+        }
+        let payload_bytes = rows
+            .iter()
+            .fold(0_usize, |sum, row| sum.saturating_add(row.payload_json.len()));
+        if count > BLOCK_MAX_ROWS || (count > 1 && payload_bytes > BLOCK_MAX_PAYLOAD_BYTES) {
+            return Err(BlockError::OverBudget);
+        }
+        let end_ordinal = start_ordinal
+            .checked_add(count as u64 - 1)
+            .filter(|_| start_ordinal >= 1)
+            .ok_or(BlockError::InvalidRange)?;
+        let raw = encode_layout(rows)?;
+        let payload_zstd = self
+            .compressor
+            .compress(&raw)
+            .map_err(BlockError::Compression)?;
+        Ok(SealedBlock {
+            extent: BlockExtent {
+                start_ordinal,
+                end_ordinal,
+                raw_bytes: raw.len() as u64,
+            },
+            max_row_bytes: rows
+                .iter()
+                .map(|row| row.payload_json.len() as u64)
+                .max()
+                .unwrap_or(0),
+            payload_zstd,
+        })
+    }
+}
+
+pub fn open_block(extent: BlockExtent, payload_zstd: &[u8]) -> Result<Vec<BlockRow>, BlockError> {
+    let expected_rows = extent.row_count()?;
+    let capacity = usize::try_from(extent.raw_bytes).map_err(|_| BlockError::SizeMismatch {
+        expected: extent.raw_bytes,
+        actual: 0,
+    })?;
+    if capacity == 0 {
+        return Err(BlockError::SizeMismatch {
+            expected: extent.raw_bytes,
+            actual: 0,
+        });
+    }
+    let raw = DECOMPRESSOR.with(|slot| {
+        let mut decompressor = match slot.borrow_mut().take() {
+            Some(decompressor) => decompressor,
+            None => Decompressor::new().map_err(BlockError::Decompression)?,
+        };
+        let raw = decompressor
+            .decompress(payload_zstd, capacity)
+            .map_err(BlockError::Decompression);
+        *slot.borrow_mut() = Some(decompressor);
+        raw
+    })?;
+    if raw.len() != capacity {
+        return Err(BlockError::SizeMismatch {
+            expected: extent.raw_bytes,
+            actual: raw.len() as u64,
+        });
+    }
+    decode_layout(&raw, expected_rows)
+}
+
+fn encode_layout(rows: &[BlockRowRef<'_>]) -> Result<Vec<u8>, BlockError> {
+    let mut size = 1 + 4;
+    for row in rows {
+        size += 4 + row.kind.len() + 4 + row.at.len() + 1 + 4 + row.payload_json.len();
+        size += row.client_message_id.map_or(0, |id| 4 + id.len());
+    }
+    let mut raw = Vec::with_capacity(size);
+    raw.push(BLOCK_LAYOUT_VERSION);
+    write_length(&mut raw, rows.len())?;
+    for row in rows {
+        write_text(&mut raw, row.kind)?;
+        write_text(&mut raw, row.at)?;
+        match row.client_message_id {
+            Some(id) => {
+                raw.push(PRESENT);
+                write_text(&mut raw, id)?;
+            }
+            None => raw.push(ABSENT),
+        }
+        write_text(&mut raw, row.payload_json)?;
+    }
+    Ok(raw)
+}
+
+fn write_length(raw: &mut Vec<u8>, length: usize) -> Result<(), BlockError> {
+    let length = u32::try_from(length).map_err(|_| BlockError::FieldTooLarge)?;
+    raw.extend_from_slice(&length.to_le_bytes());
+    Ok(())
+}
+
+fn write_text(raw: &mut Vec<u8>, text: &str) -> Result<(), BlockError> {
+    write_length(raw, text.len())?;
+    raw.extend_from_slice(text.as_bytes());
+    Ok(())
+}
+
+fn decode_layout(raw: &[u8], expected_rows: usize) -> Result<Vec<BlockRow>, BlockError> {
+    let mut reader = LayoutReader { raw, offset: 0 };
+    let version = reader.byte()?;
+    if version != BLOCK_LAYOUT_VERSION {
+        return Err(BlockError::UnsupportedVersion(version));
+    }
+    let count = reader.length()?;
+    if count != expected_rows {
+        return Err(BlockError::RowCountMismatch {
+            expected: expected_rows,
+            actual: count,
+        });
+    }
+    let mut rows = Vec::with_capacity(expected_rows);
+    for _ in 0..expected_rows {
+        let kind = reader.text()?;
+        let at = reader.text()?;
+        let client_message_id = match reader.byte()? {
+            ABSENT => None,
+            PRESENT => Some(reader.text()?),
+            _ => return Err(BlockError::InvalidMarker),
+        };
+        let payload_json = reader.text()?;
+        rows.push(BlockRow {
+            kind,
+            at,
+            client_message_id,
+            payload_json,
+        });
+    }
+    if reader.offset != raw.len() {
+        return Err(BlockError::TrailingBytes);
+    }
+    Ok(rows)
+}
+
+struct LayoutReader<'a> {
+    raw: &'a [u8],
+    offset: usize,
+}
+
+impl<'a> LayoutReader<'a> {
+    fn take(&mut self, length: usize) -> Result<&'a [u8], BlockError> {
+        let end = self
+            .offset
+            .checked_add(length)
+            .filter(|&end| end <= self.raw.len())
+            .ok_or(BlockError::Truncated)?;
+        let bytes = self.raw.get(self.offset..end).ok_or(BlockError::Truncated)?;
+        self.offset = end;
+        Ok(bytes)
+    }
+
+    fn byte(&mut self) -> Result<u8, BlockError> {
+        self.take(1)?
+            .first()
+            .copied()
+            .ok_or(BlockError::Truncated)
+    }
+
+    fn length(&mut self) -> Result<usize, BlockError> {
+        let bytes: [u8; 4] = self
+            .take(4)?
+            .try_into()
+            .map_err(|_| BlockError::Truncated)?;
+        usize::try_from(u32::from_le_bytes(bytes)).map_err(|_| BlockError::FieldTooLarge)
+    }
+
+    fn text(&mut self) -> Result<String, BlockError> {
+        let length = self.length()?;
+        std::str::from_utf8(self.take(length)?)
+            .map(str::to_owned)
+            .map_err(|_| BlockError::InvalidUtf8)
+    }
+}
+
+#[cfg(test)]
+mod tests;

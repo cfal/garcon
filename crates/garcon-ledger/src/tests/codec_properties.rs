@@ -18,6 +18,7 @@ use garcon_js::json::{self, Opaque};
 use proptest::prelude::*;
 use serde_json::{Map, Value, json};
 
+use crate::blocks::{BLOCK_MAX_PAYLOAD_BYTES, BLOCK_MAX_ROWS, BlockEncoder, BlockRowRef, open_block};
 use crate::codec::{
     EncodedLedgerDraft, StoredLedgerRow, decode_cloned_stored_rows, decode_ledger_row,
     encode_draft_for_staging, encode_ledger_draft, materialize_staged_row,
@@ -808,6 +809,47 @@ fn round_trips(draft: &LedgerRowDraft, ordinal: u64) -> Result<(), TestCaseError
     Ok(())
 }
 
+fn sealed_rows_round_trip(drafts: &[LedgerRowDraft], start: u64) -> Result<(), TestCaseError> {
+    let stored: Vec<_> = drafts
+        .iter()
+        .enumerate()
+        .map(|(index, draft)| {
+            let encoded = encode_ledger_draft(draft).unwrap();
+            stored_row(draft, &encoded, (start + index as u64) as f64)
+        })
+        .collect();
+    let rows: Vec<_> = stored
+        .iter()
+        .map(|row| BlockRowRef {
+            kind: &row.kind,
+            at: &row.at,
+            client_message_id: row.client_message_id.as_deref(),
+            payload_json: &row.payload_json,
+        })
+        .collect();
+    let payload_bytes: usize = rows.iter().map(|row| row.payload_json.len()).sum();
+    prop_assume!(rows.len() == 1 || payload_bytes <= BLOCK_MAX_PAYLOAD_BYTES);
+    let block = BlockEncoder::new().unwrap().seal(start, &rows).unwrap();
+    let reopened = open_block(block.extent, &block.payload_zstd).unwrap();
+    prop_assert_eq!(reopened.len(), stored.len());
+    for (index, (row, original)) in reopened.into_iter().zip(&stored).enumerate() {
+        let rebuilt = StoredLedgerRow {
+            view_id: VIEW_ID.into(),
+            ordinal: Number((start + index as u64) as f64),
+            kind: row.kind,
+            at: row.at,
+            client_message_id: row.client_message_id,
+            payload_json: row.payload_json,
+        };
+        prop_assert_eq!(&rebuilt, original);
+        prop_assert_eq!(
+            decode_ledger_row(&rebuilt).unwrap(),
+            decode_ledger_row(original).unwrap()
+        );
+    }
+    Ok(())
+}
+
 fn refused_draft() -> BoxedStrategy<LedgerRowDraft> {
     let unsafe_revision =
         (text(), preamble_selection_notice()).prop_map(|(message, mut detail)| {
@@ -960,6 +1002,14 @@ proptest! {
         ordinal in safe_integer(1),
     ) {
         round_trips(&draft, ordinal)?;
+    }
+
+    #[test]
+    fn rows_of_every_kind_round_trip_through_a_sealed_block(
+        drafts in prop::collection::vec(any_draft(), 1..=BLOCK_MAX_ROWS),
+        start in 1..=4_000_000_000_u64,
+    ) {
+        sealed_rows_round_trip(&drafts, start)?;
     }
 
     #[test]
