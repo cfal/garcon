@@ -184,14 +184,97 @@ impl DescribeTranscriptSource for NativeSource {
 }
 
 #[derive(Default)]
-struct Views(std::cell::Cell<bool>);
+struct Views {
+    present: std::cell::Cell<bool>,
+    calls: std::cell::Cell<u32>,
+}
 
 #[async_trait::async_trait(?Send)]
 impl TranscriptViewPresence for Views {
     async fn has_current_view(&self, chat_id: &str) -> ExecutorResult<bool> {
         assert_eq!(chat_id, A);
-        Ok(self.0.get())
+        self.calls.set(self.calls.get() + 1);
+        Ok(self.present.get())
     }
+}
+
+struct NoSource;
+
+#[async_trait::async_trait(?Send)]
+impl DescribeTranscriptSource for NoSource {
+    async fn describe_transcript_source(
+        &self,
+        _: &ChatRegistryEntry,
+        _: &str,
+    ) -> ExecutorResult<Option<AgentTranscriptSourceLocation>> {
+        Ok(None)
+    }
+}
+
+async fn chat_details(fields: Value, views: Rc<Views>) -> Value {
+    let dir = tempfile::tempdir().unwrap();
+    seed(dir.path(), A, fields);
+    let registry = ChatRegistry::open(dir.path()).await.unwrap();
+    let metadata =
+        MetadataIndex::open(registry.clone(), Rc::new(NoTranscript), Default::default()).await;
+    let routes = create_chat_details_routes(&Rc::new(ChatDetailsRoutes {
+        registry,
+        metadata,
+        sources: Rc::new(NoSource),
+        views,
+    }));
+    let path = "/api/v1/chats/details";
+    let url = url::Url::parse(&format!("http://localhost{path}?chatId={A}")).unwrap();
+    let request = http::Request::get(url.as_str())
+        .body(RequestBody::buffered(
+            Default::default(),
+            Default::default(),
+        ))
+        .unwrap();
+    let reply = invoke_raw_route(
+        &routes[path][&Method::GET],
+        request,
+        url,
+        HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reply.status(), StatusCode::OK);
+    let RouteBody::Buffered(Some(body)) = reply.body() else {
+        panic!("expected JSON");
+    };
+    garcon_js::json::from_slice::<Value>(body).unwrap()
+}
+
+#[tokio::test]
+async fn reports_carry_over_only_while_references_await_import() {
+    LocalSet::new()
+        .run_until(async {
+            let views = Rc::new(Views::default());
+            let plain = chat_details(json!({}), views.clone()).await;
+            assert_eq!(plain["carryOver"], Value::Null, "{plain}");
+            assert_eq!(views.calls.get(), 0);
+
+            let quarantined = json!({"carryOverMigrationQuarantine":{
+                "artifactId":"synthetic-artifact","errorCode":"CARRYOVER_PARSE_FAILED",
+            }});
+            let refused = chat_details(quarantined.clone(), views.clone()).await;
+            assert_eq!(views.calls.get(), 1);
+            assert_eq!(refused["carryOver"]["archivedMessageCount"], 0, "{refused}");
+            assert_eq!(refused["carryOver"]["segments"], json!([]));
+            assert!(
+                refused["carryOver"]["revision"]
+                    .as_str()
+                    .is_some_and(|revision| revision.starts_with("carry-v5:")),
+                "{refused}"
+            );
+
+            views.present.set(true);
+            let imported = chat_details(quarantined, views.clone()).await;
+            assert_eq!(imported["carryOver"], Value::Null, "{imported}");
+            assert_eq!(views.calls.get(), 2);
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -257,7 +340,7 @@ async fn returns_provider_neutral_chat_metadata_as_a_flat_response() {
                 },
             }));
 
-            views.0.set(true);
+            views.present.set(true);
             let imported = details().await;
             assert_eq!(imported["carryOver"], Value::Null, "{imported}");
             assert_eq!(imported["agentSessionId"], "native-session");

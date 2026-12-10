@@ -57,7 +57,8 @@ pub fn create_chat_details_routes(deps: &Rc<ChatDetailsRoutes>) -> RouteMap<Rout
                 Err(error) => unknown_error_response(error.as_ref()),
             }
         }
-    });
+    })
+    .workspace_mutation();
     RouteMap::from([("/api/v1/chats/details".into(), [(Method::GET, get)].into())])
 }
 
