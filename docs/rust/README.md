@@ -134,6 +134,9 @@ reproduce the CI unit test build. For manifest or role
 boundary changes, run `cargo test --locked -p garcon-composition-tests --test composition workspace_structure`.
 See the [Linux native checks](../../.github/workflows/rust-parity.yml) and
 [Windows smoke](../../.github/workflows/rust-windows.yml) workflows for CI commands.
+The [Rust Coverage](../../.github/workflows/rust-coverage.yml) workflow publishes
+line, function and region coverage per crate for each push to main; it is
+informational, not a merge gate.
 
 The [verification inventory](MAP.md#end-to-end-verification) separates unit
 contracts, public scenarios, and full integrations. Use the narrowest check
