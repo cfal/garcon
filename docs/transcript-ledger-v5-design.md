@@ -702,7 +702,13 @@ The decisions:
   never modified, removed, reordered, or re-addressed. The view-wide
   ordinal is dense and never reused. Equal-content rows are distinct by
   address. Ordinary appends preserve `transcriptViewId`, rotate no
-  generation, and invalidate no cursor.
+  generation, and invalidate no cursor. Physical re-encoding is not a
+  modification: sealing hot-tail rows into compressed blocks, vacuuming
+  freed pages, and the one-time rewrite of a legacy `ledger.sqlite` as
+  `ledger-v4.sqlite` may change how rows sit on disk, provided every row
+  decodes to exactly the stored bytes it was appended with, under the same
+  `transcriptViewId` and ordinal, in the same order, with the same public
+  events.
 - **L3 Durable before visible.** `publish()` and every core-originated
   append validate, canonicalize, and commit synchronously before
   returning; acceptance and durability are the same point. Broadcast
@@ -1118,10 +1124,22 @@ replaced view whose rows are still being deleted after reload cutover:
 
 ```
 <ledger-root>/<chatId>/
-  ledger.sqlite
-  ledger.sqlite-wal
-  ledger.sqlite-shm
+  ledger-v4.sqlite
+  ledger-v4.sqlite-wal
+  ledger-v4.sqlite-shm
 ```
+
+The file name selects the storage format (`crates/garcon-ledger/src/directories.rs`).
+A chat created by this server gets `ledger-v4.sqlite`. A non-empty
+`ledger-v4.sqlite` is authoritative whenever it exists. A chat that only has
+a non-empty legacy `ledger.sqlite` (schema versions 1 to 3, section 4.2.1) is
+served read-only: every read works against it unchanged, every write fails
+with `LegacyLedgerReadOnly` before touching it, and a mutating workflow first
+asks the installed `LegacyLedgerUpgrade` to rewrite the chat as
+`ledger-v4.sqlite`. The only change a legacy file ever receives from this
+server is the index-only upgrade of a version 1 or 2 file to version 3 at
+open; rows and views are never written, and a version 3 file stays
+byte-identical. Nothing is ever written to both files.
 
 Per-chat databases align corruption and fencing with the chat boundary
 (L11), avoid cross-chat writer contention (`bun:sqlite` is a
@@ -1136,75 +1154,117 @@ ledger through a read port.
 
 ### 4.2 Schema
 
-Canonical JSON payloads with only query-critical fields normalized:
+`ledger-v4.sqlite` (`PRAGMA user_version = 4`) stores every row exactly as its
+canonical `payload_json` bytes, either in an uncompressed hot tail or inside
+an immutable zstd block, and keeps narrow lookup tables so that no query has
+to decompress arbitrary blocks. A new file sets `page_size = 4096` and
+`auto_vacuum = INCREMENTAL` before `journal_mode = WAL`, so freed pages can be
+returned to the file system. The schema text is
+`crates/garcon-ledger/src/ledger_v4/schema.sql`:
 
 ```sql
-PRAGMA journal_mode = WAL;
-PRAGMA synchronous = NORMAL;
-PRAGMA foreign_keys = ON;
-
 CREATE TABLE transcript_views (
-  view_id               TEXT PRIMARY KEY,
-  status                TEXT NOT NULL
-                        CHECK (status IN ('current', 'staging')),
-  created_at            TEXT NOT NULL,
-  content_start_ordinal INTEGER NOT NULL
+  view_seq                       INTEGER PRIMARY KEY AUTOINCREMENT,
+  view_id                        TEXT NOT NULL UNIQUE,
+  status                         TEXT NOT NULL CHECK (status IN ('current', 'staging')),
+  created_at                     TEXT NOT NULL,
+  content_start_ordinal          INTEGER NOT NULL,
+  last_provider_activity_ordinal INTEGER,
+  last_provider_activity_at      TEXT
 ) STRICT;
-
-CREATE UNIQUE INDEX transcript_one_current
-  ON transcript_views(status)
+CREATE UNIQUE INDEX transcript_one_current ON transcript_views(status)
   WHERE status = 'current';
 
+-- id = (view_seq << 32) | ordinal
 CREATE TABLE transcript_rows (
-  view_id           TEXT NOT NULL
-                    REFERENCES transcript_views(view_id) ON DELETE CASCADE,
-  ordinal           INTEGER NOT NULL,
-  kind              TEXT NOT NULL,
-  at                TEXT NOT NULL,
-  client_message_id TEXT,
-  payload_json      TEXT NOT NULL,
-  PRIMARY KEY (view_id, ordinal)
-) WITHOUT ROWID, STRICT;
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL, at TEXT NOT NULL,
+  client_message_id TEXT, payload_bytes INTEGER NOT NULL, payload_json TEXT NOT NULL
+) STRICT;
 
+-- id = (view_seq << 32) | start_ordinal
+CREATE TABLE transcript_blocks (
+  id INTEGER PRIMARY KEY, end_ordinal INTEGER NOT NULL, raw_bytes INTEGER NOT NULL,
+  max_row_bytes INTEGER NOT NULL, payload_zstd BLOB NOT NULL
+) STRICT;
+
+CREATE TABLE transcript_submissions (view_seq, ordinal, client_message_id,
+  PRIMARY KEY (view_seq, ordinal)) WITHOUT ROWID, STRICT;
 CREATE UNIQUE INDEX transcript_submission
-  ON transcript_rows(view_id, client_message_id)
-  WHERE client_message_id IS NOT NULL;
-
-CREATE INDEX transcript_session_rows
-  ON transcript_rows(view_id, ordinal)
-  WHERE kind = 'session';
+  ON transcript_submissions(view_seq, client_message_id);
+CREATE TABLE transcript_sessions (view_seq, ordinal, ...) WITHOUT ROWID, STRICT;
+CREATE TABLE transcript_ticket_outcomes (view_seq, request_view_id, request_ordinal,
+  ordinal, ...) WITHOUT ROWID, STRICT;
+CREATE TABLE transcript_preamble_boundaries (view_seq, boundary_kind, ownership_epoch,
+  ordinal, selection_revision, ...) WITHOUT ROWID, STRICT;
+CREATE TABLE transcript_activity_markers (view_seq, ordinal, outcome, ...)
+  WITHOUT ROWID, STRICT;
+CREATE TABLE ledger_migration_receipt (...) STRICT;
+CREATE TRIGGER transcript_view_storage_cleanup AFTER DELETE ON transcript_views ...;
 ```
 
-- `transcript_views` is the sole current-view authority: the partial
-  unique index permits at most one `current` view. An established
-  database has exactly one; a brand-new empty database is the sole
-  zero-current case. There is no `meta` or pointer table, no pointer
-  file, and no `retained` status — the reload cutover demotes the
-  replaced view to `staging`, and its rows are then deleted in bounded
-  transactions (section 11).
-- Work proportional to a whole view never runs as one synchronous pass.
-  Staging and seeding insert at most 500 rows or 2 MiB per transaction,
-  whole-view reads page by at most 1,000 rows or 4 MiB, and deletion
-  removes at most 2,000 rows per transaction, with an event-loop turn
-  between steps. Only a view's promotion to `current` is the atomic
-  step readers observe. A generation counter fences each multi-step
-  operation, so one abandoned by chat close or deletion cannot recreate
-  the chat directory or promote its view.
+- `transcript_views` is the sole current-view authority: the partial unique
+  index permits at most one `current` view. An established database has
+  exactly one; a brand-new empty database is the sole zero-current case.
+  There is no `meta` or pointer table, no pointer file, and no `retained`
+  status — the reload cutover demotes the replaced view to `staging`, and its
+  rows are then deleted in bounded transactions (section 11). `view_seq` is an
+  `AUTOINCREMENT` key, so a new view never reuses the row ID range of a
+  deleted one.
+- For each view, sealed blocks partition `[1 ..= sealed_through]` with no gap
+  or overlap and the hot tail holds the rest, so the newest rows are always in
+  the tail. A block holds at most 64 rows or 512 KiB of payload; a single
+  larger row seals alone. Its payload is one self-contained zstd level 3 frame
+  with a checksum and no dictionary, wrapping a versioned layout of
+  length-prefixed kind, timestamp, client message ID and payload bytes per row
+  (`crates/garcon-ledger/src/blocks.rs`). Decompression is bounded by the
+  recorded `raw_bytes`, and a damaged block, a size or range mismatch, or a gap
+  between blocks fails as an undecodable row and fences reads.
+- The lookup tables are written in the transaction that appends the row:
+  every client message ID (submission idempotency, with the same
+  `SQLITE_CONSTRAINT_UNIQUE` on a duplicate), every `session` row, every
+  ticket-command outcome with a string request view and an integral request
+  ordinal, every preamble boundary proof, and a run-outcome marker for every
+  `user-input`, provider `user-message` and `run-ended` row. The view's
+  `last_provider_activity_*` columns record the newest provider-activity row.
+  Facts are derived from the typed row data with the same predicates the
+  version 3 `json_extract` queries used, and a parity test checks each query
+  against that SQL on the same rows. The current session, a submission, a
+  ticket outcome and a boundary proof are primary-key seeks that decode at
+  most one block; the provider watermark is a column read, and
+  `last_run_outcome` is one indexed marker query at any watermark.
+- Deleting a view row deletes the view's remaining rows and blocks through the
+  trigger. Every such delete either runs off the loop (open-time and
+  close-time abandoned-staging cleanup) or follows bounded batch deletes that
+  leave nothing for the trigger (the staging discard of a replaced view).
 - `PRAGMA user_version` is set at creation and validated at every open;
   schema migrations run lazily and transactionally at open.
-- The current-session lookup behind every transcript read names
-  `transcript_session_rows` with `INDEXED BY`. A view's session row
-  usually sits near its start, and without statistics the planner
-  prefers the primary key and scans the whole view newest-first.
 - The canonical durable row address is `(transcriptViewId, ordinal)`;
   there is no `rowUuid` and no imported-row origin provenance. If future
   diagnostics ever need origin provenance, its only valid
   non-load-bearing form is `{sourceChatId, sourceViewId, ordinal}` — it
   may never become a lookup dependency or second identity.
 - `next_ordinal` is not persisted. The serialized append path seeds an
-  in-memory next ordinal from one primary-key seek at open and advances
-  it; a durable counter would be a second source of truth and is added
-  only if measurement ever justifies it.
+  in-memory next ordinal from two primary-key seeks at open (the tail's last
+  row and the last block) and advances it; a durable counter would be a
+  second source of truth and is added only if measurement ever justifies it.
+- Work proportional to a whole view never runs as one synchronous pass.
+  Staging and seeding insert at most 500 rows or 2 MiB per transaction,
+  whole-view reads page by at most 1,000 rows or 4 MiB, and deletion
+  removes at most 2,000 tail rows and 32 blocks per transaction, with an
+  event-loop turn between steps. Only a view's promotion to `current` is the
+  atomic step readers observe. A generation counter fences each multi-step
+  operation, so one abandoned by chat close or deletion cannot recreate the
+  chat directory or promote its view.
+
+#### 4.2.1 Legacy version 3 schema
+
+A legacy `ledger.sqlite` keeps one uncompressed `WITHOUT ROWID`
+`transcript_rows (view_id, ordinal, kind, at, client_message_id,
+payload_json)` table with a partial unique submission index, a session index
+and a `json_extract` ticket-outcome index. It is read through the same
+read folds with its original SQL: paged scans, the `INDEXED BY` session
+lookup, and the paged backward `last_run_outcome` scan on the read-only
+activity worker. It is never appended to.
 
 ### 4.3 Writes, durability, and paging
 
@@ -1223,6 +1283,37 @@ CREATE INDEX transcript_session_rows
   auto-checkpoints or a slow filesystem can occasionally stall a
   callback; that is an accepted operational stall, not a buffering
   justification.
+- A warm append inserts its rows into the hot tail and its lookup facts in the
+  same transaction and does no compression on the loop. Sealing and space
+  reclamation run as idle maintenance off the loop: once a chat has had no
+  pin for five seconds and its tail holds 64 rows or 512 KiB, or its freelist
+  exceeds 64 pages, a `Maintain` checkout moves the writer to the blocking
+  pool, seals at most 8 complete blocks, runs `PRAGMA incremental_vacuum(1024)`
+  while any page is free, recomputes the tail and freelist, restores the warm
+  pragmas and returns the writer with its resend cache unchanged. Off-loop
+  staging batches and promotions recompute the same tail and freelist figures,
+  so a deleted view makes its chat due without a separate signal, and a step
+  that started above 1,024 free pages asks for another step even when the
+  remainder is below the threshold. Steps repeat while the chat stays idle, a
+  chat with due maintenance is not chosen for idle eviction, and every cold
+  open recomputes the freelist, so reclamation converges after a restart or
+  eviction. A pinned chat, including one with an active run, is never
+  maintained, and a synchronous publish that finds the writer checked out
+  takes the same cold path as during idle eviction.
+- The WAL of a chat that stays resident is reclaimed by the same checkout:
+  after the seal transaction and the vacuum step, when the WAL file is larger
+  than 4 MiB, the step attempts one `PRAGMA wal_checkpoint(TRUNCATE)` with
+  `busy_timeout = 0`. A reader holding a snapshot makes it report busy, the
+  WAL stays as it is and the checkout returns the writer without waiting; a
+  failure is logged and does not fence the chat. A completed truncation resets
+  the passive-checkpoint counters. No serving writer sets
+  `journal_size_limit`: the WAL-restart commit would truncate the file
+  synchronously on the loop, which a one-row append measured at 53 ms while
+  shrinking a 272 MB WAL. Idle eviction keeps its own
+  `wal_checkpoint(TRUNCATE)` at close.
+- A read on the loop decodes only the blocks its range overlaps: a point lookup
+  decodes at most one block, and a page of up to 1,000 rows decodes its own
+  rows plus at most one partial block (63 rows or 512 KiB) at each end.
 - Exactly one `wal_checkpoint(FULL)` is protocol-significant: after the
   outgoing sink is closed, immediately before fsyncing the separate
   ownership-journal handoff decision (12.1). Handoff must verify the
@@ -1304,7 +1395,7 @@ CREATE INDEX transcript_session_rows
   committed terminal row. The write fence remains; neither later input nor
   queued work may dispatch through it. No terminal row is synthesized on restart.
 - Live backups use SQLite's backup API or `VACUUM INTO`; copying only
-  `ledger.sqlite` while the WAL may contain commits is not a valid
+  `ledger-v4.sqlite` while the WAL may contain commits is not a valid
   backup.
 - The durable ledger is paged from disk. The selected chat may hold an
   expanded active interval without mutation-time trimming. With combined tool
@@ -2133,10 +2224,14 @@ inputs and notices — including generic discovery failures — plus
 `permission-resolved` and core-origin `run-ended` are excluded, so they cannot
 hide missed native output behind unrelated activity. The watermark carries
 both row ordinal and timestamp: timestamp remains the native comparison value,
-while ordinal fences ledger changes whose timestamps collide. Computing the watermark is a descending
-primary-key scan bounded by `content_start_ordinal`, using a payload predicate (for
-example `json_extract`) for `run-ended` origin; no normalized column or
-index is added before measurement. Rows imported by reload carry native
+while ordinal fences ledger changes whose timestamps collide. A version 4
+ledger records the newest matching row in the view's
+`last_provider_activity_ordinal` and `last_provider_activity_at` columns when
+the row is appended, and the watermark exists only when that ordinal is at or
+after `content_start_ordinal`, so an advanced content start hides it exactly as
+the bounded scan would. A legacy ledger keeps the descending primary-key scan
+bounded by `content_start_ordinal` with a `json_extract` predicate for
+`run-ended` origin. Rows imported by reload carry native
 timestamps and count toward the watermark, which keeps the check quiet
 immediately after a reload. Under the probe obligation, a cleanly
 finished run is quiet by construction; after a crash or interruption,
@@ -3631,6 +3726,19 @@ Direct plan without requiring another implementation or migration.
     registry-commit/notice-crash gap loses only configuration presentation;
     application remains an adjacent atomic notice/input group with exact native
     sanitation evidence.
+27. Ledger storage reduction keeps in-file staging. Reload, Clear and
+    ClearBefore stage the replacement view inside the chat's
+    `ledger-v4.sqlite`, packed into blocks batch by batch, promote it in one
+    transaction on the loop, delete the replaced view in bounded off-loop
+    batches, and return the freed pages with bounded `incremental_vacuum`
+    steps until the freelist is below 64 pages. Building a fresh file and
+    renaming it over the ledger was rejected: it reclaims space at cutover
+    instead of a few idle steps later and has the same peak disk use, but it
+    needs a new tmp-file lifecycle (sweep, fsync, rename, directory fsync and
+    rollback), a checkout that drains every pin and cold-reopens the writer on
+    the interactive path, and rename retries on Windows, where any open handle
+    blocks the rename. A legacy-only chat is first rewritten through the
+    upgrade seam and then reloaded or cleared on version 4.
 
 Also resolved across revisions: store-what-you-showed with one core ledger and
 view-wide ordinals; pre-V5 adoption reconstructing the served composite from
