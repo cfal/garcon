@@ -252,6 +252,36 @@ async fn routes_a_first_stdout_frame_that_starts_with_a_byte_order_mark() {
 }
 
 #[tokio::test]
+async fn refuses_to_resume_without_a_session_or_chat_id() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let runtime = setup(root.path());
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let error = runtime
+                .run_turn(CliResumeRequest {
+                    start: request(root.path(), "continued", "synthetic-chat", events.clone()),
+                    agent_session_id: String::new(),
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), "Cannot resume without session ID");
+            let error = runtime
+                .run_turn(CliResumeRequest {
+                    start: request(root.path(), "continued", "", events.clone()),
+                    agent_session_id: "synthetic".to_owned(),
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), "Cannot resume without chat ID");
+            assert!(!root.path().join("droid-invocation.json").exists());
+            assert!(events.borrow().is_empty());
+            runtime.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn resolves_startsession_to_the_real_factory_jsonl_path_when_available() {
     LocalSet::new()
         .run_until(async {

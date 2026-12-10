@@ -407,6 +407,12 @@ impl CliTurnProtocol for FactoryProtocol {
         let admission = execution.admission.as_deref();
         execution.assert_open()?;
         runtime.assert_admitting()?;
+        if id.is_empty() {
+            return Err("Cannot resume without session ID".into());
+        }
+        if execution.chat_id.is_empty() {
+            return Err("Cannot resume without chat ID".into());
+        }
         runtime.exits().wait(id, admission).await?;
         execution.assert_open()?;
         runtime.check_resumable(id, &execution.chat_id)?;
