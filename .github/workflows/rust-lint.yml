@@ -16,7 +16,7 @@ concurrency:
 jobs:
   rust-lint:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,6 +33,20 @@ jobs:
         run: cargo fmt --all --check
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      # rust-cache keeps the installed binaries, so later runs skip the build.
+      - name: Install the dependency checkers
+        run: |
+          cargo install --locked cargo-machete --version 0.10.1
+          cargo install --locked cargo-deny --version 0.22.3
+
+      # --with-metadata reads each dependency's library name, so a crate
+      # imported under another name (tz-rs as tz) is not reported.
+      - name: Check for unused dependencies
+        run: cargo machete --with-metadata
+
+      - name: Check advisories, licences, bans, and sources
+        run: cargo deny --locked check
 
       - name: Lint Rust on Linux
         run: cargo clippy --locked --release --all-targets -- -D warnings
