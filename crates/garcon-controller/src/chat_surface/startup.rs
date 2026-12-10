@@ -22,10 +22,7 @@ use garcon_chats::{
         AgentOwnershipJournal, OwnershipAgent, OwnershipAgentDirectory, OwnershipJournalOptions,
         OwnershipLedger,
     },
-    carryover::{
-        segments::{archived_logical_count, carry_over_revision},
-        transcript_store::{CarryOverTranscriptStore, CarryOverTranscriptStoreOptions},
-    },
+    carryover::segments::carry_over_revision,
     chat_id_allocator::ChatIdAllocator,
     chat_parent_mutation_service::ChatParentMutationService,
     chat_transient_feed::ChatTransientFeedStore,
@@ -327,7 +324,6 @@ pub(crate) async fn start_chat_surface(
             foundation.dispose_after_failed_start().await;
             artifacts.close().await;
             opened.carryover.close();
-            opened.carryover.drain().await;
             close_startup_metadata(
                 &opened.metadata,
                 #[cfg(test)]
@@ -360,7 +356,6 @@ pub(crate) async fn start_chat_surface(
         ports: ChatReadPorts {
             agents: execution.registry.clone(),
             directory: execution.directory.clone(),
-            archived_logical_count,
             execution: execution.queries.clone(),
             executors: execution.manager.clone(),
             notify_operational_notice,
@@ -387,7 +382,6 @@ pub(crate) async fn start_chat_surface(
             chats: chats.clone(),
             ledger: ledger.clone(),
             reader: surface.reader.clone(),
-            carryover: opened.carryover_archive.clone(),
             adoption: opened.adoption.clone(),
             directory: execution.directory.clone(),
             registry: execution.registry.clone(),
@@ -464,7 +458,6 @@ pub(crate) async fn start_chat_surface(
             drain_startup_ownership(&opened.ownership, logger.as_ref()).await;
             artifacts.close().await;
             opened.carryover.close();
-            opened.carryover.drain().await;
             let mut cleanup_error = None;
             record_error(
                 &mut cleanup_error,
@@ -703,7 +696,6 @@ impl StartedChatSurface {
         self.agent_commands.shutdown();
         self.http_workspace_writes.close();
         self.startup_tasks.close();
-        self.carryover.quiesce();
         let metadata = self.metadata.clone();
         let metadata_closed = spawn_started(async move { metadata.close().await });
         let reserved = self.execution.runtime.coordinator.begin_shutdown();

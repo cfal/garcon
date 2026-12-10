@@ -1,13 +1,11 @@
 use crate::{
     contracts::{LedgerCliRowNoticeDetail, LedgerRow, TranscriptView},
     errors::LedgerError,
-    imported_drafts::frozen_drafts,
     presentation::ledger_rows_to_messages,
     projection::{frozen_conversation_drafts, message_for_conversation_row},
     service::{TranscriptCommitEvent, TranscriptCommitWork},
     store::TranscriptLedgerStoreOptions,
 };
-use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::{
     chat_types::{ErrorMessage, parse_chat_message},
     cli_presentation::{CliBodyDisclosure, CliRowFormat},
@@ -465,8 +463,15 @@ async fn copies_publication_gap_and_command_evidence_through_a_fork_seed_and_rep
                 "result": {"outcome": "finished", "exitCode": 0, "signal": null, "capture": "complete",
                     "cwd": {"kind": "reported", "path": "/synthetic"}}}),
         ].map(|message| parse_chat_message(&message).unwrap().expect("known evidence message"));
-        let frozen = frozen_drafts(messages.clone(), &|| Ok(AT.into()), &mut EventLoopSteps::new("test-frozen-evidence"), None)
-            .await.unwrap();
+        let frozen = messages.iter().cloned().map(|message| match message {
+            ChatMessage::Notice(notice) => draft(LedgerRowData::Notice {
+                message: notice.content,
+                detail: LedgerNoticeDetail::Other(
+                    json!({"type": "publication-gap", "title": notice.title}).into(),
+                ),
+            }),
+            message => draft(LedgerRowData::ProviderRow { message }),
+        }).collect();
         let root = tempfile::tempdir().unwrap();
         let f = plain(root.path(), frozen).await;
         let drafts = frozen_conversation_drafts(&f.store.current_rows(CHAT).unwrap());

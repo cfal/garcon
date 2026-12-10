@@ -396,7 +396,7 @@ routine local testing.
 
 | ID          | Obligation                                                                                      | Required evidence                         |
 | ----------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| TLV5-L10.01 | Genesis calls only `legacyHistoryImport`; Reload and native fork call only `nativeHistoryImport`. | Repository static test                    |
+| TLV5-L10.01 | Genesis adoption calls no history facet; Reload and native fork call only `nativeHistoryImport`. | Repository static test                    |
 | TLV5-L10.02 | Reload imports exactly the current binding and preserves the frozen prefix without duplication. | Unit, provider scripted, server black-box |
 | TLV5-L10.03 | Reload is exposed exactly when both a native source and import facet are available.             | Unit, browser behavior                    |
 | TLV5-L10.04 | Handoff freezes earlier native activity permanently; later owners cannot re-import it.          | Server black-box                          |
@@ -466,17 +466,14 @@ routine local testing.
 
 | ID             | Obligation                                                                                                                          | Required evidence          |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
-| TLV5-ADOPT.01  | Null and validly empty legacy sources adopt successfully without consulting native Reload.                                         | Core unit, static          |
-| TLV5-ADOPT.02  | Prefix or legacy discovery, read, parse, sanitation, or iteration failure creates no view; retry and unrelated chats remain viable. | Core unit, server black-box |
-| TLV5-ADOPT.03  | Initialization orders frozen prefix, current session boundary, and current-binding legacy rows exactly.                            | Core unit                  |
-| TLV5-ADOPT.04  | A recorded quarantine creates a usable warning with the exact typed artifact detail while supported legacy import continues.       | Contract, core unit        |
+| TLV5-ADOPT.01  | A registered chat without a ledger or carryover is seeded with its registry session fact and one `history-not-imported` notice, or empty without a session, reading no history. | Core unit, server black-box |
+| TLV5-ADOPT.02  | A chat that still holds carryover segments or a migration quarantine is refused with typed `TRANSCRIPT_UNAVAILABLE` and history code `CARRYOVER_NOT_IMPORTED` naming the last importing release; no view is created, segment files stay untouched, and unrelated chats continue. | Core unit, server black-box |
+| TLV5-ADOPT.03  | Explicit Reload of a seeded chat imports its native history and replaces the notice. | Server black-box |
+| TLV5-ADOPT.04  | Existing quarantine notices keep their exact typed detail; the `history-not-imported` notice has an exact typed detail; both are conversation entries. | Contract |
 | TLV5-ADOPT.05  | Frozen projection alone preserves the quarantine warning; model context, search, and preview exclude it.                           | Read-fold matrix           |
 | TLV5-ADOPT.06  | Reload carries the quarantine warning as the explicit exception while dropping ordinary notices.                                  | Core unit                  |
-| TLV5-ADOPT.07  | Core remains provider-neutral; Direct has no legacy migration and owns native session/Reload facets, while OpenCode discovery remains directory-scoped. | Static, SACS capability |
+| TLV5-ADOPT.07  | Core remains provider-neutral: adoption calls no provider facet, and Direct owns native session/Reload facets. | Static, SACS capability |
 | TLV5-ADOPT.08  | A selected native source must be successfully opened: missing, NotFound, read, parse, sanitation, or incomplete evidence fails while formats that admit a validly empty session accept it; Reload preserves the current view and native-fidelity fork seeding remains fatal on failure. | Provider unit, SACS, core unit |
-| TLV5-ADOPT.09  | Genesis adoption consumes the complete lossless frozen display prefix in exact order, including every ownership boundary, without model-projection filtering, truncation, or byte caps. | Store unit, static, server black-box |
-| TLV5-ADOPT.10  | Adoption source failures expose only a fixed safe retryable error with no source-bearing cause and structured content-free provider/phase/reason diagnostics through downstream routes and logs. | Core and route unit |
-| TLV5-ADOPT.11  | Legacy relocation and source discovery distinguish positive absence from skipped relocation or a present invalid/mismatched candidate; ambiguity fails without fallback and remains retryable after repair. | Shared and provider unit |
 
 ### Permission Occurrences
 
@@ -708,17 +705,14 @@ with no provider callback, and the actionable B row invokes exactly B's input.
 
 | ID            | Current evidence                                                                                                  | State               |
 | ------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------- |
-| TLV5-ADOPT.01 | Core null/empty-source unit and static facet call-site separation.                                                | Covered             |
-| TLV5-ADOPT.02 | Prefix and mid-iteration failure cases prove no view, unrelated-chat progress, and retry from the beginning.     | Covered             |
-| TLV5-ADOPT.03 | Exact prefix, session-boundary, and legacy-row ordering unit.                                                     | Covered             |
-| TLV5-ADOPT.04 | Exact typed notice round trip and usable recorded-quarantine adoption.                                            | Covered             |
+| TLV5-ADOPT.01 | Core seed unit and server seed/Reload black-box. | Covered |
+| TLV5-ADOPT.02 | Core refusal unit, controller HTTP refusal, and server refusal with untouched segment files. | Covered |
+| TLV5-ADOPT.03 | Server black-box Reload of a seeded shell chat. | Covered |
+| TLV5-ADOPT.04 | Exact typed notice parsers and entry categories. | Covered |
 | TLV5-ADOPT.05 | Frozen projection, model context, search, and preview matrix.                                                     | Covered             |
 | TLV5-ADOPT.06 | Reload preserves only the quarantine notice while dropping ordinary notices.                                     | Covered             |
-| TLV5-ADOPT.07 | Core-neutrality, interface, the explicit capability roster, Direct native-session boundaries, OpenCode scope, and strict provider-source oracles are locked. | Covered |
+| TLV5-ADOPT.07 | Static adoption/Reload facet separation, the explicit capability roster, and Direct native-session boundaries. | Covered |
 | TLV5-ADOPT.08 | Shared native-capability SACS, Direct exact Reload/missing/corrupt cases, strict provider units, Reload preservation, sanitation, and native-fork fatality distinguish selected-source failure from valid empty where the format admits it. | Covered |
-| TLV5-ADOPT.09 | Small-cap source discrimination, lossless server wiring, frozen ownership-boundary mapping, and multi-segment black-box order are locked. | Covered |
-| TLV5-ADOPT.10 | Source warning, propagated integration error with no source-bearing cause, route logging, and HTTP error surfaces are locked against transcript-content leakage. | Covered |
-| TLV5-ADOPT.11 | Codex/Cursor source-selection ambiguity fails closed while true absence and repaired retry remain viable. | Covered |
 
 All adoption families are green. The strict legacy and native boundaries reject
 malformed Claude and Codex content-part envelopes, including mixed
@@ -943,27 +937,18 @@ preserves the retired reference unit test IDs and titles.
 | TLV5-L01.02-SEARCH-LAZY-ADOPTION-SERVER-01 | `integration-tests/tests/server/transcript-search-lazy-adoption.test.ts`: first successful lazy adoption converges into an already-enabled index without a later commit, restart, toggle, or native request | L01.02, ADOPT.01 |
 | TLV5-PERM.08-BROWSER-CHROMIUM-01 | `integration-tests/tests/chromium/transcript-virtualization.test.ts`: `keeps reused permission occurrences independently actionable`                     | PERM.05, PERM.06, PERM.08  |
 | TLV5-ADOPT.04-CONTRACT-01      | `contract/__tests__/transcript-notice-contract.test.js`: exact quarantine detail parser and round trip                                                      | ADOPT.04                    |
-| TLV5-ADOPT.01-SACS-ABSENCE-01  | `integration-tests/tests/sacs/legacy-history-adoption.test.ts`: every legacy-capable non-directory-scoped scripted driver treats a missing supported source as empty while preserving the exact session row and registry binding | ADOPT.01, ADOPT.07       |
-| TLV5-ADOPT.01-SACS-OPENCODE-ABSENCE-01 | `integration-tests/tests/sacs/legacy-history-adoption.test.ts`: OpenCode adopts a valid empty view only for a chat that records no session | ADOPT.01, ADOPT.07       |
-| TLV5-ADOPT.02-SERVER-FAIL-CLOSED-01 | `integration-tests/tests/sacs/legacy-history-adoption.test.ts`: provider read failure returns typed HTTP failure, creates no view, isolates another chat, and retries | ADOPT.02, ADOPT.07  |
-| TLV5-ADOPT.02-SACS-OPENCODE-MISSING-01 | `integration-tests/tests/sacs/legacy-history-adoption.test.ts`: a recorded OpenCode session missing from provider storage fails adoption with the typed retryable error, creates no view, and recovers in place after restoration | ADOPT.02, ADOPT.07  |
-| TLV5-ADOPT.04-SACS-QUARANTINE-01 | `integration-tests/tests/sacs/legacy-history-adoption.test.ts`: every scripted driver adopts with the exact durable quarantine warning and artifact         | ADOPT.04, ADOPT.07          |
-| TLV5-ADOPT.07-SACS-CAPABILITY-01 | `integration-tests/tests/sacs/legacy-history-adoption.test.ts`: the scripted roster distinguishes Direct's null legacy facet from legacy-capable providers and declares native import/session capabilities independently | ADOPT.07 |
-| TLV5-ADOPT.07-SACS-IMPORT-01   | `integration-tests/tests/sacs/legacy-history-adoption.test.ts`: every legacy-capable scripted driver imports exact released history once with addressed order | ADOPT.07 |
-| TLV5-ADOPT.07-SACS-OPENCODE-SCOPED-01 | `integration-tests/tests/sacs/legacy-history-adoption.test.ts`: OpenCode imports only the recorded project-directory source and fails a binding moved out of it until it returns | ADOPT.07                    |
-| TLV5-ADOPT.07-SACS-OPENCODE-NOTFOUND-01 | `integration-tests/tests/sacs/legacy-history-adoption.test.ts`: scoped OpenCode NotFound fails legacy adoption without unscoped fallback instead of adopting an empty view | ADOPT.07                    |
-| TLV5-ADOPT.08-SACS-CAPABILITY-01 | `integration-tests/tests/sacs/legacy-history-adoption.test.ts`: the scripted roster declares native import independently from legacy import and native-session codecs | ADOPT.08, L12.03 |
-| TLV5-ADOPT.08-SACS-NATIVE-MISSING-01 | `integration-tests/tests/sacs/legacy-history-adoption.test.ts`: every legacy-capable scripted integration with a native import facet rejects a missing selected source without cutover | ADOPT.08 |
-| TLV5-ADOPT.08-SACS-NATIVE-READ-FAILURE-01 | `integration-tests/tests/sacs/legacy-history-adoption.test.ts`: every legacy-capable scripted native importer rejects unreadable selected evidence and preserves the view | ADOPT.08 |
-| TLV5-ADOPT.08-SACS-NATIVE-EMPTY-01 | `integration-tests/tests/sacs/legacy-history-adoption.test.ts`: every legacy-capable scripted native importer accepts a successfully opened validly empty source | ADOPT.08 |
-| TLV5-ADOPT.08-SACS-DIRECT-RELOAD-01 | `integration-tests/tests/sacs/legacy-history-adoption.test.ts`: every Direct integration Reloads its exact provider-owned JSONL into a replacement view | ADOPT.08 |
-| TLV5-ADOPT.08-SACS-DIRECT-MISSING-01 | `integration-tests/tests/sacs/legacy-history-adoption.test.ts`: every Direct integration preserves the current view when its selected native JSONL is missing | ADOPT.08 |
-| TLV5-ADOPT.08-SACS-DIRECT-CORRUPT-01 | `integration-tests/tests/sacs/legacy-history-adoption.test.ts`: every Direct integration preserves the current view when its selected native JSONL is corrupt | ADOPT.08 |
+| TLV5-ADOPT.01-SERVER-SEED-01 | `integration-tests/tests/server/unimported-chat-adoption.test.ts`: a never-opened chat without carryover opens with its session row and one `history-not-imported` notice, and Reload imports its native history | ADOPT.01, ADOPT.03 |
+| TLV5-ADOPT.02-SERVER-REFUSAL-01 | `integration-tests/tests/server/unimported-chat-adoption.test.ts`: a never-opened chat with carryover segments is refused on `messages` and `combined-messages` with `CARRYOVER_NOT_IMPORTED` and a message naming Garcon 0.4.2, creates no view, and leaves its segment files untouched | ADOPT.02 |
+| TLV5-ADOPT.08-SACS-CAPABILITY-01 | `integration-tests/tests/sacs/native-history-import.test.ts`: the scripted roster declares native import independently from native-session codecs | ADOPT.08, L12.03 |
+| TLV5-ADOPT.08-SACS-NATIVE-MISSING-01 | `integration-tests/tests/sacs/native-history-import.test.ts`: every non-Direct scripted integration with a native import facet rejects a missing selected source without cutover | ADOPT.08 |
+| TLV5-ADOPT.08-SACS-NATIVE-READ-FAILURE-01 | `integration-tests/tests/sacs/native-history-import.test.ts`: every non-Direct scripted native importer rejects unreadable selected evidence and preserves the view | ADOPT.08 |
+| TLV5-ADOPT.08-SACS-NATIVE-EMPTY-01 | `integration-tests/tests/sacs/native-history-import.test.ts`: every non-Direct scripted native importer accepts a successfully opened validly empty source | ADOPT.08 |
+| TLV5-ADOPT.08-SACS-DIRECT-RELOAD-01 | `integration-tests/tests/sacs/native-history-import.test.ts`: every Direct integration Reloads its exact provider-owned JSONL into a replacement view | ADOPT.08 |
+| TLV5-ADOPT.08-SACS-DIRECT-MISSING-01 | `integration-tests/tests/sacs/native-history-import.test.ts`: every Direct integration preserves the current view when its selected native JSONL is missing | ADOPT.08 |
+| TLV5-ADOPT.08-SACS-DIRECT-CORRUPT-01 | `integration-tests/tests/sacs/native-history-import.test.ts`: every Direct integration preserves the current view when its selected native JSONL is corrupt | ADOPT.08 |
 | TLV5-FORK.01-SACS-CAPABILITY-01 | `integration-tests/tests/sacs/native-forking.test.ts`: the scripted roster declares the native-forking facet for exactly the native-fork providers | FORK.01 |
 | TLV5-FORK.01-SACS-NOTSETTLED-01 | `integration-tests/tests/sacs/native-forking.test.ts`: every native-fork driver returns the retryable not-settled refusal for an unsettled point and succeeds as a sessionless handoff fork only with consent | FORK.01, FORK.02, FORK.04 |
 | TLV5-FORK.03-SACS-POINT-01 | `integration-tests/tests/sacs/native-forking.test.ts`: every native-fork driver seeds exactly the prefix from the forked native session, binds a distinct session, resumes independently, and leaves the source untouched | FORK.03 |
-| TLV5-ADOPT.09-CARRYOVER-UNIT-01 | [preserves one gap and asks when projection eviction leaves the lossless archive unchanged](../crates/garcon-chats/tests/integration/carryover_store.rs#L321) | ADOPT.09 |
-| TLV5-ADOPT.09-SERVER-MULTI-SEGMENT-01 | `integration-tests/tests/server/carryover-bootstrap-migration.test.ts`: pre-V5 multi-segment adoption preserves exact rendered order and durable ownership-boundary kinds | ADOPT.09 |
 | TLV5-L07.03-CODEX-SCRIPTED-01  | `integration-tests/tests/server/codex-producer-routing.test.ts`: `drops content emitted by the old native client after transcript replacement`            | L07.03, L07.08              |
 | TLV5-L07.08-CODEX-CROSS-CHAT-SCRIPTED-01 | `integration-tests/tests/server/codex-producer-routing.test.ts`: one Codex runtime absorbs a stale chat A publish from its closed sink while chat B commits exactly once through an independent app-server client and process; supplementary cross-chat isolation evidence, not shared-stream coverage | L07.08 |
 | TLV5-L07.08-OPENCODE-CROSS-CHAT-SCRIPTED-01 | `integration-tests/tests/server/opencode-event-stream.test.ts`: a held stale chat A event reaches its closed sink before chat B commits on the same unchanged global stream | L07.08 |

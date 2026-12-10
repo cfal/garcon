@@ -168,7 +168,7 @@ async fn fixture_with_registry(
             )
             .unwrap();
     }
-    let mut integration = fixture_integration(None, None, None);
+    let mut integration = fixture_integration(None, None);
     if scenario == "literal" {
         Rc::get_mut(&mut integration).unwrap().literal_execution = Some(AgentLiteralExecution {
             selection_label: "Mode".into(),

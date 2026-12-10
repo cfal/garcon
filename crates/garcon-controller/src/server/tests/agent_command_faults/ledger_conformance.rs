@@ -1,12 +1,13 @@
 use std::time::SystemTime;
 
-use garcon_base::domain_error::TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE;
 use garcon_cases::child_test::run_child_test;
 use garcon_chats::{
     native_activity::NATIVE_TRANSCRIPT_DRIFT_NOTICE, registry_contracts::CarryOverSegmentRef,
     store::ChatRegistryPatch,
 };
+use garcon_contract::chat_view::CARRYOVER_NOT_IMPORTED;
 use garcon_interface::native_history::{AgentNativeActivity, AgentNativeActivityResult};
+use garcon_ledger::adoption::{HISTORY_NOT_IMPORTED_NOTICE, LAST_RELEASE_IMPORTING_CARRYOVER};
 
 use super::{
     read_fold_matrix::enable_search_and_wait_for_the_index, transcript_publication::Browser, *,
@@ -187,9 +188,8 @@ async fn tlv5_obs_01_test_09_native_activity_logs_context_but_never_probe_conten
 }
 
 #[tokio::test]
-async fn tlv5_adopt_02_failed_prefix_and_legacy_reads_create_no_view_and_retry_in_place() {
+async fn refuses_unimported_carryover_and_seeds_other_unopened_chats_with_a_reload_notice() {
     const PEER: &str = "2222222222222222";
-    const RESTORED: &str = "Synthetic restored legacy answer";
 
     LocalSet::new()
         .run_until(async {
@@ -230,55 +230,61 @@ async fn tlv5_adopt_02_failed_prefix_and_legacy_reads_create_no_view_and_retry_i
                     }]),
                 )
                 .unwrap();
-            f.provider
-                .import_failure
-                .set(Some("Synthetic private legacy source failure"));
-
             *f.provider.history.borrow_mut() = vec![imported(
                 "assistant-message",
                 RESULT_AT,
-                "Synthetic incomplete history",
+                "Synthetic native answer",
             )];
-            for failure in [
-                "missing frozen segment",
-                "legacy read failure",
-                "legacy iteration failure",
-            ] {
-                let (status, body) = read_history(&f, CHAT, false).await;
-                assert_eq!(status, 503, "{failure}: {body}");
-                assert_eq!(body["errorCode"], "TRANSCRIPT_UNAVAILABLE");
-                assert_eq!(body["retryable"], true);
-                assert_eq!(body["error"], TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE);
-                assert!(
-                    f.store.existing_current_view(CHAT).unwrap().is_none(),
-                    "{failure}"
-                );
-                assert_eq!(read_history(&f, PEER, false).await, (200, peer.clone()));
-                if failure == "missing frozen segment" {
-                    assert_eq!(
-                        f.provider.import_failure.get(),
-                        Some("Synthetic private legacy source failure")
-                    );
-                    registry.update_chat(CHAT, patch(vec![])).unwrap();
-                }
-                if failure == "legacy read failure" {
-                    f.provider
-                        .import_trailing_failure
-                        .set(Some("Synthetic private iteration failure"));
-                }
-            }
+            let (status, refused) = read_history(&f, CHAT, false).await;
+            assert_eq!(status, 200, "{refused}");
+            let history = refused["historyState"].clone();
+            assert_eq!(
+                (
+                    &history["kind"],
+                    &history["errorCode"],
+                    &history["retryable"]
+                ),
+                (
+                    &json!("degraded"),
+                    &json!(CARRYOVER_NOT_IMPORTED),
+                    &json!(false)
+                )
+            );
+            let remedy = format!("Open it once with Garcon {LAST_RELEASE_IMPORTING_CARRYOVER}");
+            assert!(
+                history["message"]
+                    .as_str()
+                    .is_some_and(|message| message.contains(&remedy)),
+                "{history}"
+            );
+            assert_eq!(refused["messages"], json!([]));
+            let (status, _, combined) = f
+                .http(
+                    "POST",
+                    "combined-messages",
+                    json!({"chatId": CHAT, "direction": "backward", "anchorsRemaining": 10}),
+                )
+                .await;
+            assert_eq!(status, 200, "{combined}");
+            assert_eq!(combined["historyState"], history);
+            assert!(f.store.existing_current_view(CHAT).unwrap().is_none());
+            assert_eq!(read_history(&f, PEER, false).await, (200, peer.clone()));
 
-            *f.provider.history.borrow_mut() =
-                vec![imported("assistant-message", RESULT_AT, RESTORED)];
-            let (status, repaired) = read_history(&f, CHAT, false).await;
-            assert_eq!(status, 200, "{repaired}");
+            registry.update_chat(CHAT, patch(vec![])).unwrap();
+            let (status, seeded) = read_history(&f, CHAT, false).await;
+            assert_eq!(status, 200, "{seeded}");
             let view = f.store.existing_current_view(CHAT).unwrap().unwrap();
             assert_ne!(view.view_id, f.view);
-            assert_eq!(repaired["transcriptViewId"], view.view_id.as_str());
-            let rows = repaired["messages"].as_array().unwrap();
-            assert_eq!(rows.len(), 1, "{repaired}");
-            assert_eq!(rows[0]["message"]["content"], RESTORED);
-            assert_eq!(read_history(&f, CHAT, false).await, (200, repaired));
+            assert_eq!(seeded["transcriptViewId"], view.view_id.as_str());
+            let rows = seeded["messages"].as_array().unwrap();
+            assert_eq!(rows.len(), 1, "{seeded}");
+            assert_eq!(rows[0]["message"]["type"], "transcript-notice");
+            assert_eq!(rows[0]["message"]["content"], HISTORY_NOT_IMPORTED_NOTICE);
+            assert_eq!(
+                rows[0]["message"]["detail"],
+                json!({"type": "history-not-imported"})
+            );
+            assert_eq!(read_history(&f, CHAT, false).await, (200, seeded));
             f.close().await;
         })
         .await;

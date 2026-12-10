@@ -1,5 +1,8 @@
 import { isToolUseMessage, type ChatMessage } from './chat-types.js';
-import { isCarryoverMigrationQuarantineNoticeDetail } from './transcript-notice-details.js';
+import {
+  isCarryoverMigrationQuarantineNoticeDetail,
+  isHistoryNotImportedNoticeDetail,
+} from './transcript-notice-details.js';
 
 export const TRANSCRIPT_ENTRY_OPTIONAL_CATEGORIES = [
   'tool-calls',
@@ -57,6 +60,7 @@ export function transcriptEntryCategoryForMessage(message: ChatMessage): Transcr
       return 'diagnostics';
     case 'transcript-notice':
       return isCarryoverMigrationQuarantineNoticeDetail(message.detail)
+        || isHistoryNotImportedNoticeDetail(message.detail)
         ? 'conversation'
         : 'diagnostics';
     case 'agent-switch':

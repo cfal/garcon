@@ -76,14 +76,6 @@ impl DiagnosticError for CursorTranscriptNotFoundError {
     }
 }
 
-pub(crate) fn is_cursor_transcript_not_found(error: &(dyn Error + 'static)) -> bool {
-    error.is::<CursorTranscriptNotFoundError>()
-        || error
-            .downcast_ref::<SharedDiagnosticError>()
-            .and_then(Error::source)
-            .is_some_and(|source| source.is::<CursorTranscriptNotFoundError>())
-}
-
 fn cursor_home() -> HistoryResult<String> {
     let home = std::env::home_dir().ok_or("Could not resolve the executor's home directory")?;
     Ok(native::join(&[&home.to_string_lossy(), ".cursor"]))

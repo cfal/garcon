@@ -247,7 +247,12 @@ const SAFE_DIAGNOSTIC_STRING_KEYS = new Set([
 export class UnavailableChatHistoryError extends Error {
   constructor(
     readonly chatId: string,
-    readonly historyState: { kind: 'deferred' | 'degraded'; errorCode?: string; retryable?: boolean },
+    readonly historyState: {
+      kind: 'deferred' | 'degraded';
+      errorCode?: string;
+      retryable?: boolean;
+      message?: string;
+    },
   ) {
     super(`Chat ${chatId} history is ${historyState.kind}`);
     this.name = 'UnavailableChatHistoryError';

@@ -27,7 +27,6 @@ pub enum DomainErrorKind {
         reason: ProjectUnavailableReason,
     },
     OwnershipTransferPending,
-    CarryOverHistoryUnavailable,
 }
 
 impl DomainErrorKind {
@@ -37,7 +36,6 @@ impl DomainErrorKind {
             DomainErrorKind::Validation => "ValidationDomainError",
             DomainErrorKind::ProjectUnavailable { .. } => "ProjectUnavailableError",
             DomainErrorKind::OwnershipTransferPending => "OwnershipTransferPendingError",
-            DomainErrorKind::CarryOverHistoryUnavailable => "CarryOverHistoryUnavailableError",
         }
     }
 }
@@ -93,18 +91,6 @@ impl DomainError {
         }
     }
 
-    pub fn new_carry_over_history_unavailable() -> Self {
-        Self {
-            kind: DomainErrorKind::CarryOverHistoryUnavailable,
-            ..Self::new(
-                ErrorCode::CARRYOVER_HISTORY_UNAVAILABLE,
-                "Archived chat history is unavailable.",
-                422,
-                false,
-            )
-        }
-    }
-
     pub fn with_cause(self, cause: Box<dyn Error>) -> DomainError {
         DomainError {
             cause: Some(cause),
@@ -152,8 +138,22 @@ impl TranscriptHistoryUnavailableError {
             history_state: ChatHistoryState::Degraded {
                 error_code: history_error_code.into(),
                 retryable,
+                message: None,
             },
         }
+    }
+
+    pub fn with_message(mut self, message: impl Into<String>) -> Self {
+        let message = message.into();
+        if let ChatHistoryState::Degraded {
+            message: history_message,
+            ..
+        } = &mut self.history_state
+        {
+            *history_message = Some(message.clone());
+        }
+        self.domain.message = message;
+        self
     }
 
     pub fn domain_error(&self) -> &DomainError {
@@ -371,6 +371,7 @@ mod tests {
             ChatHistoryState::Degraded {
                 error_code: "SYNTHETIC_HISTORY_ERROR".into(),
                 retryable: true,
+                message: None,
             }
         );
     }

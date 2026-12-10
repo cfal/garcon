@@ -228,8 +228,7 @@ pub fn classify_chat_search_failure_recovery(
         ChatSearchFailureStage::Adoption | ChatSearchFailureStage::Ledger
     ) || matches!(
         error_code,
-        "CARRYOVER_HISTORY_UNAVAILABLE"
-            | "HISTORY_LOAD_FAILED"
+        "HISTORY_LOAD_FAILED"
             | "LEDGER_FENCED"
             | "SOURCE_TRANSCRIPT_UNAVAILABLE"
             | "TRANSCRIPT_UNAVAILABLE"

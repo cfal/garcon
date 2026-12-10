@@ -6,14 +6,14 @@ use garcon_base::{
 };
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::{
-    chat_types::parse_chat_message, preamble_prefix::PreamblePrefixReceipt,
-    preambles::PendingPreambleBoundary, transcript_notice_details::AppliedPreambleReference,
+    preamble_prefix::PreamblePrefixReceipt, preambles::PendingPreambleBoundary,
+    transcript_notice_details::AppliedPreambleReference,
 };
 use garcon_interface::native_history::AgentImportedTranscriptRow;
 use garcon_js::json::from_slice;
 use garcon_ledger::{
     codec::{EncodedLedgerDraft, encode_ledger_draft},
-    imported_drafts::{ImportedRow, PreambleHistoryEvidence, frozen_drafts, imported_drafts},
+    imported_drafts::{ImportedRow, PreambleHistoryEvidence, imported_drafts},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -97,19 +97,6 @@ async fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
             });
             imported_drafts(rows, &now, &mut steps, None).await
         }
-        "frozenDraftsFixture" => {
-            let messages = rows
-                .as_array()
-                .ok_or_else(|| fixture_error("Expected messages"))?
-                .iter()
-                .map(|raw| {
-                    parse_chat_message(raw)
-                        .map_err(fixture_error)?
-                        .ok_or_else(|| fixture_error("Invalid fixture message"))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            frozen_drafts(messages, &now, &mut steps, None).await
-        }
         _ => return Err(CaseError::unhandled(function)),
     }
     .map_err(|error| CaseError::new(error_metadata(error.as_ref()).name, error.to_string()))?;
@@ -130,7 +117,7 @@ async fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
 }
 
 #[test]
-fn imported_and_frozen_drafts_match_bun_payload_bytes() {
+fn imported_drafts_match_bun_payload_bytes() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()

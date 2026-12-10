@@ -96,7 +96,7 @@ took 50 ms or more is reported with the operation's name. Revalidate watermarks,
 generations and ownership after every pass.
 
 `spawn_blocking` suits one bounded synchronous call: a trash rename or orphan
-sweep, an asset's compressed encoding, a carryover page codec, password hashing,
+sweep, an asset's compressed encoding, password hashing,
 an executable lookup on `PATH`. Never detach one that holds a workspace or chat
 file handle across teardown or rename.
 

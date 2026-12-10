@@ -32,7 +32,7 @@ use crate::token_fitting::{
     client::TokenFitting,
 };
 
-use super::{outcome::CarryOverOutcome, page_codec::check_signal};
+use super::{check_signal, outcome::CarryOverOutcome};
 
 pub const CARRYOVER_COMPACTION_TIMEOUT_MS: u64 = 15 * 60_000;
 pub const CARRYOVER_COMPACTION_STARTED_NOTICE: &str =

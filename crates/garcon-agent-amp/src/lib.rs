@@ -27,7 +27,7 @@ use garcon_agents_common::{
     logging::scoped_agent_logger::create_scoped_agent_logger,
     native_session::{
         evidence_source::{AgentNativeEvidenceSnapshot, AgentNativeEvidenceSource},
-        native_history_import::{create_history_import, create_native_history_import},
+        native_history_import::create_native_history_import,
         path_native_session::{PathNativeSessionCodec, PathNativeSessionValue},
     },
     shared::single_query_control::{
@@ -119,10 +119,6 @@ impl AgentIntegrationClass for AmpAgentIntegration {
             runtime: runtime.clone(),
             clock,
         });
-        let legacy_history = create_history_import({
-            let evidence = evidence.clone();
-            async move |request| evidence.load_history(request, false).await
-        });
         let native_history = create_native_history_import({
             let evidence = evidence.clone();
             async move |request| evidence.load(request).await
@@ -195,7 +191,6 @@ impl AgentIntegrationClass for AmpAgentIntegration {
             steering: Some(steering),
             endpoints: None,
             single_query: Some(Rc::new(AmpSingleQuery { config, logger })),
-            legacy_history_import: Some(Rc::new(legacy_history)),
             native_history_import: Some(Rc::new(native_history)),
             native_activity: None,
             native_sessions: Some(evidence),
@@ -273,22 +268,17 @@ impl AmpNativeEvidence {
     async fn load_history(
         &self,
         request: AgentHistoryImportRequest,
-        required: bool,
     ) -> ExecutorResult<AgentNativeEvidenceSnapshot> {
         check_signal(Some(&request.signal))?;
         let id = self.thread_id(&request.chat)?.filter(|id| !id.is_empty());
         let Some(id) = id else {
-            return if required {
-                Err(AgentIntegrationError::new(
-                    AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE,
-                    "Amp native transcript has no selected thread",
-                    false,
-                    None,
-                )
-                .into())
-            } else {
-                Ok(AgentNativeEvidenceSnapshot::default())
-            };
+            return Err(AgentIntegrationError::new(
+                AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE,
+                "Amp native transcript has no selected thread",
+                false,
+                None,
+            )
+            .into());
         };
         let export = self
             .runtime
@@ -307,7 +297,7 @@ impl AgentNativeEvidenceSource for AmpNativeEvidence {
         &self,
         request: AgentHistoryImportRequest,
     ) -> ExecutorResult<AgentNativeEvidenceSnapshot> {
-        self.load_history(request, true).await
+        self.load_history(request).await
     }
 }
 

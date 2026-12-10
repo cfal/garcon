@@ -60,23 +60,13 @@ describe('transcript search maintenance adoption', () => {
         { query: marker, chatIds: [chatId] },
         (response) => response.index.pendingChatCount === 0
           && response.index.unindexedChatCount === 0
-          && response.index.indexedChatCount === 1
-          && response.results.some((entry) => entry.chatId === chatId),
+          && response.index.indexedChatCount === 1,
       );
+      expect(result.results).toEqual([]);
       const adopted = await fixture.client.getMessages(chatId);
-
-      const adoptedRows = adopted.messages.filter((entry) => (
-        entry.message.type === 'user-message' && entry.message.content === marker
-      ));
-      expect(adoptedRows).toHaveLength(1);
-      const match = result.results.find((entry) => entry.chatId === chatId);
-      expect(result.results.map((entry) => entry.chatId)).toEqual([chatId]);
-      expect(match?.transcriptViewId).toBe(adopted.transcriptViewId);
-      expect(match?.snippets).toContainEqual(expect.objectContaining({
-        ordinal: adoptedRows[0]?.ordinal,
-        role: 'user',
-        text: marker,
-      }));
+      expect(adopted.messages.map((entry) => entry.message)).toEqual([
+        expect.objectContaining({ type: 'transcript-notice', detail: { type: 'history-not-imported' } }),
+      ]);
     }, {
       executorReadiness: 'primary-and-bulk',
       serverEnvironment: environment,

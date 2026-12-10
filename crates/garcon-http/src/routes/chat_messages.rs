@@ -224,7 +224,6 @@ fn prefixed_integer(digits: &str, radix: u32) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
-    mod adoption_privacy;
     mod http_boundary;
 
     use super::*;

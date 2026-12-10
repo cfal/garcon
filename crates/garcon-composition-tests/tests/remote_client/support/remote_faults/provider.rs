@@ -127,7 +127,6 @@ impl Provider {
             steering: None,
             endpoints: None,
             single_query: None,
-            legacy_history_import: None,
             native_history_import: Some(self.clone()),
             native_activity: None,
             native_sessions: None,

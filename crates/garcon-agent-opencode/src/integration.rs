@@ -15,7 +15,7 @@ use garcon_agents_common::{
         evidence_source::{
             AgentNativeEvidenceRequest, AgentNativeEvidenceSnapshot, AgentNativeEvidenceSource,
         },
-        native_history_import::{create_history_import, create_native_history_import},
+        native_history_import::create_native_history_import,
         path_native_session::PathNativeSessionCodec,
     },
 };
@@ -56,8 +56,7 @@ use crate::agents::opencode::{
     execution::{OpenCodeExecution, encode_session, resolve_session_id},
     forking::OpenCodeNativeForking,
     history_loader::{
-        HistoryLoadOptions, OpenCodeTranscriptNotFoundError, load_legacy_open_code_chat_messages,
-        load_required_open_code_chat_messages,
+        HistoryLoadOptions, OpenCodeTranscriptNotFoundError, load_required_open_code_chat_messages,
     },
     native_activity::OpenCodeNativeActivity,
     opencode::OpenCodeRuntime,
@@ -179,14 +178,6 @@ fn create_integration(host: AgentHost) -> AgentIntegration {
         })),
     };
     let lifecycle = create_lifecycle(runtime.clone());
-    let legacy_history_import = create_history_import({
-        let native = native.clone();
-        async move |request| {
-            native
-                .load_evidence(&request.chat, AbortSignal::from_token(request.signal), true)
-                .await
-        }
-    });
     let native_history_import = create_native_history_import({
         let native = native.clone();
         async move |request| native.load(request).await
@@ -230,7 +221,6 @@ fn create_integration(host: AgentHost) -> AgentIntegration {
         )),
         endpoints: None,
         single_query: Some(Rc::new(SingleQuery(runtime.clone()))),
-        legacy_history_import: Some(Rc::new(legacy_history_import)),
         native_history_import: Some(Rc::new(native_history_import)),
         native_activity: Some(Rc::new(OpenCodeNativeActivity {
             runtime,
@@ -375,7 +365,6 @@ impl OpenCodeNativeEvidence {
         &self,
         chat: &AgentChatReference,
         signal: AbortSignal,
-        legacy: bool,
     ) -> ExecutorResult<AgentNativeEvidenceSnapshot> {
         signal.throw_if_aborted()?;
         let id = resolve_session_id(&self.native_sessions, chat)?;
@@ -391,30 +380,20 @@ impl OpenCodeNativeEvidence {
                         logger: self.logger.as_ref(),
                         limit: None,
                     };
-                    if legacy {
-                        load_legacy_open_code_chat_messages(
-                            id.as_deref(),
-                            client.as_ref(),
-                            &options,
-                            &SystemClock,
-                        )
-                        .await
-                    } else {
-                        load_required_open_code_chat_messages(
-                            id.as_deref(),
-                            client.as_ref(),
-                            &options,
-                            &SystemClock,
-                        )
-                        .await
-                    }
+                    load_required_open_code_chat_messages(
+                        id.as_deref(),
+                        client.as_ref(),
+                        &options,
+                        &SystemClock,
+                    )
+                    .await
                 },
                 Some(signal.clone()),
             )
             .await;
         match result {
             Ok(messages) => Ok(AgentNativeEvidenceSnapshot { messages }),
-            Err(error) if !legacy && error.is::<OpenCodeTranscriptNotFoundError>() => Err(AgentIntegrationError::new(
+            Err(error) if error.is::<OpenCodeTranscriptNotFoundError>() => Err(AgentIntegrationError::new(
                 AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE,
                 "The OpenCode native session is missing or outside the recorded project directory",
                 false, None,
@@ -430,12 +409,8 @@ impl AgentNativeEvidenceSource for OpenCodeNativeEvidence {
         &self,
         request: AgentNativeEvidenceRequest,
     ) -> ExecutorResult<AgentNativeEvidenceSnapshot> {
-        self.load_evidence(
-            &request.chat,
-            AbortSignal::from_token(request.signal),
-            false,
-        )
-        .await
+        self.load_evidence(&request.chat, AbortSignal::from_token(request.signal))
+            .await
     }
 }
 
@@ -560,7 +535,6 @@ mod tests {
                 let integration =
                     class.create(conformance_host(class.integration_id(), root.path()).unwrap());
                 assert!(integration.native_sessions.is_some());
-                assert!(integration.legacy_history_import.is_some());
                 assert!(integration.native_history_import.is_some());
                 assert!(integration.native_activity.is_some());
                 assert!(integration.forking.is_some());

@@ -1,9 +1,17 @@
 pub mod compaction;
 pub mod context;
-pub mod garbage_collector;
 pub mod outcome;
-pub mod page_codec;
 pub mod prepared_store;
 pub mod segment_types;
 pub mod segments;
-pub mod transcript_store;
+
+use garcon_base::keyed_lock::LockAborted;
+use tokio_util::sync::CancellationToken;
+
+fn check_signal(signal: Option<&CancellationToken>) -> Result<(), LockAborted> {
+    if signal.is_some_and(CancellationToken::is_cancelled) {
+        Err(LockAborted)
+    } else {
+        Ok(())
+    }
+}

@@ -104,7 +104,6 @@ export interface ChatSearchFailedChat {
 }
 
 const SOURCE_REQUIRED_SEARCH_FAILURES: ReadonlySet<string> = new Set([
-  'CARRYOVER_HISTORY_UNAVAILABLE',
   'HISTORY_LOAD_FAILED',
   'LEDGER_FENCED',
   'SOURCE_TRANSCRIPT_UNAVAILABLE',

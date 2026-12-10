@@ -236,6 +236,7 @@
 	"chat_feed_failed_to_load": "Failed to load messages",
 	"chat_feed_failed_to_refresh": "Failed to refresh messages",
 	"chat_history_unavailable": "Archived history for this chat is unavailable.",
+	"chat_history_not_imported": "This chat has earlier history that this release cannot import. Open it once with Garcon 0.4.2 to import it.",
 	"chat_feed_announcement_code_block": "Code block",
 	"chat_feed_new_response_available": "New response available",
 	"chat_feed_retry": "Retry",

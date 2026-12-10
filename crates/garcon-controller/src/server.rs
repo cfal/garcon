@@ -2088,16 +2088,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn start_sweeps_unreferenced_carryover_but_preserves_registry_roots() {
+    async fn start_leaves_unimported_carryover_files_untouched() {
         use garcon_chats::{
-            carryover::{
-                segment_types::SeedSanitationOutcome,
-                transcript_store::{CarryOverTranscriptStore, PrepareCarryOverSegmentRequest},
-            },
             registry_entry_codec::normalize_chat_registry_entry,
             store::{ChatRegistry, NewChatRegistryEntry},
         };
-        use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
 
         LocalSet::new()
             .run_until(async {
@@ -2110,28 +2105,16 @@ mod tests {
                 let workspace = Path::new(&config.workspace_dir);
                 fs::create_dir_all(workspace).await.unwrap();
                 open_workspace(workspace).await.unwrap();
-                let archive = CarryOverTranscriptStore::new(workspace, Default::default());
-                archive.initialize().await.unwrap();
+                let carryover = workspace.join("carryover-transcripts");
+                let segments = carryover.join("segments");
                 for id in [ROOT, ORPHAN] {
-                    let prepared = archive
-                        .prepare_segment(PrepareCarryOverSegmentRequest {
-                            operation_id: "fixture",
-                            id,
-                            seed_sanitation: SeedSanitationOutcome::NotApplicable,
-                            messages: vec![ChatMessage::Assistant(AssistantMessage {
-                                timestamp: AT.into(),
-                                content: "Synthetic archive".into(),
-                                questions: None,
-                            })],
-                            signal: None,
-                        })
+                    fs::create_dir_all(segments.join(id)).await.unwrap();
+                    fs::write(segments.join(id).join("index.json"), b"{}")
                         .await
                         .unwrap();
-                    prepared.commit().await.unwrap();
-                    prepared.release_root();
                 }
-                let abandoned = workspace.join("carryover-transcripts/tmp/abandoned");
-                fs::create_dir(&abandoned).await.unwrap();
+                let abandoned = carryover.join("tmp/abandoned");
+                fs::create_dir_all(&abandoned).await.unwrap();
                 let registry = ChatRegistry::open(workspace).await.unwrap();
                 let raw = serde_json::json!({
                     "agentId": "codex", "agentOwnershipEpoch": "fixture-epoch",
@@ -2151,14 +2134,15 @@ mod tests {
                 registry.flush().await.unwrap();
                 drop(registry);
 
-                let segments = workspace.join("carryover-transcripts/segments");
-                let controller = Controller::start_without_local(config)
-                    .await
-                    .unwrap();
-                assert!(segments.join(ROOT).is_dir());
-                assert!(!segments.join(ORPHAN).exists());
-                assert!(!abandoned.exists());
+                let controller = Controller::start_without_local(config).await.unwrap();
                 controller.shutdown().await.unwrap();
+                for id in [ROOT, ORPHAN] {
+                    assert_eq!(
+                        fs::read(segments.join(id).join("index.json")).await.unwrap(),
+                        b"{}"
+                    );
+                }
+                assert!(abandoned.is_dir());
             })
             .await;
     }

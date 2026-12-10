@@ -1,5 +1,18 @@
 # Garcon Transcript Ledger V5: Core-Owned Append-Only Authority
 
+Legacy adoption amendment (2026-12-09): genesis adoption no longer imports
+history. A registered chat without a ledger is seeded with its registry session
+fact and one `history-not-imported` notice, or with nothing when it records no
+session; explicit Reload imports its native history. A chat whose registry still
+holds carryover segments or a migration quarantine is refused with a typed
+transcript-unavailable error (history error code `CARRYOVER_NOT_IMPORTED`) that
+names Garcon 0.4.2, the last release that imports it, and its segment files are
+left untouched; an ownership transfer keeps those registry references, so
+nothing erases the pointer to them. The `legacyHistoryImport` facet, the frozen
+carryover segment store and its collector are removed. Section 11.1 is authoritative; older
+references to the legacy facet, frozen-prefix loading, and adoption source
+failures elsewhere in this document describe the removed design.
+
 Chat-list activity amendment: list entries and chat snapshots carry nullable
 `activityStatus` (`working`, `complete`, `error`, or `pending-user-action`). This
 is presentation only and never an execution-admission predicate. Working uses
@@ -2150,66 +2163,36 @@ reconciliation action.
 
 ### 11.1 Genesis adoption
 
-Genesis adoption is the one-time conversion of a registered pre-V5 chat into
-its first ledger view. It occurs on either of two explicit occasions: first
-open, or the enabled transcript-search maintenance backfill. Both occasions
-invoke the same `TranscriptAdoptionService` owner and are keyed only on
-current-view existence: an existing current view means complete; a database
-with no current view remains unadopted and retryable. Search maintenance first
-uses a non-materializing existence probe, processes registered chats
-sequentially under the existing 50% ingest duty-cycle pacer, and never runs on
-the query request path. Under the per-chat adoption lock, core:
+Genesis adoption creates the first ledger view of a registered chat that has
+none. It occurs on either of two explicit occasions: first open, or the enabled
+transcript-search maintenance backfill. Both occasions invoke the same
+`TranscriptAdoptionService` owner and are keyed only on current-view existence:
+an existing current view means complete; a database with no current view
+remains unadopted. Search maintenance first uses a non-materializing existence
+probe, processes registered chats sequentially under the existing 50% ingest
+duty-cycle pacer, and never runs on the query request path. Under the per-chat
+adoption lock, core:
 
-1. Loads the complete frozen carryover/prefix strictly before the current
-   binding, including prior-agent history. Any unavailable, corrupt, or failed
-   prefix read propagates as its typed failure. If the registry already holds
-   a durable carryover migration quarantine, that is positively known prior
-   loss rather than a read attempt: core uses no history rows for that prefix
-   and prepares one transcript-content-free notice carrying the opaque
-   quarantine `artifactId` and `errorCode`.
-2. Calls only the owning integration's explicitly declared
-   `legacyHistoryImport`, when non-null and the chat records a native session;
-   a chat that records none, such as a new chat, has no legacy source, so its
-   adoption never waits on the executor. It never calls or falls back to
-   `nativeHistoryImport`. A completed empty stream is valid only when the
-   supported source is absent or validly contains no importable rows;
-   discovery, open, parse, conversion, sanitation, or iteration failure for a
-   possible supported source propagates.
-3. Rechecks the chat's ownership epoch, then creates the first current view in
-   one initialization transaction. Rows are laid out as the frozen prefix and
-   optional quarantine notice, then the current session fact at
-   `content_start_ordinal` when one exists, then the normalized legacy rows; if
-   there is no session fact, the current binding's first legacy row begins at
-   that boundary. Initialization is the last step and the only
-   adoption-completion marker.
+1. Refuses a chat whose registry entry still holds carryover segments or a
+   carryover migration quarantine. The refusal is a typed transcript-unavailable
+   error (HTTP 422 `TRANSCRIPT_UNAVAILABLE`, history error code
+   `CARRYOVER_NOT_IMPORTED`, not retryable) whose message names Garcon 0.4.2,
+   the last release that imports that history. Commands that need the
+   transcript answer that 422; the read routes (`messages`, `combined-messages`,
+   and the snapshot) answer HTTP 200 with the degraded history state, which
+   carries the same message so the browser and `garcon read` can tell the user to
+   open the chat once with Garcon 0.4.2. No view is created and the segment
+   files are left untouched; nothing collects them.
+2. Otherwise rechecks the chat's ownership epoch and creates the first current
+   view in one initialization transaction with `content_start_ordinal` 1. When
+   the registry records a session, the view holds that session fact followed by
+   one notice, `{type: 'history-not-imported'}`, saying that earlier history was
+   not imported and that Reload imports it; otherwise the view is empty.
 
-No broad catch substitutes an empty source. Failure creates no current view,
-does not affect unrelated chats, and a later first open, catalog refresh, or
-startup search-maintenance pass retries. Search records the failed adoption as
-a visible per-chat derived failure until a later adoption notification repairs
-it; it never reports that chat as indexed or silently absent. The explicit
-quarantine branch creates a usable view and durable visible warning instead of
-silently erasing the loss or permanently dead-ending the chat. The quarantine
-notice is part of the frozen prefix and survives Reload, continuation, fork,
-and handoff. Every integration declares `legacyHistoryImport` explicitly so
-SACS can observe the capability; core contains no provider ID, Direct parser,
-or provider-storage branch. The facet is removed only after eager migration
-covers every registered pre-V5 chat or support for all pre-V5 workspaces is
-deliberately dropped.
-
-The revision 18 facet split preserved the then-supported migration sources;
-subsequent capability changes must be explicit. Claude, Codex, Pi, Amp,
-Factory, and Cursor reuse their existing provider-owned import source and
-translation implementation behind
-both history facets, with thin occasion-specific wrappers where absence
-semantics differ. OpenCode does the same only for its supported
-directory-scoped source. PR #549 removed the old Direct legacy reader and
-relocation paths. All three Direct integrations now declare
-`legacyHistoryImport: null` and expose their current provider-owned JSONL
-through `nativeHistoryImport` (section 13). Core must neither substitute that
-native importer during genesis adoption nor restore the removed legacy path
-implicitly. Conformance asserts each facet's behavior, never object reference
-equality.
+Adoption reads no provider, native, or frozen history and never waits on an
+executor. The notice is ordinary content after the content-start boundary, so an
+explicit Reload (section 11.2) replaces it with the imported native history.
+Search records a refused chat as a per-chat derived failure.
 
 ### 11.2 Manual full reload
 
@@ -2681,7 +2664,7 @@ Implementation and regression references:
   [Anthropic Messages](../crates/garcon-agent-direct-anthropic-compatible/src/lib.rs) integrations
 - [Provider composition boundaries](../crates/garcon-composition-tests/tests/composition/workspace_structure.rs)
 - `integration-tests/tests/server/direct-native-history.test.ts` and
-  `integration-tests/tests/sacs/legacy-history-adoption.test.ts`
+  `integration-tests/tests/sacs/native-history-import.test.ts`
 
 Core never imports a Direct parser, branches on a Direct provider ID, or reads
 the native store to serve a transcript. `direct-anthropic-compatible`
@@ -2796,11 +2779,10 @@ relevant-entry definition under the 10.2 obligation.
 | Submission qualified by a stale view after reload | Rejected with the typed stale-view error; never deduplicated into the replacement view. |
 | Presentation-only chat-row retry, same `clientMessageId`, type, title, and content | Existing row address returned; no second row, broadcast, or agent work. |
 | Presentation-only chat row changes a reused ID, collides with user input, names a stale view, or races pending ownership | Typed conflict or fence failure; nothing appended or dispatched. |
-| Genesis adoption positively determines no frozen or legacy rows exist | Initializes a valid empty current view; absence is not inferred from an exception. |
-| Frozen-prefix or `legacyHistoryImport` discovery/read/parse/sanitation failure | Typed failure; no current view is created; later open retries; unrelated chats continue. |
+| Genesis adoption of a chat without carryover | Initializes a current view holding the registry session fact and a `history-not-imported` notice, or an empty view without a session; Reload imports native history. |
+| Genesis adoption of a chat that still holds carryover segments or a migration quarantine | Typed `TRANSCRIPT_UNAVAILABLE` refusal with history error code `CARRYOVER_NOT_IMPORTED` naming Garcon 0.4.2; no current view is created and segment files stay untouched; unrelated chats continue. |
 | Search maintenance reaches a registered chat without a current view | A non-materializing probe invokes the sole adoption service under pacing. Success enters ordinary derived indexing; failure creates no view and is reported as a per-chat search failure until a later adoption or maintenance retry. |
 | Search query names an unadopted chat while maintenance is incomplete | No ledger access or adoption occurs on the request path. The chat contributes to `unindexedChatCount`, returns no result, and remains visible as incomplete coverage. |
-| Durable carryover migration quarantine | Positively known prior loss: adoption creates a usable first view with no quarantined prefix rows, one durable warning carrying the artifact reference and error code, the current session fact when present, and any successfully imported current-binding rows. The notice survives frozen-projection flows; the quarantine artifact remains available for support. |
 | Steer arrives before the running turn's provider can take steering input | A browser steer, or a queued message's Steer, waits as a pending steer and is appended and delivered once the run reports that it can take steering input, or dequeued as the next turn if none does. Any other steer is refused with `STEER_TURN_UNAVAILABLE` before anything is appended. |
 | Pending steer refused after it was appended | The entry is consumed rather than retried, since delivering it again would duplicate its row; the row remains an ordinary prior input for the next fold. |
 | Pending steer refused before it was appended | The entry returns to the queue, and that turn is not offered pending steers again, since a refusal such as a stale transcript view would repeat. The drain dispatches the entry as the next turn. |

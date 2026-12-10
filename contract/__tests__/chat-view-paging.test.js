@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import {
   isRelationallyValidTranscriptPage,
   parseChatHistoryResponse,
+  parseChatHistoryState,
 } from '../chat-view.ts';
 import { AssistantMessage } from '../chat-types.ts';
 
@@ -82,5 +83,17 @@ describe('transcript raw-page relations', () => {
     expect(parseChatHistoryResponse(request, response)).toEqual(response);
     expect(() => parseChatHistoryResponse(request, { ...response, lastOrdinal: 0 }))
       .toThrow('unavailable lastOrdinal');
+  });
+
+  it('keeps a degraded history message only when it is a string', () => {
+    const state = {
+      kind: 'degraded',
+      errorCode: 'CARRYOVER_NOT_IMPORTED',
+      retryable: false,
+      message: 'Open it once with Garcon 0.4.2 to import it.',
+    };
+    expect(parseChatHistoryState(state)).toEqual(state);
+    expect(parseChatHistoryState({ ...state, message: null })).toBeNull();
+    expect(parseChatHistoryState({ ...state, extra: true })).toBeNull();
   });
 });

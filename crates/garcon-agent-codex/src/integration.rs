@@ -16,7 +16,7 @@ use garcon_agents_common::{
     logging::scoped_agent_logger::create_scoped_agent_logger,
     native_session::{
         evidence_source::AgentNativeEvidenceSource,
-        native_history_import::{create_history_import, create_native_history_import},
+        native_history_import::create_native_history_import,
         path_native_session::{PathNativeSessionCodec, PathNativeSessionValue},
     },
     shared::single_query_control::{
@@ -211,10 +211,6 @@ fn create_integration(
         host.scope.clone(),
         new_id.clone(),
     );
-    let legacy_history_import = create_history_import({
-        let evidence = evidence.clone();
-        async move |request| evidence.load_legacy(request).await
-    });
     let native_history_import = create_native_history_import({
         let evidence = evidence.clone();
         async move |request| evidence.load(request).await
@@ -345,7 +341,6 @@ fn create_integration(
         steering: Some(create_agent_steering(producer, runtime, new_id)),
         endpoints: Some(Rc::new(CodexEndpoints)),
         single_query: Some(Rc::new(CodexSingleQuery(execution.clone()))),
-        legacy_history_import: Some(Rc::new(legacy_history_import)),
         native_history_import: Some(Rc::new(native_history_import)),
         native_activity: Some(Rc::new(native_activity)),
         native_sessions: Some(evidence),

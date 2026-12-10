@@ -272,10 +272,6 @@ impl AgentOwnershipJournal {
             })
     }
 
-    pub fn roots(&self) -> HashSet<String> {
-        HashSet::new()
-    }
-
     pub fn pending_handoffs(&self) -> Vec<AgentHandoffIntent> {
         self.current
             .borrow()
@@ -423,8 +419,6 @@ impl AgentOwnershipJournal {
             agent_session_id: Some(None),
             native_session: Some(None),
             native_seed_receipt: Some(None),
-            carry_over_segments: Some(Vec::new()),
-            carry_over_migration_quarantine: Some(None),
             agent_ownership_epoch: Some(binding.agent_ownership_epoch),
             pending_preamble_boundary: Some(Some(binding.pending_preamble_boundary)),
             ..Default::default()

@@ -1015,7 +1015,7 @@ async fn trace(scenario: &str) -> Value {
         chats: chats.clone(),
         admission_signal: admission_signal.clone(),
     });
-    let mut integration = fixture_integration(None, None, None);
+    let mut integration = fixture_integration(None, None);
     {
         let integration = Rc::get_mut(&mut integration).unwrap();
         integration.producers = peer.clone();
@@ -1056,7 +1056,7 @@ async fn trace(scenario: &str) -> Value {
     let routing = other_peers.as_ref().map(|peers| {
         let mut integrations = BTreeMap::from([(REMOTE, integration.clone())]);
         for (_, peer) in peers {
-            let mut other = Rc::into_inner(fixture_integration(None, None, None)).unwrap();
+            let mut other = Rc::into_inner(fixture_integration(None, None)).unwrap();
             other.execution = peer.clone();
             other.producers = peer.clone();
             other.single_query = Some(peer.clone());

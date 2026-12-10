@@ -12,7 +12,7 @@ use garcon_base::{
     log::{Logger, create_logger},
     panic_containment::contain_future,
 };
-use garcon_chats::{registry_contracts::CarryOverSegmentRef, store::ChatRegistry};
+use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
     chat_view::TranscriptPage,
     error_codes::ErrorCode,
@@ -41,7 +41,7 @@ type Requests = RefCell<HashMap<(*const PrimaryPeer, String), ActiveReload>>;
 
 pub struct ChatReloadHandler {
     registry: Rc<ChatRegistry>,
-    reload: Rc<TranscriptReloadService<Vec<CarryOverSegmentRef>>>,
+    reload: Rc<TranscriptReloadService>,
     reader: Rc<TranscriptViewReader>,
     events: OnceCell<Rc<ServerEventWiring>>,
     requests: Requests,
@@ -54,7 +54,7 @@ impl ChatReloadHandler {
 
     pub fn new(
         registry: Rc<ChatRegistry>,
-        reload: Rc<TranscriptReloadService<Vec<CarryOverSegmentRef>>>,
+        reload: Rc<TranscriptReloadService>,
         reader: Rc<TranscriptViewReader>,
     ) -> Self {
         Self {

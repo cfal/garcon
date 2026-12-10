@@ -21,7 +21,7 @@ use garcon_js::clock::{Clock, SystemClock, to_iso_string};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    adoption::{CarryoverQuarantine, RegisteredTranscriptChat},
+    adoption::RegisteredTranscriptChat,
     contracts::{LedgerRowData, LedgerRowDraft, TranscriptView},
     errors::LedgerError,
     native_history_seed::{NativeHistorySeedInput, import_native_history_drafts},
@@ -34,17 +34,17 @@ use crate::{
     view_reader::TranscriptViewAdoption,
 };
 
-pub struct ReloadChatEntry<C> {
-    pub transcript: RegisteredTranscriptChat<C>,
+pub struct ReloadChatEntry {
+    pub transcript: RegisteredTranscriptChat,
     pub pending_preamble_boundary: Option<PendingPreambleBoundary>,
 }
 
-pub trait TranscriptReloadRegistry<C> {
-    fn get_chat(&self, chat_id: &str) -> Option<ReloadChatEntry<C>>;
+pub trait TranscriptReloadRegistry {
+    fn get_chat(&self, chat_id: &str) -> Option<ReloadChatEntry>;
     fn clear_pending_preamble_boundary(
         &self,
         chat_id: &str,
-    ) -> LedgerResult<Option<ReloadChatEntry<C>>>;
+    ) -> LedgerResult<Option<ReloadChatEntry>>;
     fn flush(&self) -> LocalBoxFuture<'_, LedgerResult<()>>;
 }
 
@@ -62,18 +62,16 @@ pub trait TranscriptReloadIntegrations {
     ) -> LedgerResult<NativeHistoryIntegration>;
 }
 
-pub type CarryoverRevision<C> = dyn Fn(&C, Option<&CarryoverQuarantine>) -> String;
 pub type ReloadProgress = dyn Fn(ChatReloadProgress) -> LedgerResult<()>;
 pub type ReloadCutover = dyn FnOnce(&TranscriptView);
 
-pub struct TranscriptReloadServiceOptions<C> {
+pub struct TranscriptReloadServiceOptions {
     pub ledger: Rc<TranscriptLedgerService>,
     pub adoption: Rc<dyn TranscriptViewAdoption>,
-    pub registry: Rc<dyn TranscriptReloadRegistry<C>>,
+    pub registry: Rc<dyn TranscriptReloadRegistry>,
     pub integrations: Rc<dyn TranscriptReloadIntegrations>,
     pub execution: Rc<dyn TranscriptMutationExecution>,
     pub reopen_producer: Rc<ReopenProducer>,
-    pub carryover_revision: Rc<CarryoverRevision<C>>,
     pub chat_mutation_lock: Rc<KeyedLock>,
     pub detached_failures: Rc<DetachedFailures>,
     pub clock: Option<Rc<dyn Clock>>,
@@ -93,14 +91,14 @@ pub struct ReloadWorkPanic {
     pub producer_restore_error: Option<Box<dyn Error>>,
 }
 
-pub struct TranscriptReloadService<C> {
-    options: TranscriptReloadServiceOptions<C>,
+pub struct TranscriptReloadService {
+    options: TranscriptReloadServiceOptions,
     clock: Rc<dyn Clock>,
     tasks: tokio_util::task::TaskTracker,
 }
 
-impl<C: 'static> TranscriptReloadService<C> {
-    pub fn new(mut options: TranscriptReloadServiceOptions<C>) -> Self {
+impl TranscriptReloadService {
+    pub fn new(mut options: TranscriptReloadServiceOptions) -> Self {
         let clock = options.clock.take().unwrap_or_else(|| Rc::new(SystemClock));
         Self {
             options,
@@ -399,13 +397,11 @@ impl<C: 'static> TranscriptReloadService<C> {
     fn chat_reference(
         &self,
         chat_id: &str,
-        entry: RegisteredTranscriptChat<C>,
+        entry: RegisteredTranscriptChat,
         session: &AgentEstablishedSession,
         agent_id: &str,
         settings: &dyn AgentSettings,
     ) -> LedgerResult<AgentChatReference> {
-        let revision =
-            (self.options.carryover_revision)(&entry.carryover, entry.quarantine.as_ref());
         let raw_settings = match entry.settings_by_agent.get(agent_id) {
             Some(saved) => saved.clone(),
             None => settings.defaults()?,
@@ -426,7 +422,7 @@ impl<C: 'static> TranscriptReloadService<C> {
             model: entry.model,
             native_session: session.native_session.clone(),
             native_seed_receipt: session.native_seed_receipt.clone(),
-            carry_over_revision: revision,
+            carry_over_revision: entry.carry_over_revision,
             settings,
         })
     }

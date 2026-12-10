@@ -24,7 +24,7 @@ use garcon_agents_common::{
     logging::scoped_agent_logger::create_scoped_agent_logger,
     native_session::{
         evidence_source::{AgentNativeEvidenceSnapshot, AgentNativeEvidenceSource},
-        native_history_import::{create_history_import, create_native_history_import},
+        native_history_import::create_native_history_import,
         path_native_session::{PathNativeSessionCodec, PathNativeSessionValue},
     },
     shared::single_query_control::{
@@ -118,10 +118,6 @@ impl AgentIntegrationClass for FactoryAgentIntegration {
             runtime: runtime.clone(),
             reader: FactoryTranscriptReader::new(config.clone(), scoped_logger),
         });
-        let legacy_history = create_history_import({
-            let evidence = evidence.clone();
-            async move |request| evidence.load_history(request, false).await
-        });
         let native_history = create_native_history_import({
             let evidence = evidence.clone();
             async move |request| evidence.load(request).await
@@ -180,7 +176,6 @@ impl AgentIntegrationClass for FactoryAgentIntegration {
             steering: None,
             endpoints: None,
             single_query: Some(Rc::new(FactorySingleQuery { config, models })),
-            legacy_history_import: Some(Rc::new(legacy_history)),
             native_history_import: Some(Rc::new(native_history)),
             native_activity: Some(Rc::new(activity)),
             native_sessions: Some(evidence),
@@ -294,7 +289,6 @@ impl FactoryNativeEvidence {
     async fn load_history(
         &self,
         request: AgentHistoryImportRequest,
-        require_path: bool,
     ) -> ExecutorResult<AgentNativeEvidenceSnapshot> {
         check_signal(Some(&request.signal))?;
         let mut reference = self.reference(&request.chat)?;
@@ -307,7 +301,7 @@ impl FactoryNativeEvidence {
             reference.native_path = self.reader.resolve_native_path(&reference).await?;
         }
         check_signal(Some(&request.signal))?;
-        if require_path && reference.native_path.as_deref().is_none_or(str::is_empty) {
+        if reference.native_path.as_deref().is_none_or(str::is_empty) {
             return Err(AgentIntegrationError::new(
                 AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE,
                 "Factory native transcript source is unavailable",
@@ -328,7 +322,7 @@ impl AgentNativeEvidenceSource for FactoryNativeEvidence {
         &self,
         request: AgentHistoryImportRequest,
     ) -> ExecutorResult<AgentNativeEvidenceSnapshot> {
-        self.load_history(request, true).await
+        self.load_history(request).await
     }
 }
 

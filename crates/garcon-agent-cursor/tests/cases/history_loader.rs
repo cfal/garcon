@@ -520,68 +520,14 @@ async fn rows(
     Ok(batches.into_iter().flatten().collect())
 }
 
-fn history_importers(
-    home: &str,
-    root: &Path,
-) -> (Rc<dyn AgentHistoryImport>, Rc<dyn AgentHistoryImport>) {
+fn history_importer(home: &str, root: &Path) -> Rc<dyn AgentHistoryImport> {
     let integration = CursorAgentIntegration::with_transcript_source(
         conformance_host("cursor", root).unwrap(),
         Rc::new(CursorTranscriptSource {
             cursor_home: Some(home.into()),
         }),
     );
-    (
-        integration.legacy_history_import.unwrap(),
-        integration.native_history_import.unwrap(),
-    )
-}
-
-#[tokio::test]
-async fn retries_the_same_store_after_an_unreadable_legacy_source() {
-    tokio::time::timeout(Duration::from_secs(10), async {
-        let root = tempfile::tempdir().unwrap();
-        let home = root.path().to_str().unwrap();
-        let (legacy, _) = history_importers(home, root.path());
-        let request = request(home, SESSION);
-        assert!(rows(&*legacy, request.clone()).await.unwrap().is_empty());
-        let path = cursor_acp_store_db_path(SESSION, Some(home)).unwrap();
-        std::fs::create_dir_all(Path::new(&path).parent().unwrap()).unwrap();
-        std::fs::write(&path, "not a sqlite database").unwrap();
-        assert!(rows(&*legacy, request.clone()).await.is_err());
-        std::fs::remove_file(&path).unwrap();
-        drop(store(&path));
-        assert!(rows(&*legacy, request).await.unwrap().is_empty());
-    })
-    .await
-    .unwrap();
-}
-
-#[tokio::test]
-async fn retries_the_same_store_after_an_invalid_user_record() {
-    tokio::time::timeout(Duration::from_secs(10), async {
-        let root = tempfile::tempdir().unwrap();
-        let home = root.path().to_str().unwrap();
-        let (legacy, _) = history_importers(home, root.path());
-        let request = request(home, SESSION);
-        assert!(rows(&*legacy, request.clone()).await.unwrap().is_empty());
-        let db = store(&cursor_acp_store_db_path(SESSION, Some(home)).unwrap());
-        blob(
-            &db,
-            "invalid-message",
-            &json!({"role":"user","content":[{"type":"text"}]}),
-        );
-        assert_eq!(
-            rows(&*legacy, request.clone())
-                .await
-                .unwrap_err()
-                .to_string(),
-            "Cursor transcript message has an invalid content part"
-        );
-        db.execute("DELETE FROM blobs", []).unwrap();
-        assert!(rows(&*legacy, request).await.unwrap().is_empty());
-    })
-    .await
-    .unwrap();
+    integration.native_history_import.unwrap()
 }
 
 #[tokio::test]
@@ -589,7 +535,7 @@ async fn distinguishes_valid_empty_native_history_from_selected_store_failures()
     tokio::time::timeout(Duration::from_secs(10), async {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().to_str().unwrap();
-        let (_, native) = history_importers(home, root.path());
+        let native = history_importer(home, root.path());
         let request = request(home, SESSION);
         let missing = rows(&*native, request.clone()).await.unwrap_err();
         assert_eq!(missing.to_string(), "Cursor transcript database not found");
@@ -620,42 +566,6 @@ async fn distinguishes_valid_empty_native_history_from_selected_store_failures()
         );
         db.execute("DELETE FROM blobs", []).unwrap();
         assert!(rows(&*native, request).await.unwrap().is_empty());
-    })
-    .await
-    .unwrap();
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn rejects_an_invalid_preferred_store_before_using_the_fallback_and_retries_after_repair() {
-    tokio::time::timeout(Duration::from_secs(10), async {
-        let root = tempfile::tempdir().unwrap();
-        let home = root.path().to_str().unwrap();
-        let request = request(home, SESSION);
-        let host = conformance_host("cursor", root.path()).unwrap();
-        let integration = CursorAgentIntegration::with_transcript_source(
-            host,
-            Rc::new(CursorTranscriptSource {
-                cursor_home: Some(home.into()),
-            }),
-        );
-        let legacy = integration.legacy_history_import.unwrap();
-        let fallback =
-            cursor_stream_json_store_db_path(SESSION, &request.chat.project_path, Some(home))
-                .unwrap();
-        store(&fallback);
-        let acp = cursor_acp_store_db_path(SESSION, Some(home)).unwrap();
-        std::fs::create_dir_all(Path::new(&acp).parent().unwrap()).unwrap();
-        std::os::unix::fs::symlink(root.path().join("missing-store"), &acp).unwrap();
-        assert_eq!(
-            rows(&*legacy, request.clone())
-                .await
-                .unwrap_err()
-                .to_string(),
-            "Cursor transcript source is not a regular file"
-        );
-        std::fs::remove_file(&acp).unwrap();
-        assert!(rows(&*legacy, request).await.unwrap().is_empty());
     })
     .await
     .unwrap();
@@ -700,14 +610,13 @@ async fn distinguishes_absence_two_candidates_and_a_mismatched_preferred_store_o
     tokio::time::timeout(Duration::from_secs(10), async {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().to_str().unwrap();
-        let (legacy, native) = history_importers(home, root.path());
+        let native = history_importer(home, root.path());
         let request = request(home, SESSION);
         let preferred = cursor_acp_store_db_path(SESSION, Some(home)).unwrap();
         let fallback =
             cursor_stream_json_store_db_path(SESSION, &request.chat.project_path, Some(home))
                 .unwrap();
 
-        assert!(texts(&*legacy, request.clone()).await.unwrap().is_empty());
         let missing = rows(&*native, request.clone()).await.unwrap_err();
         assert_eq!(missing.to_string(), "Cursor transcript database not found");
         assert_eq!(
@@ -731,23 +640,16 @@ async fn distinguishes_absence_two_candidates_and_a_mismatched_preferred_store_o
             "Fallback prompt",
             "Fallback prompt reply",
         ));
-        let imported = texts(&*legacy, request.clone()).await.unwrap();
-        assert_eq!(imported, prompt("Preferred prompt"));
         let imported = texts(&*native, request.clone()).await.unwrap();
         assert_eq!(imported, prompt("Preferred prompt"));
 
         let refuses_alike = || async {
-            let legacy = rows(&*legacy, request.clone())
-                .await
-                .unwrap_err()
-                .to_string();
             let native = rows(&*native, request.clone())
                 .await
                 .unwrap_err()
                 .to_string();
-            assert_eq!(legacy, native);
-            assert_ne!(legacy, "Cursor transcript database not found");
-            legacy
+            assert_ne!(native, "Cursor transcript database not found");
+            native
         };
         std::fs::remove_file(&preferred).unwrap();
         std::fs::create_dir(&preferred).unwrap();
@@ -783,11 +685,11 @@ async fn distinguishes_absence_two_candidates_and_a_mismatched_preferred_store_o
             "Repaired prompt",
             "Repaired prompt reply",
         ));
-        let imported = texts(&*legacy, request.clone()).await.unwrap();
+        let imported = texts(&*native, request.clone()).await.unwrap();
         assert_eq!(imported, prompt("Repaired prompt"));
 
         std::fs::remove_file(&preferred).unwrap();
-        let imported = texts(&*legacy, request.clone()).await.unwrap();
+        let imported = texts(&*native, request.clone()).await.unwrap();
         assert_eq!(imported, prompt("Fallback prompt"));
         let imported = texts(&*native, request.clone()).await.unwrap();
         assert_eq!(imported, prompt("Fallback prompt"));

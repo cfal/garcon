@@ -1,14 +1,10 @@
 use std::error::Error;
 
 use garcon_base::{
-    domain_error::as_domain_error,
     http_error::json_error,
     log::{Logger, create_logger},
 };
-use garcon_contract::{
-    chat_view::{ChatHistoryState, UnavailableChatHistoryResponse},
-    error_codes::ErrorCode,
-};
+use garcon_contract::chat_view::{ChatHistoryState, UnavailableChatHistoryResponse};
 use garcon_ledger::{
     errors::{LedgerError, safe_fence_diagnostic, transcript_failure_metadata},
     view_reader::TranscriptHistoryUnavailableError,
@@ -86,17 +82,6 @@ fn describe_history_error(
         Some(LedgerError::StaleView { .. })
     ) {
         return stale_transcript_view();
-    }
-    if as_domain_error(error)
-        .is_some_and(|error| error.code == ErrorCode::CARRYOVER_HISTORY_UNAVAILABLE)
-    {
-        return history_unavailable(
-            chat_id,
-            ChatHistoryState::Degraded {
-                error_code: "CARRYOVER_HISTORY_UNAVAILABLE".into(),
-                retryable: false,
-            },
-        );
     }
     if let Some(unavailable) = unavailable {
         return history_unavailable(chat_id, unavailable.history_state.clone());

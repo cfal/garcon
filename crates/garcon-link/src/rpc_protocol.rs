@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::git_protocol::is_git_rpc_method;
 use crate::rpc_lane::RpcLane;
 
-pub const EXECUTOR_PROTOCOL_REVISION: u32 = 78;
+pub const EXECUTOR_PROTOCOL_REVISION: u32 = 79;
 
 pub const NULLABLE_AGENT_FACETS: &[&str] = &[
     "readiness",
@@ -25,7 +25,6 @@ pub const NULLABLE_AGENT_FACETS: &[&str] = &[
     "steering",
     "endpoints",
     "singleQuery",
-    "legacyHistoryImport",
     "nativeHistoryImport",
     "nativeActivity",
     "nativeSessions",
@@ -87,7 +86,6 @@ impl IntegrationManifest {
             integration.steering.is_some(),
             integration.endpoints.is_some(),
             integration.single_query.is_some(),
-            integration.legacy_history_import.is_some(),
             integration.native_history_import.is_some(),
             integration.native_activity.is_some(),
             integration.native_sessions.is_some(),

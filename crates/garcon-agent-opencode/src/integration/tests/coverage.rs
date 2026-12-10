@@ -153,7 +153,7 @@ async fn cancels_native_history_lease_acquisition_without_cancelling_shared_star
             let chat = chat(settings);
             let reading = spawn_local({
                 let caller = caller.clone();
-                async move { evidence.load_evidence(&chat, caller, false).await }
+                async move { evidence.load_evidence(&chat, caller).await }
             });
             let startup_signal = starting.await.unwrap();
             let reason = shared_error("Error", "fork admission cancelled");

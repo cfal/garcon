@@ -7,30 +7,11 @@ use super::{
     *,
 };
 
-const IMPORT_ROWS: usize = 521;
-
-struct RestoreHistory<'a>(&'a Provider, Vec<AgentImportedTranscriptRow>);
-
-impl Drop for RestoreHistory<'_> {
-    fn drop(&mut self) {
-        self.0.history.replace(std::mem::take(&mut self.1));
-    }
-}
-
 pub(super) async fn capture_bulk_staging(
     gate: &Gate<'_>,
     healthy_view: &str,
-    provider: &Provider,
     capture: &mut LifecycleCapture,
 ) {
-    let _history = RestoreHistory(
-        provider,
-        provider.history.replace(
-            (0..IMPORT_ROWS)
-                .map(|row| imported("assistant-message", AT, &format!("Synthetic answer {row}")))
-                .collect(),
-        ),
-    );
     run_cell(
         gate,
         healthy_view,
@@ -81,7 +62,7 @@ pub(super) async fn capture_bulk_staging(
                         "SELECT count(*) FROM transcript_rows WHERE view_id = ?",
                         [current.view_id.as_str()], |row| row.get(0),
                     ).unwrap();
-                    assert_eq!(count, IMPORT_ROWS as i64 + 1);
+                    assert_eq!(count, 2);
                     let pin = gate.store.probe_existing_pinned(&key).await.unwrap().unwrap();
                     let session = gate.store.current_session(&chat).unwrap().unwrap();
                     assert_eq!(session.ordinal, 1);

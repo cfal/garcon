@@ -107,6 +107,8 @@ pub fn is_relationally_valid_newest_transcript_page(page: TranscriptPageRelation
     page.page_newest_ordinal == page.last_ordinal && is_relationally_valid_transcript_page(page)
 }
 
+pub const CARRYOVER_NOT_IMPORTED: &str = "CARRYOVER_NOT_IMPORTED";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(
     tag = "kind",
@@ -115,7 +117,12 @@ pub fn is_relationally_valid_newest_transcript_page(page: TranscriptPageRelation
 )]
 pub enum ChatHistoryState {
     Complete,
-    Degraded { error_code: String, retryable: bool },
+    Degraded {
+        error_code: String,
+        retryable: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -327,13 +334,21 @@ pub fn parse_chat_history_state(value: &Value) -> Option<ChatHistoryState> {
     let raw = value.as_object()?;
     match value["kind"].as_str()? {
         "complete" if raw.len() == 1 => Some(ChatHistoryState::Complete),
-        "degraded" if raw.len() == 3 => {
+        "degraded" => {
             let code = value["errorCode"]
                 .as_str()
                 .filter(|code| valid_history_error_code(code))?;
+            let message = match raw.get("message") {
+                None => None,
+                Some(message) => Some(message.as_str()?.to_owned()),
+            };
+            if raw.len() != 3 + usize::from(message.is_some()) {
+                return None;
+            }
             Some(ChatHistoryState::Degraded {
                 error_code: code.to_owned(),
                 retryable: value["retryable"].as_bool()?,
+                message,
             })
         }
         _ => None,

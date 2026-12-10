@@ -555,6 +555,7 @@ async function handlePolicyRequest(request: Request, ipc?: { role: 'controller' 
     case '/api/v1/chats/messages': {
       if (mode === 'read-stale') return Response.json({ error: 'Synthetic stale view', errorCode: 'STALE_TRANSCRIPT_VIEW' }, { status: 409 });
       if (mode === 'read-degraded') return Response.json({ historyState: { kind: 'degraded', errorCode: 'TRANSCRIPT_UNAVAILABLE', retryable: true }, chatId, messages: [] });
+      if (mode === 'read-not-imported') return Response.json({ historyState: { kind: 'degraded', errorCode: 'CARRYOVER_NOT_IMPORTED', retryable: false, message: 'This chat has earlier history that this release cannot import. Open it once with Garcon 0.4.2 to import it.' }, chatId, messages: [] });
       const rows = mode === 'read-paginated' ? paginatedMessages : mode === 'read-sparse' ? sparseMessages
         : mode === 'read-tool-results' || mode === 'read-tool-calls' || mode.startsWith('search-role-') ? toolMessages : messages;
       const limit = Number(url.searchParams.get('limit'));
@@ -1092,6 +1093,7 @@ try {
     ['read-tool-results', ['read', chatId, '5', '--include', 'tool-results', '--json']],
     ['read-filtered-anchor', ['read', chatId, '2']], ['read-retained-anchor', ['read', chatId, '2', '--include', 'reasoning']],
     ['read-stale', ['read', chatId, '1', '--transcript-view-id', 'old']], ['read-degraded', ['read', chatId, '1']],
+    ['read-not-imported', ['read', chatId, '1']],
     ['read-wrong-view', ['read', chatId, '1', '--transcript-view-id', 'synthetic-view']],
   ] as const;
   for (const [which, args] of documentCases) {

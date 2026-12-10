@@ -4,7 +4,6 @@ pub(super) struct OpenedChatStores {
     pub(super) storage: ChatReadStorage,
     pub(super) ownership: Rc<AgentOwnershipJournal>,
     pub(super) carryover: Rc<CarryoverLifecycle>,
-    pub(super) carryover_archive: Rc<CarryOverTranscriptStore>,
     pub(super) adoption: Rc<ExecutionAdoption>,
     pub(super) metadata: Rc<MetadataIndex>,
     pub(super) metadata_source: Rc<LedgerMetadataSource>,
@@ -49,14 +48,6 @@ pub(super) async fn open_chat_stores(
     let retain_executors = foundation.retain_executor_references.clone();
     let retain_providers = settings_options.retain_provider_references.clone();
     settings_options.retain_executor_references = Some(retain_executors.clone());
-    let carryover = Rc::new(CarryOverTranscriptStore::new(
-        workspace,
-        CarryOverTranscriptStoreOptions {
-            clock: clock.clone(),
-            ..Default::default()
-        },
-    ));
-    carryover.initialize().await?;
     let storage = ChatReadStorage::open(
         workspace,
         ChatRegistryOptions {
@@ -114,17 +105,8 @@ pub(super) async fn open_chat_stores(
     .await;
     ownership_transcript.bootstrap_chats.borrow_mut().take();
     let ownership = ownership?;
-    let carryover_lifecycle =
-        match CarryoverLifecycle::start(&storage.registry, &ownership, &carryover).await {
-            Ok(carryover) => carryover,
-            Err(error) => {
-                drain_startup_ownership(&ownership, logger.as_ref()).await;
-                return Err(error.into());
-            }
-        };
+    let carryover_lifecycle = CarryoverLifecycle::start(&storage.registry);
     let adoption = storage.transcript_adoption(
-        foundation.directory.clone(),
-        carryover.clone(),
         Some(Rc::new(move |chat_id| {
             events.publish(ChatSurfaceEvent::CatalogChanged(chat_id))
         })),
@@ -144,7 +126,6 @@ pub(super) async fn open_chat_stores(
         storage,
         ownership,
         carryover: carryover_lifecycle,
-        carryover_archive: carryover,
         adoption,
         metadata,
         metadata_source,

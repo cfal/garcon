@@ -246,16 +246,19 @@ mod tests {
                         "direct-openai-responses-compatible"
                         | "direct-openai-compatible"
                         | "direct-anthropic-compatible"
-                        | "shell" => (false, true, true),
-                        "antigravity" => (false, false, true),
-                        "claude" | "codex" | "opencode" | "amp" | "cursor" | "factory" | "pi" => {
-                            (true, true, true)
-                        }
+                        | "shell"
+                        | "claude"
+                        | "codex"
+                        | "opencode"
+                        | "amp"
+                        | "cursor"
+                        | "factory"
+                        | "pi" => (true, true),
+                        "antigravity" => (false, true),
                         id => panic!("Unclassified history facets for {id}"),
                     };
                     assert_eq!(
                         (
-                            integration.legacy_history_import.is_some(),
                             integration.native_history_import.is_some(),
                             integration.native_sessions.is_some(),
                         ),
@@ -332,10 +335,6 @@ mod tests {
                         ("steering", integration.steering.is_some()),
                         ("endpoints", integration.endpoints.is_some()),
                         ("singleQuery", integration.single_query.is_some()),
-                        (
-                            "legacyHistoryImport",
-                            integration.legacy_history_import.is_some(),
-                        ),
                         (
                             "nativeHistoryImport",
                             integration.native_history_import.is_some(),

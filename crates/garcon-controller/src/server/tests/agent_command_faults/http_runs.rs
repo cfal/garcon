@@ -749,25 +749,39 @@ async fn post_run_disables_the_bun_idle_timeout_for_an_accepted_handoff() {
 }
 
 #[tokio::test]
-async fn maps_retryable_transcript_adoption_failure_to_the_typed_run_response() {
-    use garcon_base::domain_error::TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE;
+async fn maps_an_unimported_carryover_refusal_to_the_typed_run_response() {
+    use garcon_chats::{
+        registry_contracts::CarryOverMigrationQuarantine, store::ChatRegistryPatch,
+    };
     use garcon_execution::command_ledger::command_ledger_key;
+    use garcon_ledger::adoption::LAST_RELEASE_IMPORTING_CARRYOVER;
 
     LocalSet::new()
         .run_until(async {
             let f = Fixture::open(true).await;
             f.remove_fixture_view(CHAT).await;
-            f.provider
-                .import_failure
-                .set(Some("Synthetic private source failure"));
+            let quarantine = |value| ChatRegistryPatch {
+                carry_over_migration_quarantine: Some(value),
+                ..Default::default()
+            };
+            let registry = f.controller.chats().registry();
+            registry
+                .update_chat(
+                    CHAT,
+                    quarantine(Some(CarryOverMigrationQuarantine {
+                        artifact_id: "synthetic-artifact".into(),
+                        error_code: "CARRYOVER_PARSE_FAILED".into(),
+                    })),
+                )
+                .unwrap();
             let input = f.direct_input(REQUEST, MESSAGE);
             let (status, headers, body) = f.http("POST", "run", input.clone()).await;
-            assert_eq!(status, 503, "{body}");
+            assert_eq!(status, 422, "{body}");
             assert_eq!(
                 body,
                 json!({
-                    "success":false,"errorCode":"TRANSCRIPT_UNAVAILABLE","retryable":true,
-                    "error":TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE,
+                    "success":false,"errorCode":"TRANSCRIPT_UNAVAILABLE","retryable":false,
+                    "error":format!("This chat has earlier history that this release cannot import. Open it once with Garcon {LAST_RELEASE_IMPORTING_CARRYOVER} to import it."),
                 })
             );
             assert!(!headers.to_ascii_lowercase().contains("\r\nlocation:"));
@@ -778,6 +792,7 @@ async fn maps_retryable_transcript_adoption_failure_to_the_typed_run_response() 
             assert!(f.provider.resumed.borrow().is_empty());
             assert_eq!(f.provider.start_count.get(), 0);
 
+            registry.update_chat(CHAT, quarantine(None)).unwrap();
             {
                 let _pin = seed_fixture_writer(&f.store, CHAT).await;
                 f.store

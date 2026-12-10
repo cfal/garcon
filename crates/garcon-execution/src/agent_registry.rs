@@ -3,8 +3,8 @@ mod project_path;
 mod transcript_commits;
 mod transcript_source;
 
+pub use adoption::AdoptionChatRegistry;
 pub(crate) use adoption::registered_transcript_chat;
-pub use adoption::{AdoptionChatRegistry, AdoptionIntegrations};
 pub use transcript_commits::RegistryTranscriptListener;
 
 use std::rc::Rc;

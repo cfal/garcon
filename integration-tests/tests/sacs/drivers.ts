@@ -40,8 +40,6 @@ import type {
   SacsDriverEnvironment,
   SacsDriverFactory,
   SacsHeldTurn,
-  SacsLegacyHistoryImportFacet,
-  SacsLegacyTranscriptRow,
   SacsModelRequest,
   SacsNativeForkingFacet,
   SacsNativeHistoryImportFacet,
@@ -198,16 +196,6 @@ const openCodeForkingFacet: SacsNativeForkingFacet = {
   },
 };
 
-function legacyHistoryImport(
-  prepare: SacsHistorySourcePreparer,
-): SacsLegacyHistoryImportFacet {
-  return {
-    kind: 'legacy-history-import',
-    directoryScoped: null,
-    prepare: (fixture, chatId) => prepare(fixture, chatId),
-  };
-}
-
 function nativeHistoryImport(
   prepare: SacsHistorySourcePreparer,
 ): SacsNativeHistoryImportFacet {
@@ -343,42 +331,6 @@ async function prepareOpenCodeHistorySource(
 
 type OpenCodeStoredRow = Record<string, string | number | bigint | null | Uint8Array>;
 
-const openCodeLegacyHistoryImport: SacsLegacyHistoryImportFacet = {
-  kind: 'legacy-history-import',
-  directoryScoped: {
-    async moveBindingToDifferentDirectory(fixture, chatId) {
-      const registryPath = join(fixture.dirs.workspace, 'chats.json');
-      const rebindProjectPath = async (
-        update: (chat: Record<string, unknown>) => void,
-      ) => {
-        const registry = JSON.parse(await readFile(registryPath, 'utf8')) as {
-          sessions?: Record<string, Record<string, unknown>>;
-        };
-        const chat = registry.sessions?.[chatId];
-        if (!chat) throw new Error(`SACS chat ${chatId} is missing from the registry.`);
-        update(chat);
-        await writeFile(registryPath, JSON.stringify(registry));
-        return chat;
-      };
-      const projectPath = join(fixture.dirs.root, 'opencode-other-project');
-      await mkdir(projectPath, { recursive: true });
-      let originalProjectPath: unknown;
-      await rebindProjectPath((chat) => {
-        originalProjectPath = chat.projectPath;
-        chat.projectPath = projectPath;
-      });
-      return {
-        async restore() {
-          await rebindProjectPath((chat) => {
-            chat.projectPath = originalProjectPath;
-          });
-        },
-      };
-    },
-  },
-  prepare: prepareOpenCodeHistorySource,
-};
-
 const openCodeNativeHistoryImport = nativeHistoryImport(prepareOpenCodeHistorySource);
 
 function directHistorySource(agentId: string): SacsHistorySourcePreparer {
@@ -458,7 +410,6 @@ const claudeDriver: SacsDriverFactory = {
   steering: STEERING,
   nativeSessions: NATIVE_SESSIONS,
   nativeHistoryImport: nativeHistoryImport(claudeHistorySource),
-  legacyHistoryImport: legacyHistoryImport(claudeHistorySource),
   forking: pathBackedForkingFacet('claude'),
   async start() {
     const environment = await startScriptedClaudeTestEnvironment();
@@ -487,7 +438,6 @@ const codexDriver: SacsDriverFactory = {
   steering: STEERING,
   nativeSessions: NATIVE_SESSIONS,
   nativeHistoryImport: nativeHistoryImport(codexHistorySource),
-  legacyHistoryImport: legacyHistoryImport(codexHistorySource),
   forking: { kind: 'native-forking', pointForks: false },
   async start() {
     const environment = await startScriptedCodexTestEnvironment();
@@ -522,7 +472,6 @@ const piDriver: SacsDriverFactory = {
   nativeSessions: NATIVE_SESSIONS,
   nativeHistoryImport: nativeHistoryImport(piHistorySource),
   forking: null,
-  legacyHistoryImport: legacyHistoryImport(piHistorySource),
   async start() {
     const environment = startScriptedPiTestEnvironment();
     return {
@@ -560,7 +509,6 @@ const antigravityDriver: SacsDriverFactory = {
   steering: STEERING,
   nativeSessions: NATIVE_SESSIONS,
   nativeHistoryImport: null,
-  legacyHistoryImport: null,
   forking: null,
   async start() {
     const environment = startScriptedAntigravityTestEnvironment();
@@ -588,7 +536,6 @@ const openCodeDriver: SacsDriverFactory = {
   steering: STEERING,
   nativeSessions: NATIVE_SESSIONS,
   nativeHistoryImport: openCodeNativeHistoryImport,
-  legacyHistoryImport: openCodeLegacyHistoryImport,
   forking: openCodeForkingFacet,
   async start() {
     const environment = startScriptedOpenCodeTestEnvironment();
@@ -644,7 +591,6 @@ function directDriver(
     nativeSessions: NATIVE_SESSIONS,
     nativeHistoryImport: nativeHistoryImport(directHistorySource(id)),
     forking: null,
-    legacyHistoryImport: null,
     async start() {
       const holdAssistant = (fixture: IntegrationFixture, content: string): SacsHeldTurn => {
         const held = selectProvider(fixture).holdNext({});

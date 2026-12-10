@@ -18,9 +18,7 @@ use garcon_contract::{
     transcript_seed::{NativeSeedPlacement, NativeSeedReceiptInput, create_native_seed_receipt},
 };
 use garcon_execution::{
-    agent_registry::{
-        AdoptionChatRegistry, AdoptionIntegrations, AgentRegistry, AgentRegistryOptions,
-    },
+    agent_registry::{AdoptionChatRegistry, AgentRegistry, AgentRegistryOptions},
     runtime_router::{
         AgentRuntimeRouterOptions, RouterPermissionClaim, RoutingChat, RuntimeRouterChats,
         RuntimeRouterLedger,
@@ -51,9 +49,7 @@ use garcon_interface::{
     versioned_settings::VersionedSettings,
 };
 use garcon_js::json::Opaque;
-use garcon_ledger::adoption::{
-    TranscriptAdoptionIntegrations, TranscriptAdoptionRegistry, TranscriptSessionCache,
-};
+use garcon_ledger::adoption::{TranscriptAdoptionRegistry, TranscriptSessionCache};
 use garcon_remote_client::directory::{AgentDirectory, ExecutionIntegrationDirectory};
 use serde_json::{Value, json};
 
@@ -109,11 +105,8 @@ async fn captures_one_registry_entry_and_repairs_only_the_session_cache() {
         assert_eq!(captured.project_path, "/project");
         assert_eq!(captured.model, "test-model");
         assert_eq!(captured.settings_by_agent["test"].schema_version, 3);
-            assert_eq!(captured.carryover.len(), 1);
-        assert_eq!(captured.carryover[0].id, SEGMENT);
-        let quarantine = captured.quarantine.as_ref().unwrap();
-        assert_eq!(quarantine.artifact_id, "synthetic-quarantine");
-        assert_eq!(quarantine.error_code, "MIGRATION_FAILED");
+        assert!(captured.legacy_carryover);
+        assert!(captured.carry_over_revision.starts_with("carry-v5:"));
         assert_eq!(captured.session.agent_session_id.as_deref(), Some("chat-registry-session"));
 
         let cache = TranscriptSessionCache {
@@ -131,7 +124,7 @@ async fn captures_one_registry_entry_and_repairs_only_the_session_cache() {
         let repaired = adapter.get_chat(CHAT).unwrap();
         assert_eq!(repaired.session, cache);
         assert_eq!(repaired.ownership_epoch, captured.ownership_epoch);
-        assert_eq!(repaired.carryover, captured.carryover);
+        assert_eq!(repaired.carry_over_revision, captured.carry_over_revision);
         assert_eq!(repaired.settings_by_agent, captured.settings_by_agent);
         assert_eq!(registry.get_chat(CHAT).unwrap().tags, ["keep"]);
         let invalid = TranscriptSessionCache { agent_session_id: Some("wrong-session".into()), ..cache.clone() };
@@ -141,8 +134,11 @@ async fn captures_one_registry_entry_and_repairs_only_the_session_cache() {
         registry.update_chat(CHAT, ChatRegistryPatch { carry_over_segments: Some(vec![]), ..Default::default() }).unwrap();
         adapter.update_session_cache(CHAT, TranscriptSessionCache::default()).unwrap();
         assert_eq!(adapter.get_chat(CHAT).unwrap().session, TranscriptSessionCache::default());
-        assert!(adapter.get_chat(CHAT).unwrap().carryover.is_empty());
-        assert_eq!(captured.carryover[0].id, SEGMENT);
+        assert!(adapter.get_chat(CHAT).unwrap().legacy_carryover);
+        registry.update_chat(CHAT, ChatRegistryPatch { carry_over_migration_quarantine: Some(None), ..Default::default() }).unwrap();
+        let cleared = adapter.get_chat(CHAT).unwrap();
+        assert!(!cleared.legacy_carryover);
+        assert_eq!(cleared.carry_over_revision, "carry-v1:0");
         assert_eq!(captured.session.agent_session_id.as_deref(), Some("chat-registry-session"));
         registry.flush().await.unwrap();
     }).await;
@@ -277,28 +273,7 @@ impl ExecutionIntegrationDirectory for DirectoryFixture {
     }
 }
 
-#[test]
-fn integration_adapter_passes_only_the_selected_executors_legacy_importer() {
-    let native: Rc<dyn AgentHistoryImport> = Rc::new(History);
-    let legacy: Rc<dyn AgentHistoryImport> = Rc::new(History);
-    for expected in [None, Some(legacy)] {
-        let integration = fixture_integration(expected.clone(), Some(native.clone()), None);
-        let settings = integration.settings.clone();
-        let directory = Rc::new(AgentDirectory::new(Rc::new(DirectoryFixture(integration))));
-        let adapter = AdoptionIntegrations::new(directory);
-        let projection =
-            TranscriptAdoptionIntegrations::require(&adapter, "test", Some(REMOTE)).unwrap();
-        assert_eq!(projection.agent_id, "test");
-        assert!(Rc::ptr_eq(&projection.settings, &settings));
-        match expected {
-            Some(legacy) => assert!(Rc::ptr_eq(projection.importer.as_ref().unwrap(), &legacy)),
-            None => assert!(projection.importer.is_none()),
-        }
-    }
-}
-
 fn fixture_integration(
-    legacy_history_import: Option<Rc<dyn AgentHistoryImport>>,
     native_history_import: Option<Rc<dyn AgentHistoryImport>>,
     native_sessions: Option<Rc<dyn AgentNativeSessionAccess>>,
 ) -> Rc<AgentIntegration> {
@@ -341,7 +316,6 @@ fn fixture_integration(
         steering: None,
         endpoints: None,
         single_query: None,
-        legacy_history_import,
         native_history_import,
         native_activity: None,
         native_sessions,
@@ -491,7 +465,7 @@ async fn describe_source_trace(scenario: &str) -> Value {
         }) as Rc<dyn AgentNativeSessionAccess>
     });
     let directory = Rc::new(AgentDirectory::new(Rc::new(SourceDirectory {
-        integration: (scenario != "missing").then(|| fixture_integration(None, None, access)),
+        integration: (scenario != "missing").then(|| fixture_integration(None, access)),
         effects: effects.clone(),
     })));
     let log = Rc::new(Log::default());

@@ -1,15 +1,12 @@
 use std::cell::{Cell, RefCell};
 
-use futures::future::LocalBoxFuture;
 use garcon_interface::producer::AgentEstablishedSession;
-use tokio_util::sync::CancellationToken;
 
 use super::*;
 use crate::{
     adoption::{
-        CarryoverQuarantine, LegacyHistoryIntegration, RegisteredTranscriptChat,
-        TranscriptAdoptionIntegrations, TranscriptAdoptionOptions, TranscriptAdoptionRegistry,
-        TranscriptAdoptionService, TranscriptFrozenHistory, TranscriptSessionCache,
+        RegisteredTranscriptChat, TranscriptAdoptionOptions, TranscriptAdoptionRegistry,
+        TranscriptAdoptionService, TranscriptSessionCache,
     },
     view_reader::TranscriptViewAdoption,
 };
@@ -19,8 +16,8 @@ struct Registry {
     repairs: Cell<usize>,
 }
 
-impl TranscriptAdoptionRegistry<()> for Registry {
-    fn get_chat(&self, chat_id: &str) -> Option<RegisteredTranscriptChat<()>> {
+impl TranscriptAdoptionRegistry for Registry {
+    fn get_chat(&self, chat_id: &str) -> Option<RegisteredTranscriptChat> {
         (chat_id == "target").then(|| RegisteredTranscriptChat {
             agent_id: "synthetic".into(),
             executor_id: None,
@@ -29,8 +26,8 @@ impl TranscriptAdoptionRegistry<()> for Registry {
             model: String::new(),
             settings_by_agent: Default::default(),
             session: self.session.borrow().clone(),
-            carryover: (),
-            quarantine: None,
+            carry_over_revision: "carry-v1:0".into(),
+            legacy_carryover: false,
         })
     }
 
@@ -38,28 +35,6 @@ impl TranscriptAdoptionRegistry<()> for Registry {
         self.session.replace(session);
         self.repairs.set(self.repairs.get() + 1);
         Ok(())
-    }
-}
-
-struct NoImport;
-
-impl TranscriptAdoptionIntegrations for NoImport {
-    fn require(&self, _: &str, _: Option<&str>) -> LedgerResult<LegacyHistoryIntegration> {
-        panic!("repair must not resolve import integrations")
-    }
-}
-
-impl TranscriptFrozenHistory<()> for NoImport {
-    fn revision(&self, _: &(), _: Option<&CarryoverQuarantine>) -> String {
-        panic!("repair must not inspect import revision")
-    }
-
-    fn load_all<'a>(
-        &'a self,
-        _: &'a (),
-        _: CancellationToken,
-    ) -> LocalBoxFuture<'a, LedgerResult<Vec<garcon_contract::chat_types::ChatMessage>>> {
-        panic!("repair must not load frozen history")
     }
 }
 
@@ -99,8 +74,6 @@ async fn the_adoption_port_repairs_only_with_the_live_pin_and_exact_view() {
         let service = TranscriptAdoptionService::new(TranscriptAdoptionOptions {
             store: store.clone(),
             registry: registry.clone(),
-            integrations: Rc::new(NoImport),
-            frozen_history: Rc::new(NoImport),
             on_adopted: Some(Rc::new(|_| {
                 panic!("repair is not an adoption notification")
             })),

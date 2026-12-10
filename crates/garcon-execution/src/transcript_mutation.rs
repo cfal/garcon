@@ -2,7 +2,7 @@ use std::{future::ready, rc::Rc};
 
 use futures::future::LocalBoxFuture;
 use garcon_chats::{
-    registry_contracts::{CarryOverSegmentRef, ChatRegistryEntry},
+    registry_contracts::ChatRegistryEntry,
     store::{ChatRegistry, ChatRegistryPatch, RegistryError, ResolvedChat},
 };
 use garcon_contract::chat_clear::ClearChatResponse;
@@ -24,8 +24,6 @@ use crate::{
     types::ChatExecutionCommands,
 };
 use garcon_remote_client::directory::AgentDirectory;
-
-type Carryover = Vec<CarryOverSegmentRef>;
 
 pub struct TranscriptMutationRegistry(Rc<ChatRegistry>);
 
@@ -70,15 +68,15 @@ impl TranscriptClearRegistry for TranscriptMutationRegistry {
     }
 }
 
-impl TranscriptReloadRegistry<Carryover> for TranscriptMutationRegistry {
-    fn get_chat(&self, chat_id: &str) -> Option<ReloadChatEntry<Carryover>> {
+impl TranscriptReloadRegistry for TranscriptMutationRegistry {
+    fn get_chat(&self, chat_id: &str) -> Option<ReloadChatEntry> {
         self.0.get_chat(chat_id).map(reload_entry)
     }
 
     fn clear_pending_preamble_boundary(
         &self,
         chat_id: &str,
-    ) -> LedgerResult<Option<ReloadChatEntry<Carryover>>> {
+    ) -> LedgerResult<Option<ReloadChatEntry>> {
         Ok(self
             .clear_boundary(chat_id)?
             .map(|updated| reload_entry(updated.entry)))
@@ -89,7 +87,7 @@ impl TranscriptReloadRegistry<Carryover> for TranscriptMutationRegistry {
     }
 }
 
-fn reload_entry(chat: ChatRegistryEntry) -> ReloadChatEntry<Carryover> {
+fn reload_entry(chat: ChatRegistryEntry) -> ReloadChatEntry {
     let pending_preamble_boundary = chat.pending_preamble_boundary.clone();
     ReloadChatEntry {
         transcript: registered_transcript_chat(chat),

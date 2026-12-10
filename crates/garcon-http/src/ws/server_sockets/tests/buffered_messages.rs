@@ -369,7 +369,6 @@ async fn chat_fixture(reloadable: bool, reload_hold: Option<ReloadHold>) -> Chat
                         Ok(())
                     }
                 }),
-                carryover_revision: Rc::new(|_, _| String::new()),
                 chat_mutation_lock: Rc::new(KeyedLock::default()),
                 detached_failures: Rc::new(DetachedFailures::new(Rc::new(create_logger(
                     "same-read",

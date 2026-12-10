@@ -138,57 +138,6 @@ async fn verify_repair(
 }
 
 #[tokio::test]
-async fn tlv5_adopt_07_amp_read_failure_unit_01_retries_the_same_source_after_a_provider_read_failure()
- {
-    LocalSet::new()
-        .run_until(async {
-            let fixture = Fixture::new();
-            let importer = fixture
-                .integration
-                .legacy_history_import
-                .as_deref()
-                .unwrap();
-            assert!(
-                rows(importer, &fixture.chat(None))
-                    .await
-                    .unwrap()
-                    .is_empty()
-            );
-            let selected = fixture.chat(Some("repairable-thread"));
-            assert!(rows(importer, &selected).await.is_err());
-
-            fixture.put_executable();
-            fixture.set_export(json!({"messages":[]})).await;
-            assert!(rows(importer, &selected).await.unwrap().is_empty());
-            fixture.integration.lifecycle.stop().await.unwrap();
-        })
-        .await;
-}
-
-#[tokio::test]
-async fn tlv5_adopt_07_amp_unit_01_retries_the_same_source_after_invalid_content_parts() {
-    LocalSet::new()
-        .run_until(async {
-            let fixture = Fixture::new();
-            fixture.put_executable();
-            let importer = fixture
-                .integration
-                .legacy_history_import
-                .as_deref()
-                .unwrap();
-            assert!(
-                rows(importer, &fixture.chat(None))
-                    .await
-                    .unwrap()
-                    .is_empty()
-            );
-            verify_repair(&fixture, importer, &fixture.chat(Some("repairable-thread"))).await;
-            fixture.integration.lifecycle.stop().await.unwrap();
-        })
-        .await;
-}
-
-#[tokio::test]
 async fn tlv5_adopt_08_amp_native_unit_01_distinguishes_valid_empty_native_history_from_selected_thread_failures()
  {
     LocalSet::new()
