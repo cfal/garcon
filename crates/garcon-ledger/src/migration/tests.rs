@@ -1188,6 +1188,14 @@ async fn a_failed_legacy_unlink_leaves_a_writable_dual_file_chat_that_recovery_f
             "stuck-view",
             &transcript("stuck-view", 3),
         );
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE synthetic_padding(data BLOB);
+             INSERT INTO synthetic_padding VALUES (zeroblob(4194304));
+             DROP TABLE synthetic_padding;",
+        )
+        .unwrap();
+        db.close().unwrap();
         let rows = legacy_rows(&path);
         let store = new_store(root.path());
         registered(&store, &["stuck"]);
@@ -1204,6 +1212,7 @@ async fn a_failed_legacy_unlink_leaves_a_writable_dual_file_chat_that_recovery_f
         until("migration", || migration.is_idle()).await;
         let directory = root.path().join("stuck");
         assert_eq!(migration.progress().migrated, 1);
+        assert_eq!(migration.progress().freed_bytes, 0);
         assert_eq!(recorder.built(), ["stuck"]);
         assert!(directory.join(LEGACY_LEDGER_FILENAME).is_file());
         assert!(directory.join(V4_LEDGER_FILENAME).is_file());
@@ -1220,6 +1229,7 @@ async fn a_failed_legacy_unlink_leaves_a_writable_dual_file_chat_that_recovery_f
         std::fs::remove_dir_all(files::sidecar(&path, "-shm")).unwrap();
         let (store, migration) = restart_and_migrate(root.path(), "stuck").await;
         assert!(!directory.join(LEGACY_LEDGER_FILENAME).exists());
+        assert!(migration.progress().freed_bytes > 0);
         assert_eq!(v4_rows(&directory.join(V4_LEDGER_FILENAME)), rows);
         migration.close().await;
         store.close_for_test().await.unwrap();

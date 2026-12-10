@@ -522,3 +522,152 @@ async fn an_on_demand_request_preempts_a_paced_background_build() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn close_and_release_abandon_a_custody_wait_behind_a_busy_checkout() {
+    use garcon_base::panic_containment::test_fault;
+
+    run_local(async {
+        for ending in ["close", "release"] {
+            let root = tempfile::tempdir().unwrap();
+            let directory = root.path().join("busy");
+            write_legacy(
+                root.path(),
+                "busy",
+                "busy-view",
+                &transcript("busy-view", 2),
+            );
+            let store = new_store(root.path());
+            registered(&store, &["busy"]);
+            let key = store.capture_chat_key("busy").unwrap();
+            drop(store.probe_existing_pinned(&key).await.unwrap());
+            let mut held_close = test_fault::hold(crate::fault_points::CLOSE, &directory);
+            let closing = tokio::task::spawn_local({
+                let (store, key) = (store.clone(), key.clone());
+                async move { store.close_managed_chat(&key).await }
+            });
+            held_close.entered().await;
+            assert!(!store.has_migration_checkout_slot(&key), "{ending}");
+            let migration = LedgerMigration::start(
+                &store,
+                Default::default(),
+                LedgerMigrationOptions {
+                    startup_delay: Duration::from_secs(3600),
+                    ..quick_options()
+                },
+            );
+            let on_demand = tokio::task::spawn_local({
+                let migration = migration.clone();
+                async move { migration.ensure_migrated("busy").await }
+            });
+            until("the on-demand item to wait for custody", || {
+                migration.is_urgent("busy") && !migration.is_queued("busy")
+            })
+            .await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+
+            let began = Instant::now();
+            match ending {
+                "close" => migration.close().await,
+                _ => migration.release_chat("busy").await,
+            }
+            assert!(began.elapsed() < Duration::from_secs(2), "{ending}");
+            tokio::time::timeout(WAIT, on_demand)
+                .await
+                .unwrap_or_else(|_| panic!("the on-demand waiter outlived {ending}"))
+                .unwrap()
+                .unwrap_err();
+            assert!(directory.join(LEGACY_LEDGER_FILENAME).is_file(), "{ending}");
+            assert!(!directory.join(V4_LEDGER_FILENAME).exists(), "{ending}");
+
+            held_close.release();
+            closing.await.unwrap().unwrap();
+            migration.close().await;
+            store.close_for_test().await.unwrap();
+        }
+    })
+    .await;
+}
+
+#[derive(Default)]
+struct SteppingVerifier {
+    steps: std::sync::atomic::AtomicUsize,
+    finish: AtomicBool,
+}
+
+impl SteppingVerifier {
+    fn steps(&self) -> usize {
+        self.steps.load(Ordering::Acquire)
+    }
+}
+
+impl crate::migration::MigrationVerifier for SteppingVerifier {
+    fn verify(
+        &self,
+        request: &BuildRequest,
+        built: &BuiltLedger,
+        control: &BuildControl,
+    ) -> Result<(), MigrationFailure> {
+        while !self.finish.load(Ordering::Acquire) {
+            control.check()?;
+            control.pace(Duration::from_millis(1));
+            self.steps.fetch_add(1, Ordering::AcqRel);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        crate::migration::IndependentVerifier.verify(request, built, control)
+    }
+}
+
+#[tokio::test]
+async fn a_live_turn_pauses_background_verification_until_it_ends() {
+    run_local(async {
+        let root = tempfile::tempdir().unwrap();
+        write_legacy(
+            root.path(),
+            "quiet",
+            "quiet-view",
+            &transcript("quiet-view", 2),
+        );
+        let store = new_store(root.path());
+        registered(&store, &["quiet"]);
+        let live = Rc::new(Cell::new(false));
+        let verifier = Arc::new(SteppingVerifier::default());
+        let migration = LedgerMigration::start(
+            &store,
+            LedgerMigrationPorts {
+                has_live_turns: {
+                    let live = live.clone();
+                    Rc::new(move || live.get())
+                },
+                ..Default::default()
+            },
+            LedgerMigrationOptions {
+                verifier: verifier.clone(),
+                ..quick_options()
+            },
+        );
+        until("verification to start", || verifier.steps() > 0).await;
+
+        live.set(true);
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        let paused_at = verifier.steps();
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(
+            verifier.steps() <= paused_at + 1,
+            "verification kept running during a live turn"
+        );
+        assert!(!root.path().join("quiet").join(V4_LEDGER_FILENAME).exists());
+
+        live.set(false);
+        until("verification to resume", || {
+            verifier.steps() > paused_at + 1
+        })
+        .await;
+        verifier.finish.store(true, Ordering::Release);
+        until("migration", || migration.is_idle()).await;
+        assert!(root.path().join("quiet").join(V4_LEDGER_FILENAME).is_file());
+        migration.close().await;
+        store.close_for_test().await.unwrap();
+    })
+    .await;
+}
