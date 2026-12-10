@@ -9,7 +9,7 @@ use serde_json::json;
 use tokio::time::{Instant, sleep};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-use crate::{schema::SEARCH_SCHEMA_INVALID, worker_protocol::IndexerEvent};
+use crate::{fault_points, schema::SEARCH_SCHEMA_INVALID, worker_protocol::IndexerEvent};
 
 use super::{
     CLOSE_TIMEOUT, REQUEST_TIMEOUT, SEARCH_TEARDOWN_INCOMPLETE, SearchResult, SearchServiceError,
@@ -304,7 +304,10 @@ impl TranscriptSearchService {
         let directory = self.search_directory.clone();
         let removed = self
             .filesystem
-            .spawn_blocking(move || std::fs::remove_dir_all(directory))
+            .spawn_blocking(move || {
+                test_fault::reach_blocking(fault_points::INDEX_REMOVAL, &directory);
+                std::fs::remove_dir_all(directory)
+            })
             .await
             .map_err(std::io::Error::other)?;
         match removed {
@@ -624,7 +627,10 @@ impl TranscriptSearchService {
         let path = self.db_path.clone();
         let removal = self.index_removal;
         self.filesystem
-            .spawn_blocking(move || removal(&path))
+            .spawn_blocking(move || {
+                test_fault::reach_blocking(fault_points::INDEX_REMOVAL, &path);
+                removal(&path)
+            })
             .await
             .map_err(std::io::Error::other)??;
         self.warn(

@@ -23,9 +23,8 @@ use super::{
     local_executor::{LocalExecutorNotReaped, LocalExecutorSupervisor},
 };
 use crate::{
-    chat_surface::{QuiescedChatSurface, StartedChatSurface},
-    scheduled_prompts::ScheduledPrompts,
-    workspace_features::WorkspaceFeatures,
+    chat_surface::StartedChatSurface, scheduled_prompts::ScheduledPrompts,
+    search::controller::TranscriptSearchController, workspace_features::WorkspaceFeatures,
     workspace_lease::ControllerLease,
 };
 
@@ -62,6 +61,7 @@ pub(super) struct ControllerResources {
     pub shutdown_timeout: Option<Duration>,
     pub shutdown_phases: Option<super::ShutdownPhases>,
     pub(super) ledger_retirement: Option<LedgerRetirement>,
+    pub(super) search_retirement: Option<SearchRetirement>,
     #[cfg(test)]
     pub test: super::ControllerTestHooks,
     pub(super) timer_resolution: Option<Rc<HighResolutionTimerGuard>>,
@@ -141,6 +141,57 @@ impl LedgerCustody {
     }
 }
 
+pub(super) struct SearchRetirement {
+    request: oneshot::Sender<()>,
+    task: JoinHandle<Result<(), SearchIndexNotReleased>>,
+}
+
+struct SearchCustody {
+    index: Rc<TranscriptSearchController>,
+    lease: Rc<ControllerLease>,
+    released: bool,
+}
+
+impl Drop for SearchCustody {
+    fn drop(&mut self) {
+        if !self.released {
+            std::mem::forget((self.index.clone(), self.lease.clone()));
+        }
+    }
+}
+
+impl SearchRetirement {
+    pub(super) fn new(index: Rc<TranscriptSearchController>, lease: Rc<ControllerLease>) -> Self {
+        let mut custody = SearchCustody {
+            index,
+            lease,
+            released: false,
+        };
+        let (request, start) = oneshot::channel::<()>();
+        let task = tokio::task::spawn_local(async move {
+            let _ = start.await;
+            custody.release().await
+        });
+        Self { request, task }
+    }
+
+    async fn finish(self) -> Result<(), SearchIndexNotReleased> {
+        let _ = self.request.send(());
+        self.task.await.unwrap_or(Err(SearchIndexNotReleased))
+    }
+}
+
+impl SearchCustody {
+    async fn release(&mut self) -> Result<(), SearchIndexNotReleased> {
+        let _ = self.index.close(SHUTDOWN_TIMEOUT).await;
+        if !self.index.index_released() {
+            return Err(SearchIndexNotReleased);
+        }
+        self.released = true;
+        Ok(())
+    }
+}
+
 impl Drop for ControllerResources {
     fn drop(&mut self) {
         self.shutting_down.set(true);
@@ -166,17 +217,11 @@ impl ControllerResources {
         self.shutting_down.set(true);
         tokio::task::spawn_local(async move {
             let _timer_resolution = self.timer_resolution.take();
-            let search_index = self.chats.as_ref().map(StartedChatSurface::search_index);
             let result = self.close(listener, cli_listener, logger.as_ref()).await;
-            if let Some(index) = search_index.filter(|index| !index.index_released()) {
-                std::mem::forget((index, lease));
-                if let Err(error) = result {
-                    logger.warn(&format!("server: shutdown cleanup error: {error}"));
-                }
-                return Err(SearchIndexNotReleased.into());
-            }
             if result.as_ref().is_err_and(|error| {
-                error.is::<LedgerNotDrained>() || error.is::<LocalExecutorNotReaped>()
+                error.is::<LedgerNotDrained>()
+                    || error.is::<LocalExecutorNotReaped>()
+                    || error.is::<SearchIndexNotReleased>()
             }) {
                 return result;
             }
@@ -435,6 +480,16 @@ impl ControllerResources {
         if let Some(retirement) = self.ledger_retirement.take() {
             retirement.finish().await?;
         }
+        if let Some(retirement) = self.search_retirement.take() {
+            retirement.finish().await?;
+        }
+        local_executor_result?;
+        listener_result?;
+        if let Some(error) = drain_error {
+            return Err(error);
+        }
+        chats_result?;
+        cli_result??;
         Ok(())
     }
 }

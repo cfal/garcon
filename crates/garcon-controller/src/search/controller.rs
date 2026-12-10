@@ -283,7 +283,7 @@ impl TranscriptSearchController {
         Ok(())
     }
 
-    pub(super) async fn close(&self, timeout: std::time::Duration) -> ExecutorResult<()> {
+    pub(crate) async fn close(&self, timeout: std::time::Duration) -> ExecutorResult<()> {
         if self.index_released.get() {
             return Ok(());
         }

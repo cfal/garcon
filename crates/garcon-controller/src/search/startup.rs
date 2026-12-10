@@ -55,6 +55,7 @@ pub(crate) struct SearchSurfaceOptions<'a> {
     pub sockets: &'a Rc<BrowserSockets>,
     pub logger: Rc<dyn AgentLogger>,
     pub activities: Rc<ActivityTracker>,
+    pub opened: Box<dyn FnOnce(Rc<TranscriptSearchController>) + 'a>,
 }
 
 pub(crate) struct SearchSurface {
@@ -100,6 +101,7 @@ impl SearchSurface {
             activities: options.activities,
             timeout: None,
         });
+        (options.opened)(index.clone());
         let off_availability = observe_search_source_availability(registry, &index, |listener| {
             options.executors.on_availability_changed(listener)
         });

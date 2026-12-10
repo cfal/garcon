@@ -12,7 +12,10 @@ use crate::execution::{
     ExecutionStores, HandoffSurface, LocalExecutor,
 };
 use crate::provider_configuration::ProviderConfiguration;
-use crate::search::startup::{SearchSurface, SearchSurfaceOptions};
+use crate::search::{
+    controller::TranscriptSearchController,
+    startup::{SearchSurface, SearchSurfaceOptions},
+};
 use crate::server::SHUTDOWN_TIMEOUT;
 use async_trait::async_trait;
 use garcon_base::performance_clock::performance_now_ms;
@@ -134,6 +137,7 @@ pub(crate) struct ChatSurfaceOptions<'a> {
     pub(crate) activities: Rc<ActivityTracker>,
     pub(crate) clock: Rc<dyn Clock>,
     pub(crate) ledger_opened: Box<dyn FnOnce(Rc<TranscriptLedgerService>) + 'a>,
+    pub(crate) search_opened: Box<dyn FnOnce(Rc<TranscriptSearchController>) + 'a>,
     pub(crate) bind_browser: Box<BindBrowser>,
     pub(crate) ledger_store: TranscriptLedgerStoreOptions,
 }
@@ -199,6 +203,7 @@ pub(crate) async fn start_chat_surface(
         activities,
         clock,
         ledger_opened,
+        search_opened,
         bind_browser,
         ledger_store,
     } = options;
@@ -480,6 +485,7 @@ pub(crate) async fn start_chat_surface(
         sockets: &sockets,
         logger: create_agent_logger("transcript-search"),
         activities: activities.clone(),
+        opened: search_opened,
     })
     .await;
     let search_observer = events.observe({
@@ -569,10 +575,6 @@ impl StartedChatSurface {
         &self,
     ) -> Rc<crate::search::settings_coordinator::TranscriptSearchSettingsCoordinator> {
         self.search.settings()
-    }
-
-    pub(crate) fn search_index(&self) -> Rc<crate::search::controller::TranscriptSearchController> {
-        self.search.index.clone()
     }
 
     pub(crate) fn command_routes(&self) -> Result<RouteMap<Route>, DuplicateRoute> {

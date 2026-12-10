@@ -336,10 +336,15 @@ in this order:
 
 On `LedgerNotDrained` the lease is not released, and the ledger and the lease
 are retained until the process exits. The derived search index follows the same
-rule: its close resumes a teardown that failed once, and if its workers still
-cannot be proven stopped, shutdown returns `SearchIndexNotReleased` and retains
-the search index and the lease until the process exits. An already-joined
-failed JSON or metadata flush does not hold the lease. A drain phase has a deadline, 3 s in production;
+rule through `SearchRetirement`, installed when the search controller is created
+and before its first initialization await: it closes the search index, which
+waits for admitted deletions and filesystem work and joins every worker, before
+it lets go of its lease. Its close resumes a teardown that failed once; if the
+workers still cannot be proven stopped, shutdown returns
+`SearchIndexNotReleased` and retains the search index and the lease until the
+process exits. A cancelled startup or a controller dropped without shutdown
+retires search the same way before the lease can be released. An
+already-joined failed JSON or metadata flush does not hold the lease. A drain phase has a deadline, 3 s in production;
 an expired deadline cancels queued lock waits, never persistence that owns the
 lock.
 

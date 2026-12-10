@@ -81,7 +81,7 @@ use garcon_stores::tickets::service::TicketServiceOptions;
 use tokio_util::sync::CancellationToken;
 
 use self::catalog_configuration::CatalogConfiguration;
-use self::cleanup::{ControllerResources, LedgerRetirement, RunningListener};
+use self::cleanup::{ControllerResources, LedgerRetirement, RunningListener, SearchRetirement};
 use self::local_executor::LocalExecutorSupervisor;
 use self::options::LocalExecutorStart;
 use self::startup_stages::{
@@ -508,10 +508,100 @@ async fn bind_controller(
         &startup,
         ChatStageInput {
             local,
-            stores: &stores,
-            catalogs: &catalogs,
-            ledger_store: TranscriptLedgerStoreOptions {
-                activity_tracker: Some(startup.activities.clone()),
+            config: executors.clone(),
+            preambles: catalogs.stores.preambles.clone(),
+            max_sessions: config.max_sessions,
+            providers,
+            logger: logger.clone(),
+            activities: activities.clone(),
+            clock: clock.clone(),
+            ledger_opened: Box::new({
+                let retirement = &mut resources.ledger_retirement;
+                let timer_resolution = resources.timer_resolution.clone();
+                move |ledger| {
+                    *retirement = Some(LedgerRetirement::new(
+                        ledger,
+                        lease.clone(),
+                        timer_resolution,
+                    ));
+                }
+            }),
+            search_opened: Box::new({
+                let retirement = &mut resources.search_retirement;
+                move |index| *retirement = Some(SearchRetirement::new(index, lease.clone()))
+            }),
+            #[cfg(test)]
+            test: std::mem::take(&mut resources.test.chat_surface),
+            bind_browser: Box::new({
+                let instance_id = instance_id.clone();
+                let activities = activities.clone();
+                let (auth, clock) = (auth.clone(), clock.clone());
+                move |chat, terminals| {
+                    BrowserSockets::new_with_chat_services(
+                        socket_options,
+                        auth,
+                        instance_id,
+                        clock,
+                        chat,
+                        terminals,
+                        activities,
+                    )
+                }
+            }),
+        })
+        .await?,
+    );
+    if let Some(local) = &mut resources.local_executor {
+        local
+            .launch(&chats.execution.runtime.manager, lease)
+            .await?;
+    }
+    let browser_sockets = chats.sockets.clone();
+    let boards = chats.boards.clone();
+    let chat_ids = Rc::new(ChatIdAllocator::new(clock.clone()));
+    let scheduled = resources
+        .scheduled
+        .insert(Rc::new(ScheduledPrompts::initialize(ScheduledPromptDeps {
+            workspace: lease.workspace_dir(),
+            chats: chats.registry(),
+            directory: chats.execution.runtime.directory.clone(),
+            inspect_project: chats.execution.runtime.manager.clone(),
+            preambles: catalogs.stores.preambles.clone(),
+            commands: RegisteredScheduledPromptCommands::new(
+                chats.execution.start_commands.clone(),
+                chats.execution.queue_commands.clone(),
+                chats.execution.session_commands.clone(),
+            ),
+            chat_ids: chat_ids.clone(),
+            retain_executor_references: chats.execution.runtime.retain_executor_references.clone(),
+            retain_provider_references: providers.settings_options().retain_provider_references,
+            clock: clock.clone(),
+        })));
+    scheduled.on_invalidated(&browser_sockets);
+    let features =
+        resources
+            .features
+            .insert(compose_workspace_features(WorkspaceFeaturesOptions {
+                prepared_reviews,
+                execution: &chats.execution,
+                registry: chats.registry(),
+                chat_ids: chat_ids.clone(),
+                settings: chats.settings.clone(),
+                metadata: chats.execution.start_commands.metadata.clone(),
+                sockets: chats.sockets.clone(),
+                telegram,
+                providers: providers.access().store.clone(),
+                clock: clock.clone(),
+                project_base_path: chats
+                    .execution
+                    .runtime
+                    .manager
+                    .local_project_base_path()
+                    .map_or_else(
+                        || to_executor_path(&config.project_base_path, None),
+                        str::to_owned,
+                    ),
+                search_settings: chats.search_settings(),
                 #[cfg(test)]
                 connection_cache_size: resources.test.ledger_connection_cache_size.take(),
                 ..Default::default()
@@ -639,6 +729,7 @@ mod tests {
     mod event_loop_monitor;
     #[cfg(target_os = "linux")]
     mod ledger_custody;
+    mod search_custody;
     mod search_status;
     mod share_shutdown;
     mod shutdown_bounds;
