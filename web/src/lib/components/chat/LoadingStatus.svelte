@@ -123,6 +123,12 @@
 		align-items: center;
 	}
 
+	/* Fallback glyph fonts can grow a line box, so each frame is pinned to the
+	   clip height to keep the stepped translation aligned with the frames. */
+	.loading-status-spinner-frames > span {
+		height: 1.25rem;
+	}
+
 	/* Transform-only keyframes stay on the compositor, so long main-thread
 	   tasks do not freeze the spinner the way a timer-driven frame index did. */
 	@keyframes loading-status-frames {
