@@ -1,21 +1,25 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::chat_board_error::{ChatBoardDomainError, as_chat_board_error};
-use garcon_contract::chat_boards::{
-    CHAT_BOARD_ERROR_CODES, ChatBoardCatalog, ChatBoardMutationResponse, CreateChatBoardRequest,
-    CreateChatBoardResponse, DeleteChatBoardRequest, ReorderChatBoardsRequest,
-    UpdateChatBoardRequest, is_chat_board_id, normalize_chat_board,
+use garcon_base::chat_board_error::as_chat_board_error;
+use garcon_contract::{
+    chat_boards::{
+        CHAT_BOARD_ERROR_CODES, ChatBoard, ChatBoardCatalog, ChatBoardMutationResponse,
+        ChatBoardUuid, CreateChatBoardRequest, CreateChatBoardResponse, DeleteChatBoardRequest,
+        ReorderChatBoardsRequest, UpdateChatBoardRequest, normalize_chat_board,
+    },
+    js_safe_u64::JsSafeU64,
+    request_json::RequestJson,
 };
-use garcon_js::{is_safe_integer, json::as_number};
+use garcon_js::json::drop_value;
 use garcon_stores::chat_boards::service::ChatBoardService;
 use http::{Method, StatusCode};
-use serde::Serialize;
-use serde_json::{Map, Value};
+use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_request, unknown_error_response},
+    listener::HttpRequest,
 };
 
 #[derive(Clone, Copy)]
@@ -37,8 +41,8 @@ pub fn create_chat_board_routes(service: &Rc<ChatBoardService>) -> RouteMap<Rout
         Route::new(Default::default(), move |request, _, _| {
             let service = service.clone();
             async move {
-                let value = read_json_body(request).await?;
-                match mutate(&service, operation, &value).await {
+                let request = BoardRequest::read(operation, request).await?;
+                match mutate(&service, request).await {
                     Ok(response) => Ok(response),
                     Err(error) => error_response(error.as_ref()),
                 }
@@ -64,34 +68,93 @@ pub fn create_chat_board_routes(service: &Rc<ChatBoardService>) -> RouteMap<Rout
     ])
 }
 
-async fn mutate(service: &Rc<ChatBoardService>, operation: Mutation, value: &Value) -> RouteResult {
-    let (key, error) = match operation {
-        Mutation::Create => ("name", "expectedRevision and name are required"),
-        Mutation::Update => ("board", "expectedRevision and a valid board are required"),
-        Mutation::Remove => ("boardId", "expectedRevision and boardId are required"),
-        Mutation::Reorder => (
-            "orderedBoardIds",
-            "expectedRevision and orderedBoardIds are required",
-        ),
-    };
-    let invalid =
-        || ChatBoardDomainError::new(CHAT_BOARD_ERROR_CODES.validation_failed, error, 400, false);
-    let record = record_with_only_keys(value, &["expectedRevision", key]).ok_or_else(invalid)?;
-    let expected_revision = record
-        .get("expectedRevision")
-        .and_then(as_number)
-        .filter(|&n| is_safe_integer(n) && n >= 0.0)
-        .map(|n| n as u64)
-        .ok_or_else(invalid)?;
-    let field = record.get(key).ok_or_else(invalid)?;
-    let catalog = match operation {
-        Mutation::Create => {
-            let commit = service
-                .create(CreateChatBoardRequest {
-                    expected_revision,
-                    name: field.as_str().ok_or_else(invalid)?.into(),
+enum BoardRequest {
+    Create(CreateChatBoardRequest),
+    Update(UpdateChatBoardRequest),
+    Remove(DeleteChatBoardRequest),
+    Reorder(ReorderChatBoardsRequest),
+}
+
+impl BoardRequest {
+    async fn read(operation: Mutation, request: HttpRequest) -> Result<Self, Box<dyn Error>> {
+        let code = CHAT_BOARD_ERROR_CODES.validation_failed;
+        Ok(match operation {
+            Mutation::Create => {
+                let body: CreateBoardBody = read_json_request(request, code).await?;
+                Self::Create(CreateChatBoardRequest {
+                    expected_revision: body.expected_revision.get(),
+                    name: body.name,
                 })
-                .await?;
+            }
+            Mutation::Update => {
+                let body: UpdateBoardBody = read_json_request(request, code).await?;
+                Self::Update(UpdateChatBoardRequest {
+                    expected_revision: body.expected_revision.get(),
+                    board: body.board,
+                })
+            }
+            Mutation::Remove => {
+                let body: RemoveBoardBody = read_json_request(request, code).await?;
+                Self::Remove(DeleteChatBoardRequest {
+                    expected_revision: body.expected_revision.get(),
+                    board_id: body.board_id.into_string(),
+                })
+            }
+            Mutation::Reorder => {
+                let body: ReorderBoardsBody = read_json_request(request, code).await?;
+                Self::Reorder(ReorderChatBoardsRequest {
+                    expected_revision: body.expected_revision.get(),
+                    ordered_board_ids: body
+                        .ordered_board_ids
+                        .into_iter()
+                        .map(ChatBoardUuid::into_string)
+                        .collect(),
+                })
+            }
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreateBoardBody {
+    expected_revision: JsSafeU64,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UpdateBoardBody {
+    expected_revision: JsSafeU64,
+    #[serde(deserialize_with = "validated_board")]
+    board: ChatBoard,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RemoveBoardBody {
+    expected_revision: JsSafeU64,
+    board_id: ChatBoardUuid,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReorderBoardsBody {
+    expected_revision: JsSafeU64,
+    ordered_board_ids: Vec<ChatBoardUuid>,
+}
+
+fn validated_board<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ChatBoard, D::Error> {
+    let value = RequestJson::deserialize(deserializer)?.into_value();
+    let board = normalize_chat_board(&value);
+    drop_value(value);
+    board.ok_or_else(|| D::Error::custom("expected a valid chat board"))
+}
+
+async fn mutate(service: &Rc<ChatBoardService>, request: BoardRequest) -> RouteResult {
+    let catalog = match request {
+        BoardRequest::Create(request) => {
+            let commit = service.create(request).await?;
             return Ok(json_response(
                 StatusCode::CREATED,
                 &CreateChatBoardResponse {
@@ -103,33 +166,9 @@ async fn mutate(service: &Rc<ChatBoardService>, operation: Mutation, value: &Val
                 },
             )?);
         }
-        Mutation::Update => {
-            service
-                .update(UpdateChatBoardRequest {
-                    expected_revision,
-                    board: normalize_chat_board(field).ok_or_else(invalid)?,
-                })
-                .await?
-        }
-        Mutation::Remove => {
-            service
-                .remove(DeleteChatBoardRequest {
-                    expected_revision,
-                    board_id: board_id(field).ok_or_else(invalid)?,
-                })
-                .await?
-        }
-        Mutation::Reorder => {
-            service
-                .reorder(ReorderChatBoardsRequest {
-                    expected_revision,
-                    ordered_board_ids: field
-                        .as_array()
-                        .and_then(|ids| ids.iter().map(board_id).collect())
-                        .ok_or_else(invalid)?,
-                })
-                .await?
-        }
+        BoardRequest::Update(request) => service.update(request).await?,
+        BoardRequest::Remove(request) => service.remove(request).await?,
+        BoardRequest::Reorder(request) => service.reorder(request).await?,
     };
     Ok(json_response(
         StatusCode::OK,
@@ -138,19 +177,6 @@ async fn mutate(service: &Rc<ChatBoardService>, operation: Mutation, value: &Val
             catalog,
         },
     )?)
-}
-
-fn record_with_only_keys<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a Map<String, Value>> {
-    value
-        .as_object()
-        .filter(|record| record.keys().all(|key| keys.contains(&key.as_str())))
-}
-
-fn board_id(value: &Value) -> Option<String> {
-    value
-        .as_str()
-        .filter(|_| is_chat_board_id(value))
-        .map(str::to_owned)
 }
 
 #[derive(Serialize)]

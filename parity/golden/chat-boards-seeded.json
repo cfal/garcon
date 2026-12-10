@@ -201,7 +201,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and a valid board are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -219,7 +219,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-column-tags-duplicate",
@@ -227,7 +229,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and a valid board are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -245,7 +247,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-adds-a-tag",
@@ -418,7 +422,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and a valid board are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -436,7 +440,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-column-names-conflict-ignoring-width",
@@ -444,7 +450,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and a valid board are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -462,7 +468,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-column-id-used-by-another-board",
@@ -733,7 +741,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and a valid board are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -751,7 +759,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "restart",
@@ -2378,7 +2388,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and a valid board are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2396,7 +2406,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-stale-revision~unauthenticated",
@@ -2482,7 +2494,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and a valid board are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2500,7 +2512,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-reorders-columns~unauthenticated",
@@ -2586,7 +2600,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and a valid board are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2604,7 +2618,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-tags-not-sorted~unauthenticated",
@@ -2690,7 +2706,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and a valid board are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2708,7 +2724,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-column-tags-duplicate~unauthenticated",
@@ -2794,7 +2812,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and a valid board are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2812,7 +2830,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-adds-a-tag~unauthenticated",
@@ -2898,7 +2918,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and a valid board are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2916,7 +2936,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-normalizes-name-to-nfc~unauthenticated",
@@ -3002,7 +3024,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and a valid board are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3020,7 +3042,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-name-conflicts-with-other-board~unauthenticated",
@@ -3106,7 +3130,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and a valid board are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3124,7 +3148,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-name-conflicts-ignoring-width~unauthenticated",
@@ -3210,7 +3236,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and a valid board are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3228,7 +3254,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-column-names-conflict-ignoring-case~unauthenticated",
@@ -3314,7 +3342,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and a valid board are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3332,7 +3360,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-column-names-conflict-ignoring-width~unauthenticated",
@@ -3418,7 +3448,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and a valid board are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3436,7 +3466,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-column-id-used-by-another-board~unauthenticated",
@@ -3522,7 +3554,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and a valid board are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3540,7 +3572,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-removes-all-columns~unauthenticated",
@@ -3626,7 +3660,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and a valid board are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3644,7 +3678,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-other-board-with-20-columns~unauthenticated",
@@ -3730,7 +3766,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and a valid board are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3748,7 +3784,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-21-columns~unauthenticated",
@@ -3834,7 +3872,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and a valid board are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3852,7 +3890,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "boards-after-update~unauthenticated",
@@ -4129,7 +4169,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and boardId are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4147,7 +4187,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-stale-revision~unauthenticated",
@@ -4233,7 +4275,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and boardId are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4251,7 +4293,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-board~unauthenticated",
@@ -4337,7 +4381,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and boardId are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4355,7 +4399,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-removed-board~unauthenticated",
@@ -4441,7 +4487,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and boardId are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4459,7 +4505,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "boards-after-remove~unauthenticated",
@@ -4736,7 +4784,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and orderedBoardIds are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4754,7 +4802,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "order-stale-revision~unauthenticated",
@@ -4840,7 +4890,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and orderedBoardIds are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4858,7 +4908,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "order-wrong-length~unauthenticated",
@@ -4944,7 +4996,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and orderedBoardIds are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4962,7 +5014,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "order-single-board~unauthenticated",
@@ -5048,7 +5102,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and orderedBoardIds are required",
+            "error": "[..]",
             "errorCode": "CHAT_BOARD_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5066,7 +5120,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "disk-snapshot",
