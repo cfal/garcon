@@ -118,6 +118,22 @@ export function encodeLedgerDraft(draft: LedgerRowDraft) {
   return { clientMessageId, payloadJson: stableJsonStringify({ providerMeta: draft.providerMeta ?? null, value }) };
 }
 
+const UNTYPED_ATTACHMENT_MIME_TYPE = 'application/octet-stream';
+
+function restatedImageAttachments(message: unknown): AgentAttachment[] {
+  const images = isRecord(message) ? message.images : undefined;
+  assert(Array.isArray(images) && images.length > 0, 'Stored input attachments are invalid');
+  return images.map((image: unknown): AgentAttachment => {
+    assert(isRecord(image) && typeof image.data === 'string' && image.data.length > 0
+      && typeof image.name === 'string' && (image.mimeType === undefined || typeof image.mimeType === 'string'),
+    'Stored input attachments are invalid');
+    return {
+      kind: 'image', data: image.data, name: image.name || null,
+      mimeType: (image.mimeType as string | undefined) || UNTYPED_ATTACHMENT_MIME_TYPE,
+    };
+  });
+}
+
 export function decodeStoredLedgerRow(row: StoredLedgerRow): LedgerRow {
   assert(Number.isSafeInteger(row.ordinal) && row.ordinal > 0 && row.at.length > 0, 'Invalid SQLite row address');
   const payload: unknown = JSON.parse(row.payload_json);
@@ -132,7 +148,8 @@ export function decodeStoredLedgerRow(row: StoredLedgerRow): LedgerRow {
       assert(message?.type === 'user-message', 'Invalid SQLite input message');
       assert(value.clientMessageId === row.client_message_id, 'SQLite input identity mismatch');
       const detail = value as unknown as Omit<UserInput, 'message'>;
-      return { ...base, kind, detail: { ...detail, message } };
+      const attachments = 'attachments' in value ? detail.attachments : restatedImageAttachments(value.message);
+      return { ...base, kind, detail: { ...detail, message, attachments } };
     }
     case 'provider-row': {
       const message = parseChatMessage(value);

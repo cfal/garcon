@@ -113,6 +113,14 @@ fn encodes_as_inline(draft: &LedgerRowDraft, stored_once: bool) -> Result<Ledger
         "{}",
         encoded.payload_json
     );
+    let mut expected = json::parse(&inline_payload(draft)).unwrap();
+    if stored_once {
+        expected["value"]
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("attachments");
+    }
+    assert_eq!(payload, expected);
     let decoded = decode(&encoded.payload_json);
     assert_eq!(decoded, decode(&inline_payload(draft)));
 
@@ -208,6 +216,15 @@ fn an_image_without_a_name_or_mime_type_restates_as_an_untyped_attachment() {
     let blank = vec![chat_image("data:;base64,Yg==", "b.bin", Some(""))];
     let draft = user_input_draft(Some(blank.clone()), image_attachments(&blank));
     assert!(encodes_as_inline(&draft, false).is_err());
+
+    let untyped = attachment(
+        "data:;base64,Yg==",
+        Some("b.bin"),
+        "application/octet-stream",
+    );
+    let draft = user_input_draft(Some(blank), vec![untyped.clone()]);
+    let row = encodes_as_inline(&draft, true).unwrap();
+    assert_eq!(decoded_attachments(row), [untyped]);
 }
 
 #[test]
@@ -256,6 +273,11 @@ fn attachments_that_do_not_restate_the_images_stay_inline() {
         Some("c.gif"),
         "image/gif",
     ));
+    let mut redrawn = restated.clone();
+    redrawn[1].data = "data:application/pdf;base64,Yw==".into();
+    let draft = user_input_draft(Some(images.clone()), redrawn.clone());
+    let row = encodes_as_inline(&draft, false).unwrap();
+    assert_eq!(decoded_attachments(row), redrawn);
     for (images, attachments) in [
         (Some(images.clone()), restated[..1].to_vec()),
         (Some(images.clone()), reordered),
@@ -275,6 +297,13 @@ fn attachments_that_do_not_restate_the_images_stay_inline() {
     emptied[1].data.clear();
     let draft = user_input_draft(Some(images.clone()), emptied);
     assert!(encodes_as_inline(&draft, false).is_err());
+
+    let blank = vec![chat_image("", "a.png", Some("image/png"))];
+    let draft = user_input_draft(Some(blank.clone()), image_attachments(&blank));
+    assert_eq!(
+        encodes_as_inline(&draft, false).unwrap_err(),
+        "attachment data must be a non-empty string"
+    );
 
     for images in [None, Some(Vec::new()), Some(images)] {
         let draft = user_input_draft(images, Vec::new());
@@ -310,5 +339,58 @@ fn stored_rows_with_inline_attachments_decode_as_stored() {
         let mut payload = json::parse(&inline_payload(&draft)).unwrap();
         payload["value"]["attachments"] = stored;
         assert!(decode(&json::stable_stringify(&payload)).is_err());
+    }
+}
+
+#[test]
+fn compact_rows_the_encoder_cannot_produce_do_not_decode() {
+    let images = vec![
+        chat_image("data:image/png;base64,YQ==", "a.png", Some("image/png")),
+        chat_image("data:image/png;base64,Yg==", "b.png", None),
+    ];
+    let draft = user_input_draft(Some(images.clone()), image_attachments(&images));
+    let compact = json::parse(&encode_ledger_draft(&draft).unwrap().payload_json).unwrap();
+    assert!(single_copy(&compact));
+    assert_eq!(
+        decode(&json::stable_stringify(&compact)).map(decoded_attachments),
+        Ok(image_attachments(&images))
+    );
+
+    let with_images = |images: Option<Value>| {
+        let mut payload = compact.clone();
+        let message = payload["value"]["message"].as_object_mut().unwrap();
+        match images {
+            Some(images) => message.insert("images".into(), images),
+            None => message.shift_remove("images"),
+        };
+        payload
+    };
+    let with_second_image = |image: Value| {
+        let mut payload = compact.clone();
+        payload["value"]["message"]["images"][1] = image;
+        payload
+    };
+    for payload in [
+        with_images(None),
+        with_images(Some(Value::Null)),
+        with_images(Some(json!([]))),
+        with_images(Some(json!({}))),
+        with_second_image(json!("data:image/png;base64,Yg==")),
+        with_second_image(json!({"name": "b.png"})),
+        with_second_image(json!({"data": "", "name": "b.png"})),
+        with_second_image(json!({"data": 7, "name": "b.png"})),
+        with_second_image(json!({"data": "data:image/png;base64,Yg==", "name": null})),
+        with_second_image(
+            json!({"data": "data:image/png;base64,Yg==", "name": "b.png", "mimeType": 7}),
+        ),
+        with_second_image(
+            json!({"data": "data:image/png;base64,Yg==", "name": "b.png", "mimeType": null}),
+        ),
+    ] {
+        assert_eq!(
+            decode(&json::stable_stringify(&payload)).unwrap_err(),
+            "Stored input attachments are invalid",
+            "{payload}"
+        );
     }
 }
