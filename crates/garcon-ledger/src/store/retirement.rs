@@ -548,10 +548,7 @@ mod tests {
 
     #[tokio::test]
     async fn idle_eviction_truncates_the_wal_without_waiting_for_a_held_reader() {
-        use crate::{
-            connection_setup::WAL_SIZE_LIMIT_BYTES,
-            contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft},
-        };
+        use crate::contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft};
         tokio::task::LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
@@ -634,7 +631,7 @@ mod tests {
                         ))
                     })
                     .unwrap();
-                assert_eq!(pragmas, (0, 0, WAL_SIZE_LIMIT_BYTES));
+                assert_eq!(pragmas, (0, 0, -1));
                 assert_eq!(rows(&observer), 2);
                 drop(pin);
                 drop(observer);

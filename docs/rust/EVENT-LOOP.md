@@ -182,8 +182,8 @@ is never a second serving writer on a chat.
 
 - A cold open runs off the loop with `busy_timeout = 5000`, set before
   `journal_mode = WAL` so setup can wait for a connection that holds the
-  database exclusively, then `synchronous`, `foreign_keys` and
-  `journal_size_limit = 4194304` (`crates/garcon-ledger/src/connection_setup.rs`). The read-only activity
+  database exclusively, then `synchronous` and `foreign_keys`
+  (`crates/garcon-ledger/src/connection_setup.rs`). The read-only activity
   connection keeps that wait; the background checkpoint connection uses
   `busy_timeout = 0`.
 - `configure_warm_writer` switches the installed warm writer to
@@ -267,14 +267,18 @@ or 60 s intervals while lagged), and logs the recovery when
 the lag clears. Close keeps its best-effort `PASSIVE` checkpoint; an incomplete
 or failed one is diagnostic and never blocks close, delete or lease release.
 
-`journal_size_limit` bounds what a WAL keeps on disk: once a checkpoint has
-copied every frame and no reader still uses the log, the next warm commit
-restarts the WAL and truncates the file to 4 MiB. A `PASSIVE` checkpoint alone
-leaves the file at its old size. Idle eviction runs one `TRUNCATE` checkpoint
-with `busy_timeout = 0` in place of the close-time `PASSIVE` one, which empties
-the WAL even when another connection keeps the file open. A reader that holds a
-snapshot makes it report busy, and the writer closes at once with the WAL
-unchanged.
+The serving writer sets no `journal_size_limit`. With a limit, the warm commit
+that restarts the WAL would also truncate the file on the loop, which measured
+over 50 ms for a large WAL. A WAL therefore keeps its largest size while the
+writer stays installed: a `PASSIVE` checkpoint copies frames but never shrinks
+the file. Space is reclaimed off the loop under an exclusive checkout. Idle
+eviction runs one `TRUNCATE` checkpoint with `busy_timeout = 0` in place of the
+close-time `PASSIVE` one, and empties the WAL even when another connection keeps
+the file open and so prevents SQLite from deleting it on close. The checkpoint
+reports busy only while a reader pins WAL frames, that is, while it holds a
+snapshot that still reads from the log; a snapshot taken after every frame was
+copied does not block it. A busy result is not a failure: the writer closes at
+once and the WAL keeps its size until a later eviction.
 
 ## Shutdown And Handle Custody
 

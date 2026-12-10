@@ -87,7 +87,7 @@ fn cold_open_reports_the_phases_of_a_held_wal_pragma() {
     let elapsed = payload["wallMs"].as_f64().unwrap();
     assert!(elapsed >= STALL_REPORT_THRESHOLD_MS);
     let phases = payload["phasesMs"].as_object().unwrap();
-    assert_eq!(phases.len(), 13);
+    assert_eq!(phases.len(), 12);
     assert!(phases["journalMode"].as_f64().unwrap() >= STALL_REPORT_THRESHOLD_MS);
     for phase in [
         "directoryAndMetadata",
@@ -96,7 +96,6 @@ fn cold_open_reports_the_phases_of_a_held_wal_pragma() {
         "journalMode",
         "synchronous",
         "foreignKeys",
-        "journalSizeLimit",
         "schema",
         "currentView",
         "stagingCleanup",
@@ -171,57 +170,7 @@ fn row_count(db: &Connection) -> i64 {
 }
 
 #[test]
-fn journal_size_limit_shrinks_the_wal_on_the_first_commit_after_a_complete_checkpoint() {
-    let root = tempfile::tempdir().unwrap();
-    let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
-    let limit = u64::try_from(WAL_SIZE_LIMIT_BYTES).unwrap();
-    for (chat, bounded) in [("bounded", true), ("unbounded", false)] {
-        let (entry, database) = warm_writer(&root_path, chat);
-        let configured: i64 = entry
-            .db
-            .pragma_query_value(None, "journal_size_limit", |row| row.get(0))
-            .unwrap();
-        assert_eq!(configured, WAL_SIZE_LIMIT_BYTES);
-        if !bounded {
-            entry
-                .db
-                .pragma_update(None, "journal_size_limit", -1)
-                .unwrap();
-        }
-        append_rows(&entry.db, 1..=96, 64 * 1024);
-        let grown = wal_bytes(&database);
-        assert!(grown > limit, "{chat}: {grown}");
-
-        let checkpointer = Connection::open(&database).unwrap();
-        checkpointer.busy_timeout(Duration::ZERO).unwrap();
-        let (busy, log, copied): (i64, i64, i64) = checkpointer
-            .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-            })
-            .unwrap();
-        assert_eq!((busy, log), (0, copied), "{chat}");
-        assert_eq!(wal_bytes(&database), grown, "{chat}");
-
-        append_rows(&entry.db, 97..=97, 64);
-        let committed = wal_bytes(&database);
-        if bounded {
-            assert!(committed <= limit, "{chat}: {committed}");
-        } else {
-            assert_eq!(committed, grown, "{chat}");
-        }
-        assert_eq!(row_count(&checkpointer), 97, "{chat}");
-        drop(checkpointer);
-        assert!(matches!(
-            close_connection(entry),
-            ConnectionCloseAttempt::Closed {
-                checkpoint_failure: None,
-            }
-        ));
-    }
-}
-
-#[test]
-fn idle_wal_truncation_reports_a_held_reader_as_busy_without_waiting() {
+fn idle_wal_truncation_is_busy_only_while_a_reader_pins_wal_frames() {
     let root = tempfile::tempdir().unwrap();
     let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
     let (entry, database) = warm_writer(&root_path, "synthetic-chat");
@@ -238,11 +187,23 @@ fn idle_wal_truncation_reports_a_held_reader_as_busy_without_waiting() {
     assert!(!try_truncate_wal(&entry.db).unwrap());
     assert!(started.elapsed() < Duration::from_secs(1));
     assert_eq!(wal_bytes(&database), held);
-
     reader.execute_batch("COMMIT").unwrap();
+
+    append_rows(&entry.db, 5..=8, 1024);
+    let (busy, log, copied): (i64, i64, i64) = reader
+        .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .unwrap();
+    assert_eq!((busy, log), (0, copied));
+    reader
+        .execute_batch("BEGIN; SELECT ordinal FROM transcript_rows")
+        .unwrap();
+    assert!(wal_bytes(&database) > 0);
     assert!(try_truncate_wal(&entry.db).unwrap());
     assert_eq!(wal_bytes(&database), 0);
-    assert_eq!(row_count(&reader), 4);
+    assert_eq!(row_count(&reader), 8);
+    reader.execute_batch("COMMIT").unwrap();
     drop(reader);
     assert!(matches!(
         close_connection(entry),

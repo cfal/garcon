@@ -282,7 +282,6 @@ fn open_connection_timed(
 
 pub(crate) const OFF_LOOP_BUSY_TIMEOUT: std::time::Duration =
     std::time::Duration::from_millis(5_000);
-pub(crate) const WAL_SIZE_LIMIT_BYTES: i64 = 4 * 1024 * 1024;
 
 pub(crate) fn configure_warm_writer(db: &Connection) -> rusqlite::Result<()> {
     db.busy_timeout(std::time::Duration::ZERO)?;
@@ -333,11 +332,6 @@ fn configure_connection(
     timings
         .measure("foreignKeys", || {
             db.execute_batch("PRAGMA foreign_keys = ON")
-        })
-        .map_err(as_error)?;
-    timings
-        .measure("journalSizeLimit", || {
-            db.pragma_update(None, "journal_size_limit", WAL_SIZE_LIMIT_BYTES)
         })
         .map_err(as_error)
 }
@@ -624,7 +618,10 @@ pub(crate) fn close_connection_with_staging(
         ));
     }
     #[cfg(feature = "test-support")]
-    crate::storage_gate::sqlite_entry("passiveCheckpoint");
+    crate::storage_gate::sqlite_entry(match staging {
+        CloseStaging::EvictIdle => "truncateCheckpoint",
+        CloseStaging::Preserve | CloseStaging::DiscardAbandoned => "passiveCheckpoint",
+    });
     let checkpoint_failure = match staging {
         CloseStaging::EvictIdle => try_truncate_wal(&entry.db).err(),
         CloseStaging::Preserve | CloseStaging::DiscardAbandoned => entry

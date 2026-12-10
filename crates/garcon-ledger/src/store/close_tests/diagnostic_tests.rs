@@ -38,7 +38,7 @@ fn tlv5_test_09_probes_permanent_storage_warnings_on_both_stacks() {
         String::from_utf8_lossy(&native.stderr),
     );
     let logs = String::from_utf8_lossy(&native.stderr);
-    let warnings: [String; 4] = garcon_js::json::from_str(include_str!(concat!(
+    let warnings: [String; 5] = garcon_js::json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/oracles/storage-warning-privacy.ts"
     )))
@@ -97,6 +97,18 @@ async fn managed_probes(root: &Path) {
     drop(pin);
     let key = store.capture_chat_key("checkpointed").unwrap();
     store.close_managed_chat(&key).await.unwrap();
+    assert_eq!(attempts.load(Ordering::Relaxed), 1);
+
+    let pin = store.pin_chat_for_test("truncated").await.unwrap();
+    let view = initialize(&store, "truncated");
+    store
+        .append("truncated", &view.view_id, &[notice_draft(ROW)])
+        .unwrap();
+    let (attempts, _) = observe_checkpoints(&store, "truncated", "TRUNCATE", Authorization::Deny);
+    drop(pin);
+    let key = store.capture_chat_key("truncated").unwrap();
+    store.evict_if_idle(&key).await.unwrap();
+    settle_lifecycle(&store).await;
     assert_eq!(attempts.load(Ordering::Relaxed), 1);
 
     let pin = store.pin_chat_for_test("discard").await.unwrap();

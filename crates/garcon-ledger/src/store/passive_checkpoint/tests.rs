@@ -332,40 +332,6 @@ async fn a_pinned_wal_reader_gets_a_deduplicated_warning_and_one_recovery() {
         .await;
 }
 
-#[tokio::test]
-async fn a_background_checkpoint_lets_the_next_warm_commit_shrink_the_wal_to_its_limit() {
-    LocalSet::new()
-        .run_until(async {
-            let root = tempfile::tempdir().unwrap();
-            let store = managed(root.path());
-            let (_, pin, view) = warm(&store, "a").await;
-            let database = db_path(root.path(), "a");
-            let wal = database.with_file_name("ledger.sqlite-wal");
-            let wal_bytes = || std::fs::metadata(&wal).unwrap().len();
-            let limit = crate::connection_setup::WAL_SIZE_LIMIT_BYTES as u64;
-            let bulky = LedgerRowDraft {
-                data: LedgerRowData::Notice {
-                    message: "x".repeat(64 * 1024),
-                    detail: LedgerNoticeDetail::Other(json!({"type": "fixture"}).into()),
-                },
-                ..notice()
-            };
-            let rows: Vec<_> = std::iter::repeat_n(bulky, 96).collect();
-            store.configure_passive_checkpoints_for_test(1, usize::MAX, i64::MAX, i64::MAX);
-            store.append("a", &view, &rows).unwrap();
-            settled(&store).await;
-            let grown = wal_bytes();
-            assert!(grown > limit, "{grown}");
-            store.append("a", &view, &[notice()]).unwrap();
-            let committed = wal_bytes();
-            assert!(committed <= limit, "{committed}");
-            settled(&store).await;
-            drop(pin);
-            store.close_managed_for_shutdown().await.unwrap();
-        })
-        .await;
-}
-
 struct HeldClose {
     close: test_fault::Gate,
     closed: test_fault::Gate,
@@ -685,7 +651,16 @@ async fn gate_stock_timeout_is_scoped_and_fast_fail_records_real_sqlite_entry() 
             assert_eq!(pragmas(&store, "a"), (5_000, 0));
             assert_eq!(pragmas(&store, "b"), (0, 0));
             drop((a, b));
+            let before = json!(recorder.sqlite_threads());
             store.evict_if_idle(&key).await.unwrap();
+            let after = json!(recorder.sqlite_threads());
+            for (entry, off_loop) in [("truncateCheckpoint", 1), ("passiveCheckpoint", 0)] {
+                for (thread, expected) in [("onLoop", 0), ("offLoop", off_loop)] {
+                    let count =
+                        |counts: &serde_json::Value| counts[entry][thread].as_u64().unwrap_or(0);
+                    assert_eq!(count(&after) - count(&before), expected, "{entry} {thread}");
+                }
+            }
             let reopened = store.probe_existing_pinned(&key).await.unwrap().unwrap();
             assert_eq!(pragmas(&store, "a"), (0, 0));
             let path = db_path(root.path(), "a");

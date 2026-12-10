@@ -619,8 +619,13 @@ impl TranscriptLedgerStore {
             Ok(Some(ConnectionCloseAttempt::Closed {
                 checkpoint_failure: Some(error),
             })) => {
+                let mode = if reason == CheckoutReason::EvictIdle {
+                    "Truncate"
+                } else {
+                    "Passive"
+                };
                 LOGGER.warn(&format!(
-                    "Passive checkpoint failed on ledger close {chat_id} {error}"
+                    "{mode} checkpoint failed on ledger close {chat_id} {error}"
                 ));
                 Ok(())
             }
