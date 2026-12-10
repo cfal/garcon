@@ -113,6 +113,7 @@ impl LedgerRetirement {
         ledger: Rc<TranscriptLedgerService>,
         lease: Rc<ControllerLease>,
         timer_resolution: Option<Rc<HighResolutionTimerGuard>>,
+        retired: oneshot::Sender<()>,
     ) -> Self {
         let migration = Rc::new(RefCell::new(None));
         let mut custody = LedgerCustody {
@@ -129,7 +130,9 @@ impl LedgerRetirement {
                 _ = start => {}
                 () = custody.ledger.trim_idle_writers() => {}
             }
-            custody.drain().await
+            let drained = custody.drain().await;
+            drop(retired);
+            drained
         });
         Self {
             request,
@@ -186,14 +189,10 @@ impl Drop for SearchCustody {
 }
 
 impl SearchRetirement {
-    pub(super) fn new(index: Rc<TranscriptSearchController>, lease: Rc<ControllerLease>) -> Self {
-        Self::with_drain_deadline(index, lease, SHUTDOWN_TIMEOUT)
-    }
-
-    pub(super) fn with_drain_deadline(
+    pub(super) fn new(
         index: Rc<TranscriptSearchController>,
         lease: Rc<ControllerLease>,
-        drain_deadline: Duration,
+        ledger_retired: oneshot::Receiver<()>,
     ) -> Self {
         let mut custody = SearchCustody {
             index,
@@ -204,6 +203,7 @@ impl SearchRetirement {
         let (request, start) = oneshot::channel::<()>();
         let task = tokio::task::spawn_local(async move {
             let _ = start.await;
+            let _ = ledger_retired.await;
             custody.release().await
         });
         Self { request, task }
@@ -687,7 +687,8 @@ mod tests {
                         store.clone(),
                         Default::default(),
                     ));
-                    let retirement = LedgerRetirement::new(service, lease.clone(), None);
+                    let retirement =
+                        LedgerRetirement::new(service, lease.clone(), None, oneshot::channel().0);
                     let migration = LedgerMigration::start(
                         &store,
                         Default::default(),
@@ -717,6 +718,101 @@ mod tests {
                     if let Ok(lease) = Rc::try_unwrap(lease) {
                         lease.release().await.unwrap();
                     }
+                }
+            })
+            .await;
+    }
+
+    struct NoAdoption;
+
+    #[async_trait::async_trait(?Send)]
+    impl crate::search::controller::TranscriptSearchAdoption for NoAdoption {
+        async fn ensure(
+            &self,
+            key: &garcon_ledger::store::LedgerKey,
+            _: &CancellationToken,
+        ) -> garcon_interface::resources::ExecutorResult<garcon_ledger::contracts::TranscriptView>
+        {
+            Err(format!("no adoption for {}", key.chat_id()).into())
+        }
+    }
+
+    #[tokio::test]
+    async fn dropped_retirements_release_the_search_index_only_after_the_ledger_drains() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let workspace = root.path().join("workspace");
+                let lease = Rc::new(
+                    acquire_controller_lease(root.path(), &workspace, Rc::new(|_| {}))
+                        .await
+                        .unwrap(),
+                );
+                let ledgers = root.path().join("ledgers");
+                std::fs::create_dir_all(&ledgers).unwrap();
+                let store = Rc::new(
+                    TranscriptLedgerStore::new_managed(
+                        ledgers.to_str().unwrap(),
+                        Default::default(),
+                    )
+                    .unwrap(),
+                );
+                let key = store.register_chat_key("held").unwrap();
+                let pin = store.ensure_open_pinned(&key).await.unwrap();
+                let service = Rc::new(TranscriptLedgerService::new(
+                    store.clone(),
+                    Default::default(),
+                ));
+                let logger = garcon_base::log::create_agent_logger("search");
+                let index = TranscriptSearchController::new(
+                    crate::search::controller::TranscriptSearchControllerDeps {
+                        list_chat_ids: Rc::new(Vec::new),
+                        has_chat: Rc::new(|_| false),
+                        store: store.clone(),
+                        ledger: service.clone(),
+                        adoption: Rc::new(NoAdoption),
+                        service: garcon_search::transcript_search_service::TranscriptSearchService::new(
+                            garcon_search::transcript_search_service::TranscriptSearchServiceOptions {
+                                workspace_directory: workspace.clone(),
+                                logger: logger.clone(),
+                                reader_request_timeout: None,
+                            },
+                        ),
+                        logger,
+                        activities: Rc::default(),
+                        timeout: None,
+                    },
+                );
+                index.initialize(true).await.unwrap();
+                let (ledger_retired, after_ledger_retired) = oneshot::channel();
+                let ledger = LedgerRetirement::new(service, lease.clone(), None, ledger_retired);
+                let search = SearchRetirement::new(index.clone(), lease.clone(), after_ledger_retired);
+
+                drop(ledger);
+                drop(search);
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                assert!(
+                    !index.index_released(),
+                    "search released its index while the ledger was still draining"
+                );
+                drop(pin);
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    while !index.index_released() {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .unwrap();
+                drop((index, store));
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    while Rc::strong_count(&lease) > 1 {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .unwrap();
+                if let Ok(lease) = Rc::try_unwrap(lease) {
+                    lease.release().await.unwrap();
                 }
             })
             .await;

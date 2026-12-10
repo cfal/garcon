@@ -335,7 +335,10 @@ in this order:
    closes every writer off the loop, joins the lifecycle tasks and waits for
    tracked trash removals. Closure that cannot be proven is
    `LedgerNotDrained`.
-5. Release the `ControllerLease` last.
+5. Finish search retirement. It closes the search index only after ledger
+   retirement has settled, including when a cancelled startup or a dropped
+   controller starts both retirements at once.
+6. Release the `ControllerLease` last.
 
 On `LedgerNotDrained` the lease is not released, and the ledger and the lease
 are retained until the process exits. The derived search index follows the same

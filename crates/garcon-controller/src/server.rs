@@ -504,9 +504,17 @@ async fn bind_controller(
             std::mem::take(&mut resources.test.review_store),
         )
         .await;
-    let chats = start_chats(
-        &startup,
-        ChatStageInput {
+    let (ledger_retired, after_ledger_retired) = tokio::sync::oneshot::channel();
+    let chats = resources.chats.insert(
+        start_chat_surface(ChatSurfaceOptions {
+            workspace: lease.workspace_dir(),
+            base_path: config.base_path.clone(),
+            trust_proxy: config.trust_proxy_enabled,
+            shared_page: garcon_http::routes::shares::SharedPageOptions {
+                web_build_dir: config.web_build_dir.clone(),
+                public_url: config.public_url.clone(),
+            },
+            instance_id: instance_id.clone(),
             local,
             config: executors.clone(),
             preambles: catalogs.stores.preambles.clone(),
@@ -523,12 +531,19 @@ async fn bind_controller(
                         ledger,
                         lease.clone(),
                         timer_resolution,
+                        ledger_retired,
                     ));
                 }
             }),
             search_opened: Box::new({
                 let retirement = &mut resources.search_retirement;
-                move |index| *retirement = Some(SearchRetirement::new(index, lease.clone()))
+                move |index| {
+                    *retirement = Some(SearchRetirement::new(
+                        index,
+                        lease.clone(),
+                        after_ledger_retired,
+                    ))
+                }
             }),
             #[cfg(test)]
             test: std::mem::take(&mut resources.test.chat_surface),
