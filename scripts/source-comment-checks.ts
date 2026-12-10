@@ -18,6 +18,12 @@ type SvelteCompiler = {
   parseCss(source: string): { comments?: Span[] };
 };
 
+type Directive = { pattern: RegExp; kinds: CommentKind[]; extensions: string[] };
+
+const scriptExtensions = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.svelte'];
+const eslintDirective = /^\s*eslint-(?:disable|enable)(?:-next-line|-line)?(?:\s|$)/;
+const svelteIgnore = /^\s*svelte-ignore\s/;
+
 export const COMMENT_POLICY = {
   extensions: ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.svelte', '.css'],
   excludedPrefixes: {
@@ -32,15 +38,15 @@ export const COMMENT_POLICY = {
     ],
   } as Record<string, string[]>,
   directives: [
-    /^\/ <reference /,
-    /^\s*@ts-expect-error\b/,
-    /^\s*eslint-(?:disable|enable)(?:-next-line|-line)?(?:\s|$)/,
-    /^\s*prettier-ignore\s*$/,
-    /^\s*svelte-ignore\s/,
-    /^\s*@vite-ignore\s*$/,
-  ],
+    { pattern: /^\/ <reference /, kinds: ['line'], extensions: ['.ts'] },
+    { pattern: /^\s*@ts-expect-error\b/, kinds: ['line', 'block'], extensions: scriptExtensions },
+    { pattern: eslintDirective, kinds: ['line', 'block', 'html'], extensions: scriptExtensions },
+    { pattern: /^\s*prettier-ignore\s*$/, kinds: ['line', 'block', 'html', 'css'], extensions: [...scriptExtensions, '.css'] },
+    { pattern: svelteIgnore, kinds: ['line', 'block', 'html'], extensions: ['.svelte'] },
+    { pattern: /^\s*@vite-ignore\s*$/, kinds: ['block'], extensions: scriptExtensions },
+  ] satisfies Directive[],
   jsdocTypeTags: ['@typedef', '@type', '@param'],
-  jsdocExtensions: ['.js', '.mjs', '.cjs'],
+  jsdocExtensions: ['.js'],
   suppressionReference: /\b(?:Covered by|Follow-up:) \S/,
 };
 
@@ -90,7 +96,7 @@ export function scriptComments(file: string, source: string): SourceComment[] {
 
 function markupComments(source: string, fragment: SvelteNode): SourceComment[] {
   const comments: SourceComment[] = [];
-  const isDirective = (node: SvelteNode) => node.type === 'Comment' && COMMENT_POLICY.directives.some((pattern) => pattern.test(node.data ?? ''));
+  const isEslintDirective = (node: SvelteNode) => node.type === 'Comment' && eslintDirective.test(node.data ?? '');
   const blank = (node: SvelteNode) => node.type === 'Text' && !(node.data ?? '').trim();
   const visit = (value: unknown) => {
     if (Array.isArray(value)) return value.forEach(visit);
@@ -100,14 +106,14 @@ function markupComments(source: string, fragment: SvelteNode): SourceComment[] {
       node.nodes.forEach((child, index) => {
         if (child.type !== 'Comment') return;
         let next = index + 1;
-        while (next < node.nodes!.length && (blank(node.nodes![next]!) || (isDirective(node.nodes![next]!) && !/^\s*svelte-ignore\s/.test(node.nodes![next]!.data ?? '')))) next += 1;
+        while (next < node.nodes!.length && (blank(node.nodes![next]!) || isEslintDirective(node.nodes![next]!))) next += 1;
         const following = node.nodes![next];
         comments.push({
           line: lineOf(source, child.start ?? 0),
           kind: 'html',
           raw: `<!--${child.data}-->`,
           text: child.data ?? '',
-          beforeSuppression: following?.type === 'Comment' && /^\s*svelte-ignore\s/.test(following.data ?? ''),
+          beforeSuppression: following?.type === 'Comment' && svelteIgnore.test(following.data ?? ''),
         });
       });
     }
@@ -151,13 +157,20 @@ function isJsdocTypeBlock(root: string, file: string, comment: SourceComment): b
   if (comment.kind !== 'block' || !comment.raw.startsWith('/**') || !COMMENT_POLICY.jsdocExtensions.includes(extname(file))) return false;
   const lines = comment.text.slice(1).split('\n').map((line) => line.replace(/^\s*\*?\s*/, '')).filter(Boolean);
   return lines.length > 0
-    && lines.every((line) => COMMENT_POLICY.jsdocTypeTags.some((tag) => line === tag || line.startsWith(`${tag} `)))
+    && lines.every((line) => COMMENT_POLICY.jsdocTypeTags.includes(/^(@\w+)\s*\{/.exec(line)?.[1] ?? ''))
     && typeCheckedAsJavaScript(root, file);
+}
+
+function isDirective(file: string, comment: SourceComment): boolean {
+  return !comment.text.includes('\n') && COMMENT_POLICY.directives.some((directive) =>
+    directive.kinds.includes(comment.kind)
+    && directive.extensions.includes(extname(file))
+    && directive.pattern.test(comment.text));
 }
 
 export function isAllowed(root: string, file: string, comment: SourceComment): boolean {
   const text = comment.text.trim();
-  if (COMMENT_POLICY.directives.some((pattern) => pattern.test(comment.text))) return true;
+  if (isDirective(file, comment)) return true;
   if ((COMMENT_POLICY.reviewedComments[file] ?? []).some((reviewed) => text.startsWith(reviewed))) return true;
   if (comment.beforeSuppression && COMMENT_POLICY.suppressionReference.test(text)) return true;
   return isJsdocTypeBlock(root, file, comment);
@@ -169,7 +182,9 @@ export function candidateFiles(root: string): string[] {
     ...Object.keys(COMMENT_POLICY.excludedPrefixes).map((prefix) => `:!${prefix}`),
   ];
   const result = Bun.spawnSync(['git', 'grep', '-lzE', '//|/\\*|<!--', '--', ...pathspecs], { cwd: root });
-  if (result.exitCode > 1) throw new Error(result.stderr.toString());
+  if (result.exitCode !== 0 && result.exitCode !== 1) {
+    throw new Error(`git grep exited with ${result.exitCode ?? 'a signal'}: ${result.stderr.toString()}`);
+  }
   return result.stdout.toString().split('\0').filter(Boolean);
 }
 

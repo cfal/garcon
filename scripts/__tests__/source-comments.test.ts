@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { COMMENT_POLICY, candidateFiles, commentViolations, isAllowed, sourceComments } from '../source-comment-checks.ts';
 
@@ -10,7 +11,18 @@ async function verdicts(file: string, source: string): Promise<[string, boolean]
 }
 
 test('tracked sources carry no comments outside the policy', async () => {
-  expect(await commentViolations(root, candidateFiles(root))).toEqual([]);
+  const candidates = candidateFiles(root);
+  expect(candidates).toContain('scripts/source-comment-checks.ts');
+  expect(await commentViolations(root, candidates)).toEqual([]);
+});
+
+test('refuses to report candidates when git grep fails', () => {
+  const outside = mkdtempSync(join(tmpdir(), 'source-comments-'));
+  try {
+    expect(() => candidateFiles(outside)).toThrow('git grep exited with');
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
 });
 
 test('every policy header and exclusion still names tracked sources', async () => {
@@ -21,7 +33,9 @@ test('every policy header and exclusion still names tracked sources', async () =
       if (!comments.some((comment) => comment.text.trim().startsWith(start))) missing.push(`${file}: ${start}`);
     }
   }
-  const tracked = Bun.spawnSync(['git', 'ls-files', '-z'], { cwd: root }).stdout.toString().split('\0');
+  const listing = Bun.spawnSync(['git', 'ls-files', '-z'], { cwd: root });
+  expect(listing.exitCode).toBe(0);
+  const tracked = listing.stdout.toString().split('\0');
   for (const prefix of Object.keys(COMMENT_POLICY.excludedPrefixes)) {
     if (!tracked.some((file) => file.startsWith(prefix))) missing.push(prefix);
   }
@@ -65,6 +79,29 @@ test('allows JSDoc type tags only as whole blocks in JavaScript that checkJs typ
   expect(await verdicts('web/src/example.ts', types)).toEqual([['/**', false]]);
   expect(await verdicts('web/src/example.js', '/**\n * @typedef {object} Choice\n * @property {number} id\n */\n')).toEqual([['/**', false]]);
   expect(await verdicts('web/src/example.js', '/**\n * Describes the choice.\n * @type {number}\n */\nexport const choice = 1;\n')).toEqual([['/**', false]]);
+  expect(await verdicts('web/src/example.mjs', types)).toEqual([['/**', false]]);
+  expect(await verdicts('web/src/example.js', '/** @type */\nexport const choice = 1;\n')).toEqual([['/** @type */', false]]);
+  expect(await verdicts('web/src/example.js', '/** @param choice */\nexport const choose = (choice) => choice;\n')).toEqual([['/** @param choice */', false]]);
+});
+
+test('allows each directive only in the comment kinds and files where it has meaning', async () => {
+  expect(await verdicts('example.ts', [
+    '/*/ <reference types="vite/client" /> */',
+    '// svelte-ignore a11y_no_static_element_interactions',
+    '/* @ts-expect-error The fixture omits the field.',
+    '   and continues with prose. */',
+    'export const value = 1;',
+  ].join('\n'))).toEqual([
+    ['/*/ <reference types="vite/client" /> */', false],
+    ['// svelte-ignore a11y_no_static_element_interactions', false],
+    ['/* @ts-expect-error The fixture omits the field.', false],
+  ]);
+  expect(await verdicts('example.mts', '/// <reference types="vite/client" />\n')).toEqual([['/// <reference types="vite/client" />', false]]);
+  expect(await verdicts('example.css', '/* eslint-disable */\n.rule { color: red; }\n')).toEqual([['/* eslint-disable */', false]]);
+  expect(await verdicts('Example.svelte', '<script lang="ts">\n  // svelte-ignore state_referenced_locally\n  let open = $state(false);\n</script>\n<!-- svelte-ignore a11y_autofocus -->\n<input autofocus />\n')).toEqual([
+    ['// svelte-ignore state_referenced_locally', true],
+    ['<!-- svelte-ignore a11y_autofocus -->', true],
+  ]);
 });
 
 test('allows a link comment only where the policy lists it', async () => {
