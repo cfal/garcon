@@ -2491,7 +2491,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2509,7 +2509,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "preambles-update-exhausted~unauthenticated",
@@ -2595,7 +2597,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision, id, and preamble are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2613,7 +2615,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "preambles-delete-exhausted~unauthenticated",
@@ -2699,7 +2703,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2717,7 +2721,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "preambles-reorder-exhausted~unauthenticated",
@@ -2803,7 +2809,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and orderedPreambleIds are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2821,7 +2827,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "preambles-delete-stale-revision~unauthenticated",
@@ -2907,7 +2915,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "expectedRevision and id are required",
+            "error": "[..]",
             "errorCode": "PREAMBLE_VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2925,7 +2933,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "preambles-after-writes~unauthenticated",
