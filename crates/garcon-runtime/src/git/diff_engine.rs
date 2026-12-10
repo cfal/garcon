@@ -19,6 +19,7 @@ use garcon_contract::git_diagnostics::GitReviewRoutePhaseName as Phase;
 use garcon_contract::git_execution::{
     ExecutionStageHunkOptions, ExecutionStageSelectionOptions, GitSelectionProof,
 };
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Number, collation::Collation, number_to_string, parse_int, path::native, trim};
 use indexmap::{IndexMap, IndexSet};
@@ -57,8 +58,8 @@ use super::working_tree_observation::{
 
 const GIT_EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const ZERO_STATS: DiffStats = DiffStats {
-    additions: Number(0.0),
-    deletions: Number(0.0),
+    additions: JsSafeU64::ZERO,
+    deletions: JsSafeU64::ZERO,
     is_binary: None,
 };
 
@@ -347,7 +348,7 @@ async fn is_summary_binary(
     if stats.is_binary == Some(true) {
         return true;
     }
-    let ambiguous = stats.additions.0 == 0.0 && stats.deletions.0 == 0.0;
+    let ambiguous = stats.additions == JsSafeU64::ZERO && stats.deletions == JsSafeU64::ZERO;
     if mode == GitReviewMode::Staged {
         return node.index_status != "D"
             && ambiguous
@@ -416,7 +417,7 @@ async fn review_summary(
                 .or(node.category)
                 .unwrap_or_else(|| category_for_path(&node.path));
             let is_binary = is_summary_binary(project, node, mode, stats, signal).await;
-            let estimated = stats.additions.0 + stats.deletions.0 + 1.0;
+            let estimated = stats.additions.as_f64() + stats.deletions.as_f64() + 1.0;
             let estimated_rows = if estimated < 1.0 { 1.0 } else { estimated };
             let conflicted = unmerged.contains(node.path.as_str());
             let is_too_large =

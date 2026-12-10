@@ -9,7 +9,7 @@ use garcon_contract::git::{
     GitReviewDocumentFileBodiesResponse, GitReviewFilePatchBody, RevertCommitOptions,
 };
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::{Number, OptionalNullable};
+use garcon_js::OptionalNullable;
 use tokio::{fs, task::LocalSet};
 
 use crate::git::{
@@ -192,10 +192,7 @@ async fn returns_structured_commit_history_and_lazy_commit_body_rows() {
             let snapshot = fixture.snapshot(&head.hash).await;
             let summary = file(&snapshot.files, "a.txt");
             assert_eq!(summary.status, GitCommitFileStatus::Modified);
-            assert_eq!(
-                (summary.additions, summary.deletions),
-                (Number(1.0), Number(0.0))
-            );
+            assert_eq!((summary.additions.get(), summary.deletions.get()), (1, 0));
             assert_eq!(summary.body_state, GitReviewBodyState::Unloaded);
             assert_eq!(snapshot.first_body_candidates, ["a.txt"]);
             let body = fixture.body(&snapshot.document_id, "a.txt").await;
@@ -216,7 +213,7 @@ async fn renders_root_commits_against_the_empty_tree() {
             assert!(snapshot.selected_parent.is_none());
             let summary = file(&snapshot.files, "a.txt");
             assert_eq!(summary.status, GitCommitFileStatus::Added);
-            assert_eq!(summary.additions, Number(1.0));
+            assert_eq!(summary.additions.get(), 1);
         })
         .await;
 }
@@ -285,7 +282,7 @@ async fn preserves_renamed_paths_in_commit_summaries_and_bodies() {
             let renamed = file(&snapshot.files, "renamed file.txt");
             assert_eq!(renamed.original_path.as_deref(), Some("a.txt"));
             assert_eq!(renamed.status, GitCommitFileStatus::Renamed);
-            assert_eq!(renamed.additions, Number(1.0));
+            assert_eq!(renamed.additions.get(), 1);
             let body = fixture.body(&snapshot.document_id, &renamed.path).await;
             assert_eq!(
                 patch_lines(&body)
@@ -392,10 +389,7 @@ async fn isolates_prefix_path_rename_bodies_from_changed_siblings() {
                 let renamed = file(files, path);
                 assert_eq!(renamed.status, GitCommitFileStatus::Renamed);
                 assert_eq!(renamed.original_path.as_deref(), Some("bin/tool"));
-                assert_eq!(
-                    (renamed.additions, renamed.deletions),
-                    (Number(1.0), Number(1.0))
-                );
+                assert_eq!((renamed.additions.get(), renamed.deletions.get()), (1, 1));
                 let body = fixture.body(document_id, path).await;
                 assert!(patch_lines(&body).any(|line| line == "+CHANGED"));
                 assert!(!patch_lines(&body).any(|line| line.contains("sibling-alpha")));
@@ -449,10 +443,7 @@ async fn loads_historical_and_comparison_bodies_for_submodule_changes() {
             let snapshot = fixture.snapshot("HEAD").await;
             let summary = file(&snapshot.files, path);
             assert_eq!(summary.status, GitCommitFileStatus::Modified);
-            assert_eq!(
-                (summary.additions, summary.deletions),
-                (Number(1.0), Number(1.0))
-            );
+            assert_eq!((summary.additions.get(), summary.deletions.get()), (1, 1));
             let commit_body = fixture.body(&snapshot.document_id, path).await;
             assert!(
                 patch_lines(&commit_body)

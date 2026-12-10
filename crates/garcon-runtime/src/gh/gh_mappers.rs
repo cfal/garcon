@@ -7,6 +7,7 @@ use garcon_contract::gh::*;
 use garcon_contract::gh_identity::{gh_repository_identity, is_gh_actor_identity};
 use garcon_contract::git::{GitFileReviewCategory, GitReviewFilePatchBody, GitReviewFileSummary};
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode};
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Number, collation::Collation, json::is_truthy, number_to_string, trim_end};
 use indexmap::IndexMap;
@@ -378,8 +379,12 @@ pub fn build_patch_file_set(
             index_status: " ".into(),
             work_tree_status: file.status,
             category: body.category,
-            additions: Number(source["additions"].as_f64().unwrap_or(file.additions.0)),
-            deletions: Number(source["deletions"].as_f64().unwrap_or(file.deletions.0)),
+            additions: JsSafeU64::saturating_from_f64(
+                source["additions"].as_f64().unwrap_or(file.additions.0),
+            ),
+            deletions: JsSafeU64::saturating_from_f64(
+                source["deletions"].as_f64().unwrap_or(file.deletions.0),
+            ),
             stats_known: None,
             estimated_rows: body.rendered_row_count,
             body_state: body.body_state,

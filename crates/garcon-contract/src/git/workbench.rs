@@ -113,8 +113,8 @@ pub type GitWorkingTreeFingerprintOptions = ProjectOptions;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GitQuickSummaryDiffStats {
-    pub additions: Number,
-    pub deletions: Number,
+    pub additions: JsSafeU64,
+    pub deletions: JsSafeU64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

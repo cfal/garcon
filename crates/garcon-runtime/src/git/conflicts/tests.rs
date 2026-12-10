@@ -480,10 +480,7 @@ async fn parses_compare_output_for_paths_containing_tabs() {
             assert_eq!(summary.status, GitCommitFileStatus::Renamed);
             assert!(summary.raw_status.starts_with('R'));
             assert_eq!(summary.original_path.as_deref(), Some(from));
-            assert_eq!(
-                (summary.additions, summary.deletions),
-                (Number(1.0), Number(0.0))
-            );
+            assert_eq!((summary.additions.get(), summary.deletions.get()), (1, 0));
             let result = GitReviewDocumentOperations::new(comparison.registry.clone())
                 .get_review_document_file_bodies(
                     &GitReviewDocumentFileBodiesOptions {
