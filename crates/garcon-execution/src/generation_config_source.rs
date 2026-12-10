@@ -282,9 +282,11 @@ pub async fn resolve_generation_context(
     for entry in discovery_result(catalog, "model") {
         context
             .models_by_agent
-            .insert(entry.id.clone(), entry.models);
+            .insert(entry.id.as_str().to_owned(), entry.models);
         if let Some(generation) = entry.generation {
-            context.generation_by_agent.insert(entry.id, generation);
+            context
+                .generation_by_agent
+                .insert(entry.id.into_string(), generation);
         }
     }
     context
@@ -453,7 +455,9 @@ async fn resolve_demanded_generation_contexts<const N: usize>(
         "model",
     );
     for entry in entries.into_iter().flatten() {
-        context.models_by_agent.insert(entry.id, entry.models);
+        context
+            .models_by_agent
+            .insert(entry.id.into_string(), entry.models);
     }
     Ok(demand.map(|selection| selection.map(|_| context.clone()).unwrap_or_default()))
 }

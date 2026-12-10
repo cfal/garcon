@@ -1,4 +1,5 @@
 use garcon_base::log::{Logger, create_logger};
+use garcon_contract::agents::AgentId;
 use garcon_contract::settings::{ExecutionDefaultsPatch, parse_executor_project_preferences};
 use garcon_js::trim;
 use serde_json::{Map, Value, json};
@@ -62,10 +63,10 @@ impl SettingsStore {
                         defaults.insert("agentSettingsById".into(), Value::Object(envelope));
                     }
                     let defaults = sanitize_execution_defaults(&Value::Object(defaults));
-                    settings
-                        .execution_defaults
-                        .by_agent
-                        .insert(agent_id.into(), full_execution_defaults_patch(&defaults));
+                    settings.execution_defaults.by_agent.insert(
+                        AgentId::new(agent_id),
+                        full_execution_defaults_patch(&defaults),
+                    );
                 }
                 settings.remote_settings_version += 1;
                 Ok(Mutation::Save((), vec![SettingsChange::RemoteSettings]))
@@ -104,7 +105,7 @@ impl SettingsStore {
                     .or_else(|| previous.and_then(|p| p.agent_settings_by_id.clone()))
                     .or_else(|| Some(defaults.global.agent_settings_by_id.clone())),
             };
-            defaults.by_agent.insert(agent_id.into(), merged);
+            defaults.by_agent.insert(AgentId::new(agent_id), merged);
             settings.remote_settings_version += 1;
             Ok(Mutation::Save((), vec![SettingsChange::RemoteSettings]))
         })

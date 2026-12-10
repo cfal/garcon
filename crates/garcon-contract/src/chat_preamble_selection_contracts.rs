@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 use serde_json::{Map, Value};
 
 use crate::{
-    agents::{AgentId, is_agent_id},
+    agents::AgentId,
     chat_id::{ChatId, parse_chat_id},
     command_request_validation::{
         CommandRequestValidationError, is_command_correlation_id_within_limit, request_record,
@@ -253,8 +253,7 @@ pub fn parse_preamble_selection_preview_request(
         .ok_or_else(|| CommandRequestValidationError::new("projectPath is required"))?;
     let agent_id = body
         .get("agentId")
-        .filter(|value| is_agent_id(value))
-        .and_then(Value::as_str)
+        .and_then(AgentId::parse)
         .ok_or_else(|| CommandRequestValidationError::new("agentId is invalid"))?;
     let raw_tags = body
         .get("tags")
@@ -283,7 +282,7 @@ pub fn parse_preamble_selection_preview_request(
     };
     Ok(PreambleSelectionPreviewRequest {
         project_path: project_path.to_owned(),
-        agent_id: agent_id.to_owned(),
+        agent_id,
         executor_id,
         tags,
         ordered_preamble_ids,

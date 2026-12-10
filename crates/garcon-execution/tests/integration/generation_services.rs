@@ -181,7 +181,7 @@ impl SettingsGenerationDiscovery for Fixture {
         ))?;
         Ok(entries
             .into_iter()
-            .map(|entry| (entry.id, entry.generation))
+            .map(|entry| (entry.id.into_string(), entry.generation))
             .collect())
     }
 
@@ -204,7 +204,7 @@ impl SettingsGenerationDiscovery for Fixture {
             .get_agent_catalog_entries()
             .await?
             .into_iter()
-            .find(|entry| entry.id == id))
+            .find(|entry| entry.id.as_str() == id))
     }
 }
 

@@ -2,7 +2,7 @@ use std::{cell::RefCell, collections::HashSet};
 
 use garcon_contract::{
     agent_execution::{AgentAuthSource, AgentAuthStatus},
-    agents::{AgentCatalogEntry, AgentGeneration},
+    agents::{AgentCatalogEntry, AgentGeneration, AgentId},
 };
 use garcon_execution::generation_config_source::{
     AgentAuthMap, AgentReadinessEntry, AgentReadinessMap, GenerationDiscoveryAgents,
@@ -51,7 +51,7 @@ impl Catalog {
             .chain(OTHERS)
             .enumerate()
             .map(|(index, &id)| AgentCatalogEntry {
-                id: id.into(),
+                id: AgentId::new(id),
                 generation: (CANDIDATES.contains(&id)
                     || id.starts_with("direct-")
                     || id == "opencode")
@@ -77,27 +77,29 @@ impl Catalog {
             .entries
             .iter()
             .enumerate()
-            .filter(|(_, entry)| ids.is_none_or(|ids| ids.contains(&entry.id)))
+            .filter(|(_, entry)| ids.is_none_or(|ids| ids.contains(entry.id.as_str())))
             .collect();
-        self.calls
-            .borrow_mut()
-            .extend(selected.iter().map(|(_, entry)| (facet, entry.id.clone())));
+        self.calls.borrow_mut().extend(
+            selected
+                .iter()
+                .map(|(_, entry)| (facet, entry.id.as_str().to_owned())),
+        );
         selected.into_iter()
     }
 
     fn auth(&self, ids: Option<&HashSet<String>>) -> ExecutorResult<AgentAuthMap> {
         self.selected("auth", ids)
             .map(|(index, entry)| {
-                let id = &entry.id;
-                if self.reject_auth == Some(id.as_str()) {
+                let id = entry.id.as_str();
+                if self.reject_auth == Some(id) {
                     return Err("synthetic auth rejection".into());
                 }
                 Ok((
-                    id.clone(),
+                    id.to_owned(),
                     AgentAuthStatus {
                         authenticated: self.auth_mask & (1 << index) != 0,
                         can_reauth: false,
-                        label: id.clone(),
+                        label: id.to_owned(),
                         source: AgentAuthSource::None,
                         detail: None,
                     },
@@ -111,7 +113,7 @@ impl Catalog {
             .map(|(index, entry)| {
                 let ready = self.ready_mask & (1 << index) != 0;
                 (
-                    entry.id.clone(),
+                    entry.id.as_str().to_owned(),
                     AgentReadinessEntry {
                         ready,
                         native_ready: false,
@@ -148,7 +150,7 @@ impl SettingsGenerationDiscovery for Catalog {
         Ok(self
             .entries
             .iter()
-            .map(|entry| (entry.id.clone(), entry.generation.clone()))
+            .map(|entry| (entry.id.as_str().to_owned(), entry.generation.clone()))
             .collect())
     }
     async fn auth_for(&self, ids: &HashSet<String>) -> ExecutorResult<AgentAuthMap> {
@@ -163,7 +165,11 @@ impl SettingsGenerationDiscovery for Catalog {
     }
     async fn catalog_for(&self, id: &str) -> ExecutorResult<Option<AgentCatalogEntry>> {
         self.calls.borrow_mut().push(("catalog", id.into()));
-        Ok(self.entries.iter().find(|entry| entry.id == id).cloned())
+        Ok(self
+            .entries
+            .iter()
+            .find(|entry| entry.id.as_str() == id)
+            .cloned())
     }
 }
 

@@ -502,13 +502,6 @@ fn optional_nullable<T>(
     })
 }
 
-fn agent_id(value: &Value) -> Option<AgentId> {
-    value
-        .as_str()
-        .filter(|_| is_agent_id(value))
-        .map(str::to_owned)
-}
-
 pub fn generation_selection_executor_error(value: &Value) -> Option<&'static str> {
     let raw = value.as_object()?;
     let Some(executor_id) = parse_executor_id(field(raw, "executorId")) else {
@@ -530,7 +523,7 @@ fn normalize_generation_selection(raw: &Map<String, Value>) -> GenerationSelecti
         executor_id: optional_nullable(raw.get("executorId"), |value| {
             (!value.is_null()).then(|| value.as_str().unwrap_or("").to_owned())
         }),
-        agent_id: agent_id(field(raw, "agentId")),
+        agent_id: AgentId::parse(field(raw, "agentId")),
         model: field(raw, "model").as_str().map(str::to_owned),
         api_provider_id: optional_nullable(raw.get("apiProviderId"), safe_optional_id),
         model_endpoint_id: optional_nullable(raw.get("modelEndpointId"), safe_optional_id),
@@ -658,7 +651,7 @@ fn normalize_prompt_refinement_ui_effective_settings(
         return Ok(None);
     };
     let (Some(agent_id), Some(model)) = (
-        agent_id(field(raw, "agentId")),
+        AgentId::parse(field(raw, "agentId")),
         field(raw, "model").as_str(),
     ) else {
         return Ok(None);
@@ -679,7 +672,7 @@ fn normalize_chat_title_ui_effective_settings(
     };
     let (Some(enabled), Some(agent_id), Some(model)) = (
         field(raw, "enabled").as_bool(),
-        agent_id(field(raw, "agentId")),
+        AgentId::parse(field(raw, "agentId")),
         field(raw, "model").as_str(),
     ) else {
         return Ok(None);
@@ -701,7 +694,7 @@ fn normalize_agent_switch_compaction_ui_effective_settings(
     };
     let (Some(enabled), Some(agent_id), Some(model), Some(context_window_tokens)) = (
         field(raw, "enabled").as_bool(),
-        agent_id(field(raw, "agentId")),
+        AgentId::parse(field(raw, "agentId")),
         field(raw, "model").as_str(),
         parse_agent_switch_context_window_tokens(field(raw, "contextWindowTokens")),
     ) else {
@@ -724,7 +717,7 @@ fn normalize_commit_message_ui_effective_settings(
         return Ok(None);
     };
     let (Some(agent_id), Some(model)) = (
-        agent_id(field(raw, "agentId")),
+        AgentId::parse(field(raw, "agentId")),
         field(raw, "model").as_str(),
     ) else {
         return Ok(None);
@@ -857,7 +850,7 @@ pub fn normalize_remote_feature_settings(value: &Value) -> RemoteFeatureSettings
 fn normalize_recent_agent_setting(value: &Value) -> Option<RecentAgentSetting> {
     let raw = value.as_object()?;
     let model = field(raw, "model").as_str()?;
-    let agent_id = agent_id(field(raw, "agentId"))?;
+    let agent_id = AgentId::parse(field(raw, "agentId"))?;
     if trim(model).is_empty() {
         return None;
     }
@@ -918,7 +911,7 @@ fn normalize_remote_execution_defaults(value: &Value) -> Option<RemoteExecutionD
     let by_agent = raw_by_agent
         .iter()
         .map(|(id, defaults)| {
-            let agent_id = agent_id(&Value::String(id.clone()))?;
+            let agent_id = AgentId::parse(&Value::String(id.clone()))?;
             let patch = normalize_execution_defaults_patch(defaults)?;
             Some((agent_id, patch))
         })

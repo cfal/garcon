@@ -552,7 +552,7 @@ fn normalize_preamble_agent_ids(value: Option<&Value>) -> Option<Vec<AgentId>> {
                 return None;
             }
             let id = value.as_str()?;
-            seen.insert(id).then(|| id.to_owned())
+            seen.insert(id).then(|| AgentId::new(id))
         })
         .collect()
 }
