@@ -190,7 +190,8 @@ impl OpenCodeModelDiscovery {
             .as_ref()
             .and_then(|cache| cache.fetched_at)
             .is_some_and(|fetched_at| {
-                Duration::from_millis(u64::try_from(now - fetched_at).unwrap_or(0)) < ttl
+                Duration::from_millis(u64::try_from(now.saturating_sub(fetched_at)).unwrap_or(0))
+                    < ttl
             })
     }
 

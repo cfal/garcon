@@ -196,8 +196,13 @@ impl OpenCodeIdleLifecycle {
         };
         let options = &self.options;
         let since_activity = Duration::from_millis(
-            u64::try_from(options.clock.now_ms() - self.last_endpoint_activity_at.get())
-                .unwrap_or(0),
+            u64::try_from(
+                options
+                    .clock
+                    .now_ms()
+                    .saturating_sub(self.last_endpoint_activity_at.get()),
+            )
+            .unwrap_or(0),
         );
         if host.is_shutting_down()
             || since_activity < options.retirement_delay.unwrap_or(DEFAULT_RETIREMENT_DELAY)
@@ -362,6 +367,25 @@ mod tests {
                         .retire_instance()
                         .await
                         .expect("retired idle instance")
+                );
+                assert_eq!(*host.outcomes.borrow(), ["invalidate", "close"]);
+            })
+            .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_idle_instance_retires_after_the_clock_crosses_its_whole_range() {
+        LocalSet::new()
+            .run_until(async {
+                let host = Rc::new(Host::default());
+                let clock = Rc::new(ManualClock::new(i64::MIN));
+                let lifecycle = lifecycle(&host, endpoint(Rc::new(Logger)), clock.clone());
+                clock.set(i64::MAX);
+                assert!(
+                    lifecycle
+                        .retire_instance()
+                        .await
+                        .expect("the retirement check settles")
                 );
                 assert_eq!(*host.outcomes.borrow(), ["invalidate", "close"]);
             })

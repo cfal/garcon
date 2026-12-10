@@ -891,6 +891,24 @@ async fn one_shot_timeout_keeps_native_session_cleanup_alive() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_cooldown_deadline_at_the_end_of_time_survives_a_clock_set_before_the_epoch() {
+    LocalSet::new()
+        .run_until(async {
+            let clock = Rc::new(ManualClock::new(1000));
+            let runtime = OpenCodeRuntime::new(OpenCodeRuntimeOptions {
+                clock: Some(clock.clone()),
+                unavailable_retry: Some(Duration::MAX),
+                ..Default::default()
+            });
+            assert!(runtime.mark_temporarily_unavailable("request timed out".to_owned(), None));
+            clock.set(-1);
+            assert!(runtime.is_temporarily_unavailable());
+            runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn closes_an_incompatible_sdk_instance_before_rejecting_startup() {
     LocalSet::new()
         .run_until(async {

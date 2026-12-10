@@ -188,6 +188,25 @@ async fn returns_cached_models_when_a_stale_refresh_times_out() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn refreshes_a_catalog_fetched_at_the_start_of_time_once_the_clock_reaches_its_end() {
+    LocalSet::new()
+        .run_until(async {
+            let Fixture {
+                discovery,
+                client,
+                clock,
+                host: _host,
+            } = fixture(true, [Some(catalog()), Some(catalog())]);
+            clock.set(i64::MIN);
+            assert_eq!(discovery.get_models().await[0].value, "fixture/a");
+            clock.set(i64::MAX);
+            assert_eq!(discovery.get_models().await[0].value, "fixture/a");
+            assert_eq!(client.requests.borrow().len(), 2);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn downgrades_effort_against_a_cold_catalog_by_discovering_once_per_turn() {
     LocalSet::new()
         .run_until(async {

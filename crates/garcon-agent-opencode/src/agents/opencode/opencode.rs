@@ -375,7 +375,10 @@ impl OpenCodeRuntime {
         self.options.clock.now_ms() as f64
     }
     fn unavailable_remaining(&self) -> Duration {
-        let remaining_ms = self.unavailable_until.get() - self.options.clock.now_ms();
+        let remaining_ms = self
+            .unavailable_until
+            .get()
+            .saturating_sub(self.options.clock.now_ms());
         Duration::from_millis(u64::try_from(remaining_ms).unwrap_or(0))
     }
     pub fn is_temporarily_unavailable(&self) -> bool {
