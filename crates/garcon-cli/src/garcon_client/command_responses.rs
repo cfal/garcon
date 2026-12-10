@@ -239,3 +239,6 @@ pub(super) fn require_command_correlation(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;
