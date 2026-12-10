@@ -176,7 +176,7 @@ fn tlv5_l07_03_audits_the_captured_publisher_in_each_native_runtime_family() {
         );
     }
 
-    for (path, capture) in [
+    let captures = [
         (
             "garcon-agents-common/src/cli_turn/execution.rs",
             Shape::Expr("runtime_operation(context.run_id, publish)"),
@@ -233,14 +233,21 @@ fn tlv5_l07_03_audits_the_captured_publisher_in_each_native_runtime_family() {
             "garcon-agent-direct-openai-responses-compatible/src/lib.rs",
             Shape::Call("create_direct_integration"),
         ),
-    ] {
+        (
+            "garcon-agent-shell/src/execution.rs",
+            Shape::Binding(
+                "let binding = self.0.bindings.get(&request.context.producer_binding)?;",
+            ),
+        ),
+    ];
+    for (path, capture) in &captures {
         assert!(
             capture.is_in(&Source::at(path)),
             "{path} does not capture the admitted publisher"
         );
     }
 
-    for (path, emit) in [
+    let emits = [
         (
             "garcon-agents-common/src/cli_turn/runtime.rs",
             Shape::Expr("publish_contained(&turn.operation.publish, event)"),
@@ -281,12 +288,100 @@ fn tlv5_l07_03_audits_the_captured_publisher_in_each_native_runtime_family() {
             "garcon-agent-shell/src/execution.rs",
             Shape::Expr("state.emit(&invocation.binding, provider(terminal))"),
         ),
-    ] {
+    ];
+    for (path, emit) in &emits {
         assert!(
             emit.is_in(&Source::at(path)),
             "{path} no longer publishes through an operation"
         );
     }
+
+    audit_covers_every_publishing_crate(&captures, &emits);
+}
+
+const SHARED_RUNTIMES: [(&str, &str); 7] = [
+    ("garcon-agent-amp", "cli_turn"),
+    ("garcon-agent-antigravity", "acp"),
+    ("garcon-agent-cursor", "acp"),
+    ("garcon-agent-direct-anthropic-compatible", "direct"),
+    ("garcon-agent-direct-openai-compatible", "direct"),
+    ("garcon-agent-direct-openai-responses-compatible", "direct"),
+    ("garcon-agent-factory", "cli_turn"),
+];
+
+fn audit_covers_every_publishing_crate(captures: &[(&str, Shape)], emits: &[(&str, Shape)]) {
+    fn has_row(rows: &[(&str, Shape)], prefix: &str) -> bool {
+        rows.iter().any(|(path, _)| path.starts_with(prefix))
+    }
+    let providers: Vec<String> = provider_source_roots()
+        .iter()
+        .map(|root| relative(root.parent().unwrap()))
+        .collect();
+    for provider in &providers {
+        assert!(
+            has_row(captures, &format!("{provider}/")),
+            "{provider} has no captured-publisher row"
+        );
+        match SHARED_RUNTIMES
+            .iter()
+            .find(|(name, _)| *name == provider.as_str())
+        {
+            Some((_, runtime)) => {
+                let runtime = format!("garcon-agents-common/src/{runtime}/");
+                assert!(
+                    has_row(captures, &runtime) && has_row(emits, &runtime),
+                    "{provider} publishes through {runtime}, which has no captured-publisher and publication rows"
+                );
+            }
+            None => assert!(
+                has_row(emits, &format!("{provider}/")),
+                "{provider} has no publication row and names no shared runtime"
+            ),
+        }
+    }
+    for (provider, _) in SHARED_RUNTIMES {
+        assert!(
+            providers.iter().any(|name| name == provider),
+            "{provider} is not a provider crate"
+        );
+    }
+
+    let shared = crates_root().join("garcon-agents-common/src");
+    for path in provider_source_roots()
+        .into_iter()
+        .chain([shared.clone()])
+        .flat_map(|root| rust_sources(&root))
+    {
+        if !Source::read(&path).implements("AgentRuntimeExecution") {
+            continue;
+        }
+        let file = relative(&path);
+        assert!(
+            captures.iter().any(|(row, _)| *row == file),
+            "{file} implements AgentRuntimeExecution without a captured-publisher row"
+        );
+        if let Ok(inner) = path.strip_prefix(&shared) {
+            let runtime = format!(
+                "garcon-agents-common/src/{}/",
+                relative_to(inner).split('/').next().unwrap()
+            );
+            assert!(
+                has_row(emits, &runtime),
+                "{runtime} executes turns without a publication row"
+            );
+        }
+    }
+}
+
+fn relative(path: &Path) -> String {
+    relative_to(path.strip_prefix(crates_root()).unwrap())
+}
+
+fn relative_to(path: &Path) -> String {
+    path.components()
+        .map(|component| component.as_os_str().to_str().unwrap())
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 #[test]
