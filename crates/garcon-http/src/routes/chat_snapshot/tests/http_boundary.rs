@@ -98,6 +98,8 @@ impl ChatExecutionQueries for Calls {
             created_at: AT.into(),
             updated_at: AT.into(),
             submission: Some(StoredQueueSubmissionIdentity {
+                expected_queue_destination: None,
+                handoff: None,
                 client_message_id: "private-message".into(),
                 transcript_view_id: VIEW.into(),
                 excluded_resend_ordinals: None,

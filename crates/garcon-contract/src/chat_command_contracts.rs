@@ -268,6 +268,8 @@ pub struct ForkRunCommandRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueEntryCreateCommandRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_queue_destination: Option<QueueDestination>,
     pub client_request_id: String,
     pub client_message_id: String,
     pub chat_id: ChatId,
@@ -682,6 +684,14 @@ pub fn parse_fork_run_command_request(
     })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueDestination {
+    pub agent_id: String,
+    pub executor_id: String,
+    pub project_path: String,
+}
+
 pub fn parse_queue_entry_create_command_request(
     value: &Value,
 ) -> Result<QueueEntryCreateCommandRequest, ValidationError> {
@@ -696,7 +706,27 @@ pub fn parse_queue_entry_create_command_request(
     if trim(content).is_empty() && images.as_ref().is_none_or(Vec::is_empty) {
         return Err(ValidationError::new("content or images are required"));
     }
+    let expected_queue_destination = body
+        .get("expectedQueueDestination")
+        .map(|value| optional_record(value, "expectedQueueDestination"))
+        .transpose()?
+        .flatten()
+        .map(|destination| -> Result<_, ValidationError> {
+            let executor_id = required_string(destination, "executorId")?;
+            if !destination.get("executorId").is_some_and(is_executor_id) {
+                return Err(ValidationError::new(
+                    "expectedQueueDestination.executorId is invalid",
+                ));
+            }
+            Ok(QueueDestination {
+                executor_id: executor_id.to_owned(),
+                agent_id: required_string(destination, "agentId")?.to_owned(),
+                project_path: required_content(destination, "projectPath")?.to_owned(),
+            })
+        })
+        .transpose()?;
     Ok(QueueEntryCreateCommandRequest {
+        expected_queue_destination,
         client_request_id: required_command_correlation_id(body, "clientRequestId")?.to_owned(),
         client_message_id: required_command_correlation_id(body, "clientMessageId")?.to_owned(),
         chat_id: required_chat_id(body, "chatId")?,

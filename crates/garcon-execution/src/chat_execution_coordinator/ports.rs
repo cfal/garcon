@@ -20,6 +20,10 @@ impl ChatExecutionControlOperationsHost for CoordinatorPorts {
         self.0.upgrade()?.queued_handoffs.get()?.current_owner(chat)
     }
 
+    fn queue_source_is_literal(&self, chat: &str) -> ExecutionOperationResult<bool> {
+        Ok(self.owner()?.options.host.execution_policy(chat)? == AgentExecutionPolicy::Literal)
+    }
+
     fn queued_owner_differs(
         &self,
         chat: &str,
@@ -48,6 +52,9 @@ impl ChatExecutionControlOperationsHost for CoordinatorPorts {
         control: &StoredChatExecutionControlState,
     ) -> ExecutionOperationResult<()> {
         let owner = self.owner()?;
+        if let Some(handoffs) = owner.queued_handoffs.get() {
+            handoffs.retire_superseded_wait(chat, control);
+        }
         owner.queued_steers.observe(chat, control)?;
         owner.emit(CoordinatorEvent::ExecutionControlUpdated(chat, control))
     }

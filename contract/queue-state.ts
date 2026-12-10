@@ -27,6 +27,7 @@ export interface QueueEntryOwner {
 }
 
 export interface QueueEntry {
+  handoffMessageId?: string;
   id: string;
   content: string;
   kind: QueueEntryKind;
@@ -38,6 +39,7 @@ export interface QueueEntry {
 }
 
 export interface RecentlyDispatchedQueueEntry {
+  handoffMessageId?: string;
   entryId: string;
   revision: number;
   dispatchedAt: string;
@@ -131,7 +133,7 @@ function parseQueueEntry(value: unknown): QueueEntry | null {
   const attachments = item.attachments.map(parseQueueEntryAttachment);
   if (attachments.some((attachment) => attachment === null)) return null;
   const owner = item.owner === undefined ? undefined : parseQueueEntryOwner(item.owner);
-  if (owner === null) return null;
+  if (owner === null || !hasValidHandoffMessageId(item)) return null;
 
   return {
     id,
@@ -139,10 +141,18 @@ function parseQueueEntry(value: unknown): QueueEntry | null {
     kind,
     attachments: attachments as QueueEntryAttachment[],
     ...(owner ? { owner } : {}),
+    ...(item.handoffMessageId === undefined ? {} : { handoffMessageId: item.handoffMessageId }),
     revision,
     createdAt,
     updatedAt,
   };
+}
+
+function hasValidHandoffMessageId(
+  item: Record<string, unknown>,
+): item is Record<string, unknown> & { handoffMessageId?: string } {
+  return item.handoffMessageId === undefined ||
+    (typeof item.handoffMessageId === 'string' && item.handoffMessageId.trim().length > 0);
 }
 
 function parseRecentlyDispatched(value: unknown): RecentlyDispatchedQueueEntry | null {
@@ -155,8 +165,13 @@ function parseRecentlyDispatched(value: unknown): RecentlyDispatchedQueueEntry |
     ? item.revision
     : null;
   const dispatchedAt = typeof item.dispatchedAt === 'string' ? item.dispatchedAt : '';
-  return entryId && revision !== null && dispatchedAt
-    ? { entryId, revision, dispatchedAt }
+  return entryId && revision !== null && dispatchedAt && hasValidHandoffMessageId(item)
+    ? {
+        entryId,
+        revision,
+        dispatchedAt,
+        ...(item.handoffMessageId === undefined ? {} : { handoffMessageId: item.handoffMessageId }),
+      }
     : null;
 }
 

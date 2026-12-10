@@ -70,6 +70,7 @@ fn images(value: &Value) -> Result<Vec<AgentCommandImage>, CaseError> {
 
 fn submission(value: &Value) -> Result<StoredQueueSubmissionIdentity, CaseError> {
     Ok(StoredQueueSubmissionIdentity {
+        expected_queue_destination: None,
         handoff: None,
         client_message_id: typed(&value["clientMessageId"])?,
         transcript_view_id: typed(&value["transcriptViewId"])?,
@@ -161,6 +162,7 @@ fn control(value: &Value) -> Result<StoredChatExecutionControlState, CaseError> 
         })?,
         recently_dispatched: list(&value["recentlyDispatched"], |entry| {
             Ok(RecentlyDispatchedQueueEntry {
+                handoff_message_id: None,
                 entry_id: typed(&entry["entryId"])?,
                 revision: typed(&entry["revision"])?,
                 dispatched_at: typed(&entry["dispatchedAt"])?,

@@ -681,6 +681,9 @@ export class ConversationSessionController {
 		}
 		if (isDraft && !startup) return rejectMissingDraftStartup(deps, chatId);
 
+		const captured = isDraft ? null : this.#agentTarget.captureQueueDestination(
+			selected, deps.sessions.selectedChatId === chatId,
+		);
 		const activeTurn = selected.status === 'running' && selected.isProcessing;
 		let directAdmission: DirectAdmissionBarrier | null = null;
 		if (!activeTurn) {
@@ -714,7 +717,7 @@ export class ConversationSessionController {
 			if (!isDraft && !activeTurn && pendingControlRefresh) {
 				await this.#queue.settleControlRefresh(pendingControlRefresh);
 			}
-			const route = classifySubmission({
+			const route = captured?.pinned ? 'queue' : classifySubmission({
 				isDraft,
 				isProcessing: activeTurn,
 				control: deps.conversationUi.getExecutionControl(chatId),
@@ -762,7 +765,10 @@ export class ConversationSessionController {
 				...(carried ? { handoff: carried.request } : {}),
 			};
 			if (route === 'queue') {
-				const outcome = await submitQueueRoute(deps, this.#acceptedInputs, this.#queue, context);
+				const outcome = await submitQueueRoute(deps, this.#acceptedInputs, this.#queue, {
+					...context,
+					expectedQueueDestination: captured?.destination,
+				}, carried?.trackQueueReceipt);
 				return carried?.settle(outcome) ?? outcome;
 			}
 			if (route === 'draft') {

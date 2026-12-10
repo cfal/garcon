@@ -4338,6 +4338,7 @@ describe('ConversationSessionController', () => {
 			content: 'queue this',
 			expectedAgentId: 'claude',
 			expectedAgentOwnershipEpoch: 'epoch-1',
+			expectedQueueDestination: { agentId: 'claude', executorId: 'local', projectPath: '/workspace/project' },
 			expectedModel: undefined,
 			excludedResendOrdinals: [],
 		});
@@ -4704,6 +4705,7 @@ describe('ConversationSessionController', () => {
 			content: 'second queued message',
 			expectedAgentId: 'claude',
 			expectedAgentOwnershipEpoch: 'epoch-1',
+			expectedQueueDestination: { agentId: 'claude', executorId: 'local', projectPath: '/workspace/project' },
 			expectedModel: undefined,
 			excludedResendOrdinals: [],
 		});
@@ -5991,7 +5993,7 @@ describe('ConversationSessionController', () => {
 			expect(deps.composerState.inputText).toBe('Retry me');
 		});
 
-		it('never resends a pick once a live queue update reflects it, even if the entry is removed before rendering', async () => {
+		it.each(['queued', 'dispatched'] as const)('retires the exact pick after a lost reply even if the path is canonicalized (%s)', async (observed) => {
 			const { deps } = createDeps(createRunningChat({ isProcessing: true }));
 			const conversationUi = new ConversationUiState();
 			const controller = new ConversationSessionController({ ...deps, conversationUi });
@@ -6006,7 +6008,16 @@ describe('ConversationSessionController', () => {
 			expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull();
 
 			conversationUi.setExecutionControlFromLiveUpdate('chat-1', { ...emptyControl(), version: 2 });
-			const matching = controlWithQueue({ entries: [switchingEntry('codex')] });
+			const handoffMessageId = mockCreateQueuedInput.mock.lastCall?.[0].clientMessageId;
+			expect(handoffMessageId).toEqual(expect.any(String));
+			const entry = switchingEntry('codex');
+			const matching = observed === 'queued'
+				? controlWithQueue({
+					entries: [{ ...entry, handoffMessageId, owner: { ...entry.owner!, projectPath: '/canonical/project' } }],
+				})
+				: controlWithQueue({
+					recentlyDispatched: [{ entryId: entry.id, revision: 1, dispatchedAt: entry.updatedAt, handoffMessageId }],
+				});
 			conversationUi.setExecutionControlFromLiveUpdate('chat-1', { ...matching, version: 1 });
 			expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull();
 
@@ -6341,18 +6352,47 @@ describe('ConversationSessionController', () => {
 			expect(deps.agentState.setModelSelection).toHaveBeenCalledTimes(applied);
 		});
 
-		it('drops a pick that the queue already switches to', async () => {
-			const { deps, controller } = busyController();
+		it('keeps a newer pick when a receipt for the same destination arrives', async () => {
+			const { deps } = createDeps(createRunningChat({ isProcessing: true }));
+			const conversationUi = new ConversationUiState();
+			const controller = new ConversationSessionController({ ...deps, conversationUi });
+			controller.handleChatSwitchIfChanged('chat-1');
 			pickCodex(controller);
 			await flushPromises();
-			deps.conversationUi.getExecutionControl.mockReturnValue(
-				controlWithQueue({ entries: [switchingEntry('codex')] }),
-			);
+			deps.composerState.inputText = 'Earlier uncertain handoff';
+			mockCreateQueuedInput.mockRejectedValueOnce(new TypeError('Synthetic connection loss'));
+			mockCreateQueuedInput.mockRejectedValueOnce(new TypeError('Synthetic connection loss'));
+			expect(await controller.submitForChat('chat-1')).toBe('unknown');
+			const handoffMessageId = mockCreateQueuedInput.mock.lastCall?.[0].clientMessageId;
+			controller.handlePermissionModeChange('plan');
+			const newer = controller.pendingAgentHandoff('chat-1');
+			expect(newer?.request.target.permissionMode).toBe('plan');
+			const entry = switchingEntry('codex');
+			conversationUi.setExecutionControlFromLiveUpdate('chat-1', {
+				...controlWithQueue({ entries: [{ ...entry, handoffMessageId }] }),
+				version: 3,
+			});
+			expect(controller.pendingAgentHandoff('chat-1')).toBe(newer);
+		});
 
+		it('keeps the draft and attachments if the captured queue destination changes', async () => {
+			const { deps, controller } = busyController();
+			const entry = switchingEntry('codex');
+			entry.owner = { ...entry.owner!, projectPath: '/queued/project' };
+			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [entry] }));
 			controller.handleChatSwitchIfChanged('chat-1');
-
-			expect(controller.pendingAgentHandoff('chat-1')).toBeNull();
-			expect(deps.agentState.agentId).toBe('codex');
+			deps.composerState.inputText = 'Compose for the queued executor';
+			const attachment = new File(['synthetic'], 'attachment.png', { type: 'image/png' });
+			deps.composerState.images = [attachment];
+			mockCreateQueuedInput.mockRejectedValueOnce(new ApiError(409, 'Queue destination changed', 'STALE_CHAT_OWNERSHIP'));
+			expect(await controller.submitForChat('chat-1')).toBe('rejected');
+			expect(mockCreateQueuedInput).toHaveBeenCalledWith(expect.objectContaining({
+				expectedAgentOwnershipEpoch: 'epoch-1',
+				expectedQueueDestination: { agentId: 'codex', executorId: 'local', projectPath: '/queued/project' },
+			}));
+			expect(mockRunChat).not.toHaveBeenCalled();
+			expect(deps.composerState.inputText).toBe('Compose for the queued executor');
+			expect(deps.composerState.images).toEqual([attachment]);
 		});
 	});
 });

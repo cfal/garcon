@@ -2459,7 +2459,11 @@ composer pick is attached to the next submission instead of committing immediate
 Accepting the first queued switch pins existing
 entries to the durable owner and pins the new entry to the destination. Further
 entries inherit the queue tail, so deleting or reordering entries cannot
-retarget their integration, executor or folder. A queued handoff returning to
+retarget their integration, executor or folder. The browser submits the
+destination it composed for, and queue admission rejects a changed
+destination under the queue-control lock. Browser queue projections correlate
+handoff acceptance by the original message identity, including in the recent
+dispatch markers, rather than by destination. A queued handoff returning to
 the current integration and executor still moves to its pinned folder if that
 folder differs from the current one. Without a queued switch, ordinary entries
 inherit the durable owner and omit explicit owner metadata. A retry of an
@@ -2467,10 +2471,16 @@ existing queued input compares its original handoff request and does not
 re-resolve the destination against a changed queue.
 On reaching the head, an entry for another owner causes the drain to yield
 and commit the same promptless handoff under the chat mutation lock and
-transcript-snapshot reservation. The entry stays queued until that succeeds.
+transcript-snapshot reservation. The entry stays queued until that succeeds. A queued handoff revalidates the
+pinned folder and settings before committing. If the location already matches
+but the pinned settings differ, the queue pauses instead of running with the
+current settings. A queue edit cannot move work behind a switch that would
+require returning to a literal execution agent.
 A destination failure pauses the queue at that entry, except a configured
 but unavailable executor or pending ownership recovery can resume on readiness
-or recovery. An entry for another owner cannot steer the active turn.
+or recovery. Replacing a head waiting for an executor retires its wait and
+reevaluates the replacement. An entry for another owner cannot steer the
+active turn.
 
 Model-only changes retain the existing owner and use the model PATCH command.
 An uncertain handoff response refreshes the authoritative chat projection; it

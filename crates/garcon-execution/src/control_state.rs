@@ -18,6 +18,9 @@ use crate::control_projection::{ClientChatExecutionControlState, ClientQueueEntr
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredQueueSubmissionIdentity {
+    #[serde(skip)]
+    pub expected_queue_destination:
+        Option<garcon_contract::chat_command_contracts::QueueDestination>,
     pub client_message_id: String,
     pub transcript_view_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -114,8 +117,17 @@ pub fn queue_entry_attachments(images: &[AgentCommandImage]) -> Vec<QueueEntryAt
         .collect()
 }
 
+impl StoredQueueEntry {
+    pub(crate) fn handoff_message_id(&self) -> Option<String> {
+        let submission = self.submission.as_ref()?;
+        submission.handoff.as_ref()?;
+        Some(submission.client_message_id.clone())
+    }
+}
+
 pub fn to_client_queue_entry(entry: &StoredQueueEntry) -> ClientQueueEntry {
     ClientQueueEntry(QueueEntry {
+        handoff_message_id: entry.handoff_message_id(),
         id: entry.id.clone(),
         content: entry.content.clone(),
         kind: entry.kind,

@@ -25,7 +25,7 @@ test('keeps a busy handoff with its chat and queues it from the composer', async
       const model = composer.locator('[data-slot="model-selector-trigger"]');
       await browserExpect(model).toHaveAttribute(
         'title',
-        /^Direct \(Chat Completions\) \/ (Integration Echo|integration-echo)$/,
+        /^Direct \(Chat Completions\) \/ (?:[^/]+ \/ )?(?:Integration Echo|integration-echo)$/,
         { timeout: 20_000 },
       );
       await model.click();

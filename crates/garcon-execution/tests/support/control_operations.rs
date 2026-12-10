@@ -937,6 +937,7 @@ async fn queues_a_steer_ahead_of_queued_turns_and_publishes_it_once() {
         entry_id: "steer".into(),
     };
     let submission = StoredQueueSubmissionIdentity {
+        expected_queue_destination: None,
         handoff: None,
         client_message_id: "message-steer".into(),
         transcript_view_id: "view".into(),

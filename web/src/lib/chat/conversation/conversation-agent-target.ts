@@ -1,4 +1,4 @@
-import type { AgentHandoffRequest } from '$shared/chat-command-contracts';
+import type { AgentHandoffRequest, QueueDestination } from '$shared/chat-command-contracts';
 import type { ChatExecutionControlState } from '$shared/chat-execution-control';
 import { effectiveExecutorId } from '$shared/executors';
 import { stableJsonStringify } from '$shared/json';
@@ -27,6 +27,7 @@ import { requiresQueuedSubmission } from './submission-classifier.js';
 
 export interface CarriedAgentHandoff {
 	readonly request: AgentHandoffRequest;
+	trackQueueReceipt(clientMessageId: string): void;
 	release(): void;
 	settle(outcome: ConversationSubmissionOutcome): ConversationSubmissionOutcome;
 }
@@ -34,7 +35,7 @@ export interface CarriedAgentHandoff {
 interface DisplayInputs {
 	chat: ChatSessionRecord | undefined;
 	pending: PendingAgentHandoff | null;
-	// Present only when it differs from the durable owner.
+	// A pinned tail also owns selection when it shares the durable location.
 	queued: QueueEntryOwner | null;
 }
 
@@ -76,12 +77,8 @@ export class ConversationAgentTarget {
 
 	constructor(private readonly deps: ConversationAgentTargetDeps) {}
 
-	// Hides a pick whose target the queue already runs on. An ownership change in between, such
-	// as an earlier queued switch committing, keeps it: the user still sees and means it.
 	pending(chatId: string | null): PendingAgentHandoff | null {
-		if (!chatId) return null;
-		const pending = this.pendingHandoffs.get(chatId);
-		return pending && this.#isCurrent(chatId, pending) ? pending : null;
+		return chatId && this.deps.sessions.byId[chatId] ? this.pendingHandoffs.get(chatId) : null;
 	}
 
 	discard(chatId: string): void {
@@ -94,7 +91,7 @@ export class ConversationAgentTarget {
 
 	// Attaches the current pick to a submission and freezes it until the submission settles.
 	// Settling clears only the pick an accepted submission carried; a rejected or unconfirmed
-	// one stays for retry, and one that did land is dropped once the queue or owner reflects it.
+	// one stays for retry unless a queue receipt confirms that exact submission.
 	carry(chatId: string): CarriedAgentHandoff | null {
 		const pending = this.pending(chatId);
 		if (!pending) return null;
@@ -103,6 +100,7 @@ export class ConversationAgentTarget {
 		return {
 			// Binds the pick to the ownership the composer showed it against when sent.
 			request: epoch ? { ...pending.request, expectedAgentOwnershipEpoch: epoch } : pending.request,
+			trackQueueReceipt: (clientMessageId) => this.pendingHandoffs.trackReceipt(pending, clientMessageId),
 			release,
 			settle: (outcome) => {
 				release();
@@ -113,7 +111,7 @@ export class ConversationAgentTarget {
 	}
 
 	prune(): void {
-		this.pendingHandoffs.prune((chatId, pending) => this.#isCurrent(chatId, pending));
+		this.pendingHandoffs.prune((chatId) => Boolean(this.deps.sessions.byId[chatId]));
 	}
 
 	// A pick being sent, or a queued switch shown without a newer pick, cannot be edited: the
@@ -121,7 +119,8 @@ export class ConversationAgentTarget {
 	executionSettingsLocked(chatId: string | null): boolean {
 		if (!chatId) return false;
 		const pending = this.pending(chatId);
-		return pending ? this.pendingHandoffs.isSubmitting(pending) : this.#ownerSwitchQueued(chatId);
+		return pending ? this.pendingHandoffs.isSubmitting(pending) :
+			queuedTailOwner(this.deps.conversationUi.getExecutionControl(chatId)) !== null;
 	}
 
 	// The next composer message is meant for another owner than the one running now, so it
@@ -140,6 +139,20 @@ export class ConversationAgentTarget {
 			this.#ownerSwitchQueued(chatId) &&
 			this.handoffMustWait(chatId)
 		);
+	}
+
+	// Captures what the composer showed before any asynchronous preflight. A pinned
+	// submission stays on the queue route even if the displayed tail is removed meanwhile.
+	captureQueueDestination(
+		chat: ChatSessionRecord,
+		selected: boolean,
+	): { pinned: boolean; destination: QueueDestination | undefined } {
+		const tail = selected ? queuedTailOwner(this.deps.conversationUi.getExecutionControl(chat.id)) : null;
+		const { agentId, executorId, projectPath } = tail ?? chat;
+		return {
+			pinned: tail !== null,
+			destination: agentId && projectPath ? { agentId, executorId: effectiveExecutorId(executorId), projectPath } : undefined,
+		};
 	}
 
 	effectiveOwner(chatId: string): AgentOwnerLocation {
@@ -179,7 +192,7 @@ export class ConversationAgentTarget {
 		const queued = pending
 			? null
 			: queuedTailOwner(this.deps.conversationUi.getExecutionControl(chatId));
-		return { chat, pending, queued: queued && !isSameAgentDestination(queued, chat) ? queued : null };
+		return { chat, pending, queued };
 	}
 
 	#buildDisplayedSelection(inputs: DisplayInputs): ConversationExecutionSelection | null {
@@ -193,11 +206,6 @@ export class ConversationAgentTarget {
 		const chat = this.deps.sessions.byId[chatId];
 		if (!chat || chat.status === 'draft') return false;
 		return !isSameAgentDestination(this.effectiveOwner(chatId), chat);
-	}
-
-	#isCurrent(chatId: string, pending: PendingAgentHandoff): boolean {
-		if (!this.deps.sessions.byId[chatId]) return false;
-		return !isSameAgentDestination(pending.selection, this.effectiveOwner(chatId));
 	}
 
 	// Shows the endpoint and settings the queued owner will actually run with; fields the

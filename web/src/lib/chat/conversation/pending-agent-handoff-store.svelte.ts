@@ -1,6 +1,6 @@
 import type { AgentHandoffRequest } from '$shared/chat-command-contracts';
 import type { ConversationExecutionSelection } from './conversation-execution-selection.js';
-import { isSameAgentDestination, type AgentOwnerLocation } from './effective-agent-owner.js';
+import type { ChatQueueState } from '$shared/queue-state';
 
 // A handoff picked while the chat could not hand off immediately. It rides on the next
 // composer submission; the selection is what the composer displays meanwhile.
@@ -29,6 +29,7 @@ export class PendingAgentHandoffStore {
 	// Counts submissions carrying each pick; a pick being sent cannot be edited, since the
 	// edit would miss the request and then be dropped once the queue runs the sent target.
 	#submissions = $state.raw<ReadonlyMap<PendingAgentHandoff, number>>(new Map());
+	#receipts = new WeakMap<PendingAgentHandoff, Set<string>>();
 
 	get(chatId: string): PendingAgentHandoff | null {
 		return this.#byChatId.get(chatId) ?? null;
@@ -59,9 +60,19 @@ export class PendingAgentHandoffStore {
 		this.#byChatId = next;
 	}
 
-	discardMatchingOwner(chatId: string, owner: AgentOwnerLocation): void {
+	trackReceipt(pending: PendingAgentHandoff, clientMessageId: string): void {
+		let receipts = this.#receipts.get(pending);
+		if (!receipts) this.#receipts.set(pending, (receipts = new Set()));
+		receipts.add(clientMessageId);
+	}
+
+	observeQueue(chatId: string, queue: ChatQueueState): void {
 		const pending = this.get(chatId);
-		if (pending && isSameAgentDestination(pending.selection, owner)) this.discard(chatId, pending);
+		const receipts = pending && this.#receipts.get(pending);
+		if (!receipts) return;
+		const confirms = ({ handoffMessageId }: { handoffMessageId?: string }) =>
+			handoffMessageId !== undefined && receipts.has(handoffMessageId);
+		if (queue.entries.some(confirms) || queue.recentlyDispatched.some(confirms)) this.discard(chatId, pending);
 	}
 
 	prune(isCurrent: (chatId: string, pending: PendingAgentHandoff) => boolean): void {

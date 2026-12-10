@@ -463,6 +463,8 @@ pub struct AcceptedDirectOperation {
 }
 
 pub struct AcceptedQueueCreate {
+    pub expected_queue_destination:
+        Option<garcon_contract::chat_command_contracts::QueueDestination>,
     pub owner: Option<crate::control_state::QueueOwnerPlan>,
     pub handoff: Option<Box<garcon_contract::chat_command_contracts::AgentHandoffRequest>>,
     pub command: AcceptedExecutionCommand<String>,

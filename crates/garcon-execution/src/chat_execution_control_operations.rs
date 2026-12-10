@@ -29,6 +29,7 @@ use crate::{
         StoredControlInputEntry, StoredQueueEntry, StoredQueueEntryStatus,
         StoredQueueSubmissionIdentity, clone_stored_chat_execution_control, next_queued_turn,
     },
+    queued_handoffs::{assert_queue_destination, queued_tail_owner, returns_to_source},
     types::{
         ControlTransitionError, ExecutionOperationResult, ProjectAdmissionPort,
         QueueCommandMutationResult, QueuedAttachmentAdmissionPort, transition_error,
@@ -49,6 +50,10 @@ pub trait ChatExecutionControlOperationsHost {
         _chat: &str,
     ) -> Option<garcon_contract::chat_command_contracts::AgentHandoffTarget> {
         None
+    }
+
+    fn queue_source_is_literal(&self, _chat: &str) -> ExecutionOperationResult<bool> {
+        Ok(false)
     }
 
     fn queued_owner_differs(
@@ -286,6 +291,26 @@ impl ChatExecutionControlOperations {
             let transition = self.transition(Some(chat_id), |context| {
                 create_queue_entry(&current, input, context)
             })?;
+            if matches!(&transition.outcome, TransitionOutcome::Ok { value } if !value.duplicate) {
+                if let Some(expected) = input
+                    .submission
+                    .as_ref()
+                    .and_then(|id| id.expected_queue_destination.as_ref())
+                {
+                    let durable = self.host.current_queue_owner(chat_id);
+                    let actual = queued_tail_owner(&current)
+                        .or(durable.as_ref())
+                        .ok_or_else(|| {
+                            crate::command_support::validation(
+                                ErrorCode::SESSION_NOT_FOUND,
+                                "Session not found",
+                                404,
+                            )
+                        })?;
+                    assert_queue_destination(expected, actual)?;
+                }
+                self.assert_supported_queue_order(chat_id, &transition.next)?;
+            }
             if matches!(&transition.outcome, TransitionOutcome::Ok { value } if !value.duplicate)
                 && !input
                     .owner
@@ -481,6 +506,9 @@ impl ChatExecutionControlOperations {
             let transition = self.transition(Some(chat_id), |context| {
                 move_queue_entry(&current, input, context)
             })?;
+            if matches!(&transition.outcome, TransitionOutcome::Ok { value } if !value.value.duplicate) {
+                self.assert_supported_queue_order(chat_id, &transition.next)?;
+            }
             if let TransitionOutcome::Rejected { rejection } = &transition.outcome {
                 let error = transition_error(rejection, &current);
                 self.log_move(
@@ -504,6 +532,24 @@ impl ChatExecutionControlOperations {
             })
         })
         .await
+    }
+
+    fn assert_supported_queue_order(
+        &self,
+        chat_id: &str,
+        control: &Control,
+    ) -> ExecutionOperationResult<()> {
+        if let Some(source) = self.host.current_queue_owner(chat_id)
+            && returns_to_source(control, &source)
+            && self.host.queue_source_is_literal(chat_id)?
+        {
+            return Err(crate::command_support::validation(
+                ErrorCode::OPERATION_UNSUPPORTED,
+                "Queued messages for a literal execution agent must run before switching away from it.",
+                409,
+            ).into());
+        }
+        Ok(())
     }
 
     pub async fn clear(&self, chat_id: &str) -> ExecutionOperationResult<Control> {

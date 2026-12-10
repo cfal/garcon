@@ -1,10 +1,16 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use garcon_base::domain_error::as_domain_error;
-use garcon_chats::registry_contracts::ChatRegistryEntry;
+use garcon_base::{
+    domain_error::as_domain_error,
+    log::{Logger, ScopedLogger, create_logger},
+};
+use garcon_chats::{
+    agent_ownership_journal_format::ResolvedAgentHandoffTarget,
+    registry_contracts::ChatRegistryEntry,
+};
 use garcon_contract::{
     chat_command_contracts::{
-        AgentHandoffCommandRequest, AgentHandoffRequest, AgentHandoffTarget,
+        AgentHandoffCommandRequest, AgentHandoffRequest, AgentHandoffTarget, QueueDestination,
         QueueEntryCreateCommandRequest,
     },
     chat_id::ChatId,
@@ -31,7 +37,7 @@ use crate::{
 
 #[derive(PartialEq)]
 enum WaitingOn {
-    Executor(String),
+    Executor { executor: String, entry_id: String },
     Recovery,
 }
 
@@ -46,6 +52,7 @@ pub struct QueuedHandoffs {
     manager: Rc<ExecutorManager>,
     capabilities: CatalogCapabilities,
     waiting: RefCell<HashMap<String, WaitingOn>>,
+    logger: ScopedLogger,
 }
 
 impl QueuedHandoffs {
@@ -62,6 +69,7 @@ impl QueuedHandoffs {
             manager,
             capabilities: CatalogCapabilities::new(directory, catalog),
             waiting: RefCell::default(),
+            logger: create_logger("queued-handoff"),
         }
     }
 
@@ -104,11 +112,11 @@ impl QueuedHandoffs {
                 pin_inherited: None,
             }));
         }
-        let preceding = entries
-            .iter()
-            .rev()
-            .find_map(|entry| entry.owner.as_deref());
+        let preceding = queued_tail_owner(control);
         let durable = current_owner(&chat);
+        if let Some(expected) = &input.expected_queue_destination {
+            assert_queue_destination(expected, preceding.unwrap_or(&durable))?;
+        }
         let owner = match &input.handoff {
             None if preceding.is_none() => return Ok(None),
             None => match source {
@@ -189,29 +197,7 @@ impl QueuedHandoffs {
                 executor,
             )
             .await?;
-        if same_executor
-            && target.agent_id == followed.agent_id
-            && target.project_path == followed.project_path
-        {
-            return Err(validation(
-                ErrorCode::VALIDATION_FAILED,
-                "A queued handoff target must differ from the owner the message follows.",
-                400,
-            )
-            .into());
-        }
-        Ok(AgentHandoffTarget {
-            executor_id: target.executor_id.as_option().cloned(),
-            project_path: target.project_path,
-            agent_id: target.agent_id,
-            model: target.model,
-            api_provider_id: target.api_provider_id.into(),
-            model_endpoint_id: target.model_endpoint_id.into(),
-            model_protocol: target.model_protocol.into(),
-            permission_mode: Some(target.permission_mode),
-            thinking_mode: Some(target.thinking_mode),
-            agent_settings: Some(target.agent_settings),
-        })
+        Ok(pinned_target(target))
     }
 
     pub(crate) async fn commit(
@@ -245,9 +231,21 @@ impl QueuedHandoffs {
                 if coordinator.owns_execution(&chat) {
                     return Ok(true);
                 }
-                let reservation = coordinator.reserve_transcript_snapshot(&chat)?;
                 let executor = effective_executor_id(target.executor_id.as_deref());
-                let result = commit_promptless_handoff(PromptlessHandoff {
+                if destination_differs_from_chat(target, &source)
+                    && this.wait_for_executor(&chat, &entry_id, &executor)
+                {
+                    return Ok(false);
+                }
+                let reservation = coordinator.reserve_transcript_snapshot(&chat)?;
+                let result = if !destination_differs_from_chat(target, &source) {
+                    Err(validation(
+                        ErrorCode::INCOMPLETE_EXECUTION_CONFIG,
+                        "The queued message's pinned model or permissions differ from the current settings. Restore its settings or remove the queued message.",
+                        409,
+                    ).into())
+                } else {
+                    commit_promptless_handoff(PromptlessHandoff {
                     support: &this.support,
                     coordinator: &coordinator,
                     service: &this.handoffs,
@@ -262,12 +260,13 @@ impl QueuedHandoffs {
                     source,
                     signal: CancellationToken::new(),
                     deadline,
-                    queue_entry: Some(entry_id),
-                })
-                .await;
+                    queue_entry: Some(entry_id.clone()),
+                    })
+                    .await
+                };
                 let proceed = match result {
-                    Ok(()) => true,
-                    Err(error) if error.is::<QueuedHandoffSuperseded>() => true,
+                    Ok(()) => Ok(true),
+                    Err(error) if error.is::<QueuedHandoffSuperseded>() => Ok(true),
                     Err(error) => {
                         let domain = as_domain_error(error.as_ref());
                         if domain.is_some_and(|error| {
@@ -276,42 +275,72 @@ impl QueuedHandoffs {
                             this.waiting
                                 .borrow_mut()
                                 .insert(chat.to_string(), WaitingOn::Recovery);
-                            false
+                            Ok(false)
                         } else if domain.is_some_and(|error| error.retryable)
-                            && !this.manager.is_ready(&executor)
-                            && this
-                                .manager
-                                .list()
-                                .iter()
-                                .any(|item| item.id == executor && item.enabled)
+                            && this.wait_for_executor(&chat, &entry_id, &executor)
                         {
-                            this.waiting
-                                .borrow_mut()
-                                .insert(chat.to_string(), WaitingOn::Executor(executor));
-                            false
+                            Ok(false)
                         } else {
-                            !coordinator
+                            coordinator
                                 .fail_queued_handoff(&chat, entry, error.as_ref())
-                                .await?
+                                .await
+                                .map(|paused| !paused)
                         }
                     }
                 };
                 coordinator
                     .release_transcript_snapshot(&reservation)
                     .await?;
-                Ok(proceed)
+                proceed
             })
             .await
+    }
+
+    fn wait_for_executor(&self, chat: &str, entry: &str, executor: &str) -> bool {
+        if self.manager.is_ready(executor)
+            || !self
+                .manager
+                .list()
+                .iter()
+                .any(|item| item.id == executor && item.enabled)
+        {
+            return false;
+        }
+        self.waiting.borrow_mut().insert(
+            chat.to_owned(),
+            WaitingOn::Executor {
+                executor: executor.to_owned(),
+                entry_id: entry.to_owned(),
+            },
+        );
+        self.logger.debug(&format!(
+            "Waiting for executor {executor} before dispatching {chat}/{entry}"
+        ));
+        true
     }
 
     pub(crate) fn forget(&self, chat: &str) {
         self.waiting.borrow_mut().remove(chat);
     }
 
+    pub(crate) fn retire_superseded_wait(
+        &self,
+        chat: &str,
+        control: &StoredChatExecutionControlState,
+    ) {
+        let mut waiting = self.waiting.borrow_mut();
+        if let Some(WaitingOn::Executor { entry_id, .. }) = waiting.get(chat)
+            && next_queued_turn(control).is_none_or(|entry| &entry.id != entry_id)
+        {
+            waiting.remove(chat);
+        }
+    }
+
     pub(crate) fn take_executor_ready(&self, executor: &str) -> Vec<String> {
         let mut ready = Vec::new();
         self.waiting.borrow_mut().retain(|chat, waiting| {
-            if matches!(waiting, WaitingOn::Executor(target) if target == executor) {
+            if matches!(waiting, WaitingOn::Executor { executor: target, .. } if target == executor)
+            {
                 ready.push(chat.clone());
                 false
             } else {
@@ -332,10 +361,99 @@ impl QueuedHandoffs {
     }
 }
 
+pub(crate) fn pinned_target(target: ResolvedAgentHandoffTarget) -> AgentHandoffTarget {
+    AgentHandoffTarget {
+        executor_id: target.executor_id.as_option().cloned(),
+        project_path: target.project_path,
+        agent_id: target.agent_id,
+        model: target.model,
+        api_provider_id: target.api_provider_id.into(),
+        model_endpoint_id: target.model_endpoint_id.into(),
+        model_protocol: target.model_protocol.into(),
+        permission_mode: Some(target.permission_mode),
+        thinking_mode: Some(target.thinking_mode),
+        agent_settings: Some(target.agent_settings),
+    }
+}
+
+pub(crate) fn queued_tail_owner(
+    control: &StoredChatExecutionControlState,
+) -> Option<&AgentHandoffTarget> {
+    control
+        .entries
+        .iter()
+        .rev()
+        .find_map(|entry| entry.owner.as_deref())
+}
+
+pub(crate) fn returns_to_source(
+    control: &StoredChatExecutionControlState,
+    source: &AgentHandoffTarget,
+) -> bool {
+    let mut departed = false;
+    for entry in &control.entries {
+        let owner = entry.owner.as_deref().unwrap_or(source);
+        if owner.agent_id == source.agent_id
+            && owner.executor_id == source.executor_id
+            && owner.project_path == source.project_path
+        {
+            if departed {
+                return true;
+            }
+        } else {
+            departed = true;
+        }
+    }
+    false
+}
+
+pub(crate) fn assert_queue_destination(
+    expected: &QueueDestination,
+    actual: &AgentHandoffTarget,
+) -> ExecutionOperationResult<()> {
+    if expected.agent_id != actual.agent_id
+        || expected.executor_id != effective_executor_id(actual.executor_id.as_deref())
+        || Some(expected.project_path.as_str()) != actual.project_path.as_deref()
+    {
+        return Err(validation(
+            ErrorCode::STALE_CHAT_OWNERSHIP,
+            "The queue destination changed before the message was queued. Review the composer target and send again.",
+            409,
+        ).into());
+    }
+    Ok(())
+}
+
 pub(crate) fn owner_differs_from_chat(
     owner: &AgentHandoffTarget,
     chat: &ChatRegistryEntry,
 ) -> bool {
+    destination_differs_from_chat(owner, chat)
+        || pinned_settings_differ(owner, &current_owner(chat))
+}
+
+pub(crate) fn pinned_settings_differ(
+    pinned: &AgentHandoffTarget,
+    actual: &AgentHandoffTarget,
+) -> bool {
+    pinned.model != actual.model
+        || (!pinned.api_provider_id.is_absent() && pinned.api_provider_id != actual.api_provider_id)
+        || (!pinned.model_endpoint_id.is_absent()
+            && pinned.model_endpoint_id != actual.model_endpoint_id)
+        || (!pinned.model_protocol.is_absent() && pinned.model_protocol != actual.model_protocol)
+        || pinned
+            .permission_mode
+            .is_some_and(|mode| Some(mode) != actual.permission_mode)
+        || pinned
+            .thinking_mode
+            .is_some_and(|mode| Some(mode) != actual.thinking_mode)
+        || pinned
+            .agent_settings
+            .as_ref()
+            .is_some_and(|settings| Some(settings) != actual.agent_settings.as_ref())
+}
+
+fn destination_differs_from_chat(owner: &AgentHandoffTarget, chat: &ChatRegistryEntry) -> bool {
     owner.agent_id != chat.agent_id
         || effective_executor_id(owner.executor_id.as_deref())
             != effective_executor_id(chat.executor_id.as_deref())

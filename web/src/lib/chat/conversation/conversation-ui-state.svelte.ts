@@ -19,7 +19,6 @@ import {
 	type TransientFeedApplyResult,
 } from '$lib/chat/transcript/transient-feed-state.js';
 import { untrack } from 'svelte';
-import { queuedTailOwner } from './effective-agent-owner.js';
 import { PendingAgentHandoffStore } from './pending-agent-handoff-store.svelte.js';
 
 const EMPTY_PENDING_PERMISSIONS: readonly PendingPermissionRequest[] = Object.freeze([]);
@@ -295,8 +294,7 @@ export class ConversationUiState implements ConversationUiPort {
 	#installExecutionControl(chatId: string, control: ChatExecutionControlState): void {
 		this.executionControlByChatId = { ...this.executionControlByChatId, [chatId]: control };
 		// Consume reflected picks even for a background chat or a queue update the composer never renders.
-		const owner = queuedTailOwner(control);
-		if (owner) this.pendingAgentHandoffs.discardMatchingOwner(chatId, owner);
+		this.pendingAgentHandoffs.observeQueue(chatId, control.queue);
 		this.onExecutionControlChanged?.(chatId, control);
 	}
 
