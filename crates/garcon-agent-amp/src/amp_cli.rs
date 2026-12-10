@@ -348,22 +348,22 @@ impl CliTurnProtocol for AmpProtocol {
         if execution.chat_id.is_empty() {
             return Err("Cannot resume without chat ID".into());
         }
-        runtime
-            .exits()
-            .wait(id, execution.admission.as_deref())
-            .await?;
+        let admission = execution.admission.as_deref();
+        runtime.exits().wait(id, admission).await?;
+        execution.assert_open()?;
+        runtime.check_resumable(id, &execution.chat_id)?;
+        runtime.exits().wait(id, admission).await?;
         execution.assert_open()?;
         runtime.assert_admitting()?;
         runtime.exits().assert_clear(id)?;
         runtime.check_resumable(id, &execution.chat_id)?;
-        let session = runtime.session(id).unwrap_or_else(|| {
-            let session = runtime.new_session(id, &execution.chat_id);
-            runtime.insert_session(id.clone(), session.clone());
-            session
-        });
+        let session = runtime
+            .session(id)
+            .unwrap_or_else(|| runtime.new_session(id, &execution.chat_id));
         let turn = runtime.new_turn(execution.operation.clone(), AmpTurn::default(), None);
         session.activate(turn.clone());
-        session.touch(turn.started_at());
+        session.touch(runtime.now_ms());
+        runtime.insert_session(id.clone(), session.clone());
         launch_turn(runtime, &session, &turn, &request.start, false).await?;
         runtime.publish(&session, &turn, AgentRuntimeEvent::Steerable);
         turn.completed().await;
