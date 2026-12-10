@@ -118,7 +118,7 @@
 	}}
 >
 	<Dialog.Content
-		class="inset-y-0 right-0 left-auto flex h-dvh max-h-dvh w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-0 p-0 sm:max-w-lg sm:border-l"
+		class="top-[var(--app-viewport-offset-top,0px)] bottom-auto right-[var(--app-viewport-inset-right,0px)] left-auto flex h-[var(--app-height,100dvh)] max-h-[var(--app-height,100dvh)] w-[var(--app-width,100%)] max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-0 p-0 sm:max-w-lg sm:border-l"
 		showCloseButton={false}
 		onCloseAutoFocus={restoreChatFocus}
 	>
@@ -127,7 +127,7 @@
 			<Dialog.Description>{m.chat_queue_editor_description()}</Dialog.Description>
 		</Dialog.Header>
 		<div
-			class="min-h-0 flex-1 overflow-y-auto p-5"
+			class="flex min-h-0 flex-1 flex-col overflow-hidden"
 			{@attach refinementPending && !expandedEditor.open && refinement.layerAttachment}
 		>
 			<QueuedInputEditorPanel

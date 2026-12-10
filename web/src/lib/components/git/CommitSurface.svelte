@@ -33,7 +33,7 @@
 	);
 	const messagePaneStyle = $derived(
 		isMobile
-			? 'padding: 0.75rem; padding-left: max(0.75rem, env(safe-area-inset-left)); padding-right: max(0.75rem, env(safe-area-inset-right)); padding-bottom: calc(0.75rem + env(safe-area-inset-bottom));'
+			? 'padding: 0.75rem; padding-left: max(0.75rem, var(--safe-area-inset-left, 0px)); padding-right: max(0.75rem, var(--safe-area-inset-right, 0px)); padding-bottom: calc(0.75rem + var(--safe-area-inset-bottom, 0px));'
 			: undefined,
 	);
 	const actionBarClass = $derived(

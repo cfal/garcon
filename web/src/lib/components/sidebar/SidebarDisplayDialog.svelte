@@ -43,7 +43,7 @@
 		if (!open) close();
 	}}
 >
-	<Dialog.Content class="flex max-h-[90dvh] flex-col sm:max-w-3xl" aria-describedby={undefined}>
+	<Dialog.Content class="flex max-h-[calc(var(--app-height,100dvh)*0.9)] flex-col sm:max-w-3xl" aria-describedby={undefined}>
 		<Dialog.Header><Dialog.Title>{m.sidebar_display_title()}</Dialog.Title></Dialog.Header>
 		<div class="grid min-h-0 gap-6 overflow-y-auto sm:grid-cols-2">
 			<SidebarDisplayFields value={draft} onChange={(next) => (draft = next)} />

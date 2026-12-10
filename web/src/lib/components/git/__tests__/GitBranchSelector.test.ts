@@ -298,7 +298,7 @@ describe('GitBranchSelector switch-confirmation dialog', () => {
 		const branchText = within(
 			screen.getByRole('option', { name: new RegExp(longBranch) }),
 		).getByText(longBranch);
-		expect(menuClass).toContain('w-[min(36rem,calc(100vw-1rem))]');
+		expect(menuClass).toContain('w-[min(36rem,calc(var(--app-width,100vw)-1rem))]');
 		expect(branchText.className).toContain('truncate');
 	});
 

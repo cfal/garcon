@@ -62,7 +62,7 @@
 		</span>
 	</DropdownMenuSubTrigger>
 	<DropdownMenuSubContent
-		class="w-max min-w-36 max-w-[calc(100vw-2rem)]"
+		class="w-max min-w-36 max-w-[calc(var(--app-width,100vw)-2rem)]"
 		side={narrow.current ? 'bottom' : 'right'}
 		align="end"
 	>

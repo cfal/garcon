@@ -52,7 +52,7 @@
 
 {#if visibleNotifications.length > 0}
 	<section
-		class="fixed inset-x-3 top-[calc(env(safe-area-inset-top,0px)+0.75rem)] z-[100] flex flex-col gap-2 sm:inset-x-auto sm:start-[var(--notification-inline-start-desktop)] sm:end-auto sm:w-96"
+		class="fixed start-[max(0.75rem,env(safe-area-inset-left,0px),calc(var(--app-viewport-offset-left,0px)+0.75rem))] end-[max(0.75rem,env(safe-area-inset-right,0px),calc(var(--app-viewport-inset-right,0px)+0.75rem))] top-[calc(env(safe-area-inset-top,0px)+0.75rem)] z-[100] flex flex-col gap-2 sm:start-[var(--notification-inline-start-desktop)] sm:end-auto sm:w-96 sm:max-w-[calc(var(--app-width,100%)-1.5rem)]"
 		style={notificationStyle}
 		aria-label={m.notifications_region()}
 	>

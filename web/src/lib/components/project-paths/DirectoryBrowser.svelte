@@ -351,7 +351,7 @@
 		<Dialog.Content
 			data-slot="directory-browser"
 			showCloseButton={false}
-			class="top-[var(--app-viewport-center-y)] flex h-[var(--app-height)] max-h-[var(--app-height)] w-screen max-w-none flex-col gap-0 overflow-hidden rounded-none border-0 p-0 sm:max-w-none"
+			class="top-[var(--app-viewport-center-y)] flex h-[var(--app-height)] max-h-[var(--app-height)] w-[var(--app-width,100%)] max-w-none flex-col gap-0 overflow-hidden rounded-none border-0 p-0 sm:max-w-none"
 		>
 			<div class="flex shrink-0 items-center justify-between gap-3 border-b border-border py-2 pl-4 pr-2">
 				<div class="min-w-0 space-y-1.5">

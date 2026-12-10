@@ -112,7 +112,7 @@
 					align="end"
 					sideOffset={4}
 					collisionPadding={16}
-					class="z-50 max-w-[min(24rem,calc(100vw-2rem))] whitespace-normal break-words rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md"
+					class="z-50 max-w-[min(24rem,calc(var(--app-width,100vw)-2rem))] whitespace-normal break-words rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md"
 				>
 					{description}
 				</Tooltip.Content>

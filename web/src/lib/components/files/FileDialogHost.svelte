@@ -68,8 +68,8 @@
 		transientKind="file-dialog"
 		data-workspace-surface-id={surfaceId ?? undefined}
 		class={maximized
-			? 'flex h-dvh w-screen max-w-none flex-col gap-0 overflow-hidden rounded-none border-0 p-0 transition-none sm:max-w-none'
-			: 'flex h-[min(90dvh,1000px)] w-[min(96vw,1440px)] max-w-none flex-col gap-0 overflow-hidden p-0 transition-none sm:max-w-none'}
+			? 'flex h-[var(--app-height,100dvh)] max-h-[var(--app-height,100dvh)] w-[var(--app-width,100%)] max-w-none flex-col gap-0 overflow-hidden rounded-none border-0 p-0 transition-none sm:max-w-none'
+			: 'flex h-[min(calc(var(--app-height,100dvh)*0.9),1000px)] max-h-[calc(var(--app-height,100dvh)-1rem)] w-[min(calc(var(--app-width,100%)*0.96),1440px)] max-w-none flex-col gap-0 overflow-hidden p-0 transition-none sm:max-w-none'}
 	>
 		{#if session && surfaceId}
 			<div class="flex h-10 shrink-0 items-center justify-end gap-1 border-b border-border px-2">
@@ -192,7 +192,7 @@
 	open={Boolean(files.overwriteRequest)}
 	requestClose={() => files.resolveOverwrite('cancel')}
 >
-	<Dialog.Content class="max-w-[calc(100vw-2rem)] sm:max-w-5xl" showCloseButton={false}>
+	<Dialog.Content class="max-w-[calc(var(--app-width,100%)-2rem)] sm:max-w-5xl" showCloseButton={false}>
 		<Dialog.Header>
 			<Dialog.Title>{m.file_session_overwrite_title()}</Dialog.Title>
 			<Dialog.Description>

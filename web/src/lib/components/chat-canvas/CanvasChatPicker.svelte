@@ -59,7 +59,7 @@
 			if (!open) onclose();
 		}}
 	>
-		<Dialog.Content class="flex max-h-[85dvh] flex-col">
+		<Dialog.Content class="flex max-h-[calc(var(--app-height,100dvh)*0.85)] flex-col">
 			<Dialog.Header
 				><Dialog.Title>{m.canvas_add_chats()}</Dialog.Title><Dialog.Description
 					>{m.canvas_chat_search()}</Dialog.Description

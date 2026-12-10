@@ -110,7 +110,7 @@
 	);
 	const resolvedMenuClass = $derived(
 		cn(
-			'w-[min(36rem,calc(100vw-1rem))] max-h-[min(28rem,var(--bits-popover-content-available-height))] overflow-hidden rounded-lg border-border p-0 shadow-lg',
+			'w-[min(36rem,calc(var(--app-width,100vw)-1rem))] max-h-[min(28rem,var(--bits-popover-content-available-height))] overflow-hidden rounded-lg border-border p-0 shadow-lg',
 			menuClass,
 		),
 	);
@@ -343,7 +343,7 @@
 	}}
 >
 	<Dialog.Content
-		class="w-[calc(100%-2rem)] sm:max-w-2xl"
+		class="w-[calc(var(--app-width,100%)-2rem)] sm:max-w-2xl"
 		showCloseButton={!isSwitchingBranch}
 		onCloseAutoFocus={handleSwitchDialogCloseAutoFocus}
 	>

@@ -41,7 +41,7 @@
 </script>
 
 <Dialog.Root open requestClose={onClose}>
-	<Dialog.Content class="max-h-[calc(100dvh-2rem)] overflow-y-auto p-4 sm:max-w-lg sm:p-6">
+	<Dialog.Content class="max-h-[calc(var(--app-height,100dvh)-2rem)] overflow-y-auto p-4 sm:max-w-lg sm:p-6">
 		<Dialog.Header class="pe-8">
 			<Dialog.Title>{fontControlLabel(surface)}</Dialog.Title>
 		</Dialog.Header>

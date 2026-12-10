@@ -70,6 +70,9 @@ describe('NotificationHost', () => {
 		expect(container.querySelector('section')?.classList).toContain(
 			'sm:start-[var(--notification-inline-start-desktop)]',
 		);
+		expect(container.querySelector('section')?.classList).toContain('sm:end-auto');
+		expect(container.querySelector('section')?.classList).not.toContain('sm:left-auto');
+		expect(container.querySelector('section')?.classList).not.toContain('sm:right-auto');
 	});
 
 	it('allows long server addresses to wrap inside the notification', () => {

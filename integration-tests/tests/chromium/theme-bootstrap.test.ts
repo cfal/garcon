@@ -296,9 +296,9 @@ describe("theme bootstrap", () => {
       captureBrowserErrors(context, browserErrors);
       const page = await context.newPage();
       await page.setContent(appTemplate);
-      expect(
-        await page.locator('meta[name="viewport"]').getAttribute("content"),
-      ).toContain("viewport-fit=auto");
+      const viewportMeta = await page.locator('meta[name="viewport"]').getAttribute("content");
+      expect(viewportMeta).toContain("viewport-fit=auto");
+      expect(viewportMeta).toContain("interactive-widget=resizes-visual");
       expect(
         await page
           .locator('meta[name="apple-mobile-web-app-status-bar-style"]')

@@ -170,7 +170,7 @@
 <Dialog.Root open onOpenChange={(value) => !value && onClose()}>
 	<Dialog.Content
 		bind:ref={content}
-		class="flex max-h-[90dvh] flex-col sm:max-w-2xl"
+		class="flex max-h-[calc(var(--app-height,100dvh)*0.9)] flex-col sm:max-w-2xl"
 		data-pr-repository-dialog
 		onOpenAutoFocus={(event) => {
 			// Focusing the folder field would open its browser before the executor's settings load.

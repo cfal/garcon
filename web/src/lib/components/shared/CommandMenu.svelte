@@ -170,7 +170,7 @@
 {#if isOpen}
 	<Dialog.Root open={true} requestClose={close}>
 		<Dialog.Content
-			class="top-[20%] translate-y-0 grid-cols-1 gap-0 overflow-hidden rounded-md bg-popover p-0 shadow-2xl"
+			class="top-[calc(var(--app-viewport-offset-top,0px)+var(--app-height,100dvh)*0.2)] flex max-h-[calc(var(--app-height,100dvh)*0.75)] translate-y-0 flex-col gap-0 overflow-hidden rounded-md bg-popover p-0 shadow-2xl"
 			showCloseButton={false}
 			aria-label={m.command_command_palette()}
 			tabindex={-1}
@@ -180,7 +180,7 @@
 				inputRef?.focus();
 			}}
 		>
-			<div class="flex items-center gap-2 px-4 py-3 border-b border-border">
+			<div class="flex shrink-0 items-center gap-2 px-4 py-3 border-b border-border">
 				<Search class="w-4 h-4 text-muted-foreground flex-shrink-0" />
 				<input
 					bind:this={inputRef}
@@ -212,7 +212,7 @@
 			<div
 				bind:this={optionList}
 				id={listId}
-				class="max-h-[300px] overflow-y-auto p-2"
+				class="min-h-0 flex-1 max-h-[300px] overflow-y-auto p-2"
 				role="listbox"
 			>
 				{#if filteredCommands.length === 0}

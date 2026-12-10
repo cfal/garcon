@@ -153,7 +153,7 @@
 >
 	<div class="shrink-0 border-b border-border">
 		<div
-			class="flex min-w-0 flex-col gap-2 px-4 pb-3 pt-[calc(env(safe-area-inset-top,0px)+0.75rem)] min-[769px]:pointer-fine:flex-row min-[769px]:pointer-fine:items-center min-[769px]:pointer-fine:py-3"
+			class="flex min-w-0 flex-col gap-2 pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] pb-3 pt-[calc(env(safe-area-inset-top,0px)+0.75rem)] min-[769px]:pointer-fine:flex-row min-[769px]:pointer-fine:items-center min-[769px]:pointer-fine:py-3"
 		>
 			<div class="flex min-w-0 items-center gap-2 min-[769px]:pointer-fine:contents">
 				<div
