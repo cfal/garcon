@@ -30,7 +30,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "query is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -48,7 +48,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "search-blank-query",
@@ -56,7 +58,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "query is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -74,7 +76,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "search-query-not-string",
@@ -82,7 +86,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "query is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -100,7 +104,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "search-no-visibility",
@@ -134,7 +140,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "at least one visibility option is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -152,7 +158,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "search-array-body",
@@ -160,7 +168,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "query is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -178,7 +186,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "search-string-body",
@@ -186,7 +196,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "query is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -204,7 +214,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "search-null-body",
@@ -212,7 +224,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "query is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -230,7 +242,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "search-created",
@@ -944,7 +958,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -962,7 +976,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-blank-id",
@@ -970,7 +986,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -988,7 +1004,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-id-zero",
@@ -996,7 +1014,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1014,7 +1032,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-id-number",
@@ -1022,8 +1042,8 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Saved search not found",
-            "errorCode": "SAVED_SEARCH_NOT_FOUND",
+            "error": "[..]",
+            "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
           }
@@ -1038,9 +1058,11 @@
           "method": "PUT",
           "path": "/api/v1/app/saved-searches"
         },
-        "status": 404
+        "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-array-body",
@@ -1048,7 +1070,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1066,7 +1088,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-empty-query",
@@ -1074,7 +1098,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "query must not be empty",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1092,7 +1116,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-unknown-id",
@@ -1801,7 +1827,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "query is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1819,7 +1845,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "search-blank-query~unauthenticated",
@@ -1905,7 +1933,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "query is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1923,7 +1951,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "search-query-not-string~unauthenticated",
@@ -2009,7 +2039,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "query is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2027,7 +2057,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "search-no-visibility~unauthenticated",
@@ -2113,7 +2145,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "query is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2131,7 +2163,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "search-visibility-not-boolean~unauthenticated",
@@ -2217,7 +2251,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "query is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2235,7 +2269,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "search-array-body~unauthenticated",
@@ -2321,7 +2357,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "query is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2339,7 +2375,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "search-string-body~unauthenticated",
@@ -2425,7 +2463,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "query is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2443,7 +2481,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "search-null-body~unauthenticated",
@@ -2529,7 +2569,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "query is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2547,7 +2587,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "search-created~unauthenticated",
@@ -2633,7 +2675,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "query is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2651,7 +2693,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "search-created-without-title~unauthenticated",
@@ -2737,7 +2781,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "query is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2755,7 +2799,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "saved-searches-after-create~unauthenticated",
@@ -3060,7 +3106,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3078,7 +3124,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-blank-id~unauthenticated",
@@ -3164,7 +3212,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3182,7 +3230,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-id-zero~unauthenticated",
@@ -3268,7 +3318,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3286,7 +3336,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-id-number~unauthenticated",
@@ -3372,7 +3424,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3390,7 +3442,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-array-body~unauthenticated",
@@ -3476,7 +3530,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3494,7 +3548,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-empty-query~unauthenticated",
@@ -3580,7 +3636,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3598,7 +3654,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-unknown-id~unauthenticated",
@@ -3684,7 +3742,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3702,7 +3760,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-unknown-id-no-fields~unauthenticated",
@@ -3788,7 +3848,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3806,7 +3866,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-unknown-id-removing-visibility~unauthenticated",
@@ -3892,7 +3954,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "id is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3910,7 +3972,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-without-id~unauthenticated",

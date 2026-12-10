@@ -130,26 +130,38 @@ async fn creates_a_saved_search_with_valid_payload() {
         .await;
 }
 
-async fn assert_invalid_create(payload: Value, message: &str) {
+async fn assert_invalid_create(payload: Value, field: &str) {
     let (_root, store) = fixture().await;
     let (status, body) = call(
         &routes(&store, Rc::new(ManualClock::new(1000))),
         Method::POST,
-        payload,
+        payload.clone(),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["error"], message);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{payload}");
+    assert_eq!(
+        body["errorCode"],
+        ErrorCode::VALIDATION_FAILED.as_str(),
+        "{payload}"
+    );
+    let message = body["error"].as_str().unwrap();
+    assert!(message.contains(field), "{payload}: {message}");
     assert!(store.saved_searches().is_empty());
 }
 
 #[tokio::test]
 async fn rejects_create_when_query_is_empty() {
     LocalSet::new()
-        .run_until(assert_invalid_create(
-            json!({"query":""}),
-            "query is required",
-        ))
+        .run_until(async {
+            for payload in [
+                json!({"query":"","showAsSidebarPill":true}),
+                json!({"query":"   ","showAsSidebarPill":true}),
+                json!({"query":42,"showAsSidebarPill":true}),
+            ] {
+                assert_invalid_create(payload, "query").await;
+            }
+            assert_invalid_create(json!({"showAsSidebarPill":true}), "`query`").await;
+        })
         .await;
 }
 
@@ -157,8 +169,73 @@ async fn rejects_create_when_query_is_empty() {
 async fn rejects_create_when_no_visibility_options_are_enabled() {
     LocalSet::new().run_until(assert_invalid_create(
         json!({"query":"status:active","showAsSidebarPill":false,"showInSidebarMenu":false,"showInSearchDialog":false}),
-        "at least one visibility option is required",
+        "visibility",
     )).await;
+}
+
+#[tokio::test]
+async fn refuses_fields_of_the_wrong_type() {
+    LocalSet::new()
+        .run_until(async {
+            assert_invalid_create(json!(["status:open"]), "array").await;
+            assert_invalid_create(
+                json!({"query":"status:open","showAsSidebarPill":"yes"}),
+                "showAsSidebarPill",
+            )
+            .await;
+            assert_invalid_create(
+                json!({"query":"status:open","title":7,"showAsSidebarPill":true}),
+                "title",
+            )
+            .await;
+
+            let (_root, store) = fixture().await;
+            seed(&store).await;
+            for (payload, field) in [
+                (json!({"id":42,"title":"Renamed"}), "id"),
+                (json!({"id":"   "}), "id"),
+                (json!({"id":ID,"query":7}), "query"),
+                (json!({"id":ID,"query":"  "}), "query"),
+                (json!({"id":ID,"showInSidebarMenu":1}), "showInSidebarMenu"),
+            ] {
+                let (status, body) = call(
+                    &routes(&store, Rc::new(ManualClock::new(2000))),
+                    Method::PUT,
+                    payload.clone(),
+                )
+                .await;
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{payload}");
+                assert_eq!(body["errorCode"], ErrorCode::VALIDATION_FAILED.as_str());
+                let message = body["error"].as_str().unwrap();
+                assert!(message.contains(field), "{payload}: {message}");
+            }
+            assert_eq!(store.saved_searches()[0].query, "status:unread");
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn trims_the_id_and_clears_a_blank_title() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, store) = fixture().await;
+            seed(&store).await;
+            let routes = routes(&store, Rc::new(ManualClock::new(2000)));
+            let renamed = json!({"id":format!("  {ID}  "),"title":"  Mine  ","query":" tag:x "});
+            let (status, body) = call(&routes, Method::PUT, renamed).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(body["savedSearch"]["title"], "Mine");
+            assert_eq!(body["savedSearch"]["query"], "tag:x");
+            for unchanged in [json!({"id":ID}), json!({"id":ID,"title":null})] {
+                let (status, body) = call(&routes, Method::PUT, unchanged).await;
+                assert_eq!(status, StatusCode::OK, "{body}");
+                assert_eq!(body["savedSearch"]["title"], "Mine");
+            }
+            let (status, body) = call(&routes, Method::PUT, json!({"id":ID,"title":"  "})).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(body["savedSearch"]["title"], Value::Null);
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -171,7 +248,7 @@ async fn rejects_update_that_disables_all_visibility_options() {
         let (status, body) = call(&routes(&store, Rc::new(ManualClock::new(2000))),
             Method::PUT, json!({"id":ID,"showAsSidebarPill":false,"showInSidebarMenu":false,"showInSearchDialog":false})).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert_eq!(body["error"], "at least one visibility option is required");
+        assert_eq!(body["errorCode"], ErrorCode::VALIDATION_FAILED.as_str());
         assert_eq!(tokio::fs::read(path).await.unwrap(), before);
     }).await;
 }
@@ -213,18 +290,27 @@ async fn returns_404_when_updating_non_existent_saved_search() {
 }
 
 #[tokio::test]
-async fn rejects_a_null_reorder_body_as_nonretryable_validation() {
+async fn refuses_a_reorder_body_that_is_not_an_object_before_the_store() {
     let (_root, store) = fixture().await;
-    let (status, body) = call_at(
-        &routes(&store, Rc::new(ManualClock::new(1000))),
-        Method::PUT,
-        "/api/v1/app/saved-searches/reorder",
-        Value::Null,
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["errorCode"], "VALIDATION_FAILED");
-    assert_eq!(body["retryable"], false);
+    let routes = routes(&store, Rc::new(ManualClock::new(1000)));
+    for (input, code) in [
+        (Value::Null, "VALIDATION_FAILED"),
+        (json!([[ID], [ID]]), "VALIDATION_FAILED"),
+        (json!("order"), "VALIDATION_FAILED"),
+        (json!({}), "ORDER_INVALID_INPUT"),
+        (json!({"oldOrder":[ID],"newOrder":7}), "ORDER_INVALID_INPUT"),
+    ] {
+        let (status, body) = call_at(
+            &routes,
+            Method::PUT,
+            "/api/v1/app/saved-searches/reorder",
+            input.clone(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{input}");
+        assert_eq!(body["errorCode"], code, "{input}");
+        assert_eq!(body["retryable"], false, "{input}");
+    }
 }
 
 #[tokio::test]
