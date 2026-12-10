@@ -267,6 +267,10 @@ impl LedgerMigration {
         self.state.borrow().progress.clone()
     }
 
+    pub fn is_closed(&self) -> bool {
+        self.state.borrow().closed
+    }
+
     pub fn is_halted(&self) -> bool {
         self.state.borrow().halted
     }

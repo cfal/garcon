@@ -617,3 +617,108 @@ async fn drain_phase(
         message.into()
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use garcon_ledger::{
+        connection_setup::create_legacy_schema,
+        migration::{LedgerMigration, LedgerMigrationOptions},
+        store::TranscriptLedgerStore,
+    };
+    use rusqlite::{Connection, params};
+    use tokio::task::LocalSet;
+
+    use super::*;
+    use crate::workspace_lease::acquire_controller_lease;
+
+    fn write_legacy(root: &std::path::Path) -> std::path::PathBuf {
+        let directory = root.join("legacy-chat");
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("ledger.sqlite");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("PRAGMA journal_mode = WAL").unwrap();
+        create_legacy_schema(&db).unwrap();
+        db.execute(
+            "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+             VALUES ('legacy-view', 'current', '2026-12-01T00:00:00.000Z', 1)",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO transcript_rows(view_id, ordinal, kind, at, client_message_id, payload_json)
+             VALUES ('legacy-view', 1, 'notice', '2026-12-01T00:00:00.000Z', NULL, ?)",
+            params![r#"{"providerMeta":null,"value":{"detail":{},"message":"synthetic"}}"#],
+        )
+        .unwrap();
+        db.close().unwrap();
+        path
+    }
+
+    #[tokio::test]
+    async fn ledger_retirement_closes_an_attached_migration_on_finish_and_on_drop() {
+        LocalSet::new()
+            .run_until(async {
+                for dropped in [false, true] {
+                    let root = tempfile::tempdir().unwrap();
+                    let lease = Rc::new(
+                        acquire_controller_lease(
+                            root.path(),
+                            &root.path().join("workspace"),
+                            Rc::new(|_| {}),
+                        )
+                        .await
+                        .unwrap(),
+                    );
+                    let ledgers = root.path().join("ledgers");
+                    std::fs::create_dir_all(&ledgers).unwrap();
+                    let legacy = write_legacy(&ledgers);
+                    let bytes = std::fs::read(&legacy).unwrap();
+                    let store = Rc::new(
+                        TranscriptLedgerStore::new_managed(
+                            ledgers.to_str().unwrap(),
+                            Default::default(),
+                        )
+                        .unwrap(),
+                    );
+                    store.register_chat_key("legacy-chat").unwrap();
+                    let service = Rc::new(TranscriptLedgerService::new(
+                        store.clone(),
+                        Default::default(),
+                    ));
+                    let retirement = LedgerRetirement::new(service, lease.clone(), None);
+                    let migration = LedgerMigration::start(
+                        &store,
+                        Default::default(),
+                        LedgerMigrationOptions {
+                            startup_delay: Duration::from_millis(300),
+                            ..Default::default()
+                        },
+                    );
+                    retirement.attach_migration(migration.clone());
+                    if dropped {
+                        drop(retirement);
+                    } else {
+                        retirement.finish().await.unwrap();
+                    }
+                    tokio::time::timeout(Duration::from_secs(10), async {
+                        while !migration.is_closed() || migration.is_worker_running() {
+                            tokio::time::sleep(Duration::from_millis(5)).await;
+                        }
+                    })
+                    .await
+                    .unwrap();
+                    tokio::time::sleep(Duration::from_millis(600)).await;
+                    assert_eq!(std::fs::read(&legacy).unwrap(), bytes, "dropped: {dropped}");
+                    assert!(!legacy.with_file_name("ledger-v4.sqlite").exists());
+                    assert_eq!(migration.worker_starts(), 0);
+                    drop(store);
+                    if let Ok(lease) = Rc::try_unwrap(lease) {
+                        lease.release().await.unwrap();
+                    }
+                }
+            })
+            .await;
+    }
+}
