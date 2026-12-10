@@ -359,7 +359,10 @@ fn encode_response(
         let mut metrics = metrics.borrow_mut();
         metrics.file_count = Some(Number(files.len() as f64));
         metrics.row_count = Some(Number(
-            files.values().map(|body| body.rendered_row_count.0).sum(),
+            files
+                .values()
+                .map(|body| body.rendered_row_count.as_f64())
+                .sum(),
         ));
     }
     Ok(Response::Ready {

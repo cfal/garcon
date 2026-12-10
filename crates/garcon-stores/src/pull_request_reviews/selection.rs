@@ -71,7 +71,7 @@ fn filter_reason(
     }
     if filters
         .max_changed_lines
-        .is_some_and(|max| pull.additions.0 + pull.deletions.0 > max as f64)
+        .is_some_and(|max| pull.additions.saturating_add(pull.deletions).get() > max)
     {
         return Some(TooLarge);
     }

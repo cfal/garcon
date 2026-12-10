@@ -7,6 +7,7 @@ use garcon_contract::git::{
     GitReviewMode,
 };
 use garcon_contract::git_diagnostics::{GitReviewRouteMetrics, GitReviewRoutePhaseName as Phase};
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Number, number_to_string, path::native};
 use indexmap::IndexMap;
@@ -34,7 +35,7 @@ use super::temporary_index::TemporaryGitIndexEnvironment;
 use super::types::{GitCommandOptions, GitCommandTrace};
 use super::untracked_patch::load_untracked_patches;
 
-const TARGET_BATCH_ESTIMATED_ROWS: f64 = 20_000.0;
+const TARGET_BATCH_ESTIMATED_ROWS: u64 = 20_000;
 const MAX_BATCH_STDOUT_BYTES: usize = GIT_REVIEW_DOCUMENT_LIMITS.max_loaded_patch_bytes + 2_000_000;
 
 #[derive(Debug, Default, Serialize)]
@@ -54,15 +55,15 @@ pub struct GitReviewDiffBatchResult {
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitReviewLoadedBodyTotals {
-    pub loaded_rows: Number,
-    pub loaded_bytes: Number,
+    pub loaded_rows: JsSafeU64,
+    pub loaded_bytes: JsSafeU64,
 }
 
 impl Default for GitReviewLoadedBodyTotals {
     fn default() -> Self {
         Self {
-            loaded_rows: Number(0.0),
-            loaded_bytes: Number(0.0),
+            loaded_rows: JsSafeU64::ZERO,
+            loaded_bytes: JsSafeU64::ZERO,
         }
     }
 }
@@ -77,19 +78,18 @@ pub fn plan_review_diff_batches<'a>(
 ) -> Vec<Vec<&'a RegisteredGitReviewFile>> {
     let mut batches = Vec::new();
     let mut current = Vec::new();
-    let mut current_rows = 0.0;
+    let mut current_rows = JsSafeU64::ZERO;
     for file in files {
-        let estimated = file.estimated_rows.0;
-        let rows = if estimated < 1.0 { 1.0 } else { estimated };
+        let rows = file.estimated_rows.max(JsSafeU64::ONE);
         if !current.is_empty()
             && (current.len() >= GIT_REVIEW_DOCUMENT_LIMITS.max_body_batch_files
-                || current_rows + rows > TARGET_BATCH_ESTIMATED_ROWS)
+                || current_rows.saturating_add(rows).get() > TARGET_BATCH_ESTIMATED_ROWS)
         {
             batches.push(std::mem::take(&mut current));
-            current_rows = 0.0;
+            current_rows = JsSafeU64::ZERO;
         }
         current.push(file);
-        current_rows += rows;
+        current_rows = current_rows.saturating_add(rows);
     }
     if !current.is_empty() {
         batches.push(current);
@@ -577,8 +577,8 @@ pub fn loaded_git_review_body_totals<'a>(
         .into_iter()
         .filter(|body| body.body_state == GitReviewBodyState::Loaded)
     {
-        totals.loaded_rows.0 += body.rendered_row_count.0;
-        totals.loaded_bytes.0 += body.patch_bytes.0;
+        totals.loaded_rows = totals.loaded_rows.saturating_add(body.rendered_row_count);
+        totals.loaded_bytes = totals.loaded_bytes.saturating_add(body.patch_bytes);
     }
     totals
 }
@@ -661,9 +661,12 @@ fn english_grouped_number(number: f64) -> String {
 impl ResponseBudget {
     fn new(totals: GitReviewLoadedBodyTotals) -> Self {
         Self {
-            exhausted: totals.loaded_rows.0 >= GIT_REVIEW_DOCUMENT_LIMITS.max_loaded_rows as f64
-                || totals.loaded_bytes.0
-                    >= GIT_REVIEW_DOCUMENT_LIMITS.max_loaded_patch_bytes as f64,
+            exhausted: totals.loaded_rows
+                >= JsSafeU64::saturating_from_usize(GIT_REVIEW_DOCUMENT_LIMITS.max_loaded_rows)
+                || totals.loaded_bytes
+                    >= JsSafeU64::saturating_from_usize(
+                        GIT_REVIEW_DOCUMENT_LIMITS.max_loaded_patch_bytes,
+                    ),
             totals,
         }
     }
@@ -679,11 +682,20 @@ impl ResponseBudget {
         } else if body.body_state != GitReviewBodyState::Loaded {
             bodies.push(body);
         } else {
-            let rows = self.totals.loaded_rows.0 + body.rendered_row_count.0;
-            let bytes = self.totals.loaded_bytes.0 + body.patch_bytes.0;
-            let reason = if rows > GIT_REVIEW_DOCUMENT_LIMITS.max_loaded_rows as f64 {
+            let rows = self
+                .totals
+                .loaded_rows
+                .saturating_add(body.rendered_row_count);
+            let bytes = self.totals.loaded_bytes.saturating_add(body.patch_bytes);
+            let reason = if rows
+                > JsSafeU64::saturating_from_usize(GIT_REVIEW_DOCUMENT_LIMITS.max_loaded_rows)
+            {
                 Some(CollectionTooManyRows)
-            } else if bytes > GIT_REVIEW_DOCUMENT_LIMITS.max_loaded_patch_bytes as f64 {
+            } else if bytes
+                > JsSafeU64::saturating_from_usize(
+                    GIT_REVIEW_DOCUMENT_LIMITS.max_loaded_patch_bytes,
+                )
+            {
                 Some(CollectionTooManyBytes)
             } else {
                 None
@@ -694,8 +706,8 @@ impl ResponseBudget {
             } else {
                 bodies.push(body);
                 self.totals = GitReviewLoadedBodyTotals {
-                    loaded_rows: Number(rows),
-                    loaded_bytes: Number(bytes),
+                    loaded_rows: rows,
+                    loaded_bytes: bytes,
                 };
             }
         }
@@ -709,16 +721,18 @@ impl ResponseBudget {
     ) -> GitReviewFilePatchBody {
         use GitReviewLimitReason::{CollectionTooManyBytes, CollectionTooManyRows};
         let reason = reason.unwrap_or(
-            if self.totals.loaded_rows.0 >= GIT_REVIEW_DOCUMENT_LIMITS.max_loaded_rows as f64 {
+            if self.totals.loaded_rows
+                >= JsSafeU64::saturating_from_usize(GIT_REVIEW_DOCUMENT_LIMITS.max_loaded_rows)
+            {
                 CollectionTooManyRows
             } else {
                 CollectionTooManyBytes
             },
         );
         let (amount, unit) = if reason == CollectionTooManyRows {
-            (self.totals.loaded_rows.0, "rendered rows")
+            (self.totals.loaded_rows.as_f64(), "rendered rows")
         } else {
-            (self.totals.loaded_bytes.0, "patch bytes")
+            (self.totals.loaded_bytes.as_f64(), "patch bytes")
         };
         limited_patch_file_body(
             path,

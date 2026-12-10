@@ -396,7 +396,7 @@ async fn compares_resolved_revisions_and_lazily_loads_bodies() {
         assert_eq!(summary.body_state, GitReviewBodyState::Unloaded);
         let body = fixture.body(&snapshot.document_id, "a.txt").await;
         assert_eq!(body.body_fingerprint, summary.body_fingerprint);
-        assert!(body.rendered_row_count.0 > 0.0 && body.patch_bytes.0 > 0.0);
+        assert!(body.rendered_row_count.get() > 0 && body.patch_bytes.get() > 0);
         assert!(body.patch.unwrap().contains("+two"));
     }).await;
 }

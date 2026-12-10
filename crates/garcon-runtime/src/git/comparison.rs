@@ -12,7 +12,7 @@ use garcon_contract::git::{
 use garcon_contract::git_diagnostics::GitReviewRoutePhaseName as Phase;
 use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::{Number, collation::Collation, trim};
+use garcon_js::{collation::Collation, trim};
 use indexmap::{IndexMap, IndexSet};
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
@@ -192,8 +192,8 @@ impl ComparedFiles {
         (visible < total).then(|| GitReviewCollectionLimit {
             reason: GitReviewLimitReason::CollectionTooManyFiles,
             message: format!("Showing {visible} of {total} changed files."),
-            visible_files: Number(visible as f64),
-            total_files_known: Number(total as f64),
+            visible_files: JsSafeU64::saturating_from_usize(visible),
+            total_files_known: JsSafeU64::saturating_from_usize(total),
         })
     }
 }
@@ -248,11 +248,13 @@ async fn summarize_files(
         let additions = untracked.map_or(file.additions, |file| {
             JsSafeU64::saturating_from_usize(file.additions)
         });
-        let estimated = additions.as_f64() + file.deletions.as_f64() + 1.0;
-        let estimated_rows = if estimated < 1.0 { 1.0 } else { estimated };
+        let estimated_rows = additions
+            .saturating_add(file.deletions)
+            .saturating_add(JsSafeU64::ONE);
         let file_too_many_bytes = untracked.is_some_and(|file| file.is_too_large);
-        let too_large =
-            !binary && (file_too_many_bytes || estimated_rows > LIMITS.max_file_rows as f64);
+        let too_large = !binary
+            && (file_too_many_bytes
+                || estimated_rows > JsSafeU64::saturating_from_usize(LIMITS.max_file_rows));
         let unsupported = untracked.is_some_and(|file| file.unsupported);
         let category = category_for_path(&file.path);
         let limit = if conflicted {
@@ -316,7 +318,7 @@ async fn summarize_files(
             additions,
             deletions: file.deletions,
             stats_known: untracked.filter(|file| !file.stats_known).map(|_| false),
-            estimated_rows: Number(estimated_rows),
+            estimated_rows,
             body_state: if binary {
                 GitReviewBodyState::Binary
             } else if limited {

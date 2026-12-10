@@ -8,6 +8,7 @@ use garcon_contract::git::{
     GitReviewCollectionLimit, GitReviewLimitReason,
 };
 use garcon_contract::git_diagnostics::{GitReviewRouteMetrics, GitReviewRoutePhaseName};
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Number, trim, trim_end, utf16};
 use sha2::{Digest, Sha256};
@@ -252,8 +253,13 @@ fn summarize_commit_files(
             } else {
                 category_for_path(&file.path)
             };
-            let rows = (file.additions.as_f64() + file.deletions.as_f64() + 1.0).max(1.0);
-            let is_too_large = !is_binary && rows > GIT_REVIEW_DOCUMENT_LIMITS.max_file_rows as f64;
+            let rows = file
+                .additions
+                .saturating_add(file.deletions)
+                .saturating_add(JsSafeU64::ONE);
+            let is_too_large = !is_binary
+                && rows
+                    > JsSafeU64::saturating_from_usize(GIT_REVIEW_DOCUMENT_LIMITS.max_file_rows);
             let (body_state, limit_reason, limit_message) = if is_binary {
                 (
                     GitReviewBodyState::Binary,
@@ -285,7 +291,7 @@ fn summarize_commit_files(
                 additions: file.additions,
                 deletions: file.deletions,
                 stats_known: None,
-                estimated_rows: Number(rows),
+                estimated_rows: rows,
                 body_state,
                 body_fingerprint: String::new(),
                 is_generated: category == GitFileReviewCategory::Generated,
@@ -447,8 +453,8 @@ pub async fn get_commit_snapshot(
             collection_limit: (total > visible).then(|| GitReviewCollectionLimit {
                 reason: GitReviewLimitReason::CollectionTooManyFiles,
                 message: format!("Showing {visible} of {total} changed files."),
-                visible_files: Number(visible as f64),
-                total_files_known: Number(total as f64),
+                visible_files: JsSafeU64::saturating_from_usize(visible),
+                total_files_known: JsSafeU64::saturating_from_usize(total),
             }),
             first_body_candidates,
         },

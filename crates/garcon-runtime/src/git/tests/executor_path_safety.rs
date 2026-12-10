@@ -15,7 +15,7 @@ use garcon_contract::{
     },
 };
 use garcon_interface::{git::ExecutionGitService, resources::ExecutorResult};
-use garcon_js::{Number, OptionalNullable};
+use garcon_js::OptionalNullable;
 use indexmap::IndexMap;
 use tokio::{fs, task::LocalSet};
 
@@ -509,7 +509,7 @@ async fn content_and_metadata_sinks_reject_outside_parents_before_accessing_the_
                                 category: GitFileReviewCategory::Normal,
                                 additions: JsSafeU64::new(1).unwrap(),
                                 deletions: JsSafeU64::ZERO,
-                                estimated_rows: Number(2.0),
+                                estimated_rows: JsSafeU64::new(2).unwrap(),
                                 body_state: GitReviewBodyState::Unloaded,
                                 body_fingerprint: "test".into(),
                                 is_binary: false,

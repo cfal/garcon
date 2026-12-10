@@ -14,7 +14,6 @@ use garcon_contract::git::{
 use garcon_contract::git_execution::{GIT_MAX_RESULT_BYTES, GitExecutorScope};
 use garcon_contract::git_result_validation::validate_git_result;
 use garcon_contract::js_safe_u64::JsSafeU64;
-use garcon_js::Number;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::process::Command;
@@ -81,7 +80,7 @@ fn review_file(
     path: &str,
     status: GitCommitFileStatus,
     raw_status: &str,
-    rows: f64,
+    rows: u64,
 ) -> RegisteredGitReviewFile {
     RegisteredGitReviewFile {
         path: path.into(),
@@ -93,7 +92,7 @@ fn review_file(
         category: GitFileReviewCategory::Normal,
         additions: JsSafeU64::new(1).unwrap(),
         deletions: JsSafeU64::new(1).unwrap(),
-        estimated_rows: Number(rows),
+        estimated_rows: JsSafeU64::new(rows).unwrap(),
         body_state: GitReviewBodyState::Unloaded,
         body_fingerprint: format!("fingerprint:{path}"),
         is_binary: false,
@@ -106,8 +105,8 @@ fn review_file(
 #[test]
 fn splits_batches_by_estimated_rows() {
     let files = [
-        review_file("large.ts", GitCommitFileStatus::Modified, "M", 20_000.0),
-        review_file("next.ts", GitCommitFileStatus::Modified, "M", 1.0),
+        review_file("large.ts", GitCommitFileStatus::Modified, "M", 20_000),
+        review_file("next.ts", GitCommitFileStatus::Modified, "M", 1),
     ];
     let batches: Vec<Vec<_>> = plan_review_diff_batches(&files)
         .iter()
@@ -154,7 +153,7 @@ async fn bounds_individual_encoded_bodies_without_shrinking_the_document_budget(
                     },
                     files: names
                         .iter()
-                        .map(|name| review_file(name, GitCommitFileStatus::Modified, "M", 3.0))
+                        .map(|name| review_file(name, GitCommitFileStatus::Modified, "M", 3))
                         .collect(),
                 };
                 let registry = GitReviewDocumentRegistry::new(Default::default());
@@ -178,7 +177,10 @@ async fn bounds_individual_encoded_bodies_without_shrinking_the_document_budget(
                 assert_eq!(bodies.len(), 2);
                 if character == 'x' {
                     assert!(
-                        bodies.iter().map(|body| body.patch_bytes.0).sum::<f64>()
+                        bodies
+                            .iter()
+                            .map(|body| body.patch_bytes.as_f64())
+                            .sum::<f64>()
                             > GIT_MAX_RESULT_BYTES as f64
                     );
                 }
@@ -259,16 +261,16 @@ async fn loads_multiple_revision_files_with_one_git_diff_process() {
         repo.run(&["commit", "-m", "change"]).await;
         let target = repo.run(&["rev-parse", "HEAD"]).await.trim().to_owned();
         let path = repo.path().to_str().unwrap();
-        let mut rename = review_file("renamed.txt", GitCommitFileStatus::Renamed, "R100", 3.0);
+        let mut rename = review_file("renamed.txt", GitCommitFileStatus::Renamed, "R100", 3);
         rename.original_path = Some("space name.txt".into());
         let registration = Registration {
             project_path: path, repo_root: path, source_cache_key: "review:oracle", context: 3,
             source: GitReviewDocumentSource::ComparisonRevisions { effective_from_hash: before, to_hash: target },
             files: vec![
-                review_file("a.txt", GitCommitFileStatus::Modified, "M", 3.0),
-                review_file("2", GitCommitFileStatus::Modified, "M", 3.0),
+                review_file("a.txt", GitCommitFileStatus::Modified, "M", 3),
+                review_file("2", GitCommitFileStatus::Modified, "M", 3),
                 rename,
-                review_file("missing.txt", GitCommitFileStatus::Added, "?", 3.0),
+                review_file("missing.txt", GitCommitFileStatus::Added, "?", 3),
             ],
         };
         let registry = Rc::new(GitReviewDocumentRegistry::new(Default::default()));
@@ -338,7 +340,7 @@ async fn stops_later_git_batches_after_the_response_reaches_the_aggregate_row_bu
         let registration = Registration {
             project_path: path, repo_root: path, source_cache_key: "review:budget", context: 3,
             source: GitReviewDocumentSource::ComparisonRevisions { effective_from_hash: base, to_hash: target },
-            files: paths.iter().map(|path| review_file(path, GitCommitFileStatus::Modified, "M", 34_000.0)).collect(),
+            files: paths.iter().map(|path| review_file(path, GitCommitFileStatus::Modified, "M", 34_000)).collect(),
         };
         let registry = Rc::new(GitReviewDocumentRegistry::new(Default::default()));
         let document = registration.register(&registry);
@@ -391,7 +393,7 @@ async fn keeps_staged_bodies_valid_across_worktree_only_edits() {
             .await
             .unwrap();
             let registry = Rc::new(GitReviewDocumentRegistry::new(Default::default()));
-            let mut file = review_file("a.txt", GitCommitFileStatus::Modified, "M", 3.0);
+            let mut file = review_file("a.txt", GitCommitFileStatus::Modified, "M", 3);
             file.change = RegisteredGitReviewChange::Workbench {
                 index_status: "M".into(),
                 work_tree_status: " ".into(),
@@ -488,7 +490,7 @@ async fn loads_an_untracked_group_with_one_scratch_index_while_preserving_attrib
                 },
                 files: names
                     .iter()
-                    .map(|path| review_file(path, GitCommitFileStatus::Added, "?", 2.0))
+                    .map(|path| review_file(path, GitCommitFileStatus::Added, "?", 2))
                     .collect(),
             };
             let registry = GitReviewDocumentRegistry::new(Default::default());
@@ -583,7 +585,7 @@ async fn isolates_a_failed_untracked_path_and_cleans_every_scratch_index() {
                 },
                 files: paths
                     .iter()
-                    .map(|path| review_file(path, GitCommitFileStatus::Added, "?", 2.0))
+                    .map(|path| review_file(path, GitCommitFileStatus::Added, "?", 2))
                     .collect(),
             };
             let registry = GitReviewDocumentRegistry::new(Default::default());

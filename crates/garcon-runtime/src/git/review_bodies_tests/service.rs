@@ -497,12 +497,7 @@ async fn retries_transient_body_errors_instead_of_caching_them() {
                     effective_from_hash: "base".into(),
                     to_hash: "target".into(),
                 },
-                files: vec![review_file(
-                    "retry.txt",
-                    GitCommitFileStatus::Added,
-                    "?",
-                    2.0,
-                )],
+                files: vec![review_file("retry.txt", GitCommitFileStatus::Added, "?", 2)],
             };
             let registry = Rc::new(GitReviewDocumentRegistry::default());
             let document = registration.register(&registry);

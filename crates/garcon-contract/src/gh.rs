@@ -3,6 +3,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 use crate::git::{GitCall, GitReviewFilePatchBody, GitReviewFileSummary};
+use crate::js_safe_u64::JsSafeU64;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -264,9 +265,9 @@ pub struct PullRequestSummary {
     pub author: String,
     pub head_ref_name: String,
     pub base_ref_name: String,
-    pub additions: Number,
-    pub deletions: Number,
-    pub changed_files: Number,
+    pub additions: JsSafeU64,
+    pub deletions: JsSafeU64,
+    pub changed_files: JsSafeU64,
     pub created_at: String,
     pub updated_at: String,
     pub url: String,
@@ -368,9 +369,9 @@ pub struct PullRequestDetail {
     pub author: String,
     pub head_ref_name: String,
     pub base_ref_name: String,
-    pub additions: Number,
-    pub deletions: Number,
-    pub changed_files: Number,
+    pub additions: JsSafeU64,
+    pub deletions: JsSafeU64,
+    pub changed_files: JsSafeU64,
     pub created_at: String,
     pub updated_at: String,
     pub url: String,
