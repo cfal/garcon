@@ -36,6 +36,14 @@ mod tests {
 
     use super::*;
     use crate::api_providers::endpoint_resolver::ModelSelectionErrorCode;
+    use crate::error::StoreError;
+
+    fn erased<E>(error: E) -> Box<dyn Error>
+    where
+        StoreError: From<E>,
+    {
+        StoreError::from(error).into()
+    }
 
     fn cause() -> Box<dyn Error> {
         Box::new(std::fs::read("/nonexistent-garcon-store-diagnostic").unwrap_err())
@@ -45,12 +53,12 @@ mod tests {
     fn every_store_diagnostic_error_keeps_its_name_and_code_once_erased() {
         let cases: Vec<(Box<dyn Error>, &str, Option<&str>)> = vec![
             (
-                Box::new(CanvasError::new("CANVAS_INVALID", "Invalid canvas ID", 400)),
+                erased(CanvasError::new("CANVAS_INVALID", "Invalid canvas ID", 400)),
                 "CanvasError",
                 Some("CANVAS_INVALID"),
             ),
             (
-                Box::new(ModelSelectionError::new(
+                erased(ModelSelectionError::new(
                     "No model",
                     ModelSelectionErrorCode::ModelNotFound,
                 )),
@@ -58,12 +66,12 @@ mod tests {
                 Some("MODEL_NOT_FOUND"),
             ),
             (
-                Box::new(PreambleCatalogCommittedUnknownError(cause())),
+                erased(PreambleCatalogCommittedUnknownError(cause())),
                 "PreambleCatalogCommittedUnknownError",
                 None,
             ),
             (
-                Box::new(PreambleDomainError::new(
+                erased(PreambleDomainError::new(
                     PreambleErrorCode::VALIDATION_FAILED,
                     "Invalid",
                     400,
@@ -72,7 +80,7 @@ mod tests {
                 Some("PREAMBLE_VALIDATION_FAILED"),
             ),
             (
-                Box::new(ScheduledPromptDomainError::new(
+                erased(ScheduledPromptDomainError::new(
                     "SCHEDULED_PROMPT_NOT_FOUND",
                     "Missing",
                     404,
@@ -81,12 +89,12 @@ mod tests {
                 Some("SCHEDULED_PROMPT_NOT_FOUND"),
             ),
             (
-                Box::new(SnippetCatalogCommittedUnknownError(cause())),
+                erased(SnippetCatalogCommittedUnknownError(cause())),
                 "SnippetCatalogCommittedUnknownError",
                 None,
             ),
             (
-                Box::new(SnippetDomainError::new(
+                erased(SnippetDomainError::new(
                     SnippetErrorCode::VALIDATION_FAILED,
                     "Invalid",
                     400,

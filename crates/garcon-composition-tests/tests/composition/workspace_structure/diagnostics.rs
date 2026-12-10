@@ -6,16 +6,25 @@ use syn::visit::Visit;
 use super::crates_root;
 use super::panic_sites::{crate_panic_sites, item_attrs, shipping_crate_roots, test_code};
 
-const RESOLVERS: [(&str, &str, &str); 4] = [
-    ("garcon-base", "garcon-base", "error_metadata"),
+const RESOLVERS: [(&str, &str, &[&str]); 3] = [
+    (
+        "garcon-base",
+        "error_metadata",
+        &["garcon-base", "garcon-interface"],
+    ),
     (
         "garcon-execution",
-        "garcon-execution",
         "execution_diagnostic",
+        &["garcon-execution"],
     ),
-    ("garcon-interface", "garcon-base", "error_metadata"),
-    ("garcon-stores", "garcon-stores", "store_diagnostic"),
+    ("garcon-stores", "store_diagnostic", &["garcon-stores"]),
 ];
+
+const COMPOSITIONS: [(&str, &str, &[&str]); 1] = [(
+    "garcon-execution",
+    "execution_error_input",
+    &["execution_diagnostic", "store_diagnostic"],
+)];
 
 type ResolverTable = (
     &'static str,
@@ -169,12 +178,12 @@ impl<'ast> Visit<'ast> for DiagnosticImpls {
 }
 
 #[derive(Default)]
-struct ResolverFunctions<'a> {
+struct NamedFunctions<'a> {
     function: &'a str,
     found: Vec<syn::ItemFn>,
 }
 
-impl<'ast> Visit<'ast> for ResolverFunctions<'_> {
+impl<'ast> Visit<'ast> for NamedFunctions<'_> {
     fn visit_item(&mut self, item: &'ast syn::Item) {
         if !test_code(item_attrs(item)) {
             syn::visit::visit_item(self, item);
@@ -237,24 +246,29 @@ fn returns_diagnostic(function: &syn::ItemFn) -> bool {
     idents.0.contains("DiagnosticError")
 }
 
-fn resolved_by(files: &[syn::File], function: &str) -> Result<BTreeSet<String>, String> {
-    let mut resolvers = ResolverFunctions {
+fn unique_function(files: &[syn::File], function: &str) -> Result<syn::ItemFn, String> {
+    let mut functions = NamedFunctions {
         function,
         found: Vec::new(),
     };
-    files.iter().for_each(|file| resolvers.visit_file(file));
-    let [resolver] = resolvers.found.as_slice() else {
-        return Err(format!(
-            "{} production functions are named {function}; the resolver must be unique",
-            resolvers.found.len()
-        ));
-    };
+    files.iter().for_each(|file| functions.visit_file(file));
+    match functions.found.as_slice() {
+        [found] => Ok(found.clone()),
+        found => Err(format!(
+            "{} production functions are named {function}; it must be unique",
+            found.len()
+        )),
+    }
+}
+
+fn resolved_by(files: &[syn::File], function: &str) -> Result<BTreeSet<String>, String> {
+    let resolver = unique_function(files, function)?;
     let mut uses = MacroUses::default();
     uses.visit_block(&resolver.block);
     let delegates = |idents: &[String]| {
         idents.iter().any(|ident| ident == "downcast_ref")
             && (idents.iter().any(|ident| ident == "diagnostic_metadata")
-                || returns_diagnostic(resolver))
+                || returns_diagnostic(&resolver))
     };
     let mut resolved = BTreeSet::new();
     for (name, tokens) in &uses.invocations {
@@ -278,6 +292,39 @@ fn resolved_by(files: &[syn::File], function: &str) -> Result<BTreeSet<String>, 
         }
     }
     Ok(resolved)
+}
+
+fn ownership_problems(
+    function: &str,
+    owned: &BTreeSet<String>,
+    resolved: &BTreeSet<String>,
+) -> Vec<String> {
+    let missing = owned
+        .difference(resolved)
+        .map(|ty| format!("{function} does not delegate {ty} to its DiagnosticError impl"));
+    let foreign = resolved
+        .difference(owned)
+        .map(|ty| format!("{function} resolves {ty}, which its crates do not own"));
+    missing.chain(foreign).collect()
+}
+
+fn called_by(files: &[syn::File], function: &str) -> Result<BTreeSet<String>, String> {
+    #[derive(Default)]
+    struct Calls(BTreeSet<String>);
+    impl<'ast> Visit<'ast> for Calls {
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            if let syn::Expr::Path(callee) = call.func.as_ref()
+                && let Some(segment) = callee.path.segments.last()
+            {
+                self.0.insert(segment.ident.to_string());
+            }
+            syn::visit::visit_expr_call(self, call);
+        }
+    }
+    let composer = unique_function(files, function)?;
+    let mut calls = Calls::default();
+    calls.visit_block(&composer.block);
+    Ok(calls.0)
 }
 
 fn table_idents(file: &syn::File, module: Option<&str>) -> BTreeSet<String> {
@@ -357,26 +404,36 @@ fn every_diagnostic_error_is_resolved_by_its_crate_or_explicitly_listed() {
         }
     }
 
-    for (owner, resolver_crate, function) in RESOLVERS {
-        let resolved = match resolved_by(&files[resolver_crate], function) {
-            Ok(resolved) => resolved,
-            Err(problem) => {
-                problems.push(format!("{resolver_crate}: {problem}"));
-                continue;
+    for (resolver_crate, function, owners) in RESOLVERS {
+        let mut owned = BTreeSet::new();
+        for owner in owners {
+            match implemented.remove(owner) {
+                Some(types) => owned.extend(types),
+                None => problems.push(format!(
+                    "{owner}: listed with a resolver but implements no DiagnosticError"
+                )),
             }
-        };
-        let Some(types) = implemented.remove(owner) else {
-            problems.push(format!(
-                "{owner}: listed with a resolver but implements no DiagnosticError"
-            ));
-            continue;
-        };
-        for implementor in types {
-            if !resolved.contains(&implementor) {
-                problems.push(format!(
-                    "{owner}: {resolver_crate}'s {function} does not delegate {implementor} to its DiagnosticError impl"
-                ));
-            }
+        }
+        match resolved_by(&files[resolver_crate], function) {
+            Ok(resolved) => problems.extend(
+                ownership_problems(function, &owned, &resolved)
+                    .into_iter()
+                    .map(|problem| format!("{resolver_crate}: {problem}")),
+            ),
+            Err(problem) => problems.push(format!("{resolver_crate}: {problem}")),
+        }
+    }
+    for (composer_crate, function, resolvers) in COMPOSITIONS {
+        match called_by(&files[composer_crate], function) {
+            Ok(called) => problems.extend(
+                resolvers
+                    .iter()
+                    .filter(|resolver| !called.contains(**resolver))
+                    .map(|resolver| {
+                        format!("{composer_crate}: {function} does not call {resolver}")
+                    }),
+            ),
+            Err(problem) => problems.push(format!("{composer_crate}: {problem}")),
         }
     }
     for (owner, types, reason) in EXEMPT {
@@ -445,6 +502,66 @@ fn the_resolver_check_counts_only_types_delegated_to_their_impl() {
     "#;
     let resolved = resolved_by(&[parse_source(source)], "error_metadata").unwrap();
     assert_eq!(resolved, listed(&["Delegated", "Qualified"]));
+}
+
+#[test]
+fn the_resolver_check_counts_types_only_when_the_resolver_returns_them_as_diagnostics() {
+    let resolver = r#"
+        fn resolve<'a>(error: &'a (dyn Error + 'static)) -> OUTPUT {
+            macro_rules! diagnostic {
+                ($($ty:ty),*) => {
+                    $(if let Some(error) = error.downcast_ref::<$ty>() {
+                        return Some(error);
+                    })*
+                };
+            }
+            diagnostic!(Returned, path::Qualified);
+            None
+        }
+    "#;
+    let returning = |output: &str| parse_source(&resolver.replace("OUTPUT", output));
+    let diagnostic = returning("Option<&'a dyn DiagnosticError>");
+    assert_eq!(
+        resolved_by(&[diagnostic], "resolve").unwrap(),
+        listed(&["Returned", "Qualified"])
+    );
+    let plain = returning("Option<&'a (dyn Error + 'static)>");
+    assert_eq!(resolved_by(&[plain], "resolve").unwrap(), listed(&[]));
+}
+
+#[test]
+fn the_ownership_check_refuses_missing_and_foreign_types() {
+    let problems = ownership_problems(
+        "resolve",
+        &listed(&["Missing", "Owned"]),
+        &listed(&["Foreign", "Owned"]),
+    );
+    assert_eq!(
+        problems,
+        [
+            "resolve does not delegate Missing to its DiagnosticError impl",
+            "resolve resolves Foreign, which its crates do not own",
+        ]
+    );
+}
+
+#[test]
+fn the_composition_check_counts_the_functions_the_composer_calls() {
+    let source = r#"
+        fn compose<'a>(error: &'a E) -> Input<'a> {
+            match first(error).or_else(|| path::second(error)) {
+                Some(found) => Input::Diagnostic(found),
+                None => Input::Error(error),
+            }
+        }
+    "#;
+    let called = called_by(&[parse_source(source)], "compose").unwrap();
+    assert!(
+        called.is_superset(&listed(&["first", "second"])),
+        "{called:?}"
+    );
+    assert!(!called.contains("or_else"));
+    assert!(called_by(&[parse_source(source)], "missing").is_err());
 }
 
 #[test]
