@@ -1065,10 +1065,11 @@ async fn does_not_dispatch_a_registered_occurrence_after_an_uncertain_schedule_m
     let occurrence = f.cron.at(FIRST);
 
     writer.0.set(Some(WriteFault::AfterRename));
-    let error = store
+    let error: Box<dyn std::error::Error> = store
         .remove(&created.scheduled_prompt.id, store.revision())
         .await
-        .unwrap_err();
+        .unwrap_err()
+        .into();
     assert!(
         error
             .downcast_ref::<ScheduledPromptWriteError>()

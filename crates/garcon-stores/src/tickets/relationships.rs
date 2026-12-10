@@ -25,18 +25,19 @@ pub(super) fn validate_ticket_parent(database: &Connection, ticket: &Ticket) -> 
             return Err(ticket_error(
                 ErrorCode::TICKET_RELATIONSHIP_CYCLE,
                 "Ticket parents must not form a cycle.",
-            ));
+            )
+            .into());
         }
         ancestor_depth += 1;
         if ancestor_depth > TICKET_LIMITS.ancestry {
-            return Err(too_deep());
+            return Err(too_deep().into());
         }
         parent_id = require_ticket(database, &id)?.parent_id;
     }
     let descendant_depth: i64 = database.prepare_cached("\n    WITH RECURSIVE descendants(number,depth) AS (\n      SELECT ?,0 UNION ALL\n      SELECT i.number,d.depth+1 FROM tickets i JOIN descendants d ON i.parent_number=d.number WHERE d.depth<=?\n    ) SELECT max(depth) AS depth FROM descendants\n  ")?
         .query_row(params![ticket.number as i64, TICKET_LIMITS.ancestry as i64], |row| row.get(0))?;
     if ancestor_depth as i64 + descendant_depth > TICKET_LIMITS.ancestry as i64 {
-        return Err(too_deep());
+        return Err(too_deep().into());
     }
     Ok(())
 }
@@ -51,7 +52,8 @@ pub(super) fn require_link_capacity(database: &Connection, source: u64, target: 
             return Err(ticket_error(
                 ErrorCode::TICKET_LIMIT_REACHED,
                 "A ticket can have at most 100 links.",
-            ));
+            )
+            .into());
         }
     }
     Ok(())
@@ -70,7 +72,8 @@ pub(super) fn require_no_blocking_cycle(
         return Err(ticket_error(
             ErrorCode::TICKET_RELATIONSHIP_CYCLE,
             "Blocking links must not form a cycle.",
-        ));
+        )
+        .into());
     }
     Ok(())
 }

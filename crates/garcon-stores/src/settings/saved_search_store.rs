@@ -1,4 +1,4 @@
-use std::{collections::HashMap, error::Error, rc::Rc};
+use std::{collections::HashMap, rc::Rc};
 
 use garcon_base::domain_error::DomainError;
 use garcon_contract::error_codes::ErrorCode;
@@ -9,8 +9,9 @@ use super::{
     order_helpers::{apply_window_reorder, validate_window_reorder},
     store::Mutation,
 };
+use crate::error::StoreResult;
 
-type Result<T> = std::result::Result<T, Box<dyn Error>>;
+type Result<T> = StoreResult<T>;
 
 #[derive(Default)]
 pub struct SavedSearchPatch {
@@ -289,7 +290,8 @@ mod tests {
                 };
                 store.add_saved_search(search.clone()).await.unwrap();
 
-                let error = store.add_saved_search(search).await.unwrap_err();
+                let error: Box<dyn std::error::Error> =
+                    store.add_saved_search(search).await.unwrap_err().into();
                 let domain = error.downcast_ref::<DomainError>().unwrap();
                 assert_eq!(
                     (domain.code.as_str(), domain.status),

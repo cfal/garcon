@@ -32,6 +32,7 @@ use super::{
     catalog_budget::composition_violation,
     errors::{PreambleDomainError, assert_catalog_composition},
 };
+use crate::error::StoreError;
 
 const FILE_VERSION: u8 = 2;
 
@@ -225,7 +226,7 @@ fn parse_retired(raw: &Value, preambles: &[Preamble]) -> Result<Vec<String>> {
 
 #[derive(Debug, thiserror::Error)]
 #[error("The preambles catalog was committed, but its durability could not be confirmed.")]
-pub struct PreambleCatalogCommittedUnknownError(#[source] Box<dyn Error>);
+pub struct PreambleCatalogCommittedUnknownError(#[source] pub(crate) Box<dyn Error>);
 
 impl DiagnosticError for PreambleCatalogCommittedUnknownError {
     fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
@@ -253,7 +254,7 @@ impl CatalogPolicy for PreamblePolicy {
         state.byte_payload()
     }
 
-    fn byte_limit() -> Option<(usize, fn() -> Box<dyn Error>)> {
+    fn byte_limit() -> Option<(usize, fn() -> StoreError)> {
         Some((PREAMBLES_FILE_MAX_BYTES, || {
             PreambleDomainError::new(
                 PreambleErrorCode::VALIDATION_FAILED,
@@ -264,7 +265,7 @@ impl CatalogPolicy for PreamblePolicy {
         }))
     }
 
-    fn unknown_durability_error() -> Box<dyn Error> {
+    fn unknown_durability_error() -> StoreError {
         PreambleDomainError::new(
             PreambleErrorCode::CATALOG_SAVE_UNKNOWN,
             "The preambles catalog has an unconfirmed save; restart the server before further catalog changes.",
@@ -273,7 +274,7 @@ impl CatalogPolicy for PreamblePolicy {
         .into()
     }
 
-    fn revision_conflict_error(_current: &Self::State) -> Box<dyn Error> {
+    fn revision_conflict_error(_current: &Self::State) -> StoreError {
         let mut error = PreambleDomainError::new(
             PreambleErrorCode::REVISION_CONFLICT,
             "Preambles changed in another client; refresh and try again",
@@ -283,7 +284,7 @@ impl CatalogPolicy for PreamblePolicy {
         error.into()
     }
 
-    fn revision_exhausted_error() -> Box<dyn Error> {
+    fn revision_exhausted_error() -> StoreError {
         PreambleDomainError::new(
             PreambleErrorCode::REVISION_EXHAUSTED,
             "Preamble revision limit reached",
@@ -292,7 +293,7 @@ impl CatalogPolicy for PreamblePolicy {
         .into()
     }
 
-    fn committed_unknown_error(cause: Box<dyn Error>) -> Box<dyn Error> {
+    fn committed_unknown_error(cause: Box<dyn Error>) -> StoreError {
         PreambleCatalogCommittedUnknownError(cause).into()
     }
 }
@@ -578,6 +579,7 @@ impl PreambleStore {
                     retain
                         .map(|retain| retain(&draft.executor_ids(), &before.executor_ids()))
                         .transpose()
+                        .map_err(StoreError::from)
                 },
             )
             .await?;

@@ -22,7 +22,8 @@ fn snippet(id: &str, short_name: &str) -> Snippet {
     }
 }
 
-fn code(error: Box<dyn Error>) -> SnippetErrorCode {
+fn code(error: impl Into<Box<dyn Error>>) -> SnippetErrorCode {
+    let error: Box<dyn Error> = error.into();
     error.downcast_ref::<SnippetDomainError>().unwrap().code
 }
 
@@ -228,12 +229,13 @@ async fn revision_conflicts_precede_name_checks_and_rejected_writes_leave_disk_a
                 .unwrap();
             let bytes = fs::read(&path).await.unwrap();
             let first = store.get_by_short_name("catalog").unwrap();
-            let error = store
+            let error: Box<dyn std::error::Error> = store
                 .create(snippet("second", "catalog"), 0, || {
                     panic!("do not check name for stale requests")
                 })
                 .await
-                .unwrap_err();
+                .unwrap_err()
+                .into();
             assert_eq!(
                 error.downcast_ref::<SnippetDomainError>().unwrap().code,
                 SnippetErrorCode::REVISION_CONFLICT
@@ -409,7 +411,8 @@ async fn persists_sorted_mutations_private_permissions_and_revision_conflicts() 
                 )
                 .await
                 .unwrap();
-            let failure = store.remove(a.id.clone(), 2).await.unwrap_err();
+            let failure: Box<dyn std::error::Error> =
+                store.remove(a.id.clone(), 2).await.unwrap_err().into();
             let failure = failure.downcast_ref::<SnippetDomainError>().unwrap();
             assert_eq!(
                 (failure.code, failure.status, failure.retryable),
@@ -571,10 +574,12 @@ async fn keeps_version_one_intact_when_its_migration_write_fails() {
     ));
     fs::create_dir(&blocked).await.unwrap();
     let writer = Rc::new(JsonFileStore::new(garcon_js::SystemClock, id));
-    let error = SnippetStore::open_with_writer(root.path().to_str().unwrap(), writer)
-        .await
-        .err()
-        .expect("blocked migration must fail");
+    let error: Box<dyn std::error::Error> =
+        SnippetStore::open_with_writer(root.path().to_str().unwrap(), writer)
+            .await
+            .err()
+            .expect("blocked migration must fail")
+            .into();
     assert!(matches!(
         error.downcast_ref::<WriteFileError>(),
         Some(WriteFileError::Io(_))
@@ -668,10 +673,11 @@ async fn rejects_a_mutation_before_a_safe_revision_would_overflow() {
             )
             .await;
             let store = open(root.path()).await.unwrap();
-            let error = store
+            let error: Box<dyn std::error::Error> = store
                 .create(plain_snippet("a", "a"), revision, || Ok(()))
                 .await
-                .unwrap_err();
+                .unwrap_err()
+                .into();
             let error = error.downcast_ref::<SnippetDomainError>().unwrap();
             assert_eq!(
                 (error.code, error.status, error.retryable),
@@ -699,7 +705,7 @@ async fn keeps_the_in_memory_snapshot_unchanged_when_an_atomic_write_fails() {
         let path = root.path().join("snippets.json");
         let store = open(root.path()).await.unwrap();
         fs::create_dir(&path).await.unwrap();
-        let error = store.create(plain_snippet("a", "a"), 0, || Ok(())).await.unwrap_err();
+        let error: Box<dyn std::error::Error> = store.create(plain_snippet("a", "a"), 0, || Ok(())).await.unwrap_err().into();
         assert!(matches!(error.downcast_ref::<WriteFileError>(), Some(WriteFileError::Atomic(error)) if !error.renamed));
         assert_eq!(store.snapshot(), SnippetsSnapshot { revision: 0, snippets: vec![] });
         assert!(path.is_dir());
@@ -731,7 +737,7 @@ async fn installs_the_candidate_and_fences_mutations_after_a_post_rename_failure
             candidate.definition.template = "Updated".into();
             candidate.updated_at = "2026-11-29T10:20:30.000Z".into();
             writer.finished.notify_one();
-            let error = store
+            let error: Box<dyn std::error::Error> = store
                 .update(
                     candidate.id.clone(),
                     candidate.definition.clone(),
@@ -740,7 +746,8 @@ async fn installs_the_candidate_and_fences_mutations_after_a_post_rename_failure
                     || Ok(()),
                 )
                 .await
-                .unwrap_err();
+                .unwrap_err()
+                .into();
             assert!(error.is::<SnippetCatalogCommittedUnknownError>());
             assert_eq!(
                 store.snapshot(),

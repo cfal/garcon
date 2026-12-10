@@ -107,13 +107,13 @@ impl PullRequestReviewRepositories {
     async fn require(&self, request: &PostAuthority, id: &str) -> ExecutorResult<StoredRepository> {
         let guard = self.reserve(request, NormalPayload::Small).await?;
         let id = id.to_owned();
-        guard
+        Ok(guard
             .read(move |store| {
                 store
                     .require_repository(&id)
                     .map(StoredRepository::from_repository)
             })?
-            .await
+            .await?)
     }
 
     async fn reserve(
@@ -250,9 +250,9 @@ impl PullRequestReviewRepositories {
         let permit = self.reserve(request, NormalPayload::Small).await?;
         let posting = self.0.poster.is_posting_repository(id);
         let id = id.to_owned();
-        permit
+        Ok(permit
             .read(move |store| store.require_no_unsettled_post(&id, posting))?
-            .await
+            .await?)
     }
 
     pub async fn remove(&self, request: &PostAuthority, id: &str) -> ExecutorResult<SnapshotRows> {

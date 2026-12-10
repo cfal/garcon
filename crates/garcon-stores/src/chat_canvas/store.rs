@@ -1,4 +1,4 @@
-use std::{error::Error, rc::Rc};
+use std::rc::Rc;
 
 use garcon_base::persistence::{DetachedWrites, Persistence};
 use garcon_base::{
@@ -21,9 +21,10 @@ use garcon_js::{
 use serde_json::Value;
 use tokio::fs;
 
+use crate::error::{StoreError, StoreResult};
 use crate::revisioned_catalog::MAX_REVISION;
 
-type Result<T> = std::result::Result<T, Box<dyn Error>>;
+type Result<T> = StoreResult<T>;
 
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
@@ -110,12 +111,8 @@ impl CanvasStore {
         for id in ids {
             match self.get_with(&id, &read).await {
                 Ok(canvas) => catalog.canvases.push(canvas_summary(&canvas)),
-                Err(error) if is_not_found(error.as_ref()) => continue,
-                Err(error)
-                    if error
-                        .downcast_ref::<CanvasError>()
-                        .is_some_and(|error| error.code == "CANVAS_CORRUPT") =>
-                {
+                Err(error) if is_not_found(&error) => continue,
+                Err(StoreError::Canvas(error)) if error.code == "CANVAS_CORRUPT" => {
                     catalog.unavailable_ids.push(id)
                 }
                 Err(error) => return Err(error),
@@ -193,7 +190,7 @@ impl CanvasStore {
                                         )
                                         .into());
                                     }
-                                    Err(error) if is_not_found(error.as_ref()) => {}
+                                    Err(error) if is_not_found(&error) => {}
                                     Err(error) => return Err(error),
                                 }
                                 let catalog = store.list().await?;
@@ -278,7 +275,7 @@ impl CanvasStore {
                     .run_exclusive(&store.lock, &key, || async {
                         let current = match store.get(&id).await {
                             Ok(current) => current,
-                            Err(error) if is_not_found(error.as_ref()) => {
+                            Err(error) if is_not_found(&error) => {
                                 if let Err(sync) = sync_directory(&store.directory).await
                                     && !has_node_error_code(ErrorInput::Error(&sync), "ENOENT")
                                 {
@@ -306,10 +303,8 @@ impl CanvasStore {
     }
 }
 
-fn is_not_found(error: &(dyn Error + 'static)) -> bool {
-    error
-        .downcast_ref::<CanvasError>()
-        .is_some_and(|error| error.status == 404)
+fn is_not_found(error: &StoreError) -> bool {
+    matches!(error, StoreError::Canvas(error) if error.status == 404)
 }
 
 fn unreadable_canvas() -> CanvasError {

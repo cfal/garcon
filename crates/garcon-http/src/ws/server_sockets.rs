@@ -720,10 +720,11 @@ mod tests {
         }
 
         async fn revoke(&self, claims: &VerifiedAuthClaims) -> Result<(), Box<dyn Error>> {
-            self.auth
+            Ok(self
+                .auth
                 .store
                 .revoke_session(&claims.identity.owner_key, &claims.identity.session_id)
-                .await
+                .await?)
         }
     }
 

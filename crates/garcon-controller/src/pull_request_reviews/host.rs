@@ -74,7 +74,7 @@ impl ReviewRepositoryHost for WorkspaceReviewHost {
         current: &[String],
     ) -> ExecutorResult<Option<ReferenceLease>> {
         self.providers.as_ref().map_or(Ok(None), |profiles| {
-            profiles.retain_references(next, current).map(Some)
+            Ok(profiles.retain_references(next, current).map(Some)?)
         })
     }
 }

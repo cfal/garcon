@@ -6,7 +6,7 @@ use garcon_js::{is_safe_integer, json};
 use serde_json::Value;
 
 type BoxError = Box<dyn Error>;
-type Result<T> = std::result::Result<T, BoxError>;
+type Result<T> = crate::error::StoreResult<T>;
 
 pub mod access;
 pub mod assignments;
@@ -18,13 +18,13 @@ pub mod store;
 #[cfg(test)]
 mod tests;
 
-type Listener = dyn Fn() -> Result<()>;
+type Listener = dyn Fn() -> std::result::Result<(), BoxError>;
 
 fn publish(listeners: &ListenerSet<Listener>) -> Result<()> {
-    listeners
+    Ok(listeners
         .snapshot()
         .into_iter()
-        .try_for_each(|listener| listener())
+        .try_for_each(|listener| listener())?)
 }
 
 fn revision(value: &Value) -> Option<i64> {

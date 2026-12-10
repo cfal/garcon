@@ -30,6 +30,7 @@ use super::startup_recents::{
     sanitize_recent_agent_settings,
 };
 use super::types::{ChatFolder, ProjectSettings, SavedChatSearch};
+use crate::error::{StoreError, StoreResult};
 
 type BoxError = Box<dyn Error>;
 type ChangeListener = dyn Fn(&SettingsChange) -> Result<(), BoxError>;
@@ -75,8 +76,10 @@ fn retain(
     port: Option<&RetainReferences>,
     next: &[String],
     previous: &[String],
-) -> Result<Option<ReferenceLease>, BoxError> {
-    port.map(|callback| callback(next, previous)).transpose()
+) -> StoreResult<Option<ReferenceLease>> {
+    port.map(|callback| callback(next, previous))
+        .transpose()
+        .map_err(StoreError::from)
 }
 
 impl SettingsStore {
@@ -84,10 +87,7 @@ impl SettingsStore {
         self.persistence.clone()
     }
 
-    pub async fn open(
-        workspace_dir: &str,
-        options: SettingsStoreOptions,
-    ) -> Result<Rc<Self>, BoxError> {
+    pub async fn open(workspace_dir: &str, options: SettingsStoreOptions) -> StoreResult<Rc<Self>> {
         Self::open_with_writer(workspace_dir, options, Rc::new(JsonFileStore::default())).await
     }
 
@@ -95,7 +95,7 @@ impl SettingsStore {
         workspace_dir: &str,
         options: SettingsStoreOptions,
         writer: Rc<dyn AtomicJsonWriter<ProjectSettings>>,
-    ) -> Result<Rc<Self>, BoxError> {
+    ) -> StoreResult<Rc<Self>> {
         tokio::fs::create_dir_all(workspace_dir).await?;
         let file_path = native::join(&[workspace_dir, "project-settings.json"]);
         let (settings, migrated) = read(&file_path).await?;
@@ -134,7 +134,7 @@ impl SettingsStore {
                 .any(|provider| provider == id)
     }
 
-    pub async fn reload(&self) -> Result<Rc<ProjectSettings>, BoxError> {
+    pub async fn reload(&self) -> StoreResult<Rc<ProjectSettings>> {
         self.persistence
             .run_exclusive(&self.write_lock, WRITE_LOCK, || async {
                 let (settings, migrated) = read(&self.file_path).await?;
@@ -150,13 +150,13 @@ impl SettingsStore {
             .await?
     }
 
-    pub async fn confirm_durability(&self) -> Result<(), BoxError> {
+    pub async fn confirm_durability(&self) -> StoreResult<()> {
         self.persistence
             .run_exclusive(&self.write_lock, WRITE_LOCK, || self.confirm_pending())
             .await?
     }
 
-    pub async fn confirm_archive_state(&self, chat_id: &str) -> Result<bool, BoxError> {
+    pub async fn confirm_archive_state(&self, chat_id: &str) -> StoreResult<bool> {
         self.persistence
             .run_exclusive(&self.write_lock, WRITE_LOCK, || async {
                 self.confirm_pending().await?;
@@ -169,7 +169,7 @@ impl SettingsStore {
             .await?
     }
 
-    pub async fn save_settings(&self, raw: &Value) -> Result<(), BoxError> {
+    pub async fn save_settings(&self, raw: &Value) -> StoreResult<()> {
         self.persistence
             .run_exclusive(&self.write_lock, WRITE_LOCK, || async {
                 self.confirm_pending().await?;
@@ -185,8 +185,8 @@ impl SettingsStore {
 
     pub(super) async fn mutate_detached<T: 'static>(
         self: &Rc<Self>,
-        change: impl FnOnce(&mut ProjectSettings) -> Result<Mutation<T>, BoxError> + 'static,
-    ) -> Result<T, BoxError> {
+        change: impl FnOnce(&mut ProjectSettings) -> StoreResult<Mutation<T>> + 'static,
+    ) -> StoreResult<T> {
         let store = self.clone();
         self.catalog_mutations
             .run_started(async move { store.mutate(change).await })
@@ -195,8 +195,8 @@ impl SettingsStore {
 
     pub(super) async fn mutate<T>(
         &self,
-        change: impl FnOnce(&mut ProjectSettings) -> Result<Mutation<T>, BoxError>,
-    ) -> Result<T, BoxError> {
+        change: impl FnOnce(&mut ProjectSettings) -> StoreResult<Mutation<T>>,
+    ) -> StoreResult<T> {
         self.persistence
             .run_exclusive(&self.write_lock, WRITE_LOCK, || async {
                 let confirmed = self.confirm_pending().await;
@@ -215,7 +215,7 @@ impl SettingsStore {
             .await?
     }
 
-    async fn confirm_pending(&self) -> Result<(), BoxError> {
+    async fn confirm_pending(&self) -> StoreResult<()> {
         if self.pending.borrow().is_none() {
             return Ok(());
         }
@@ -233,7 +233,7 @@ impl SettingsStore {
         &self,
         candidate: Rc<ProjectSettings>,
         notifications: Vec<SettingsChange>,
-    ) -> Result<(), BoxError> {
+    ) -> StoreResult<()> {
         let previous = self.snapshot();
         let _executors = retain(
             self.options.retain_executor_references.as_ref(),
@@ -256,7 +256,7 @@ impl SettingsStore {
                 pending.notifications.extend(notifications);
                 self.current.replace(candidate);
             }
-            return Err(error.cause);
+            return Err(error.cause.into());
         }
         self.current.replace(candidate);
         drop(providers);
@@ -267,7 +267,7 @@ impl SettingsStore {
         &self,
         candidate: &ProjectSettings,
         previous: &ProjectSettings,
-    ) -> Result<Option<ReferenceLease>, BoxError> {
+    ) -> StoreResult<Option<ReferenceLease>> {
         let mut existing = generation_references(previous, "apiProviderId");
         if let Some(pending) = self.pending.borrow().as_ref() {
             existing.extend(pending.providers.iter().cloned());
@@ -279,7 +279,7 @@ impl SettingsStore {
         )
     }
 
-    fn publish(&self, notifications: Vec<SettingsChange>) -> Result<(), BoxError> {
+    fn publish(&self, notifications: Vec<SettingsChange>) -> StoreResult<()> {
         let mut confirmed = self
             .pending
             .take()
@@ -302,7 +302,7 @@ fn generation_references(settings: &ProjectSettings, field: &str) -> Vec<String>
         .collect()
 }
 
-async fn read(file_path: &str) -> Result<(ProjectSettings, bool), BoxError> {
+async fn read(file_path: &str) -> StoreResult<(ProjectSettings, bool)> {
     Ok(JsonFileStore::default()
         .read_json_state_file(
             file_path,

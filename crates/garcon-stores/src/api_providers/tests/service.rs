@@ -80,14 +80,15 @@ async fn blocks_deletion_through_the_injected_reference_check() {
             let f = Fixture::new().await;
             let created = f.create(provider()).await;
             let target = created.id.clone();
-            let error = f
+            let error: Box<dyn std::error::Error> = f
                 .service
                 .delete(created.id.clone(), move |id| {
                     assert_eq!(id, target);
                     Ok(true)
                 })
                 .await
-                .unwrap_err();
+                .unwrap_err()
+                .into();
             assert_eq!(
                 as_domain_error(error.as_ref()).unwrap().code,
                 ErrorCode::API_PROVIDER_IN_USE

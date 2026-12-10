@@ -1,4 +1,4 @@
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+type Result<T> = crate::error::StoreResult<T>;
 
 pub mod errors;
 pub mod service;

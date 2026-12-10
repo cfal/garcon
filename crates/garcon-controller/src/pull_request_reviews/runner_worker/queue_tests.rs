@@ -9,7 +9,6 @@ use garcon_contract::{
     },
 };
 use garcon_http::routes::pull_request_reviews_worker::{PullRequestReviewRoutes, ReviewRequest};
-use garcon_interface::resources::ExecutorResult;
 use garcon_js::{
     Number,
     clock::{ManualClock, to_iso_string},
@@ -105,7 +104,9 @@ impl Queue {
 
     async fn read<T: Send + 'static>(
         &self,
-        job: impl FnOnce(&PullRequestReviewStore) -> ExecutorResult<T> + Send + 'static,
+        job: impl FnOnce(&PullRequestReviewStore) -> garcon_stores::error::StoreResult<T>
+        + Send
+        + 'static,
     ) -> T {
         self.store
             .db()
@@ -120,7 +121,9 @@ impl Queue {
 
     async fn write<T: Send + 'static>(
         &self,
-        job: impl FnOnce(&PullRequestReviewStore) -> ExecutorResult<T> + Send + 'static,
+        job: impl FnOnce(&PullRequestReviewStore) -> garcon_stores::error::StoreResult<T>
+        + Send
+        + 'static,
     ) -> T {
         self.store
             .db()

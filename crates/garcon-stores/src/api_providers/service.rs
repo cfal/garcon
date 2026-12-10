@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use garcon_base::domain_error::{DomainError, as_domain_error};
+use garcon_base::{domain_error::DomainError, json_file_store::WriteFileError};
 use garcon_contract::{
     agents::AgentModelOption,
     api_provider_templates::api_provider_template,
@@ -25,6 +25,7 @@ use super::store::{
     models, normalize_base_url, protocol, required_string, unsupported_template,
 };
 use super::{Result, js_truthy, renamed_write, revision};
+use crate::error::StoreError;
 
 pub enum PreparedDiscovery {
     Request(ApiProviderDiscoveryRequest),
@@ -50,7 +51,7 @@ impl ApiProviderService {
     pub fn get_catalog(&self, executor: &str) -> Result<Vec<ApiProviderCatalogEntry>> {
         match self.access.list(executor) {
             Ok(profiles) => Ok(profiles.iter().map(StoredApiProvider::redacted).collect()),
-            Err(error) if is_unavailable(error.as_ref()) => Ok(Vec::new()),
+            Err(error) if is_storage_unavailable(&error) => Ok(Vec::new()),
             Err(error) => Err(error),
         }
     }
@@ -183,7 +184,7 @@ impl ApiProviderService {
             .await;
         let (status, error) = match result {
             Ok(()) => (ApiProviderAssignmentStatus::Assigned, None),
-            Err(error) if renamed_write(error.as_ref()) || is_unavailable(error.as_ref()) => (
+            Err(error) if is_uncertain(&error) => (
                 ApiProviderAssignmentStatus::Unknown, Some("Profile saved, but executor access could not be confirmed. Reload after checking controller configuration.".into()),
             ),
             Err(_) => (ApiProviderAssignmentStatus::NotAssigned, Some("Profile saved, but executor access was not saved. Reload the profile or retry Save.".into())),
@@ -331,8 +332,49 @@ fn needs_key(action: &str) -> PreparedDiscovery {
     })
 }
 
-fn is_unavailable(error: &(dyn std::error::Error + 'static)) -> bool {
-    as_domain_error(error)
+fn is_uncertain(error: &StoreError) -> bool {
+    match error {
+        StoreError::Write(write) => {
+            matches!(write.as_ref(), WriteFileError::Atomic(atomic) if atomic.renamed)
+        }
+        StoreError::AtomicWrite(failure) => failure.renamed,
+        StoreError::Erased(cause) => renamed_write(cause.as_ref()) || is_storage_unavailable(error),
+        StoreError::Domain(_)
+        | StoreError::Ticket(_)
+        | StoreError::TicketValidation(_)
+        | StoreError::ChatBoard(_)
+        | StoreError::Snippet(_)
+        | StoreError::Preamble(_)
+        | StoreError::ScheduledPrompt(_)
+        | StoreError::Canvas(_)
+        | StoreError::ModelSelection(_)
+        | StoreError::AgentCall(_)
+        | StoreError::AuthValidation(_)
+        | StoreError::AuthSnapshotChanged(_)
+        | StoreError::ExecutorConfigUpgrade(_)
+        | StoreError::InvalidUrl(_)
+        | StoreError::UrlParse(_)
+        | StoreError::Token(_)
+        | StoreError::TemplateExpansion(_)
+        | StoreError::LoadChatBoards(_)
+        | StoreError::ChatBoardCommittedUnknown(_)
+        | StoreError::SnippetCommittedUnknown(_)
+        | StoreError::PreambleCommittedUnknown(_)
+        | StoreError::InvalidTime(_)
+        | StoreError::Named(_)
+        | StoreError::MalformedStoredJson(_)
+        | StoreError::ReadState(_)
+        | StoreError::Io(_)
+        | StoreError::Json(_)
+        | StoreError::Sqlite(_)
+        | StoreError::Join(_)
+        | StoreError::Message(_) => is_storage_unavailable(error),
+    }
+}
+
+fn is_storage_unavailable(error: &StoreError) -> bool {
+    error
+        .domain_error()
         .is_some_and(|error| error.code == ErrorCode::API_PROVIDER_STORAGE_UNAVAILABLE)
 }
 
@@ -535,4 +577,38 @@ fn flatten_patch(input: &Value) -> Result<UpdateApiProviderInput> {
         label,
         endpoint,
     })
+}
+
+#[cfg(test)]
+mod uncertainty_tests {
+    use garcon_base::json_file_store::AtomicWriteFailure;
+
+    use super::*;
+
+    fn storage_unavailable() -> DomainError {
+        DomainError::new(
+            ErrorCode::API_PROVIDER_STORAGE_UNAVAILABLE,
+            "Unavailable",
+            503,
+            false,
+        )
+    }
+
+    #[test]
+    fn a_renamed_write_or_unavailable_storage_leaves_the_assignment_unknown() {
+        let renamed = AtomicWriteFailure::new(true, Box::new(std::fmt::Error));
+        let unrenamed = AtomicWriteFailure::new(false, Box::new(std::fmt::Error));
+        let erased: Box<dyn std::error::Error> = Box::new(storage_unavailable());
+        let cases: [(StoreError, bool); 6] = [
+            (renamed.into(), true),
+            (unrenamed.into(), false),
+            (storage_unavailable().into(), true),
+            (erased.into(), true),
+            (DomainError::new_validation("Invalid").into(), false),
+            ("Invalid provider assignment".into(), false),
+        ];
+        for (error, uncertain) in cases {
+            assert_eq!(is_uncertain(&error), uncertain, "{error}");
+        }
+    }
 }

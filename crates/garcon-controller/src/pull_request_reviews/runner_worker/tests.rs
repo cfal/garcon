@@ -113,7 +113,8 @@ async fn overflow_behind_held_permission_state(removed: bool) {
             )? && let Some(entry) = entry.take()
             {
                 entry.send(()).unwrap();
-                held.recv_timeout(WAIT * 2)?;
+                held.recv_timeout(WAIT * 2)
+                    .map_err(Box::<dyn std::error::Error>::from)?;
             }
             Ok(())
         })),

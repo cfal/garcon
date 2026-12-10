@@ -104,7 +104,7 @@ async fn start(reviews: &PullRequestReviewsRuntime) {
 
 async fn read_storage<T: Send + 'static>(
     reviews: &PullRequestReviewsRuntime,
-    read: impl FnOnce(&PullRequestReviewStore) -> ExecutorResult<T> + Send + 'static,
+    read: impl FnOnce(&PullRequestReviewStore) -> garcon_stores::error::StoreResult<T> + Send + 'static,
 ) -> T {
     reviews
         .storage_for_test()

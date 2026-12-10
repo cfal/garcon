@@ -1,4 +1,4 @@
-use std::{collections::HashSet, error::Error, rc::Rc};
+use std::{collections::HashSet, rc::Rc};
 
 use garcon_base::log::{Logger, create_logger};
 use garcon_contract::chat_order_contracts::{
@@ -11,12 +11,10 @@ use serde::Serialize;
 
 use super::{ProjectSettings, SettingsChange, SettingsStore};
 use super::{order_helpers::dedup, store::Mutation};
+use crate::error::StoreResult;
 
 impl SettingsStore {
-    pub async fn reconcile_with_registry(
-        &self,
-        registered_chat_ids: &[String],
-    ) -> Result<(), Box<dyn Error>> {
+    pub async fn reconcile_with_registry(&self, registered_chat_ids: &[String]) -> StoreResult<()> {
         self.mutate(|settings| {
             let Some(order) = reconcile_order(
                 &settings.pinned_chat_ids,
@@ -35,7 +33,7 @@ impl SettingsStore {
         .await
     }
 
-    pub async fn ensure_in_normal(&self, chat_id: &str) -> Result<(), Box<dyn Error>> {
+    pub async fn ensure_in_normal(&self, chat_id: &str) -> StoreResult<()> {
         self.mutate(|settings| {
             let before = pinned_order(settings);
             remove_from_lists(settings, chat_id);
@@ -47,7 +45,7 @@ impl SettingsStore {
         .await
     }
 
-    pub async fn insert_normal_chat_id_top(&self, chat_id: &str) -> Result<(), Box<dyn Error>> {
+    pub async fn insert_normal_chat_id_top(&self, chat_id: &str) -> StoreResult<()> {
         self.mutate(|settings| {
             move_to_top(&mut settings.normal_chat_ids, chat_id);
             Ok(Mutation::Save((), Vec::new()))
@@ -55,7 +53,7 @@ impl SettingsStore {
         .await
     }
 
-    pub async fn remove_from_all_order_lists(&self, chat_id: &str) -> Result<(), Box<dyn Error>> {
+    pub async fn remove_from_all_order_lists(&self, chat_id: &str) -> StoreResult<()> {
         self.mutate(|settings| {
             let before = pinned_order(settings);
             if !remove_from_lists(settings, chat_id) {
@@ -66,7 +64,7 @@ impl SettingsStore {
         .await
     }
 
-    pub async fn toggle_pin(&self, chat_id: &str) -> Result<bool, Box<dyn Error>> {
+    pub async fn toggle_pin(&self, chat_id: &str) -> StoreResult<bool> {
         self.mutate(|settings| {
             let was_pinned = remove_id(&mut settings.pinned_chat_ids, chat_id);
             if was_pinned {
@@ -92,7 +90,7 @@ impl SettingsStore {
         .await
     }
 
-    pub async fn toggle_archive(&self, chat_id: &str) -> Result<bool, Box<dyn Error>> {
+    pub async fn toggle_archive(&self, chat_id: &str) -> StoreResult<bool> {
         self.mutate(|settings| {
             let before = pinned_order(settings);
             let was_archived = remove_id(&mut settings.archived_chat_ids, chat_id);
@@ -122,7 +120,7 @@ impl SettingsStore {
         chat_id: String,
         is_archived: bool,
         is_known_chat: impl Fn(&str) -> bool + 'static,
-    ) -> Result<ChatOrderStateMutationResult, Box<dyn Error>> {
+    ) -> StoreResult<ChatOrderStateMutationResult> {
         self.mutate_detached(move |settings| {
             let chat_id = chat_id.as_str();
             if !is_known_chat(chat_id) {
@@ -165,7 +163,7 @@ impl SettingsStore {
         chat_id: String,
         is_pinned: bool,
         is_known_chat: impl Fn(&str) -> bool + 'static,
-    ) -> Result<ChatOrderStateMutationResult, Box<dyn Error>> {
+    ) -> StoreResult<ChatOrderStateMutationResult> {
         self.mutate_detached(move |settings| {
             if !is_known_chat(&chat_id) {
                 return Ok(Mutation::Unchanged(session_not_found()));
@@ -209,7 +207,7 @@ impl SettingsStore {
         self: &Rc<Self>,
         request: ReorderChatRequest,
         is_known_chat: impl Fn(&str) -> bool + 'static,
-    ) -> Result<Result<ReorderChatResponse, FailedChatReorder>, Box<dyn Error>> {
+    ) -> StoreResult<Result<ReorderChatResponse, FailedChatReorder>> {
         self.mutate_detached(move |settings| {
             let ReorderChatRequest { chat_id, placement } = request;
             let not_found = |error: &str| {
@@ -279,7 +277,7 @@ impl SettingsStore {
         &self,
         compare: &ChatOrderIdComparator<'_>,
         compare_pinned: Option<&ChatOrderIdComparator<'_>>,
-    ) -> Result<bool, Box<dyn Error>> {
+    ) -> StoreResult<bool> {
         self.mutate(|settings| {
             let before = order_snapshot(settings);
             let mut anchor = None;

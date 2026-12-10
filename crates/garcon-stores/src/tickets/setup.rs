@@ -29,7 +29,9 @@ impl TicketRuntime {
     }
 
     pub fn service(&self) -> Result<&TicketService> {
-        self.0.as_ref().ok_or_else(ticket_storage_unavailable)
+        self.0
+            .as_ref()
+            .ok_or_else(|| ticket_storage_unavailable().into())
     }
 
     pub async fn close(&self) {

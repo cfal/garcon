@@ -86,14 +86,14 @@ impl SettingsEndpointResolver for ApiProviderEndpointResolver {
         &self,
         input: ModelSelectionInput<'_>,
     ) -> ExecutionOperationResult<ResolvedModelSelection> {
-        ApiProviderEndpointResolver::resolve_selection(self, input)
+        Ok(ApiProviderEndpointResolver::resolve_selection(self, input)?)
     }
 
     fn describe_previous(
         &self,
         input: PreviousModelSelectionInput<'_>,
     ) -> ExecutionOperationResult<ResolvedModelSelection> {
-        ApiProviderEndpointResolver::describe_previous(self, input)
+        Ok(ApiProviderEndpointResolver::describe_previous(self, input)?)
     }
 
     fn to_agent_endpoint_selection(
@@ -107,7 +107,7 @@ impl SettingsEndpointResolver for ApiProviderEndpointResolver {
         &self,
         selection: &ResolvedModelSelection,
     ) -> ExecutionOperationResult<()> {
-        self.resolve_endpoint_reference(selection).map(drop)
+        Ok(self.resolve_endpoint_reference(selection).map(drop)?)
     }
 }
 

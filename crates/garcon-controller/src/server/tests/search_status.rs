@@ -197,8 +197,11 @@ async fn start_with_held_database_open(
     let (release, held) = std::sync::mpsc::sync_channel(1);
     let bound = Duration::from_secs(10);
     let hold = move || {
-        opened.send(())?;
-        held.recv_timeout(bound)?;
+        opened
+            .send(())
+            .map_err(Box::<dyn std::error::Error>::from)?;
+        held.recv_timeout(bound)
+            .map_err(Box::<dyn std::error::Error>::from)?;
         Ok(())
     };
     let mut hooks = ControllerTestHooks::default();

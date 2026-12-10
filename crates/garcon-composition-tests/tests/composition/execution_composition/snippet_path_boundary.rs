@@ -53,6 +53,7 @@ async fn maps_real_path_boundary_failures_to_snippet_path_errors() {
             let error = snippets.expand(&json!({"shortName":"path","arguments":{"type":"default"},
                 "context":{"type":"new-chat","chatId":"1787471053739200","projectPath":path.to_str().unwrap()},
             })).await.unwrap_err();
+            let error: Box<dyn std::error::Error> = error.into();
             let error = error.downcast_ref::<SnippetDomainError>().unwrap();
             assert_eq!((error.code, error.status), (code, status), "{path:?}");
         }

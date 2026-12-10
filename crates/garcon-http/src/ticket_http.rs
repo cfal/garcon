@@ -32,10 +32,9 @@ use crate::{
 pub(super) fn require_ticket_principal(
     context: &HttpRouteContext,
 ) -> Result<&ServerPrincipal, Box<dyn Error>> {
-    context
-        .principal
-        .as_ref()
-        .ok_or_else(|| ticket_error(ErrorCode::TICKET_UNAUTHORIZED, "Sign in to use Tickets."))
+    context.principal.as_ref().ok_or_else(|| {
+        ticket_error(ErrorCode::TICKET_UNAUTHORIZED, "Sign in to use Tickets.").into()
+    })
 }
 
 pub(super) fn ticket_json(value: &impl Serialize, status: StatusCode) -> RouteResult {
@@ -44,7 +43,8 @@ pub(super) fn ticket_json(value: &impl Serialize, status: StatusCode) -> RouteRe
         return Err(ticket_error(
             ErrorCode::TICKET_RESULT_TOO_LARGE,
             "Ticket response exceeds the transport limit. Request less content.",
-        ));
+        )
+        .into());
     }
     let mut reply = response(status, Some(Bytes::from(body)));
     reply
@@ -99,6 +99,7 @@ fn too_large() -> Box<dyn Error> {
         ErrorCode::TICKET_REQUEST_TOO_LARGE,
         "Encoded ticket request exceeds 64 KiB. Reduce the submitted body.",
     )
+    .into()
 }
 
 fn invalid_json() -> Box<dyn Error> {
@@ -106,6 +107,7 @@ fn invalid_json() -> Box<dyn Error> {
         ErrorCode::TICKET_VALIDATION_FAILED,
         "A valid UTF-8 JSON body is required.",
     )
+    .into()
 }
 
 pub(super) async fn read_ticket_body(request: &mut HttpRequest) -> Result<Value, Box<dyn Error>> {
@@ -119,7 +121,8 @@ pub(super) async fn read_ticket_body(request: &mut HttpRequest) -> Result<Value,
         return Err(ticket_error(
             ErrorCode::TICKET_VALIDATION_FAILED,
             "A JSON body is required.",
-        ));
+        )
+        .into());
     }
     let signal = request.body().cancellation().clone();
     let mut bytes = Vec::new();

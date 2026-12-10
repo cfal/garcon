@@ -508,7 +508,7 @@ impl ExecutorManager {
         assert_current: Option<AssertExecutorAuthority>,
     ) -> impl Future<Output = ExecutionOperationResult<RemoteExecutorConfig>> + use<> {
         self.mutate(assert_current, move |manager, _| async move {
-            manager.config.create(request, public_base).await
+            Ok(manager.config.create(request, public_base).await?)
         })
     }
 
@@ -520,7 +520,7 @@ impl ExecutorManager {
     ) -> impl Future<Output = ExecutionOperationResult<RemoteExecutorConfig>> + use<> {
         self.mutate(assert_current, move |manager, changing| async move {
             let owner = manager.clone();
-            manager
+            Ok(manager
                 .config
                 .update(
                     id,
@@ -532,7 +532,7 @@ impl ExecutorManager {
                         Ok(())
                     })),
                 )
-                .await
+                .await?)
         })
     }
 
@@ -546,7 +546,7 @@ impl ExecutorManager {
             manager.reference_writes.assert_no_writes(&id)?;
             let assert_removable = manager.guards.borrow().assert_removable.clone();
             assert_removable(&id)?;
-            manager.config.remove(id).await
+            Ok(manager.config.remove(id).await?)
         })
     }
 

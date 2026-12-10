@@ -1,11 +1,10 @@
-use std::error::Error;
-
 use garcon_contract::settings::{
     AgentCommandsFeatureSettings, RemoteFeatureSettings, TranscriptSearchFeatureSettings,
 };
 
 use super::store::Mutation;
 use super::{SettingsChange, SettingsStore};
+use crate::error::StoreResult;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SettingsFeaturePatch {
@@ -21,7 +20,7 @@ impl SettingsStore {
     pub async fn set_feature_settings(
         &self,
         patch: SettingsFeaturePatch,
-    ) -> Result<RemoteFeatureSettings, Box<dyn Error>> {
+    ) -> StoreResult<RemoteFeatureSettings> {
         self.mutate(|settings| {
             if let Some(transcript_search) = patch.transcript_search {
                 settings.features.transcript_search = transcript_search;

@@ -13,6 +13,7 @@ use super::{
     service::TicketInvalidation,
     store::{TicketStore, TicketStoreOptions},
 };
+use crate::error::StoreError;
 
 const CAPACITY: usize = 32;
 
@@ -57,7 +58,7 @@ impl TicketDb {
             }),
             None => {
                 db.close().await;
-                Err(ticket_storage_unavailable())
+                Err(ticket_storage_unavailable().into())
             }
         }
     }
@@ -115,9 +116,9 @@ impl TicketPermit {
     }
 }
 
-fn refusal(error: Refused) -> Box<dyn std::error::Error> {
+fn refusal(error: Refused) -> StoreError {
     match error {
-        Refused::Cancelled => abort_error(),
-        Refused::Closed => ticket_storage_unavailable(),
+        Refused::Cancelled => abort_error().into(),
+        Refused::Closed => ticket_storage_unavailable().into(),
     }
 }

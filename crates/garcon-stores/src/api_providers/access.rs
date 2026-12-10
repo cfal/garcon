@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use garcon_base::domain_error::{DomainError, as_domain_error};
+use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     agent_execution::AgentCredentialReference,
     api_providers::{ApiProtocol, is_api_provider_id},
@@ -19,6 +19,7 @@ use super::assignments::{ApiProviderAssignmentStore, AssertAssignmentCurrent};
 use super::store::{
     ApiProviderStore, StoredApiProvider, StoredApiProviderEndpoint, configuration_changed,
 };
+use crate::error::StoreError;
 
 pub struct ApiProviderAccess {
     pub store: Rc<ApiProviderStore>,
@@ -230,8 +231,8 @@ fn is_valid_id(id: &str) -> bool {
     is_api_provider_id(&Value::String(id.into()))
 }
 
-fn credential_error(error: super::BoxError) -> super::BoxError {
-    let Some(domain) = as_domain_error(error.as_ref()) else {
+fn credential_error(error: StoreError) -> StoreError {
+    let Some(domain) = error.domain_error() else {
         return error;
     };
     let code = match domain.code {

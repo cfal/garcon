@@ -1,13 +1,11 @@
-use std::error::Error;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::Path;
 use std::time::Duration;
 
+use crate::error::StoreResult;
 use garcon_base::file_stat::stat_std_handle;
 use rusqlite::{Connection, OpenFlags};
-
-type BoxError = Box<dyn Error>;
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -16,7 +14,7 @@ enum Mode {
     Optional,
 }
 
-fn secure_file(path: &Path, mode: Mode) -> Result<Option<File>, BoxError> {
+fn secure_file(path: &Path, mode: Mode) -> StoreResult<Option<File>> {
     let mut options = OpenOptions::new();
     options.read(true).write(true);
     #[cfg(unix)]
@@ -62,7 +60,7 @@ fn secure_file(path: &Path, mode: Mode) -> Result<Option<File>, BoxError> {
     Ok(Some(file))
 }
 
-pub fn secure_private_sqlite_sidecars(path: &Path) -> Result<(), BoxError> {
+pub fn secure_private_sqlite_sidecars(path: &Path) -> StoreResult<()> {
     for suffix in ["-wal", "-shm"] {
         let mut sidecar = path.as_os_str().to_owned();
         sidecar.push(suffix);
@@ -73,8 +71,8 @@ pub fn secure_private_sqlite_sidecars(path: &Path) -> Result<(), BoxError> {
 
 pub fn open_private_sqlite_database(
     path: &Path,
-    after_open: impl FnOnce() -> Result<(), BoxError>,
-) -> Result<Connection, BoxError> {
+    after_open: impl FnOnce() -> StoreResult<()>,
+) -> StoreResult<Connection> {
     let secured_file =
         secure_file(path, Mode::Create)?.ok_or("SQLite database could not be secured.")?;
     let original = stat_std_handle(&secured_file)?.identity;
@@ -94,7 +92,7 @@ pub fn open_private_sqlite_database(
     Ok(database)
 }
 
-pub fn configure_durable_sqlite(database: &Connection) -> Result<(), BoxError> {
+pub fn configure_durable_sqlite(database: &Connection) -> StoreResult<()> {
     database.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;")?;
     let journal =
         database.query_row("PRAGMA journal_mode=WAL", [], |row| row.get::<_, String>(0))?;

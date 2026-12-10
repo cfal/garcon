@@ -1,4 +1,4 @@
-use std::{collections::HashSet, error::Error, rc::Rc};
+use std::{collections::HashSet, rc::Rc};
 
 use garcon_contract::{
     chat_id::ChatId,
@@ -12,6 +12,7 @@ use serde_json::Value;
 use super::settings_shared::record;
 use super::store::Mutation;
 use super::{ProjectSettings, SettingsChange, SettingsStore};
+use crate::error::StoreResult;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionNameUpdate {
@@ -33,7 +34,7 @@ impl SettingsStore {
         &self,
         chat_id: &str,
         title: &str,
-    ) -> Result<SessionNameUpdate, Box<dyn Error>> {
+    ) -> StoreResult<SessionNameUpdate> {
         self.mutate(|settings| name_mutation(settings, chat_id, title))
             .await
     }
@@ -42,7 +43,7 @@ impl SettingsStore {
         self: &Rc<Self>,
         chat_id: String,
         title: String,
-    ) -> Result<SessionNameUpdate, Box<dyn Error>> {
+    ) -> StoreResult<SessionNameUpdate> {
         self.mutate_detached(move |settings| name_mutation(settings, &chat_id, &title))
             .await
     }
@@ -51,7 +52,7 @@ impl SettingsStore {
         &self,
         chat_id: &str,
         title: &str,
-    ) -> Result<bool, Box<dyn Error>> {
+    ) -> StoreResult<bool> {
         self.mutate(|settings| {
             if settings.chat_names[chat_id]
                 .as_str()
@@ -73,7 +74,7 @@ impl SettingsStore {
         source: &ChatId,
         list_chat_ids: impl FnOnce() -> Vec<ChatId>,
         resolve_title: impl Fn(&ChatId, Option<&str>) -> String,
-    ) -> Result<String, Box<dyn Error>> {
+    ) -> StoreResult<String> {
         self.mutate(|settings| {
             let title_for =
                 |id: &ChatId| resolve_title(id, settings.chat_names[id.as_str()].as_str());
@@ -97,7 +98,7 @@ impl SettingsStore {
         .await
     }
 
-    pub async fn remove_session_name(&self, chat_id: &str) -> Result<(), Box<dyn Error>> {
+    pub async fn remove_session_name(&self, chat_id: &str) -> StoreResult<()> {
         self.mutate(|settings| {
             let mut names = record(&settings.chat_names);
             names.shift_remove(chat_id);
@@ -112,7 +113,7 @@ fn name_mutation(
     settings: &mut ProjectSettings,
     chat_id: &str,
     title: &str,
-) -> Result<Mutation<SessionNameUpdate>, Box<dyn Error>> {
+) -> StoreResult<Mutation<SessionNameUpdate>> {
     let title = trim(title);
     let notification = update_name(settings, chat_id, title)?;
     let result = SessionNameUpdate {
@@ -129,7 +130,7 @@ fn update_name(
     settings: &mut ProjectSettings,
     chat_id: &str,
     title: &str,
-) -> Result<Option<SettingsChange>, Box<dyn Error>> {
+) -> StoreResult<Option<SettingsChange>> {
     if !is_chat_title_within_limit(title) {
         return Err(
             format!("Chat title must be at most {CHAT_TITLE_MAX_BYTES} UTF-8 bytes").into(),

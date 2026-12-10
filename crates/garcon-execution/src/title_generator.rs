@@ -77,7 +77,7 @@ impl TitleGenerationSettings for SettingsStore {
         chat_id: &str,
         title: &str,
     ) -> ExecutionOperationResult<bool> {
-        self.set_session_name_if_absent(chat_id, title).await
+        Ok(self.set_session_name_if_absent(chat_id, title).await?)
     }
 }
 

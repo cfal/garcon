@@ -13,13 +13,14 @@ use garcon_contract::{
 use garcon_js::{Clock, to_iso_string};
 use serde_json::Value;
 
+use crate::error::StoreError;
 use crate::snippets::short_name_coordinator::{SnippetShortNameCoordinator, SnippetShortNameOwner};
 
 use super::{
     Result,
     errors::PreambleDomainError,
     project_path_service::{ProjectInspector, resolve_project_path},
-    store::{PreambleCatalogCommittedUnknownError, PreambleStore},
+    store::PreambleStore,
 };
 
 pub struct PreambleService {
@@ -183,7 +184,7 @@ impl PreambleService {
                 (self.on_invalidated)(reason);
                 Ok(snapshot)
             }
-            Err(error) if error.is::<PreambleCatalogCommittedUnknownError>() => {
+            Err(StoreError::PreambleCommittedUnknown(_)) => {
                 (self.on_invalidated)(reason);
                 Err(PreambleDomainError::new(
                     PreambleErrorCode::CATALOG_SAVE_UNKNOWN,

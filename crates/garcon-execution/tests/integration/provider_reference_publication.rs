@@ -112,7 +112,7 @@ impl Fixture {
             .unwrap();
         let retain: RetainReferences = Rc::new({
             let store = store.clone();
-            move |next, current| store.retain_references(next, current)
+            move |next, current| Ok(store.retain_references(next, current)?)
         });
         let chats = ChatRegistry::open_with_options(
             root.path(),
@@ -268,14 +268,15 @@ impl Fixture {
         let settings = self.settings.clone();
         let schedules = self.schedules.clone();
         let journal = self.journal.clone();
-        self.store
+        Ok(self
+            .store
             .delete_api_provider(self.provider.id.clone(), move |id| {
                 Ok(chats.references_api_provider(id)
                     || settings.references_api_provider(id)
                     || schedules.references_api_provider(id)
                     || journal.references_api_provider(id))
             })
-            .await
+            .await?)
     }
 
     async fn in_use(&self) {

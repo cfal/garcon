@@ -65,7 +65,9 @@ async fn hold_review_update(root: &Path) -> HeldReviewWrite {
                         active.store(false, Ordering::Release)
                     });
                     enter.send(()).unwrap();
-                    released.recv_timeout(WAIT)?;
+                    released
+                        .recv_timeout(WAIT)
+                        .map_err(Box::<dyn std::error::Error>::from)?;
                     assert!(
                         lock.is_dir(),
                         "the lease ended before the held review commit"
@@ -274,7 +276,7 @@ async fn provider_deletion_checks_both_review_references_until_a_detached_update
                         )?;
                         if provider.as_deref() == Some(new.as_str()) && let Some(enter) = enter.take() {
                             enter.send(()).unwrap();
-                            released.recv_timeout(WAIT)?;
+                            released.recv_timeout(WAIT).map_err(Box::<dyn std::error::Error>::from)?;
                         }
                         Ok(())
                     }
@@ -375,7 +377,7 @@ async fn two_review_permissions_and_the_attention_listener_progress_while_storag
                         [], |row| row.get::<_, bool>(0),
                     )? && let Some(enter) = entry.take() {
                         enter.send(()).unwrap();
-                        released.recv_timeout(WAIT)?;
+                        released.recv_timeout(WAIT).map_err(Box::<dyn std::error::Error>::from)?;
                     }
                     Ok(())
                 })),

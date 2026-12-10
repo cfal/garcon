@@ -1,5 +1,4 @@
 use std::cell::{Cell, RefCell};
-use std::error::Error;
 use std::future::Future;
 use std::rc::Rc;
 
@@ -17,13 +16,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::passwords::Passwords;
 use super::sessions::AuthBrowserSession;
-use super::store::{
-    AuthAccount, AuthAccountStore, AuthSnapshot, AuthSnapshotChangedError,
-    account_already_configured,
-};
+use super::store::{AuthAccount, AuthAccountStore, AuthSnapshot, account_already_configured};
 use super::token::{AuthTokens, VerifiedAuthClaims};
-
-type BoxError = Box<dyn Error>;
+use crate::error::{StoreError, StoreResult};
 
 pub struct AuthService {
     pub store: Rc<AuthAccountStore>,
@@ -67,7 +62,7 @@ impl Drop for Changing<'_> {
     }
 }
 
-pub fn throw_if_aborted(signal: &CancellationToken) -> Result<(), BoxError> {
+pub fn throw_if_aborted(signal: &CancellationToken) -> StoreResult<()> {
     if signal.is_cancelled() {
         return Err("The operation was aborted.".into());
     }
@@ -110,10 +105,7 @@ impl AuthAccount {
     }
 }
 
-fn session_response(
-    snapshot: &AuthSnapshot,
-    token: String,
-) -> Result<AuthSessionResponse, BoxError> {
+fn session_response(snapshot: &AuthSnapshot, token: String) -> StoreResult<AuthSessionResponse> {
     let account = snapshot
         .account
         .as_ref()
@@ -147,7 +139,7 @@ impl AuthService {
     fn new_session(
         &self,
         snapshot: &AuthSnapshot,
-    ) -> Result<(AuthBrowserSession, AuthSessionResponse), BoxError> {
+    ) -> StoreResult<(AuthBrowserSession, AuthSessionResponse)> {
         let (session, token) = self.tokens.prepare_auth_session(snapshot)?;
         Ok((session, session_response(snapshot, token)?))
     }
@@ -165,7 +157,7 @@ impl AuthService {
         &self,
         value: &Value,
         signal: &CancellationToken,
-    ) -> Result<AuthSessionResponse, BoxError> {
+    ) -> StoreResult<AuthSessionResponse> {
         let input = parse_login_request(value)?;
         let _admission = self.admit()?;
         let snapshot = self.store.snapshot().await?;
@@ -184,7 +176,7 @@ impl AuthService {
                 })
                 .await
                 .map_err(|error| {
-                    if error.is::<AuthSnapshotChangedError>() {
+                    if matches!(error, StoreError::AuthSnapshotChanged(_)) {
                         invalid_login().into()
                     } else {
                         error
@@ -199,7 +191,7 @@ impl AuthService {
         &self,
         value: &Value,
         signal: &CancellationToken,
-    ) -> Result<AuthSessionResponse, BoxError> {
+    ) -> StoreResult<AuthSessionResponse> {
         let input = parse_register_request(value)?;
         let _admission = self.admit()?;
         let snapshot = self.store.snapshot().await?;
@@ -226,7 +218,7 @@ impl AuthService {
             })
             .await
             .map_err(|error| {
-                if error.is::<AuthSnapshotChangedError>() {
+                if matches!(error, StoreError::AuthSnapshotChanged(_)) {
                     account_already_configured().into()
                 } else {
                     error
@@ -238,9 +230,9 @@ impl AuthService {
         &self,
         operation: CredentialOperation,
         principal: &VerifiedAuthClaims,
-        read: impl Future<Output = Result<Value, BoxError>>,
+        read: impl Future<Output = StoreResult<Value>>,
         signal: &CancellationToken,
-    ) -> Result<AuthSessionResponse, BoxError> {
+    ) -> StoreResult<AuthSessionResponse> {
         self.store.assert_healthy()?;
         let now = self.clock.now_ms();
         {
@@ -341,8 +333,8 @@ impl AuthService {
             })
             .await
             .map_err(|error| {
-                if error.is::<AuthSnapshotChangedError>() {
-                    BoxError::from(invalid_principal())
+                if matches!(error, StoreError::AuthSnapshotChanged(_)) {
+                    StoreError::from(invalid_principal())
                 } else {
                     error
                 }

@@ -23,6 +23,7 @@ use crate::{
 };
 
 use super::{Result, errors::SnippetDomainError};
+use crate::error::StoreError;
 
 const FILE_VERSION: u8 = 2;
 
@@ -99,7 +100,7 @@ fn normalize_file(value: &Value) -> Result<(SnippetsFile, bool)> {
 
 #[derive(Debug, thiserror::Error)]
 #[error("The snippets catalog was committed, but its durability could not be confirmed.")]
-pub struct SnippetCatalogCommittedUnknownError(#[source] Box<dyn Error>);
+pub struct SnippetCatalogCommittedUnknownError(#[source] pub(crate) Box<dyn Error>);
 
 impl DiagnosticError for SnippetCatalogCommittedUnknownError {
     fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
@@ -127,7 +128,7 @@ impl CatalogPolicy for SnippetPolicy {
         Ok(serialize_pretty_json_bytes(state).map_err(WriteFileError::from)?)
     }
 
-    fn unknown_durability_error() -> Box<dyn Error> {
+    fn unknown_durability_error() -> StoreError {
         SnippetDomainError::new(
             SnippetErrorCode::CATALOG_SAVE_UNKNOWN,
             "The snippets catalog has an unconfirmed save; restart the server before further catalog changes.",
@@ -136,7 +137,7 @@ impl CatalogPolicy for SnippetPolicy {
         .into()
     }
 
-    fn revision_conflict_error(_current: &Self::State) -> Box<dyn Error> {
+    fn revision_conflict_error(_current: &Self::State) -> StoreError {
         let mut error = SnippetDomainError::new(
             SnippetErrorCode::REVISION_CONFLICT,
             "Snippets changed in another client; refresh and try again",
@@ -146,7 +147,7 @@ impl CatalogPolicy for SnippetPolicy {
         error.into()
     }
 
-    fn revision_exhausted_error() -> Box<dyn Error> {
+    fn revision_exhausted_error() -> StoreError {
         SnippetDomainError::new(
             SnippetErrorCode::REVISION_EXHAUSTED,
             "Snippet revision limit reached",
@@ -155,7 +156,7 @@ impl CatalogPolicy for SnippetPolicy {
         .into()
     }
 
-    fn committed_unknown_error(cause: Box<dyn Error>) -> Box<dyn Error> {
+    fn committed_unknown_error(cause: Box<dyn Error>) -> StoreError {
         SnippetCatalogCommittedUnknownError(cause).into()
     }
 }

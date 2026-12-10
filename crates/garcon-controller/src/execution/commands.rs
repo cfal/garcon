@@ -207,6 +207,6 @@ impl TagBoardCatalog for BoardCatalog {
 #[async_trait(?Send)]
 impl TagArchiveState for ArchiveState {
     async fn confirm_archive_state(&self, chat: &str) -> ExecutionOperationResult<bool> {
-        self.0.confirm_archive_state(chat).await
+        Ok(self.0.confirm_archive_state(chat).await?)
     }
 }

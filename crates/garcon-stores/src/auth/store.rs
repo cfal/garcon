@@ -16,6 +16,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::sessions::{AUTH_SESSION_LIMIT, AuthBrowserSession, parse_stored_sessions};
+use crate::error::StoreResult;
 
 type BoxError = Box<dyn Error>;
 
@@ -63,7 +64,7 @@ struct ParsedAuth {
     initialize: bool,
 }
 
-fn parse_stored_auth(value: &Value) -> Result<ParsedAuth, BoxError> {
+fn parse_stored_auth(value: &Value) -> StoreResult<ParsedAuth> {
     const ACCOUNT_FIELDS: [&str; 5] = [
         "username",
         "passwordHash",
@@ -197,7 +198,7 @@ impl AuthAccountStore {
         self.persistence.clone()
     }
 
-    pub async fn open(config_dir: &str, clock: Rc<dyn Clock>) -> Result<Rc<Self>, BoxError> {
+    pub async fn open(config_dir: &str, clock: Rc<dyn Clock>) -> StoreResult<Rc<Self>> {
         let file_path = native::join(&[config_dir, "auth.json"]);
         Self::open_with_writer(file_path, clock, Rc::new(JsonFileStore::default())).await
     }
@@ -206,7 +207,7 @@ impl AuthAccountStore {
         file_path: String,
         clock: Rc<dyn Clock>,
         writer: Rc<dyn AuthWriter>,
-    ) -> Result<Rc<Self>, BoxError> {
+    ) -> StoreResult<Rc<Self>> {
         let sessions_file_path =
             native::join(&[&native::dirname(&file_path), "auth-sessions.json"]);
         let disk = JsonFileStore::default();
@@ -218,7 +219,7 @@ impl AuthAccountStore {
                     account: None,
                     initialize: true,
                 },
-                |value| parse_stored_auth(&value),
+                |value| Ok(parse_stored_auth(&value)?),
             )
             .await?;
         let sessions = disk
@@ -315,8 +316,8 @@ impl AuthAccountStore {
     pub async fn open_session<T>(
         &self,
         expected: &Rc<AuthSnapshot>,
-        prepare: impl FnOnce() -> Result<(AuthBrowserSession, T), BoxError>,
-    ) -> Result<T, BoxError> {
+        prepare: impl FnOnce() -> StoreResult<(AuthBrowserSession, T)>,
+    ) -> StoreResult<T> {
         self.persistence
             .run_exclusive(&self.lock, &self.file_path, || async {
                 self.assert_snapshot(expected)?;
@@ -330,8 +331,8 @@ impl AuthAccountStore {
     pub async fn register<T>(
         &self,
         expected: &Rc<AuthSnapshot>,
-        prepare: impl FnOnce() -> Result<(AuthAccount, AuthBrowserSession, T), BoxError>,
-    ) -> Result<T, BoxError> {
+        prepare: impl FnOnce() -> StoreResult<(AuthAccount, AuthBrowserSession, T)>,
+    ) -> StoreResult<T> {
         self.persistence
             .run_exclusive(&self.lock, &self.file_path, || async {
                 self.assert_snapshot(expected)?;
@@ -352,8 +353,8 @@ impl AuthAccountStore {
     pub async fn commit<T>(
         &self,
         expected: &Rc<AuthSnapshot>,
-        prepare: impl FnOnce() -> Result<(AuthAccount, T), BoxError>,
-    ) -> Result<T, BoxError> {
+        prepare: impl FnOnce() -> StoreResult<(AuthAccount, T)>,
+    ) -> StoreResult<T> {
         self.persistence
             .run_exclusive(&self.lock, &self.file_path, || async {
                 self.assert_snapshot(expected)?;
@@ -370,7 +371,7 @@ impl AuthAccountStore {
             .await?
     }
 
-    pub async fn revoke_session(&self, owner_key: &str, session_id: &str) -> Result<(), BoxError> {
+    pub async fn revoke_session(&self, owner_key: &str, session_id: &str) -> StoreResult<()> {
         self.persistence
             .run_exclusive(&self.lock, &self.file_path, || async {
                 self.assert_healthy()?;
@@ -414,7 +415,7 @@ impl AuthAccountStore {
             .await?
     }
 
-    async fn add_session(&self, session: AuthBrowserSession) -> Result<(), BoxError> {
+    async fn add_session(&self, session: AuthBrowserSession) -> StoreResult<()> {
         let mut candidate: Vec<_> = self
             .state
             .borrow()
@@ -440,7 +441,7 @@ impl AuthAccountStore {
         self.persist_sessions(candidate).await
     }
 
-    async fn persist_sessions(&self, candidate: Vec<AuthBrowserSession>) -> Result<(), BoxError> {
+    async fn persist_sessions(&self, candidate: Vec<AuthBrowserSession>) -> StoreResult<()> {
         let data = json!({ "version": 1, "sessions": &candidate });
         match self.write(&self.sessions_file_path, &data).await {
             Ok(()) => self.state.borrow_mut().sessions = candidate,
@@ -464,7 +465,7 @@ impl AuthAccountStore {
         Ok(())
     }
 
-    async fn persist(&self, candidate: &Rc<AuthSnapshot>) -> Result<(), BoxError> {
+    async fn persist(&self, candidate: &Rc<AuthSnapshot>) -> StoreResult<()> {
         let data = serde_json::to_value(&**candidate)?;
         match self.write(&self.file_path, &data).await {
             Ok(()) => Ok(()),
@@ -498,7 +499,7 @@ impl AuthAccountStore {
         i128::from(expires_at_ms) > i128::from(self.clock.now_ms())
     }
 
-    fn assert_snapshot(&self, expected: &Rc<AuthSnapshot>) -> Result<(), BoxError> {
+    fn assert_snapshot(&self, expected: &Rc<AuthSnapshot>) -> StoreResult<()> {
         self.assert_healthy()?;
         if !Rc::ptr_eq(&self.state.borrow().snapshot, expected) {
             return Err(AuthSnapshotChangedError.into());
@@ -555,10 +556,12 @@ mod tests {
         let clock = Rc::new(ManualClock::new(1_000));
         fs::write(file, raw).await.unwrap();
         for _ in 0..2 {
-            let error = AuthAccountStore::open(directory, clock.clone())
-                .await
-                .err()
-                .unwrap();
+            let error: Box<dyn std::error::Error> =
+                AuthAccountStore::open(directory, clock.clone())
+                    .await
+                    .err()
+                    .unwrap()
+                    .into();
             let Some(ReadJsonStateError::Corrupt(error)) = error.downcast_ref() else {
                 panic!("expected corrupt state, got {error}");
             };
@@ -665,10 +668,11 @@ mod tests {
         let bytes = write(&rows);
         fs::write(path, &bytes).await.unwrap();
         let full = AuthAccountStore::open(dir, clock.clone()).await.unwrap();
-        let error = full
+        let error: Box<dyn std::error::Error> = full
             .open_session(&full.snapshot().await.unwrap(), || Ok((added.clone(), ())))
             .await
-            .unwrap_err();
+            .unwrap_err()
+            .into();
         assert_eq!(
             error.downcast_ref::<DomainError>().unwrap().code,
             ErrorCode::AUTH_BUSY
@@ -772,10 +776,11 @@ mod tests {
             .unwrap();
         assert!(store.is_session_current(&first.owner_key, &first.session_id, first.expires_at_ms));
         let identical_fields = Rc::new((*snapshot).clone());
-        let error = store
+        let error: Box<dyn std::error::Error> = store
             .open_session(&identical_fields, || Ok((session('c', 50_000), ())))
             .await
-            .unwrap_err();
+            .unwrap_err()
+            .into();
         assert!(error.is::<AuthSnapshotChangedError>());
         #[cfg(unix)]
         garcon_base::private_file::assert_private_file(&store.sessions_file_path)
@@ -855,10 +860,11 @@ mod tests {
                 Ok(())
             }));
             writer.failure.set(Some(renamed));
-            let error = store
+            let error: Box<dyn std::error::Error> = store
                 .revoke_session(&first.owner_key, &first.session_id)
                 .await
-                .unwrap_err();
+                .unwrap_err()
+                .into();
             let code = error.downcast_ref::<DomainError>().unwrap().code;
             assert_eq!(
                 code,

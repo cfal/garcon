@@ -1,9 +1,10 @@
-use std::{error::Error, rc::Rc};
+use std::rc::Rc;
 
 use garcon_base::domain_error::DomainError;
 use garcon_contract::error_codes::ErrorCode;
 
 use super::{ChatFolder, FolderFilter, SettingsStore, store::Mutation};
+use crate::error::StoreResult;
 
 #[derive(Default)]
 pub struct FolderPatch {
@@ -16,10 +17,7 @@ impl SettingsStore {
         self.snapshot().chat_folders.clone()
     }
 
-    pub async fn add_folder(
-        self: &Rc<Self>,
-        folder: ChatFolder,
-    ) -> Result<ChatFolder, Box<dyn Error>> {
+    pub async fn add_folder(self: &Rc<Self>, folder: ChatFolder) -> StoreResult<ChatFolder> {
         self.mutate_detached(move |settings| {
             if settings
                 .chat_folders
@@ -44,7 +42,7 @@ impl SettingsStore {
         self: &Rc<Self>,
         id: String,
         patch: FolderPatch,
-    ) -> Result<ChatFolder, Box<dyn Error>> {
+    ) -> StoreResult<ChatFolder> {
         self.mutate_detached(move |settings| {
             let folder = settings
                 .chat_folders
@@ -73,7 +71,7 @@ impl SettingsStore {
         .await
     }
 
-    pub async fn remove_folder(self: &Rc<Self>, id: String) -> Result<bool, Box<dyn Error>> {
+    pub async fn remove_folder(self: &Rc<Self>, id: String) -> StoreResult<bool> {
         self.mutate_detached(move |settings| {
             let before = settings.chat_folders.len();
             settings.chat_folders.retain(|entry| entry.id != id);
@@ -211,10 +209,10 @@ mod tests {
                     serde_json::to_value(store.folders()).unwrap(),
                     before["folders"]
                 );
-                let error = store
+                let error: Box<dyn std::error::Error> = store
                     .add_folder(store.folders()[0].clone())
                     .await
-                    .unwrap_err();
+                    .unwrap_err().into();
                 assert_eq!(
                     as_domain_error(error.as_ref()).unwrap().code,
                     ErrorCode::FOLDER_ALREADY_EXISTS

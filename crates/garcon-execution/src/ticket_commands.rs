@@ -247,7 +247,8 @@ impl TicketCommandController {
                             return Err(ticket_error(
                                 ErrorCode::TICKET_COMMANDS_DISABLED,
                                 "Agent ticket commands are disabled.",
-                            ));
+                            )
+                            .into());
                         }
                         Ok(())
                     };
@@ -257,7 +258,8 @@ impl TicketCommandController {
                         return Err(ticket_error(
                             ErrorCode::TICKET_STORE_CHANGED,
                             "Ticket storage changed before this command completed.",
-                        ));
+                        )
+                        .into());
                     }
                     operation(service, &check).await
                 },
@@ -356,6 +358,7 @@ impl AgentTicketCommands for TicketCommandController {
                             ErrorCode::TICKET_INTERNAL_ERROR,
                             "The ticket command could not complete. Retry with the same ref to confirm its outcome.",
                         )
+                        .into()
                     };
                     let Some(domain) = failure.downcast_ref::<TicketDomainError>() else {
                         return Err(failure);
@@ -428,4 +431,5 @@ fn source_unavailable() -> Box<dyn std::error::Error> {
         ErrorCode::TICKET_SOURCE_UNAVAILABLE,
         "The source chat, transcript view, or captured project context is no longer available.",
     )
+    .into()
 }

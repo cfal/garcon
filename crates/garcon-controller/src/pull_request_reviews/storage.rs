@@ -11,6 +11,7 @@ use garcon_base::{
     reference_retention::ReferenceLease,
 };
 use garcon_interface::resources::ExecutorResult;
+use garcon_stores::error::StoreResult;
 use garcon_stores::pull_request_reviews::{
     database::{OpenedReviews, ReferenceDelta, ReviewCommit, ReviewDb},
     errors::review_storage_unavailable,
@@ -155,7 +156,7 @@ impl ReviewStorage {
 
     async fn from_opened(
         publication: Rc<Publication>,
-        opened: Result<(ReviewDb, Option<OpenedReviews>), Box<dyn std::error::Error>>,
+        opened: StoreResult<(ReviewDb, Option<OpenedReviews>)>,
     ) -> ExecutorResult<Rc<Self>> {
         let (db, opened) = opened?;
         let Some(OpenedReviews {
@@ -221,13 +222,13 @@ impl ReviewStorage {
 
     pub fn retain_through_settlement<T: 'static>(
         self: &Rc<Self>,
-        reply: impl Future<Output = ExecutorResult<T>> + 'static,
+        reply: impl Future<Output = StoreResult<T>> + 'static,
         leases: Vec<ReferenceLease>,
         after: impl FnOnce(&ExecutorResult<T>) + 'static,
     ) -> JoinHandle<ExecutorResult<T>> {
         let storage = self.clone();
         self.settlements.spawn_local(async move {
-            let result = reply.await;
+            let result = reply.await.map_err(Into::into);
             if storage.db.is_sealed() || !storage.publication.is_ready() {
                 storage.uncertain_references.borrow_mut().extend(leases);
             }

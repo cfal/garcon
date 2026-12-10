@@ -135,7 +135,7 @@ async fn emits_the_exact_committed_revision_and_reason_once() {
         changed.name = "Renamed".into();
         service.update(UpdateChatBoardRequest { board: changed, expected_revision: 1 }).await.unwrap();
         service.reorder(ReorderChatBoardsRequest { ordered_board_ids: vec![RUST_ID.into()], expected_revision: 2 }).await.unwrap();
-        let stale = service.remove(DeleteChatBoardRequest { board_id: RUST_ID.into(), expected_revision: 2 }).await.unwrap_err();
+        let stale: Box<dyn std::error::Error> = service.remove(DeleteChatBoardRequest { board_id: RUST_ID.into(), expected_revision: 2 }).await.unwrap_err().into();
         let stale = as_chat_board_error(stale.as_ref()).unwrap();
         assert_eq!(stale.code, "CHAT_BOARD_REVISION_CONFLICT");
         assert_eq!(stale.catalog.as_ref().map(|catalog| catalog.revision), Some(3));
@@ -217,17 +217,23 @@ async fn preserves_state_after_a_pre_rename_failure_and_fences_a_post_rename_out
             let fenced = ChatBoardStore::open_with_writer(directory, Rc::new(UnconfirmedWrite))
                 .await
                 .unwrap();
-            let error = fenced
+            let error: Box<dyn std::error::Error> = fenced
                 .create_with_generated_id("Support".into(), 1, || OTHER_ID.into())
                 .await
                 .err()
-                .unwrap();
+                .unwrap()
+                .into();
             assert!(error.is::<ChatBoardCatalogCommittedUnknownError>());
             let committed = fenced.snapshot();
             assert_eq!(committed.revision, 2);
             assert_eq!(committed.boards[1].id, OTHER_ID);
             let bytes = fs::read(&path).await.unwrap();
-            let error = fenced.remove(OTHER_ID.into(), 2).await.err().unwrap();
+            let error: Box<dyn std::error::Error> = fenced
+                .remove(OTHER_ID.into(), 2)
+                .await
+                .err()
+                .unwrap()
+                .into();
             assert_eq!(
                 as_chat_board_error(error.as_ref()).unwrap().code,
                 "CHAT_BOARD_CATALOG_SAVE_UNKNOWN"
@@ -263,31 +269,34 @@ async fn publishes_an_invalidation_but_fences_changes_after_unconfirmed_durabili
                     Ok(())
                 })),
             );
-            let error = service
+            let error: Box<dyn std::error::Error> = service
                 .create(CreateChatBoardRequest {
                     name: "Board".into(),
                     expected_revision: 0,
                 })
                 .await
                 .err()
-                .unwrap();
+                .unwrap()
+                .into();
             let error = as_chat_board_error(error.as_ref()).unwrap();
             assert_eq!(error.code, "CHAT_BOARD_CATALOG_SAVE_UNKNOWN");
             assert_eq!(error.status, 503);
             assert_eq!(store.snapshot().revision, 1);
             assert_eq!(store.snapshot().boards[0].id, RUST_ID);
-            let error = service.acquire_revision(1).await.err().unwrap();
+            let error: Box<dyn std::error::Error> =
+                service.acquire_revision(1).await.err().unwrap().into();
             assert_eq!(
                 as_chat_board_error(error.as_ref()).unwrap().code,
                 "CHAT_BOARD_CATALOG_SAVE_UNKNOWN"
             );
-            let error = service
+            let error: Box<dyn std::error::Error> = service
                 .remove(DeleteChatBoardRequest {
                     board_id: RUST_ID.into(),
                     expected_revision: 1,
                 })
                 .await
-                .unwrap_err();
+                .unwrap_err()
+                .into();
             assert_eq!(
                 as_chat_board_error(error.as_ref()).unwrap().code,
                 "CHAT_BOARD_CATALOG_SAVE_UNKNOWN"
@@ -316,6 +325,7 @@ async fn serializes_competing_same_revision_mutations() {
                 (Ok(commit), Err(error)) | (Err(error), Ok(commit)) => (commit, error),
                 _ => panic!("expected exactly one revision-zero mutation to commit"),
             };
+            let loser: Box<dyn std::error::Error> = loser.into();
             let loser = as_chat_board_error(loser.as_ref()).unwrap();
             assert_eq!(loser.code, "CHAT_BOARD_REVISION_CONFLICT");
             assert_eq!(loser.catalog.as_ref(), Some(&committed.catalog));
@@ -339,15 +349,17 @@ async fn checks_revision_before_state_validation_and_requires_an_exact_reorder_p
                 .await
                 .unwrap()
                 .catalog;
-            let stale = store.remove(OTHER_ID.into(), 0).await.err().unwrap();
+            let stale: Box<dyn std::error::Error> =
+                store.remove(OTHER_ID.into(), 0).await.err().unwrap().into();
             let stale = as_chat_board_error(stale.as_ref()).unwrap();
             assert_eq!(stale.code, "CHAT_BOARD_REVISION_CONFLICT");
             assert_eq!(stale.catalog.as_ref(), Some(&before));
-            let bad_order = store
+            let bad_order: Box<dyn std::error::Error> = store
                 .reorder(Vec::new(), before.revision)
                 .await
                 .err()
-                .unwrap();
+                .unwrap()
+                .into();
             assert_eq!(
                 as_chat_board_error(bad_order.as_ref()).unwrap().code,
                 "CHAT_BOARD_VALIDATION_FAILED"
