@@ -1,3 +1,4 @@
+use garcon_contract::js_safe_u64::JsSafeU64;
 use std::rc::Rc;
 
 use garcon_base::domain_error::DomainError;
@@ -11,7 +12,6 @@ use garcon_interface::{
     errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode},
     host::AgentResolvedCredential,
 };
-use garcon_js::is_safe_integer;
 use serde_json::Value;
 
 use super::Result;
@@ -121,7 +121,7 @@ impl ApiProviderAccess {
         if !is_valid_id(&reference.api_provider_id)
             || !is_valid_id(&reference.endpoint_id)
             || reference.revision < 1
-            || !is_safe_integer(reference.revision as f64)
+            || JsSafeU64::new(reference.revision.unsigned_abs()).is_none()
         {
             return Err(AgentCallError::with_code(
                 AgentDeliveryOutcome::Rejected,

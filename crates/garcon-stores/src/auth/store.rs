@@ -11,7 +11,8 @@ use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_base::persistence::Persistence;
 use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use garcon_contract::error_codes::ErrorCode;
-use garcon_js::{Clock, is_safe_integer, json::as_number, path::native};
+use garcon_contract::js_safe_u64::JsSafeU64;
+use garcon_js::{Clock, json::as_number, path::native};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -107,14 +108,15 @@ fn parse_stored_auth(value: &Value) -> StoreResult<ParsedAuth> {
     };
     let initialize = !record.contains_key("ownerKey") && !record.contains_key("credentialRevision");
     let (owner_key, revision) = if initialize {
-        (username, 1.0)
+        (username, JsSafeU64::ONE)
     } else {
         let invalid = "Invalid auth identity";
         let owner_key = nonempty("ownerKey").ok_or(invalid)?;
         let revision = record
             .get("credentialRevision")
             .and_then(as_number)
-            .filter(|revision| is_safe_integer(*revision) && *revision >= 1.0)
+            .and_then(JsSafeU64::from_f64)
+            .filter(|revision| revision.get() >= 1)
             .ok_or(invalid)?;
         (owner_key, revision)
     };
@@ -123,7 +125,7 @@ fn parse_stored_auth(value: &Value) -> StoreResult<ParsedAuth> {
         account: Some(AuthAccount {
             owner_key: owner_key.into(),
             username: username.into(),
-            credential_revision: revision as u64,
+            credential_revision: revision.get(),
             password_hash: password_hash.into(),
             created_at,
         }),

@@ -6,11 +6,12 @@ use garcon_base::{
     json_file_store::{AtomicBytesWriter, JsonFileStore, WriteFileError},
     stored_json::parse_stored_json,
 };
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_contract::snippets::{
     SNIPPET_MAX_COUNT, Snippet, SnippetDefinitionInput, SnippetErrorCode, SnippetsSnapshot,
     normalize_snippet, sort_snippets_by_short_name,
 };
-use garcon_js::{is_safe_integer, json, path::native};
+use garcon_js::{json, path::native};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::fs;
@@ -57,8 +58,8 @@ fn normalize_file(value: &Value) -> Result<(SnippetsFile, bool)> {
     let revision = raw
         .get("revision")
         .and_then(json::as_number)
-        .filter(|n| *n >= 0.0 && is_safe_integer(*n))
-        .unwrap_or(0.0) as u64;
+        .and_then(JsSafeU64::from_f64)
+        .map_or(0, JsSafeU64::get);
     let mut snippets = Vec::new();
     let mut ids = HashSet::new();
     let mut names = HashSet::new();

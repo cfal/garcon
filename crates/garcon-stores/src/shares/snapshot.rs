@@ -1,7 +1,8 @@
 use std::{io, ops::Range, path::Path};
 
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_contract::share_types::{SharedChatOrigin, SharedChatSnapshot};
-use garcon_js::{is_safe_integer, json};
+use garcon_js::json;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::{fs::File, io::AsyncReadExt};
@@ -66,8 +67,8 @@ pub fn normalize_share_index_entry(token: &str, data: &Value) -> Option<ShareInd
 
 pub(super) fn count(data: &Value) -> Option<u64> {
     json::as_number(data)
-        .filter(|&n| n >= 0.0 && is_safe_integer(n))
-        .map(|n| n as u64)
+        .and_then(JsSafeU64::from_f64)
+        .map(JsSafeU64::get)
 }
 
 fn origin(data: &Value) -> Option<SharedChatOrigin> {

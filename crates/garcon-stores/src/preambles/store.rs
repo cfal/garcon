@@ -8,12 +8,13 @@ use garcon_base::{
     portable_path::is_canonical_executor_path,
     stored_json::parse_stored_json,
 };
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_contract::preambles::{
     PREAMBLE_ID_LIFETIME_MAX_COUNT, PREAMBLE_MAX_COUNT, PREAMBLES_FILE_MAX_BYTES, Preamble,
     PreambleDefinition, PreambleErrorCode, PreambleScope, PreamblesSnapshot, is_preamble_id,
     normalize_preamble,
 };
-use garcon_js::{clock::to_iso_string, is_safe_integer, json, path::native};
+use garcon_js::{clock::to_iso_string, json, path::native};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::fs;
@@ -131,8 +132,9 @@ fn parse_file(value: &Value, source: &str) -> Result<(PreamblesFile, bool)> {
     let revision = raw
         .get("revision")
         .and_then(json::as_number)
-        .filter(|number| *number >= 0.0 && is_safe_integer(*number))
-        .ok_or("preambles.json is invalid")? as u64;
+        .and_then(JsSafeU64::from_f64)
+        .ok_or("preambles.json is invalid")?
+        .get();
     let preambles = parse_active(&value["preambles"], source)?;
     let retired_preamble_ids = if migrated {
         Vec::new()

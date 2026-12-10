@@ -1,10 +1,11 @@
 use garcon_contract::hidden_bash_command_patterns::parse_hidden_bash_command_patterns;
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_contract::settings::{
     APP_TITLE_MAX_LENGTH, normalize_agent_switch_compaction_ui_settings,
     normalize_chat_title_ui_settings, normalize_commit_message_ui_settings,
     normalize_prompt_refinement_ui_settings, normalize_ticket_chat_ui_settings,
 };
-use garcon_js::{is_safe_integer, json::as_number, trim, utf16};
+use garcon_js::{json::as_number, trim, utf16};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -101,6 +102,6 @@ pub fn sanitize_folder_filter(raw: &Value) -> FolderFilter {
 
 pub(super) fn normalize_remote_settings_version(value: &Value) -> u64 {
     as_number(value)
-        .filter(|number| is_safe_integer(*number) && *number >= 0.0)
-        .map_or(0, |number| number as u64)
+        .and_then(JsSafeU64::from_f64)
+        .map_or(0, JsSafeU64::get)
 }

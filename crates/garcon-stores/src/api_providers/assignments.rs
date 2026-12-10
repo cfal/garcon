@@ -14,12 +14,13 @@ use garcon_base::{
     reference_retention::RetainReferences,
     subscription::Subscription,
 };
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_contract::{
     api_providers::{ApiProviderAssignments, is_api_provider_id},
     error_codes::ErrorCode,
     executors::is_executor_id,
 };
-use garcon_js::{is_safe_integer, json, path::native};
+use garcon_js::{json, path::native};
 use indexmap::IndexMap;
 use serde::Serialize;
 use serde_json::Value;
@@ -344,7 +345,7 @@ impl ApiProviderAssignmentStore {
 
     async fn save(&self, candidate: AssignmentFile) -> Result<()> {
         let assignments = &candidate.state.assignments;
-        if !is_safe_integer(candidate.state.revision as f64)
+        if JsSafeU64::new(candidate.state.revision.unsigned_abs()).is_none()
             || assignments.len() > MAX_ASSIGNMENT_EXECUTORS
         {
             return Err("Invalid provider assignments".into());
