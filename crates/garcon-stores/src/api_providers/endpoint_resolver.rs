@@ -20,7 +20,7 @@ use super::Result;
 use super::access::ApiProviderAccess;
 use super::store::{StoredApiProvider, StoredApiProviderEndpoint};
 
-pub type SupportedEndpointProtocols = Rc<dyn Fn(&str, &str) -> Vec<ApiProtocol>>;
+pub(crate) type SupportedEndpointProtocols = Rc<dyn Fn(&str, &str) -> Vec<ApiProtocol>>;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ModelSelectionInput<'a> {

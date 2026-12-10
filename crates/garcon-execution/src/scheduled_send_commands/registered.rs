@@ -11,13 +11,13 @@ use crate::{
 
 use super::*;
 
-pub struct ScheduledSendCommands {
+pub(crate) struct ScheduledSendCommands {
     pub queue: Rc<QueueCommands>,
     pub session: Rc<SessionCommands>,
 }
 
 impl ScheduledSendCommands {
-    pub async fn submit_scheduled_existing_chat(
+    pub(crate) async fn submit_scheduled_existing_chat(
         self: &Rc<Self>,
         input: ScheduledExistingChatInput,
     ) -> ExecutionOperationResult<ScheduledExistingChatOutcome> {

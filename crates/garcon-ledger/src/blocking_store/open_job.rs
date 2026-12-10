@@ -40,7 +40,7 @@ pub struct ProbeFailure {
 }
 
 #[derive(Debug, Clone)]
-pub struct OpenFailure(Arc<OpenCause>);
+pub(crate) struct OpenFailure(Arc<OpenCause>);
 
 #[derive(Debug)]
 enum OpenCause {
@@ -209,15 +209,15 @@ impl OpenFailure {
         }))
     }
 
-    pub fn to_error(&self) -> Box<dyn Error> {
+    pub(crate) fn to_error(&self) -> Box<dyn Error> {
         self.0.to_error()
     }
 
-    pub fn is_same_failure(&self, other: &Self) -> bool {
+    pub(crate) fn is_same_failure(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
-    pub fn to_sqlite_error(&self) -> SqliteError {
+    pub(crate) fn to_sqlite_error(&self) -> SqliteError {
         match self.0.as_ref() {
             OpenCause::Sqlite(SqliteCause::Failure {
                 extended_code,

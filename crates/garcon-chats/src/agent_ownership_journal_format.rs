@@ -18,7 +18,7 @@ use serde::{
 };
 use serde_json::{Map, Value, json};
 
-pub const AGENT_OWNERSHIP_JOURNAL_VERSION: u64 = 5;
+pub(crate) const AGENT_OWNERSHIP_JOURNAL_VERSION: u64 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -29,7 +29,7 @@ pub enum HandoffPhase {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum DeletePhase {
+pub(crate) enum DeletePhase {
     Prepared,
     RegistryRemoved,
 }
@@ -152,14 +152,14 @@ pub(crate) enum OwnershipIntent {
 }
 
 impl OwnershipIntent {
-    pub fn operation_id(&self) -> &str {
+    pub(crate) fn operation_id(&self) -> &str {
         match self {
             Self::Handoff(intent) => &intent.operation_id,
             Self::Delete(intent) => &intent.operation_id,
         }
     }
 
-    pub fn chat_id(&self) -> &str {
+    pub(crate) fn chat_id(&self) -> &str {
         match self {
             Self::Handoff(intent) => &intent.chat_id,
             Self::Delete(intent) => &intent.chat_id,
@@ -174,7 +174,7 @@ pub(crate) struct StoredIntent {
 }
 
 impl StoredIntent {
-    pub fn handoff(intent: AgentHandoffIntent) -> Result<Self, serde_json::Error> {
+    pub(crate) fn handoff(intent: AgentHandoffIntent) -> Result<Self, serde_json::Error> {
         let wire = Opaque::from_value(serde_json::to_value(&intent)?);
         Ok(Self {
             value: OwnershipIntent::Handoff(Box::new(intent)),
@@ -182,7 +182,7 @@ impl StoredIntent {
         })
     }
 
-    pub fn delete(intent: DeleteIntent) -> Result<Self, serde_json::Error> {
+    pub(crate) fn delete(intent: DeleteIntent) -> Result<Self, serde_json::Error> {
         let wire = Opaque::from_value(serde_json::to_value(&intent)?);
         Ok(Self {
             value: OwnershipIntent::Delete(intent),
@@ -190,11 +190,11 @@ impl StoredIntent {
         })
     }
 
-    pub fn target_execution_wire(&self) -> &Value {
+    pub(crate) fn target_execution_wire(&self) -> &Value {
         &self.wire["target"]["execution"]
     }
 
-    pub fn commit_handoff(&self, mut intent: AgentHandoffIntent) -> Self {
+    pub(crate) fn commit_handoff(&self, mut intent: AgentHandoffIntent) -> Self {
         intent.phase = HandoffPhase::RegistryCommitted;
         let mut wire = (*self.wire).clone();
         wire["phase"] = Value::String("registry-committed".into());
@@ -204,7 +204,7 @@ impl StoredIntent {
         }
     }
 
-    pub fn mark_registry_removed(&self, mut intent: DeleteIntent) -> Self {
+    pub(crate) fn mark_registry_removed(&self, mut intent: DeleteIntent) -> Self {
         intent.phase = DeletePhase::RegistryRemoved;
         let mut wire = (*self.wire).clone();
         wire["phase"] = Value::String("registry-removed".into());
@@ -214,7 +214,7 @@ impl StoredIntent {
         }
     }
 
-    pub fn with_remaining(
+    pub(crate) fn with_remaining(
         &self,
         mut intent: DeleteIntent,
         remaining: Vec<Rc<ReleaseReference>>,

@@ -12,15 +12,15 @@ pub use sync::*;
 
 pub use crate::rows::SEARCH_TIMESTAMP_MAX_BYTES;
 
-pub const TRANSCRIPT_SEARCH_SCHEMA_VERSION: u32 = 11;
+pub(crate) const TRANSCRIPT_SEARCH_SCHEMA_VERSION: u32 = 11;
 pub const SEARCH_INGEST_TXN_MAX_ROWS: usize = 256;
 pub const SEARCH_INGEST_TXN_MAX_BYTES: usize = 1_048_576;
 pub const SEARCH_INGEST_ROW_MAX_BYTES: usize = 1_048_576;
-pub const SEARCH_DELETE_BATCH_MAX_ROWS: u64 = 512;
-pub const SEARCH_FTS_CRISISMERGE: i64 = 1_000;
-pub const SEARCH_FTS_AUTOMERGE: i64 = 4;
-pub const SEARCH_FTS_MERGE_PAGES_PER_TXN: i64 = 16;
-pub const SEARCH_FTS_RANK: &str = "bm25(1.0)";
+pub(crate) const SEARCH_DELETE_BATCH_MAX_ROWS: u64 = 512;
+pub(crate) const SEARCH_FTS_CRISISMERGE: i64 = 1_000;
+pub(crate) const SEARCH_FTS_AUTOMERGE: i64 = 4;
+pub(crate) const SEARCH_FTS_MERGE_PAGES_PER_TXN: i64 = 16;
+pub(crate) const SEARCH_FTS_RANK: &str = "bm25(1.0)";
 
 pub(crate) const MAX_SAFE_ORDINAL: u64 = 9_007_199_254_740_991;
 

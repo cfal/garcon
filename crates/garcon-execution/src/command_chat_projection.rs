@@ -8,7 +8,7 @@ use garcon_contract::{chat_id::ChatId, error_codes::ErrorCode};
 
 use crate::{command_validation_error::CommandValidationError, types::ExecutionOperationResult};
 
-pub type CaptureCommitFanout = dyn Fn(&str) -> LocalBoxFuture<'static, ()>;
+pub(crate) type CaptureCommitFanout = dyn Fn(&str) -> LocalBoxFuture<'static, ()>;
 
 pub struct CommandChatProjection {
     pub projector: Rc<ChatListProjector>,

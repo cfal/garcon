@@ -21,8 +21,9 @@ use crate::{
     fault_points,
 };
 
+pub(crate) use open_job::OpenFailure;
 use open_job::OpenRequest;
-pub use open_job::{OpenFailure, ProbeFailure};
+pub use open_job::ProbeFailure;
 
 const SIMULTANEOUS_OPENS: usize = 4;
 
@@ -49,15 +50,15 @@ impl LedgerKey {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OpenMode {
+pub(crate) enum OpenMode {
     ProbeExisting,
     AcquireOrCreate,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct OpenTicket(u64);
+pub(crate) struct OpenTicket(u64);
 
-pub enum OpenOutcome {
+pub(crate) enum OpenOutcome {
     Opened(ConnectionEntry),
     Missing,
     ProbeFailed(ProbeFailure),
@@ -65,7 +66,7 @@ pub enum OpenOutcome {
     Abandoned,
 }
 
-pub trait OpenInstaller {
+pub(crate) trait OpenInstaller {
     fn wants(&self, ticket: OpenTicket, key: &LedgerKey) -> bool;
     fn complete(&self, ticket: OpenTicket, key: &LedgerKey, outcome: OpenOutcome)
     -> InstallOutcome;
@@ -76,13 +77,13 @@ pub trait OpenInstaller {
     clippy::large_enum_variant,
     reason = "moved once per open or close and never stored, so boxing would only add an allocation"
 )]
-pub enum InstallOutcome {
+pub(crate) enum InstallOutcome {
     Accepted,
     Stale(Option<ConnectionEntry>),
 }
 
 #[derive(Debug, Clone)]
-pub enum FlightResult {
+pub(crate) enum FlightResult {
     Installed,
     Missing,
     ProbeFailed(ProbeFailure),
@@ -96,7 +97,7 @@ pub enum FlightResult {
     clippy::large_enum_variant,
     reason = "moved once per open or close and never stored, so boxing would only add an allocation"
 )]
-pub enum CloseOutcome {
+pub(crate) enum CloseOutcome {
     Closed,
     ClosedCheckpointFailed(OpenFailure),
     CloseFailed {
@@ -108,32 +109,32 @@ pub enum CloseOutcome {
 
 #[must_use]
 #[derive(Debug)]
-pub enum DrainOutcome {
+pub(crate) enum DrainOutcome {
     Clean,
     Retained(Vec<RetainedConnection>),
 }
 
 #[derive(Debug)]
-pub struct RetainedConnection {
+pub(crate) struct RetainedConnection {
     pub key: LedgerKey,
     pub failure: OpenFailure,
     pub handle: RetainedHandle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RetainedHandle {
+pub(crate) enum RetainedHandle {
     LeftOpen,
     Unknown,
 }
 
-pub struct CloseFlight {
+pub(crate) struct CloseFlight {
     opener: Rc<LedgerOpener>,
     key: LedgerKey,
     receiver: oneshot::Receiver<CloseOutcome>,
 }
 
 #[derive(Debug, Clone, thiserror::Error)]
-pub enum LedgerOpenerError {
+pub(crate) enum LedgerOpenerError {
     #[error("Transcript ledger opener is closed")]
     Sealed,
     #[error("Chat ID is not a safe ledger directory name")]
@@ -142,7 +143,7 @@ pub enum LedgerOpenerError {
     HeldFailedClose,
 }
 
-pub struct LedgerOpener {
+pub(crate) struct LedgerOpener {
     root_directory: String,
     synchronous: LedgerSynchronous,
     open_permits: Semaphore,
@@ -157,7 +158,7 @@ pub struct LedgerOpener {
 }
 
 #[derive(Clone)]
-pub struct OpenFlight {
+pub(crate) struct OpenFlight {
     ticket: OpenTicket,
     key: Rc<LedgerKey>,
     settled: Rc<Settled>,
@@ -170,7 +171,10 @@ struct Settled {
 }
 
 impl LedgerOpener {
-    pub fn new(root_directory: &str, synchronous: LedgerSynchronous) -> io::Result<Rc<Self>> {
+    pub(crate) fn new(
+        root_directory: &str,
+        synchronous: LedgerSynchronous,
+    ) -> io::Result<Rc<Self>> {
         Ok(Rc::new(Self {
             root_directory: ensure_ledger_root_directory(root_directory)?,
             synchronous,
@@ -186,7 +190,7 @@ impl LedgerOpener {
         }))
     }
 
-    pub fn start(
+    pub(crate) fn start(
         self: &Rc<Self>,
         key: LedgerKey,
         mode: OpenMode,
@@ -230,7 +234,11 @@ impl LedgerOpener {
         Ok(flight)
     }
 
-    pub fn close_off_loop(self: &Rc<Self>, key: LedgerKey, entry: ConnectionEntry) -> CloseFlight {
+    pub(crate) fn close_off_loop(
+        self: &Rc<Self>,
+        key: LedgerKey,
+        entry: ConnectionEntry,
+    ) -> CloseFlight {
         self.close_with_staging_off_loop(key, entry, CloseStaging::Preserve)
     }
 
@@ -256,24 +264,24 @@ impl LedgerOpener {
         flight
     }
 
-    pub fn holds_failed_close(&self, key: &LedgerKey) -> bool {
+    pub(crate) fn holds_failed_close(&self, key: &LedgerKey) -> bool {
         self.failed_closes
             .borrow()
             .iter()
             .any(|(held, _)| held == key)
     }
 
-    pub fn take_failed_close(&self, key: &LedgerKey) -> Option<ConnectionEntry> {
+    pub(crate) fn take_failed_close(&self, key: &LedgerKey) -> Option<ConnectionEntry> {
         let mut held = self.failed_closes.borrow_mut();
         let index = held.iter().position(|(held, _)| held == key)?;
         Some(held.remove(index).1)
     }
 
-    pub fn seal(&self) {
+    pub(crate) fn seal(&self) {
         self.sealed.set(true);
     }
 
-    pub async fn drain(&self) -> DrainOutcome {
+    pub(crate) async fn drain(&self) -> DrainOutcome {
         self.seal();
         self.work.close();
         self.work.wait().await;
@@ -428,15 +436,15 @@ impl fmt::Debug for LedgerOpener {
 }
 
 impl OpenFlight {
-    pub fn ticket(&self) -> OpenTicket {
+    pub(crate) fn ticket(&self) -> OpenTicket {
         self.ticket
     }
 
-    pub fn is_settled(&self) -> bool {
+    pub(crate) fn is_settled(&self) -> bool {
         self.settled.value.borrow().is_some()
     }
 
-    pub async fn settled(&self) -> FlightResult {
+    pub(crate) async fn settled(&self) -> FlightResult {
         self.settled.wait().await
     }
 }
@@ -461,7 +469,7 @@ impl Settled {
 }
 
 impl CloseFlight {
-    pub async fn outcome(mut self) -> CloseOutcome {
+    pub(crate) async fn outcome(mut self) -> CloseOutcome {
         (&mut self.receiver)
             .await
             .unwrap_or_else(|_| CloseOutcome::Lost(OpenFailure::lost_delivery()))
@@ -480,7 +488,7 @@ impl Drop for CloseFlight {
 }
 
 impl CloseOutcome {
-    pub fn into_close_attempt(self) -> Result<ConnectionCloseAttempt, OpenFailure> {
+    pub(crate) fn into_close_attempt(self) -> Result<ConnectionCloseAttempt, OpenFailure> {
         match self {
             Self::Closed => Ok(ConnectionCloseAttempt::Closed {
                 checkpoint_failure: None,

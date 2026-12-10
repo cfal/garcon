@@ -61,7 +61,7 @@ pub enum TransitionRejection {
     QueueAttachmentsFull,
 }
 
-pub trait TransitionValue: Serialize {
+pub(crate) trait TransitionValue: Serialize {
     fn is_undefined(&self) -> bool {
         false
     }

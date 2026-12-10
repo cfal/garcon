@@ -28,7 +28,7 @@ pub(super) struct Preambles {
 }
 
 impl Preambles {
-    pub fn label(&self) -> &'static str {
+    pub(crate) fn label(&self) -> &'static str {
         if self.applied {
             "Preambles applied"
         } else {
@@ -55,7 +55,7 @@ pub(super) struct Cli {
 }
 
 impl Entry {
-    pub fn new(
+    pub(crate) fn new(
         entry: &TranscriptExportEntry,
         projected: Option<&ChatMessage>,
     ) -> Result<Self, TaskFailure> {
@@ -173,7 +173,7 @@ impl Entry {
         }
     }
 
-    pub fn tag(&self) -> &str {
+    pub(crate) fn tag(&self) -> &str {
         match self.kind.as_str() {
             "user-message" => "user",
             "assistant-message" => "assistant",

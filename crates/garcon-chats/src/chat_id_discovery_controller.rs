@@ -41,7 +41,7 @@ pub trait ChatIdDiscoveryExecution {
     ) -> LedgerResult<LocalBoxFuture<'static, LedgerResult<()>>>;
 }
 
-pub type OnChatIdDiscoveryError = dyn Fn(&dyn Error, &str);
+pub(crate) type OnChatIdDiscoveryError = dyn Fn(&dyn Error, &str);
 
 pub struct ChatIdDiscoveryControllerOptions {
     pub execution: Rc<dyn ChatIdDiscoveryExecution>,

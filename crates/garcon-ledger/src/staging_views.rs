@@ -141,7 +141,10 @@ fn insert_rows<'a>(
     Ok(())
 }
 
-pub fn promote_staging_view(db: &Connection, view_id: &TranscriptViewId) -> LedgerResult<()> {
+pub(crate) fn promote_staging_view(
+    db: &Connection,
+    view_id: &TranscriptViewId,
+) -> LedgerResult<()> {
     let changes = db.prepare_cached("UPDATE transcript_views SET status = 'current' WHERE status = 'staging' AND view_id = ?")
         .and_then(|mut statement| statement.execute([view_id.as_str()])).map_err(as_error)?;
     if changes != 1 {
@@ -151,12 +154,12 @@ pub fn promote_staging_view(db: &Connection, view_id: &TranscriptViewId) -> Ledg
 }
 
 #[derive(Debug)]
-pub struct BoundedPage<Row> {
+pub(crate) struct BoundedPage<Row> {
     pub rows: Vec<Row>,
     pub exhausted: bool,
 }
 
-pub fn read_bounded_page(
+pub(crate) fn read_bounded_page(
     db: &Connection,
     view_id: &TranscriptViewId,
     after_ordinal: u64,
@@ -174,7 +177,7 @@ pub fn read_bounded_page(
     })
 }
 
-pub fn read_bounded_stored_page(
+pub(crate) fn read_bounded_stored_page(
     db: &Connection,
     view_id: &TranscriptViewId,
     after_ordinal: u64,

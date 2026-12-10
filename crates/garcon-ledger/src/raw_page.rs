@@ -6,7 +6,7 @@ use crate::{
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row},
 };
 
-pub fn read_raw_page(
+pub(crate) fn read_raw_page(
     db: &Connection,
     view_id: &TranscriptViewId,
     limit: u64,

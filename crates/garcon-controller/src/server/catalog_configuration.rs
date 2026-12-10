@@ -37,7 +37,10 @@ pub(super) struct CatalogConfiguration {
 }
 
 impl CatalogConfiguration {
-    pub async fn open(workspace_dir: &str, clock: &dyn Clock) -> Result<Self, Box<dyn Error>> {
+    pub(crate) async fn open(
+        workspace_dir: &str,
+        clock: &dyn Clock,
+    ) -> Result<Self, Box<dyn Error>> {
         let stores = initialize_snippet_and_preamble_stores(workspace_dir, clock, None).await?;
         let short_names = Rc::new(SnippetShortNameCoordinator::new(
             stores.snippets.clone(),
@@ -49,7 +52,7 @@ impl CatalogConfiguration {
         })
     }
 
-    pub fn routes(
+    pub(crate) fn routes(
         &self,
         chats: &StartedChatSurface,
         clock: Rc<dyn Clock>,
@@ -140,13 +143,13 @@ impl CatalogConfiguration {
         ])?)
     }
 
-    pub async fn drain(&self) {
+    pub(crate) async fn drain(&self) {
         self.short_names.drain().await;
         self.stores.snippets.drain().await;
         self.stores.preambles.drain().await;
     }
 
-    pub fn persistence(&self) -> [garcon_base::persistence::Persistence; 3] {
+    pub(crate) fn persistence(&self) -> [garcon_base::persistence::Persistence; 3] {
         [
             self.short_names.persistence(),
             self.stores.snippets.persistence(),

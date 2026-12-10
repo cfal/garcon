@@ -61,7 +61,7 @@ struct StreamPeer {
 }
 
 impl TerminalStreams {
-    pub fn new(controller: Rc<TerminalController>, clock: Rc<dyn Clock>) -> Self {
+    pub(crate) fn new(controller: Rc<TerminalController>, clock: Rc<dyn Clock>) -> Self {
         Self {
             controller,
             clock,
@@ -69,7 +69,7 @@ impl TerminalStreams {
         }
     }
 
-    pub async fn message(
+    pub(crate) async fn message(
         &self,
         socket: &Rc<PrimaryPeer>,
         message: Option<TerminalStreamClientMessage>,
@@ -206,13 +206,13 @@ impl TerminalStreams {
             .clone()
     }
 
-    pub fn closed(&self, socket: &Rc<PrimaryPeer>) {
+    pub(crate) fn closed(&self, socket: &Rc<PrimaryPeer>) {
         if let Some(peer) = self.peers.borrow_mut().shift_remove(&Rc::as_ptr(socket)) {
             peer.retire();
         }
     }
 
-    pub fn drained(&self, socket: &Rc<PrimaryPeer>) {
+    pub(crate) fn drained(&self, socket: &Rc<PrimaryPeer>) {
         let peer = self.peers.borrow().get(&Rc::as_ptr(socket)).cloned();
         if let Some(peer) = peer {
             peer.drain(socket);

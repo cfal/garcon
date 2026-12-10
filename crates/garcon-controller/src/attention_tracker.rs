@@ -36,12 +36,12 @@ const DETAIL_EXCERPT_LENGTH: usize = 400;
 
 type Fallible<T> = Result<T, Box<dyn Error>>;
 
-pub struct AttentionChat {
+pub(crate) struct AttentionChat {
     pub agent_id: String,
     pub project_path: String,
 }
 
-pub trait AttentionHost {
+pub(crate) trait AttentionHost {
     fn telegram_enabled(&self) -> Fallible<bool>;
     fn recipient_chat_id(&self) -> String;
     fn chat(&self, id: &str) -> Option<AttentionChat>;
@@ -50,7 +50,7 @@ pub trait AttentionHost {
     fn first_message(&self, id: &str) -> Option<String>;
 }
 
-pub struct WorkspaceAttentionHost {
+pub(crate) struct WorkspaceAttentionHost {
     pub settings: Rc<SettingsStore>,
     pub telegram_settings: Rc<TelegramSettingsStore>,
     pub chats: Rc<ChatRegistry>,
@@ -106,7 +106,7 @@ impl AttentionHost for WorkspaceAttentionHost {
     }
 }
 
-pub trait AttentionTelegram {
+pub(crate) trait AttentionTelegram {
     fn is_configured(&self) -> bool;
     fn send_html(&self, recipient: &str, html: &str) -> Pin<Box<dyn Future<Output = bool>>>;
 }
@@ -155,7 +155,7 @@ impl State {
     }
 }
 
-pub struct AttentionTracker {
+pub(crate) struct AttentionTracker {
     host: Rc<dyn AttentionHost>,
     telegram: Rc<dyn AttentionTelegram>,
     logger: Rc<dyn Logger>,
@@ -165,7 +165,7 @@ pub struct AttentionTracker {
 }
 
 impl AttentionTracker {
-    pub fn new(host: Rc<dyn AttentionHost>, telegram: Rc<dyn AttentionTelegram>) -> Self {
+    pub(crate) fn new(host: Rc<dyn AttentionHost>, telegram: Rc<dyn AttentionTelegram>) -> Self {
         Self {
             host,
             telegram,
@@ -176,7 +176,7 @@ impl AttentionTracker {
         }
     }
 
-    pub fn attach(
+    pub(crate) fn attach(
         host: WorkspaceAttentionHost,
         telegram: Rc<TelegramNotifier>,
         agents: &AgentRegistry,
@@ -254,7 +254,7 @@ impl AttentionTracker {
         [transcript, idle, failed, stopped, removed]
     }
 
-    pub fn transcript_committed(&self, event: &TranscriptCommitEvent) {
+    pub(crate) fn transcript_committed(&self, event: &TranscriptCommitEvent) {
         match event {
             TranscriptCommitEvent::ViewReplaced { chat_id, .. } => self.chat_removed(chat_id),
             TranscriptCommitEvent::Rows { chat_id, rows, .. } => {
@@ -379,7 +379,7 @@ impl AttentionTracker {
         }
     }
 
-    pub fn turn_failed(&self, chat: &str, message: &str, turn: Option<&str>) {
+    pub(crate) fn turn_failed(&self, chat: &str, message: &str, turn: Option<&str>) {
         let mut state = self.state.borrow_mut();
         if state.was_notified(chat, turn)
             || turn.is_some_and(|turn| {
@@ -403,7 +403,7 @@ impl AttentionTracker {
         );
     }
 
-    pub fn session_stopped(&self, chat: &str, outcome: ChatStopOutcome, turn: Option<&str>) {
+    pub(crate) fn session_stopped(&self, chat: &str, outcome: ChatStopOutcome, turn: Option<&str>) {
         if !is_abort_acknowledged(outcome) {
             return;
         }
@@ -422,13 +422,13 @@ impl AttentionTracker {
         self.notify(chat, user.as_deref(), None, Some("Stopped"));
     }
 
-    pub fn chat_removed(&self, chat: &str) {
+    pub(crate) fn chat_removed(&self, chat: &str) {
         let mut state = self.state.borrow_mut();
         state.cleanup(chat);
         state.notified_turns.shift_remove(chat);
     }
 
-    pub fn chat_idle(&self, chat: &str) {
+    pub(crate) fn chat_idle(&self, chat: &str) {
         let (user, assistant, status) = {
             let mut state = self.state.borrow_mut();
             if state.pending_permissions.contains_key(chat) {

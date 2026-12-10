@@ -11,12 +11,12 @@ use garcon_contract::error_codes::ErrorCode;
 use super::Result;
 
 #[derive(Default)]
-pub struct ApiProviderReferenceWrites {
+pub(crate) struct ApiProviderReferenceWrites {
     writers: ReferenceWrites,
     deleting: RefCell<HashSet<String>>,
 }
 
-pub struct ProviderDeletion {
+pub(crate) struct ProviderDeletion {
     owner: Rc<ApiProviderReferenceWrites>,
     id: String,
 }
@@ -28,7 +28,7 @@ impl Drop for ProviderDeletion {
 }
 
 impl ApiProviderReferenceWrites {
-    pub fn retain(
+    pub(crate) fn retain(
         &self,
         next: &[String],
         current: &[String],
@@ -54,7 +54,7 @@ impl ApiProviderReferenceWrites {
         Ok(self.writers.retain(ids))
     }
 
-    pub fn deleting(
+    pub(crate) fn deleting(
         self: &Rc<Self>,
         id: &str,
         is_referenced: impl FnOnce() -> Result<bool>,

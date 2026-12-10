@@ -3,7 +3,7 @@ use super::*;
 const DEFAULT_SEARCH_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl TranscriptSearchController {
-    pub fn validate_result_view(&self, chat_id: &str, view: &str) -> ExecutorResult<bool> {
+    pub(crate) fn validate_result_view(&self, chat_id: &str, view: &str) -> ExecutorResult<bool> {
         if !self.enabled() || !(self.deps.has_chat)(chat_id) {
             return Ok(false);
         }
@@ -26,7 +26,7 @@ impl TranscriptSearchController {
         }
     }
 
-    pub async fn search(
+    pub(crate) async fn search(
         &self,
         options: TranscriptSearchOptions<'_>,
     ) -> ExecutorResult<ChatSearchResponse> {

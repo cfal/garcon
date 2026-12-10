@@ -261,7 +261,7 @@ fn snapshot(control: StoredChatExecutionControlState) -> Value {
     })
 }
 
-pub async fn trace(spec: &Value) -> Value {
+pub(crate) async fn trace(spec: &Value) -> Value {
     let owner = Rc::new(ExecutionOwnership::new(new_ids()));
     let attempt_1 = attempt(TURN);
     owner.install_attempt(CHAT, attempt_1.clone()).unwrap();

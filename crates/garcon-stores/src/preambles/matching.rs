@@ -11,7 +11,7 @@ pub struct NewChatPreambleContext<'a> {
     pub tags: &'a [String],
 }
 
-pub fn preamble_rule_matches(
+pub(crate) fn preamble_rule_matches(
     rule: &PreambleProjectPathRule,
     path: &str,
     executor_id: Option<&str>,
@@ -42,7 +42,7 @@ pub fn preamble_scope_matches(preamble: &Preamble, path: &str, executor_id: Opti
     }
 }
 
-pub fn preamble_matches_project_path(
+pub(crate) fn preamble_matches_project_path(
     preamble: &Preamble,
     path: &str,
     executor_id: Option<&str>,
@@ -50,7 +50,7 @@ pub fn preamble_matches_project_path(
     preamble.definition.enabled && preamble_scope_matches(preamble, path, executor_id)
 }
 
-pub fn preamble_matches_new_chat_defaults(
+pub(crate) fn preamble_matches_new_chat_defaults(
     preamble: &Preamble,
     context: &NewChatPreambleContext<'_>,
 ) -> bool {

@@ -46,8 +46,8 @@ use tokio::sync::oneshot;
 
 use task_queue::{ChatTaskQueue, Completion};
 
-pub type ChatEventPublisher = dyn Fn(ServerWsMessage) -> ExecutorResult<()>;
-pub type ChatExecutionControlPublisher = dyn Fn(
+pub(crate) type ChatEventPublisher = dyn Fn(ServerWsMessage) -> ExecutorResult<()>;
+pub(crate) type ChatExecutionControlPublisher = dyn Fn(
     ChatExecutionControlUpdatedMessage<ClientChatExecutionControlState>,
 ) -> ExecutorResult<()>;
 pub type ReplaceChatMetadata =

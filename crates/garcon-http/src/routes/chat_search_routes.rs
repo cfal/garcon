@@ -58,7 +58,7 @@ pub struct NormalizedChatSearchRequest {
     pub snippet_limit: usize,
 }
 
-pub fn parse_search_navigate_request(
+pub(crate) fn parse_search_navigate_request(
     body: &Value,
 ) -> Result<ChatSearchNavigateRequest, DomainError> {
     let invalid = || DomainError::new_validation("Invalid search navigation request");
@@ -80,7 +80,9 @@ pub fn parse_search_navigate_request(
     })
 }
 
-pub fn parse_search_request(body: &Value) -> Result<NormalizedChatSearchRequest, DomainError> {
+pub(crate) fn parse_search_request(
+    body: &Value,
+) -> Result<NormalizedChatSearchRequest, DomainError> {
     let text_tokens = optional_bounded_string_array(
         body.get("textTokens"),
         "textTokens",

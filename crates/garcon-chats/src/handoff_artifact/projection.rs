@@ -23,7 +23,7 @@ use crate::transcript_export::{
     values::{text_safe, xml_attribute, xml_text},
 };
 
-pub const HANDOFF_ARTIFACT_BODY_MAX_CHARS: usize = 4_000;
+pub(crate) const HANDOFF_ARTIFACT_BODY_MAX_CHARS: usize = 4_000;
 
 pub fn fold_handoff_artifact_entries(
     entries: &[TranscriptExportEntry],

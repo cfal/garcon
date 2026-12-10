@@ -44,7 +44,7 @@ pub(super) struct ScanRejectionEvidence {
 }
 
 impl LifecycleCapture {
-    pub fn new(gate: &Gate<'_>, healthy_view: &str, output: PathBuf) -> Self {
+    pub(crate) fn new(gate: &Gate<'_>, healthy_view: &str, output: PathBuf) -> Self {
         let capture = Self {
             output,
             recorder: gate.recorder.clone(),
@@ -58,11 +58,11 @@ impl LifecycleCapture {
         capture
     }
 
-    pub fn save_trial(&mut self, trial: Value) {
+    pub(crate) fn save_trial(&mut self, trial: Value) {
         self.push("held_io", trial);
     }
 
-    pub fn save_shutdown(&mut self, evidence: ShutdownEvidence) {
+    pub(crate) fn save_shutdown(&mut self, evidence: ShutdownEvidence) {
         let at = |when| self.recorder.micros(when);
         let (scenario, retirement) = match evidence.scenario {
             ShutdownScenario::Normal => ("normal", "physical-close"),
@@ -81,7 +81,7 @@ impl LifecycleCapture {
         self.push("shutdownLease", row);
     }
 
-    pub fn save_scan_rejection(&mut self, evidence: ScanRejectionEvidence) {
+    pub(crate) fn save_scan_rejection(&mut self, evidence: ScanRejectionEvidence) {
         let (scenario, outcome) = match evidence.rejection {
             ScanRejection::StaleView => ("stale-view", "stale-view"),
             ScanRejection::CorruptNotice { .. } => ("corrupt-row", "undecodable-row"),
@@ -97,7 +97,7 @@ impl LifecycleCapture {
         self.push("boundedScanRejections", row);
     }
 
-    pub async fn capture_warm_measurements(&mut self, gate: &Gate<'_>, healthy_view: &str) {
+    pub(crate) async fn capture_warm_measurements(&mut self, gate: &Gate<'_>, healthy_view: &str) {
         let idle = warm::idle(gate, healthy_view).await;
         let (read, loaded) = warm::run(gate, |round| self.push("warm_latency", round)).await;
         self.artifact["warm_read"] = read;
@@ -107,7 +107,7 @@ impl LifecycleCapture {
         self.write();
     }
 
-    pub fn finish(mut self, required_cells: &[&str]) {
+    pub(crate) fn finish(mut self, required_cells: &[&str]) {
         let trials = self.artifact["held_io"].as_array().unwrap();
         let mut pending: std::collections::BTreeSet<_> = required_cells
             .iter()

@@ -365,7 +365,7 @@ pub async fn resolve_settings_generation_contexts(
     .await
 }
 
-pub async fn resolve_automatic_title_generation_context(
+pub(crate) async fn resolve_automatic_title_generation_context(
     source: Rc<dyn SettingsGenerationDiscovery>,
     persisted: &Value,
     signal: &GenerationRequestSignal,

@@ -50,7 +50,7 @@ pub enum AuthChange {
 #[error("Credentials changed")]
 pub struct AuthSnapshotChangedError;
 
-pub fn account_already_configured() -> DomainError {
+pub(crate) fn account_already_configured() -> DomainError {
     DomainError::new(
         ErrorCode::VALIDATION_FAILED,
         "Account already configured",

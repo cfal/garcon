@@ -9,10 +9,10 @@ use serde_json::json;
 
 use super::store::StoredRepository;
 
-pub const NOW: i64 = 1_900_000_000_000;
+pub(crate) const NOW: i64 = 1_900_000_000_000;
 const AT: &str = "2030-01-01T00:00:00.000Z";
 
-pub fn repository(id: &str) -> StoredRepository {
+pub(crate) fn repository(id: &str) -> StoredRepository {
     StoredRepository {
         id: id.to_owned(),
         input: PullRequestReviewRepositoryInput {
@@ -32,7 +32,7 @@ pub fn repository(id: &str) -> StoredRepository {
     }
 }
 
-pub fn pending_scan() -> PullRequestReviewScan {
+pub(crate) fn pending_scan() -> PullRequestReviewScan {
     PullRequestReviewScan {
         status: PullRequestReviewScanStatus::Pending,
         scanned_at: None,
@@ -40,7 +40,7 @@ pub fn pending_scan() -> PullRequestReviewScan {
     }
 }
 
-pub fn pull(number: u64, head: &str) -> PullRequestSummary {
+pub(crate) fn pull(number: u64, head: &str) -> PullRequestSummary {
     serde_json::from_value(json!({
         "number": number, "title": "Synthetic change", "state": "open",
         "isDraft": false, "author": "contributor", "headRefName": "change", "baseRefName": "main",

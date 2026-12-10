@@ -15,7 +15,8 @@ use crate::sqlite_operations::LedgerResult;
 
 use super::{LedgerListenerErrorHandler, TranscriptCommitEvent};
 
-pub type TranscriptCommitListener = dyn Fn(Rc<TranscriptCommitEvent>) -> TranscriptCommitWork;
+pub(crate) type TranscriptCommitListener =
+    dyn Fn(Rc<TranscriptCommitEvent>) -> TranscriptCommitWork;
 
 pub enum TranscriptCommitWork {
     Complete(LedgerResult<()>),

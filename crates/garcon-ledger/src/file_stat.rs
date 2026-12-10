@@ -2,7 +2,7 @@ use std::{fs, io, path::Path};
 
 use garcon_base::errors::{ErrorInput, has_node_error_code};
 
-pub fn stat_size_if_exists(path: impl AsRef<Path>) -> io::Result<Option<u64>> {
+pub(crate) fn stat_size_if_exists(path: impl AsRef<Path>) -> io::Result<Option<u64>> {
     let path = path.as_ref();
     optional_stat(path, fs::metadata(path)).map(|metadata| metadata.map(|metadata| metadata.len()))
 }

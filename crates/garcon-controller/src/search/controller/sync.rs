@@ -17,7 +17,7 @@ impl TranscriptSearchController {
                 .is_ok_and(|current| current == *key)
     }
 
-    pub fn catalog_may_have_changed(&self, chat_id: &str) {
+    pub(crate) fn catalog_may_have_changed(&self, chat_id: &str) {
         let Ok(key) = self.capture_chat_key(chat_id) else {
             return;
         };
@@ -64,7 +64,7 @@ impl TranscriptSearchController {
         }
     }
 
-    pub fn delete_chat(&self, chat_id: &str) {
+    pub(crate) fn delete_chat(&self, chat_id: &str) {
         self.forget_chat(chat_id);
         if !self.enabled() {
             return;

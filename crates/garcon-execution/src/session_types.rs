@@ -107,7 +107,7 @@ pub fn assert_execution_admission_open(
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum PreparedAgentPrompt {
+pub(crate) enum PreparedAgentPrompt {
     NoDispatch,
     Dispatch {
         prompt: String,
@@ -168,7 +168,7 @@ pub enum ContextPreparationPhase {
     StartingAgent,
 }
 
-pub type ContextPreparationListener =
+pub(crate) type ContextPreparationListener =
     Rc<dyn Fn(ContextPreparationPhase) -> ExecutionOperationResult<()>>;
 
 #[derive(Clone)]

@@ -84,7 +84,7 @@ pub(crate) fn cache_control(pathname: &str) -> Option<&'static str> {
         .then_some(REVALIDATE)
 }
 
-pub fn not_found() -> BufferedResponse {
+pub(crate) fn not_found() -> BufferedResponse {
     let mut headers = HeaderMap::new();
     headers.insert(
         CONTENT_TYPE,
@@ -159,9 +159,9 @@ pub(crate) async fn read_text(build_dir: &Path, pathname: &str) -> Option<String
 
 #[derive(Debug, thiserror::Error)]
 #[error("Web shell is not runtime-mountable; run bun run build")]
-pub struct UnmountableShell;
+pub(crate) struct UnmountableShell;
 
-pub async fn serve_shell(
+pub(crate) async fn serve_shell(
     build_dir: &Path,
     base_path: &str,
     app_title: &PublicAppTitle,
@@ -181,7 +181,7 @@ pub async fn serve_shell(
     ))
 }
 
-pub async fn serve_manifest(
+pub(crate) async fn serve_manifest(
     build_dir: &Path,
     app_title: &PublicAppTitle,
 ) -> Result<BufferedResponse, serde_json::Error> {

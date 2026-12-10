@@ -43,7 +43,7 @@ pub(super) struct AssignmentFile {
     state: ApiProviderAssignments,
 }
 
-pub fn validate_provider_executor_ids(value: &Value) -> Result<Vec<String>> {
+pub(crate) fn validate_provider_executor_ids(value: &Value) -> Result<Vec<String>> {
     value
         .as_array()
         .filter(|ids| ids.len() <= MAX_ASSIGNMENT_EXECUTORS)

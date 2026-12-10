@@ -196,7 +196,7 @@ pub(super) struct LaunchTranscript<'a> {
 }
 
 impl LaunchTranscript<'_> {
-    pub async fn prepare_prompt(
+    pub(crate) async fn prepare_prompt(
         &self,
         chat_id: &str,
         fallback: &str,

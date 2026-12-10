@@ -347,7 +347,8 @@ pub type DirectDispatch =
     Box<dyn FnOnce(Rc<dyn AgentExecutionAdmission>) -> LocalExecutionFuture<'static>>;
 pub type BeforeFailureRelease =
     Box<dyn FnOnce(AdmissionAbortReason) -> LocalExecutionFuture<'static>>;
-pub type AfterPendingRegistered<'a> = Box<dyn FnOnce(String) -> LocalExecutionFuture<'a> + 'a>;
+pub(crate) type AfterPendingRegistered<'a> =
+    Box<dyn FnOnce(String) -> LocalExecutionFuture<'a> + 'a>;
 pub type PrepareSteerDelivery<'a> = Box<dyn FnOnce() -> LocalExecutionFuture<'a> + 'a>;
 
 pub struct PreparedTurnLedger {
@@ -760,7 +761,7 @@ pub trait ChatExecutionQueries {
     fn is_chat_stop_in_flight(&self, chat_id: &str) -> bool;
 }
 
-pub fn execution_turn_identity(turn: &TurnIdentity) -> Option<TurnIdentity> {
+pub(crate) fn execution_turn_identity(turn: &TurnIdentity) -> Option<TurnIdentity> {
     let identity = TurnIdentity {
         turn_id: turn.turn_id.as_ref().filter(|id| !id.is_empty()).cloned(),
         client_request_id: turn

@@ -168,7 +168,7 @@ pub fn run_query<T, E: Into<Box<dyn Error>>>(
     work(db).map_err(|error| Box::new(QueryFailure(as_error(error))) as Box<dyn Error>)
 }
 
-pub fn is_query_failure(error: &(dyn Error + 'static)) -> bool {
+pub(crate) fn is_query_failure(error: &(dyn Error + 'static)) -> bool {
     error.is::<QueryFailure>()
         || error
             .downcast_ref::<TransactionFailure>()

@@ -11,7 +11,7 @@ use crate::{
     types::ExecutionOperationResult,
 };
 
-pub async fn submit_scheduled_start(
+pub(crate) async fn submit_scheduled_start(
     commands: &Rc<StartCommands>,
     input: ScheduledChatStartInput,
 ) -> ExecutionOperationResult<StartChatResponse> {

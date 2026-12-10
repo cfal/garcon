@@ -1,5 +1,5 @@
 pub mod adoption;
-pub mod anchor_page;
+mod anchor_page;
 mod blocking_store;
 pub mod clear;
 pub mod codec;
@@ -20,7 +20,7 @@ pub mod input_submission;
 mod native_activity_query;
 pub mod native_history_seed;
 mod off_loop_connection;
-pub mod preamble_application;
+mod preamble_application;
 pub mod preamble_history;
 pub mod preamble_sanitation;
 pub mod presentation;
@@ -37,7 +37,7 @@ pub mod storage_gate;
 pub mod store;
 #[cfg(test)]
 mod tests;
-pub mod ticket_outcome_query;
+mod ticket_outcome_query;
 pub mod view_mutation;
 pub mod view_reader;
 mod write_timings;

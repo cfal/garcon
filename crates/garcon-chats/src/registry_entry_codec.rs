@@ -71,7 +71,7 @@ fn version_string(value: &Value) -> String {
     }
 }
 
-pub fn create_empty_registry() -> ChatRegistrySnapshot {
+pub(crate) fn create_empty_registry() -> ChatRegistrySnapshot {
     ChatRegistrySnapshot::empty()
 }
 
@@ -102,14 +102,14 @@ pub fn parse_registry(value: &Value) -> Result<ChatRegistrySnapshot, RegistryCod
     Ok(parsed)
 }
 
-pub fn normalize_registry_modes(entry: &Record) -> (PermissionMode, ThinkingMode) {
+pub(crate) fn normalize_registry_modes(entry: &Record) -> (PermissionMode, ThinkingMode) {
     (
         normalize_permission_mode(field(entry, "permissionMode"), DEFAULT_PERMISSION_MODE),
         normalize_thinking_mode(field(entry, "thinkingMode"), ThinkingMode::None),
     )
 }
 
-pub fn parse_pending_preamble_boundary(
+pub(crate) fn parse_pending_preamble_boundary(
     value: Option<&Value>,
 ) -> Result<Option<PendingPreambleBoundary>, RegistryCodecError> {
     match value {
@@ -120,7 +120,7 @@ pub fn parse_pending_preamble_boundary(
     }
 }
 
-pub fn normalize_preamble_selection(
+pub(crate) fn normalize_preamble_selection(
     value: Option<&Value>,
 ) -> Result<ChatPreambleSelection, RegistryCodecError> {
     match value {
@@ -133,7 +133,7 @@ pub fn normalize_preamble_selection(
     }
 }
 
-pub fn assert_preamble_boundary_binding(
+pub(crate) fn assert_preamble_boundary_binding(
     epoch: &str,
     boundary: Option<&PendingPreambleBoundary>,
     selection: &ChatPreambleSelection,
@@ -162,7 +162,7 @@ pub fn assert_preamble_boundary_binding(
     Ok(())
 }
 
-pub fn normalize_agent_id(entry: &Record) -> &str {
+pub(crate) fn normalize_agent_id(entry: &Record) -> &str {
     field(entry, "agentId").as_str().unwrap_or_default()
 }
 
@@ -250,7 +250,7 @@ pub fn normalize_chat_registry_entry(
     })
 }
 
-pub fn require_chat_lineage(
+pub(crate) fn require_chat_lineage(
     value: Option<&Value>,
     chat_id: &str,
 ) -> Result<Option<ChatLineage>, RegistryCodecError> {
@@ -268,7 +268,7 @@ pub fn require_chat_lineage(
     Ok(Some(lineage))
 }
 
-pub fn require_parent_chat_id(
+pub(crate) fn require_parent_chat_id(
     value: Option<&Value>,
     chat_id: &str,
 ) -> Result<Option<ChatId>, RegistryCodecError> {
@@ -340,7 +340,7 @@ pub fn parse_carry_over_segment_refs(
         .collect()
 }
 
-pub fn parse_carry_over_handoff_target(
+pub(crate) fn parse_carry_over_handoff_target(
     value: Option<&Value>,
 ) -> Result<Option<CarryOverHandoffTarget>, RegistryCodecError> {
     if value == Some(&Value::Null) {
@@ -355,7 +355,7 @@ pub fn parse_carry_over_handoff_target(
     }))
 }
 
-pub fn normalize_native_seed_receipt(
+pub(crate) fn normalize_native_seed_receipt(
     value: Option<&Value>,
 ) -> Result<Option<NativeSeedReceipt>, RegistryCodecError> {
     if value == Some(&Value::Null) {
@@ -367,7 +367,7 @@ pub fn normalize_native_seed_receipt(
         .ok_or_else(|| invalid("Invalid native seed receipt"))
 }
 
-pub fn normalize_migration_quarantine(
+pub(crate) fn normalize_migration_quarantine(
     value: Option<&Value>,
 ) -> Result<Option<CarryOverMigrationQuarantine>, RegistryCodecError> {
     if value == Some(&Value::Null) {
@@ -389,7 +389,7 @@ pub fn normalize_migration_quarantine(
     }))
 }
 
-pub fn assert_seed_receipt_binding(
+pub(crate) fn assert_seed_receipt_binding(
     session: Option<&str>,
     receipt: Option<&NativeSeedReceipt>,
 ) -> Result<(), RegistryCodecError> {
@@ -399,7 +399,7 @@ pub fn assert_seed_receipt_binding(
     Ok(())
 }
 
-pub fn normalize_agent_name<'a>(
+pub(crate) fn normalize_agent_name<'a>(
     value: &'a Value,
     field: &str,
 ) -> Result<&'a str, RegistryCodecError> {
@@ -418,7 +418,7 @@ pub fn required_string<'a>(value: &'a Value, field: &str) -> Result<&'a str, Reg
         .ok_or_else(|| invalid(format!("Invalid carryover {field}")))
 }
 
-pub fn required_timestamp<'a>(
+pub(crate) fn required_timestamp<'a>(
     value: &'a Value,
     field: &str,
 ) -> Result<&'a str, RegistryCodecError> {
@@ -438,14 +438,14 @@ pub fn non_negative_safe_integer(value: &Value, field: &str) -> Result<u64, Regi
     safe_unsigned(value).ok_or_else(|| invalid(format!("Invalid carryover {field}")))
 }
 
-pub fn normalize_ownership_epoch(value: &Value) -> Result<&str, RegistryCodecError> {
+pub(crate) fn normalize_ownership_epoch(value: &Value) -> Result<&str, RegistryCodecError> {
     value
         .as_str()
         .filter(|text| !text.is_empty())
         .ok_or_else(|| invalid("Chat is missing agentOwnershipEpoch"))
 }
 
-pub fn normalize_native_session(
+pub(crate) fn normalize_native_session(
     value: Option<&Value>,
     agent_id: &str,
 ) -> Result<Option<AgentNativeSessionRef>, RegistryCodecError> {

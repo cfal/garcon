@@ -25,10 +25,10 @@ use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-pub const LEDGER_RECORD_LIMIT: usize = 1000;
-pub const STEER_IDENTITY_LIMIT: usize = 10_000;
+pub(crate) const LEDGER_RECORD_LIMIT: usize = 1000;
+pub(crate) const STEER_IDENTITY_LIMIT: usize = 10_000;
 pub const TURN_RESULT_BYTE_LIMIT: usize = 4 * 1024 * 1024;
-pub const TOTAL_TURN_RESULT_BYTE_LIMIT: usize = 64 * 1024 * 1024;
+pub(crate) const TOTAL_TURN_RESULT_BYTE_LIMIT: usize = 64 * 1024 * 1024;
 pub const PRE_SCHEDULE_FAILURE_ERROR_CODE: &str = "PRE_SCHEDULE_FAILED";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

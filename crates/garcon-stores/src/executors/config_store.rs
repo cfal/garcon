@@ -33,7 +33,7 @@ use crate::error::{StoreError, StoreResult};
 
 type BoxError = Box<dyn Error>;
 type Result<T> = StoreResult<T>;
-pub type AssertExecutorUpdate =
+pub(crate) type AssertExecutorUpdate =
     Box<dyn FnOnce(&RemoteExecutorConfig, &RemoteExecutorConfig) -> Result<()>>;
 const WRITE_LOCK: &str = "executor-config";
 

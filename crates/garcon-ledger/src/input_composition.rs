@@ -147,7 +147,7 @@ fn classify(row: &LedgerRow) -> ResendRow {
     }
 }
 
-pub fn read_resend_candidates(
+pub(crate) fn read_resend_candidates(
     entry: &ConnectionEntry,
     view_id: &TranscriptViewId,
     through_ordinal: Option<u64>,

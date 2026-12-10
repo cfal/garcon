@@ -2,13 +2,13 @@ use http::Method;
 
 use crate::compose_routes::RouteMap;
 
-pub struct RouteTable<H> {
+pub(crate) struct RouteTable<H> {
     routes: RouteMap<H>,
     patterns: Vec<String>,
 }
 
 impl<H> RouteTable<H> {
-    pub fn new(routes: RouteMap<H>) -> Self {
+    pub(crate) fn new(routes: RouteMap<H>) -> Self {
         let mut patterns: Vec<_> = routes
             .keys()
             .filter(|path| is_pattern(path))
@@ -30,7 +30,7 @@ impl<H> RouteTable<H> {
         Self { routes, patterns }
     }
 
-    pub fn lookup(&self, method: &Method, path: &str) -> Option<(&str, &H)> {
+    pub(crate) fn lookup(&self, method: &Method, path: &str) -> Option<(&str, &H)> {
         self.lookup_method(method, path).or_else(|| {
             if *method == Method::HEAD {
                 self.lookup_method(&Method::GET, path)

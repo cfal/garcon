@@ -8,7 +8,7 @@ use tokio_util::task::TaskTracker;
 use crate::sqlite_operations::LedgerResult;
 
 pub type ReleaseTranscriptSnapshot = Box<dyn FnOnce() -> LocalBoxFuture<'static, LedgerResult<()>>>;
-pub type ReopenProducer = dyn Fn(&str) -> LedgerResult<()>;
+pub(crate) type ReopenProducer = dyn Fn(&str) -> LedgerResult<()>;
 
 pub trait TranscriptMutationExecution {
     fn reserve_transcript_snapshot(&self, chat_id: &str)

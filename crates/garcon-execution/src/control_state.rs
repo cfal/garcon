@@ -43,7 +43,7 @@ pub struct StoredQueueEntry {
     pub submission: Option<StoredQueueSubmissionIdentity>,
 }
 
-pub const MAX_QUEUED_ATTACHMENT_BYTES: u64 = 2 * MAX_CHAT_ATTACHMENT_TOTAL_BYTES;
+pub(crate) const MAX_QUEUED_ATTACHMENT_BYTES: u64 = 2 * MAX_CHAT_ATTACHMENT_TOTAL_BYTES;
 
 pub fn queued_attachment_bytes(images: &[AgentCommandImage]) -> i64 {
     images
@@ -100,7 +100,7 @@ pub fn clone_stored_queue_entry(entry: &StoredQueueEntry) -> StoredQueueEntry {
     entry.clone()
 }
 
-pub const MAX_CONTROL_INPUT_ENTRIES: usize = 64;
+pub(crate) const MAX_CONTROL_INPUT_ENTRIES: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct StoredControlReceipt {
@@ -159,7 +159,7 @@ pub struct StoredChatExecutionControlState {
     pub resume_pauses: Option<Vec<QueuePause>>,
 }
 
-pub const MAX_STORED_APPLIED_QUEUE_COMMANDS: usize = 1000;
+pub(crate) const MAX_STORED_APPLIED_QUEUE_COMMANDS: usize = 1000;
 
 pub fn empty_stored_chat_execution_control(
     server_instance_id: &str,

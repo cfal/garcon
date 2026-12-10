@@ -33,14 +33,14 @@ pub struct AnchorScanResult {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AnchorScanProgress {
+pub(crate) struct AnchorScanProgress {
     pub cursor_ordinal: u64,
     pub anchors_remaining: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum AnchorBatchStop {
+pub(crate) enum AnchorBatchStop {
     Yield,
     Complete,
     Exhausted,
@@ -48,7 +48,7 @@ pub enum AnchorBatchStop {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AnchorBatchResult {
+pub(crate) struct AnchorBatchResult {
     pub rows: Vec<LedgerRow>,
     pub progress: AnchorScanProgress,
     pub stop: AnchorBatchStop,
@@ -93,7 +93,7 @@ pub(crate) async fn read_anchor_page_in_steps(
     }
 }
 
-pub fn read_anchor_batch(
+pub(crate) fn read_anchor_batch(
     db: &Connection,
     view_id: &TranscriptViewId,
     input: &AnchorScanInput,

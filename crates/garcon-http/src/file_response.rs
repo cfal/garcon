@@ -19,7 +19,7 @@ use crate::compression::Encoding;
 
 const FILE_CHUNK_BYTES: usize = 64 * 1024;
 
-pub type HttpResponseBody = UnsyncBoxBody<Bytes, io::Error>;
+pub(crate) type HttpResponseBody = UnsyncBoxBody<Bytes, io::Error>;
 
 pub fn buffered_body(bytes: Bytes) -> HttpResponseBody {
     Full::new(bytes)

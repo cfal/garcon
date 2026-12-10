@@ -53,7 +53,7 @@ pub trait AgentTicketCommands {
     fn shutdown(&self);
 }
 
-pub type BuildAgentTicketCommands =
+pub(crate) type BuildAgentTicketCommands =
     Box<dyn FnOnce(AgentCommandContext) -> Rc<dyn AgentTicketCommands>>;
 
 pub struct AgentCommandCompositionOptions {

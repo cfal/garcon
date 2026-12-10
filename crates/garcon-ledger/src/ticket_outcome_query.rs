@@ -8,7 +8,7 @@ use crate::{
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row},
 };
 
-pub const TICKET_OUTCOME_INDEX_SQL: &str = "
+pub(crate) const TICKET_OUTCOME_INDEX_SQL: &str = "
   CREATE INDEX transcript_ticket_outcome_correlation ON transcript_rows (
     view_id,
     json_extract(payload_json, '$.value.detail.requestViewId'),
@@ -18,7 +18,7 @@ pub const TICKET_OUTCOME_INDEX_SQL: &str = "
   AND json_extract(payload_json, '$.value.detail.type') = 'ticket-command-outcome'
 ";
 
-pub const TICKET_OUTCOME_QUERY_SQL: &str = "
+pub(crate) const TICKET_OUTCOME_QUERY_SQL: &str = "
   SELECT view_id, ordinal, kind, at, client_message_id, payload_json
   FROM transcript_rows INDEXED BY transcript_ticket_outcome_correlation
   WHERE view_id = ? AND kind = 'notice'
@@ -28,7 +28,7 @@ pub const TICKET_OUTCOME_QUERY_SQL: &str = "
   ORDER BY ordinal ASC LIMIT 1
 ";
 
-pub fn find_ticket_outcome_ordinal(
+pub(crate) fn find_ticket_outcome_ordinal(
     db: &Connection,
     view_id: &str,
     request_ordinal: u64,

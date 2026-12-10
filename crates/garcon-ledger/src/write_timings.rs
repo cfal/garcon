@@ -18,7 +18,7 @@ static LOGGER: LazyLock<ScopedLogger> = LazyLock::new(|| create_logger("ledger:w
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum WritePhase {
+pub(crate) enum WritePhase {
     Prepare,
     Begin,
     Statements,
@@ -43,7 +43,7 @@ impl Default for PhaseTiming {
     }
 }
 
-pub struct LedgerWriteTimings<'a> {
+pub(crate) struct LedgerWriteTimings<'a> {
     operation: &'a str,
     wall_clock_ms: &'a dyn Fn() -> f64,
     cpu_clock_us: &'a dyn Fn() -> u64,
@@ -56,7 +56,7 @@ pub struct LedgerWriteTimings<'a> {
 }
 
 impl<'a> LedgerWriteTimings<'a> {
-    pub fn new(
+    pub(crate) fn new(
         operation: &'a str,
         tracker: Option<&Rc<ActivityTracker>>,
         wall_clock_ms: &'a dyn Fn() -> f64,
@@ -77,12 +77,12 @@ impl<'a> LedgerWriteTimings<'a> {
         }
     }
 
-    pub fn phase(&mut self, phase: WritePhase) {
+    pub(crate) fn phase(&mut self, phase: WritePhase) {
         self.record();
         self.phase = phase;
     }
 
-    pub fn finish(mut self, context: &impl Serialize, report: impl FnOnce(&str)) {
+    pub(crate) fn finish(mut self, context: &impl Serialize, report: impl FnOnce(&str)) {
         self.record();
         if let Some(finish) = self.finish_activity.take() {
             finish();
@@ -131,7 +131,7 @@ impl Drop for LedgerWriteTimings<'_> {
     }
 }
 
-pub fn measure_ledger_write<T, C: Serialize>(
+pub(crate) fn measure_ledger_write<T, C: Serialize>(
     operation: &str,
     mut context: C,
     tracker: Option<&Rc<ActivityTracker>>,

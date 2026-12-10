@@ -20,7 +20,7 @@ pub const TITLE_MODEL_UNAVAILABLE_MESSAGE: &str =
     "Title generation is unavailable because no generation model is configured or ready.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TitleModelUse {
+pub(crate) enum TitleModelUse {
     Automatic,
     OnDemand,
 }

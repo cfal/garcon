@@ -28,19 +28,19 @@ pub(crate) struct StagingViews {
 }
 
 impl StagingViews {
-    pub fn notify_trim_when_released(&self, trim: Rc<Notify>) {
+    pub(crate) fn notify_trim_when_released(&self, trim: Rc<Notify>) {
         let _ = self.idle_trim.set(trim);
     }
 
-    pub fn has_retained(&self, chat_id: &str) -> bool {
+    pub(crate) fn has_retained(&self, chat_id: &str) -> bool {
         self.active.borrow().contains_key(chat_id)
     }
 
-    pub fn fits_one_transaction(&self, drafts: &[LedgerRowDraft]) -> bool {
+    pub(crate) fn fits_one_transaction(&self, drafts: &[LedgerRowDraft]) -> bool {
         drafts.len() <= BULK_WRITE_ROWS
     }
 
-    pub fn retained(&self, chat_id: &str) -> HashSet<String> {
+    pub(crate) fn retained(&self, chat_id: &str) -> HashSet<String> {
         self.active
             .borrow()
             .get(chat_id)
@@ -48,15 +48,15 @@ impl StagingViews {
             .unwrap_or_default()
     }
 
-    pub fn generation(&self, chat_id: &str) -> u64 {
+    pub(crate) fn generation(&self, chat_id: &str) -> u64 {
         self.generations.borrow().get(chat_id).copied().unwrap_or(0)
     }
 
-    pub fn abandon(&self, chat_id: &str) {
+    pub(crate) fn abandon(&self, chat_id: &str) {
         self.abandon_retained_chat(chat_id);
     }
 
-    pub fn abandon_retained_chat(&self, chat_id: &str) -> bool {
+    pub(crate) fn abandon_retained_chat(&self, chat_id: &str) -> bool {
         *self
             .generations
             .borrow_mut()
@@ -65,11 +65,11 @@ impl StagingViews {
         self.active.borrow_mut().shift_remove(chat_id).is_some()
     }
 
-    pub fn abandon_all(&self) {
+    pub(crate) fn abandon_all(&self) {
         self.abandon_all_retained_chats();
     }
 
-    pub fn abandon_all_retained_chats(&self) -> HashSet<String> {
+    pub(crate) fn abandon_all_retained_chats(&self) -> HashSet<String> {
         let active = std::mem::take(&mut *self.active.borrow_mut());
         for chat_id in active.keys() {
             self.abandon(chat_id);
@@ -77,7 +77,7 @@ impl StagingViews {
         active.into_keys().collect()
     }
 
-    pub fn retain(&self, chat_id: &str, view_id: &TranscriptViewId) {
+    pub(crate) fn retain(&self, chat_id: &str, view_id: &TranscriptViewId) {
         self.active
             .borrow_mut()
             .entry(chat_id.into())
@@ -85,7 +85,7 @@ impl StagingViews {
             .insert(view_id.to_string());
     }
 
-    pub fn release(&self, chat_id: &str, view_id: &TranscriptViewId) {
+    pub(crate) fn release(&self, chat_id: &str, view_id: &TranscriptViewId) {
         let mut active = self.active.borrow_mut();
         let Some(views) = active.get_mut(chat_id) else {
             return;
@@ -99,7 +99,7 @@ impl StagingViews {
         }
     }
 
-    pub fn begin(
+    pub(crate) fn begin(
         &self,
         store: &TranscriptLedgerStore,
         chat_id: &str,
@@ -130,7 +130,7 @@ impl StagingViews {
         Ok(())
     }
 
-    pub fn assert_generation(&self, chat_id: &str, expected: u64) -> LedgerResult<()> {
+    pub(crate) fn assert_generation(&self, chat_id: &str, expected: u64) -> LedgerResult<()> {
         if self.generation(chat_id) == expected {
             Ok(())
         } else {
