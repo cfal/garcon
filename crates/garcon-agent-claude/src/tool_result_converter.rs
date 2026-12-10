@@ -20,7 +20,7 @@ pub(crate) fn claude_tool_result_content(
     };
     let mut normalized = normalized.into_value();
     if let Some(fields) = normalized.as_object_mut() {
-        let metadata = metadata_beyond_raw(metadata, fields.get("raw").and_then(Value::as_str));
+        let metadata = metadata_beyond_content(metadata, fields);
         if metadata.is_empty() {
             fields.shift_remove("toolUseResult");
         } else {
@@ -30,35 +30,58 @@ pub(crate) fn claude_tool_result_content(
     normalized.into()
 }
 
-fn metadata_beyond_raw(metadata: &Map<String, Value>, raw: Option<&str>) -> Map<String, Value> {
+fn metadata_beyond_content(
+    metadata: &Map<String, Value>,
+    content: &Map<String, Value>,
+) -> Map<String, Value> {
     let mut metadata = metadata.clone();
     for field in UNREAD_METADATA_FIELDS {
         metadata.shift_remove(field);
     }
-    let Some(raw) = raw else {
-        return metadata;
-    };
-    for field in COMMAND_OUTPUT_FIELDS {
-        if metadata
-            .get(field)
-            .and_then(Value::as_str)
-            .is_some_and(|output| raw.contains(output))
-        {
-            metadata.shift_remove(field);
+    if let Some(raw) = content.get("raw").and_then(Value::as_str) {
+        for field in COMMAND_OUTPUT_FIELDS {
+            if metadata
+                .get(field)
+                .and_then(Value::as_str)
+                .is_some_and(|output| raw.contains(output))
+            {
+                metadata.shift_remove(field);
+            }
         }
     }
     if let Some(Value::Object(file)) = metadata.get_mut("file")
-        && file
-            .get("content")
-            .and_then(Value::as_str)
-            .is_some_and(|text| carries_file_text(raw, text))
+        && let Some(body) = carried_file_body(file, content)
     {
-        file.shift_remove("content");
+        file.shift_remove(body);
         if file.is_empty() {
             metadata.shift_remove("file");
         }
     }
     metadata
+}
+
+fn carried_file_body(
+    file: &Map<String, Value>,
+    content: &Map<String, Value>,
+) -> Option<&'static str> {
+    if let (Some(raw), Some(text)) = (
+        content.get("raw").and_then(Value::as_str),
+        file.get("content").and_then(Value::as_str),
+    ) && carries_file_text(raw, text)
+    {
+        return Some("content");
+    }
+    let data = file.get("base64").and_then(Value::as_str)?;
+    let items = content.get("items").and_then(Value::as_array)?;
+    items
+        .iter()
+        .any(|item| is_base64_image_of(item, data))
+        .then_some("base64")
+}
+
+fn is_base64_image_of(item: &Value, data: &str) -> bool {
+    let source = &item["source"];
+    item["type"] == "image" && source["type"] == "base64" && source["data"] == data
 }
 
 fn carries_file_text(raw: &str, text: &str) -> bool {
