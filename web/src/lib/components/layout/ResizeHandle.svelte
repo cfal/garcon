@@ -100,6 +100,7 @@
 		edge === 'start' ? 'start-0' : 'end-0',
 	)}
 >
+	<!-- The focusable WAI-ARIA separator supports arrow-key resize. Covered by __tests__/ResizeHandle.test.ts. -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 	<div
 		class="absolute inset-y-0 -left-2 w-4 cursor-col-resize group select-none touch-none pointer-events-auto outline-none focus-visible:ring-2 focus-visible:ring-ring"
