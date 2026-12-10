@@ -8,6 +8,9 @@ pub mod path;
 pub mod unicode;
 pub mod utf16;
 
+#[cfg(test)]
+mod properties;
+
 pub use clock::{
     Clock, InvalidTimeValue, ManualClock, SystemClock, parse_iso_timestamp, performance_now_ms,
     performance_time_origin_ms, to_iso_string,
