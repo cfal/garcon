@@ -1,6 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { extname, join } from 'node:path';
+import { dirname, extname, join } from 'node:path';
 import ts from 'typescript';
 
 export type CommentKind = 'line' | 'block' | 'html' | 'css';
@@ -24,7 +24,7 @@ export const COMMENT_POLICY = {
     'parity/fixtures/': 'recorded fixture assets whose bytes are test input',
     'web/src/lib/paraglide/': 'Paraglide compiler output',
   },
-  headers: {
+  reviewedComments: {
     'web/src/lib/components/chat/composer/composer-markdown-base.css': ['! Copyright (c) 2025, Tiptap GmbH.'],
     'web/src/lib/components/icons/GitHubIcon.svelte': [
       'Source: https://github.com/lucide-icons/lucide/blob/',
@@ -39,10 +39,9 @@ export const COMMENT_POLICY = {
     /^\s*svelte-ignore\s/,
     /^\s*@vite-ignore\s*$/,
   ],
-  jsdocTypeTags: ['@typedef', '@type', '@param', '@property', '@returns', '@template'],
+  jsdocTypeTags: ['@typedef', '@type', '@param'],
   jsdocExtensions: ['.js', '.mjs', '.cjs'],
   suppressionReference: /\b(?:Covered by|Follow-up:) \S/,
-  dependencyLink: /\bhttps:\/\/\S/,
 };
 
 let svelteCompiler: SvelteCompiler | undefined;
@@ -140,19 +139,28 @@ export async function sourceComments(root: string, file: string, source: string)
   ].sort((left, right) => left.line - right.line);
 }
 
-function isJsdocTypeBlock(file: string, comment: SourceComment): boolean {
-  if (comment.kind !== 'block' || !comment.raw.startsWith('/**') || !COMMENT_POLICY.jsdocExtensions.includes(extname(file))) return false;
-  const lines = comment.text.slice(1).split('\n').map((line) => line.replace(/^\s*\*?\s*/, '')).filter(Boolean);
-  return lines.length > 0 && lines.every((line) => COMMENT_POLICY.jsdocTypeTags.some((tag) => line === tag || line.startsWith(`${tag} `)));
+function typeCheckedAsJavaScript(root: string, file: string): boolean {
+  for (let directory = dirname(file); ; directory = dirname(directory)) {
+    const config = join(root, directory, 'tsconfig.json');
+    if (existsSync(config)) return /"checkJs"\s*:\s*true/.test(readFileSync(config, 'utf8'));
+    if (directory === '.') return false;
+  }
 }
 
-export function isAllowed(file: string, comment: SourceComment): boolean {
+function isJsdocTypeBlock(root: string, file: string, comment: SourceComment): boolean {
+  if (comment.kind !== 'block' || !comment.raw.startsWith('/**') || !COMMENT_POLICY.jsdocExtensions.includes(extname(file))) return false;
+  const lines = comment.text.slice(1).split('\n').map((line) => line.replace(/^\s*\*?\s*/, '')).filter(Boolean);
+  return lines.length > 0
+    && lines.every((line) => COMMENT_POLICY.jsdocTypeTags.some((tag) => line === tag || line.startsWith(`${tag} `)))
+    && typeCheckedAsJavaScript(root, file);
+}
+
+export function isAllowed(root: string, file: string, comment: SourceComment): boolean {
   const text = comment.text.trim();
   if (COMMENT_POLICY.directives.some((pattern) => pattern.test(comment.text))) return true;
-  if ((COMMENT_POLICY.headers[file] ?? []).some((header) => text.startsWith(header))) return true;
-  if (isJsdocTypeBlock(file, comment)) return true;
+  if ((COMMENT_POLICY.reviewedComments[file] ?? []).some((reviewed) => text.startsWith(reviewed))) return true;
   if (comment.beforeSuppression && COMMENT_POLICY.suppressionReference.test(text)) return true;
-  return COMMENT_POLICY.dependencyLink.test(text);
+  return isJsdocTypeBlock(root, file, comment);
 }
 
 export function candidateFiles(root: string): string[] {
@@ -170,7 +178,7 @@ export async function commentViolations(root: string, files: string[]): Promise<
   for (const file of files.filter(inScope)) {
     const source = readFileSync(join(root, file), 'utf8');
     for (const comment of await sourceComments(root, file, source)) {
-      if (!isAllowed(file, comment)) violations.push(`${file}:${comment.line}: ${comment.raw.split('\n')[0]}`);
+      if (!isAllowed(root, file, comment)) violations.push(`${file}:${comment.line}: ${comment.raw.split('\n')[0]}`);
     }
   }
   return violations;

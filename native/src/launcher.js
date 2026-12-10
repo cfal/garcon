@@ -1,12 +1,3 @@
-/**
- * @typedef {object} ServerChoices
- * @property {number} generation
- * @property {{url: string, name: string | null}[]} recents
- * @property {string | null} lastUrl
- * @property {string | null} currentUrl
- * @property {boolean} canCancel
- * @property {{id: number, server: string, url: string, message: string | null, ready: boolean, canRetry: boolean, canShow: boolean} | null} connection
- */
 export async function mountLauncher(document, invoke) {
   const form = document.querySelector('#server-form');
   const input = document.querySelector('#server-url');
@@ -26,7 +17,6 @@ export async function mountLauncher(document, invoke) {
   const retryConnection = document.querySelector('#retry-connection');
   const cancelConnection = document.querySelector('#cancel-connection');
   const showConnection = document.querySelector('#show-connection');
-  /** @type {ServerChoices | undefined} */
   let choices;
   let pending = false;
   let ready = false;

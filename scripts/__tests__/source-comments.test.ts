@@ -6,7 +6,7 @@ import { COMMENT_POLICY, candidateFiles, commentViolations, isAllowed, sourceCom
 const root = resolve(import.meta.dir, '../..');
 
 async function verdicts(file: string, source: string): Promise<[string, boolean][]> {
-  return (await sourceComments(root, file, source)).map((comment) => [comment.raw.split('\n')[0]!, isAllowed(file, comment)]);
+  return (await sourceComments(root, file, source)).map((comment) => [comment.raw.split('\n')[0]!, isAllowed(root, file, comment)]);
 }
 
 test('tracked sources carry no comments outside the policy', async () => {
@@ -15,10 +15,10 @@ test('tracked sources carry no comments outside the policy', async () => {
 
 test('every policy header and exclusion still names tracked sources', async () => {
   const missing: string[] = [];
-  for (const [file, headers] of Object.entries(COMMENT_POLICY.headers)) {
+  for (const [file, reviewed] of Object.entries(COMMENT_POLICY.reviewedComments)) {
     const comments = await sourceComments(root, file, readFileSync(join(root, file), 'utf8'));
-    for (const header of headers) {
-      if (!comments.some((comment) => comment.text.trim().startsWith(header))) missing.push(`${file}: ${header}`);
+    for (const start of reviewed) {
+      if (!comments.some((comment) => comment.text.trim().startsWith(start))) missing.push(`${file}: ${start}`);
     }
   }
   const tracked = Bun.spawnSync(['git', 'ls-files', '-z'], { cwd: root }).stdout.toString().split('\0');
@@ -58,16 +58,18 @@ test('allows the directive comments the rule names', async () => {
   expect((await verdicts('example.ts', source)).every(([, allowed]) => allowed)).toBe(true);
 });
 
-test('allows JSDoc type tags only as whole blocks in JavaScript', async () => {
-  const types = '/**\n * @typedef {object} Choice\n * @property {number} id\n */\nexport const choice = 1;\n';
-  expect(await verdicts('example.js', types)).toEqual([['/**', true]]);
-  expect(await verdicts('example.ts', types)).toEqual([['/**', false]]);
-  expect(await verdicts('example.js', '/**\n * Describes the choice.\n * @type {number}\n */\nexport const choice = 1;\n')).toEqual([['/**', false]]);
+test('allows JSDoc type tags only as whole blocks in JavaScript that checkJs type-checks', async () => {
+  const types = '/**\n * @typedef {{ id: number }} Choice\n * @param {Choice} choice\n */\nexport const choose = (choice) => choice;\n';
+  expect(await verdicts('web/src/example.js', types)).toEqual([['/**', true]]);
+  expect(await verdicts('native/src/example.js', types)).toEqual([['/**', false]]);
+  expect(await verdicts('web/src/example.ts', types)).toEqual([['/**', false]]);
+  expect(await verdicts('web/src/example.js', '/**\n * @typedef {object} Choice\n * @property {number} id\n */\n')).toEqual([['/**', false]]);
+  expect(await verdicts('web/src/example.js', '/**\n * Describes the choice.\n * @type {number}\n */\nexport const choice = 1;\n')).toEqual([['/**', false]]);
 });
 
-test('allows a comment that links the outside behaviour it works around', async () => {
+test('allows a link comment only where the policy lists it', async () => {
   expect(await verdicts('example.ts', '// Works around https://github.com/example/project/issues/1.\n')).toEqual([
-    ['// Works around https://github.com/example/project/issues/1.', true],
+    ['// Works around https://github.com/example/project/issues/1.', false],
   ]);
 });
 
@@ -115,8 +117,9 @@ test('allows a suppression rationale only directly before a svelte-ignore and wi
 });
 
 test('allows a licence header only in the file the policy lists it for', async () => {
-  const [file] = Object.keys(COMMENT_POLICY.headers).filter((name) => name.endsWith('.css'));
-  const source = `/*${COMMENT_POLICY.headers[file!]![0]} */\n.rule { color: red; }\n/* note */\n`;
-  expect(await verdicts(file!, source)).toEqual([[`/*${COMMENT_POLICY.headers[file!]![0]} */`, true], ['/* note */', false]]);
+  const [file] = Object.keys(COMMENT_POLICY.reviewedComments).filter((name) => name.endsWith('.css'));
+  const header = COMMENT_POLICY.reviewedComments[file!]![0]!;
+  const source = `/*${header} */\n.rule { color: red; }\n/* note */\n`;
+  expect(await verdicts(file!, source)).toEqual([[`/*${header} */`, true], ['/* note */', false]]);
   expect((await verdicts('web/src/other.css', source))[0]![1]).toBe(false);
 });
