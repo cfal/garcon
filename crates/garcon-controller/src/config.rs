@@ -551,6 +551,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_option_appears_in_the_help() {
+        let documented = |option: &&str| {
+            HELP_OPTIONS.lines().any(|line| {
+                line.trim_start()
+                    .strip_prefix(*option)
+                    .is_some_and(|rest| rest.starts_with([' ', ',']))
+            })
+        };
+        let missing = BOOLEAN_FLAGS
+            .into_iter()
+            .chain(CliValueFlag::ALL.map(|flag| flag.usage().0))
+            .filter(|option| !documented(option))
+            .collect::<Vec<_>>();
+        assert!(missing.is_empty(), "help.txt omits {missing:?}");
+    }
+
+    #[test]
     fn windows_environment_keys_are_ascii_case_insensitive() {
         let mut variables = BTreeMap::from([
             ("HOME".into(), "configured-home".into()),
