@@ -54,6 +54,20 @@ describe('NewBranchModal', () => {
 		expect(onCreateBranch).not.toHaveBeenCalled();
 	});
 
+	it('sends well-formed name inputs when an astral character straddles a limit', async () => {
+		vi.mocked(generateGitName).mockResolvedValue({ name: 'release-tools' });
+		const name = `${'a'.repeat(63)}\u{1F600}${'b'.repeat(1934)}\u{1F600}`;
+		renderModal({ newBranchName: name });
+		await fireEvent.click(screen.getByRole('button', { name: 'Generate name' }));
+		const [request] = vi.mocked(generateGitName).mock.calls[0]!;
+		expect(request).toEqual({
+			description: `${'a'.repeat(63)}\u{1F600}${'b'.repeat(1934)}`,
+			previousName: 'a'.repeat(63),
+		});
+		expect(request.description.isWellFormed()).toBe(true);
+		expect(request.previousName.isWellFormed()).toBe(true);
+	});
+
 	it('keeps keyboard focus and does not duplicate a pending name request', async () => {
 		const reply = Promise.withResolvers<{ name: string }>();
 		vi.mocked(generateGitName).mockReturnValueOnce(reply.promise);
