@@ -33,6 +33,9 @@ tokio-util = { workspace = true, features = ["rt"] }
 url.workspace = true
 uuid.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix = { workspace = true, features = ["fs"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Media", "Win32_Networking_WinSock", "Win32_Storage_FileSystem"] }
 

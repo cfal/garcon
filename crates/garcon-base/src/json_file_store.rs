@@ -129,9 +129,16 @@ pub struct JsonWriteOptions {
     pub trailing_newline: Option<bool>,
 }
 
+#[derive(Clone, Copy)]
+enum FileSync {
+    Full,
+    Plain,
+}
+
 pub struct JsonFileStore<C = SystemClock, G = fn() -> Uuid> {
     clock: C,
     uuid: G,
+    sync: FileSync,
 }
 
 impl Default for JsonFileStore {
@@ -142,7 +149,16 @@ impl Default for JsonFileStore {
 
 impl<C: Clock, G: Fn() -> Uuid> JsonFileStore<C, G> {
     pub fn new(clock: C, uuid: G) -> Self {
-        Self { clock, uuid }
+        Self {
+            clock,
+            uuid,
+            sync: FileSync::Full,
+        }
+    }
+
+    pub fn with_plain_fsync(mut self) -> Self {
+        self.sync = FileSync::Plain;
+        self
     }
 
     pub async fn read_json_state_file<T>(
@@ -238,7 +254,16 @@ impl<C: Clock, G: Fn() -> Uuid> JsonFileStore<C, G> {
         let temporary_name = format!(".{base}.{}.{}.tmp", std::process::id(), (self.uuid)());
         let temporary_path = native::join(&[&dir, &temporary_name]);
         fs::create_dir_all(&dir).await?;
-        let result = write_candidate(&temporary_path, file_path, &dir, &base, payload, mode).await;
+        let result = write_candidate(
+            &temporary_path,
+            file_path,
+            &dir,
+            &base,
+            payload,
+            mode,
+            self.sync,
+        )
+        .await;
         if result.is_err() {
             let _ = fs::remove_file(&temporary_path).await;
         }
@@ -343,6 +368,7 @@ async fn write_candidate(
     base: &str,
     payload: &[u8],
     mode: Option<u32>,
+    sync: FileSync,
 ) -> Result<(), WriteFileError> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
@@ -356,8 +382,7 @@ async fn write_candidate(
     file.write_all(payload).await?;
     // Tokio's file sync waits for a buffered write but does not surface its error.
     file.flush().await?;
-    file.sync_all().await?;
-    drop(file);
+    sync.file(file).await?;
 
     async {
         #[cfg(feature = "test-support")]
@@ -372,7 +397,7 @@ async fn write_candidate(
     })?;
     #[cfg(all(unix, feature = "test-support"))]
     crate::process_test_gate::hold_at(Path::new(file_path), "after-rename");
-    sync_directory(dir).await.map_err(|cause| AtomicJsonWriteError {
+    sync.directory(dir).await.map_err(|cause| AtomicJsonWriteError {
         renamed: true,
         message: format!("Atomic write of {base} renamed the candidate but could not confirm directory durability: {cause}"),
         cause,
@@ -381,16 +406,34 @@ async fn write_candidate(
 }
 
 pub async fn sync_directory(dir: impl AsRef<Path>) -> io::Result<()> {
-    let result = async {
-        #[cfg(feature = "test-support")]
-        testing::check_directory_sync(dir.as_ref())?;
-        let directory = fs::File::open(dir).await?;
-        directory.sync_all().await
+    FileSync::Full.directory(dir).await
+}
+
+impl FileSync {
+    async fn directory(self, dir: impl AsRef<Path>) -> io::Result<()> {
+        let result = async {
+            #[cfg(feature = "test-support")]
+            testing::check_directory_sync(dir.as_ref())?;
+            let directory = fs::File::open(dir).await?;
+            self.file(directory).await
+        }
+        .await;
+        match result {
+            Err(error) if is_unsupported_directory_sync_error(&error) => Ok(()),
+            result => result,
+        }
     }
-    .await;
-    match result {
-        Err(error) if is_unsupported_directory_sync_error(&error) => Ok(()),
-        result => result,
+
+    async fn file(self, file: fs::File) -> io::Result<()> {
+        #[cfg(target_os = "macos")]
+        if matches!(self, Self::Plain) {
+            let file = file.into_std().await;
+            return tokio::task::spawn_blocking(move || {
+                rustix::io::retry_on_intr(|| rustix::fs::fsync(&file)).map_err(io::Error::from)
+            })
+            .await?;
+        }
+        file.sync_all().await
     }
 }
 

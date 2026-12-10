@@ -152,7 +152,7 @@ impl Default for MetadataIndexOptions {
             save_delay: Duration::from_secs(1),
             clock: Rc::new(SystemClock),
             outcome_reader: None,
-            writer: Rc::new(JsonFileStore::default()),
+            writer: Rc::new(JsonFileStore::default().with_plain_fsync()),
             repair_logger: Rc::new(create_logger("chats:metadata-store")),
         }
     }

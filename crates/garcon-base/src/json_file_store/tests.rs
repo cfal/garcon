@@ -13,18 +13,38 @@ fn candidate_writer() -> &'static str {
 #[test]
 fn syncs_the_temp_file_before_the_atomic_rename() {
     let writer = candidate_writer();
-    assert!(writer.find("file.sync_all().await").unwrap() < writer.find("fs::rename(").unwrap());
+    assert!(writer.find("sync.file(file).await").unwrap() < writer.find("fs::rename(").unwrap());
 }
 
 #[test]
 fn syncs_the_parent_directory_after_the_atomic_rename() {
     let writer = candidate_writer();
     assert!(
-        writer.find("fs::rename(").unwrap() < writer.find("sync_directory(dir).await").unwrap()
+        writer.find("fs::rename(").unwrap() < writer.find("sync.directory(dir).await").unwrap()
     );
     let sync = SOURCE.split_once("pub async fn sync_directory(").unwrap().1;
     let sync = sync.split_once("#[cfg(test)]").unwrap().0;
-    assert!(sync.contains("directory.sync_all().await"));
+    assert!(sync.contains("FileSync::Full.directory(dir).await"));
+    assert!(sync.contains("self.file(directory).await"));
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn plain_fsync_replaces_a_cache_file() {
+    use super::*;
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("state.json");
+    fs::write(&path, b"old").await.unwrap();
+
+    JsonFileStore::default()
+        .with_plain_fsync()
+        .write_file_atomic(path.to_str().unwrap(), b"{}", None)
+        .await
+        .unwrap();
+
+    assert_eq!(fs::read(path).await.unwrap(), b"{}");
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
 }
 
 #[cfg(target_os = "linux")]
