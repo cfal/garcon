@@ -6,19 +6,20 @@ use std::{
 
 use garcon_base::{
     json_file_store::testing::hold_rename,
+    panic_containment::test_fault,
     workspace_lease::{AcquireWorkspaceLeaseError, WorkspaceLeaseOptions, acquire_workspace_lease},
 };
 use garcon_ledger::{
     contracts::{
         LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, RunOrigin, RunOutcome, TranscriptViewId,
     },
-    store::{ActivityReadFault, InitializeViewInput},
+    fault_points,
+    store::InitializeViewInput,
 };
 use rusqlite::{Connection, OpenFlags};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command,
-    sync::oneshot,
     task::LocalSet,
     time::{Duration, timeout},
 };
@@ -83,18 +84,16 @@ async fn cancelled_reader(name: &str) {
                 store.last_run_outcome(CHAT, &ledger.view).await
             };
 
-            let (entered, held) = oneshot::channel();
-            let (release, resume) = oneshot::channel();
-            store.fault_next_activity_read(ActivityReadFault::HoldBetweenPages {
-                entered,
-                release: resume,
-            });
+            let mut page_hold = test_fault::hold(
+                fault_points::ACTIVITY_BETWEEN_PAGES,
+                &store.ledger_directory_for_test(CHAT),
+            );
             let mut read = Box::pin(read_outcome());
             timeout(WAIT, async {
                 tokio::select! {
                     biased;
                     _ = &mut read => panic!("the reader settled before its page hold"),
-                    _ = held => {}
+                    () = page_hold.entered() => {}
                 }
             })
             .await
@@ -135,7 +134,7 @@ async fn cancelled_reader(name: &str) {
                  shutdown returned {returned:?}, descriptors writer {writer}, held {live}"
             );
 
-            release.send(()).unwrap();
+            page_hold.release();
             timeout(WAIT, shutdown)
                 .await
                 .expect("shutdown did not finish after the reader retired")

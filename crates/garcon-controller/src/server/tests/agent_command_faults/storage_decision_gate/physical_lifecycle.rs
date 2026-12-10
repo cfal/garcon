@@ -1,15 +1,17 @@
 pub(super) mod collector;
 mod idle_delete;
 
-use garcon_base::workspace_lease::{
-    AcquireWorkspaceLeaseError, WorkspaceLeaseOptions, acquire_workspace_lease,
+use garcon_base::{
+    panic_containment::test_fault,
+    workspace_lease::{AcquireWorkspaceLeaseError, WorkspaceLeaseOptions, acquire_workspace_lease},
 };
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::chat_activity::ChatRunOutcome;
 use garcon_ledger::{
+    fault_points,
     sqlite_operations::LedgerResult,
     storage_gate::{IoKind, LoopIoCounts, StorageIoHold},
-    store::{ActivityReadFault, LedgerAdmissionError, LedgerKey},
+    store::{LedgerAdmissionError, LedgerKey},
 };
 use rusqlite::{Connection, OpenFlags};
 use std::{
@@ -529,7 +531,7 @@ async fn delete_keeps_same_id_fenced_through_reader_join_and_trash_rename() {
                 gate.store.last_run_outcome(CHAT, &old_view).await.unwrap_err().to_string(),
                 "Ledger activity read was retired",
             );
-            release_reader.send(()).unwrap();
+            release_reader.release();
             assert!(timeout(WAIT, reader).await.unwrap().unwrap().is_err());
 
             tokio::select! {
@@ -606,20 +608,17 @@ pub(super) async fn hold_activity_reader(
     store: Rc<TranscriptLedgerStore>,
     chat: String,
     view: TranscriptViewId,
-) -> (ActivityReader, oneshot::Sender<()>) {
-    let (entered, reached) = oneshot::channel();
-    let (release, released) = oneshot::channel();
-    store.fault_next_activity_read(ActivityReadFault::HoldBetweenPages {
-        entered,
-        release: released,
-    });
+) -> (ActivityReader, test_fault::Gate) {
+    let mut page_hold = test_fault::hold(
+        fault_points::ACTIVITY_BETWEEN_PAGES,
+        &store.ledger_directory_for_test(&chat),
+    );
     let reader =
         tokio::task::spawn_local(async move { store.last_run_outcome(&chat, &view).await });
-    timeout(WAIT, reached)
+    timeout(WAIT, page_hold.entered())
         .await
-        .expect("activity reader did not enter with its SQLite handle")
-        .unwrap();
-    (reader, release)
+        .expect("activity reader did not enter with its SQLite handle");
+    (reader, page_hold)
 }
 
 async fn assert_lease_held(workspace: &Path) {

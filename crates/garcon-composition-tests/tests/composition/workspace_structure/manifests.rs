@@ -29,6 +29,45 @@ fn a_test_support_feature_is_requested_only_by_a_dev_dependency() {
     assert!(violations.is_empty(), "{}", violations.join("\n"));
 }
 
+fn enables_test_support(entry: &str) -> bool {
+    entry == "test-support"
+        || entry
+            .rsplit_once('/')
+            .is_some_and(|(_, feature)| feature == "test-support")
+}
+
+#[test]
+fn only_a_test_support_feature_enables_another() {
+    assert!(enables_test_support("test-support"));
+    assert!(enables_test_support("garcon-base/test-support"));
+    assert!(enables_test_support("garcon-base?/test-support"));
+    assert!(!enables_test_support("dep:tempfile"));
+    assert!(!enables_test_support("rusqlite/trace"));
+    let metadata = metadata();
+    let members = strings(&metadata["workspace_members"]);
+    let mut violations = Vec::new();
+    for package in metadata["packages"].as_array().expect("workspace packages") {
+        if !package["id"]
+            .as_str()
+            .is_some_and(|id| members.contains(&id))
+        {
+            continue;
+        }
+        let name = package["name"].as_str().unwrap_or("?");
+        for (feature, entries) in package["features"].as_object().into_iter().flatten() {
+            if feature == "test-support" {
+                continue;
+            }
+            for entry in strings(entries) {
+                if enables_test_support(entry) {
+                    violations.push(format!("{name}'s feature {feature} enables {entry}"));
+                }
+            }
+        }
+    }
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
 const TEST_BINARY_EXCEPTIONS: [(&str, usize); 1] = [("garcon-cli", 3)];
 
 #[test]

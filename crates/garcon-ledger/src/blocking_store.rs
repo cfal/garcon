@@ -10,6 +10,7 @@ use std::{
     sync::Arc,
 };
 
+use garcon_base::panic_containment::test_fault;
 use tokio::sync::{Notify, Semaphore, oneshot};
 use tokio_util::task::TaskTracker;
 
@@ -17,6 +18,7 @@ use crate::{
     connection_entry::{ConnectionCloseAttempt, ConnectionEntry},
     connection_setup::{CloseStaging, LedgerSynchronous},
     directories::ensure_ledger_root_directory,
+    fault_points,
 };
 
 use open_job::OpenRequest;
@@ -306,13 +308,8 @@ impl LedgerOpener {
         self.lost_closes
             .borrow_mut()
             .push((key.clone(), interrupted.clone()));
-        #[cfg(test)]
-        let hold = self.probes.take_close_hold();
         let closed = tokio::task::spawn_blocking(move || {
-            #[cfg(test)]
-            if let Some(hold) = hold {
-                hold.hold();
-            }
+            test_fault::reach_blocking(fault_points::SHUTDOWN_CLOSE, &entry.directory);
             open_job::close_at_shutdown(entry)
         })
         .await;
@@ -335,11 +332,8 @@ impl LedgerOpener {
         entry: ConnectionEntry,
         staging: CloseStaging,
     ) -> CloseOutcome {
-        #[cfg(test)]
-        let planted_panic = self.probes.take_close_panic();
         let outcome = tokio::task::spawn_blocking(move || {
-            #[cfg(test)]
-            assert!(!planted_panic, "planted ledger close panic");
+            test_fault::reach_blocking(fault_points::CLOSE, &entry.directory);
             open_job::close(entry, staging)
         })
         .await

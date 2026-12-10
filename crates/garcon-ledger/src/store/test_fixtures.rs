@@ -114,6 +114,10 @@ impl TranscriptLedgerStore {
         self.ensure_open_pinned(&key).await
     }
 
+    pub fn ledger_directory_for_test(&self, chat_id: &str) -> std::path::PathBuf {
+        native::join(&[&self.state.borrow().connections.root_directory, chat_id]).into()
+    }
+
     pub fn installed_writers_for_test(&self) -> Vec<String> {
         self.state
             .borrow()

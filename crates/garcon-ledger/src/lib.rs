@@ -10,6 +10,7 @@ pub mod directories;
 pub mod errors;
 pub mod export_fold;
 pub mod failure_fences;
+pub mod fault_points;
 mod file_stat;
 pub mod garcon_command_publication;
 mod garcon_command_request;

@@ -270,7 +270,8 @@ fn sqlite_hold_receipt(
 #[tokio::test]
 #[ignore = "runs alone with the shared storage recorder"]
 async fn live_activity_reader_receipt_covers_physical_join() {
-    use garcon_ledger::{contracts::LedgerNoticeDetail, store::ActivityReadFault};
+    use garcon_base::panic_containment::test_fault;
+    use garcon_ledger::{contracts::LedgerNoticeDetail, fault_points};
 
     LocalSet::new()
         .run_until(async {
@@ -309,12 +310,10 @@ async fn live_activity_reader_receipt_covers_physical_join() {
             let mut hold = store
                 .hold_next_activity_between_pages_for_test(chat)
                 .unwrap();
-            let (continued, after_release) = oneshot::channel();
-            let (allow_join, held_after_release) = oneshot::channel();
-            store.fault_next_activity_read(ActivityReadFault::HoldBetweenPages {
-                entered: continued,
-                release: held_after_release,
-            });
+            let mut held_after_release = test_fault::hold(
+                fault_points::ACTIVITY_BETWEEN_PAGES,
+                &store.ledger_directory_for_test(chat),
+            );
 
             let mut read = std::pin::pin!(store.last_run_outcome(chat, &view));
             let entered = tokio::select! {
@@ -325,7 +324,7 @@ async fn live_activity_reader_receipt_covers_physical_join() {
             assert!(futures::poll!(retire.as_mut()).is_pending());
             let released = Instant::now();
             hold.release();
-            timeout(WAIT, after_release).await.unwrap().unwrap();
+            timeout(WAIT, held_after_release.entered()).await.unwrap();
             assert!(
                 recorder.take_io().is_empty(),
                 "releasing the page hold reported a physical join"
@@ -336,7 +335,7 @@ async fn live_activity_reader_receipt_covers_physical_join() {
             );
 
             let join_allowed = Instant::now();
-            allow_join.send(()).unwrap();
+            held_after_release.release();
             let retired = timeout(WAIT, retire).await.unwrap();
             let receipts = recorder.take_io();
             let trial = TrialSpec {
