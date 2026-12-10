@@ -698,6 +698,9 @@ fn one_chat(args: &[&str], verb: &str) -> Result<ChatId, CliError> {
     control_chat_id(chat, verb)
 }
 
+#[cfg(test)]
+mod tests;
+
 #[cfg(all(test, windows))]
 mod config_directory_tests {
     use super::*;
