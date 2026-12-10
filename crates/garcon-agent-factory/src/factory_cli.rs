@@ -583,9 +583,7 @@ async fn launch(
     execution.mark_started().await?;
     execution.assert_open()?;
     runtime.assert_admitting()?;
-    if turn.is_aborted() {
-        return Err("Factory session was retired before launch".into());
-    }
+    assert_not_retired(turn)?;
     let config = &runtime.protocol().config;
     let binary = config.binary()?;
     runtime.exits().assert_clear(&session.exit_key())?;
@@ -614,7 +612,15 @@ async fn launch(
             capture_single_query_input_failure(stdin.as_mut(), Some(prompt), "Factory").await
         })
         .await?;
-    execution.assert_open()
+    execution.assert_open()?;
+    assert_not_retired(turn)
+}
+
+fn assert_not_retired(turn: &Turn) -> ExecutorResult<()> {
+    if turn.is_aborted() {
+        return Err("Factory session was retired before launch".into());
+    }
+    Ok(())
 }
 
 async fn discover_native_path(runtime: &FactoryCliRuntime, id: &str) -> ExecutorResult<String> {

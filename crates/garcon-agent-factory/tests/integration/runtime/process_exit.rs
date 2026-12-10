@@ -505,3 +505,23 @@ async fn admission_cancellation_terminates_a_child_with_a_pending_launch_write()
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_session_retired_during_the_prompt_write_fails_the_launch() {
+    scenario(async {
+        let runtime = Runtime::new();
+        runtime.mark("block-input").await;
+        let launch = runtime.begin(runtime.request(&"x".repeat(4 * 1024 * 1024)));
+        runtime.seen("input-blocked").await;
+        runtime
+            .factory
+            .release_session("synthetic-chat", Some("synthetic"));
+        runtime.seen("term-seen").await;
+        runtime.mark("allow-read").await;
+        assert_eq!(
+            launch.await.unwrap().unwrap_err().to_string(),
+            "Factory session was retired before launch"
+        );
+    })
+    .await;
+}
