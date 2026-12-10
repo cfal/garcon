@@ -5,6 +5,7 @@ use garcon_base::{
 use garcon_contract::{
     agent_execution::{AgentAttachment, AgentAttachmentKind},
     chat_command_contracts::{PermissionDecisionPayload, PermissionDecisionResponse},
+    chat_message_coercion::ChatImage,
     chat_types::{ChatMessage, parse_chat_message},
     cli_presentation::{
         CliPresentation, CliRowFormat, coerce_durable_cli_body_disclosure,
@@ -106,7 +107,7 @@ fn encode_draft_payload(
         _ => None,
     };
     let value = match &draft.data {
-        UserInput { detail } => Ok(serde_json::to_value(detail)?),
+        UserInput { detail } => user_input_value(detail),
         ProviderRow { message } => serialized_value(message),
         Notice { message, detail } => {
             let mut value = Map::new();
@@ -154,6 +155,59 @@ fn encode_draft_payload(
         },
         payload,
     ))
+}
+
+const UNTYPED_ATTACHMENT_MIME_TYPE: &str = "application/octet-stream";
+
+fn user_input_value(detail: &LedgerUserInputDetail) -> Result<Value, LedgerCodecError> {
+    let mut value = serde_json::to_value(detail)?;
+    if attachments_restate_images(detail)
+        && let Value::Object(fields) = &mut value
+    {
+        fields.shift_remove("attachments");
+    }
+    Ok(value)
+}
+
+fn attachments_restate_images(detail: &LedgerUserInputDetail) -> bool {
+    let images = detail.message.images.as_deref().unwrap_or_default();
+    let attachments = &detail.attachments;
+    !attachments.is_empty()
+        && attachments.len() == images.len()
+        && attachments.iter().zip(images).all(restates_image)
+}
+
+fn restates_image((attachment, image): (&AgentAttachment, &ChatImage)) -> bool {
+    attachment.kind == AgentAttachmentKind::Image
+        && !attachment.data.is_empty()
+        && attachment.data == image.data
+        && attachment.name.as_deref() == image_attachment_name(image)
+        && attachment.mime_type == image_attachment_mime_type(image)
+}
+
+fn image_attachments(images: Option<&[ChatImage]>) -> Vec<AgentAttachment> {
+    images
+        .unwrap_or_default()
+        .iter()
+        .map(|image| AgentAttachment {
+            kind: AgentAttachmentKind::Image,
+            data: image.data.clone(),
+            name: image_attachment_name(image).map(str::to_owned),
+            mime_type: image_attachment_mime_type(image).to_owned(),
+        })
+        .collect()
+}
+
+fn image_attachment_name(image: &ChatImage) -> Option<&str> {
+    Some(image.name.as_str()).filter(|name| !name.is_empty())
+}
+
+fn image_attachment_mime_type(image: &ChatImage) -> &str {
+    image
+        .mime_type
+        .as_deref()
+        .filter(|mime_type| !mime_type.is_empty())
+        .unwrap_or(UNTYPED_ATTACHMENT_MIME_TYPE)
 }
 
 struct RowFields<'a> {
@@ -504,24 +558,10 @@ fn parse_user_input(value: &Value) -> Result<LedgerUserInputDetail, LedgerCodecE
         ));
     };
     let client_message_id = nullable_string(detail, "clientMessageId", "client message ID")?;
-    let attachments = detail
-        .get("attachments")
-        .and_then(Value::as_array)
-        .ok_or_else(|| type_error("Stored input attachments are invalid"))?
-        .iter()
-        .map(|attachment| {
-            let item = record(attachment, "input attachment")?;
-            if field(item, "kind") != "image" {
-                return Err(type_error("Stored input attachment kind is invalid"));
-            }
-            Ok(AgentAttachment {
-                kind: AgentAttachmentKind::Image,
-                data: required_string(item, "data", "attachment data")?,
-                name: nullable_string(item, "name", "attachment name")?,
-                mime_type: required_string(item, "mimeType", "attachment MIME type")?,
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let attachments = match detail.get("attachments") {
+        None => image_attachments(message.images.as_deref()),
+        Some(stored) => parse_stored_attachments(stored)?,
+    };
     let steer = detail
         .get("steer")
         .and_then(Value::as_bool)
@@ -547,6 +587,26 @@ fn parse_user_input(value: &Value) -> Result<LedgerUserInputDetail, LedgerCodecE
         preamble_boundary,
         preamble_prefix_receipt,
     })
+}
+
+fn parse_stored_attachments(stored: &Value) -> Result<Vec<AgentAttachment>, LedgerCodecError> {
+    stored
+        .as_array()
+        .ok_or_else(|| type_error("Stored input attachments are invalid"))?
+        .iter()
+        .map(|attachment| {
+            let item = record(attachment, "input attachment")?;
+            if field(item, "kind") != "image" {
+                return Err(type_error("Stored input attachment kind is invalid"));
+            }
+            Ok(AgentAttachment {
+                kind: AgentAttachmentKind::Image,
+                data: required_string(item, "data", "attachment data")?,
+                name: nullable_string(item, "name", "attachment name")?,
+                mime_type: required_string(item, "mimeType", "attachment MIME type")?,
+            })
+        })
+        .collect()
 }
 
 fn parse_agent_switch(value: &Value) -> Result<LedgerAgentSwitchDetail, LedgerCodecError> {

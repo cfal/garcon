@@ -314,6 +314,63 @@ fn user_input() -> BoxedStrategy<LedgerRowData> {
         .boxed()
 }
 
+fn image_attachments(message: &UserMessage) -> Vec<AgentAttachment> {
+    message
+        .images
+        .iter()
+        .flatten()
+        .map(|image| AgentAttachment {
+            kind: AgentAttachmentKind::Image,
+            data: image.data.clone(),
+            name: (!image.name.is_empty()).then(|| image.name.clone()),
+            mime_type: image
+                .mime_type
+                .clone()
+                .unwrap_or_else(|| "application/octet-stream".into()),
+        })
+        .collect()
+}
+
+fn image_attachment_input() -> BoxedStrategy<LedgerRowData> {
+    (user_input_detail(), 0..6_u8)
+        .prop_map(|(mut detail, variation)| {
+            let mut attachments = image_attachments(&detail.message);
+            match variation {
+                1 => drop(attachments.pop()),
+                2 => attachments.reverse(),
+                3 => {
+                    if let Some(first) = attachments.first_mut() {
+                        first.name = Some("renamed attachment".into());
+                    }
+                }
+                4 => {
+                    if let Some(first) = attachments.first_mut() {
+                        first.mime_type.push_str("+other");
+                    }
+                }
+                5 => attachments.append(&mut detail.attachments),
+                _ => {}
+            }
+            detail.attachments = attachments;
+            LedgerRowData::UserInput { detail }
+        })
+        .boxed()
+}
+
+fn inline_attachment_encoding(draft: &LedgerRowDraft) -> String {
+    let LedgerRowData::UserInput { detail } = &draft.data else {
+        panic!("expected a user-input draft");
+    };
+    let provider_meta = draft
+        .provider_meta
+        .as_ref()
+        .map_or(Value::Null, |meta| json::clone_value(meta.as_value()));
+    json::stable_stringify(&json!({
+        "providerMeta": provider_meta,
+        "value": serde_json::to_value(detail).unwrap(),
+    }))
+}
+
 fn bash_tool_use(timestamp: String, tool_id: String, command: String) -> ChatMessage {
     parsed_message(json!({
         "type": "bash-tool-use",
@@ -970,6 +1027,31 @@ proptest! {
 
     #[test]
     fn user_input_rows_round_trip(draft in draft_of(user_input()), ordinal in safe_integer(1)) {
+        round_trips(&draft, ordinal)?;
+    }
+
+    #[test]
+    fn image_attachments_are_stored_once_and_decode_as_their_inline_encoding(
+        draft in draft_of(image_attachment_input()),
+        ordinal in safe_integer(1),
+    ) {
+        let LedgerRowData::UserInput { detail } = &draft.data else {
+            panic!("expected a user-input draft");
+        };
+        let restated = !detail.attachments.is_empty()
+            && detail.attachments == image_attachments(&detail.message);
+        let encoded = encode_ledger_draft(&draft).unwrap();
+        let payload = json::parse(&encoded.payload_json).unwrap();
+        prop_assert_eq!(payload["value"].get("attachments").is_none(), restated);
+        let stored = stored_row(&draft, &encoded, ordinal as f64);
+        let inline = StoredLedgerRow {
+            payload_json: inline_attachment_encoding(&draft),
+            ..stored.clone()
+        };
+        prop_assert_eq!(
+            decode_ledger_row(&stored).map_err(|error| error.to_string()),
+            decode_ledger_row(&inline).map_err(|error| error.to_string())
+        );
         round_trips(&draft, ordinal)?;
     }
 
