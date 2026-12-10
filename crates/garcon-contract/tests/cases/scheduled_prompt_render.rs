@@ -14,9 +14,6 @@ fn scheduled_prompt_render_cases_match() {
         |function, args| {
             let input = unknown(function, args.first())?;
             match function {
-                "parseRenderScheduledPromptRequest" => {
-                    Ok(plain(parse_render_scheduled_prompt_request(&input)))
-                }
                 "parseRenderScheduledPromptResponse" => {
                     Ok(plain(parse_render_scheduled_prompt_response(&input)))
                 }
