@@ -1443,5 +1443,28 @@ fn libc_enospc() -> i32 {
     112
 }
 
+#[test]
+fn an_integrity_failure_on_the_built_ledger_raises_a_distinct_storage_alert() {
+    let integrity = MigrationFailure::target_integrity(3);
+    assert_eq!(integrity.kind, FailureKind::Transient);
+    let alert = integrity.storage_alert("synthetic-chat").unwrap();
+    assert!(alert.starts_with("Storage fault suspected"), "{alert}");
+    assert!(alert.contains("synthetic-chat") && alert.contains("integrity_check"));
+    let busy = MigrationFailure::from_target(&std::io::Error::other("synthetic busy target"));
+    assert_eq!(busy.kind, FailureKind::Transient);
+    assert_eq!(busy.storage_alert("synthetic-chat"), None);
+}
+
+#[test]
+fn a_large_on_demand_migration_is_announced_with_its_chat_and_size_only() {
+    use super::progress::large_on_demand;
+    assert_eq!(large_on_demand("synthetic-chat", 127 * 1024 * 1024), None);
+    let notice = large_on_demand("synthetic-chat", 300 * 1024 * 1024).unwrap();
+    assert!(
+        notice.contains("chat synthetic-chat") && notice.contains("300 MiB"),
+        "{notice}"
+    );
+}
+
 mod safety;
 mod scheduling;

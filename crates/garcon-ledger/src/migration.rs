@@ -80,7 +80,7 @@ impl Default for LedgerMigrationOptions {
             free_space: Arc::new(files::available_bytes),
             now: Rc::new(|| to_iso_string(SystemClock.now_ms()).unwrap_or_default()),
             before_custody: None,
-            sync_directory: Arc::new(files::sync_directory),
+            sync_directory: Arc::new(files::fsync_directory),
         }
     }
 }

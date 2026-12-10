@@ -7,6 +7,16 @@ use super::LOGGER;
 const ALWAYS_LOG_BYTES: u64 = 1024 * 1024;
 const LOG_EVERY_CHATS: u64 = 25;
 const LOG_INTERVAL: Duration = Duration::from_secs(30);
+const LARGE_ON_DEMAND_BYTES: u64 = 128 * 1024 * 1024;
+
+pub(crate) fn large_on_demand(chat_id: &str, source_bytes: u64) -> Option<String> {
+    (source_bytes >= LARGE_ON_DEMAND_BYTES).then(|| {
+        format!(
+            "On-demand migration of chat {chat_id} covers a {} MiB legacy ledger; its first write waits until the migration finishes",
+            source_bytes / (1024 * 1024)
+        )
+    })
+}
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct MigrationProgress {

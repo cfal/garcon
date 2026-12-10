@@ -479,7 +479,7 @@ async fn a_failed_directory_sync_withdraws_the_publication_and_retries() {
                 if !failed.swap(true, Ordering::AcqRel) {
                     return Err(std::io::Error::other("synthetic directory sync failure"));
                 }
-                super::super::files::sync_directory(directory)
+                super::super::files::fsync_directory(directory)
             }
         };
         let gate = acting_gate(Rc::new({
@@ -862,6 +862,123 @@ async fn inline_attachments_and_a_late_content_start_migrate_byte_for_byte() {
             .unwrap();
         assert_eq!(views, [("late-view".into(), "current".into(), 3)]);
         drop(db);
+        migration.close().await;
+        store.close_for_test().await.unwrap();
+    })
+    .await;
+}
+
+struct DivergingWhileTheSourceMoves {
+    next_ordinal: u64,
+    first: AtomicBool,
+}
+
+impl MigrationVerifier for DivergingWhileTheSourceMoves {
+    fn verify(
+        &self,
+        request: &crate::migration::BuildRequest,
+        built: &BuiltLedger,
+        control: &BuildControl,
+    ) -> Result<(), MigrationFailure> {
+        if self.first.swap(false, Ordering::AcqRel) {
+            let db = Connection::open(request.files.legacy()).unwrap();
+            insert_rows(
+                &db,
+                "moving-view",
+                self.next_ordinal,
+                &[assistant("appended while verifying")],
+            );
+            db.close().unwrap();
+            return Err(MigrationFailure::parity(
+                "synthetic divergence observed while the source moved",
+            ));
+        }
+        IndependentVerifier.verify(request, built, control)
+    }
+}
+
+#[tokio::test]
+async fn a_parity_result_while_the_source_moved_is_retried_as_a_source_change() {
+    run_local(async {
+        let root = tempfile::tempdir().unwrap();
+        let path = write_legacy(
+            root.path(),
+            "moving",
+            "moving-view",
+            &transcript("moving-view", 2),
+        );
+        let before = legacy_rows(&path).len();
+        let store = new_store(root.path());
+        registered(&store, &["moving"]);
+        let migration = LedgerMigration::start(
+            &store,
+            Default::default(),
+            LedgerMigrationOptions {
+                verifier: Arc::new(DivergingWhileTheSourceMoves {
+                    next_ordinal: before as u64 + 1,
+                    first: AtomicBool::new(true),
+                }),
+                ..quick_options()
+            },
+        );
+        until("migration", || migration.is_idle()).await;
+        assert!(!migration.is_halted());
+        assert_eq!(migration.progress().migrated, 1);
+        let directory = root.path().join("moving");
+        assert!(!directory.join(LEGACY_LEDGER_FILENAME).exists());
+        assert_eq!(
+            v4_rows(&directory.join(V4_LEDGER_FILENAME)).len(),
+            before + 1
+        );
+        migration.close().await;
+        store.close_for_test().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_unsupported_directory_sync_completes_the_publication_and_is_reported() {
+    #[cfg(unix)]
+    const UNSUPPORTED: i32 = libc::EINVAL;
+    #[cfg(windows)]
+    const UNSUPPORTED: i32 = 1;
+    run_local(async {
+        let root = tempfile::tempdir().unwrap();
+        let path = write_legacy(
+            root.path(),
+            "chat",
+            "chat-view",
+            &transcript("chat-view", 3),
+        );
+        let rows = legacy_rows(&path);
+        let directory = root.path().join("chat");
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let sync = {
+            let calls = calls.clone();
+            move |_: &Path| {
+                calls.fetch_add(1, Ordering::AcqRel);
+                Err(std::io::Error::from_raw_os_error(UNSUPPORTED))
+            }
+        };
+        let recorder = Arc::new(Recorder::default());
+        let store = new_store(root.path());
+        registered(&store, &["chat"]);
+        let migration = LedgerMigration::start(
+            &store,
+            Default::default(),
+            LedgerMigrationOptions {
+                builder: recorder.clone(),
+                sync_directory: Arc::new(sync),
+                ..quick_options()
+            },
+        );
+        until("migration", || migration.is_idle()).await;
+        assert!(!migration.is_halted());
+        assert_eq!(recorder.built().len(), 1);
+        assert!(calls.load(Ordering::Acquire) >= 2);
+        assert_eq!(v4_rows(&directory.join(V4_LEDGER_FILENAME)), rows);
+        assert_eq!(ledger_files(&directory), [V4_LEDGER_FILENAME]);
+        assert!(super::super::files::UNSUPPORTED_DIRECTORY_SYNC_REPORTED.load(Ordering::Acquire));
         migration.close().await;
         store.close_for_test().await.unwrap();
     })

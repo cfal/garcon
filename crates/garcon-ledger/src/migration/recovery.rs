@@ -20,7 +20,7 @@ use super::{
     control::BuildControl,
     digest::RowDigest,
     failure::{FailureKind, MigrationFailure},
-    files::{ChatFiles, non_empty_size, remove_database},
+    files::{ChatFiles, directory_barrier, non_empty_size, remove_database},
     prepare::remove_placeholder,
     verifier::{open_read_only, read_receipt},
 };
@@ -113,13 +113,13 @@ pub fn recover_under_custody(
             "The legacy ledger changed during recovery",
         ));
     }
-    sync_directory(&files.directory).map_err(io)?;
+    directory_barrier(sync_directory, &files.directory).map_err(io)?;
     if let Err(error) = remove_database(&files.legacy()) {
         return Ok(RecoveryOutcome::Kept(format!(
             "the redundant legacy ledger could not be removed: {error}"
         )));
     }
-    if let Err(error) = sync_directory(&files.directory) {
+    if let Err(error) = directory_barrier(sync_directory, &files.directory) {
         LOGGER.warn(&format!(
             "Ledger recovery removed a redundant legacy ledger but could not sync its directory: {error}"
         ));

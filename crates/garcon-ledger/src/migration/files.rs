@@ -18,7 +18,7 @@ const JOURNAL_SUFFIX: &str = "-journal";
 const HEADER_BYTES: usize = 100;
 const HASH_CHUNK_BYTES: usize = 1024 * 1024;
 
-static UNSUPPORTED_DIRECTORY_SYNC_REPORTED: AtomicBool = AtomicBool::new(false);
+pub(super) static UNSUPPORTED_DIRECTORY_SYNC_REPORTED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileIdentity {
@@ -305,9 +305,12 @@ pub fn publish(temporary: &Path, destination: &Path) -> io::Result<Publication> 
     }
 }
 
-pub fn sync_directory(directory: &Path) -> io::Result<()> {
-    let synced = fs::File::open(directory).and_then(|handle| handle.sync_all());
-    match synced {
+pub fn fsync_directory(directory: &Path) -> io::Result<()> {
+    fs::File::open(directory).and_then(|handle| handle.sync_all())
+}
+
+pub(crate) fn directory_barrier(sync: &super::DirectorySync, directory: &Path) -> io::Result<()> {
+    match sync(directory) {
         Err(error) if is_unsupported_directory_sync(&error) => {
             if !UNSUPPORTED_DIRECTORY_SYNC_REPORTED.swap(true, Ordering::AcqRel) {
                 super::LOGGER.info(&format!(

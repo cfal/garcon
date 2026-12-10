@@ -24,7 +24,7 @@ use super::{
     builder::{BuildRequest, BuiltLedger, ReceiptRecord},
     control::BuildControl,
     digest::{LookupFacts, RowDigest},
-    failure::{FailureKind, MigrationFailure},
+    failure::MigrationFailure,
 };
 
 const VERIFY_BUSY_TIMEOUT: Duration = Duration::from_millis(5_000);
@@ -118,14 +118,7 @@ fn verify_target(
         })
         .map_err(|error| failed(as_error(error)))?;
     if integrity != ["ok"] {
-        return Err(MigrationFailure::new(
-            FailureKind::Transient,
-            "LEDGER_MIGRATION_TARGET_INTEGRITY",
-            format!(
-                "Migrated ledger failed integrity_check with {} findings",
-                integrity.len()
-            ),
-        ));
+        return Err(MigrationFailure::target_integrity(integrity.len()));
     }
     check_schema(target).map_err(&failed)?;
     let views = load_views(target).map_err(&failed)?;

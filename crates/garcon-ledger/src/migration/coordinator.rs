@@ -31,7 +31,7 @@ use super::{
     failure::{FailureKind, MigrationFailure},
     files::{ChatFiles, remove_database},
     prepare::{PreparedSource, prepare_source},
-    progress::{MigratedChat, MigrationProgress},
+    progress::{MigratedChat, MigrationProgress, large_on_demand},
     recovery::{RecoveryOutcome, recover_under_custody},
     scan::{ScannedChat, ScannedKind, scan_ledger_root},
     worker::{Job, MigrationWorker, WorkerSteps},
@@ -136,6 +136,7 @@ struct Current {
     chat_id: String,
     urgent: bool,
     control: Arc<BuildControl>,
+    source_bytes: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -341,6 +342,13 @@ impl LedgerMigration {
                 .push(sender);
             match &mut state.current {
                 Some(current) if current.chat_id == chat_id => {
+                    if !current.urgent
+                        && let Some(notice) = current
+                            .source_bytes
+                            .and_then(|bytes| large_on_demand(chat_id, bytes))
+                    {
+                        LOGGER.info(&notice);
+                    }
                     current.urgent = true;
                     current.control.hurry();
                 }
@@ -606,6 +614,7 @@ impl LedgerMigration {
             chat_id: item.chat_id.clone(),
             urgent: item.urgent,
             control: control.clone(),
+            source_bytes: None,
         });
         let result = match item.kind {
             ItemKind::Migrate => self.migrate(&item.chat_id, &control).await,
@@ -617,6 +626,23 @@ impl LedgerMigration {
                 || state.waiters.contains_key(&item.chat_id)
         };
         self.settle(Item { urgent, ..item }, result);
+    }
+
+    fn record_source_bytes(&self, chat_id: &str, source_bytes: u64) {
+        let mut state = self.state.borrow_mut();
+        let Some(current) = state
+            .current
+            .as_mut()
+            .filter(|current| current.chat_id == chat_id)
+        else {
+            return;
+        };
+        current.source_bytes = Some(source_bytes);
+        if current.urgent
+            && let Some(notice) = large_on_demand(chat_id, source_bytes)
+        {
+            LOGGER.info(&notice);
+        }
     }
 
     fn current_urgent(&self) -> bool {
@@ -727,6 +753,9 @@ impl LedgerMigration {
 
     fn settle_failure(&self, state: &mut State, item: Item, failure: MigrationFailure, left: u64) {
         let chat_id = item.chat_id.clone();
+        if let Some(alert) = failure.storage_alert(&chat_id) {
+            LOGGER.error(&alert);
+        }
         match failure.kind {
             FailureKind::ParityMismatch => {
                 state.halted = true;
@@ -814,6 +843,7 @@ impl LedgerMigration {
             })) => (generation, source_bytes),
             Ok(Err(failure)) | Err(failure) => return ChatResult::Failed(failure),
         };
+        self.record_source_bytes(chat_id, source_bytes);
         let request = BuildRequest {
             chat_id: chat_id.into(),
             temporary: files.new_temporary(),

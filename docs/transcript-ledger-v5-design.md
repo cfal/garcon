@@ -1311,40 +1311,73 @@ chat's `Migrate` checkout it runs that same index upgrade and a
 `wal_checkpoint(TRUNCATE)` that must report no busy frames, so the rows it
 reads include every committed WAL frame. Rows and views are never written.
 
+Migration and recovery delete only two kinds of file: a legacy ledger proven
+redundant, with its sidecars, and the temporary files migration created. A
+non-empty `ledger-v4.sqlite` is never deleted, replaced or overwritten. The one
+exception is a zero-byte `ledger-v4.sqlite` with an empty WAL, which dispatch
+already treats as absent; it is removed under the `Migrate` checkout. Every
+destructive decision is made and carried out inside one `Migrate` custody
+section, from evidence gathered in that section.
+
 1. **Prepare**, under the `Migrate` checkout, which retires the chat's passive
-   checkpoints, activity readers and cached connection: sweep stale
-   `ledger-v4.sqlite.tmp.*` files, recover the WAL, and fingerprint the legacy
-   file (identity, size, modification time, no non-empty WAL or rollback
-   journal) and its directory.
+   checkpoints, activity readers and cached connection, and refuses while the
+   opener still holds a connection that failed to close: sweep stale
+   `ledger-v4.sqlite.tmp.*` files, recover the WAL, and record the source
+   generation. On Unix that is the device, inode, size, modification and
+   change times, and the first 100 bytes of the database header; on Windows
+   the volume serial, file index, size and last write time. In both cases the
+   WAL and rollback journal must be empty.
 2. **Build and verify** on the `ledger-migration` thread with no controller
    lock: stream the current view through `LegacyLedgerReader` into an
    exclusively created temporary file in the existing chat directory with
    `LedgerV4BulkWriter`, copying every stored row byte for byte; write
    `ledger_migration_receipt` (view, row count, SHA-256 over stored bytes and
    decoded rows); checkpoint, close and fsync; then verify through new
-   connections: `integrity_check`, the receipt, contiguous ordinals, the
-   digest, and parity of the session, provider-activity, submission,
-   ticket-outcome, preamble-boundary and run-outcome lookups against the
-   version 3 SQL on the legacy file. The thread never renames or unlinks.
-3. **Cutover**, under the `Migrate` checkout again: confirm the chat still
-   exists and the directory and legacy fingerprints are unchanged, rename the
-   temporary file to `ledger-v4.sqlite`, fsync the directory, confirm the
-   promoted file, and only then remove the legacy WAL, SHM, rollback journal
-   and database and fsync the directory again. A failed removal leaves both
-   files; `ledger-v4.sqlite` is already authoritative.
+   read-only connections that never checkpoint on close: `integrity_check`,
+   the receipt, contiguous ordinals, the digest, exact equality of the
+   session, provider-activity, submission, ticket-outcome, preamble-boundary
+   and activity-marker sets in both directions, and the run outcome after each
+   marker. An empty legacy file migrates the same way, to a ledger with no
+   view and a receipt with an empty view id. The thread records a SHA-256 of
+   the temporary file once its connections are closed, and it never links or
+   unlinks a published name. Background work keeps its duty cycle and pauses
+   for live turns through verification; on-demand work is unpaced.
+3. **Cutover**, under the `Migrate` checkout again: confirm the source
+   generation, rehash the temporary file, and publish it by hard-linking it to
+   `ledger-v4.sqlite`, which fails rather than replace an existing file. Then
+   fsync the directory. A real sync error withdraws the link and fails the
+   attempt with the legacy file still authoritative; a filesystem that reports
+   directory sync as unsupported is logged once per process and treated as
+   durable. Only then remove the temporary name, confirm the source generation
+   again, remove the legacy WAL, SHM, rollback journal and database, and fsync
+   the directory. A failed removal leaves both files; `ledger-v4.sqlite` is
+   already authoritative and recovery finishes the job. Every other cutover
+   outcome removes the temporary file.
 
-A startup scan, after a grace delay and off the loop, sweeps temporary files,
-queues chats holding both files for recovery and the rest largest first. A
-recovery removes `ledger.sqlite` only when `ledger-v4.sqlite` passes
-`quick_check`, has a current view and carries a receipt matching the legacy
-view, content start and row count; it removes a `ledger-v4.sqlite` that fails
-validation next to a valid legacy file, and keeps both files on any other
-disagreement. Source corruption skips that chat, a parity mismatch halts all
-migration for the process, a changed source is retried once, and low disk
-headroom pauses migration. An empty legacy file is removed only when it holds
-no view and no row after recovery and is at most 64 KiB. Migration publishes
-no rows or views, so commit consumers, including the derived search index,
-see no change.
+A startup scan, after a grace delay and on a blocking thread, sweeps temporary
+files, sorts and deduplicates the chats holding both files (recovery first) and
+the rest (largest first), and the loop admits them in batches of 256. Recovery
+runs entirely under custody. It removes `ledger.sqlite` only when
+`ledger-v4.sqlite` passes `quick_check` and carries a receipt, the legacy row
+digest recomputed now equals the receipt's, and, if the published current view
+is still the receipt's view, its first receipt-count rows hash to the same
+digest. Later appends and a replaced view are both fine. Anything else keeps
+both files.
+
+Only an observed divergence between source and target is a parity mismatch,
+which halts all migration for the process; a parity result while the source
+moved is a source change. Source corruption skips that chat. `SQLITE_FULL` and
+`ENOSPC` pause migration for low disk. Every other SQLite or I/O error, a
+failed `integrity_check` on the built file included, is transient: a source
+change or transient failure is retried once in the background and then left
+for an explicit request, which can always try again. A failed
+`integrity_check` also logs a distinct storage alert. An on-demand request
+moves its chat ahead of background work and logs a line with the chat id and
+size when the legacy ledger is 128 MiB or larger. Releasing a chat for
+deletion never requeues it and always resolves its waiters. Closing the
+migration is the first step of ledger retirement on every exit path.
+Migration publishes no rows or views, so commit consumers, including the
+derived search index, see no change.
 
 ### 4.3 Writes, durability, and paging
 

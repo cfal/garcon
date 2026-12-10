@@ -29,6 +29,7 @@ pub const PARITY_MISMATCH: &str = "LEDGER_MIGRATION_PARITY_MISMATCH";
 const SOURCE_CHANGED: &str = "LEDGER_MIGRATION_SOURCE_CHANGED";
 const CANCELLED: &str = "LEDGER_MIGRATION_CANCELLED";
 const LOW_DISK: &str = "LEDGER_MIGRATION_LOW_DISK";
+const TARGET_INTEGRITY: &str = "LEDGER_MIGRATION_TARGET_INTEGRITY";
 const LEDGER_SCHEMA: &str = "LEDGER_SCHEMA";
 
 impl MigrationFailure {
@@ -62,6 +63,23 @@ impl MigrationFailure {
             LOW_DISK,
             format!("Ledger migration needs {required} free bytes but {available} are available"),
         )
+    }
+
+    pub fn target_integrity(findings: usize) -> Self {
+        Self::new(
+            FailureKind::Transient,
+            TARGET_INTEGRITY,
+            format!("Migrated ledger failed integrity_check with {findings} findings"),
+        )
+    }
+
+    pub fn storage_alert(&self, chat_id: &str) -> Option<String> {
+        (self.code == TARGET_INTEGRITY).then(|| {
+            format!(
+                "Storage fault suspected: the ledger built for chat {chat_id} failed integrity_check ({}); the legacy ledger stays authoritative",
+                self.message
+            )
+        })
     }
 
     pub fn from_source(error: &(dyn Error + 'static)) -> Self {

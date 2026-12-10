@@ -6,8 +6,8 @@ use super::{
     LOGGER,
     failure::{FailureKind, MigrationFailure},
     files::{
-        ChatFiles, Publication, SourceGeneration, fingerprint, non_empty_size, publish,
-        remove_database, remove_if_exists, sha256_file,
+        ChatFiles, Publication, SourceGeneration, directory_barrier, fingerprint, non_empty_size,
+        publish, remove_database, remove_if_exists, sha256_file,
     },
     prepare::remove_placeholder,
 };
@@ -56,7 +56,7 @@ fn publish_verified(input: &CutoverInput<'_>) -> Result<CutoverOutcome, Migratio
     if publish(input.temporary, &target).map_err(io)? == Publication::DestinationExists {
         return Ok(CutoverOutcome::DestinationExists);
     }
-    if let Err(error) = (input.sync_directory)(&files.directory) {
+    if let Err(error) = directory_barrier(input.sync_directory, &files.directory) {
         withdraw(input.temporary, &target);
         return Err(io(error));
     }
@@ -100,7 +100,7 @@ fn retire_legacy(
         ));
         return false;
     }
-    if let Err(error) = sync_directory(&files.directory) {
+    if let Err(error) = directory_barrier(sync_directory, &files.directory) {
         LOGGER.warn(&format!(
             "Ledger migration removed {} but could not sync its directory: {error}",
             files.legacy().display()
