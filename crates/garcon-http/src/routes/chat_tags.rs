@@ -3,24 +3,26 @@ use std::{error::Error, rc::Rc};
 use garcon_base::chat_board_error::as_chat_board_error;
 use garcon_chats::chat_tag_mutation_service::ChatTagMutationService;
 use garcon_contract::{
-    chat_boards::{ChatBoardCatalog, is_chat_board_id},
+    chat_boards::{ChatBoardCatalog, ChatBoardUuid},
     chat_tag_mutations::{
         ApplyChatTagDeltaRequest, CHAT_TAG_ERROR_CODES, ChatTagTransitionTarget,
         ReplaceChatTagsRequest, TransitionChatTagsRequest,
     },
-    chat_tags_contracts::{SetChatTagsRequest, parse_set_chat_tags_request},
-    tags::normalize_tags,
+    chat_tags_contracts::SetChatTagsRequest,
+    js_safe_u64::JsSafeU64,
+    tags::NormalizedTags,
+    trimmed_string::NonEmptyTrimmedString,
 };
-use garcon_js::{is_safe_integer, json::as_number, trim};
+use garcon_js::{OptionalNullable, trim};
 use http::{Method, StatusCode};
-use serde::Serialize;
-use serde_json::{Map, Value};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     compose_routes::RouteMap,
     http_route::route_error,
     http_route_types::{Route, RouteResponse, RouteResult},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_request, unknown_error_response},
+    listener::HttpRequest,
 };
 
 #[derive(Clone, Copy)]
@@ -104,22 +106,7 @@ fn mutation_route(
     Route::new(Default::default(), move |request, _, context| {
         let mutate = mutate.clone();
         async move {
-            let body = read_json_body(request).await?;
-            let parsed = match kind {
-                Mutation::Set => parse_set_chat_tags_request(&body)
-                    .map(TagWrite::Set)
-                    .ok_or("chatId and tags are required"),
-                Mutation::Replace => replace_request(&body)
-                    .map(TagWrite::Replace)
-                    .ok_or("chatId, expectedTags, and tags are required"),
-                Mutation::Delta => delta_request(&body)
-                    .map(TagWrite::Delta)
-                    .ok_or("chatId and at least one tag change are required"),
-                Mutation::Transition => transition_request(&body)
-                    .map(TagWrite::Transition)
-                    .ok_or("The chat transition request is invalid"),
-            };
-            match parsed {
+            match TagWrite::read(kind, request).await? {
                 Ok(input) => {
                     context
                         .workspace_write(async move { mutate(input).await })
@@ -132,102 +119,158 @@ fn mutation_route(
     .workspace_mutation()
 }
 
-fn record_with_only_keys<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a Map<String, Value>> {
-    value
-        .as_object()
-        .filter(|record| record.keys().all(|key| keys.contains(&key.as_str())))
+impl TagWrite {
+    async fn read(
+        kind: Mutation,
+        request: HttpRequest,
+    ) -> Result<Result<Self, &'static str>, Box<dyn Error>> {
+        let code = CHAT_TAG_ERROR_CODES.validation_failed;
+        Ok(match kind {
+            Mutation::Set => {
+                let body: SetTagsBody = read_json_request(request, code).await?;
+                Ok(Self::Set(SetChatTagsRequest {
+                    chat_id: body.chat_id.into_string(),
+                    tags: body.tags.into_vec(),
+                }))
+            }
+            Mutation::Replace => {
+                let body: ReplaceTagsBody = read_json_request(request, code).await?;
+                Ok(Self::Replace(ReplaceChatTagsRequest {
+                    chat_id: body.chat_id.into_string(),
+                    expected_tags: body.expected_tags.into_vec(),
+                    tags: body.tags.into_vec(),
+                }))
+            }
+            Mutation::Delta => read_json_request::<DeltaTagsBody>(request, code)
+                .await?
+                .try_into()
+                .map(Self::Delta),
+            Mutation::Transition => read_json_request::<TransitionBody>(request, code)
+                .await?
+                .try_into()
+                .map(Self::Transition),
+        })
+    }
 }
 
-fn chat_id(body: &Map<String, Value>) -> Option<String> {
-    let id = trim(body.get("chatId")?.as_str()?);
-    (!id.is_empty()).then(|| id.to_owned())
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SetTagsBody {
+    chat_id: NonEmptyTrimmedString,
+    tags: NormalizedTags,
 }
 
-fn tags(value: &Value) -> Option<Vec<String>> {
-    let raw = value.as_array()?;
-    raw.iter()
-        .all(Value::is_string)
-        .then(|| normalize_tags(raw))
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReplaceTagsBody {
+    chat_id: NonEmptyTrimmedString,
+    expected_tags: NormalizedTags,
+    tags: NormalizedTags,
 }
 
-fn optional_tags(body: &Map<String, Value>, key: &str) -> Option<Option<Vec<String>>> {
-    match body.get(key) {
-        Some(value) => Some(Some(tags(value)?)),
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DeltaTagsBody {
+    chat_id: NonEmptyTrimmedString,
+    #[serde(default = "absent")]
+    add_tags: OptionalNullable<NormalizedTags>,
+    #[serde(default = "absent")]
+    remove_tags: OptionalNullable<NormalizedTags>,
+}
+
+impl TryFrom<DeltaTagsBody> for ApplyChatTagDeltaRequest {
+    type Error = &'static str;
+
+    fn try_from(body: DeltaTagsBody) -> Result<Self, Self::Error> {
+        let add_tags = present_tags(body.add_tags).ok_or("addTags must be a tag list")?;
+        let remove_tags = present_tags(body.remove_tags).ok_or("removeTags must be a tag list")?;
+        if add_tags.as_ref().is_none_or(Vec::is_empty)
+            && remove_tags.as_ref().is_none_or(Vec::is_empty)
+        {
+            return Err("chatId and at least one tag change are required");
+        }
+        Ok(Self {
+            chat_id: body.chat_id.into_string(),
+            add_tags,
+            remove_tags,
+        })
+    }
+}
+
+fn absent<T>() -> OptionalNullable<T> {
+    OptionalNullable::ABSENT
+}
+
+fn present_tags(tags: OptionalNullable<NormalizedTags>) -> Option<Option<Vec<String>>> {
+    match tags.as_option() {
+        Some(tags) => Some(Some(tags.clone().into_vec())),
+        None if tags.is_null() => None,
         None => Some(None),
     }
 }
 
-fn board_id(value: &Value) -> Option<String> {
-    value
-        .as_str()
-        .filter(|_| is_chat_board_id(value))
-        .map(str::to_owned)
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TransitionBody {
+    chat_id: NonEmptyTrimmedString,
+    board_id: ChatBoardUuid,
+    source_column_id: ChatBoardUuid,
+    target: TransitionTargetBody,
+    expected_catalog_revision: JsSafeU64,
+    expected_tags: NormalizedTags,
 }
 
-fn replace_request(body: &Value) -> Option<ReplaceChatTagsRequest> {
-    let body = record_with_only_keys(body, &["chatId", "expectedTags", "tags"])?;
-    Some(ReplaceChatTagsRequest {
-        chat_id: chat_id(body)?,
-        expected_tags: tags(body.get("expectedTags")?)?,
-        tags: tags(body.get("tags")?)?,
-    })
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TransitionTargetBody {
+    kind: TransitionTargetKind,
+    #[serde(default = "absent")]
+    column_id: OptionalNullable<ChatBoardUuid>,
+    #[serde(default = "absent")]
+    selected_target_tags: OptionalNullable<NormalizedTags>,
 }
 
-fn delta_request(body: &Value) -> Option<ApplyChatTagDeltaRequest> {
-    let body = record_with_only_keys(body, &["chatId", "addTags", "removeTags"])?;
-    let add_tags = optional_tags(body, "addTags")?;
-    let remove_tags = optional_tags(body, "removeTags")?;
-    if add_tags.as_ref().is_none_or(Vec::is_empty) && remove_tags.as_ref().is_none_or(Vec::is_empty)
-    {
-        return None;
-    }
-    Some(ApplyChatTagDeltaRequest {
-        chat_id: chat_id(body)?,
-        add_tags,
-        remove_tags,
-    })
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum TransitionTargetKind {
+    None,
+    Column,
 }
 
-fn transition_request(body: &Value) -> Option<TransitionChatTagsRequest> {
-    let body = record_with_only_keys(
-        body,
-        &[
-            "chatId",
-            "boardId",
-            "sourceColumnId",
-            "target",
-            "expectedCatalogRevision",
-            "expectedTags",
-        ],
-    )?;
-    let expected_catalog_revision = as_number(body.get("expectedCatalogRevision")?)?;
-    if !is_safe_integer(expected_catalog_revision) || expected_catalog_revision < 0.0 {
-        return None;
-    }
-    Some(TransitionChatTagsRequest {
-        chat_id: chat_id(body)?,
-        board_id: board_id(body.get("boardId")?)?,
-        source_column_id: board_id(body.get("sourceColumnId")?)?,
-        target: transition_target(body.get("target")?)?,
-        expected_catalog_revision: expected_catalog_revision as u64,
-        expected_tags: tags(body.get("expectedTags")?)?,
-    })
-}
+impl TryFrom<TransitionBody> for TransitionChatTagsRequest {
+    type Error = &'static str;
 
-fn transition_target(value: &Value) -> Option<ChatTagTransitionTarget> {
-    match value.get("kind")?.as_str()? {
-        "none" => {
-            record_with_only_keys(value, &["kind"])?;
-            Some(ChatTagTransitionTarget::None)
-        }
-        "column" => {
-            let body = record_with_only_keys(value, &["kind", "columnId", "selectedTargetTags"])?;
-            Some(ChatTagTransitionTarget::Column {
-                column_id: board_id(body.get("columnId")?)?,
-                selected_target_tags: optional_tags(body, "selectedTargetTags")?,
-            })
-        }
-        _ => None,
+    fn try_from(body: TransitionBody) -> Result<Self, Self::Error> {
+        let TransitionTargetBody {
+            kind,
+            column_id,
+            selected_target_tags,
+        } = body.target;
+        let target = match kind {
+            TransitionTargetKind::None => {
+                if !column_id.is_absent() || !selected_target_tags.is_absent() {
+                    return Err("A none target takes no columnId or selectedTargetTags");
+                }
+                ChatTagTransitionTarget::None
+            }
+            TransitionTargetKind::Column => ChatTagTransitionTarget::Column {
+                column_id: column_id
+                    .as_option()
+                    .cloned()
+                    .ok_or("A column target requires columnId")?
+                    .into_string(),
+                selected_target_tags: present_tags(selected_target_tags)
+                    .ok_or("selectedTargetTags must be a tag list")?,
+            },
+        };
+        Ok(Self {
+            chat_id: body.chat_id.into_string(),
+            board_id: body.board_id.into_string(),
+            source_column_id: body.source_column_id.into_string(),
+            target,
+            expected_catalog_revision: body.expected_catalog_revision.get(),
+            expected_tags: body.expected_tags.into_vec(),
+        })
     }
 }
 

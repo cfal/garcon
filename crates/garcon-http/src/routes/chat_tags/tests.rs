@@ -7,7 +7,7 @@ use garcon_chats::{
 };
 use garcon_contract::chat_tags_contracts::SetChatTagsResponse;
 use http::Request;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::task::LocalSet;
 use url::Url;
 
@@ -309,4 +309,139 @@ async fn rejects_empty_deltas_and_preserves_unknown_durability_recovery_metadata
         assert_eq!(disk["sessions"][CHAT]["tags"], json!(["review"]));
         service.drain().await;
     }).await;
+}
+
+#[tokio::test]
+async fn reads_a_desired_set_as_the_normalized_tag_list() {
+    let calls = Rc::new(RefCell::new(vec![]));
+    let set = mutation_route(Mutation::Set, {
+        let calls = calls.clone();
+        async move |input| {
+            let TagWrite::Set(input) = input else {
+                panic!("wrong command");
+            };
+            calls.borrow_mut().push((input.chat_id, input.tags));
+            reply(Ok(json!({"success":true})))
+        }
+    });
+    for (body, tags) in [
+        (
+            json!({"chatId":" chat-a ","tags":["Review Needed","review-needed","ops!",""]}),
+            json!(["ops", "review-needed"]),
+        ),
+        (
+            json!({"chatId":"chat-a","tags":["\u{dc}n\u{ef}c\u{f6}d\u{e9}","\u{212a}"]}),
+            json!(["k", "ncd"]),
+        ),
+    ] {
+        assert_eq!(
+            call(&set, Method::PUT, TAGS, body.clone()).await.0,
+            200,
+            "{body}"
+        );
+        let (chat_id, read) = calls.borrow_mut().pop().unwrap();
+        assert_eq!((chat_id.as_str(), json!(read)), ("chat-a", tags));
+    }
+}
+
+#[tokio::test]
+async fn refuses_requests_that_are_not_tag_writes_with_the_tag_code() {
+    let refused = |kind| {
+        mutation_route(kind, async |_| {
+            panic!("an invalid request reached the writer")
+        })
+    };
+    let column = json!({"kind":"column","columnId":TARGET});
+    let cases = [
+        (Mutation::Set, TAGS, json!({"chatId":"chat-a"})),
+        (Mutation::Set, TAGS, json!({"chatId":"chat-a","tags":"ops"})),
+        (Mutation::Set, TAGS, json!({"chatId":"chat-a","tags":[1]})),
+        (
+            Mutation::Set,
+            TAGS,
+            json!({"chatId":"chat-a","tags":[],"expectedTags":[]}),
+        ),
+        (Mutation::Set, TAGS, json!({"chatId":"","tags":["ops"]})),
+        (
+            Mutation::Set,
+            TAGS,
+            json!({"chatId":"\u{a0}","tags":["ops"]}),
+        ),
+        (Mutation::Set, TAGS, json!(["chat-a", ["ops"]])),
+        (
+            Mutation::Replace,
+            TAGS,
+            json!({"chatId":CHAT,"tags":["ops"]}),
+        ),
+        (
+            Mutation::Delta,
+            DELTA,
+            json!({"chatId":CHAT,"addTags":null,"removeTags":["ops"]}),
+        ),
+        (
+            Mutation::Delta,
+            DELTA,
+            json!({"chatId":CHAT,"addTags":[""],"removeTags":[]}),
+        ),
+        (
+            Mutation::Delta,
+            DELTA,
+            json!({"chatId":CHAT,"addTags":["ops"],"tags":[]}),
+        ),
+        (Mutation::Transition, TRANSITION, json!({"chatId":CHAT})),
+        (Mutation::Transition, TRANSITION, {
+            let mut input = transition_input(column.clone());
+            input["expectedCatalogRevision"] = json!(-1);
+            input
+        }),
+        (Mutation::Transition, TRANSITION, {
+            let mut input = transition_input(column.clone());
+            input["expectedCatalogRevision"] = json!(1.5);
+            input
+        }),
+        (Mutation::Transition, TRANSITION, {
+            let mut input = transition_input(column.clone());
+            input["expectedCatalogRevision"] = json!(9_007_199_254_740_992_u64);
+            input
+        }),
+        (Mutation::Transition, TRANSITION, {
+            let mut input = transition_input(column.clone());
+            input["boardId"] = json!("AAAAAAAA-1111-4111-8111-111111111111");
+            input
+        }),
+        (
+            Mutation::Transition,
+            TRANSITION,
+            transition_input(json!({"kind":"column"})),
+        ),
+        (
+            Mutation::Transition,
+            TRANSITION,
+            transition_input(json!({"kind":"column","columnId":TARGET,"selectedTargetTags":null})),
+        ),
+        (
+            Mutation::Transition,
+            TRANSITION,
+            transition_input(json!({"kind":"column","columnId":TARGET,"extra":true})),
+        ),
+        (
+            Mutation::Transition,
+            TRANSITION,
+            transition_input(json!(["column", TARGET])),
+        ),
+    ];
+    for (kind, path, body) in cases {
+        let method = match kind {
+            Mutation::Set => Method::PUT,
+            Mutation::Replace | Mutation::Delta => Method::PATCH,
+            Mutation::Transition => Method::POST,
+        };
+        let (status, reply) = call(&refused(kind), method, path, body.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(
+            reply["errorCode"], CHAT_TAG_ERROR_CODES.validation_failed,
+            "{body}"
+        );
+        assert_eq!(reply["retryable"], false, "{body}");
+    }
 }

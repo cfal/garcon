@@ -26,21 +26,6 @@ fn only_keys(value: &Value, expected: &[&str]) -> bool {
         .is_some_and(|raw| raw.keys().all(|key| expected.contains(&key.as_str())))
 }
 
-pub fn parse_set_chat_tags_request(value: &Value) -> Option<SetChatTagsRequest> {
-    if !only_keys(value, &["chatId", "tags"]) {
-        return None;
-    }
-    let chat_id = trim(value["chatId"].as_str()?);
-    let tags = value["tags"].as_array()?;
-    if chat_id.is_empty() || !tags.iter().all(Value::is_string) {
-        return None;
-    }
-    Some(SetChatTagsRequest {
-        chat_id: chat_id.to_owned(),
-        tags: normalize_tags(tags),
-    })
-}
-
 pub fn parse_set_chat_tags_response(value: &Value) -> Option<SetChatTagsResponse> {
     if !only_keys(value, &["success", "chatId", "tags", "changed"]) || value["success"] != true {
         return None;
