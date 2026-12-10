@@ -76,12 +76,14 @@ to maintain a second implementation or to keep unobservable JS quirks.
   every route, and the gateway refuses it with the same reply before
   forwarding. Everything else (provider streams and replies, native
   histories, executor link frames, WebSocket client messages, other
-  files) is read with `from_str` and
-  `from_slice`, which replace a lone surrogate escape with U+FFFD; nothing
-  downstream learns that a replacement happened. Never carry the original
-  token past the boundary, never make a validator reject a genuine U+FFFD,
-  and never add a lossless string type to carry surrogates. Functions that
-  work on UTF-16 code units are tested on those units. `garcon_js::utf16`
+  files) is read with `from_str` and `from_slice`, which replace a lone
+  surrogate escape with U+FFFD; nothing downstream learns that a
+  replacement happened, except that a stored scheduled prompt whose prompt
+  text held one loads disabled, so a stored command never runs altered.
+  Never carry the original token past the boundary, never make a validator
+  reject a genuine U+FFFD, and never add a lossless string type to carry
+  surrogates. Functions that work on UTF-16 code units are tested on those
+  units. `garcon_js::utf16`
   slicing drops the half of a surrogate pair that a boundary splits, so the
   result keeps whole characters and is never longer than the JavaScript
   result. Where the original's lone half reached output through a JSON

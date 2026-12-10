@@ -207,13 +207,13 @@ fn scheduled_prompt(id: &str, schedule: Value) -> ScheduledPrompt {
 }
 
 #[tokio::test]
-async fn a_stored_lone_surrogate_escape_loads_and_saves_as_the_replacement_character() {
+async fn a_stored_lone_surrogate_escape_disables_its_entry_across_a_save_and_reload() {
     let workspace = tempfile::tempdir().unwrap();
     let writer = store(&workspace);
     writer.init().await.unwrap();
     writer.create(prompt("healthy", SECOND), 0).await.unwrap();
     let healthy = writer.get("healthy").unwrap();
-    let mut entry = recurring("surrogate", FIRST, 60);
+    let mut entry = prompt("surrogate", FIRST);
     entry.prompt = "Shell source".into();
     writer.create(entry, 1).await.unwrap();
     let file = fs::read_to_string(&writer.file_path).await.unwrap();
@@ -231,32 +231,144 @@ async fn a_stored_lone_surrogate_escape_loads_and_saves_as_the_replacement_chara
         fs::read_to_string(&reopened.file_path).await.unwrap(),
         legacy
     );
-    assert_eq!(
-        reopened.get("surrogate").unwrap().prompt,
-        "Shell source \u{fffd}"
-    );
+    let disabled = |store: &ScheduledPromptStore| {
+        let entry = store.get("surrogate").unwrap();
+        (entry.enabled, entry.prompt)
+    };
+    assert_eq!(disabled(&reopened), (false, "Shell source \u{fffd}".into()));
     assert_eq!(reopened.get("healthy").unwrap(), healthy);
-    let claim = reopened
-        .claim_occurrence("surrogate", FIRST)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(claim.scheduled_prompt.prompt, "Shell source \u{fffd}");
-    assert!(claim.next_scheduled_prompt.is_some());
-
-    let saved = fs::read_to_string(&reopened.file_path).await.unwrap();
     assert!(
-        saved.contains("\"prompt\": \"Shell source \u{fffd}\""),
-        "{saved}"
+        reopened
+            .claim_occurrence("surrogate", FIRST)
+            .await
+            .unwrap()
+            .is_none()
     );
+    let reconciled = reopened
+        .reconcile_missed(parse_iso_timestamp(SECOND).unwrap(), false)
+        .await
+        .unwrap();
+    assert!(!reconciled.changed);
+    assert_eq!(disabled(&reopened), (false, "Shell source \u{fffd}".into()));
+
+    reopened
+        .reorder(
+            &["surrogate".to_owned(), "healthy".to_owned()],
+            reopened.revision(),
+        )
+        .await
+        .unwrap();
+    let saved = fs::read_to_string(&reopened.file_path).await.unwrap();
     assert!(!saved.contains(r"\ud800"), "{saved}");
     let reloaded = store(&workspace);
     reloaded.init().await.unwrap();
-    assert_eq!(
-        reloaded.get("surrogate").unwrap().prompt,
-        "Shell source \u{fffd}"
-    );
+    assert_eq!(disabled(&reloaded), (false, "Shell source \u{fffd}".into()));
     assert_eq!(reloaded.get("healthy").unwrap(), healthy);
+}
+
+fn raw_entry(id: &str, leading_fields: &str) -> String {
+    let mut entry = serde_json::to_value(prompt("raw", FIRST)).unwrap();
+    let object = entry.as_object_mut().unwrap();
+    object.remove("prompt");
+    object.insert("id".into(), json!(id));
+    let text = serde_json::to_string(&entry).unwrap();
+    format!("{{{leading_fields},{}", &text[1..])
+}
+
+async fn write_raw_entries(workspace: &TempDir, entries: &[String]) {
+    let prompts = entries.join(",");
+    let text = format!(r#"{{"version":{FILE_VERSION},"revision":1,"prompts":[{prompts}]}}"#);
+    fs::write(workspace.path().join(FILE_NAME), text)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn disables_exactly_the_entries_whose_loaded_prompt_held_a_lone_surrogate() {
+    let workspace = tempfile::tempdir().unwrap();
+    write_raw_entries(
+        &workspace,
+        &[
+            raw_entry(" untrimmed ", r#""prompt":"A \ud800""#),
+            raw_entry("earlier-key", r#""prompt":"B \ud800","prompt":"B""#),
+            raw_entry("later-key", r#""prompt":"C","prompt":"C \udc00""#),
+            raw_entry("unknown-key", r#""x\udc00":"y\ud800","prompt":"D""#),
+            raw_entry("literal", "\"prompt\":\"G \\ufffd \\uffff \u{fffd} \u{ffff}\""),
+            raw_entry(
+                "literal-altered",
+                "\"prompt\":\"H \\ufffd \\uffff \u{fffd} \u{ffff} \\ud800\"",
+            ),
+            raw_entry("duplicate", r#""prompt":"E""#),
+            raw_entry("duplicate", r#""prompt":"F \ud800""#),
+        ],
+    )
+    .await;
+    let store = store(&workspace);
+    store.init().await.unwrap();
+    let loaded = store
+        .list()
+        .into_iter()
+        .map(|entry| (entry.id, entry.enabled, entry.prompt))
+        .collect::<Vec<_>>();
+    let expected = [
+        ("untrimmed", false, "A \u{fffd}"),
+        ("earlier-key", true, "B"),
+        ("later-key", false, "C \u{fffd}"),
+        ("unknown-key", true, "D"),
+        ("literal", true, "G \u{fffd} \u{ffff} \u{fffd} \u{ffff}"),
+        ("literal-altered", false, "H \u{fffd} \u{ffff} \u{fffd} \u{ffff} \u{fffd}"),
+        ("duplicate", true, "E"),
+    ]
+    .map(|(id, enabled, prompt)| (id.to_owned(), enabled, prompt.to_owned()));
+    assert_eq!(loaded, expected);
+}
+
+#[tokio::test]
+async fn warns_once_naming_each_prompt_it_disables() {
+    const WORKSPACE: &str = "GARCON_SCHEDULED_PROMPT_DISABLE_WARNING_TEST_WORKSPACE";
+    if let Ok(workspace) = std::env::var(WORKSPACE) {
+        let store = ScheduledPromptStore::new(
+            &workspace,
+            Default::default(),
+            Rc::new(ManualClock::new(CLAIM_TIME)),
+        );
+        store.init().await.unwrap();
+        return;
+    }
+
+    let module = module_path!().split_once("::").unwrap().1;
+    let case = format!("{module}::warns_once_naming_each_prompt_it_disables");
+    let workspace = tempfile::tempdir().unwrap();
+    write_raw_entries(
+        &workspace,
+        &[
+            raw_entry("altered", r#""prompt":"A \ud800""#),
+            raw_entry("healthy", r#""prompt":"B""#),
+        ],
+    )
+    .await;
+    let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+    child
+        .args(["--exact", &case, "--nocapture"])
+        .env(WORKSPACE, workspace.path())
+        .env(garcon_base::log::LOG_LEVEL_VARIABLE, "warn");
+    let output = run_child_test(child).await;
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        output.status.success(),
+        "{stderr}\n{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let warnings = stderr
+        .lines()
+        .filter(|line| line.contains("Disabled scheduled prompt"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        warnings,
+        [
+            "[scheduled-prompts] Disabled scheduled prompt altered: its stored prompt holds an unpaired UTF-16 surrogate that would run as U+FFFD. Edit the prompt and enable it again."
+        ]
+    );
 }
 
 #[tokio::test]
