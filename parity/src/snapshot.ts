@@ -21,7 +21,15 @@ function cell(value: unknown): Json {
   return value as Json;
 }
 
+function assertPackedRowsHaveViews(db: Database): void {
+  const orphan = db.query<{ viewSeq: number }, []>(`
+    SELECT id >> 32 AS viewSeq FROM (SELECT id FROM transcript_rows UNION ALL SELECT id FROM transcript_blocks)
+    WHERE id >> 32 NOT IN (SELECT view_seq FROM transcript_views) LIMIT 1`).get();
+  if (orphan) throw new Error(`Ledger rows or blocks belong to missing view sequence ${orphan.viewSeq}`);
+}
+
 function ledgerRows(db: Database): unknown[][] {
+  assertPackedRowsHaveViews(db);
   const views = db.query<{ viewId: string }, []>('SELECT view_id AS viewId FROM transcript_views').all();
   return views.flatMap(({ viewId }) => readStoredRows(db, viewId).map((row) => [
     row.view_id, row.ordinal, row.kind, row.at, row.client_message_id, row.payload_json,
