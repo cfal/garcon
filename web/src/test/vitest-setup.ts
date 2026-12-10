@@ -41,6 +41,13 @@ const rejectUnexpectedFetch: typeof fetch = (input) =>
 
 globalThis.fetch = rejectUnexpectedFetch;
 
+const happyDomAnimate = Element.prototype.animate;
+Element.prototype.animate = function animate(...args) {
+	const animation = happyDomAnimate.apply(this, args);
+	animation.finished.catch(() => undefined);
+	return animation;
+};
+
 afterAll(async () => {
 	await delay(BITS_UI_BODY_SCROLL_CLEANUP_DELAY_MS);
 });

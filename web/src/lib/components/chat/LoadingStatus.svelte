@@ -1,4 +1,6 @@
 <script lang="ts">
+	import type { Attachment } from 'svelte/attachments';
+	import { prefersReducedMotion } from 'svelte/motion';
 	import * as m from '$lib/paraglide/messages.js';
 	import type { GitQuickSummaryReady } from '$lib/api/git.js';
 	import ComposerStatusBarFrame from './composer/ComposerStatusBarFrame.svelte';
@@ -34,80 +36,69 @@
 		announcementsEnabled = true,
 	}: Props = $props();
 
-	const FRAME_INTERVAL_MS = 120;
+	const FRAME_DURATION_MS = 120;
 
 	const SPINNER_SETS = [
-		['\u25D0', '\u25D3', '\u25D1', '\u25D2'],
-		[
-			'\u280B',
-			'\u2819',
-			'\u2839',
-			'\u2838',
-			'\u283C',
-			'\u2834',
-			'\u2826',
-			'\u2827',
-			'\u2807',
-			'\u280F',
-		],
-		['\u2736', '\u2737', '\u2738', '\u2739'],
+		['◐', '◓', '◑', '◒'],
+		['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'],
+		['✶', '✷', '✸', '✹'],
 	] as const;
 
-	let animationPhase = $state(0);
-	let activeSpinners = $state.raw<readonly string[]>(SPINNER_SETS[0]);
-
-	let hasSpinnerSelection = false;
-	let lastSpinnerSelectionKey: string | null = null;
-
-	$effect(() => {
-		if (!isVisible || reduceMotion) return;
-		let timer: ReturnType<typeof setInterval> | undefined;
-		function syncAnimation(): void {
-			if (document.visibilityState === 'hidden') {
-				clearInterval(timer);
-				timer = undefined;
-			} else {
-				timer ??= setInterval(() => {
-					animationPhase = (animationPhase + 1) % activeSpinners.length;
-				}, FRAME_INTERVAL_MS);
-			}
-		}
-		syncAnimation();
-		document.addEventListener('visibilitychange', syncAnimation);
-		return () => {
-			document.removeEventListener('visibilitychange', syncAnimation);
-			clearInterval(timer);
-		};
-	});
-
-	$effect(() => {
-		const nextSelectionKey = spinnerSelectionKey ?? null;
-		if (!isVisible) {
-			hasSpinnerSelection = false;
-			lastSpinnerSelectionKey = null;
-			animationPhase = 0;
-			return;
-		}
-		if (!hasSpinnerSelection || lastSpinnerSelectionKey !== nextSelectionKey) {
-			activeSpinners = SPINNER_SETS[Math.floor(Math.random() * SPINNER_SETS.length)];
-			animationPhase = 0;
-			hasSpinnerSelection = true;
-			lastSpinnerSelectionKey = nextSelectionKey;
-		}
+	const spinnerKey = $derived(spinnerSelectionKey ?? '');
+	const activeSpinners = $derived.by(() => {
+		void spinnerKey;
+		return SPINNER_SETS[Math.floor(Math.random() * SPINNER_SETS.length)];
 	});
 
 	const statusText = $derived(status?.text || m.chat_loading_thinking());
 	const canInterrupt = $derived(status?.can_interrupt !== false);
+	const spinnerAnimated = $derived(!reduceMotion && !prefersReducedMotion.current);
+
+	function heldKeyframes(transforms: readonly string[]) {
+		return transforms.flatMap((transform, index) => [
+			{ offset: index / transforms.length, transform },
+			{ offset: (index + 1) / transforms.length, transform },
+		]);
+	}
+
+	function cycle(element: Element, transforms: readonly string[]): () => void {
+		const animation = element.animate(heldKeyframes(transforms), {
+			duration: transforms.length * FRAME_DURATION_MS,
+			easing: 'linear',
+			iterations: Infinity,
+		});
+		return () => animation.cancel();
+	}
+
+	const pulseSpinner: Attachment<HTMLElement> = (element) => {
+		if (!spinnerAnimated) return;
+		return cycle(element, ['scale(1.1)', 'scale(1)']);
+	};
+
+	const stepSpinnerFrames: Attachment<HTMLElement> = (element) => {
+		if (!spinnerAnimated) return;
+		const frameCount = activeSpinners.length;
+		return cycle(
+			element,
+			activeSpinners.map((_, index) => `translateY(${(-100 * index) / frameCount}%)`),
+		);
+	};
 </script>
 
 {#if isVisible}
 	<ComposerStatusBarFrame tone="processing" {announcementsEnabled}>
 		<div class="flex min-w-0 items-center gap-1.5">
 			<span
-				class="flex-shrink-0 text-sm text-status-processing"
-				class:scale-110={animationPhase % 2 === 0}
+				class="loading-status-spinner flex-shrink-0 text-sm text-status-processing"
+				aria-hidden="true"
+				data-slot="loading-status-spinner"
+				{@attach pulseSpinner}
 			>
-				{activeSpinners[animationPhase]}
+				<span class="loading-status-spinner-frames" {@attach stepSpinnerFrames}>
+					{#each activeSpinners as frame, index (index)}
+						<span>{frame}</span>
+					{/each}
+				</span>
 			</span>
 			<span class="truncate text-sm font-medium text-foreground">{statusText}...</span>
 		</div>
@@ -138,3 +129,21 @@
 		{/if}
 	</ComposerStatusBarFrame>
 {/if}
+
+<style>
+	.loading-status-spinner {
+		display: inline-block;
+		height: 1lh;
+		overflow: hidden;
+	}
+
+	.loading-status-spinner-frames {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+	}
+
+	.loading-status-spinner-frames > span {
+		height: 1lh;
+	}
+</style>

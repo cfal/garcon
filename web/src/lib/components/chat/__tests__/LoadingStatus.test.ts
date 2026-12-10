@@ -1,7 +1,16 @@
 import { cleanup, render, screen } from '@testing-library/svelte';
-import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import LoadingStatus from '../LoadingStatus.svelte';
+
+function runningAnimations(element: Element): Animation[] {
+	return element.getAnimations().filter((animation) => animation.playState !== 'idle');
+}
+
+function keyframeTransforms(animation: Animation): [number | null | undefined, unknown][] {
+	return (animation.effect as KeyframeEffect)
+		.getKeyframes()
+		.map((keyframe) => [keyframe.offset, keyframe.transform]);
+}
 
 describe('LoadingStatus', () => {
 	afterEach(() => {
@@ -10,56 +19,80 @@ describe('LoadingStatus', () => {
 		vi.restoreAllMocks();
 	});
 
-	it('runs one spinner timer while visible and cleans it up on hide and unmount', async () => {
+	it('steps the spinner with linear held keyframes instead of a main-thread timer', async () => {
 		vi.useFakeTimers();
 		vi.spyOn(Math, 'random').mockReturnValue(0);
-		const { container, rerender, unmount } = render(LoadingStatus, {
-			isVisible: false,
+		const { container, rerender } = render(LoadingStatus, {
+			isVisible: true,
 			status: null,
 			onAbort: null,
 			spinnerSelectionKey: 'chat-1',
 		});
+
 		expect(vi.getTimerCount()).toBe(0);
+		const spinner = container.querySelector<HTMLElement>('[data-slot="loading-status-spinner"]')!;
+		const frames = spinner.firstElementChild!;
+		expect(spinner.getAttribute('aria-hidden')).toBe('true');
+		expect(spinner.textContent).toBe('◐◓◑◒');
 
-		await rerender({ isVisible: true });
-		expect(vi.getTimerCount()).toBe(1);
-		const spinner = container.querySelector<HTMLElement>('.text-status-processing')!;
-		const firstFrame = spinner.textContent;
-		expect([...spinner.classList].some((name) => name.startsWith('transition'))).toBe(false);
-		expect(spinner.style.transitionDuration).toBe('');
-		expect(spinner.classList.contains('scale-110')).toBe(true);
-		await vi.advanceTimersByTimeAsync(120);
-		await tick();
-		expect(spinner.textContent).not.toBe(firstFrame);
-		expect(spinner.classList.contains('scale-110')).toBe(false);
+		const [step] = runningAnimations(frames);
+		expect(step.effect!.getTiming()).toMatchObject({
+			duration: 480,
+			easing: 'linear',
+			iterations: Infinity,
+		});
+		expect(keyframeTransforms(step)).toEqual([
+			[0, 'translateY(0%)'],
+			[0.25, 'translateY(0%)'],
+			[0.25, 'translateY(-25%)'],
+			[0.5, 'translateY(-25%)'],
+			[0.5, 'translateY(-50%)'],
+			[0.75, 'translateY(-50%)'],
+			[0.75, 'translateY(-75%)'],
+			[1, 'translateY(-75%)'],
+		]);
 
-		await rerender({ spinnerSelectionKey: 'chat-2' });
-		expect(vi.getTimerCount()).toBe(1);
-		expect(spinner.textContent).toBe(firstFrame);
+		const [pulse] = runningAnimations(spinner);
+		expect(pulse.effect!.getTiming()).toMatchObject({ duration: 240, easing: 'linear' });
+		expect(keyframeTransforms(pulse)).toEqual([
+			[0, 'scale(1.1)'],
+			[0.5, 'scale(1.1)'],
+			[0.5, 'scale(1)'],
+			[1, 'scale(1)'],
+		]);
 
-		await rerender({ isVisible: false });
-		expect(vi.getTimerCount()).toBe(0);
-		await rerender({ isVisible: true });
-		expect(vi.getTimerCount()).toBe(1);
-		unmount();
+		await rerender({ reduceMotion: true });
+		expect(runningAnimations(spinner)).toEqual([]);
+		expect(runningAnimations(frames)).toEqual([]);
 		expect(vi.getTimerCount()).toBe(0);
 	});
 
-	it('pauses the interval for hidden documents and reduced motion', async () => {
-		vi.useFakeTimers();
-		const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
-		const { rerender } = render(LoadingStatus, { isVisible: true, status: null, onAbort: null });
-		expect(vi.getTimerCount()).toBe(0);
-		visibility.mockReturnValue('visible');
-		document.dispatchEvent(new Event('visibilitychange'));
-		expect(vi.getTimerCount()).toBe(1);
-		await rerender({ reduceMotion: true });
-		expect(vi.getTimerCount()).toBe(0);
-		await rerender({ reduceMotion: false });
-		expect(vi.getTimerCount()).toBe(1);
-		visibility.mockReturnValue('hidden');
-		document.dispatchEvent(new Event('visibilitychange'));
-		expect(vi.getTimerCount()).toBe(0);
+	it('re-rolls the spinner set only when the selected chat changes', async () => {
+		const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+		const props = {
+			isVisible: true,
+			status: null,
+			onAbort: null,
+			spinnerSelectionKey: 'chat-1',
+		};
+		const { container, rerender } = render(LoadingStatus, props);
+		const frameCount = () =>
+			container.querySelector('[data-slot="loading-status-spinner"]')?.firstElementChild
+				?.childElementCount;
+		expect(frameCount()).toBe(4);
+
+		random.mockReturnValue(0.5);
+		await rerender({ ...props, status: { text: 'Reading', tokens: 0, can_interrupt: true } });
+		expect(frameCount()).toBe(4);
+
+		await rerender({ ...props, spinnerSelectionKey: 'chat-2' });
+		expect(frameCount()).toBe(10);
+
+		random.mockReturnValue(0);
+		await rerender({ ...props, spinnerSelectionKey: 'chat-2', isVisible: false });
+		expect(frameCount()).toBeUndefined();
+		await rerender({ ...props, spinnerSelectionKey: 'chat-2' });
+		expect(frameCount()).toBe(10);
 	});
 
 	it('keeps the status bar height stable when stopping hides the stop action', async () => {
