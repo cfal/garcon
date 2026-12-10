@@ -162,32 +162,6 @@ pub struct PrepareProjectPathUpdateRequest {
     pub native_session: Option<AgentNativeSessionRef>,
 }
 
-#[derive(Debug, Clone)]
-pub struct StartAgentSessionRequest {
-    pub chat_id: String,
-    pub command: String,
-    pub project_path: String,
-    pub images: Option<Vec<AgentCommandImage>>,
-    pub model: Option<String>,
-    pub permission_mode: Option<PermissionMode>,
-    pub thinking_mode: Option<ThinkingMode>,
-    pub agent_settings: Option<AgentSettingsEnvelope>,
-}
-
-#[derive(Debug, Clone)]
-pub struct RunAgentTurnRequest {
-    pub chat_id: String,
-    pub command: String,
-    pub images: Option<Vec<AgentCommandImage>>,
-    pub model: Option<String>,
-    pub api_provider_id: OptionalNullable<String>,
-    pub model_endpoint_id: OptionalNullable<String>,
-    pub model_protocol: OptionalNullable<ApiProtocol>,
-    pub permission_mode: Option<PermissionMode>,
-    pub thinking_mode: Option<ThinkingMode>,
-    pub agent_settings: Option<AgentSettingsEnvelope>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContextPreparationPhase {
     CompactingContext,

@@ -54,20 +54,6 @@ pub struct AnchorBatchResult {
     pub stop: AnchorBatchStop,
 }
 
-pub async fn read_anchor_page(
-    input: &AnchorScanInput,
-    read: impl FnMut(AnchorScanProgress, &dyn Fn() -> bool) -> LedgerResult<AnchorBatchResult>,
-    validate_current_read: impl FnOnce() -> LedgerResult<()>,
-) -> LedgerResult<AnchorScanResult> {
-    read_anchor_page_in_steps(
-        input,
-        read,
-        validate_current_read,
-        EventLoopSteps::new("ledger anchor page"),
-    )
-    .await
-}
-
 pub(crate) async fn read_anchor_page_in_steps(
     input: &AnchorScanInput,
     mut read: impl FnMut(AnchorScanProgress, &dyn Fn() -> bool) -> LedgerResult<AnchorBatchResult>,
