@@ -379,11 +379,13 @@ fn runtime_with_options(
         clock: options
             .clock
             .or_else(|| Some(Rc::new(ManualClock::new(1000)))),
-        request_timeout_ms: options.request_timeout_ms.or(Some(1000.0)),
-        startup_timeout_ms: Some(1000.0),
-        unavailable_retry_ms: Some(1000.0),
-        sse_heartbeat_timeout_ms: options.sse_heartbeat_timeout_ms.or(Some(1000.0)),
-        sse_retry_delay_ms: Some(100.0),
+        request_timeout: options.request_timeout.or(Some(Duration::from_secs(1))),
+        startup_timeout: Some(Duration::from_secs(1)),
+        unavailable_retry: Some(Duration::from_secs(1)),
+        sse_heartbeat_timeout: options
+            .sse_heartbeat_timeout
+            .or(Some(Duration::from_secs(1))),
+        sse_retry_delay: Some(Duration::from_millis(100)),
         create_instance: Some(Rc::new(move |_| {
             let instance = instances.borrow_mut().pop();
             async move { instance.ok_or_else(|| error("Error", "unexpected spawn")) }.boxed_local()
@@ -915,7 +917,7 @@ async fn starts_again_on_a_later_operation_after_an_executable_refusal() {
             let clock = Rc::new(ManualClock::new(1_000));
             let runtime = OpenCodeRuntime::new(OpenCodeRuntimeOptions {
                 clock: Some(clock.clone()),
-                unavailable_retry_ms: Some(1_000.0),
+                unavailable_retry: Some(Duration::from_secs(1)),
                 find_executable: Some(Rc::new({
                     let lookups = lookups.clone();
                     move || {

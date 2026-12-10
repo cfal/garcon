@@ -1,4 +1,4 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use futures::future::LocalBoxFuture;
 use garcon_agents_common::execution::runtime_events::{
@@ -41,7 +41,7 @@ type BindOperationPart = Rc<dyn Fn(&OpenCodeTurnContext, &str) -> bool>;
 type UnbindOperationPart = Rc<dyn Fn(&OpenCodeTurnContext, &str)>;
 
 pub struct OpenCodeSteeringOptions {
-    pub request_timeout_ms: f64,
+    pub request_timeout: Duration,
     pub get_session: GetSession,
     pub get_client: GetClient,
     pub run_scoped_request: RunScopedRequest,
@@ -269,7 +269,7 @@ impl OpenCodeSteeringController {
         }
         let acknowledged = with_abortable_timeout(
             |_| async move { Ok::<_, Box<dyn std::error::Error>>(acknowledgement.await?) },
-            Some(self.options.request_timeout_ms),
+            Some(self.options.request_timeout),
             "OpenCode steering acknowledgement",
             None,
         )

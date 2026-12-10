@@ -52,7 +52,7 @@ pub enum OpenCodeRequestTimeout {
     #[default]
     Default,
     Unbounded,
-    After(f64),
+    After(Duration),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -256,10 +256,10 @@ impl OpenCodeEndpointCoordinator {
 
     pub async fn wait_for_protected_native_work(
         &self,
-        timeout_ms: f64,
+        timeout: Duration,
         retained_deletion_count: impl Fn() -> usize,
     ) {
-        let deadline = Instant::now() + deadline_delay(timeout_ms);
+        let deadline = Instant::now() + deadline_delay(timeout);
         let mut pending_operations = 0;
         loop {
             let pending: Vec<_> = self
@@ -294,7 +294,10 @@ impl OpenCodeEndpointCoordinator {
                 Some(&log_fields([
                     ("pendingOperations", json!(pending_operations)),
                     ("retainedDeletions", json!(retained)),
-                    ("timeoutMs", json!(timeout_ms)),
+                    (
+                        "timeoutMs",
+                        json!(u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX)),
+                    ),
                 ])),
             );
         }

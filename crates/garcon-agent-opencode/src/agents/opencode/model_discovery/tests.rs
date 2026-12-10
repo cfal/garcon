@@ -116,8 +116,8 @@ fn fixture(configured: bool, replies: impl IntoIterator<Item = Option<Value>>) -
     let clock = Rc::new(ManualClock::new(500));
     let host = Rc::new(Host::default());
     let discovery = OpenCodeModelDiscovery::new(OpenCodeModelDiscoveryOptions {
-        cache_ttl_ms: Some(20.0),
-        discovery_timeout_ms: Some(10.0),
+        cache_ttl: Some(Duration::from_millis(20)),
+        discovery_timeout: Some(Duration::from_millis(10)),
         logger: Rc::new(Logger),
         endpoint,
         host: Rc::downgrade(&host) as Weak<dyn OpenCodeModelDiscoveryHost>,

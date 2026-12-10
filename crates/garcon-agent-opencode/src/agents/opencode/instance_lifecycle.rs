@@ -1,4 +1,4 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use futures::{
     FutureExt,
@@ -114,7 +114,7 @@ impl OpenCodeInstanceCreationTracker {
         async move { settled.await? }.boxed_local()
     }
 
-    pub async fn wait_for_cleanup(&self, grace_ms: f64) {
+    pub async fn wait_for_cleanup(&self, grace: Duration) {
         let pending: Vec<_> = self.creations.borrow().pending.values().cloned().collect();
         if pending.is_empty() {
             return;
@@ -124,7 +124,7 @@ impl OpenCodeInstanceCreationTracker {
                 join_all(pending).await;
                 Ok::<_, Box<dyn std::error::Error>>(())
             },
-            Some(grace_ms),
+            Some(grace),
             "OpenCode pending startup cleanup",
             None,
         )
@@ -171,12 +171,12 @@ mod tests {
                     caller.clone(),
                 );
                 caller.abort(shared_error("Error", "startup scope retired"));
-                tracker.wait_for_cleanup(100.0).await;
+                tracker.wait_for_cleanup(Duration::from_millis(100)).await;
                 assert_eq!(closes.get(), 0);
                 release
                     .send(())
                     .expect("timed-out wait did not cancel the factory");
-                tracker.wait_for_cleanup(100.0).await;
+                tracker.wait_for_cleanup(Duration::from_millis(100)).await;
                 assert_eq!(closes.get(), 1);
                 assert_eq!(
                     startup.await.err().expect("startup refused").to_string(),
@@ -210,7 +210,7 @@ mod tests {
                 entering.await.expect("entered factory");
                 shutting_down.set(true);
                 release.send(()).expect("factory still waits");
-                tracker.wait_for_cleanup(100.0).await;
+                tracker.wait_for_cleanup(Duration::from_millis(100)).await;
                 assert_eq!(closes.get(), 1);
                 assert_eq!(
                     startup.await.err().expect("startup refused").to_string(),

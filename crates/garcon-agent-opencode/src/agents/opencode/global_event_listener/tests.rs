@@ -120,8 +120,8 @@ impl OpenCodeGlobalEventListenerHost for Host {
     fn is_temporarily_unavailable(&self) -> bool {
         false
     }
-    fn unavailable_retry_after_ms(&self) -> f64 {
-        0.0
+    fn unavailable_retry_after(&self) -> Duration {
+        Duration::ZERO
     }
     fn instance_generation(&self) -> u64 {
         self.instance_generation
@@ -156,9 +156,9 @@ impl OpenCodeGlobalEventListenerHost for Host {
 
 fn options(host: &Rc<Host>) -> OpenCodeGlobalEventListenerOptions {
     OpenCodeGlobalEventListenerOptions {
-        request_timeout_ms: 1_000.0,
-        heartbeat_timeout_ms: 1_000.0,
-        retry_delay_ms: 1_000.0,
+        request_timeout: Duration::from_secs(1),
+        heartbeat_timeout: Duration::from_secs(1),
+        retry_delay: Duration::from_secs(1),
         logger: Rc::new(Logger),
         host: Rc::downgrade(host) as Weak<dyn OpenCodeGlobalEventListenerHost>,
     }
@@ -358,8 +358,8 @@ async fn heartbeat_timeout_fails_turns_once_against_the_connected_instance_gener
                 ..Host::new(get_client(client))
             });
             let listener = OpenCodeGlobalEventListener::new(OpenCodeGlobalEventListenerOptions {
-                request_timeout_ms: 10.0,
-                heartbeat_timeout_ms: 40.0,
+                request_timeout: Duration::from_millis(10),
+                heartbeat_timeout: Duration::from_millis(40),
                 ..options(&host)
             });
             let starting = listener.start(None);

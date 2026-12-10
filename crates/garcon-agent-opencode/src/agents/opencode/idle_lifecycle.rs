@@ -1,6 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
+    time::Duration,
 };
 
 use garcon_agents_common::shared::idle_session_purger::{
@@ -23,8 +24,8 @@ use super::{
 };
 use crate::logging::{log_contained, log_fields};
 
-const DEFAULT_RETIREMENT_DELAY_MS: f64 = 30_000.0;
-const DEFAULT_RETIREMENT_CHECK_INTERVAL_MS: f64 = 5_000.0;
+const DEFAULT_RETIREMENT_DELAY: Duration = Duration::from_secs(30);
+const DEFAULT_RETIREMENT_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 
 pub trait OpenCodeIdleLifecycleHost {
     fn sessions(&self) -> Vec<(String, OpenCodeSession)>;
@@ -44,8 +45,8 @@ pub struct OpenCodeIdleLifecycleOptions {
     pub host: Weak<dyn OpenCodeIdleLifecycleHost>,
     pub endpoint: Rc<OpenCodeEndpointCoordinator>,
     pub clock: Rc<dyn Clock>,
-    pub retirement_delay_ms: Option<f64>,
-    pub retirement_check_interval_ms: Option<f64>,
+    pub retirement_delay: Option<Duration>,
+    pub retirement_check_interval: Option<Duration>,
 }
 
 pub struct OpenCodeIdleLifecycle {
@@ -102,8 +103,8 @@ impl OpenCodeIdleLifecycle {
         }
         let period = deadline_delay(
             self.options
-                .retirement_check_interval_ms
-                .unwrap_or(DEFAULT_RETIREMENT_CHECK_INTERVAL_MS),
+                .retirement_check_interval
+                .unwrap_or(DEFAULT_RETIREMENT_CHECK_INTERVAL),
         );
         let mut timer = interval_at(Instant::now() + period, period);
         timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -194,13 +195,12 @@ impl OpenCodeIdleLifecycle {
             return false;
         };
         let options = &self.options;
-        let since_activity =
-            options.clock.now_ms() as f64 - self.last_endpoint_activity_at.get() as f64;
+        let since_activity = Duration::from_millis(
+            u64::try_from(options.clock.now_ms() - self.last_endpoint_activity_at.get())
+                .unwrap_or(0),
+        );
         if host.is_shutting_down()
-            || since_activity
-                < options
-                    .retirement_delay_ms
-                    .unwrap_or(DEFAULT_RETIREMENT_DELAY_MS)
+            || since_activity < options.retirement_delay.unwrap_or(DEFAULT_RETIREMENT_DELAY)
             || !self.can_retire_instance(host.as_ref())
         {
             return false;
@@ -316,8 +316,8 @@ mod tests {
             host: Rc::downgrade(host) as Weak<dyn OpenCodeIdleLifecycleHost>,
             endpoint,
             clock,
-            retirement_delay_ms: Some(30.0),
-            retirement_check_interval_ms: Some(5.0),
+            retirement_delay: Some(Duration::from_millis(30)),
+            retirement_check_interval: Some(Duration::from_millis(5)),
         })
     }
 

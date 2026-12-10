@@ -19,7 +19,7 @@ pub(super) struct IdleRuntime {
 }
 
 impl IdleRuntime {
-    fn start(endpoints: &[&ScriptedEndpoint], grace_ms: Option<f64>, interval_ms: u64) -> Self {
+    fn start(endpoints: &[&ScriptedEndpoint], grace_ms: Option<u64>, interval_ms: u64) -> Self {
         let fixtures = endpoints
             .iter()
             .map(|endpoint| &endpoint.instance)
@@ -29,7 +29,7 @@ impl IdleRuntime {
 
     pub(super) fn start_instances(
         fixtures: &[&InstanceFixture],
-        grace_ms: Option<f64>,
+        grace_ms: Option<u64>,
         interval_ms: u64,
     ) -> Self {
         let clock = Rc::new(ManualClock::new(0));
@@ -37,9 +37,9 @@ impl IdleRuntime {
             fixtures,
             OpenCodeRuntimeOptions {
                 clock: Some(clock.clone()),
-                sse_heartbeat_timeout_ms: Some(10_000_000.0),
-                idle_retirement_delay_ms: grace_ms,
-                idle_retirement_check_interval_ms: Some(interval_ms as f64),
+                sse_heartbeat_timeout: Some(Duration::from_secs(10_000)),
+                idle_retirement_delay: grace_ms.map(Duration::from_millis),
+                idle_retirement_check_interval: Some(Duration::from_millis(interval_ms)),
                 ..Default::default()
             },
         );
@@ -111,7 +111,7 @@ async fn starts_the_idle_grace_period_after_the_last_client_lease_finishes() {
     LocalSet::new()
         .run_until(async {
             let endpoint = ScriptedEndpoint::new();
-            let idle = IdleRuntime::start(&[&endpoint], Some(100.0), 10);
+            let idle = IdleRuntime::start(&[&endpoint], Some(100), 10);
             let (entered, wait_entered) = oneshot::channel();
             let (release, wait_release) = oneshot::channel();
             let lease = spawn_local({
@@ -148,7 +148,7 @@ async fn does_not_retire_while_session_creation_is_being_admitted() {
     LocalSet::new()
         .run_until(async {
             let mut endpoint = ScriptedEndpoint::new();
-            let idle = IdleRuntime::start(&[&endpoint], Some(100.0), 10);
+            let idle = IdleRuntime::start(&[&endpoint], Some(100), 10);
             let creating = spawn_local({
                 let runtime = idle.runtime.clone();
                 async move { runtime.start_session(request(|_| {})).await }
@@ -175,7 +175,7 @@ async fn does_not_retire_an_instance_with_an_active_turn() {
     LocalSet::new()
         .run_until(async {
             let mut endpoint = ScriptedEndpoint::new();
-            let idle = IdleRuntime::start(&[&endpoint], Some(100.0), 10);
+            let idle = IdleRuntime::start(&[&endpoint], Some(100), 10);
             let published = Published::default();
             let turn = published.resume(&idle.runtime, "run");
             let prompt = endpoint.request(OpenCodeRequest::SessionPrompt).await;
@@ -204,7 +204,7 @@ async fn retires_after_an_unexpectedly_aborted_turn_settles() {
     LocalSet::new()
         .run_until(async {
             let mut endpoint = ScriptedEndpoint::new();
-            let idle = IdleRuntime::start(&[&endpoint], Some(100.0), 10);
+            let idle = IdleRuntime::start(&[&endpoint], Some(100), 10);
             let published = Published::default();
             let turn = published.resume(&idle.runtime, "run");
             endpoint
@@ -223,7 +223,7 @@ async fn retires_after_a_rejected_prompt_request_settles_the_turn() {
     LocalSet::new()
         .run_until(async {
             let mut endpoint = ScriptedEndpoint::new();
-            let idle = IdleRuntime::start(&[&endpoint], Some(100.0), 10);
+            let idle = IdleRuntime::start(&[&endpoint], Some(100), 10);
             let published = Published::default();
             let turn = published.resume(&idle.runtime, "run");
             endpoint
@@ -245,7 +245,7 @@ async fn retires_after_an_acknowledged_stop() {
     LocalSet::new()
         .run_until(async {
             let mut endpoint = ScriptedEndpoint::new();
-            let idle = IdleRuntime::start(&[&endpoint], Some(100.0), 10);
+            let idle = IdleRuntime::start(&[&endpoint], Some(100), 10);
             let published = Published::default();
             let turn = published.resume(&idle.runtime, "run");
             let prompt = endpoint.request(OpenCodeRequest::SessionPrompt).await;
@@ -271,7 +271,7 @@ async fn retires_after_a_rejected_stop_settles_a_completed_aborted_prompt() {
     LocalSet::new()
         .run_until(async {
             let mut endpoint = ScriptedEndpoint::new();
-            let idle = IdleRuntime::start(&[&endpoint], Some(100.0), 10);
+            let idle = IdleRuntime::start(&[&endpoint], Some(100), 10);
             let published = Published::default();
             let turn = published.resume(&idle.runtime, "run");
             let prompt = endpoint.request(OpenCodeRequest::SessionPrompt).await;
@@ -296,7 +296,7 @@ async fn retires_after_a_rejected_stop_releases_a_deferred_terminal_from_a_faile
             let mut endpoint = ScriptedEndpoint::new();
             let provider = stream_for(&endpoint.instance);
             connect(&provider);
-            let idle = IdleRuntime::start(&[&endpoint], Some(100.0), 10);
+            let idle = IdleRuntime::start(&[&endpoint], Some(100), 10);
             let published = Published::default();
             let turn = published.resume(&idle.runtime, "run");
             let prompt = endpoint.request(OpenCodeRequest::SessionPrompt).await;
@@ -399,8 +399,8 @@ async fn a_panicking_retirement_check_is_logged_and_the_next_tick_still_retires(
                 OpenCodeRuntimeOptions {
                     clock: Some(clock.clone()),
                     logger: Some(log.clone()),
-                    sse_heartbeat_timeout_ms: Some(10_000_000.0),
-                    idle_retirement_check_interval_ms: Some(5000.0),
+                    sse_heartbeat_timeout: Some(Duration::from_secs(10_000)),
+                    idle_retirement_check_interval: Some(Duration::from_secs(5)),
                     ..Default::default()
                 },
             );

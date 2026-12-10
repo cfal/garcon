@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use async_trait::async_trait;
 use futures::{FutureExt, future::LocalBoxFuture};
@@ -73,8 +73,8 @@ impl OpenCodeGlobalEventListenerHost for OpenCodeRuntime {
         OpenCodeRuntime::is_temporarily_unavailable(self)
     }
 
-    fn unavailable_retry_after_ms(&self) -> f64 {
-        self.unavailable_remaining_ms()
+    fn unavailable_retry_after(&self) -> Duration {
+        self.unavailable_remaining()
     }
 
     fn instance_generation(&self) -> u64 {

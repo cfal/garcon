@@ -318,10 +318,10 @@ async fn a_reader_that_panics_before_its_client_does_not_retire_an_instance_star
             let started = instance.instance.clone();
             let runtime = OpenCodeRuntime::new(OpenCodeRuntimeOptions {
                 clock: Some(Rc::new(ManualClock::new(1000))),
-                request_timeout_ms: Some(1000.0),
-                startup_timeout_ms: Some(10_000.0),
-                sse_heartbeat_timeout_ms: Some(1000.0),
-                sse_retry_delay_ms: Some(100.0),
+                request_timeout: Some(Duration::from_secs(1)),
+                startup_timeout: Some(Duration::from_secs(10)),
+                sse_heartbeat_timeout: Some(Duration::from_secs(1)),
+                sse_retry_delay: Some(Duration::from_millis(100)),
                 create_instance: Some(Rc::new({
                     let created = created.clone();
                     move |_| {

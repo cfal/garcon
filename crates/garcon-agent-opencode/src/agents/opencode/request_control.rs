@@ -8,7 +8,6 @@ use futures::future::pending;
 use garcon_base::errors::{DiagnosticError, ErrorMetadata, SharedDiagnosticError as SharedError};
 use garcon_base::event_loop::microtask_hop;
 use garcon_interface::abort_signal::AbortSignal;
-use garcon_js::number_to_string;
 use tokio::task::JoinError;
 
 use crate::errors::error;
@@ -20,9 +19,9 @@ pub struct OpenCodeTimeoutError {
 }
 
 impl OpenCodeTimeoutError {
-    pub fn new(label: &str, timeout_ms: f64) -> Self {
+    pub fn new(label: &str, timeout: Duration) -> Self {
         Self {
-            message: format!("{label} timed out after {}ms", number_to_string(timeout_ms)),
+            message: format!("{label} timed out after {}ms", timeout.as_millis()),
         }
     }
 }
@@ -54,7 +53,7 @@ pub(super) async fn await_promise<F: Future>(operation: F) -> F::Output {
 
 pub async fn with_abortable_timeout<T, E, Fut>(
     operation: impl FnOnce(AbortSignal) -> Fut,
-    timeout_ms: Option<f64>,
+    timeout: Option<Duration>,
     label: &str,
     caller_signal: Option<&AbortSignal>,
 ) -> Result<T, Box<dyn Error>>
@@ -77,10 +76,10 @@ where
         },
         None => Box::pin(pending()),
     };
-    let mut timer: Pin<Box<dyn Future<Output = f64>>> = match timeout_ms {
-        Some(ms) => Box::pin(async move {
-            tokio::time::sleep(deadline_delay(ms)).await;
-            ms
+    let mut timer: Pin<Box<dyn Future<Output = Duration>>> = match timeout {
+        Some(timeout) => Box::pin(async move {
+            tokio::time::sleep(deadline_delay(timeout)).await;
+            timeout
         }),
         None => Box::pin(pending()),
     };
@@ -93,8 +92,8 @@ where
         result = &mut work => result
             .map_err(|joined| error("Error", joined.to_string()))?
             .map_err(Into::into),
-        ms = &mut timer => {
-            let failure = SharedError::from_diagnostic(OpenCodeTimeoutError::new(label, ms));
+        timeout = &mut timer => {
+            let failure = SharedError::from_diagnostic(OpenCodeTimeoutError::new(label, timeout));
             controller.abort(failure.clone());
             Err(failure.into())
         }
@@ -107,14 +106,8 @@ where
     }
 }
 
-pub(super) fn deadline_delay(ms: f64) -> Duration {
-    let minimum = Duration::from_millis(1);
-    if !ms.is_finite() {
-        return minimum;
-    }
-    Duration::try_from_secs_f64((ms / 1000.0).clamp(0.0, 1e9))
-        .unwrap_or(minimum)
-        .max(minimum)
+pub(super) fn deadline_delay(delay: Duration) -> Duration {
+    delay.clamp(Duration::from_millis(1), Duration::from_secs(1_000_000_000))
 }
 
 #[cfg(test)]
@@ -129,26 +122,29 @@ mod tests {
     use crate::errors::shared_error;
 
     #[test]
-    fn huge_finite_delays_are_bounded_without_changing_nonfinite_fallbacks() {
-        assert_eq!(deadline_delay(1e22), Duration::from_secs(1_000_000_000));
-        for ms in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
-            assert_eq!(deadline_delay(ms), Duration::from_millis(1));
+    fn delays_wait_at_least_a_millisecond_and_huge_delays_are_bounded() {
+        assert_eq!(
+            deadline_delay(Duration::MAX),
+            Duration::from_secs(1_000_000_000)
+        );
+        for delay in [Duration::ZERO, Duration::from_micros(999)] {
+            assert_eq!(deadline_delay(delay), Duration::from_millis(1));
         }
+        assert_eq!(
+            deadline_delay(Duration::from_millis(40)),
+            Duration::from_millis(40)
+        );
     }
 
     #[test]
-    fn a_timeout_names_its_label_and_its_delay_as_javascript_writes_them() {
+    fn a_timeout_names_its_label_and_its_delay_in_milliseconds() {
         assert_eq!(
-            OpenCodeTimeoutError::new("OpenCode startup", 15_000.0).to_string(),
+            OpenCodeTimeoutError::new("OpenCode startup", Duration::from_secs(15)).to_string(),
             "OpenCode startup timed out after 15000ms"
         );
         assert_eq!(
-            OpenCodeTimeoutError::new("probe", 2.5).to_string(),
-            "probe timed out after 2.5ms"
-        );
-        assert_eq!(
-            OpenCodeTimeoutError::new("probe", 1e21).to_string(),
-            "probe timed out after 1e+21ms"
+            OpenCodeTimeoutError::new("probe", Duration::ZERO).to_string(),
+            "probe timed out after 0ms"
         );
     }
 
@@ -169,10 +165,10 @@ mod tests {
     async fn returns_what_the_operation_returns_with_or_without_a_timeout() {
         LocalSet::new()
             .run_until(async {
-                for timeout_ms in [Some(1_000.0), None] {
+                for timeout in [Some(Duration::from_secs(1)), None] {
                     let value = with_abortable_timeout(
                         |_| Box::pin(settle("done")),
-                        timeout_ms,
+                        timeout,
                         "probe",
                         None,
                     )
@@ -190,7 +186,7 @@ mod tests {
                 let observed = Rc::new(Cell::new(None));
                 let result = with_abortable_timeout(
                     |signal| waiting(signal, Rc::clone(&observed)),
-                    Some(50.0),
+                    Some(Duration::from_millis(50)),
                     "OpenCode probe",
                     None,
                 )
@@ -226,7 +222,7 @@ mod tests {
                 let observed = Rc::new(Cell::new(None));
                 let result = with_abortable_timeout(
                     |signal| waiting(signal, Rc::clone(&observed)),
-                    Some(60_000.0),
+                    Some(Duration::from_secs(60)),
                     "probe",
                     Some(&caller),
                 )
@@ -281,7 +277,7 @@ mod tests {
                             })
                         }
                     },
-                    Some(10.0),
+                    Some(Duration::from_millis(10)),
                     "probe",
                     None,
                 )

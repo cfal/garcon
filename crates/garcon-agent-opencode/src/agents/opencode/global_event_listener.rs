@@ -1,6 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
+    time::Duration,
 };
 
 use async_trait::async_trait;
@@ -32,6 +33,8 @@ use super::{
 use crate::errors::{error, error_of, shared_error};
 use crate::logging::log_fields;
 
+const MAX_UNAVAILABLE_RETRY_DELAY: Duration = Duration::from_secs(30);
+
 type ReadyResult = Result<(), SharedError>;
 type Ready = Shared<LocalBoxFuture<'static, ReadyResult>>;
 type EventMatcher = Rc<dyn Fn(&SseEvent) -> bool>;
@@ -51,7 +54,7 @@ pub trait OpenCodeGlobalEventListenerHost {
     async fn client(self: Rc<Self>) -> ExecutorResult<Rc<dyn OpenCodeClient>>;
     fn is_shutting_down(&self) -> bool;
     fn is_temporarily_unavailable(&self) -> bool;
-    fn unavailable_retry_after_ms(&self) -> f64;
+    fn unavailable_retry_after(&self) -> Duration;
     fn instance_generation(&self) -> u64;
     fn mark_temporarily_unavailable(&self, reason: String, generation: Option<u64>) -> bool;
     fn fail_running_turns(&self, failure: SharedError);
@@ -69,9 +72,9 @@ pub trait OpenCodeGlobalEventListenerHost {
 }
 
 pub struct OpenCodeGlobalEventListenerOptions {
-    pub request_timeout_ms: f64,
-    pub heartbeat_timeout_ms: f64,
-    pub retry_delay_ms: f64,
+    pub request_timeout: Duration,
+    pub heartbeat_timeout: Duration,
+    pub retry_delay: Duration,
     pub logger: Rc<dyn AgentLogger>,
     pub host: Weak<dyn OpenCodeGlobalEventListenerHost>,
 }
@@ -320,15 +323,15 @@ impl OpenCodeGlobalEventListener {
             armed: Cell::new(true),
         };
 
-        let timeout_ms = self.options.request_timeout_ms;
-        let waiting = sleep(deadline_delay(timeout_ms));
+        let timeout = self.options.request_timeout;
+        let waiting = sleep(deadline_delay(timeout));
         let weak_attempt = Rc::downgrade(&attempt);
         attempt.ready_timer.replace(Some(spawn_local(async move {
             waiting.await;
             if let Some(attempt) = weak_attempt.upgrade() {
                 let failure = SharedError::from_diagnostic(OpenCodeTimeoutError::new(
                     "OpenCode event stream readiness",
-                    timeout_ms,
+                    timeout,
                 ));
                 attempt.signal.abort(failure.clone());
                 attempt.settle(Err(failure));
@@ -489,8 +492,8 @@ impl OpenCodeGlobalEventListener {
         let listener = Rc::downgrade(self);
         let generation = attempt.generation;
         let signal = attempt.signal.clone();
-        let timeout_ms = self.options.heartbeat_timeout_ms;
-        let watchdog = sleep(deadline_delay(timeout_ms));
+        let timeout = self.options.heartbeat_timeout;
+        let watchdog = sleep(deadline_delay(timeout));
         attempt
             .heartbeat_timer
             .replace(Some(spawn_local(async move {
@@ -503,7 +506,7 @@ impl OpenCodeGlobalEventListener {
                 {
                     signal.abort(SharedError::from_diagnostic(OpenCodeTimeoutError::new(
                         "OpenCode event stream heartbeat",
-                        timeout_ms,
+                        timeout,
                     )));
                 }
             })));
@@ -536,26 +539,28 @@ impl OpenCodeGlobalEventListener {
         if !self.is_current(attempt.generation) {
             return;
         }
-        let unavailable_retry_after_ms = match self.host() {
+        let unavailable_retry_after = match self.host() {
             Some(host) => {
                 host.fail_running_turns(failure.clone());
                 if host.is_temporarily_unavailable() && host.close_unavailable_instance_if_idle() {
                     return;
                 }
                 host.is_temporarily_unavailable()
-                    .then(|| host.unavailable_retry_after_ms())
+                    .then(|| host.unavailable_retry_after())
             }
             None => None,
         };
-        let delay_ms = unavailable_retry_after_ms.map_or(self.options.retry_delay_ms, |after_ms| {
-            self.options.retry_delay_ms.max(after_ms.min(30_000.0))
+        let delay = unavailable_retry_after.map_or(self.options.retry_delay, |after| {
+            self.options
+                .retry_delay
+                .max(after.min(MAX_UNAVAILABLE_RETRY_DELAY))
         });
         self.options.logger.error(
             "OpenCode SSE listener failed and will reconnect",
             Some(&log_fields([
                 (
                     "retrySeconds",
-                    json!(garcon_js::math_round(delay_ms / 1000.0)),
+                    json!(garcon_js::math_round(delay.as_secs_f64())),
                 ),
                 ("error", json!(failure.to_string())),
             ])),
@@ -570,7 +575,7 @@ impl OpenCodeGlobalEventListener {
             state.attempt = None;
         }
         let listener = Rc::downgrade(self);
-        let delay = sleep(deadline_delay(delay_ms));
+        let delay = sleep(deadline_delay(delay));
         state.retry_timer = Some(spawn_local(async move {
             delay.await;
             let Some(listener) = listener.upgrade() else {

@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use garcon_agents_common::shared::single_query_control::{
     SingleQueryControlOptions, run_isolated_single_query, single_query_runtime_options,
     with_single_query_control,
@@ -95,7 +97,10 @@ impl OpenCodeRuntime {
                     timeout: request
                         .timeout_ms
                         .filter(|value| value.is_finite())
-                        .map(|ms| OpenCodeRequestTimeout::After(garcon_js::math_round(ms).max(1.0)))
+                        .map(|ms| {
+                            let ms = garcon_js::math_round(ms).max(1.0) as u64;
+                            OpenCodeRequestTimeout::After(Duration::from_millis(ms))
+                        })
                         .unwrap_or_default(),
                 };
                 let result = self

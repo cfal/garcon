@@ -287,7 +287,7 @@ async fn keeps_shutdown_from_closing_the_endpoint_before_failed_receipt_retarget
             let runtime = runtime_with_options(
                 &[&endpoint.instance],
                 OpenCodeRuntimeOptions {
-                    shutdown_native_fork_grace_ms: Some(100.0),
+                    shutdown_native_fork_grace: Some(Duration::from_millis(100)),
                     ..Default::default()
                 },
             );

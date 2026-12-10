@@ -68,7 +68,7 @@ async fn ignores_a_late_discovery_failure_from_a_death_retired_generation() {
             let runtime = runtime_with_options(
                 &[&first.instance, &replacement.instance],
                 OpenCodeRuntimeOptions {
-                    model_discovery_timeout_ms: Some(30.0),
+                    model_discovery_timeout: Some(Duration::from_millis(30)),
                     ..Default::default()
                 },
             );
@@ -104,7 +104,7 @@ async fn disarms_a_cooldown_when_cleanup_closes_an_already_dead_process() {
             let runtime = runtime_with_options(
                 &[&first.instance, &replacement.instance],
                 OpenCodeRuntimeOptions {
-                    model_discovery_timeout_ms: Some(30.0),
+                    model_discovery_timeout: Some(Duration::from_millis(30)),
                     ..Default::default()
                 },
             );
@@ -451,13 +451,13 @@ async fn skips_quiescence_for_a_session_whose_provider_work_died_with_the_proces
         .await;
 }
 
-async fn stale_created_session(request_timeout: Option<f64>) {
+async fn stale_created_session(request_timeout: Option<Duration>) {
     let mut first = ScriptedEndpoint::new();
     let mut second = ScriptedEndpoint::new();
     let runtime = runtime_with_options(
         &[&first.instance, &second.instance],
         OpenCodeRuntimeOptions {
-            request_timeout_ms: request_timeout,
+            request_timeout,
             ..Default::default()
         },
     );
@@ -494,7 +494,7 @@ async fn retains_a_created_session_for_the_replacement_when_cleanup_hits_the_dea
 #[tokio::test(start_paused = true)]
 async fn never_arms_the_cooldown_when_stale_cleanup_deletion_would_hang() {
     LocalSet::new()
-        .run_until(stale_created_session(Some(60.0)))
+        .run_until(stale_created_session(Some(Duration::from_millis(60))))
         .await;
 }
 

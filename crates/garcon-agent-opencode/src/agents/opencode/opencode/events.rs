@@ -570,7 +570,7 @@ impl OpenCodeRuntime {
                         }),
                     })
             },
-            Some(self.options.request_timeout_ms),
+            Some(self.options.request_timeout),
             "OpenCode prompt event delivery",
             signal.as_ref(),
         )
