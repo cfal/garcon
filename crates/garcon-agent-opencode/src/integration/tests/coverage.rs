@@ -6,12 +6,12 @@ use serde_json::{Map, Value};
 use tokio::{sync::oneshot, task::spawn_local};
 
 use super::*;
-use crate::agents::opencode::{
+use crate::errors::shared_error;
+use crate::{
     instance_lifecycle::{OpenCodeInstance, OpenCodeServer},
     sdk_client::{OpenCodeClient, OpenCodeEnvelopes, OpenCodeRequest},
     sdk_result::OpenCodeSdkResult,
 };
-use crate::errors::shared_error;
 
 #[derive(Default)]
 struct Environment(Cell<usize>);

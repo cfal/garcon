@@ -7,7 +7,7 @@ use syn::visit::Visit;
 use super::crates_root;
 
 const LEGAL_HEADERS: [&str; 2] = [
-    "garcon-agent-opencode/src/agents/opencode/jsonc.rs",
+    "garcon-agent-opencode/src/jsonc.rs",
     "garcon-js/src/date_parse/parser.rs",
 ];
 

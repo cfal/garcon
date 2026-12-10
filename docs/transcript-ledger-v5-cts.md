@@ -670,8 +670,8 @@ Key current evidence:
   stream.
 - [Claude runtime lifecycle tests](../crates/garcon-agent-claude/src/claude_cli/tests/cli_runtime/lifecycle.rs)
   cover continuation routing and exact session retirement.
-- [OpenCode operation routing](../crates/garcon-agent-opencode/src/agents/opencode/opencode/tests/operation_routing.rs)
-  and [route policy tests](../crates/garcon-agent-opencode/src/agents/opencode/operation_routes/tests.rs)
+- [OpenCode operation routing](../crates/garcon-agent-opencode/src/runtime/tests/operation_routing.rs)
+  and [route policy tests](../crates/garcon-agent-opencode/src/operation_routes/tests.rs)
   cover provider-local routing.
 - [Pi publication tests](../crates/garcon-agent-pi/tests/integration/pi_rpc_runtime/publication.rs)
   cover unnamed drops and closed-publisher containment.

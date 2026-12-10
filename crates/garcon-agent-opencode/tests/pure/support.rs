@@ -1,8 +1,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use garcon_agent_opencode::agents::opencode::sse_events::{OpenCodeAssistantTerminal, SseEvent};
-use garcon_agent_opencode::agents::opencode::turn_events::{
+use garcon_agent_opencode::sse_events::{OpenCodeAssistantTerminal, SseEvent};
+use garcon_agent_opencode::turn_events::{
     OpenCodeSession, OpenCodeTurnContext, SessionData, SessionStatus, create_open_code_turn_context,
 };
 use garcon_agents_common::execution::runtime_events::{AgentRuntimeEvent, AgentRuntimeOperation};
