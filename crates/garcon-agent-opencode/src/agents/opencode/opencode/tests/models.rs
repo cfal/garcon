@@ -199,6 +199,36 @@ async fn waits_for_and_closes_an_instance_that_resolves_during_the_shutdown_grac
 }
 
 #[tokio::test(start_paused = true)]
+async fn closing_the_instance_during_a_startup_keeps_the_startup_and_binds_its_instance() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = InstanceFixture::new(true);
+            let HeldFactory {
+                runtime,
+                entering,
+                release,
+            } = held_factory(OpenCodeRuntimeOptions::default());
+            let starting = spawn_local({
+                let runtime = runtime.clone();
+                async move { runtime.get_client().await }
+            });
+            let signal = entering.await.unwrap();
+            let generation = runtime.generation();
+            runtime.close_instance();
+            assert!(runtime.has_server_work());
+            assert!(!signal.aborted());
+            assert!(release.send(fixture.instance.clone()).is_ok());
+            assert!(starting.await.unwrap().is_ok());
+            assert!(!runtime.has_server_work());
+            assert!(runtime.get_client_if_initialized().is_some());
+            assert_eq!(runtime.generation(), generation + 2);
+            runtime.shutdown().await;
+            assert_eq!(fixture.closed.get(), 1);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn bounds_shutdown_when_an_instance_factory_ignores_abort_indefinitely() {
     LocalSet::new()
         .run_until(async {

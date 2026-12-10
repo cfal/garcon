@@ -554,14 +554,14 @@ async fn an_abort_refused_by_availability_settles_after_its_pending_entry_is_reg
                 "the refusal continues after the client await"
             );
             assert_eq!(
-                runtime.pending_session_aborts.borrow().len(),
+                runtime.state.borrow().pending_session_aborts.len(),
                 1,
                 "the pending abort is registered before it settles"
             );
 
             assert!(!stopping.await);
             assert!(
-                runtime.pending_session_aborts.borrow().is_empty(),
+                runtime.state.borrow().pending_session_aborts.is_empty(),
                 "a settled abort does not stay registered"
             );
             assert_eq!(

@@ -23,15 +23,15 @@ impl OpenCodeIdleLifecycleHost for OpenCodeRuntime {
     }
 
     fn purge_session(&self, id: String) {
-        self.sessions.borrow_mut().shift_remove(&id);
+        self.remove_session(&id);
     }
 
     fn has_instance(&self) -> bool {
-        self.instance.borrow().is_some()
+        self.instance().is_some()
     }
 
     fn has_startup(&self) -> bool {
-        self.startup.borrow().is_some()
+        OpenCodeRuntime::has_startup(self)
     }
 
     fn routes_idle(&self) -> bool {
@@ -43,11 +43,11 @@ impl OpenCodeIdleLifecycleHost for OpenCodeRuntime {
     }
 
     fn has_pending_turn_waiters(&self) -> bool {
-        !self.turn_waiters.borrow().is_empty()
+        !self.state.borrow().turn_waiters.is_empty()
     }
 
     fn is_shutting_down(&self) -> bool {
-        self.shutting_down.get()
+        OpenCodeRuntime::is_shutting_down(self)
     }
 
     fn invalidate_models(&self) {
@@ -66,7 +66,7 @@ impl OpenCodeGlobalEventListenerHost for OpenCodeRuntime {
     }
 
     fn is_shutting_down(&self) -> bool {
-        self.shutting_down.get()
+        OpenCodeRuntime::is_shutting_down(self)
     }
 
     fn is_temporarily_unavailable(&self) -> bool {
@@ -78,7 +78,7 @@ impl OpenCodeGlobalEventListenerHost for OpenCodeRuntime {
     }
 
     fn instance_generation(&self) -> u64 {
-        self.generation.get()
+        self.generation()
     }
 
     fn mark_temporarily_unavailable(&self, reason: String, generation: Option<u64>) -> bool {
@@ -127,7 +127,7 @@ impl OpenCodeModelDiscoveryHost for OpenCodeRuntime {
     }
 
     fn instance_generation(&self) -> u64 {
-        self.generation.get()
+        self.generation()
     }
 
     fn mark_available(&self, generation: u64) {

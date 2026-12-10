@@ -25,25 +25,28 @@ impl OpenCodeRuntime {
         }
         let started_at =
             garcon_js::to_iso_string(self.options.clock.now_ms()).expect("valid wall clock time");
-        self.sessions.borrow_mut().insert(
-            id.to_owned(),
-            OpenCodeSession::new(SessionData {
-                status: SessionStatus::Running,
-                aborting: None,
-                chat_id: input.chat_id,
-                model: input.model,
-                thinking_variant: input.thinking_variant,
-                permission_mode: input.permission_mode,
-                directory: input.directory,
-                started_at,
-                last_activity_at: self.now(),
-                provider_work_requires_quiescence: false,
-                active_steering_deliveries: 0,
-                deferred_terminal: None,
-                pending_steering_revert_message_id: None,
-                turn: input.turn,
-            }),
-        );
+        let session = OpenCodeSession::new(SessionData {
+            status: SessionStatus::Running,
+            aborting: None,
+            chat_id: input.chat_id,
+            model: input.model,
+            thinking_variant: input.thinking_variant,
+            permission_mode: input.permission_mode,
+            directory: input.directory,
+            started_at,
+            last_activity_at: self.now(),
+            provider_work_requires_quiescence: false,
+            active_steering_deliveries: 0,
+            deferred_terminal: None,
+            pending_steering_revert_message_id: None,
+            turn: input.turn,
+        });
+        let replaced = self
+            .state
+            .borrow_mut()
+            .sessions
+            .insert(id.to_owned(), session);
+        drop(replaced);
     }
 
     fn register_turn(
@@ -92,7 +95,7 @@ impl OpenCodeRuntime {
                 session.status = SessionStatus::Completed;
                 session.last_activity_at = self.now();
             }
-            self.turn_waiters.borrow_mut().shift_remove(id);
+            self.take_waiter(id);
             return;
         }
         let message = failure.to_string();
@@ -118,7 +121,7 @@ impl OpenCodeRuntime {
             session.status = SessionStatus::Completed;
             session.last_activity_at = self.now();
         }
-        self.turn_waiters.borrow_mut().shift_remove(id);
+        self.take_waiter(id);
         let operation = route.turn.borrow().operation.clone();
         self.publish_failed(id, &operation, &message);
     }
@@ -262,7 +265,7 @@ impl OpenCodeRuntime {
         assert_open_code_execution_open(execution)?;
         let scope = create_open_code_request_scope(Some(&execution.project_path));
         let instance = self.ensure().await?;
-        let generation = self.generation.get();
+        let generation = self.generation();
         self.listener.start(scope.directory.clone()).await?;
         self.assert_instance_current(&instance)?;
         assert_open_code_execution_open(execution)?;
@@ -332,7 +335,7 @@ impl OpenCodeRuntime {
             .await
         {
             self.routes.unregister(&route);
-            self.sessions.borrow_mut().shift_remove(&id);
+            self.remove_session(&id);
             self.delete_session_best_effort(id, scope, Some((client, Some(generation))))
                 .await;
             return Err(failure);
@@ -376,7 +379,7 @@ impl OpenCodeRuntime {
                 false,
             )
             .inspect_err(|_| {
-                self.turn_waiters.borrow_mut().shift_remove(id);
+                self.take_waiter(id);
             })?;
         if let Err(failure) = self
             .admit_delivery(
@@ -443,7 +446,7 @@ impl OpenCodeRuntime {
                 false,
             )
             .inspect_err(|_| {
-                self.turn_waiters.borrow_mut().shift_remove(id);
+                self.take_waiter(id);
             })?;
         let result = async {
             self.admit_delivery(
