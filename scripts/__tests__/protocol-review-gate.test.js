@@ -11,6 +11,7 @@ const present = file => layoutPaths(file).find(path => existsSync(new URL(`../..
 test('every curated wire source names an existing module', () => {
   for (const file of [...sharedWireFiles, ...rustWireFiles]) expect(present(file), file).toBeDefined();
   expect(requiresProtocolReview('contract/transcript-seed.ts')).toBe(true);
+  expect(requiresProtocolReview('rust/garcon-contract/src/js_safe_u64.rs')).toBe(true);
 });
 
 test('guards Rust integration contracts without guarding crate glue or test support', () => {
