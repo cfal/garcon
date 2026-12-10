@@ -31,10 +31,8 @@ use tokio::task::JoinHandle;
 use crate::executor_rpc_server::{reply, shared_error};
 
 #[cfg(all(test, unix))]
-#[path = "terminal_rpc_server/terminal_pressure.rs"]
 mod terminal_pressure;
 #[cfg(all(test, unix))]
-#[path = "terminal_rpc_server/tests.rs"]
 mod tests;
 
 const MAX_ATTACHMENTS: usize = 256;

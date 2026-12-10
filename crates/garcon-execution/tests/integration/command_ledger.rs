@@ -18,7 +18,6 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-#[path = "command_ledger/child_replies.rs"]
 mod child_replies;
 #[path = "../support/command_ledger_records.rs"]
 mod command_ledger_records;

@@ -1,15 +1,11 @@
 #![cfg(unix)]
 
-#[path = "app_server_client/containment.rs"]
 mod containment;
-#[path = "app_server_client/fork.rs"]
 mod fork;
 #[cfg(unix)]
 #[path = "pinned.rs"]
 mod pinned;
-#[path = "app_server_client/resume.rs"]
 mod resume;
-#[path = "app_server_client/transcript.rs"]
 mod transcript;
 
 use std::{

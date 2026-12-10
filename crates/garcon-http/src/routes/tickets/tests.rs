@@ -25,9 +25,7 @@ use crate::{
 
 use super::*;
 
-#[path = "tests/mutation_routes.rs"]
 mod mutation_routes;
-#[path = "tests/project_routes.rs"]
 mod project_routes;
 
 async fn runtime(path: &Path) -> Rc<TicketRuntime> {

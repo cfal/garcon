@@ -1,6 +1,5 @@
 use std::process::Command;
 
-#[path = "controller_only/cli_runtime_startup.rs"]
 mod cli_runtime_startup;
 
 #[test]

@@ -760,7 +760,6 @@ async fn finds_only_exact_correlation_deterministically_without_scanning_or_chan
         .await;
 }
 
-#[path = "view_reader/model.rs"]
 mod model;
 
 #[tokio::test]

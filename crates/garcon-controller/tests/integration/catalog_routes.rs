@@ -24,15 +24,10 @@ use tokio::{
     time::timeout,
 };
 
-#[path = "catalog_routes/chat_command_boundaries.rs"]
 mod chat_command_boundaries;
-#[path = "catalog_routes/chat_deletion.rs"]
 mod chat_deletion;
-#[path = "catalog_routes/providers.rs"]
 mod providers;
-#[path = "catalog_routes/tickets.rs"]
 mod tickets;
-#[path = "catalog_routes/workspace.rs"]
 mod workspace;
 
 const CHAT: &str = "1000000000000001";
