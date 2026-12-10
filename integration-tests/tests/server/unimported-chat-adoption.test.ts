@@ -90,7 +90,7 @@ test('[TLV5-ADOPT.02-SERVER-REFUSAL-01] refuses a never-opened chat that still h
     } });
 
     const refusedHistory = {
-      kind: 'degraded', errorCode: 'CARRYOVER_NOT_IMPORTED', retryable: false,
+      kind: 'degraded' as const, errorCode: 'CARRYOVER_NOT_IMPORTED', retryable: false,
       message: expect.stringContaining('Open it once with Garcon 0.4.2'),
     };
     const refused = await rejectionOf(fixture.client.getMessages(chatId));
