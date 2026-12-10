@@ -9,6 +9,7 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_agent_factory::{
+    FactoryAgentIntegration,
     config::create_factory_config,
     factory_cli::{FactoryCliRuntime, factory_cli_runtime, run_single_query},
     factory_models::FactoryModelCatalogService,
@@ -28,11 +29,12 @@ use garcon_contract::{
 use garcon_interface::{
     execution::AgentExecutionAdmission,
     host::{AgentEnvironmentReader, AgentLogger},
+    integration::AgentIntegrationClass,
     producer::AgentFinalResponse,
     resources::ExecutorResult,
 };
 use garcon_js::{Clock, ManualClock};
-use garcon_test_doubles::{RecordingLogger, conformance_host};
+use garcon_test_doubles::{ProducerProbe, RecordingLogger, conformance_host};
 use serde_json::{Value, json};
 use tokio::{sync::Notify, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
@@ -476,7 +478,11 @@ async fn tlv5_l07_07_factory_unit_01_preserves_an_established_source_when_a_fres
                     .err()
                     .expect("replacement cannot spawn");
                 assert!(
-                    has_node_error_code(ErrorInput::Error(error.as_ref()), "ENOENT"),
+                    error.to_string().starts_with("Factory spawn failed: "),
+                    "{error}"
+                );
+                assert!(
+                    has_node_error_code(ErrorInput::Error(error.source().unwrap()), "ENOENT"),
                     "{error}"
                 );
                 owner.assert_still_publishes(root.path()).await;
@@ -503,7 +509,11 @@ async fn rolls_back_a_synchronous_resume_spawn_failure_so_the_session_can_retry(
                 };
                 let error = runtime.run_turn(resume("first")).await.unwrap_err();
                 assert!(
-                    has_node_error_code(ErrorInput::Error(error.as_ref()), "ENOENT"),
+                    error.to_string().starts_with("Factory spawn failed: "),
+                    "{error}"
+                );
+                assert!(
+                    has_node_error_code(ErrorInput::Error(error.source().unwrap()), "ENOENT"),
                     "{error}"
                 );
                 assert!(runtime.running_sessions().is_empty());
@@ -887,7 +897,11 @@ async fn kills_and_rolls_back_a_process_whose_prompt_write_fails_synchronously()
                     .await
                     .unwrap_err();
                 assert!(
-                    has_node_error_code(ErrorInput::Error(error.as_ref()), "EPIPE"),
+                    error.to_string().starts_with("Factory spawn failed: "),
+                    "{error}"
+                );
+                assert!(
+                    has_node_error_code(ErrorInput::Error(error.source().unwrap()), "EPIPE"),
                     "{error}"
                 );
                 wait_for_marker(root.path(), "closed-prompt-terminated").await;
@@ -964,7 +978,7 @@ async fn release_during_admission_prevents_a_late_spawn() {
                 let error = running.await.unwrap().unwrap_err();
                 assert_eq!(
                     error.to_string(),
-                    "Factory session was retired before launch"
+                    "Factory spawn failed: Factory session was retired before launch"
                 );
                 assert!(runtime.running_sessions().is_empty());
                 runtime.shutdown().await.unwrap();
@@ -1022,6 +1036,60 @@ async fn does_not_spawn_after_admission_closes_during_asynchronous_setup() {
 }
 
 #[tokio::test]
+async fn a_failed_launch_reaches_its_producer_once_through_the_existing_settlement() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let cwd = root.path().to_str().unwrap();
+            let missing = "garcon-factory-missing-4e8b1d";
+            let mut host = conformance_host("factory", root.path()).unwrap();
+            host.environment = Rc::new(Environment {
+                binary: missing.to_owned(),
+                home: cwd.to_owned(),
+            });
+            let integration = FactoryAgentIntegration.create(host);
+            let failure =
+                format!("Factory spawn failed: Executable not found in $PATH: \"{missing}\"");
+
+            let start = ProducerProbe::bind(&integration, "failed-start")
+                .await
+                .unwrap();
+            let error = integration
+                .execution
+                .start_with_admission(
+                    start
+                        .start_request(&integration, cwd, "fixture prompt")
+                        .unwrap(),
+                    None,
+                    None,
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), failure);
+            assert!(start.run_ends().is_empty());
+
+            let resume = ProducerProbe::bind(&integration, "failed-resume")
+                .await
+                .unwrap();
+            integration
+                .execution
+                .resume_with_admission(
+                    resume
+                        .resume_request(&integration, cwd, "synthetic", "fixture prompt")
+                        .unwrap(),
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+            resume.run_ended().await;
+            tokio::task::yield_now().await;
+            assert_eq!(resume.run_ends(), [Some(failure)]);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
     LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
@@ -1048,7 +1116,7 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
             reports,
             json!([
                 {"label": "single query", "failure": not_found},
-                {"label": "start", "failure": not_found}
+                {"label": "start", "failure": format!("Factory spawn failed: {not_found}")}
             ])
         );
         assert!(events.borrow().is_empty());
@@ -1315,7 +1383,11 @@ async fn a_panicking_event_route_kills_the_child_fails_the_start_and_admits_the_
                         .await
                     {
                         Ok(started) => break started,
-                        Err(error) if error.is::<PreviousProcessNotExited>() => {
+                        Err(error)
+                            if error
+                                .source()
+                                .is_some_and(|cause| cause.is::<PreviousProcessNotExited>()) =>
+                        {
                             tokio::time::sleep(Duration::from_millis(5)).await;
                         }
                         Err(error) => panic!("the next start failed: {error}"),

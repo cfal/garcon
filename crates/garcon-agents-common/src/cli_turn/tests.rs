@@ -657,6 +657,94 @@ async fn reports_turn_ends_to_the_protocol_in_settlement_order() {
     .await;
 }
 
+#[tokio::test]
+async fn a_reader_that_ends_during_the_launch_leaves_its_failure_to_the_launch_outcome() {
+    #[derive(Clone, Copy)]
+    enum Outcome {
+        Failed,
+        Launched,
+        Abandoned,
+    }
+    scenario(async {
+        let root = tempfile::tempdir().unwrap();
+        for outcome in [Outcome::Failed, Outcome::Launched, Outcome::Abandoned] {
+            let runtime = runtime(DEFAULT_TIMINGS);
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let session = runtime.new_session(ID, CHAT);
+            let turn = runtime.new_turn(
+                operation(
+                    "early-exit",
+                    Rc::new({
+                        let events = events.clone();
+                        move |event| events.borrow_mut().push(event)
+                    }),
+                ),
+                (),
+                None,
+            );
+            session.activate(turn.clone());
+            let reader_ended = || async {
+                while !turn.is_source_retired() {
+                    sleep(Duration::from_millis(5)).await;
+                }
+            };
+            let launching = runtime.launch(&session, &turn, async {
+                let path = std::env::var_os("PATH");
+                let child = spawn_command("sh", path.as_deref(), CommandStdin::Piped, |command| {
+                    command.args(["-c", "exit 3"]).current_dir(root.path());
+                })
+                .await?;
+                let child = runtime.spawn_turn(&session, &turn, child)?;
+                runtime
+                    .deliver_prompt(&session, &turn, &child, None, async {
+                        reader_ended().await;
+                        assert!(events.borrow().is_empty());
+                        match outcome {
+                            Outcome::Failed => Some("synthetic prompt write failure".into()),
+                            Outcome::Launched => None,
+                            Outcome::Abandoned => std::future::pending().await,
+                        }
+                    })
+                    .await
+            });
+            match outcome {
+                Outcome::Failed => {
+                    assert_eq!(
+                        launching.await.unwrap_err().to_string(),
+                        "Scripted process exited while receiving its prompt (code 3)"
+                    );
+                    drop(runtime.terminate(&session, &turn));
+                }
+                Outcome::Launched => launching.await.unwrap(),
+                Outcome::Abandoned => tokio::select! {
+                    _ = launching => panic!("the abandoned launch settled"),
+                    () = reader_ended() => {}
+                },
+            }
+            let ends = events
+                .borrow()
+                .iter()
+                .map(|event| match event {
+                    AgentRuntimeEvent::RunEnded {
+                        outcome: ProviderRunOutcome::Failed { error: Some(error) },
+                        ..
+                    } => error.message.clone().unwrap_or_default(),
+                    other => runtime_event_type(other).to_owned(),
+                })
+                .collect::<Vec<_>>();
+            let expected: &[&str] = match outcome {
+                Outcome::Failed => &[],
+                Outcome::Launched | Outcome::Abandoned => {
+                    &["Scripted process exited before end (code 3)"]
+                }
+            };
+            assert_eq!(ends, expected);
+            assert!(turn.is_completed());
+        }
+    })
+    .await;
+}
+
 #[test]
 fn takes_sources_in_order_and_only_appends_an_unlisted_active_turn() {
     let runtime = runtime(DEFAULT_TIMINGS);

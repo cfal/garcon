@@ -11,6 +11,7 @@ use std::{
 use async_trait::async_trait;
 use futures::FutureExt;
 use garcon_agent_amp::{
+    AmpAgentIntegration,
     amp_auth::get_amp_auth_status,
     amp_cli::{AmpCliRuntime, AmpProtocol, create_thread, export_thread, run_single_query},
     config::{AmpConfig, create_amp_config},
@@ -33,12 +34,13 @@ use garcon_contract::{
 use garcon_interface::{
     execution::AgentExecutionAdmission,
     host::AgentEnvironmentReader,
+    integration::AgentIntegrationClass,
     producer::AgentFinalResponse,
     resources::ExecutorResult,
     services::{AgentSteerRejectionReason, AgentSteerResult},
 };
 use garcon_js::{Clock, ManualClock};
-use garcon_test_doubles::{RecordingLogger, conformance_host};
+use garcon_test_doubles::{ProducerProbe, RecordingLogger, conformance_host};
 use serde_json::{Value, json};
 use tokio::{fs, sync::Notify, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
@@ -576,17 +578,57 @@ fn launch_failure(label: &str, result: ExecutorResult<impl std::fmt::Debug>) -> 
     json!({ "label": label, "failure": result.err().map(|error| error.to_string()) })
 }
 
-fn failed_turns(events: &[AgentRuntimeEvent]) -> Vec<Value> {
-    events
-        .iter()
-        .map(|event| match event {
-            AgentRuntimeEvent::RunEnded {
-                outcome: ProviderRunOutcome::Failed { error: Some(error) },
-                ..
-            } => json!({ "type": "run-ended", "message": error.message.clone() }),
-            _ => json!({ "type": "other" }),
+#[tokio::test]
+async fn a_failed_launch_reaches_its_producer_once_through_the_existing_settlement() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let cwd = root.path().to_str().unwrap();
+            let mut host = conformance_host("amp", root.path()).unwrap();
+            host.environment = Rc::new(Vanishing {
+                thread_cli: config(root.path()).binary().unwrap(),
+                missing: MISSING.to_owned(),
+                reads: Cell::new(0),
+            });
+            let integration = AmpAgentIntegration.create(host);
+            let failure = format!("Amp spawn failed: Executable not found in $PATH: \"{MISSING}\"");
+
+            let start = ProducerProbe::bind(&integration, "failed-start")
+                .await
+                .unwrap();
+            let error = integration
+                .execution
+                .start_with_admission(
+                    start
+                        .start_request(&integration, cwd, "fixture prompt")
+                        .unwrap(),
+                    None,
+                    None,
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), failure);
+            assert!(start.run_ends().is_empty());
+
+            let resume = ProducerProbe::bind(&integration, "failed-resume")
+                .await
+                .unwrap();
+            integration
+                .execution
+                .resume_with_admission(
+                    resume
+                        .resume_request(&integration, cwd, ID, "fixture prompt")
+                        .unwrap(),
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+            resume.run_ended().await;
+            tokio::task::yield_now().await;
+            assert_eq!(resume.run_ends(), [Some(failure)]);
         })
-        .collect()
+        .await;
 }
 
 #[tokio::test]
@@ -664,17 +706,17 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
             runtime.shutdown().await.unwrap();
 
             let not_found = format!("Executable not found in $PATH: \"{MISSING}\"");
-            let expected = ["single query", "export", "create thread", "start", "turn launch"]
-                .map(|label| json!({"label": label, "failure": not_found}));
+            let expected = ["single query", "export", "create thread", "start"]
+                .map(|label| json!({"label": label, "failure": not_found}))
+                .into_iter()
+                .chain([json!({"label": "turn launch", "failure": format!("Amp spawn failed: {not_found}")})])
+                .collect::<Vec<_>>();
             assert_eq!(reports, expected);
             assert_eq!(
                 json!(auth),
                 json!({"authenticated": false, "canReauth": false, "label": "Amp", "source": "none"})
             );
-            assert_eq!(
-                failed_turns(&launch_events.borrow()),
-                [json!({"type": "run-ended", "message": format!("Amp spawn failed: {not_found}")})]
-            );
+            assert!(launch_events.borrow().is_empty());
             assert!(start_events.borrow().is_empty());
             assert!(running.is_empty());
         })
@@ -1099,12 +1141,10 @@ async fn admission_cancellation_rejects_a_real_blocked_pipe_write_after_child_ex
                     })
                     .await;
                 assert!(runtime.running_sessions().is_empty());
-                assert!(
-                    !events
-                        .borrow()
-                        .iter()
-                        .any(|event| matches!(event, AgentRuntimeEvent::Steerable))
-                );
+                assert!(!events.borrow().iter().any(|event| matches!(
+                    event,
+                    AgentRuntimeEvent::Steerable | AgentRuntimeEvent::RunEnded { .. }
+                )));
                 runtime.shutdown().await.unwrap();
             })
             .await
@@ -1155,19 +1195,12 @@ async fn a_real_child_exiting_before_reading_a_large_prompt_reports_its_exit_cod
             .unwrap()
             .unwrap_err();
             assert!(error.to_string().contains("code 3"), "{error}");
-            assert!(events.borrow().iter().all(|event| match event {
-                AgentRuntimeEvent::RunEnded {
-                    outcome: ProviderRunOutcome::Failed { error: Some(error) },
-                    ..
-                } => {
-                    error
-                        .message
-                        .as_deref()
-                        .is_some_and(|message| message.contains("code 3"))
-                }
-                AgentRuntimeEvent::RunEnded { .. } => false,
-                _ => true,
-            }));
+            assert!(
+                !events
+                    .borrow()
+                    .iter()
+                    .any(|event| matches!(event, AgentRuntimeEvent::RunEnded { .. }))
+            );
             runtime.shutdown().await.unwrap();
         })
         .await;
@@ -1261,7 +1294,10 @@ async fn stop_pending_write(resume: bool, action: StopPath) {
     let error = launch.await.unwrap().unwrap_err();
     match action {
         StopPath::Signal => assert_eq!(error_metadata(error.as_ref()).name, "AbortError"),
-        _ => assert_eq!(error.to_string(), "Amp session was retired before launch"),
+        _ => assert_eq!(
+            error.to_string(),
+            "Amp spawn failed: Amp session was retired before launch"
+        ),
     }
     if let Some(stopping) = stopping {
         assert!(stopping.await.unwrap().unwrap());
@@ -1317,7 +1353,10 @@ async fn release_during_admission_prevents_a_late_spawn() {
                 runtime.release_session("synthetic-chat", Some(ID));
                 release.notify_one();
                 let error = running.await.unwrap().unwrap_err();
-                assert_eq!(error.to_string(), "Amp session was retired before launch");
+                assert_eq!(
+                    error.to_string(),
+                    "Amp spawn failed: Amp session was retired before launch"
+                );
                 assert!(runtime.running_sessions().is_empty());
                 runtime.shutdown().await.unwrap();
             })
@@ -1341,7 +1380,8 @@ async fn shutdown_during_admission_refuses_the_launch_as_a_shut_down_runtime() {
                     DEFAULT_TIMINGS,
                 );
                 let events = Rc::new(RefCell::new(Vec::new()));
-                let mut start = request(root.path(), "hold", events.clone(), Rc::new(Notify::new()));
+                let mut start =
+                    request(root.path(), "hold", events.clone(), Rc::new(Notify::new()));
                 let admission = Rc::new(Admission {
                     hold: Some(Default::default()),
                     ..Default::default()
@@ -1363,11 +1403,11 @@ async fn shutdown_during_admission_refuses_the_launch_as_a_shut_down_runtime() {
                 let shutdown = runtime.shutdown();
                 release.notify_one();
                 let error = running.await.unwrap().unwrap_err();
-                assert_eq!(error.to_string(), "Amp runtime has shut down");
                 assert_eq!(
-                    failed_turns(&events.borrow()),
-                    [json!({"type": "run-ended", "message": "Amp spawn failed: Amp runtime has shut down"})]
+                    error.to_string(),
+                    "Amp spawn failed: Amp runtime has shut down"
                 );
+                assert!(events.borrow().is_empty());
                 shutdown.await.unwrap();
             })
             .await
@@ -1432,15 +1472,9 @@ async fn a_fence_raised_during_admission_refuses_the_launch() {
                 let error = running.await.unwrap().unwrap_err();
                 assert_eq!(
                     error.to_string(),
-                    "A previous process for this session has not exited"
+                    "Amp spawn failed: A previous process for this session has not exited"
                 );
-                assert_eq!(
-                    failed_turns(&events.borrow()),
-                    [json!({
-                        "type": "run-ended",
-                        "message": "Amp spawn failed: A previous process for this session has not exited",
-                    })]
-                );
+                assert!(events.borrow().is_empty());
                 fs::write(root.path().join("allow-exit"), "").await.unwrap();
                 runtime.shutdown().await.unwrap();
             })
@@ -1503,16 +1537,15 @@ async fn fail_on_prompt_write(root: &Path, runtime: &AmpCliRuntime) {
         .err()
         .expect("closed stdin must fail");
     assert!(
-        has_node_error_code(ErrorInput::Error(error.as_ref()), "EPIPE"),
+        error.to_string().starts_with("Amp spawn failed: "),
+        "{error}"
+    );
+    assert!(
+        has_node_error_code(ErrorInput::Error(error.source().unwrap()), "EPIPE"),
         "{error}"
     );
     wait_for_marker(root, "closed-prompt-terminated").await;
-    assert!(matches!(events.borrow().as_slice(), [
-        AgentRuntimeEvent::RunEnded {
-            run_id, outcome: ProviderRunOutcome::Failed { error: Some(failure) }, ..
-        }
-    ] if run_id == "failed-prompt" && failure.code == "PROVIDER_FAILURE"
-        && failure.message.as_deref() == Some(format!("Amp spawn failed: {error}").as_str())));
+    assert!(events.borrow().is_empty());
     assert!(runtime.running_sessions().is_empty());
     fs::remove_file(root.join("close-prompt-input"))
         .await

@@ -449,7 +449,8 @@ impl CliTurnProtocol for FactoryProtocol {
                 &prompt.text,
                 true,
             )
-            .await?;
+            .await
+            .map_err(|error| runtime.launch_failure(error, execution.signal()))?;
             turn.completed().await;
             Ok::<_, Box<dyn std::error::Error>>(())
         }
@@ -553,7 +554,8 @@ async fn start_session_owned(
             &prompt.text,
             false,
         )
-        .await?;
+        .await
+        .map_err(|error| runtime.launch_failure(error, execution.signal()))?;
         let result = established.await??;
         execution.assert_open()?;
         runtime.assert_admitting()?;
@@ -585,41 +587,46 @@ async fn launch(
     prompt: &str,
     resume: bool,
 ) -> ExecutorResult<()> {
-    runtime.assert_admitting()?;
-    execution.mark_started().await?;
-    execution.assert_open()?;
-    runtime.assert_admitting()?;
-    assert_not_retired(turn)?;
-    let config = &runtime.protocol().config;
-    let binary = config.binary()?;
-    runtime.exits().assert_clear(&session.exit_key())?;
-    let env = build_factory_environment(
-        config,
-        should_airgap_factory_invocation(&execution.model, resume),
-    )?;
-    let path = env.get(OsStr::new("PATH")).map(OsString::as_os_str);
-    let mut child = spawn_command(&binary, path, CommandStdin::Piped, |command| {
-        command
-            .args(args)
-            .current_dir(&execution.project_path)
-            .env_clear()
-            .envs(&env);
-    })
-    .await?;
-    let mut stdin = child.take_stdin();
-    let child = runtime.spawn_turn(session, turn, child)?;
-    if !resume {
-        runtime.add_provisional(session);
-    }
-    let signal = execution.signal();
-    execution.assert_open()?;
     runtime
-        .deliver_prompt(session, turn, &child, signal, async move {
-            capture_single_query_input_failure(stdin.as_mut(), Some(prompt), "Factory").await
+        .launch(session, turn, async {
+            runtime.assert_admitting()?;
+            execution.mark_started().await?;
+            execution.assert_open()?;
+            runtime.assert_admitting()?;
+            assert_not_retired(turn)?;
+            let config = &runtime.protocol().config;
+            let binary = config.binary()?;
+            runtime.exits().assert_clear(&session.exit_key())?;
+            let env = build_factory_environment(
+                config,
+                should_airgap_factory_invocation(&execution.model, resume),
+            )?;
+            let path = env.get(OsStr::new("PATH")).map(OsString::as_os_str);
+            let mut child = spawn_command(&binary, path, CommandStdin::Piped, |command| {
+                command
+                    .args(args)
+                    .current_dir(&execution.project_path)
+                    .env_clear()
+                    .envs(&env);
+            })
+            .await?;
+            let mut stdin = child.take_stdin();
+            let child = runtime.spawn_turn(session, turn, child)?;
+            if !resume {
+                runtime.add_provisional(session);
+            }
+            let signal = execution.signal();
+            execution.assert_open()?;
+            runtime
+                .deliver_prompt(session, turn, &child, signal, async move {
+                    capture_single_query_input_failure(stdin.as_mut(), Some(prompt), "Factory")
+                        .await
+                })
+                .await?;
+            execution.assert_open()?;
+            assert_not_retired(turn)
         })
-        .await?;
-    execution.assert_open()?;
-    assert_not_retired(turn)
+        .await
 }
 
 fn assert_not_retired(turn: &Turn) -> ExecutorResult<()> {

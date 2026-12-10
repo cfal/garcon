@@ -13,9 +13,7 @@ use garcon_agents_common::{
     cli_turn::{
         CliTurnProtocol, CliTurnSteering, TurnEnd,
         request::{CliExecutionRequest, CliResumeRequest, CliStartRequest, CliStartedSession},
-        runtime::{
-            CliSession, CliTurn, CliTurnRuntime, WeakCliTurnRuntime, fields, provider_failure,
-        },
+        runtime::{CliSession, CliTurn, CliTurnRuntime, WeakCliTurnRuntime, fields},
     },
     execution::admission::check_signal,
     execution::runtime_events::{
@@ -526,32 +524,27 @@ async fn launch_turn(
 ) -> ExecutorResult<()> {
     let execution = &request.execution;
     let signal = execution.signal();
-    let launched = async {
-        runtime.assert_admitting()?;
-        execution.mark_started().await?;
-        execution.assert_open()?;
-        runtime.assert_admitting()?;
-        assert_turn_open(turn, execution)?;
-        spawn_amp(runtime, session, turn, request).await?;
-        assert_turn_open(turn, execution)
-    }
-    .await;
-    if let Err(error) = &launched {
+    let launched = runtime
+        .launch(session, turn, async {
+            runtime.assert_admitting()?;
+            execution.mark_started().await?;
+            execution.assert_open()?;
+            runtime.assert_admitting()?;
+            assert_turn_open(turn, execution)?;
+            spawn_amp(runtime, session, turn, request).await?;
+            assert_turn_open(turn, execution)
+        })
+        .await;
+    if let Err(error) = launched {
         turn.mark_source_retired();
         session.touch(runtime.now_ms());
         drop(runtime.terminate(session, turn));
         if new_session {
             runtime.remove_session(&session.id(), session);
         }
-        if !signal.is_some_and(CancellationToken::is_cancelled) {
-            runtime.publish_end(
-                session,
-                turn,
-                provider_failure(format!("Amp spawn failed: {error}")),
-            );
-        }
+        return Err(runtime.launch_failure(error, signal));
     }
-    launched
+    Ok(())
 }
 
 async fn spawn_amp(

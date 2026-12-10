@@ -1813,6 +1813,7 @@ version = "0.4.2"
 dependencies = [
  "async-trait",
  "garcon-base",
+ "garcon-contract",
  "garcon-interface",
  "garcon-js",
  "indexmap",

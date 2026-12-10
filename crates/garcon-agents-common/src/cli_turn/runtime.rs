@@ -169,8 +169,14 @@ pub struct CliTurn<P: CliTurnProtocol> {
     source_retired: Cell<bool>,
     pub(super) process: RefCell<Option<Rc<CommandChild>>>,
     pub(super) termination: RefCell<Option<Termination>>,
+    launch: RefCell<LaunchWindow>,
     start: Option<PendingStart>,
     state: P::Turn,
+}
+
+enum LaunchWindow {
+    Closed,
+    Open { reader_failure: Option<String> },
 }
 
 impl<P: CliTurnProtocol> CliTurn<P> {
@@ -351,6 +357,7 @@ impl<P: CliTurnProtocol> CliTurnRuntime<P> {
             source_retired: Cell::new(false),
             process: RefCell::default(),
             termination: RefCell::default(),
+            launch: RefCell::new(LaunchWindow::Closed),
             start,
             state,
         })
@@ -485,6 +492,46 @@ impl<P: CliTurnProtocol> CliTurnRuntime<P> {
             Some(error) => Err(child
                 .prompt_failure(P::DIAGNOSTICS.provider, error, &turn.aborted, signal)
                 .await),
+        }
+    }
+
+    pub async fn launch<T>(
+        &self,
+        session: &CliSession<P>,
+        turn: &CliTurn<P>,
+        launching: impl Future<Output = ExecutorResult<T>>,
+    ) -> ExecutorResult<T> {
+        turn.launch.replace(LaunchWindow::Open {
+            reader_failure: None,
+        });
+        let window = OpenLaunch {
+            runtime: self,
+            session,
+            turn,
+        };
+        let launched = launching.await;
+        if launched.is_err() {
+            turn.launch.replace(LaunchWindow::Closed);
+        }
+        drop(window);
+        launched
+    }
+
+    pub fn launch_failure(
+        &self,
+        error: Box<dyn Error>,
+        signal: Option<&CancellationToken>,
+    ) -> Box<dyn Error> {
+        if signal.is_some_and(CancellationToken::is_cancelled) {
+            return error;
+        }
+        let provider = P::DIAGNOSTICS.provider;
+        match error.downcast::<AgentIntegrationError>() {
+            Ok(integration) => Box::new(AgentIntegrationError {
+                message: format!("{provider} spawn failed: {}", integration.message),
+                ..*integration
+            }),
+            Err(cause) => Box::new(LaunchFailed { provider, cause }),
         }
     }
 
@@ -822,11 +869,19 @@ impl<P: CliTurnProtocol> CliTurnRuntime<P> {
             } else if turn.aborted.get() {
                 self.complete_turn(&session, &turn);
             } else {
-                self.fail_turn(&session, &turn, P::exited_before_end(code));
+                self.fail_after_launch(&session, &turn, P::exited_before_end(code));
             }
         }
         P::turn_ended(self, &turn, TurnEnd::ProcessExited(code));
         self.retire_source(&session, &turn);
+    }
+
+    fn fail_after_launch(&self, session: &CliSession<P>, turn: &CliTurn<P>, message: String) {
+        if let LaunchWindow::Open { reader_failure } = &mut *turn.launch.borrow_mut() {
+            reader_failure.get_or_insert(message);
+            return;
+        }
+        self.fail_turn(session, turn, message);
     }
 
     fn fail_abandoned_reader(
@@ -865,7 +920,7 @@ impl<P: CliTurnProtocol> CliTurnRuntime<P> {
                     self.complete_turn(session, turn);
                 }
                 None if turn.aborted.get() => self.complete_turn(session, turn),
-                None => self.fail_turn(session, turn, message.clone()),
+                None => self.fail_after_launch(session, turn, message.clone()),
             }
         }
         P::turn_ended(self, turn, TurnEnd::ReaderFailed(&message));
@@ -873,7 +928,42 @@ impl<P: CliTurnProtocol> CliTurnRuntime<P> {
     }
 }
 
-pub fn provider_failure(message: String) -> ProviderRunOutcome {
+struct OpenLaunch<'a, P: CliTurnProtocol> {
+    runtime: &'a CliTurnRuntime<P>,
+    session: &'a CliSession<P>,
+    turn: &'a CliTurn<P>,
+}
+
+impl<P: CliTurnProtocol> Drop for OpenLaunch<'_, P> {
+    fn drop(&mut self) {
+        if let LaunchWindow::Open {
+            reader_failure: Some(message),
+        } = self.turn.launch.replace(LaunchWindow::Closed)
+        {
+            self.runtime.fail_turn(self.session, self.turn, message);
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct LaunchFailed {
+    provider: &'static str,
+    cause: Box<dyn Error>,
+}
+
+impl std::fmt::Display for LaunchFailed {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{} spawn failed: {}", self.provider, self.cause)
+    }
+}
+
+impl Error for LaunchFailed {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(self.cause.as_ref())
+    }
+}
+
+fn provider_failure(message: String) -> ProviderRunOutcome {
     ProviderRunOutcome::Failed {
         error: Some(AgentRunFailureDetail {
             code: "PROVIDER_FAILURE".to_owned(),
