@@ -8,6 +8,9 @@ mod schedules;
 mod search;
 mod tickets;
 
+#[cfg(test)]
+pub(crate) mod fake_runtime;
+
 use std::{future::Future, time::Duration};
 
 use garcon_contract::server_runtime::CLI_SERVER_INSTANCE_HEADER;
@@ -467,3 +470,6 @@ impl GarconClient {
         Ok(value)
     }
 }
+
+#[cfg(test)]
+mod tests;

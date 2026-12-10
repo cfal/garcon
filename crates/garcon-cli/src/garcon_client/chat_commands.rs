@@ -227,3 +227,6 @@ impl GarconClient {
         .await
     }
 }
+
+#[cfg(test)]
+mod tests;
