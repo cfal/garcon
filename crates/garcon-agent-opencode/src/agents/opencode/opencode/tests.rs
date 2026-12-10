@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::{cell::Cell, collections::VecDeque};
 
 use async_trait::async_trait;
 use futures::{StreamExt, stream};
@@ -557,7 +557,7 @@ async fn rejects_a_start_whose_execution_admission_crosses_the_retirement_withou
             );
             assert!(runtime.mark_temporarily_unavailable(
                 "request timed out".to_owned(),
-                Some(runtime.generation.get())
+                Some(runtime.generation())
             ));
             let mut retired_requests = first.exit(&runtime).await;
             assert!(!runtime.is_temporarily_unavailable());
@@ -707,15 +707,16 @@ async fn a_refused_immediate_deletion_is_retained_after_the_cleanup_yields() {
                 1
             );
             assert!(
-                runtime.pending_session_deletions.borrow().is_empty(),
+                runtime.state.borrow().pending_session_deletions.is_empty(),
                 "retention follows the request await"
             );
 
             deletion.await;
             assert!(
                 runtime
-                    .pending_session_deletions
+                    .state
                     .borrow()
+                    .pending_session_deletions
                     .contains_key("gone")
             );
             runtime.shutdown().await;

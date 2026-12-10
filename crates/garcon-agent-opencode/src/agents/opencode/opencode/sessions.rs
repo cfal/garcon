@@ -40,9 +40,8 @@ impl OpenCodeRuntime {
                 let client = match (original, current) {
                     (Some((original, generation)), Some(current))
                         if Rc::ptr_eq(&original, &current)
-                            && generation.is_none_or(|generation| {
-                                generation == runtime.generation.get()
-                            }) =>
+                            && generation
+                                .is_none_or(|generation| generation == runtime.generation()) =>
                     {
                         Some(original)
                     }
@@ -98,20 +97,26 @@ impl OpenCodeRuntime {
         scope: OpenCodeRequestScope,
         attempted: Option<Rc<dyn OpenCodeClient>>,
     ) {
-        {
-            let mut pending = self.pending_session_deletions.borrow_mut();
+        let discarded = {
+            let mut state = self.state.borrow_mut();
+            let pending = &mut state.pending_session_deletions;
             pending.shift_remove(&id);
             if pending.len() >= RETAINED_SESSION_DELETION_LIMIT {
-                self.logger.warn(
-                    "Discarding an OpenCode retained session deletion at capacity",
-                    Some(&log_fields([
-                        ("sessionId", json!(id)),
-                        ("retained", json!(pending.len())),
-                    ])),
-                );
-                return;
+                Some((id, pending.len()))
+            } else {
+                pending.insert(id, scope);
+                None
             }
-            pending.insert(id, scope);
+        };
+        if let Some((id, retained)) = discarded {
+            self.logger.warn(
+                "Discarding an OpenCode retained session deletion at capacity",
+                Some(&log_fields([
+                    ("sessionId", json!(id)),
+                    ("retained", json!(retained)),
+                ])),
+            );
+            return;
         }
         if attempted
             .zip(self.get_client_if_initialized())
@@ -122,7 +127,8 @@ impl OpenCodeRuntime {
     }
 
     pub(super) fn drain_pending_session_deletions(self: &Rc<Self>) {
-        for (id, scope) in self.pending_session_deletions.take() {
+        let pending = std::mem::take(&mut self.state.borrow_mut().pending_session_deletions);
+        for (id, scope) in pending {
             let runtime = self.clone();
             drop(
                 self.endpoint
@@ -300,11 +306,7 @@ impl OpenCodeRuntime {
         let runtime = self.clone();
         self.endpoint
             .run_protected_native_cleanup(move || async move {
-                let pending = runtime
-                    .pending_session_aborts
-                    .borrow()
-                    .get(&session)
-                    .cloned();
+                let pending = runtime.pending_session_abort(&session);
                 await_promise(async move {
                     if let Some(pending) = pending {
                         pending.await;
@@ -314,7 +316,7 @@ impl OpenCodeRuntime {
                 if !runtime.is_current_session(&id, &session) {
                     return Ok(());
                 }
-                let instance = runtime.instance.borrow().clone();
+                let instance = runtime.instance();
                 if let Some(instance) = instance {
                     let scope = {
                         let mut data = session.borrow_mut();
@@ -335,7 +337,7 @@ impl OpenCodeRuntime {
                 runtime.routes.retire_session(&chat_id, &id);
                 runtime.decisions.cancel_for_session(&id, "cancelled");
                 runtime.settle_waiter(&id, Err(shared_error("Error", "OpenCode session released")));
-                runtime.sessions.borrow_mut().shift_remove(&id);
+                runtime.remove_session(&id);
                 Ok(())
             })
             .await
@@ -348,7 +350,7 @@ impl OpenCodeRuntime {
         else {
             return async { false }.boxed_local();
         };
-        if let Some(pending) = self.pending_session_aborts.borrow().get(&session).cloned() {
+        if let Some(pending) = self.pending_session_abort(&session) {
             return pending.boxed_local();
         }
         let turn = session.borrow().turn.clone();
@@ -362,16 +364,18 @@ impl OpenCodeRuntime {
         let pending = async move { receive.await.unwrap_or(false) }
             .boxed_local()
             .shared();
-        self.pending_session_aborts
+        self.state
             .borrow_mut()
+            .pending_session_aborts
             .insert(session.clone(), pending.clone());
         let release = defer({
             let runtime = self.clone();
             let session = session.clone();
             move || {
                 runtime
-                    .pending_session_aborts
+                    .state
                     .borrow_mut()
+                    .pending_session_aborts
                     .shift_remove(&session);
             }
         });
@@ -447,7 +451,7 @@ impl OpenCodeRuntime {
             let current_session = runtime.is_current_session(id, session);
             if !current_session || data.status != SessionStatus::Running {
                 data.aborting = Some(false);
-                if !current_session || runtime.instance.borrow().is_none() {
+                if !current_session || runtime.instance().is_none() {
                     data.provider_work_requires_quiescence = false;
                 }
                 return false;
@@ -509,12 +513,20 @@ impl OpenCodeRuntime {
         true
     }
 
+    fn pending_session_abort(&self, session: &OpenCodeSession) -> Option<AbortWork> {
+        self.state
+            .borrow()
+            .pending_session_aborts
+            .get(session)
+            .cloned()
+    }
+
     pub(super) async fn quiesce_session_before_turn(
         self: &Rc<Self>,
         id: &str,
         session: &OpenCodeSession,
     ) {
-        let pending = self.pending_session_aborts.borrow().get(session).cloned();
+        let pending = self.pending_session_abort(session);
         let running = session.borrow().status == SessionStatus::Running;
         if let Some(pending) = pending {
             pending.await;
@@ -537,8 +549,7 @@ impl OpenCodeRuntime {
     }
 
     pub fn running_sessions(&self) -> Vec<AgentRunningSession> {
-        self.sessions
-            .borrow()
+        self.session_snapshot()
             .iter()
             .filter_map(|(id, session)| {
                 let session = session.borrow();

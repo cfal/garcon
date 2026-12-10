@@ -76,9 +76,9 @@ impl OpenCodeRuntime {
         self.with_client_lease(
             |client| async move {
                 let scope = create_open_code_request_scope(Some(&request.project_path));
-                let generation = self.generation.get();
+                let generation = self.generation();
                 let assert_current = || {
-                    if generation == self.generation.get()
+                    if generation == self.generation()
                         && self
                             .get_client_if_initialized()
                             .is_some_and(|current| Rc::ptr_eq(&client, &current))

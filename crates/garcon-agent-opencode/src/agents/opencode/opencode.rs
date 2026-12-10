@@ -1,5 +1,5 @@
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     error::Error,
     rc::{Rc, Weak},
     time::Duration,
@@ -33,6 +33,7 @@ use tokio::{
 };
 use tokio_util::task::TaskTracker;
 
+use self::state::{Cooldown, RuntimeLifecycle, RuntimeState, ServerState};
 use super::{
     endpoint_coordinator::{
         OpenCodeEndpointCoordinator, OpenCodeEndpointCoordinatorOptions, OpenCodeEndpointRequest,
@@ -67,6 +68,7 @@ mod events;
 mod hosts;
 mod sessions;
 mod single_query;
+mod state;
 #[cfg(test)]
 mod tests;
 mod turns;
@@ -89,17 +91,7 @@ pub struct OpenCodeRuntime {
     logger: Rc<dyn AgentLogger>,
     options: NormalizedOpenCodeRuntimeOptions,
     new_id: Rc<dyn Fn() -> String>,
-    instance: RefCell<Option<Rc<OpenCodeInstance>>>,
-    generation: Cell<u64>,
-    deliberately_closed: RefCell<Vec<Weak<OpenCodeInstance>>>,
-    pending_session_deletions: RefCell<IndexMap<String, OpenCodeRequestScope>>,
-    startup: RefCell<Option<Startup>>,
-    startup_signal: RefCell<Option<AbortSignal>>,
-    shutdown: RefCell<Option<Shutdown>>,
-    shutting_down: Cell<bool>,
-    sessions: RefCell<IndexMap<String, OpenCodeSession>>,
-    pending_session_aborts: RefCell<IndexMap<OpenCodeSession, AbortWork>>,
-    turn_waiters: RefCell<IndexMap<String, oneshot::Sender<TurnResult>>>,
+    state: RefCell<RuntimeState>,
     decisions: Rc<OpenCodeDecisionController>,
     pub steering: Rc<OpenCodeSteeringController>,
     endpoint: Rc<OpenCodeEndpointCoordinator>,
@@ -110,8 +102,6 @@ pub struct OpenCodeRuntime {
     creations: Rc<OpenCodeInstanceCreationTracker>,
     processes: TaskTracker,
     plugin: SessionIdentityPlugin,
-    unavailable_until: Cell<i64>,
-    unavailable_reason: RefCell<String>,
     available: OnceCell<bool>,
 }
 
@@ -272,17 +262,7 @@ impl OpenCodeRuntime {
                 options: normalized,
                 routes: OpenCodeOperationRoutes::new(logger.clone()),
                 logger,
-                instance: RefCell::default(),
-                generation: Cell::new(0),
-                deliberately_closed: RefCell::default(),
-                pending_session_deletions: RefCell::default(),
-                startup: RefCell::default(),
-                startup_signal: RefCell::default(),
-                shutdown: RefCell::default(),
-                shutting_down: Cell::new(false),
-                sessions: RefCell::default(),
-                pending_session_aborts: RefCell::default(),
-                turn_waiters: RefCell::default(),
+                state: RefCell::default(),
                 decisions,
                 steering,
                 endpoint,
@@ -291,12 +271,10 @@ impl OpenCodeRuntime {
                 idle,
                 creations: Rc::new(OpenCodeInstanceCreationTracker::new(weak_read(
                     weak,
-                    |runtime| runtime.shutting_down.get(),
+                    Self::is_shutting_down,
                 ))),
                 processes,
                 plugin,
-                unavailable_until: Cell::new(0),
-                unavailable_reason: RefCell::default(),
                 available: OnceCell::new(),
             }
         })
@@ -307,22 +285,12 @@ impl OpenCodeRuntime {
     }
 
     pub(crate) fn has_server_work(&self) -> bool {
-        self.startup.borrow().is_some() || !self.processes.is_empty()
+        self.has_startup() || !self.processes.is_empty()
     }
 
     pub fn shutdown(self: &Rc<Self>) -> LocalBoxFuture<'static, ()> {
-        if let Some(shutdown) = self.shutdown.borrow().clone() {
-            return shutdown.boxed_local();
-        }
-        self.shutting_down.set(true);
-        self.processes.close();
-        self.idle.stop();
-        self.reject_all_waiters(shared_error("Error", "OpenCode runtime shutting down"));
-        self.sessions.borrow_mut().clear();
-        self.decisions.clear();
-        let startup = self.startup.borrow().clone();
-        if let Some(signal) = self.startup_signal.borrow().as_ref() {
-            signal.abort(shared_error("Error", "OpenCode runtime shutting down"));
+        if let RuntimeLifecycle::ShuttingDown(shutdown) = &self.state.borrow().lifecycle {
+            return shutdown.clone().boxed_local();
         }
         let (send, receive) = oneshot::channel();
         let shutdown = async move {
@@ -330,13 +298,27 @@ impl OpenCodeRuntime {
         }
         .boxed_local()
         .shared();
-        self.shutdown.replace(Some(shutdown.clone()));
+        self.state.borrow_mut().lifecycle = RuntimeLifecycle::ShuttingDown(shutdown.clone());
+        self.processes.close();
+        self.idle.stop();
+        self.reject_all_waiters(shared_error("Error", "OpenCode runtime shutting down"));
+        let sessions = std::mem::take(&mut self.state.borrow_mut().sessions);
+        drop(sessions);
+        self.decisions.clear();
+        let starting = match &self.state.borrow().server {
+            ServerState::Starting { startup, signal } => Some((startup.clone(), signal.clone())),
+            ServerState::Stopped | ServerState::Running(_) => None,
+        };
+        let startup = starting.map(|(startup, signal)| {
+            signal.abort(shared_error("Error", "OpenCode runtime shutting down"));
+            startup
+        });
         let runtime = self.clone();
         spawn_local(async move {
             runtime
                 .endpoint
                 .wait_for_protected_native_work(runtime.options.shutdown_native_fork_grace, || {
-                    runtime.pending_session_deletions.borrow().len()
+                    runtime.state.borrow().pending_session_deletions.len()
                 })
                 .await;
             runtime.close_instance();
@@ -375,10 +357,16 @@ impl OpenCodeRuntime {
         self.options.clock.now_ms() as f64
     }
     fn unavailable_remaining(&self) -> Duration {
-        let remaining_ms = self
-            .unavailable_until
-            .get()
-            .saturating_sub(self.options.clock.now_ms());
+        let Some(until) = self
+            .state
+            .borrow()
+            .cooldown
+            .as_ref()
+            .map(|cooldown| cooldown.until)
+        else {
+            return Duration::ZERO;
+        };
+        let remaining_ms = until.saturating_sub(self.options.clock.now_ms());
         Duration::from_millis(u64::try_from(remaining_ms).unwrap_or(0))
     }
     pub fn is_temporarily_unavailable(&self) -> bool {
@@ -386,19 +374,23 @@ impl OpenCodeRuntime {
     }
 
     fn unavailable_reason(&self) -> String {
-        if self.is_temporarily_unavailable() {
-            self.unavailable_reason.borrow().clone()
-        } else {
-            String::new()
+        if !self.is_temporarily_unavailable() {
+            return String::new();
         }
+        self.state
+            .borrow()
+            .cooldown
+            .as_ref()
+            .map(|cooldown| cooldown.reason.clone())
+            .unwrap_or_default()
     }
 
     async fn assert_available(&self) -> ExecutorResult<()> {
-        if self.shutting_down.get() {
+        if self.is_shutting_down() {
             return Err(closed());
         }
         let available = self.is_available().await;
-        if self.shutting_down.get() {
+        if self.is_shutting_down() {
             return Err(closed());
         }
         if !available {
@@ -426,38 +418,66 @@ impl OpenCodeRuntime {
     }
 
     fn mark_available(&self, generation: Option<u64>) {
-        if generation.is_some_and(|generation| generation != self.generation.get()) {
+        let mut state = self.state.borrow_mut();
+        if generation.is_some_and(|generation| generation != state.generation) {
             return;
         }
-        self.unavailable_until.set(0);
-        self.unavailable_reason.borrow_mut().clear();
+        state.cooldown = None;
     }
 
     fn mark_temporarily_unavailable(&self, reason: String, generation: Option<u64>) -> bool {
-        if generation.is_some_and(|generation| generation != self.generation.get()) {
+        if generation.is_some_and(|generation| generation != self.generation()) {
             return false;
         }
-        let changed =
-            !self.is_temporarily_unavailable() || *self.unavailable_reason.borrow() != reason;
-        self.unavailable_reason.replace(reason);
+        let active = self.is_temporarily_unavailable();
         let retry_ms =
             i64::try_from(self.options.unavailable_retry.as_millis()).unwrap_or(i64::MAX);
-        self.unavailable_until
-            .set(self.options.clock.now_ms().saturating_add(retry_ms));
+        let until = self.options.clock.now_ms().saturating_add(retry_ms);
+        let changed = {
+            let mut state = self.state.borrow_mut();
+            let changed = !active
+                || state
+                    .cooldown
+                    .as_ref()
+                    .is_none_or(|current| current.reason != reason);
+            state.cooldown = Some(Cooldown { until, reason });
+            changed
+        };
         self.idle.close_instance_if_idle();
         changed
     }
 
-    fn bump_generation(&self) {
-        self.generation.set(self.generation.get().wrapping_add(1));
+    fn generation(&self) -> u64 {
+        self.state.borrow().generation
+    }
+
+    fn instance(&self) -> Option<Rc<OpenCodeInstance>> {
+        self.state.borrow().instance().cloned()
+    }
+
+    fn is_shutting_down(&self) -> bool {
+        self.state.borrow().is_shutting_down()
+    }
+
+    fn has_startup(&self) -> bool {
+        matches!(self.state.borrow().server, ServerState::Starting { .. })
     }
 
     fn close_instance(&self) {
-        let instance = self.instance.take();
-        self.bump_generation();
+        let instance = {
+            let mut state = self.state.borrow_mut();
+            state.generation = state.generation.wrapping_add(1);
+            match std::mem::take(&mut state.server) {
+                ServerState::Running(instance) => Some(instance),
+                server => {
+                    state.server = server;
+                    None
+                }
+            }
+        };
         self.listener.close();
         self.routes.clear();
-        for session in self.sessions.borrow().values() {
+        for (_, session) in self.session_snapshot() {
             let mut data = session.borrow_mut();
             if data.status != SessionStatus::Running {
                 data.provider_work_requires_quiescence = false;
@@ -470,9 +490,11 @@ impl OpenCodeRuntime {
                 .and_then(|server| server.exit_observed.as_ref())
                 .is_some_and(|observed| !observed())
             {
-                let mut closed = self.deliberately_closed.borrow_mut();
-                closed.retain(|instance| instance.strong_count() > 0);
-                closed.push(Rc::downgrade(&instance));
+                let mut state = self.state.borrow_mut();
+                state
+                    .deliberately_closed
+                    .retain(|instance| instance.strong_count() > 0);
+                state.deliberately_closed.push(Rc::downgrade(&instance));
             }
             close_open_code_instance(&instance);
         }
@@ -480,9 +502,9 @@ impl OpenCodeRuntime {
 
     fn assert_instance_current(&self, instance: &Rc<OpenCodeInstance>) -> ExecutorResult<()> {
         if !self
-            .instance
+            .state
             .borrow()
-            .as_ref()
+            .instance()
             .is_some_and(|current| Rc::ptr_eq(current, instance))
         {
             return Err(error(
@@ -528,17 +550,19 @@ impl OpenCodeRuntime {
         instance: &Rc<OpenCodeInstance>,
         outcome: OpenCodeServerTermination,
     ) {
-        if self.shutting_down.get()
-            || self
-                .deliberately_closed
-                .borrow()
-                .iter()
-                .any(|closed| closed.ptr_eq(&Rc::downgrade(instance)))
-        {
+        let expected_exit = {
+            let state = self.state.borrow();
+            state.is_shutting_down()
+                || state
+                    .deliberately_closed
+                    .iter()
+                    .any(|closed| closed.ptr_eq(&Rc::downgrade(instance)))
+        };
+        if expected_exit {
             return;
         }
         if self.assert_instance_current(instance).is_err() {
-            if self.instance.borrow().is_none() {
+            if self.instance().is_none() {
                 self.mark_available(None);
             }
             return;
@@ -584,10 +608,13 @@ impl OpenCodeRuntime {
     ) -> LocalBoxFuture<'static, ()> {
         let runtime = self.clone();
         let transition = self.endpoint.run_transition(move || async move {
-            if runtime.shutting_down.get()
-                || generation.is_some_and(|generation| generation != runtime.generation.get())
-                || runtime.instance.borrow().is_none()
-            {
+            let retired = {
+                let state = runtime.state.borrow();
+                state.is_shutting_down()
+                    || generation.is_some_and(|generation| generation != state.generation)
+                    || state.instance().is_none()
+            };
+            if retired {
                 return Ok(());
             }
             runtime.fail_running_turns(failure, RetiredSource::Process);
@@ -610,11 +637,8 @@ impl OpenCodeRuntime {
 
     fn fail_running_turns_for_stream_error(&self, failure: SharedError) {
         let termination = self
-            .instance
-            .borrow()
-            .as_ref()
-            .and_then(|instance| instance.server.as_ref())
-            .and_then(|server| server.termination.clone());
+            .instance()
+            .and_then(|instance| instance.server.as_ref()?.termination.clone());
         if termination.and_then(FutureExt::now_or_never).is_none() {
             self.fail_running_turns(failure, RetiredSource::EventStream);
         }
@@ -651,16 +675,16 @@ impl OpenCodeRuntime {
     }
 
     async fn ensure_unlocked(self: &Rc<Self>) -> ExecutorResult<Rc<OpenCodeInstance>> {
-        if let Some(instance) = self.instance.borrow().clone() {
-            return Ok(instance);
-        }
-        let pending = self.startup.borrow().clone();
+        let pending = match &self.state.borrow().server {
+            ServerState::Running(instance) => return Ok(instance.clone()),
+            ServerState::Starting { startup, .. } => Some(startup.clone()),
+            ServerState::Stopped => None,
+        };
         if let Some(pending) = pending {
             return pending.await.map_err(Into::into);
         }
         self.assert_available().await?;
         let signal = AbortSignal::new();
-        self.startup_signal.replace(Some(signal.clone()));
         let (send, receive) = oneshot::channel();
         let startup = async move {
             receive
@@ -669,12 +693,17 @@ impl OpenCodeRuntime {
         }
         .boxed_local()
         .shared();
-        self.startup.replace(Some(startup.clone()));
+        self.state.borrow_mut().server = ServerState::Starting {
+            startup: startup.clone(),
+            signal: signal.clone(),
+        };
         let release = defer({
             let runtime = self.clone();
             move || {
-                runtime.startup.take();
-                runtime.startup_signal.take();
+                let mut state = runtime.state.borrow_mut();
+                if matches!(state.server, ServerState::Starting { .. }) {
+                    state.server = ServerState::Stopped;
+                }
             }
         });
         let runtime = self.clone();
@@ -701,7 +730,7 @@ impl OpenCodeRuntime {
         signal: &AbortSignal,
     ) -> ExecutorResult<Rc<OpenCodeInstance>> {
         let available = !self.options.requires_executable || self.find_executable().await;
-        if self.shutting_down.get() || signal.aborted() {
+        if self.is_shutting_down() || signal.aborted() {
             return Err(signal.reason().map_or_else(closed, Into::into));
         }
         if !available {
@@ -719,7 +748,7 @@ impl OpenCodeRuntime {
             Some(signal),
         )
         .await?;
-        if self.shutting_down.get() || signal.aborted() {
+        if self.is_shutting_down() || signal.aborted() {
             close_open_code_instance(&instance);
             return Err(signal.reason().map_or_else(closed, Into::into));
         }
@@ -730,8 +759,11 @@ impl OpenCodeRuntime {
                 "OpenCode v2 client missing permission.reply; aborting startup",
             ));
         }
-        self.instance.replace(Some(instance.clone()));
-        self.bump_generation();
+        {
+            let mut state = self.state.borrow_mut();
+            state.server = ServerState::Running(instance.clone());
+            state.generation = state.generation.wrapping_add(1);
+        }
         self.idle.record_activity();
         self.watch_server_termination(instance.clone());
         self.mark_available(None);
@@ -745,9 +777,9 @@ impl OpenCodeRuntime {
     }
 
     pub fn get_client_if_initialized(&self) -> Option<Rc<dyn OpenCodeClient>> {
-        self.instance
+        self.state
             .borrow()
-            .as_ref()
+            .instance()
             .map(|instance| instance.client.clone())
     }
 
@@ -770,7 +802,7 @@ impl OpenCodeRuntime {
         &self,
         request: OpenCodeEndpointRequest,
     ) -> ExecutorResult<OpenCodeSdkResult> {
-        let generation = self.generation.get();
+        let generation = self.generation();
         let timeout = match request.control.timeout {
             OpenCodeRequestTimeout::Default => Some(self.options.request_timeout),
             OpenCodeRequestTimeout::After(timeout) => Some(timeout),
@@ -828,38 +860,48 @@ impl OpenCodeRuntime {
     }
 
     fn session(&self, id: &str) -> Option<OpenCodeSession> {
-        self.sessions.borrow().get(id).cloned()
+        self.state.borrow().sessions.get(id).cloned()
     }
 
     fn session_snapshot(&self) -> Vec<(String, OpenCodeSession)> {
-        self.sessions
+        self.state
             .borrow()
+            .sessions
             .iter()
             .map(|(id, session)| (id.clone(), session.clone()))
             .collect()
     }
 
+    fn remove_session(&self, id: &str) -> Option<OpenCodeSession> {
+        self.state.borrow_mut().sessions.shift_remove(id)
+    }
+
     fn create_waiter(&self, id: &str) -> ExecutorResult<oneshot::Receiver<TurnResult>> {
-        let mut waiters = self.turn_waiters.borrow_mut();
-        if waiters.contains_key(id) {
+        let mut state = self.state.borrow_mut();
+        if state.turn_waiters.contains_key(id) {
             return Err(error(
                 "Error",
                 format!("Turn already in progress for session {id}"),
             ));
         }
         let (send, receive) = oneshot::channel();
-        waiters.insert(id.to_owned(), send);
+        state.turn_waiters.insert(id.to_owned(), send);
         Ok(receive)
     }
 
+    fn take_waiter(&self, id: &str) -> Option<oneshot::Sender<TurnResult>> {
+        self.state.borrow_mut().turn_waiters.shift_remove(id)
+    }
+
     fn settle_waiter(&self, id: &str, result: TurnResult) {
-        if let Some(send) = self.turn_waiters.borrow_mut().shift_remove(id) {
+        if let Some(send) = self.take_waiter(id) {
             let _ = send.send(result);
         }
     }
 
     fn reject_all_waiters(&self, failure: SharedError) {
-        for (_, send) in self.turn_waiters.take() {
+        let waiters = std::mem::take(&mut self.state.borrow_mut().turn_waiters);
+        for (_, send) in waiters {
             let _ = send.send(Err(failure.clone()));
         }
     }
