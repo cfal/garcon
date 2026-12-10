@@ -27,6 +27,7 @@ use super::http_route_types::{
     AuthenticateHttpRequest, FileRouteResult, HttpRouteContext, LoggedRouteFailure, Route,
     RouteBody, RouteMetadata, RouteResponse, RouteResult, ServerPrincipal, WorkspaceWriteFence,
 };
+use super::json_route::InvalidRequestBody;
 use super::listener::{HttpRequest, HttpResponse};
 use super::route_table::RouteTable;
 use super::ws::{BrowserSockets, ExecutorSockets, UpgradeTarget, upgrade_target};
@@ -341,7 +342,10 @@ pub(crate) async fn invoke_raw_route(
         }
         Err(error) => match error.downcast_ref::<MalformedJsonError>() {
             Some(malformed) => Ok(malformed_json_response(*malformed).map(RouteBody::Buffered)),
-            None => Err(error),
+            None => match error.downcast::<InvalidRequestBody>() {
+                Ok(invalid) => Ok(invalid.response().map(RouteBody::Buffered)),
+                Err(error) => Err(error),
+            },
         },
         reply => reply,
     }

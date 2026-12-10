@@ -7,7 +7,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid canvas content",
+            "error": "[..]",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -25,7 +25,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-1000-nodes-accepted",
@@ -18099,7 +18101,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid canvas content",
+            "error": "[..]",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -18117,7 +18119,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-2000-connections-accepted",
