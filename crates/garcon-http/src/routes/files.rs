@@ -109,11 +109,13 @@ pub fn create_files_routes(
                 let signal = request.body().cancellation().clone();
                 match files.handle(operation, request, &url, &signal).await {
                     Ok(response) => Ok(response),
-                    Err(error) if error.is::<MalformedJsonError>() => Ok(malformed_json_response()),
-                    Err(_) if signal.is_cancelled() => {
-                        Ok(Response::builder().status(499).body(None)?)
-                    }
-                    Err(error) => unknown_error_response(error.as_ref()),
+                    Err(error) => match error.downcast_ref::<MalformedJsonError>() {
+                        Some(&malformed) => Ok(malformed_json_response(malformed)),
+                        None if signal.is_cancelled() => {
+                            Ok(Response::builder().status(499).body(None)?)
+                        }
+                        None => unknown_error_response(error.as_ref()),
+                    },
                 }
             }
         });

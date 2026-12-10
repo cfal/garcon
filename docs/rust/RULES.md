@@ -63,32 +63,28 @@ to maintain a second implementation or to keep unobservable JS quirks.
   errors through erasure.
   Higher-level crates downcast their own diagnostic error types before
   populating a public `errorCode`, with a test of the erased path.
-- Lone surrogates (standing compatibility decision). The JSON boundary
-  replaces an unpaired surrogate with U+FFFD. Record the replaced text's
-  native result directly in boundary tests.
-  Never make a validator reject a genuine U+FFFD, and never add a lossless
-  string type to carry surrogates. Functions that work on UTF-16 code units
-  are tested on those units. Where slicing by code units leaves an unpaired
-  surrogate, the result contains U+FFFD in its place.
-  Exception, before a durable write: where the original refuses an
-  ill-formed string before it writes (creating the account, changing the
-  username, a ticket mutation, a chat row, a stored path), the port refuses
-  too, and decides per field, never from the body as a whole: a surrogate in
-  another field, or in a duplicate key that a later one overwrites, must not
-  change the answer. `garcon_js::json::parse_with_unpaired_surrogate_fields`
-  reports it for named top-level strings, and
-  `parse_replacing_unpaired_surrogate_values` marks ill-formed string values
-  at any depth so the ordinary validation then rejects them as the original
-  does, in its order and with its message. The validator itself is unchanged
-  and a genuine U+FFFD still passes. A boundary replacement must never turn
-  a refused input into a stored file. Review new durable text validation
-  against these invariants.
-  Shell has the same exception before execution. The controller retains a
-  lone escape in the literal command's JSON token and sends it in the existing
-  launch prompt field; Local and workers reject it at Shell admission. Do not
-  send a separate surrogate flag on the executor link.
-  Keep the original refusal for scheduled-prompt names and title templates,
-  ticket refinement drafts, and validated text in embedded command JSON.
+- Lone surrogates (standing decision). JSON is decoded in one of two ways.
+  Text that a client writes for Garcon to store or run is read with
+  `garcon_js::json::parse_well_formed`: every HTTP request body (browser,
+  controller CLI listener, executor CLI gateway) through
+  `garcon_base::http_body::parse_request_json`, the CLI's own JSON
+  arguments, and Garcon command markup. A lone surrogate escape anywhere in
+  it refuses the whole text. A request body gets 400 `VALIDATION_FAILED`
+  "Request body is not well-formed Unicode." on every route, and the
+  gateway refuses it with the same reply before forwarding. Everything else
+  (provider streams and replies, native histories, executor link frames,
+  WebSocket client messages, files) is read with `from_str` and
+  `from_slice`, which replace a lone surrogate escape with U+FFFD; nothing
+  downstream learns that a replacement happened. Never carry the original
+  token past the boundary, never make a validator reject a genuine U+FFFD,
+  and never add a lossless string type to carry surrogates. Functions that
+  work on UTF-16 code units are tested on those units. Where slicing by code
+  units leaves an unpaired surrogate, the result contains U+FFFD in its
+  place.
+- Object key order (standing decision). JSON that Garcon writes lists
+  array-index keys first, in numeric order, as JavaScript does: `Opaque`,
+  `garcon_js::json::parse`, and `stringify` keep that order, and recorded
+  Bun expectations pin it as an independent check.
 - Prototype lookups (standing compatibility decision). Where the
   original indexes a plain object with an untrusted key and so returns an
   inherited member (`table["__proto__"]`, `"constructor"`, `"toString"`),
@@ -123,11 +119,11 @@ to maintain a second implementation or to keep unobservable JS quirks.
   `serde_json` writes the `f64` 1.0 as `1.0`, where JavaScript writes `1`: a
   value that can be fractional and
   reaches output is written through `garcon_js::Number`.
-- Read JSON text that comes from outside (files, sockets, child processes,
-  HTTP bodies) with `garcon_js::json::from_str` and `from_slice`, not
-  `serde_json`'s. They replace a lone surrogate escape, which a JavaScript
-  string can hold and a Rust `String` cannot, with U+FFFD instead of failing
-  the whole document.
+- Read JSON text that comes from outside (files, sockets, child processes)
+  with `garcon_js::json::from_str` and `from_slice`, not `serde_json`'s. They
+  replace a lone surrogate escape, which a JavaScript string can hold and a
+  Rust `String` cannot, with U+FFFD instead of failing the whole document.
+  Request bodies are the exception: see the [boundary rules](#errors).
 - A number beyond the double range (such as `1e400`) is a parse error.
   Assert the native boundary error in the case itself.
 - The parser bounds container depth before allocating a recursive value.

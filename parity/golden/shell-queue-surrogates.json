@@ -104,16 +104,42 @@
         "body": {
           "kind": "json",
           "value": {
+            "error": "Request body is not well-formed Unicode.",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/queue/entries"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "queue-ordinary",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
             "acceptedAt": "{{timestamp}}",
             "chatId": "1000000000000001",
-            "clientRequestId": "queue-create-input",
+            "clientRequestId": "queue-edit-input",
             "commandType": "queue-entry-create",
             "control": {
               "queue": {
                 "entries": [
                   {
                     "attachments": [],
-                    "content": ": > create-must-not-run; # �",
+                    "content": ":",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid1}}",
                     "kind": "turn",
@@ -150,23 +176,49 @@
       "noise": []
     },
     {
-      "name": "queue-ordinary",
+      "name": "queue-edit",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Request body is not well-formed Unicode.",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/queue/entries"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "queue-untouched",
       "expected": {
         "body": {
           "kind": "json",
           "value": {
             "acceptedAt": "{{timestamp}}",
             "chatId": "1000000000000001",
-            "clientRequestId": "queue-edit-input",
+            "clientRequestId": "unexecuted-input",
             "commandType": "queue-entry-create",
             "control": {
               "queue": {
                 "entries": [
                   {
                     "attachments": [],
-                    "content": ": > create-must-not-run; # �",
+                    "content": ":",
                     "createdAt": "{{timestamp}}",
-                    "id": "{{uuid1}}",
+                    "id": "{{queue-ordinary.body.entryId}}",
                     "kind": "turn",
                     "revision": 1,
                     "updatedAt": "{{timestamp}}"
@@ -175,7 +227,7 @@
                     "attachments": [],
                     "content": ":",
                     "createdAt": "{{timestamp}}",
-                    "id": "{{uuid2}}",
+                    "id": "{{uuid1}}",
                     "kind": "turn",
                     "revision": 1,
                     "updatedAt": "{{timestamp}}"
@@ -186,11 +238,11 @@
                 "reorderRevision": 0,
                 "steeringEntryId": null
               },
-              "serverInstanceId": "{{uuid3}}",
+              "serverInstanceId": "{{uuid2}}",
               "updatedAt": "{{timestamp}}",
               "version": 2
             },
-            "entryId": "{{uuid2}}",
+            "entryId": "{{uuid1}}",
             "status": "accepted",
             "success": true
           }
@@ -221,9 +273,9 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": ": > create-must-not-run; # �",
+                    "content": ":",
                     "createdAt": "{{timestamp}}",
-                    "id": "{{uuid1}}",
+                    "id": "{{queue-ordinary.body.entryId}}",
                     "kind": "turn",
                     "revision": 1,
                     "updatedAt": "{{timestamp}}"
@@ -232,14 +284,14 @@
                     "attachments": [],
                     "content": ":",
                     "createdAt": "{{timestamp}}",
-                    "id": "{{uuid2}}",
+                    "id": "{{uuid1}}",
                     "kind": "turn",
                     "revision": 1,
                     "updatedAt": "{{timestamp}}"
                   }
                 ],
                 "pause": {
-                  "id": "{{uuid3}}",
+                  "id": "{{uuid2}}",
                   "kind": "manual",
                   "pausedAt": "{{timestamp}}"
                 },
@@ -247,7 +299,7 @@
                 "reorderRevision": 0,
                 "steeringEntryId": null
               },
-              "serverInstanceId": "{{uuid4}}",
+              "serverInstanceId": "{{uuid3}}",
               "updatedAt": "{{timestamp}}",
               "version": 3
             },
@@ -329,118 +381,6 @@
       "noise": []
     },
     {
-      "name": "drain-create",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "chatId": "1000000000000001",
-            "control": {
-              "queue": {
-                "entries": [
-                  {
-                    "attachments": [],
-                    "content": ": > create-must-not-run; # �",
-                    "createdAt": "{{timestamp}}",
-                    "id": "{{uuid1}}",
-                    "kind": "turn",
-                    "revision": 1,
-                    "updatedAt": "{{timestamp}}"
-                  },
-                  {
-                    "attachments": [],
-                    "content": ":",
-                    "createdAt": "{{timestamp}}",
-                    "id": "{{uuid2}}",
-                    "kind": "turn",
-                    "revision": 1,
-                    "updatedAt": "{{timestamp}}"
-                  }
-                ],
-                "pause": null,
-                "recentlyDispatched": [],
-                "reorderRevision": 0,
-                "steeringEntryId": null
-              },
-              "serverInstanceId": "{{uuid3}}",
-              "updatedAt": "{{timestamp}}",
-              "version": 4
-            },
-            "success": true
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "POST",
-          "path": "/api/v1/chats/queue/resume"
-        },
-        "status": 200
-      },
-      "noise": []
-    },
-    {
-      "name": "create-refused",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "chatId": "1000000000000001",
-            "control": {
-              "queue": {
-                "entries": [
-                  {
-                    "attachments": [],
-                    "content": ":",
-                    "createdAt": "{{timestamp}}",
-                    "id": "{{uuid1}}",
-                    "kind": "turn",
-                    "revision": 1,
-                    "updatedAt": "{{timestamp}}"
-                  }
-                ],
-                "pause": {
-                  "entryId": "{{queue-create.body.entryId}}",
-                  "id": "{{uuid2}}",
-                  "kind": "queued-turn-failed",
-                  "pausedAt": "{{timestamp}}"
-                },
-                "recentlyDispatched": [
-                  {
-                    "dispatchedAt": "{{timestamp}}",
-                    "entryId": "{{queue-create.body.entryId}}",
-                    "revision": 1
-                  }
-                ],
-                "reorderRevision": 0,
-                "steeringEntryId": null
-              },
-              "serverInstanceId": "{{uuid3}}",
-              "updatedAt": "{{timestamp}}",
-              "version": 6
-            },
-            "success": true
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "GET",
-          "path": "/api/v1/chats/queue?chatId=1000000000000001"
-        },
-        "status": 200
-      },
-      "noise": []
-    },
-    {
       "name": "no-create-effect",
       "expected": {
         "body": {
@@ -458,262 +398,6 @@
           "auth": "token",
           "method": "GET",
           "path": "/api/v1/files/revision?projectPath={{projectDir}}&path=create-must-not-run"
-        },
-        "status": 200
-      },
-      "noise": []
-    },
-    {
-      "name": "queue-edit",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "acceptedAt": "{{timestamp}}",
-            "chatId": "1000000000000001",
-            "clientRequestId": "queue-edit",
-            "commandType": "queue-entry-replace",
-            "control": {
-              "queue": {
-                "entries": [
-                  {
-                    "attachments": [],
-                    "content": ": > edit-must-not-run; # �",
-                    "createdAt": "{{timestamp}}",
-                    "id": "{{queue-ordinary.body.entryId}}",
-                    "kind": "turn",
-                    "revision": 2,
-                    "updatedAt": "{{timestamp}}"
-                  }
-                ],
-                "pause": {
-                  "entryId": "{{queue-create.body.entryId}}",
-                  "id": "{{uuid1}}",
-                  "kind": "queued-turn-failed",
-                  "pausedAt": "{{timestamp}}"
-                },
-                "recentlyDispatched": [
-                  {
-                    "dispatchedAt": "{{timestamp}}",
-                    "entryId": "{{queue-create.body.entryId}}",
-                    "revision": 1
-                  }
-                ],
-                "reorderRevision": 0,
-                "steeringEntryId": null
-              },
-              "serverInstanceId": "{{uuid2}}",
-              "updatedAt": "{{timestamp}}",
-              "version": 7
-            },
-            "entryId": "{{queue-ordinary.body.entryId}}",
-            "status": "accepted",
-            "success": true
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "PUT",
-          "path": "/api/v1/chats/queue/entries"
-        },
-        "status": 200
-      },
-      "noise": []
-    },
-    {
-      "name": "queue-untouched",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "acceptedAt": "{{timestamp}}",
-            "chatId": "1000000000000001",
-            "clientRequestId": "unexecuted-input",
-            "commandType": "queue-entry-create",
-            "control": {
-              "queue": {
-                "entries": [
-                  {
-                    "attachments": [],
-                    "content": ": > edit-must-not-run; # �",
-                    "createdAt": "{{timestamp}}",
-                    "id": "{{queue-ordinary.body.entryId}}",
-                    "kind": "turn",
-                    "revision": 2,
-                    "updatedAt": "{{timestamp}}"
-                  },
-                  {
-                    "attachments": [],
-                    "content": ":",
-                    "createdAt": "{{timestamp}}",
-                    "id": "{{uuid1}}",
-                    "kind": "turn",
-                    "revision": 1,
-                    "updatedAt": "{{timestamp}}"
-                  }
-                ],
-                "pause": {
-                  "entryId": "{{queue-create.body.entryId}}",
-                  "id": "{{uuid2}}",
-                  "kind": "queued-turn-failed",
-                  "pausedAt": "{{timestamp}}"
-                },
-                "recentlyDispatched": [
-                  {
-                    "dispatchedAt": "{{timestamp}}",
-                    "entryId": "{{queue-create.body.entryId}}",
-                    "revision": 1
-                  }
-                ],
-                "reorderRevision": 0,
-                "steeringEntryId": null
-              },
-              "serverInstanceId": "{{uuid3}}",
-              "updatedAt": "{{timestamp}}",
-              "version": 8
-            },
-            "entryId": "{{uuid1}}",
-            "status": "accepted",
-            "success": true
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "POST",
-          "path": "/api/v1/chats/queue/entries"
-        },
-        "status": 202
-      },
-      "noise": []
-    },
-    {
-      "name": "drain-edit",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "chatId": "1000000000000001",
-            "control": {
-              "queue": {
-                "entries": [
-                  {
-                    "attachments": [],
-                    "content": ": > edit-must-not-run; # �",
-                    "createdAt": "{{timestamp}}",
-                    "id": "{{queue-ordinary.body.entryId}}",
-                    "kind": "turn",
-                    "revision": 2,
-                    "updatedAt": "{{timestamp}}"
-                  },
-                  {
-                    "attachments": [],
-                    "content": ":",
-                    "createdAt": "{{timestamp}}",
-                    "id": "{{uuid1}}",
-                    "kind": "turn",
-                    "revision": 1,
-                    "updatedAt": "{{timestamp}}"
-                  }
-                ],
-                "pause": null,
-                "recentlyDispatched": [
-                  {
-                    "dispatchedAt": "{{timestamp}}",
-                    "entryId": "{{queue-create.body.entryId}}",
-                    "revision": 1
-                  }
-                ],
-                "reorderRevision": 0,
-                "steeringEntryId": null
-              },
-              "serverInstanceId": "{{uuid2}}",
-              "updatedAt": "{{timestamp}}",
-              "version": 9
-            },
-            "success": true
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "POST",
-          "path": "/api/v1/chats/queue/resume"
-        },
-        "status": 200
-      },
-      "noise": []
-    },
-    {
-      "name": "edit-refused",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "chatId": "1000000000000001",
-            "control": {
-              "queue": {
-                "entries": [
-                  {
-                    "attachments": [],
-                    "content": ":",
-                    "createdAt": "{{timestamp}}",
-                    "id": "{{uuid1}}",
-                    "kind": "turn",
-                    "revision": 1,
-                    "updatedAt": "{{timestamp}}"
-                  }
-                ],
-                "pause": {
-                  "entryId": "{{queue-ordinary.body.entryId}}",
-                  "id": "{{uuid2}}",
-                  "kind": "queued-turn-failed",
-                  "pausedAt": "{{timestamp}}"
-                },
-                "recentlyDispatched": [
-                  {
-                    "dispatchedAt": "{{timestamp}}",
-                    "entryId": "{{queue-create.body.entryId}}",
-                    "revision": 1
-                  },
-                  {
-                    "dispatchedAt": "{{timestamp}}",
-                    "entryId": "{{queue-ordinary.body.entryId}}",
-                    "revision": 2
-                  }
-                ],
-                "reorderRevision": 0,
-                "steeringEntryId": null
-              },
-              "serverInstanceId": "{{uuid3}}",
-              "updatedAt": "{{timestamp}}",
-              "version": 11
-            },
-            "success": true
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "GET",
-          "path": "/api/v1/chats/queue?chatId=1000000000000001"
         },
         "status": 200
       },
@@ -882,7 +566,7 @@
                   "createdAt": "{{timestamp}}",
                   "firstMessage": "while [ ! -d release-shell-queue ]; do /bin/sleep 0.05; done",
                   "lastActivity": "{{timestamp}}",
-                  "lastMessage": ": > edit-must-not-run; # �",
+                  "lastMessage": "{{root}}/bin/sh: 0: can't access tty; job control turned off\n",
                   "source": "live",
                   "transcriptViewId": "{{view.body.transcriptViewId}}"
                 }
@@ -1521,38 +1205,6 @@
                   "{{timestamp}}",
                   null,
                   "{\"providerMeta\":null,\"value\":{\"origin\":\"provider\",\"outcome\":\"finished\"}}"
-                ],
-                [
-                  "{{view.body.transcriptViewId}}",
-                  6,
-                  "user-input",
-                  "{{timestamp}}",
-                  "queue-create-input",
-                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"queue-create-input\",\"message\":{\"content\":\": > create-must-not-run; # �\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
-                ],
-                [
-                  "{{view.body.transcriptViewId}}",
-                  7,
-                  "run-ended",
-                  "{{timestamp}}",
-                  null,
-                  "{\"providerMeta\":null,\"value\":{\"error\":{\"code\":\"INVALID_SETTINGS\",\"message\":\"A non-empty, well-formed Unicode shell command without NUL bytes is required.\"},\"origin\":\"core\",\"outcome\":\"failed\"}}"
-                ],
-                [
-                  "{{view.body.transcriptViewId}}",
-                  8,
-                  "user-input",
-                  "{{timestamp}}",
-                  "queue-edit-input",
-                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"queue-edit-input\",\"message\":{\"content\":\": > edit-must-not-run; # �\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
-                ],
-                [
-                  "{{view.body.transcriptViewId}}",
-                  9,
-                  "run-ended",
-                  "{{timestamp}}",
-                  null,
-                  "{\"providerMeta\":null,\"value\":{\"error\":{\"code\":\"INVALID_SETTINGS\",\"message\":\"A non-empty, well-formed Unicode shell command without NUL bytes is required.\"},\"origin\":\"core\",\"outcome\":\"failed\"}}"
                 ]
               ],
               "transcript_views": [
@@ -1755,7 +1407,7 @@
                   "createdAt": "{{timestamp}}",
                   "firstMessage": "while [ ! -d release-shell-queue ]; do /bin/sleep 0.05; done",
                   "lastActivity": "{{timestamp}}",
-                  "lastMessage": ": > edit-must-not-run; # �",
+                  "lastMessage": "{{root}}/bin/sh: 0: can't access tty; job control turned off\n",
                   "source": "live",
                   "transcriptViewId": "{{view.body.transcriptViewId}}"
                 }
@@ -2395,38 +2047,6 @@
                   "{{timestamp}}",
                   null,
                   "{\"providerMeta\":null,\"value\":{\"origin\":\"provider\",\"outcome\":\"finished\"}}"
-                ],
-                [
-                  "{{view.body.transcriptViewId}}",
-                  6,
-                  "user-input",
-                  "{{timestamp}}",
-                  "queue-create-input",
-                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"queue-create-input\",\"message\":{\"content\":\": > create-must-not-run; # �\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
-                ],
-                [
-                  "{{view.body.transcriptViewId}}",
-                  7,
-                  "run-ended",
-                  "{{timestamp}}",
-                  null,
-                  "{\"providerMeta\":null,\"value\":{\"error\":{\"code\":\"INVALID_SETTINGS\",\"message\":\"A non-empty, well-formed Unicode shell command without NUL bytes is required.\"},\"origin\":\"core\",\"outcome\":\"failed\"}}"
-                ],
-                [
-                  "{{view.body.transcriptViewId}}",
-                  8,
-                  "user-input",
-                  "{{timestamp}}",
-                  "queue-edit-input",
-                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"queue-edit-input\",\"message\":{\"content\":\": > edit-must-not-run; # �\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
-                ],
-                [
-                  "{{view.body.transcriptViewId}}",
-                  9,
-                  "run-ended",
-                  "{{timestamp}}",
-                  null,
-                  "{\"providerMeta\":null,\"value\":{\"error\":{\"code\":\"INVALID_SETTINGS\",\"message\":\"A non-empty, well-formed Unicode shell command without NUL bytes is required.\"},\"origin\":\"core\",\"outcome\":\"failed\"}}"
                 ]
               ],
               "transcript_views": [

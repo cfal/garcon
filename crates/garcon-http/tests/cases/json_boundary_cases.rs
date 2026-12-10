@@ -105,8 +105,8 @@ async fn http(body: Body) -> Value {
             json::drop_value(value);
             json!({ "status": 200, "body": wire })
         }
-        Err(JsonBodyError::Malformed(_)) => {
-            let response = malformed_json_response();
+        Err(JsonBodyError::Malformed(error)) => {
+            let response = malformed_json_response(error);
             let body = std::str::from_utf8(response.body().as_deref().unwrap()).unwrap();
             json!({ "status": response.status().as_u16(), "body": body })
         }

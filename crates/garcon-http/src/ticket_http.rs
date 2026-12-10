@@ -4,7 +4,7 @@ use bytes::Bytes;
 use garcon_base::{
     domain_error::as_domain_error,
     errors::{abort_error, is_abort_error},
-    http_body::fetch_header_value,
+    http_body::{MalformedJsonError, fetch_header_value, parse_request_json},
     log::{Logger, create_logger},
     ticket_error::TicketDomainError,
 };
@@ -12,7 +12,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     tickets::{TICKET_LIMITS, Ticket, TicketComment},
 };
-use garcon_js::{json, trim};
+use garcon_js::trim;
 use garcon_stores::tickets::errors::ticket_error;
 use http::{
     HeaderValue, StatusCode,
@@ -146,7 +146,10 @@ pub(super) async fn read_ticket_body(request: &mut HttpRequest) -> Result<Value,
 fn parse_ticket_body(bytes: &[u8]) -> Result<Value, Box<dyn Error>> {
     let text = std::str::from_utf8(bytes).map_err(|_| invalid_json())?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    json::parse_replacing_unpaired_surrogate_values(text, false).map_err(|_| invalid_json())
+    parse_request_json(text).map_err(|error| match error {
+        MalformedJsonError::Syntax => invalid_json(),
+        MalformedJsonError::LoneSurrogate => MalformedJsonError::lone_surrogate_refusal().into(),
+    })
 }
 
 #[cfg(test)]
@@ -155,30 +158,34 @@ mod tests {
     use garcon_contract::ticket_commands::parse_ticket_mutation_payload;
 
     #[test]
-    fn rejects_unpaired_surrogates_at_the_original_ticket_field() {
-        let original_field_order = br#"{"action":"create","input":{"title":"bad \ud800","description":"bad \udfff","project":"fixture"}}"#;
-        let value = parse_ticket_body(original_field_order).unwrap();
-        let error = parse_ticket_mutation_payload(&value).unwrap_err();
-        assert_eq!(error.to_string(), "title must be well-formed Unicode text.");
-        for valid in [
-            br#""\ufffd""#.as_slice(),
-            br#""\ud83d\ude03""#,
-            br#""\\ud800""#,
+    fn refuses_any_lone_surrogate_with_the_shared_refusal() {
+        for body in [
+            br#"{"action":"create","input":{"title":"bad \ud800","project":"fixture"}}"#.as_slice(),
+            br#"{"action":"create","input":{"title":"bad \ud800","title":"real \ufffd","project":"fixture"}}"#,
+            br#"{"action":"create","input":{"title":"real \ufffd","description":"bad \udfff","project":"fixture"}}"#,
         ] {
-            assert!(parse_ticket_body(valid).unwrap().is_string());
+            let error = parse_ticket_body(body).unwrap_err();
+            let error = as_domain_error(error.as_ref()).unwrap();
+            assert_eq!(
+                (error.code, error.status, error.message.as_str()),
+                (
+                    ErrorCode::VALIDATION_FAILED,
+                    400,
+                    "Request body is not well-formed Unicode."
+                )
+            );
         }
-    }
-
-    #[test]
-    fn preserves_genuine_replacement_characters_and_the_final_duplicate() {
-        let title = br#"{"action":"create","input":{"title":"bad \ud800","title":"real \ufffd","project":"fixture"}}"#;
-        let body = parse_ticket_body(title).unwrap();
+        let body = parse_ticket_body(
+            br#"{"action":"create","input":{"title":"real \ufffd \ud83d\ude03 \\ud800","project":"fixture"}}"#,
+        )
+        .unwrap();
         assert!(parse_ticket_mutation_payload(&body).is_ok());
-        assert_eq!(body["input"]["title"], "real \u{fffd}");
-        let mixed = br#"{"action":"create","input":{"title":"real \ufffd","description":"bad \udfff","project":"fixture"}}"#;
-        let body = parse_ticket_body(mixed).unwrap();
-        let error = parse_ticket_mutation_payload(&body).unwrap_err();
-        assert_eq!(error.to_string(), "body must be well-formed Unicode text.");
+        assert_eq!(body["input"]["title"], "real \u{fffd} \u{1f603} \\ud800");
+        let error = parse_ticket_body(b"{").unwrap_err();
+        assert_eq!(
+            as_domain_error(error.as_ref()).unwrap().code,
+            ErrorCode::TICKET_VALIDATION_FAILED
+        );
     }
 
     #[test]

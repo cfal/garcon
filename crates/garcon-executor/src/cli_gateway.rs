@@ -10,7 +10,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use garcon_base::domain_error::{DomainError, as_domain_error};
 use garcon_base::executor_disconnect::ExecutorSessionLostError;
-use garcon_base::http_body::fetch_header_value;
+use garcon_base::http_body::{MalformedJsonError, fetch_header_value, parse_request_json};
 use garcon_base::http_error::{json_error, status_code};
 use garcon_base::log::{Logger, create_logger};
 use garcon_base::panic_containment::{contain_future, contain_sync, test_fault};
@@ -42,7 +42,6 @@ use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use serde::Serialize;
-use serde_json::value::RawValue;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::sync::Notify;
 use tokio::task::{JoinHandle, JoinSet};
@@ -227,7 +226,7 @@ impl Gateway {
                 return Ok(response);
             }
         };
-        let (envelope, raw_request) = request_envelope(&expected, route, &url, body)?;
+        let envelope = request_envelope(&expected, route, &url, body)?;
         let call = parse_controller_cli_request(&envelope).map_err(shared_error)?;
         let policy = cli_policy(call.http.operation, &call.http.body);
         let _lease = self.admit(policy.pool, lane)?;
@@ -241,13 +240,9 @@ impl Gateway {
             ));
         }
         let options = rpc_options(abort, timeout);
-        let result = match raw_request {
-            Some(raw_request) => rpc.call_controller_cli_raw(raw_request, options).await,
-            None => {
-                rpc.call("", method::CONTROLLER_CLI_REQUEST, envelope, options)
-                    .await
-            }
-        }?;
+        let result = rpc
+            .call("", method::CONTROLLER_CLI_REQUEST, envelope, options)
+            .await?;
         let result = result.ok_or_else(unconfirmed)?;
         let result = parse_cli_http_response(&result).map_err(shared_error)?;
         let status = StatusCode::from_u16(result.status).map_err(shared_error)?;
@@ -299,15 +294,12 @@ struct HttpCall {
 }
 
 #[derive(Serialize)]
-#[serde(untagged)]
-enum CliBody {
-    Parsed(Opaque),
-    Raw(Box<RawValue>),
-}
+#[serde(transparent)]
+struct CliBody(Opaque);
 
 impl CliBody {
     fn empty() -> Self {
-        Self::Parsed(Opaque::from_value(serde_json::Value::Null))
+        Self(Opaque::from_value(serde_json::Value::Null))
     }
 }
 
@@ -316,8 +308,7 @@ fn request_envelope(
     route: CliRoute,
     url: &Url,
     body: CliBody,
-) -> GatewayResult<(Opaque, Option<Box<RawValue>>)> {
-    let preserve_raw = matches!(body, CliBody::Raw(_));
+) -> GatewayResult<Opaque> {
     let value = Envelope {
         expected_server_instance_id: expected,
         http: HttpCall {
@@ -330,12 +321,7 @@ fn request_envelope(
         },
     };
     let text = json::to_string(&value).map_err(shared_error)?;
-    let parsed = json::from_str_in_transcript_envelope(&text).map_err(shared_error)?;
-    let raw = preserve_raw
-        .then(|| RawValue::from_string(text))
-        .transpose()
-        .map_err(shared_error)?;
-    Ok((parsed, raw))
+    json::from_str_in_transcript_envelope(&text).map_err(shared_error)
 }
 
 fn rpc_options(abort: &CancellationToken, timeout: Option<u64>) -> RpcCallOptions {
@@ -413,15 +399,12 @@ async fn read_body(request: Request<Incoming>, lane: RpcLane) -> GatewayResult<C
         ));
     }
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-    let malformed = || reject(ErrorCode::VALIDATION_FAILED, "Malformed JSON", 400, false);
-    let parsed = json::from_slice(bytes).map_err(|_| malformed())?;
-    if json::contains_unpaired_surrogate_escape(bytes) {
-        let text = String::from_utf8(bytes.to_vec()).map_err(|_| malformed())?;
-        let raw = RawValue::from_string(text).map_err(|_| malformed())?;
-        Ok(CliBody::Raw(raw))
-    } else {
-        Ok(CliBody::Parsed(parsed))
-    }
+    let refuse = |error: MalformedJsonError| {
+        reject(ErrorCode::VALIDATION_FAILED, error.message(), 400, false)
+    };
+    let text = std::str::from_utf8(bytes).map_err(|_| refuse(MalformedJsonError::Syntax))?;
+    let parsed = parse_request_json(text).map_err(refuse)?;
+    Ok(CliBody(Opaque::from_value(parsed)))
 }
 
 fn reject(code: ErrorCode, message: &'static str, status: u16, retryable: bool) -> SessionError {

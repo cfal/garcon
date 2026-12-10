@@ -7,8 +7,8 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A non-empty, well-formed Unicode shell command without NUL bytes is required.",
-            "errorCode": "INVALID_SETTINGS",
+            "error": "Request body is not well-formed Unicode.",
+            "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
           }
@@ -23,7 +23,7 @@
           "method": "POST",
           "path": "/api/v1/chats/start"
         },
-        "status": 422
+        "status": 400
       },
       "noise": []
     },
@@ -278,46 +278,6 @@
               "retiredPreambleIds": [],
               "revision": 1,
               "version": 2
-            }
-          },
-          "workspace/project-settings.json": {
-            "kind": "json",
-            "mode": "0600",
-            "value": {
-              "archivedChatIds": [],
-              "chatFolders": [],
-              "chatNames": {},
-              "executionDefaults": {
-                "byAgent": {},
-                "global": {
-                  "agentSettingsById": {},
-                  "permissionMode": "default",
-                  "thinkingMode": "none"
-                }
-              },
-              "features": {
-                "agentCommands": {
-                  "chatIdDiscovery": true,
-                  "enabled": true,
-                  "resumeAgent": true,
-                  "schedule": true,
-                  "sendMessage": true,
-                  "startAgent": true,
-                  "tickets": true
-                },
-                "transcriptSearch": {
-                  "enabled": false
-                }
-              },
-              "normalChatIds": [],
-              "paths": {
-                "recentProjectPaths": []
-              },
-              "pinnedChatIds": [],
-              "recentAgentSettings": [],
-              "remoteSettingsVersion": 0,
-              "savedChatSearches": [],
-              "ui": {}
             }
           },
           "workspace/pull-request-reviews.sqlite": {

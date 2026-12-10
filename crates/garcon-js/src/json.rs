@@ -579,6 +579,40 @@ pub fn parse_transcript_envelope(text: &str) -> Result<Value, serde_json::Error>
     from_str_in_transcript_envelope::<Opaque>(text).map(Opaque::into_value)
 }
 
+#[derive(Debug)]
+pub enum WellFormedJsonError {
+    Syntax(serde_json::Error),
+    LoneSurrogate,
+}
+
+impl std::fmt::Display for WellFormedJsonError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Syntax(error) => error.fmt(formatter),
+            Self::LoneSurrogate => formatter.write_str("JSON text holds a lone surrogate escape"),
+        }
+    }
+}
+
+impl std::error::Error for WellFormedJsonError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Syntax(error) => Some(error),
+            Self::LoneSurrogate => None,
+        }
+    }
+}
+
+pub fn parse_well_formed(text: &str) -> Result<Value, WellFormedJsonError> {
+    let bytes = replace_lone_surrogates(text.as_bytes(), SurrogateReplacement::Escape(b"\\uFFFD"));
+    let value =
+        deserialize::<Opaque>(&bytes, MAX_JSON_DEPTH).map_err(WellFormedJsonError::Syntax)?;
+    if matches!(bytes, Cow::Owned(_)) {
+        return Err(WellFormedJsonError::LoneSurrogate);
+    }
+    Ok(value.into_value())
+}
+
 pub fn parse_replacing_unpaired_surrogate_values(
     text: &str,
     replacement: bool,
@@ -1160,6 +1194,31 @@ mod tests {
             SurrogateReplacement::Escape(b"\\uFFFD"),
         );
         assert!(matches!(untouched, Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn well_formed_parsing_refuses_any_lone_surrogate_and_reports_syntax_first() {
+        let lone = |text: &str| {
+            matches!(
+                parse_well_formed(text),
+                Err(WellFormedJsonError::LoneSurrogate)
+            )
+        };
+        assert!(lone(r#"{"a":"x\ud800y"}"#));
+        assert!(lone(r#"{"\udc00":1}"#));
+        assert!(lone(r#"{"a":"first","a":"\ud83dx"}"#));
+        assert!(lone(r#"[{"deep":["\uDFFF"]}]"#));
+        assert_eq!(
+            parse_well_formed(r#"{"a":"😀 \\ud800 �"}"#).unwrap(),
+            json!({ "a": "\u{1F600} \\ud800 \u{FFFD}" })
+        );
+        assert_eq!(parse_well_formed("[1.0]").unwrap(), json!([1.0]));
+        for text in [r#"{"a":"\ud800","#, r#"[\ud800]"#, ""] {
+            assert!(
+                matches!(parse_well_formed(text), Err(WellFormedJsonError::Syntax(_))),
+                "{text}"
+            );
+        }
     }
 
     #[test]

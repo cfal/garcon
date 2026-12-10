@@ -1,6 +1,6 @@
 {
   "name": "shell-fork-run-surrogate",
-  "description": "A provider-neutral fork of a Shell chat must not execute an ill-formed command. A genuine replacement character still runs.",
+  "description": "A fork-run whose command holds a lone surrogate is refused before admission. A genuine replacement character still runs.",
   "server": {
     "files": {
       "workspace/workspace-version.json": "{\"version\":10}",
@@ -13,7 +13,6 @@
     {"name":"release-source","http":{"method":"POST","path":"/api/v1/files/directories?path={{projectDir}}","json":{"name":"release-shell-seed"}}},
     {"name":"source-settled","http":{"method":"GET","path":"/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{seed-source.body.turnId}}","waitForTurnReceipt":true}},
     {"name":"refuse-fork","http":{"method":"POST","path":"/api/v1/chats/fork-run","headers":{"Content-Type":"application/json"},"body":"{\"sourceChatId\":\"1000000000000001\",\"chatId\":\"1000000000000002\",\"clientRequestId\":\"shell-refuse-fork\",\"clientMessageId\":\"shell-refuse-input\",\"allowHandoffFork\":true,\"command\":\": > fork-must-not-run; # \\ud800\"}"}},
-    {"name":"refused-settled","http":{"method":"GET","path":"/api/v1/chats/turn-receipt?chatId=1000000000000002&turnId={{refuse-fork.body.turnId}}","waitForTurnReceipt":true}},
     {"name":"no-refused-effect","http":{"method":"GET","path":"/api/v1/files/revision?projectPath={{projectDir}}&path=fork-must-not-run"}},
     {"name":"refused-details","http":{"method":"GET","path":"/api/v1/chats/details?chatId=1000000000000002"}},
     {"name":"run-replacement","http":{"method":"POST","path":"/api/v1/chats/fork-run","json":{"sourceChatId":"1000000000000001","chatId":"1000000000000003","clientRequestId":"shell-replacement-fork","clientMessageId":"shell-replacement-input","allowHandoffFork":true,"command":"printf '%s' '\ufffd' > fork-replacement"}}},

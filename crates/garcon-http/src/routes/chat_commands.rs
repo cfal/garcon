@@ -2,7 +2,6 @@ use std::{error::Error, rc::Rc};
 
 use garcon_base::{
     domain_error::DomainError,
-    http_body::MalformedJsonError,
     http_error::{json_error, status_code},
 };
 use garcon_chats::{chat_list_projector::ProjectedChatListEntry, store::ChatRegistry};
@@ -41,7 +40,7 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{HttpRouteContext, Route, RouteResult},
-    json_route::{json_response, read_json_body, read_json_body_with, unknown_error_response},
+    json_route::{json_response, read_json_body, unknown_error_response},
 };
 
 mod attachments;
@@ -62,76 +61,6 @@ pub use settings::create_chat_settings_routes;
 pub use start::create_chat_start_routes;
 pub use steer::create_chat_steer_routes;
 
-fn parse_launch_body(text: &str) -> Result<(Value, Option<String>), MalformedJsonError> {
-    parse_command_source(text, "command")
-}
-
-fn parse_command_source(
-    text: &str,
-    field: &str,
-) -> Result<(Value, Option<String>), MalformedJsonError> {
-    if text.is_empty() {
-        return Ok((Value::Object(Default::default()), None));
-    }
-    let (body, [command]) =
-        garcon_js::json::parse_with_unpaired_surrogate_sources(text, [&[field]])
-            .map_err(|_| MalformedJsonError)?;
-    let command = if field == "content" {
-        command
-            .map(|token| {
-                garcon_js::json::map_json_string_chunks(token, |chunk, _| Ok(chunk.into()))
-            })
-            .transpose()
-            .map_err(|_| MalformedJsonError)?
-    } else {
-        command.map(str::to_owned)
-    };
-    Ok((body, command))
-}
-
-#[cfg(test)]
-#[test]
-fn preserves_only_the_effective_ill_formed_launch_command_token() {
-    let (body, raw) = parse_launch_body(
-        r#"{"command":"first","co\u006dmand":"literal \\ud800; \udC01 \ud83d\ude03 \ufffd"}"#,
-    )
-    .unwrap();
-    assert_eq!(
-        body["command"],
-        "literal \\ud800; \u{fffd} \u{1f603} \u{fffd}"
-    );
-    assert_eq!(
-        raw.as_deref(),
-        Some(r#""literal \\ud800; \udC01 \ud83d\ude03 \ufffd""#)
-    );
-    for text in [
-        r#"{"command":"\ud800","command":"\ufffd","ignored":"\udc00"}"#,
-        r#"{"command":"\ufffd","nested":{"command":"\ud800"}}"#,
-        r#"{"command":"\ud83d\ude03 \\ud800"}"#,
-    ] {
-        assert!(parse_launch_body(text).unwrap().1.is_none(), "{text}");
-    }
-    assert!(parse_launch_body(r#"{"command":"\ud800",}"#).is_err());
-}
-
-#[cfg(test)]
-#[test]
-fn queue_surrogate_source_keeps_code_units_and_normalizes_equivalent_escapes() {
-    let (body, raw) = parse_command_source(
-        r#"{"content":"first","co\u006etent":"\u0061 \uD800 \ufffd"}"#,
-        "content",
-    )
-    .unwrap();
-    assert_eq!(body["content"], "a \u{fffd} \u{fffd}");
-    assert_eq!(raw, Some(format!(r#""a \ud800 {}""#, '\u{fffd}')));
-    assert!(
-        parse_command_source(r#"{"content":"\ufffd","ignored":"\ud800"}"#, "content")
-            .unwrap()
-            .1
-            .is_none()
-    );
-}
-
 pub fn create_chat_queue_routes(
     registry: Rc<ChatRegistry>,
     queries: Rc<dyn ChatExecutionQueries>,
@@ -144,15 +73,11 @@ pub fn create_chat_queue_routes(
     });
     let write = |command| {
         let commands = commands.clone();
-        queue_write_route(async move |body, raw_content| {
-            write_queue(&commands, command, body, raw_content).await
-        })
+        queue_write_route(async move |body| write_queue(&commands, command, body).await)
     };
     let create = {
         let commands = commands.clone();
-        queue_entry_create_route(async move |input, raw_content| {
-            commands.create(input, raw_content).await
-        })
+        queue_entry_create_route(async move |input| commands.create(input, None).await)
     };
     RouteMap::from([
         ("/api/v1/chats/queue".into(), [(Method::GET, read)].into()),
@@ -184,19 +109,16 @@ pub fn create_chat_queue_routes(
     ])
 }
 
-fn queue_write_route(
-    write: impl AsyncFn(&Value, Option<String>) -> RouteResult + 'static,
-) -> Route {
+fn queue_write_route(write: impl AsyncFn(&Value) -> RouteResult + 'static) -> Route {
     let write = Rc::new(write);
     Route::new(Default::default(), move |request, _, context| {
         let write = write.clone();
         async move {
-            let (body, raw_content) =
-                read_json_body_with(request, |text| parse_command_source(text, "content")).await?;
+            let body = read_json_body(request).await?;
             if let Err(error) = context.assert_current() {
                 return command_error(&error);
             }
-            write(&body, raw_content)
+            write(&body)
                 .await
                 .or_else(|error| queue_error(error.as_ref()))
         }
@@ -205,19 +127,13 @@ fn queue_write_route(
 }
 
 fn queue_entry_create_route(
-    create: impl AsyncFn(
-        QueueEntryCreateCommandRequest,
-        Option<String>,
-    ) -> ExecutionOperationResult<QueueEntryResponse>
+    create: impl AsyncFn(QueueEntryCreateCommandRequest) -> ExecutionOperationResult<QueueEntryResponse>
     + 'static,
 ) -> Route {
-    queue_write_route(async move |body, raw_content| {
+    queue_write_route(async move |body| {
         let mut input = parse_queue_entry_create_command_request(body).map_err(validation)?;
         validate_attachments(&mut input.images)?;
-        Ok(json_response(
-            StatusCode::ACCEPTED,
-            &create(input, raw_content).await?,
-        )?)
+        Ok(json_response(StatusCode::ACCEPTED, &create(input).await?)?)
     })
 }
 
@@ -282,7 +198,6 @@ async fn write_queue(
     commands: &Rc<QueueCommands>,
     command: QueueCommand,
     body: &Value,
-    raw_content: Option<String>,
 ) -> RouteResult {
     use QueueCommand::*;
     match command {
@@ -290,7 +205,7 @@ async fn write_queue(
             let input = parse_queue_entry_replace_command_request(body).map_err(validation)?;
             Ok(json_response(
                 StatusCode::OK,
-                &commands.replace(input, raw_content).await?,
+                &commands.replace(input, None).await?,
             )?)
         }
         Delete => {
@@ -348,25 +263,14 @@ pub fn create_chat_run_routes(
         async move {
             url.set_path(request.uri().path());
             let (parts, mut body) = request.into_parts();
-            let (value, raw_command) =
-                read_json_body_with(Request::from_parts(parts, &mut body), parse_launch_body)
-                    .await?;
+            let value = read_json_body(Request::from_parts(parts, &mut body)).await?;
             let result = async {
                 let mut input = parse_agent_run_command_request(&value).map_err(validation)?;
                 validate_attachments(&mut input.images)?;
                 if input.handoff.is_some() {
                     body.disable_idle_timeout();
                 }
-                run_chat(
-                    &registry,
-                    &commands,
-                    &handoffs,
-                    &url,
-                    input,
-                    raw_command,
-                    context,
-                )
-                .await
+                run_chat(&registry, &commands, &handoffs, &url, input, context).await
             }
             .await;
             match result {
@@ -385,13 +289,12 @@ async fn run_chat(
     handoffs: &Rc<HandoffCommands>,
     url: &Url,
     input: AgentRunCommandRequest,
-    raw_command: Option<String>,
     context: HttpRouteContext,
 ) -> RouteResult {
     let chat_id = input.chat_id.clone();
     let result = if input.handoff.is_some() {
         context.assert_current()?;
-        handoffs.submit_run(input, raw_command).await?
+        handoffs.submit_run(input, None).await?
     } else {
         commands
             .support
@@ -400,7 +303,7 @@ async fn run_chat(
                 move |deadline| async move {
                     context.assert_current()?;
                     commands
-                        .submit_direct_run_locked(input, raw_command, deadline)
+                        .submit_direct_run_locked(input, None, deadline)
                         .await
                 }
             })

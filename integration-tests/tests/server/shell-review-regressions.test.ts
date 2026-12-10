@@ -152,8 +152,7 @@ for (const executionBackend of [selectedExecutionBackend()]) {
 
       const malformedId = fixture.newChatId();
       expect(await rejectionOf(start(JSON.parse('"touch must-not-execute; # \\ud800"'), malformedId)))
-        .toMatchObject({ status: 422, body: { errorCode: 'INVALID_SETTINGS', retryable: false } });
-      expect((await client.waitForTurnTerminal(malformedId)).type).toBe('agent-run-failed');
+        .toMatchObject({ status: 400, body: { errorCode: 'VALIDATION_FAILED', retryable: false } });
       expect((await client.listChats()).sessions.some(chat => chat.id === malformedId)).toBe(false);
       expect(await Bun.file(join(fixture.executionDirs.project, 'must-not-execute')).exists()).toBe(false);
     }, { executionBackend });

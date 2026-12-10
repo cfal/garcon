@@ -1,8 +1,18 @@
 {
   "name": "auth-surrogate-register",
-  "description": "An overwritten ill-formed username does not poison the final well-formed username during registration.",
+  "description": "A registration body that holds a lone surrogate, even in an overwritten duplicate username, is refused before any account is written; a well-formed username with a genuine replacement character registers and signs in.",
   "server": { "account": "none" },
   "steps": [
+    {
+      "name": "refuse-overwritten-lone-surrogate",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/auth/register",
+        "auth": "none",
+        "headers": { "Content-Type": "application/json" },
+        "body": "{\"username\":\"bad\\ud800\",\"username\":\"registered\\ufffd\",\"password\":\"fixture-password\"}"
+      }
+    },
     {
       "name": "register-final-replacement-character",
       "http": {
@@ -10,7 +20,7 @@
         "path": "/api/v1/auth/register",
         "auth": "none",
         "headers": { "Content-Type": "application/json" },
-        "body": "{\"username\":\"bad\\ud800\",\"username\":\"registered\\ufffd\",\"password\":\"fixture-password\"}"
+        "body": "{\"username\":\"registered\\ufffd\",\"password\":\"fixture-password\"}"
       }
     },
     {

@@ -196,8 +196,8 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Username must contain 1-64 characters on one line without controls.",
-            "errorCode": "AUTH_VALIDATION_FAILED",
+            "error": "Request body is not well-formed Unicode.",
+            "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
           }

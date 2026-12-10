@@ -74,7 +74,7 @@ fn typed_errors_preserve_their_code_or_original_class_name() {
         (&terminal, "terminal-not-found", true),
         (&runtime, "ServerRuntimeContractError", false),
         (&chat, "InvalidChatIdError", false),
-        (&MalformedJsonError, "MalformedJsonError", false),
+        (&MalformedJsonError::Syntax, "MalformedJsonError", false),
         (&LockAborted, "AbortError", false),
     ] {
         let input = ErrorInput::Error(error);

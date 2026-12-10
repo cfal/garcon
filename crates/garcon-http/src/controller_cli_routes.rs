@@ -268,7 +268,7 @@ mod tests {
                     ("tag".to_owned(), "+".to_owned())
                 ]
             );
-            Err(MalformedJsonError.into())
+            Err(MalformedJsonError::Syntax.into())
         });
         let router = HttpControllerCliRoutes::new(&RouteMap::from([
             (
@@ -327,7 +327,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ticket_routes_keep_delegated_attribution_and_reject_raw_surrogates() {
+    async fn ticket_routes_keep_attribution_and_refuse_lone_surrogates_like_the_gateway() {
         tokio::task::LocalSet::new().run_until(async {
         let workspace = tempfile::tempdir().unwrap();
         let tickets = Rc::new(initialize_tickets(
@@ -385,7 +385,14 @@ mod tests {
                 );
                 assert_eq!(object["ticket"]["title"], "real \u{fffd}");
             } else {
-                assert_eq!(object["error"], "title must be well-formed Unicode text.");
+                let refusal = garcon_base::http_error::json_error(
+                    MalformedJsonError::LoneSurrogate.message(),
+                    StatusCode::BAD_REQUEST,
+                    None,
+                    None,
+                    None,
+                );
+                assert_eq!(object, json::from_slice::<Value>(refusal.body()).unwrap());
             }
         }
         tickets.close().await;

@@ -339,9 +339,10 @@ pub(crate) async fn invoke_raw_route(
         {
             Ok(shutting_down().map(RouteBody::Buffered))
         }
-        Err(error) if error.is::<MalformedJsonError>() => {
-            Ok(malformed_json_response().map(RouteBody::Buffered))
-        }
+        Err(error) => match error.downcast_ref::<MalformedJsonError>() {
+            Some(malformed) => Ok(malformed_json_response(*malformed).map(RouteBody::Buffered)),
+            None => Err(error),
+        },
         reply => reply,
     }
 }
@@ -392,8 +393,8 @@ pub fn shutting_down() -> RouteResponse {
     )
 }
 
-pub fn malformed_json_response() -> RouteResponse {
-    route_error("Malformed JSON", StatusCode::BAD_REQUEST, None, None)
+pub fn malformed_json_response(error: MalformedJsonError) -> RouteResponse {
+    route_error(error.message(), StatusCode::BAD_REQUEST, None, None)
 }
 
 pub(crate) fn route_error(
