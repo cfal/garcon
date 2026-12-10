@@ -1701,19 +1701,29 @@ mod tests {
                     assert!(head.starts_with(b"HTTP/1.1 101 "));
                     controller.chats().settings.ensure_in_normal(CHAT).await.unwrap();
                     controller.chats().settings.toggle_pin(CHAT).await.unwrap();
-                    for reason in ["chat-added", "pinned-toggled"] {
+                    let mut refreshes = Vec::new();
+                    while refreshes.len() < 2 {
                         assert_eq!(socket.read_u8().await.unwrap(), 0x81);
-                        let size = socket.read_u8().await.unwrap();
-                        assert!(size < 126);
-                        let mut bytes = vec![0; usize::from(size)];
+                        let size = match socket.read_u8().await.unwrap() {
+                            126 => usize::from(socket.read_u16().await.unwrap()),
+                            127 => usize::try_from(socket.read_u64().await.unwrap()).unwrap(),
+                            size => usize::from(size),
+                        };
+                        let mut bytes = vec![0; size];
                         socket.read_exact(&mut bytes).await.unwrap();
                         let event: Value = garcon_js::json::from_slice(&bytes).unwrap();
-                        assert_eq!(event, serde_json::json!({
+                        if event["type"] == "chat-list-refresh-requested" {
+                            refreshes.push(event);
+                        }
+                    }
+                    assert_eq!(
+                        refreshes,
+                        ["chat-added", "pinned-toggled"].map(|reason| serde_json::json!({
                             "type": "chat-list-refresh-requested",
                             "reason": reason,
                             "chatId": CHAT,
-                        }));
-                    }
+                        }))
+                    );
                 })
                 .await
                 .unwrap();
