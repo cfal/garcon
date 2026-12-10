@@ -8,6 +8,7 @@ use garcon_base::{
     domain_error::{DomainError, as_domain_error},
     event_loop_stalls::ActivityTracker,
     log::create_logger,
+    subscription::Subscription,
 };
 use garcon_cases::{CaseError, replay, text};
 use garcon_contract::{
@@ -655,4 +656,97 @@ async fn reverse_cli_dispatch_checks_initialization_grant_revocation_and_quiesce
         ))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn listeners_may_query_and_mutate_the_manager_while_it_announces_a_change() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, manager, remote) = fixture().await;
+            let weak = Rc::downgrade(&manager);
+            let own_seen = Rc::new(RefCell::new(Vec::new()));
+            let sibling_seen = Rc::new(RefCell::new(Vec::new()));
+            let changes_seen = Rc::new(RefCell::new(Vec::new()));
+            let nested_changes = Rc::new(Cell::new(0));
+            let nested = Rc::new(RefCell::new(None::<Subscription>));
+            let added = Rc::new(RefCell::new(Vec::new()));
+            let own = Rc::new(RefCell::new(None));
+            own.replace(Some(manager.on_availability_changed(Rc::new({
+                let (weak, own_seen, changes_seen) =
+                    (weak.clone(), own_seen.clone(), changes_seen.clone());
+                let (nested_changes, nested, added, own) = (
+                    nested_changes.clone(),
+                    nested.clone(),
+                    added.clone(),
+                    own.clone(),
+                );
+                move |id, availability| {
+                    let manager = weak.upgrade().unwrap();
+                    own_seen.borrow_mut().push((
+                        availability,
+                        manager.is_ready(id),
+                        manager.list()[1].availability,
+                    ));
+                    added.borrow_mut().push(manager.on_changed(Rc::new({
+                        let (weak, changes_seen) = (weak.clone(), changes_seen.clone());
+                        let (nested_changes, nested) = (nested_changes.clone(), nested.clone());
+                        move || {
+                            let manager = weak.upgrade().unwrap();
+                            changes_seen
+                                .borrow_mut()
+                                .push(manager.list()[1].availability);
+                            let held = nested.borrow_mut().take();
+                            if held.is_none() {
+                                nested.replace(Some(manager.on_changed(Rc::new({
+                                    let nested_changes = nested_changes.clone();
+                                    move || nested_changes.set(nested_changes.get() + 1)
+                                }))));
+                            }
+                        }
+                    })));
+                    manager.set_guards(ExecutorConfigGuards::default());
+                    drop(own.borrow_mut().take());
+                }
+            }))));
+            let _sibling = manager.on_availability_changed(Rc::new({
+                let sibling_seen = sibling_seen.clone();
+                move |id, availability| {
+                    sibling_seen
+                        .borrow_mut()
+                        .push((id.to_owned(), availability))
+                }
+            }));
+
+            remote.set_availability(ExecutorAvailability::Ready);
+            yield_now().await;
+            remote.set_availability(ExecutorAvailability::Offline);
+
+            assert_eq!(
+                *own_seen.borrow(),
+                [(
+                    ExecutorAvailability::Ready,
+                    true,
+                    ExecutorSnapshotAvailability::Ready
+                )]
+            );
+            assert_eq!(
+                *sibling_seen.borrow(),
+                [
+                    (ID.to_owned(), ExecutorAvailability::Ready),
+                    (ID.to_owned(), ExecutorAvailability::Offline)
+                ]
+            );
+            assert_eq!(
+                *changes_seen.borrow(),
+                [
+                    ExecutorSnapshotAvailability::Ready,
+                    ExecutorSnapshotAvailability::Offline
+                ]
+            );
+            assert_eq!(nested_changes.get(), 1);
+            assert!(!manager.is_ready(ID));
+            added.borrow_mut().clear();
+            manager.dispose().await.unwrap();
+        })
+        .await;
 }

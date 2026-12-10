@@ -3374,3 +3374,80 @@ async fn an_unpolled_control_run_release_still_releases_the_reservation() {
         "the backstop releases the reservation when its task never runs"
     );
 }
+
+#[tokio::test]
+async fn an_idle_listener_may_query_and_reserve_the_chat_it_was_told_about() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, _ports) = fixture("reentrant-idle");
+            let weak = Rc::downgrade(&execution);
+            let started = Rc::new(RefCell::new(Vec::new()));
+            let _started = execution.on_turn_started({
+                let (weak, started) = (weak.clone(), started.clone());
+                move |chat, run| {
+                    let owns = weak.upgrade().unwrap().owns_execution(chat);
+                    started
+                        .borrow_mut()
+                        .push((chat.to_owned(), run.to_owned(), owns));
+                    Ok(())
+                }
+            });
+            let first_calls = Rc::new(Cell::new(0));
+            let sibling_calls = Rc::new(Cell::new(0));
+            let added_calls = Rc::new(Cell::new(0));
+            let reserved = Rc::new(RefCell::new(None));
+            let added = Rc::new(RefCell::new(None));
+            let first = Rc::new(RefCell::new(None));
+            first.replace(Some(execution.on_chat_idle({
+                let (first_calls, added_calls) = (first_calls.clone(), added_calls.clone());
+                let (reserved, added, first) = (reserved.clone(), added.clone(), first.clone());
+                move |chat| {
+                    first_calls.set(first_calls.get() + 1);
+                    let execution = weak.upgrade().unwrap();
+                    assert!(!execution.owns_execution(chat));
+                    let reservation =
+                        execution.reserve_direct_turn(chat, &identity("reentrant"))?;
+                    reserved.replace(Some(reservation));
+                    added.replace(Some(execution.on_chat_idle({
+                        let added_calls = added_calls.clone();
+                        move |_| {
+                            added_calls.set(added_calls.get() + 1);
+                            Ok(())
+                        }
+                    })));
+                    drop(first.borrow_mut().take());
+                    Ok(())
+                }
+            })));
+            let _sibling = execution.on_chat_idle({
+                let sibling_calls = sibling_calls.clone();
+                move |_| {
+                    sibling_calls.set(sibling_calls.get() + 1);
+                    Ok(())
+                }
+            });
+
+            execution.check_chat_idle(CHAT).await.unwrap();
+
+            assert!(execution.owns_execution(CHAT));
+            assert_eq!(
+                *started.borrow(),
+                [(CHAT.to_owned(), "reentrant".to_owned(), true)]
+            );
+            assert_eq!(
+                (first_calls.get(), sibling_calls.get(), added_calls.get()),
+                (1, 1, 0)
+            );
+
+            let reservation = reserved.take().unwrap();
+            execution.release_direct_turn(&reservation).await.unwrap();
+            assert!(!execution.owns_execution(CHAT));
+            execution.check_chat_idle(CHAT).await.unwrap();
+
+            assert_eq!(
+                (first_calls.get(), sibling_calls.get(), added_calls.get()),
+                (1, 2, 1)
+            );
+        })
+        .await;
+}
