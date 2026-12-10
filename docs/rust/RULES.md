@@ -11,6 +11,7 @@ to maintain a second implementation or to keep unobservable JS quirks.
 
 - Preserve observable behavior in refactors, including validation order:
   when input is invalid in two ways, the first error is part of the contract.
+  Request bodies are the exception (see [JSON](#json)).
 - Review intentional behavior changes explicitly. Update the contract and
   native tests together.
 
@@ -106,9 +107,34 @@ to maintain a second implementation or to keep unobservable JS quirks.
   `#[serde(skip_serializing_if = "Option::is_none")]`. A property it sets to
   `null` is `null`. Where the original distinguishes the two on input, keep
   both states; do not collapse them into one `Option`.
-- A parser of untrusted input takes `&serde_json::Value` and validates as the
-  original does, in the same order. Do not replace it with a derived
-  `Deserialize`, which reports different errors and accepts different input.
+- An HTTP request body is a derived `Deserialize` type built from validated
+  newtypes (such as `NonEmptyTrimmedString`, `SafeId` and
+  `garcon_js::OptionalNullable`), read through the one reader,
+  `read_json_request` in `garcon-http/src/json_route.rs`. It reads
+  well-formed JSON only, keeps the last of duplicate keys, ignores unknown
+  fields unless the type denies them, and reads every value through an
+  entry point that names the one JSON kind it accepts: a struct or map an
+  object, a sequence or tuple an array, an integer or float a number, a
+  string or character a string, a boolean a boolean, a unit null, an enum a
+  string or a one-key object. `deserialize_any` refuses every value, so raw
+  JSON in a request is a `RequestJson`, never a `serde_json::Value`, and a
+  type that needs a self-describing value (`serde_json::Value`, an
+  internally tagged or untagged enum, a flattened field) is refused on every
+  input and fails its route's tests. An adjacently tagged enum is read
+  directly when its tag comes first and refused when its content does, so a
+  request type does not use one; express a tagged request as a struct with
+  an explicit kind field and a `TryFrom`. `json_route/request_value/tests.rs`
+  pins the kinds each entry point accepts. A refused body answers 400 with
+  the route family's error code, a named constant in its contract module. The status and the code are the
+  contract; the message names the field path (declared field names and
+  array indexes, never a map key) and the expected type, but its wording and
+  which of several errors is reported first are not. A message never
+  contains a value from the request, so a validator's own error does not
+  quote what it refused. A rule spanning fields is a `TryFrom` or
+  `deserialize_with` on the type.
+- Other untrusted input that may hold older shapes (files on disk, provider
+  wire formats) is read from `&serde_json::Value` and validated as the
+  original does, in the same order.
 - Numbers: a JavaScript `number` is an `f64`. A value the original checks
   with `Number.isSafeInteger` (or a narrower range) is the Rust integer type
   that covers the range. A value it checks only with `Number.isInteger` is a

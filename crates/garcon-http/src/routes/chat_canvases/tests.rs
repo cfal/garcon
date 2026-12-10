@@ -1,7 +1,7 @@
 use garcon_base::json_file_store::testing::fail_directory_sync;
 use garcon_js::ManualClock;
 use http::{Request, header::CONTENT_TYPE};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::{fs, task::LocalSet};
 use url::Url;
 
@@ -20,11 +20,16 @@ async fn request(
     method: &Method,
     payload: &Value,
 ) -> (StatusCode, Value) {
+    request_text(routes, method, &serde_json::to_string(payload).unwrap()).await
+}
+
+async fn request_text(
+    routes: &RouteMap<Route>,
+    method: &Method,
+    text: &str,
+) -> (StatusCode, Value) {
     let url = Url::parse(&format!("http://localhost{PATH}")).unwrap();
-    let body = RequestBody::buffered(
-        serde_json::to_vec(payload).unwrap().into(),
-        Default::default(),
-    );
+    let body = RequestBody::buffered(text.to_owned().into(), Default::default());
     let request = Request::builder()
         .method(method)
         .uri(url.as_str())
@@ -128,4 +133,141 @@ async fn put_retries_keep_reporting_unconfirmed_directory_durability() {
 #[tokio::test]
 async fn delete_retries_keep_reporting_unconfirmed_directory_durability() {
     retries_keep_reporting_unconfirmed_directory_durability(Method::DELETE).await;
+}
+
+async fn with_routes(test: impl AsyncFnOnce(&RouteMap<Route>)) {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let store = CanvasStore::new(
+                &workspace.path().to_string_lossy(),
+                Rc::new(ManualClock::new(0)),
+            );
+            test(&create_canvas_routes(&store)).await;
+            store.drain().await;
+        })
+        .await;
+}
+
+const CONTENT: &str = r#"{"title":"Synthetic board","nodes":[],"connections":[]}"#;
+
+#[tokio::test]
+async fn refused_bodies_answer_400_with_the_canvas_code_naming_the_field() {
+    with_routes(async |routes| {
+        let created = format!(r#"{{"id":"board","content":{CONTENT}}}"#);
+        assert_eq!(request_text(routes, &Method::POST, &created).await.0, 201);
+        let blank_title = r#"{"title":" ","nodes":[],"connections":[]}"#;
+        for (method, body, field) in [
+            (
+                Method::POST,
+                format!(r#"{{"id":42,"content":{CONTENT}}}"#),
+                "id",
+            ),
+            (Method::POST, format!(r#"{{"content":{CONTENT}}}"#), "`id`"),
+            (Method::POST, format!(r#"["board",{CONTENT}]"#), "array"),
+            (
+                Method::POST,
+                format!(r#"{{"id":"next","content":{blank_title}}}"#),
+                "content",
+            ),
+            (
+                Method::PUT,
+                format!(r#"{{"id":"board","expectedRevision":"1","content":{CONTENT}}}"#),
+                "expectedRevision",
+            ),
+            (
+                Method::PUT,
+                format!(
+                    r#"{{"id":"board","expectedRevision":9007199254740992,"content":{CONTENT}}}"#
+                ),
+                "expectedRevision",
+            ),
+            (
+                Method::PUT,
+                r#"{"id":"board","expectedRevision":1}"#.into(),
+                "`content`",
+            ),
+            (
+                Method::DELETE,
+                r#"{"id":"board","expectedRevision":0}"#.into(),
+                "expectedRevision",
+            ),
+            (
+                Method::DELETE,
+                r#"{"id":"board","expectedRevision":1.5}"#.into(),
+                "expectedRevision",
+            ),
+            (
+                Method::DELETE,
+                r#"{"id":"no space","expectedRevision":1}"#.into(),
+                "id",
+            ),
+        ] {
+            let (status, reply) = request_text(routes, &method, &body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+            assert_eq!(reply["errorCode"], CANVAS_INVALID, "{body}");
+            let message = reply["error"].as_str().unwrap();
+            assert!(message.contains(field), "{body}: {message}");
+        }
+        let (status, reply) = request_text(routes, &Method::PUT, "{").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(reply["errorCode"], "VALIDATION_FAILED");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn reads_well_formed_bodies_as_json_parse_does() {
+    with_routes(async |routes| {
+        let lone_surrogate = r#"{"id":"board",
+            "content":{"title":"\ud800","nodes":[],"connections":[]}}"#;
+        let (status, refused) = request_text(routes, &Method::POST, lone_surrogate).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(refused["errorCode"], "VALIDATION_FAILED");
+
+        let duplicate_id = r#"{"id":"no space","id":"board","unknown":[1],
+            "content":{"title":"Board","nodes":[],"connections":[]}}"#;
+        let (status, created) = request_text(routes, &Method::POST, duplicate_id).await;
+        assert_eq!(status, 201);
+        assert_eq!(created["id"], "board");
+
+        let updated = format!(r#"{{"id":"board","expectedRevision":1.0,"content":{CONTENT}}}"#);
+        let (status, updated) = request_text(routes, &Method::PUT, &updated).await;
+        assert_eq!((status, &updated["revision"]), (StatusCode::OK, &json!(2)));
+
+        let removed = r#"{"id":"board","expectedRevision":2e0}"#;
+        let (status, removed) = request_text(routes, &Method::DELETE, removed).await;
+        assert_eq!(
+            (status, removed),
+            (StatusCode::OK, json!({"success": true}))
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn refusals_never_echo_what_the_request_sent() {
+    with_routes(async |routes| {
+        const MARKER: &str = "secret-token-5b1e";
+        for (method, body) in [
+            (Method::POST, format!(r#""{MARKER}""#)),
+            (
+                Method::POST,
+                format!(r#"{{"id":"{MARKER} x","content":{CONTENT}}}"#),
+            ),
+            (
+                Method::PUT,
+                format!(r#"{{"id":"board","expectedRevision":"{MARKER}","content":{CONTENT}}}"#),
+            ),
+            (
+                Method::DELETE,
+                format!(r#"{{"id":["{MARKER}"],"expectedRevision":1}}"#),
+            ),
+        ] {
+            let (status, reply) = request_text(routes, &method, &body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+            assert!(!reply.to_string().contains(MARKER), "{body}: {reply}");
+        }
+    })
+    .await;
 }

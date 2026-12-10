@@ -2267,7 +2267,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Canvas ID is required",
+            "error": "[..]",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -2285,7 +2285,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-existing-at-limit-is-idempotent~unauthenticated",
@@ -2371,7 +2373,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Canvas ID is required",
+            "error": "[..]",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -2389,7 +2391,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-existing-other-content-at-limit~unauthenticated",
@@ -2475,7 +2479,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Canvas ID is required",
+            "error": "[..]",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -2493,7 +2497,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delete-at-limit~unauthenticated",
@@ -2579,7 +2585,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Canvas ID and revision are required",
+            "error": "[..]",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -2597,7 +2603,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-after-delete~unauthenticated",
@@ -2683,7 +2691,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Canvas ID is required",
+            "error": "[..]",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -2701,7 +2709,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "canvas-created-after-delete~unauthenticated",
