@@ -200,7 +200,7 @@ async fn keeps_the_endpoint_alive_through_shutdown_until_a_cancelled_native_fork
             let runtime = runtime_with_options(
                 &[&endpoint.instance],
                 OpenCodeRuntimeOptions {
-                    shutdown_startup_grace_ms: Some(5.0),
+                    shutdown_startup_grace: Some(Duration::from_millis(5)),
                     ..Default::default()
                 },
             );
@@ -235,7 +235,7 @@ async fn bounds_shutdown_when_a_native_fork_never_produces_a_child_id() {
                 &[&endpoint.instance],
                 OpenCodeRuntimeOptions {
                     logger: Some(warnings.clone()),
-                    shutdown_native_fork_grace_ms: Some(5.0),
+                    shutdown_native_fork_grace: Some(Duration::from_millis(5)),
                     ..Default::default()
                 },
             );
@@ -264,7 +264,7 @@ async fn warns_when_shutdown_loses_a_retained_child_deletion_after_fast_cleanup_
                 &[&endpoint.instance],
                 OpenCodeRuntimeOptions {
                     logger: Some(warnings.clone()),
-                    shutdown_native_fork_grace_ms: Some(100.0),
+                    shutdown_native_fork_grace: Some(Duration::from_millis(100)),
                     ..Default::default()
                 },
             );
@@ -294,7 +294,7 @@ async fn bounds_shutdown_around_an_explicit_child_deletion_still_in_flight() {
                 &[&endpoint.instance],
                 OpenCodeRuntimeOptions {
                     logger: Some(warnings.clone()),
-                    shutdown_native_fork_grace_ms: Some(5.0),
+                    shutdown_native_fork_grace: Some(Duration::from_millis(5)),
                     ..Default::default()
                 },
             );
@@ -535,7 +535,7 @@ async fn lets_the_fork_permission_update_outlive_the_ordinary_request_timeout() 
             let runtime = runtime_with_options(
                 &[&endpoint.instance],
                 OpenCodeRuntimeOptions {
-                    request_timeout_ms: Some(5.0),
+                    request_timeout: Some(Duration::from_millis(5)),
                     ..Default::default()
                 },
             );

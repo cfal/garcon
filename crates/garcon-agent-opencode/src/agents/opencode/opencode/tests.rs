@@ -379,11 +379,13 @@ fn runtime_with_options(
         clock: options
             .clock
             .or_else(|| Some(Rc::new(ManualClock::new(1000)))),
-        request_timeout_ms: options.request_timeout_ms.or(Some(1000.0)),
-        startup_timeout_ms: Some(1000.0),
-        unavailable_retry_ms: Some(1000.0),
-        sse_heartbeat_timeout_ms: options.sse_heartbeat_timeout_ms.or(Some(1000.0)),
-        sse_retry_delay_ms: Some(100.0),
+        request_timeout: options.request_timeout.or(Some(Duration::from_secs(1))),
+        startup_timeout: Some(Duration::from_secs(1)),
+        unavailable_retry: Some(Duration::from_secs(1)),
+        sse_heartbeat_timeout: options
+            .sse_heartbeat_timeout
+            .or(Some(Duration::from_secs(1))),
+        sse_retry_delay: Some(Duration::from_millis(100)),
         create_instance: Some(Rc::new(move |_| {
             let instance = instances.borrow_mut().pop();
             async move { instance.ok_or_else(|| error("Error", "unexpected spawn")) }.boxed_local()
@@ -889,6 +891,24 @@ async fn one_shot_timeout_keeps_native_session_cleanup_alive() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_cooldown_deadline_at_the_end_of_time_survives_a_clock_set_before_the_epoch() {
+    LocalSet::new()
+        .run_until(async {
+            let clock = Rc::new(ManualClock::new(1000));
+            let runtime = OpenCodeRuntime::new(OpenCodeRuntimeOptions {
+                clock: Some(clock.clone()),
+                unavailable_retry: Some(Duration::MAX),
+                ..Default::default()
+            });
+            assert!(runtime.mark_temporarily_unavailable("request timed out".to_owned(), None));
+            clock.set(-1);
+            assert!(runtime.is_temporarily_unavailable());
+            runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn closes_an_incompatible_sdk_instance_before_rejecting_startup() {
     LocalSet::new()
         .run_until(async {
@@ -915,7 +935,7 @@ async fn starts_again_on_a_later_operation_after_an_executable_refusal() {
             let clock = Rc::new(ManualClock::new(1_000));
             let runtime = OpenCodeRuntime::new(OpenCodeRuntimeOptions {
                 clock: Some(clock.clone()),
-                unavailable_retry_ms: Some(1_000.0),
+                unavailable_retry: Some(Duration::from_secs(1)),
                 find_executable: Some(Rc::new({
                     let lookups = lookups.clone();
                     move || {

@@ -699,7 +699,7 @@ async fn retires_the_provider_process_after_an_unconfirmed_steer_on_a_finished_t
             let closed = first.closed.clone();
             let replacement = InstanceFixture::new(true);
             let replacement_events = stream_for(&replacement);
-            let idle = IdleRuntime::start_instances(&[&first, &replacement], Some(100.0), 10);
+            let idle = IdleRuntime::start_instances(&[&first, &replacement], Some(100), 10);
             let published = Published::default();
             let mut fixture = Steering::start(idle.runtime.clone(), first, &published).await;
             fixture.bind_prompt(0, "hello").await;
@@ -891,7 +891,7 @@ async fn preserves_an_accepted_steering_revert_across_provider_process_retiremen
             let closed = first.closed.clone();
             let replacement = InstanceFixture::new(true);
             let replacement_events = stream_for(&replacement);
-            let idle = IdleRuntime::start_instances(&[&first, &replacement], Some(100.0), 10);
+            let idle = IdleRuntime::start_instances(&[&first, &replacement], Some(100), 10);
             let published = Published::default();
             let mut fixture = Steering::start(idle.runtime.clone(), first, &published).await;
             fixture.bind_prompt(0, "hello").await;

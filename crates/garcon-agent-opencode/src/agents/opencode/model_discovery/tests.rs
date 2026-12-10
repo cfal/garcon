@@ -116,8 +116,8 @@ fn fixture(configured: bool, replies: impl IntoIterator<Item = Option<Value>>) -
     let clock = Rc::new(ManualClock::new(500));
     let host = Rc::new(Host::default());
     let discovery = OpenCodeModelDiscovery::new(OpenCodeModelDiscoveryOptions {
-        cache_ttl_ms: Some(20.0),
-        discovery_timeout_ms: Some(10.0),
+        cache_ttl: Some(Duration::from_millis(20)),
+        discovery_timeout: Some(Duration::from_millis(10)),
         logger: Rc::new(Logger),
         endpoint,
         host: Rc::downgrade(&host) as Weak<dyn OpenCodeModelDiscoveryHost>,
@@ -183,6 +183,25 @@ async fn returns_cached_models_when_a_stale_refresh_times_out() {
             host.cooldown.borrow_mut().clear();
             assert_eq!(discovery.get_models().await, expected);
             assert_eq!(client.requests.borrow().len(), 3);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn refreshes_a_catalog_fetched_at_the_start_of_time_once_the_clock_reaches_its_end() {
+    LocalSet::new()
+        .run_until(async {
+            let Fixture {
+                discovery,
+                client,
+                clock,
+                host: _host,
+            } = fixture(true, [Some(catalog()), Some(catalog())]);
+            clock.set(i64::MIN);
+            assert_eq!(discovery.get_models().await[0].value, "fixture/a");
+            clock.set(i64::MAX);
+            assert_eq!(discovery.get_models().await[0].value, "fixture/a");
+            assert_eq!(client.requests.borrow().len(), 2);
         })
         .await;
 }

@@ -42,7 +42,7 @@ async fn retries_model_discovery_after_the_cooldown_expires() {
             &[&first.instance, &replacement.instance],
             OpenCodeRuntimeOptions {
                 clock: Some(clock.clone()),
-                model_discovery_timeout_ms: Some(5.0),
+                model_discovery_timeout: Some(Duration::from_millis(5)),
                 ..Default::default()
             },
         );
@@ -87,8 +87,8 @@ async fn marks_startup_failures_unavailable_and_skips_immediate_retries() {
         .run_until(async {
             let attempts = Rc::new(Cell::new(0));
             let runtime = OpenCodeRuntime::new(OpenCodeRuntimeOptions {
-                startup_timeout_ms: Some(5.0),
-                unavailable_retry_ms: Some(1_000.0),
+                startup_timeout: Some(Duration::from_millis(5)),
+                unavailable_retry: Some(Duration::from_secs(1)),
                 create_instance: Some(Rc::new({
                     let attempts = attempts.clone();
                     move |_| {
@@ -145,7 +145,7 @@ async fn closes_an_instance_that_resolves_after_startup_timed_out() {
                 entering,
                 release,
             } = held_factory(OpenCodeRuntimeOptions {
-                startup_timeout_ms: Some(5.0),
+                startup_timeout: Some(Duration::from_millis(5)),
                 ..Default::default()
             });
             let starting = spawn_local({
@@ -174,7 +174,7 @@ async fn waits_for_and_closes_an_instance_that_resolves_during_the_shutdown_grac
                 entering,
                 release,
             } = held_factory(OpenCodeRuntimeOptions {
-                shutdown_startup_grace_ms: Some(100.0),
+                shutdown_startup_grace: Some(Duration::from_millis(100)),
                 ..Default::default()
             });
             let starting = spawn_local({
@@ -207,7 +207,7 @@ async fn bounds_shutdown_when_an_instance_factory_ignores_abort_indefinitely() {
             let (release, held) = oneshot::channel();
             let held = Cell::new(Some(held));
             let runtime = OpenCodeRuntime::new(OpenCodeRuntimeOptions {
-                shutdown_startup_grace_ms: Some(5.0),
+                shutdown_startup_grace: Some(Duration::from_millis(5)),
                 create_instance: Some(Rc::new({
                     let attempts = attempts.clone();
                     move |_| {

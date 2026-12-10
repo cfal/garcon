@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use futures::{FutureExt, future::LocalBoxFuture};
 use garcon_interface::abort_signal::AbortSignal;
@@ -11,15 +11,15 @@ use super::{
     session_identity_plugin::SessionIdentityPlugin,
 };
 
-const DEFAULT_STARTUP_TIMEOUT_MS: f64 = 15_000.0;
-const DEFAULT_MODEL_DISCOVERY_TIMEOUT_MS: f64 = 3_000.0;
-const DEFAULT_REQUEST_TIMEOUT_MS: f64 = 10_000.0;
-const DEFAULT_UNAVAILABLE_RETRY_MS: f64 = 60_000.0;
-const DEFAULT_SSE_RETRY_DELAY_MS: f64 = 3_000.0;
-const DEFAULT_SSE_HEARTBEAT_TIMEOUT_MS: f64 = 30_000.0;
-const DEFAULT_MODEL_CACHE_TTL_MS: f64 = 5.0 * 60_000.0;
-const DEFAULT_SHUTDOWN_STARTUP_GRACE_MS: f64 = 100.0;
-const DEFAULT_SHUTDOWN_FORK_GRACE_MS: f64 = 3_000.0;
+const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
+const DEFAULT_MODEL_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(3);
+const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const DEFAULT_UNAVAILABLE_RETRY: Duration = Duration::from_secs(60);
+const DEFAULT_SSE_RETRY_DELAY: Duration = Duration::from_secs(3);
+const DEFAULT_SSE_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_MODEL_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
+const DEFAULT_SHUTDOWN_STARTUP_GRACE: Duration = Duration::from_millis(100);
+const DEFAULT_SHUTDOWN_FORK_GRACE: Duration = Duration::from_secs(3);
 
 pub type OpenCodeInstanceFactory =
     Rc<dyn Fn(AbortSignal) -> LocalBoxFuture<'static, ExecutorResult<Rc<OpenCodeInstance>>>>;
@@ -27,17 +27,17 @@ pub type OpenCodeInstanceFactory =
 #[derive(Default)]
 pub struct OpenCodeRuntimeOptions {
     pub logger: Option<Rc<dyn AgentLogger>>,
-    pub startup_timeout_ms: Option<f64>,
-    pub model_discovery_timeout_ms: Option<f64>,
-    pub request_timeout_ms: Option<f64>,
-    pub unavailable_retry_ms: Option<f64>,
-    pub sse_retry_delay_ms: Option<f64>,
-    pub sse_heartbeat_timeout_ms: Option<f64>,
-    pub model_cache_ttl_ms: Option<f64>,
-    pub shutdown_startup_grace_ms: Option<f64>,
-    pub shutdown_native_fork_grace_ms: Option<f64>,
-    pub idle_retirement_delay_ms: Option<f64>,
-    pub idle_retirement_check_interval_ms: Option<f64>,
+    pub startup_timeout: Option<Duration>,
+    pub model_discovery_timeout: Option<Duration>,
+    pub request_timeout: Option<Duration>,
+    pub unavailable_retry: Option<Duration>,
+    pub sse_retry_delay: Option<Duration>,
+    pub sse_heartbeat_timeout: Option<Duration>,
+    pub model_cache_ttl: Option<Duration>,
+    pub shutdown_startup_grace: Option<Duration>,
+    pub shutdown_native_fork_grace: Option<Duration>,
+    pub idle_retirement_delay: Option<Duration>,
+    pub idle_retirement_check_interval: Option<Duration>,
     pub clock: Option<Rc<dyn Clock>>,
     pub new_id: Option<Rc<dyn Fn() -> String>>,
     pub create_instance: Option<OpenCodeInstanceFactory>,
@@ -45,15 +45,15 @@ pub struct OpenCodeRuntimeOptions {
 }
 
 pub struct NormalizedOpenCodeRuntimeOptions {
-    pub startup_timeout_ms: f64,
-    pub model_discovery_timeout_ms: f64,
-    pub request_timeout_ms: f64,
-    pub unavailable_retry_ms: f64,
-    pub sse_retry_delay_ms: f64,
-    pub sse_heartbeat_timeout_ms: f64,
-    pub model_cache_ttl_ms: f64,
-    pub shutdown_startup_grace_ms: f64,
-    pub shutdown_native_fork_grace_ms: f64,
+    pub startup_timeout: Duration,
+    pub model_discovery_timeout: Duration,
+    pub request_timeout: Duration,
+    pub unavailable_retry: Duration,
+    pub sse_retry_delay: Duration,
+    pub sse_heartbeat_timeout: Duration,
+    pub model_cache_ttl: Duration,
+    pub shutdown_startup_grace: Duration,
+    pub shutdown_native_fork_grace: Duration,
     pub clock: Rc<dyn Clock>,
     pub requires_executable: bool,
     pub create_instance: OpenCodeInstanceFactory,
@@ -66,33 +66,25 @@ pub(super) fn normalize_open_code_runtime_options(
     plugin: &SessionIdentityPlugin,
 ) -> NormalizedOpenCodeRuntimeOptions {
     NormalizedOpenCodeRuntimeOptions {
-        startup_timeout_ms: options
-            .startup_timeout_ms
-            .unwrap_or(DEFAULT_STARTUP_TIMEOUT_MS),
-        model_discovery_timeout_ms: options
-            .model_discovery_timeout_ms
-            .unwrap_or(DEFAULT_MODEL_DISCOVERY_TIMEOUT_MS),
-        request_timeout_ms: options
-            .request_timeout_ms
-            .unwrap_or(DEFAULT_REQUEST_TIMEOUT_MS),
-        unavailable_retry_ms: options
-            .unavailable_retry_ms
-            .unwrap_or(DEFAULT_UNAVAILABLE_RETRY_MS),
-        sse_retry_delay_ms: options
-            .sse_retry_delay_ms
-            .unwrap_or(DEFAULT_SSE_RETRY_DELAY_MS),
-        sse_heartbeat_timeout_ms: options
-            .sse_heartbeat_timeout_ms
-            .unwrap_or(DEFAULT_SSE_HEARTBEAT_TIMEOUT_MS),
-        model_cache_ttl_ms: options
-            .model_cache_ttl_ms
-            .unwrap_or(DEFAULT_MODEL_CACHE_TTL_MS),
-        shutdown_startup_grace_ms: options
-            .shutdown_startup_grace_ms
-            .unwrap_or(DEFAULT_SHUTDOWN_STARTUP_GRACE_MS),
-        shutdown_native_fork_grace_ms: options
-            .shutdown_native_fork_grace_ms
-            .unwrap_or(DEFAULT_SHUTDOWN_FORK_GRACE_MS),
+        startup_timeout: options.startup_timeout.unwrap_or(DEFAULT_STARTUP_TIMEOUT),
+        model_discovery_timeout: options
+            .model_discovery_timeout
+            .unwrap_or(DEFAULT_MODEL_DISCOVERY_TIMEOUT),
+        request_timeout: options.request_timeout.unwrap_or(DEFAULT_REQUEST_TIMEOUT),
+        unavailable_retry: options
+            .unavailable_retry
+            .unwrap_or(DEFAULT_UNAVAILABLE_RETRY),
+        sse_retry_delay: options.sse_retry_delay.unwrap_or(DEFAULT_SSE_RETRY_DELAY),
+        sse_heartbeat_timeout: options
+            .sse_heartbeat_timeout
+            .unwrap_or(DEFAULT_SSE_HEARTBEAT_TIMEOUT),
+        model_cache_ttl: options.model_cache_ttl.unwrap_or(DEFAULT_MODEL_CACHE_TTL),
+        shutdown_startup_grace: options
+            .shutdown_startup_grace
+            .unwrap_or(DEFAULT_SHUTDOWN_STARTUP_GRACE),
+        shutdown_native_fork_grace: options
+            .shutdown_native_fork_grace
+            .unwrap_or(DEFAULT_SHUTDOWN_FORK_GRACE),
         clock: options
             .clock
             .clone()
@@ -124,15 +116,24 @@ mod tests {
             &processes,
             &plugin,
         );
-        assert_eq!(defaults.startup_timeout_ms, 15_000.0);
-        assert_eq!(defaults.model_discovery_timeout_ms, 3_000.0);
-        assert_eq!(defaults.request_timeout_ms, 10_000.0);
-        assert_eq!(defaults.unavailable_retry_ms, 60_000.0);
-        assert_eq!(defaults.sse_retry_delay_ms, 3_000.0);
-        assert_eq!(defaults.sse_heartbeat_timeout_ms, 30_000.0);
-        assert_eq!(defaults.model_cache_ttl_ms, 300_000.0);
-        assert_eq!(defaults.shutdown_startup_grace_ms, 100.0);
-        assert_eq!(defaults.shutdown_native_fork_grace_ms, 3_000.0);
+        assert_eq!(defaults.startup_timeout, Duration::from_millis(15_000));
+        assert_eq!(
+            defaults.model_discovery_timeout,
+            Duration::from_millis(3_000)
+        );
+        assert_eq!(defaults.request_timeout, Duration::from_millis(10_000));
+        assert_eq!(defaults.unavailable_retry, Duration::from_millis(60_000));
+        assert_eq!(defaults.sse_retry_delay, Duration::from_millis(3_000));
+        assert_eq!(
+            defaults.sse_heartbeat_timeout,
+            Duration::from_millis(30_000)
+        );
+        assert_eq!(defaults.model_cache_ttl, Duration::from_millis(300_000));
+        assert_eq!(defaults.shutdown_startup_grace, Duration::from_millis(100));
+        assert_eq!(
+            defaults.shutdown_native_fork_grace,
+            Duration::from_millis(3_000)
+        );
         assert!(defaults.requires_executable);
         let overrides = normalize_open_code_runtime_options(
             &OpenCodeRuntimeOptions {
@@ -140,7 +141,7 @@ mod tests {
                 create_instance: Some(Rc::new(|_| {
                     panic!("does not start an instance during normalization")
                 })),
-                startup_timeout_ms: Some(0.0),
+                startup_timeout: Some(Duration::ZERO),
                 ..Default::default()
             },
             &processes,
@@ -148,6 +149,6 @@ mod tests {
         );
         assert!(!overrides.requires_executable);
         assert_eq!(overrides.clock.now_ms(), 32);
-        assert_eq!(overrides.startup_timeout_ms, 0.0);
+        assert_eq!(overrides.startup_timeout, Duration::ZERO);
     }
 }

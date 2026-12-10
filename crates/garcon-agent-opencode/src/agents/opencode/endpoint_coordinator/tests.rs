@@ -296,7 +296,9 @@ async fn shutdown_grace_does_not_cancel_protected_native_cleanup() {
                 Ok(())
             });
             drop(operation);
-            coordinator.wait_for_protected_native_work(50.0, || 0).await;
+            coordinator
+                .wait_for_protected_native_work(Duration::from_millis(50), || 0)
+                .await;
             assert_eq!(
                 *logger.0.borrow(),
                 ["OpenCode shutdown abandoned native session cleanup"]
@@ -305,7 +307,9 @@ async fn shutdown_grace_does_not_cancel_protected_native_cleanup() {
                 .send(())
                 .expect("protected operation is still running");
             cleanup.await.expect("native cleanup completed");
-            coordinator.wait_for_protected_native_work(50.0, || 0).await;
+            coordinator
+                .wait_for_protected_native_work(Duration::from_millis(50), || 0)
+                .await;
             assert_eq!(logger.0.borrow().len(), 1);
         })
         .await;

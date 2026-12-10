@@ -2,6 +2,7 @@ use std::{
     cell::{Cell, RefCell},
     error::Error,
     rc::{Rc, Weak},
+    time::Duration,
 };
 
 use futures::{
@@ -23,7 +24,7 @@ use garcon_interface::{
     producer::{AgentFinalResponse, AgentRunFailureDetail},
     resources::ExecutorResult,
 };
-use garcon_js::{json::Opaque, number_to_string};
+use garcon_js::json::Opaque;
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 use tokio::{
@@ -109,7 +110,7 @@ pub struct OpenCodeRuntime {
     creations: Rc<OpenCodeInstanceCreationTracker>,
     processes: TaskTracker,
     plugin: SessionIdentityPlugin,
-    unavailable_until: Cell<f64>,
+    unavailable_until: Cell<i64>,
     unavailable_reason: RefCell<String>,
     available: OnceCell<bool>,
 }
@@ -214,7 +215,7 @@ impl OpenCodeRuntime {
                 new_id: new_id.clone(),
             });
             let steering = OpenCodeSteeringController::new(OpenCodeSteeringOptions {
-                request_timeout_ms: normalized.request_timeout_ms,
+                request_timeout: normalized.request_timeout,
                 get_client,
                 get_session: session,
                 run_scoped_request: request,
@@ -244,8 +245,8 @@ impl OpenCodeRuntime {
                 new_id: new_id.clone(),
             });
             let models = OpenCodeModelDiscovery::new(OpenCodeModelDiscoveryOptions {
-                cache_ttl_ms: Some(normalized.model_cache_ttl_ms),
-                discovery_timeout_ms: Some(normalized.model_discovery_timeout_ms),
+                cache_ttl: Some(normalized.model_cache_ttl),
+                discovery_timeout: Some(normalized.model_discovery_timeout),
                 logger: logger.clone(),
                 endpoint: endpoint.clone(),
                 host: weak.clone(),
@@ -256,13 +257,13 @@ impl OpenCodeRuntime {
                 host: weak.clone(),
                 endpoint: endpoint.clone(),
                 clock: normalized.clock.clone(),
-                retirement_delay_ms: options.idle_retirement_delay_ms,
-                retirement_check_interval_ms: options.idle_retirement_check_interval_ms,
+                retirement_delay: options.idle_retirement_delay,
+                retirement_check_interval: options.idle_retirement_check_interval,
             });
             let listener = OpenCodeGlobalEventListener::new(OpenCodeGlobalEventListenerOptions {
-                request_timeout_ms: normalized.request_timeout_ms,
-                heartbeat_timeout_ms: normalized.sse_heartbeat_timeout_ms,
-                retry_delay_ms: normalized.sse_retry_delay_ms,
+                request_timeout: normalized.request_timeout,
+                heartbeat_timeout: normalized.sse_heartbeat_timeout,
+                retry_delay: normalized.sse_retry_delay,
                 logger: logger.clone(),
                 host: weak.clone(),
             });
@@ -294,7 +295,7 @@ impl OpenCodeRuntime {
                 ))),
                 processes,
                 plugin,
-                unavailable_until: Cell::new(0.0),
+                unavailable_until: Cell::new(0),
                 unavailable_reason: RefCell::default(),
                 available: OnceCell::new(),
             }
@@ -334,10 +335,9 @@ impl OpenCodeRuntime {
         spawn_local(async move {
             runtime
                 .endpoint
-                .wait_for_protected_native_work(
-                    runtime.options.shutdown_native_fork_grace_ms,
-                    || runtime.pending_session_deletions.borrow().len(),
-                )
+                .wait_for_protected_native_work(runtime.options.shutdown_native_fork_grace, || {
+                    runtime.pending_session_deletions.borrow().len()
+                })
                 .await;
             runtime.close_instance();
             if let Some(startup) = startup {
@@ -345,7 +345,7 @@ impl OpenCodeRuntime {
             }
             runtime
                 .creations
-                .wait_for_cleanup(runtime.options.shutdown_startup_grace_ms)
+                .wait_for_cleanup(runtime.options.shutdown_startup_grace)
                 .await;
             runtime.close_instance();
             runtime.processes.wait().await;
@@ -374,11 +374,15 @@ impl OpenCodeRuntime {
     fn now(&self) -> f64 {
         self.options.clock.now_ms() as f64
     }
-    fn unavailable_remaining_ms(&self) -> f64 {
-        (self.unavailable_until.get() - self.now()).max(0.0)
+    fn unavailable_remaining(&self) -> Duration {
+        let remaining_ms = self
+            .unavailable_until
+            .get()
+            .saturating_sub(self.options.clock.now_ms());
+        Duration::from_millis(u64::try_from(remaining_ms).unwrap_or(0))
     }
     pub fn is_temporarily_unavailable(&self) -> bool {
-        self.unavailable_remaining_ms() > 0.0
+        !self.unavailable_remaining().is_zero()
     }
 
     fn unavailable_reason(&self) -> String {
@@ -407,9 +411,9 @@ impl OpenCodeRuntime {
             } else {
                 format!(": {reason}")
             };
-            let seconds = (self.unavailable_remaining_ms() / 1000.0).ceil();
-            let retry = if seconds > 0.0 {
-                format!(" Retry in {}s.", number_to_string(seconds))
+            let seconds = self.unavailable_remaining().as_millis().div_ceil(1000);
+            let retry = if seconds > 0 {
+                format!(" Retry in {seconds}s.")
             } else {
                 String::new()
             };
@@ -425,7 +429,7 @@ impl OpenCodeRuntime {
         if generation.is_some_and(|generation| generation != self.generation.get()) {
             return;
         }
-        self.unavailable_until.set(0.0);
+        self.unavailable_until.set(0);
         self.unavailable_reason.borrow_mut().clear();
     }
 
@@ -436,8 +440,10 @@ impl OpenCodeRuntime {
         let changed =
             !self.is_temporarily_unavailable() || *self.unavailable_reason.borrow() != reason;
         self.unavailable_reason.replace(reason);
+        let retry_ms =
+            i64::try_from(self.options.unavailable_retry.as_millis()).unwrap_or(i64::MAX);
         self.unavailable_until
-            .set(self.now() + self.options.unavailable_retry_ms);
+            .set(self.options.clock.now_ms().saturating_add(retry_ms));
         self.idle.close_instance_if_idle();
         changed
     }
@@ -708,7 +714,7 @@ impl OpenCodeRuntime {
                 let provider_signal = signal.clone();
                 tracker.track(move || factory(provider_signal), signal)
             },
-            Some(self.options.startup_timeout_ms),
+            Some(self.options.startup_timeout),
             "OpenCode startup",
             Some(signal),
         )
@@ -766,8 +772,8 @@ impl OpenCodeRuntime {
     ) -> ExecutorResult<OpenCodeSdkResult> {
         let generation = self.generation.get();
         let timeout = match request.control.timeout {
-            OpenCodeRequestTimeout::Default => Some(self.options.request_timeout_ms),
-            OpenCodeRequestTimeout::After(ms) => Some(ms),
+            OpenCodeRequestTimeout::Default => Some(self.options.request_timeout),
+            OpenCodeRequestTimeout::After(timeout) => Some(timeout),
             OpenCodeRequestTimeout::Unbounded => None,
         };
         self.endpoint.request_started();
@@ -939,6 +945,6 @@ impl OpenCodeAuthRuntime for OpenCodeRuntime {
         Some(self.unavailable_reason())
     }
     fn get_unavailable_retry_after_ms(&self) -> Option<f64> {
-        Some(self.unavailable_remaining_ms())
+        Some(self.unavailable_remaining().as_millis() as f64)
     }
 }

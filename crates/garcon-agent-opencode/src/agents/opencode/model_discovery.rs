@@ -1,6 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
+    time::Duration,
 };
 
 use async_trait::async_trait;
@@ -27,8 +28,8 @@ use super::{
 };
 use crate::logging::log_fields;
 
-const DEFAULT_CACHE_TTL_MS: f64 = 5.0 * 60_000.0;
-const DEFAULT_DISCOVERY_TIMEOUT_MS: f64 = 10_000.0;
+const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
+const DEFAULT_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[async_trait(?Send)]
 pub trait OpenCodeModelDiscoveryHost {
@@ -40,8 +41,8 @@ pub trait OpenCodeModelDiscoveryHost {
 }
 
 pub struct OpenCodeModelDiscoveryOptions {
-    pub cache_ttl_ms: Option<f64>,
-    pub discovery_timeout_ms: Option<f64>,
+    pub cache_ttl: Option<Duration>,
+    pub discovery_timeout: Option<Duration>,
     pub logger: Rc<dyn AgentLogger>,
     pub endpoint: Rc<OpenCodeEndpointCoordinator>,
     pub host: Weak<dyn OpenCodeModelDiscoveryHost>,
@@ -50,7 +51,7 @@ pub struct OpenCodeModelDiscoveryOptions {
 
 struct OpenCodeModelCache {
     models: Vec<OpenCodeModelOption>,
-    fetched_at: f64,
+    fetched_at: Option<i64>,
 }
 
 type PendingModels = Shared<LocalBoxFuture<'static, Vec<OpenCodeModelOption>>>;
@@ -79,7 +80,7 @@ impl OpenCodeModelDiscovery {
 
     pub fn invalidate(&self) {
         if let Some(cache) = self.cache.borrow_mut().as_mut() {
-            cache.fetched_at = f64::NEG_INFINITY;
+            cache.fetched_at = None;
         }
     }
 
@@ -182,10 +183,16 @@ impl OpenCodeModelDiscovery {
     }
 
     fn cache_is_fresh(&self) -> bool {
-        self.cache.borrow().as_ref().is_some_and(|cache| {
-            self.options.clock.now_ms() as f64 - cache.fetched_at
-                < self.options.cache_ttl_ms.unwrap_or(DEFAULT_CACHE_TTL_MS)
-        })
+        let ttl = self.options.cache_ttl.unwrap_or(DEFAULT_CACHE_TTL);
+        let now = self.options.clock.now_ms();
+        self.cache
+            .borrow()
+            .as_ref()
+            .and_then(|cache| cache.fetched_at)
+            .is_some_and(|fetched_at| {
+                Duration::from_millis(u64::try_from(now.saturating_sub(fetched_at)).unwrap_or(0))
+                    < ttl
+            })
     }
 
     async fn load(self: &Rc<Self>) -> Vec<OpenCodeModelOption> {
@@ -206,7 +213,7 @@ impl OpenCodeModelDiscovery {
             Ok(models) => {
                 self.cache.replace(Some(OpenCodeModelCache {
                     models: models.clone(),
-                    fetched_at: self.options.clock.now_ms() as f64,
+                    fetched_at: Some(self.options.clock.now_ms()),
                 }));
                 if let Some((host, generation)) = self.host().zip(generation) {
                     host.mark_available(generation);
@@ -246,8 +253,8 @@ impl OpenCodeModelDiscovery {
             |signal| async move { client.request(operation, Map::new(), &signal).await },
             Some(
                 self.options
-                    .discovery_timeout_ms
-                    .unwrap_or(DEFAULT_DISCOVERY_TIMEOUT_MS),
+                    .discovery_timeout
+                    .unwrap_or(DEFAULT_DISCOVERY_TIMEOUT),
             ),
             label,
             None,

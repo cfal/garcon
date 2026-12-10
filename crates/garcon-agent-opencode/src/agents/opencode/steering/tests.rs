@@ -55,7 +55,7 @@ fn fixture(provider_prompt_request_completed: bool) -> Fixture {
     let client: Rc<dyn OpenCodeClient> = Rc::new(OpenCodeSdkClient::new("http://127.0.0.1:9911"));
     let (sent, request) = mpsc::unbounded_channel();
     let controller = OpenCodeSteeringController::new(OpenCodeSteeringOptions {
-        request_timeout_ms: 100.0,
+        request_timeout: Duration::from_millis(100),
         get_session: Rc::new({
             let session = session.clone();
             move |id| (id == "session-1").then(|| session.clone())
