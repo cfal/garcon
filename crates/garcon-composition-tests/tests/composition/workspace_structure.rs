@@ -1,3 +1,4 @@
+mod comments;
 mod lifecycle;
 mod manifests;
 mod panic_sites;
