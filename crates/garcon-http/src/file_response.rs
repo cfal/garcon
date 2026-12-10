@@ -325,7 +325,7 @@ mod tests {
     async fn a_stalled_client_does_not_drain_the_source_and_disconnect_drops_it() {
         LocalSet::new().run_until(async {
             const TOTAL_CHUNKS: u32 = 1024;
-            let listener = Listener::bind("0.0.0.0", 0, 1024, 0).await.unwrap();
+            let listener = Listener::bind("0.0.0.0", 0, 1024, std::time::Duration::ZERO).await.unwrap();
             let addr = SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
             let shutdown = CancellationToken::new();
             let (dropped, stopped) = oneshot::channel();

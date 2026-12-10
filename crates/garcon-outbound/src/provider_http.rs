@@ -13,7 +13,7 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_tls::verified_client_config;
 use reqwest::Client;
 pub use reqwest::{Method, Response, StatusCode, header};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
 
@@ -123,17 +123,12 @@ fn create_client(
     redirects: reqwest::redirect::Policy,
     proxy_for: impl Fn(&reqwest::Url) -> Option<String> + Send + Sync + 'static,
 ) -> Result<Client, Box<dyn Error + Send + Sync>> {
-    #[derive(Deserialize)]
-    struct Release {
-        version: String,
-    }
-    let release: Release = garcon_js::json::from_str(include_str!("../../../package.json"))?;
     let mut tls = verified_client_config(|message| create_logger("tls-roots").warn(message))?;
     tls.alpn_protocols = vec![b"http/1.1".to_vec()];
     let mut headers = HeaderMap::new();
     headers.insert(
         USER_AGENT,
-        HeaderValue::from_str(&format!("Garcon/{}", release.version))?,
+        HeaderValue::from_str(concat!("Garcon/", env!("CARGO_PKG_VERSION")))?,
     );
     headers.insert(ACCEPT, HeaderValue::from_static("*/*"));
     headers.insert(

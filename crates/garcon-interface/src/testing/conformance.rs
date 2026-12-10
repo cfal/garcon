@@ -1,15 +1,30 @@
 //! The conformance kit every agent integration runs against.
 
-use std::collections::HashSet;
+use std::{cell::Cell, collections::HashSet, rc::Rc};
 
-use garcon_contract::agent_integration::AgentSettingsEnvelope;
+use async_trait::async_trait;
+use garcon_contract::{
+    agent_integration::AgentSettingsEnvelope,
+    chat_modes::{PermissionMode, ThinkingMode},
+};
 use garcon_js::is_safe_integer;
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
+use tokio_util::sync::CancellationToken;
 
 use crate::{
-    execution::AgentRunningSession, integration::AgentIntegration, resources::ExecutorResult,
+    errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode},
+    execution::{AgentExecutionAdmission, AgentRunningSession},
+    execution_v5::{AgentExecutionContextV5, AgentStartRequestV5},
+    integration::AgentIntegration,
+    producer::{AgentProducerBindRequest, AgentProducerNotification},
+    resources::{
+        AgentProducerBinding, AgentProducerBindingKind, ExecutorCallOptions, ExecutorResult,
+    },
 };
+
+const CANCELLED_ADMISSION_CHAT: &str = "conformance-cancelled-admission";
+const CANCELLED_ADMISSION_REASON: &str = "The conformance admission was cancelled";
 
 #[derive(Clone, Copy)]
 pub struct AgentIntegrationConformanceOptions<'a> {
@@ -70,17 +85,143 @@ pub async fn run_agent_integration_conformance(
     }
 
     integration.lifecycle.start().await?;
-    let running_sessions = async {
+    let checks = async {
         integration.lifecycle.start().await?;
         assert_running_sessions(
             agent_id,
             &integration.execution.running_sessions(None).await?,
-        )
+        )?;
+        assert_cancelled_admission_refused(integration, migrated).await
     }
     .await;
     integration.lifecycle.stop().await?;
     integration.lifecycle.stop().await?;
-    running_sessions
+    checks
+}
+
+/// An admission its caller cancelled before the start reached the integration.
+struct CancelledAdmission {
+    signal: CancellationToken,
+    marked_started: Cell<bool>,
+}
+
+#[async_trait(?Send)]
+impl AgentExecutionAdmission for CancelledAdmission {
+    fn signal(&self) -> &CancellationToken {
+        &self.signal
+    }
+
+    fn abort_reason(&self) -> Option<String> {
+        Some(CANCELLED_ADMISSION_REASON.to_owned())
+    }
+
+    async fn mark_started(&self) -> ExecutorResult<()> {
+        self.marked_started.set(true);
+        Err(CANCELLED_ADMISSION_REASON.into())
+    }
+}
+
+/// A start whose admission is already cancelled must be refused for that
+/// reason, without marking the execution started or publishing for its
+/// producer binding. A remote facet forwards only the cancellation, so its
+/// refusal is a call that was not dispatched.
+async fn assert_cancelled_admission_refused(
+    integration: &AgentIntegration,
+    settings: AgentSettingsEnvelope,
+) -> ExecutorResult<()> {
+    let binding = AgentProducerBinding {
+        scope: integration.producers.scope()?,
+        kind: AgentProducerBindingKind::Producer,
+        id: CANCELLED_ADMISSION_CHAT.to_owned(),
+    };
+    integration
+        .producers
+        .bind(
+            AgentProducerBindRequest {
+                binding: binding.clone(),
+                chat_id: CANCELLED_ADMISSION_CHAT.to_owned(),
+            },
+            None,
+        )
+        .await?;
+    let published = Rc::new(Cell::new(false));
+    let unsubscribe = integration.producers.subscribe(Rc::new({
+        let published = published.clone();
+        let binding = binding.clone();
+        move |notification: AgentProducerNotification| {
+            if notification.binding == binding {
+                published.set(true);
+            }
+            Ok(())
+        }
+    }));
+    let admission = Rc::new(CancelledAdmission {
+        signal: CancellationToken::new(),
+        marked_started: Cell::new(false),
+    });
+    admission.signal.cancel();
+    let descriptor = &integration.descriptor;
+    let request = AgentStartRequestV5 {
+        context: AgentExecutionContextV5 {
+            chat_id: CANCELLED_ADMISSION_CHAT.to_owned(),
+            project_path: String::new(),
+            model: String::new(),
+            permission_mode: descriptor
+                .supported_permission_modes
+                .first()
+                .copied()
+                .unwrap_or(PermissionMode::Default),
+            thinking_mode: descriptor
+                .supported_thinking_modes
+                .first()
+                .copied()
+                .unwrap_or(ThinkingMode::None),
+            settings,
+            endpoint: None,
+            run_id: CANCELLED_ADMISSION_CHAT.to_owned(),
+            producer_binding: binding.clone(),
+            submission: None,
+        },
+        prompt: "Synthetic conformance prompt".to_owned(),
+        prompt_had_unpaired_surrogate: false,
+        raw_prompt: None,
+        attachments: Vec::new(),
+        carried_context: None,
+    };
+    let options = ExecutorCallOptions {
+        signal: Some(admission.signal.clone()),
+        timeout_ms: None,
+        dispatch_deadline: None,
+    };
+    let started = integration
+        .execution
+        .start_with_admission(request, Some(options), Some(admission.clone()))
+        .await;
+    let closed = integration.producers.close(binding, None).await;
+    unsubscribe();
+    closed?;
+    let agent_id = &descriptor.id;
+    let error = match started {
+        Err(error) if !admission.marked_started.get() && !published.get() => error,
+        _ => {
+            return Err(format!(
+                "Agent integration {agent_id} started an execution whose admission was cancelled"
+            )
+            .into());
+        }
+    };
+    // The remote facet refuses a cancelled call before dispatch as unavailable.
+    let not_dispatched = error.downcast_ref::<AgentCallError>().is_some_and(|call| {
+        call.outcome == AgentDeliveryOutcome::NotDispatched
+            && call.code == AgentIntegrationErrorCode::UNAVAILABLE
+    });
+    if error.to_string() != CANCELLED_ADMISSION_REASON && !not_dispatched {
+        return Err(format!(
+            "Agent integration {agent_id} refused a cancelled admission for another reason: {error}"
+        )
+        .into());
+    }
+    Ok(())
 }
 
 fn assert_running_sessions(agent_id: &str, sessions: &[AgentRunningSession]) -> ExecutorResult<()> {

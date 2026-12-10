@@ -1,6 +1,6 @@
 [package]
 name = "garcon-tls"
-version = "0.0.0"
+version.workspace = true
 description = "Bun-compatible TLS client trust for HTTPS and WSS."
 edition.workspace = true
 license.workspace = true

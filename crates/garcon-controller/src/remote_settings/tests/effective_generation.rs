@@ -179,7 +179,9 @@ async fn effective_generation_captures_saved_settings_and_is_not_cacheable() {
                 },
                 Rc::new(Auth),
             ));
-            let listener = Listener::bind("127.0.0.1", 0, 1024, 0).await.unwrap();
+            let listener = Listener::bind("127.0.0.1", 0, 1024, Duration::ZERO)
+                .await
+                .unwrap();
             let addr = listener.local_addr().unwrap();
             let stop = CancellationToken::new();
             let serve = tokio::task::spawn_local(listener.serve(

@@ -1,6 +1,6 @@
 [package]
 name = "garcon-controller"
-version = "0.0.0"
+version.workspace = true
 description = "The Garcon controller: configuration and the composition root."
 edition.workspace = true
 license.workspace = true

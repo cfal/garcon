@@ -1,6 +1,6 @@
 [package]
 name = "garcon-base"
-version = "0.0.0"
+version.workspace = true
 description = "Backend primitives shared by the Garcon controller and worker."
 edition.workspace = true
 license.workspace = true

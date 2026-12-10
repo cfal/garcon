@@ -21,12 +21,14 @@ flowchart LR
 
 ## Prepare And Rehearse
 
-1. Update root `package.json`, `native/package.json`, and the native Cargo package
-   version together. Regenerate `bun.lock` with `bun install --lockfile-only` and
-   the local `garcon-native` Cargo lock entry with
-   `cargo update --manifest-path native/src-tauri/Cargo.toml -p garcon-native`.
-   Leave unrelated workspace/dependency versions untouched. Tauri continues
-   reading `../../package.json`.
+1. Update root `package.json`, `native/package.json`, the native Cargo package
+   version, and the `[workspace.package]` version in `Cargo.toml` together; every
+   workspace crate inherits the last. Regenerate `bun.lock` with
+   `bun install --lockfile-only`, the local `garcon-native` Cargo lock entry with
+   `cargo update --manifest-path native/src-tauri/Cargo.toml -p garcon-native`,
+   and the workspace Cargo lock entries with `cargo update --workspace`.
+   Leave unrelated dependency versions untouched. Tauri continues reading
+   `../../package.json`.
 2. Run `bun run release:check`, frozen installs, `bun run check`, and
    `bun run test`. Review and merge the preparation PR. Require green main CI,
    including integration/browser workflows, before tagging. The release job

@@ -156,7 +156,9 @@ async fn http_cancellation(project: &str, fixture: &Fixture) {
 
     let (_inspection, entry, cancelled_at_worker) = hold_inspection();
     let shutdown = CancellationToken::new();
-    let listener = Listener::bind("0.0.0.0", 0, 1024, 0).await.unwrap();
+    let listener = Listener::bind("0.0.0.0", 0, 1024, std::time::Duration::ZERO)
+        .await
+        .unwrap();
     let port = listener.local_addr().unwrap().port();
     let serving = tokio::task::spawn_local(listener.serve(
         {

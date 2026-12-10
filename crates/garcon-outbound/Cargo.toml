@@ -1,6 +1,6 @@
 [package]
 name = "garcon-outbound"
-version = "0.0.0"
+version.workspace = true
 description = "Shared outbound HTTP transport for Garcon."
 edition.workspace = true
 license.workspace = true

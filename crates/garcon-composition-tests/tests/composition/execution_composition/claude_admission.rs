@@ -116,7 +116,7 @@ async fn cancelled_receipt(cause: &str, undelivered_read: bool) -> Value {
                 launch_context: Rc::new(Idle),
                 settings,
                 on_settings_committed: None,
-                max_sessions: 50.0,
+                max_sessions: 50,
             },
         )
         .unwrap();

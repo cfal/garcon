@@ -299,7 +299,7 @@ async fn rejects_a_file_put_when_the_chat_moves_to_a_remote_executor_while_its_b
         )).unwrap();
         let route = f.routes()["/api/v1/files/text"][&Method::PUT].clone();
         let path = format!("/api/v1/files/text?chatId={CHAT}&path=example.txt");
-        let listener = Listener::bind("0.0.0.0", 0, 16 * 1024, 0).await.unwrap();
+        let listener = Listener::bind("0.0.0.0", 0, 16 * 1024, Duration::ZERO).await.unwrap();
         let address = ([127,0,0,1], listener.local_addr().unwrap().port());
         let url = Url::parse(&format!("http://localhost{path}")).unwrap();
         let shutdown = CancellationToken::new();

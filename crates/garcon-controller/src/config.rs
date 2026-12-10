@@ -2,14 +2,17 @@
 //! the controller.
 
 use std::collections::BTreeMap;
+use std::fmt::Display;
+use std::path::PathBuf;
+use std::str::FromStr;
+use std::time::Duration;
 
 use garcon_base::domain_error::DomainError;
 use garcon_contract::base_path::parse_base_path;
 use garcon_contract::config_dir::{ConfigDirectoryEnvironment, resolve_config_directory};
 use garcon_js::path::native;
-use garcon_js::{Number, is_integer, parse_int, trim};
+use garcon_js::{is_integer, parse_int, trim};
 use garcon_stores::executors::public_url::parse_public_url;
-use serde::Serialize;
 
 pub const HELP_OPTIONS: &str = include_str!("help.txt");
 
@@ -25,37 +28,34 @@ pub fn is_help_requested(args: &[String]) -> bool {
             .any(|arg| matches!(arg.as_str(), "--help" | "-h"))
 }
 
-#[derive(Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, PartialEq)]
 pub struct ServerConfig {
-    pub config_dir: String,
-    pub workspace_dir: String,
+    pub config_dir: PathBuf,
+    pub workspace_dir: PathBuf,
     pub workspace_name: Option<String>,
     pub port: u16,
     pub bind_address: String,
     pub public_url: Option<String>,
     pub base_path: String,
     pub jwt_token_expiry: String,
+    /// The Local executor's default project root, an executor path.
     pub project_base_path: String,
-    pub home_directory_path: String,
+    pub home_directory_path: PathBuf,
     pub user_shell: String,
-    pub max_request_body_size: Number,
-    pub max_connections: Number,
-    pub max_ws_clients: Number,
-    pub ws_idle_timeout_seconds: Number,
-    pub ws_backpressure_limit: Number,
-    pub ws_max_payload_length: Number,
-    pub http_idle_timeout_seconds: Number,
-    pub max_sessions: Number,
+    pub max_request_body_size: usize,
+    pub max_connections: usize,
+    pub max_ws_clients: usize,
+    pub ws_idle_timeout: Duration,
+    pub ws_backpressure_limit: usize,
+    pub ws_max_payload_length: usize,
+    pub http_idle_timeout: Duration,
+    pub max_sessions: usize,
     pub auth_disabled: bool,
     pub trust_proxy_enabled: bool,
     pub http_compression_enabled: bool,
-    pub web_build_dir: String,
-    // Launch options of the Rust controller; the recorded configuration has neither.
-    #[serde(skip)]
+    pub web_build_dir: PathBuf,
     pub local_executor_enabled: bool,
-    #[serde(skip)]
-    pub executor_binary: Option<String>,
+    pub executor_binary: Option<PathBuf>,
 }
 
 /// Process inputs used by the configuration parser. The original takes the
@@ -141,7 +141,7 @@ pub fn parse_server_config(
     } else {
         process_home.unwrap_or(home)
     };
-    let max_ws_clients = environment.int("GARCON_MAX_WS_CLIENTS", 128.0)?;
+    let max_ws_clients = environment.size("GARCON_MAX_WS_CLIENTS", 128)?;
     let public_url = cli_value(args, CliValueFlag::PublicUrl)?
         .or_else(|| environment.value("GARCON_PUBLIC_URL"));
     let base_path = parse_base_path(
@@ -159,13 +159,13 @@ pub fn parse_server_config(
             "Public URL path must match --base-path / GARCON_BASE_PATH".into(),
         ));
     }
-    if max_ws_clients.0 < 1.0 {
+    if max_ws_clients < 1 {
         return Err(ConfigError::Invalid(
             "Invalid GARCON_MAX_WS_CLIENTS value: must be at least 1.".into(),
         ));
     }
     Ok(ServerConfig {
-        workspace_dir,
+        workspace_dir: workspace_dir.into(),
         workspace_name,
         port: parse_port_config(args, environment)?,
         bind_address: non_empty_value(
@@ -187,36 +187,37 @@ pub fn parse_server_config(
             "Invalid --project-base-dir value: must be a non-empty directory path.",
         )?
         .map_or_else(|| project_home.to_owned(), |path| resolve_path(&cwd, path)),
-        home_directory_path: resolve_path(&cwd, home),
-        config_dir,
+        home_directory_path: resolve_path(&cwd, home).into(),
+        config_dir: config_dir.into(),
         user_shell: environment.user_shell().to_owned(),
         max_request_body_size: environment
-            .int("GARCON_MAX_REQUEST_BODY_SIZE", 50.0 * 1024.0 * 1024.0)?,
-        max_connections: environment.int("GARCON_MAX_CONNECTIONS", 1024.0)?,
+            .size("GARCON_MAX_REQUEST_BODY_SIZE", 50 * 1024 * 1024)?,
+        max_connections: environment.size("GARCON_MAX_CONNECTIONS", 1024)?,
         max_ws_clients,
-        ws_idle_timeout_seconds: environment.int("GARCON_WS_IDLE_TIMEOUT_SECONDS", 16.0 * 60.0)?,
-        ws_backpressure_limit: environment
-            .int("GARCON_WS_BACKPRESSURE_LIMIT", 2.0 * 1024.0 * 1024.0)?,
+        ws_idle_timeout: environment.seconds("GARCON_WS_IDLE_TIMEOUT_SECONDS", 16 * 60)?,
+        ws_backpressure_limit: environment.size("GARCON_WS_BACKPRESSURE_LIMIT", 2 * 1024 * 1024)?,
         ws_max_payload_length: environment
-            .int("GARCON_WS_MAX_PAYLOAD_LENGTH", 16.0 * 1024.0 * 1024.0)?,
-        http_idle_timeout_seconds: environment
-            .int("GARCON_HTTP_IDLE_TIMEOUT_SECONDS", 2.0 * 60.0)?,
-        max_sessions: environment.int("GARCON_MAX_SESSIONS", 50.0)?,
+            .size("GARCON_WS_MAX_PAYLOAD_LENGTH", 16 * 1024 * 1024)?,
+        http_idle_timeout: environment.seconds("GARCON_HTTP_IDLE_TIMEOUT_SECONDS", 2 * 60)?,
+        max_sessions: environment.size("GARCON_MAX_SESSIONS", 50)?,
         auth_disabled: parse_auth_disabled(args, environment)?,
         trust_proxy_enabled: has_flag(args, "--trust-proxy")
             || environment.boolean("GARCON_TRUST_PROXY", false)?,
         http_compression_enabled: environment.boolean("GARCON_HTTP_COMPRESSION", true)?,
-        web_build_dir: environment.value("GARCON_WEB_BUILD_DIR").map_or_else(
-            || resolve_path(environment.server_root, "web/build"),
-            |path| resolve_path(&cwd, path),
-        ),
+        web_build_dir: environment
+            .value("GARCON_WEB_BUILD_DIR")
+            .map_or_else(
+                || resolve_path(environment.server_root, "web/build"),
+                |path| resolve_path(&cwd, path),
+            )
+            .into(),
         local_executor_enabled: parse_local_executor_enabled(args, environment)?,
         executor_binary: non_empty_value(
             cli_value(args, CliValueFlag::ExecutorBinary)?
                 .or_else(|| environment.raw_value("GARCON_EXECUTOR_BINARY")),
             "Invalid --executor-binary value: must be a non-empty file path.",
         )?
-        .map(|path| resolve_path(&cwd, path)),
+        .map(|path| resolve_path(&cwd, path).into()),
     })
 }
 
@@ -500,9 +501,23 @@ impl ConfigEnvironment<'_> {
         environment_value(self.variables, name, cfg!(windows))
     }
 
-    fn int(&self, name: &str, fallback: f64) -> Result<Number, ConfigError> {
+    fn size(&self, name: &str, fallback: usize) -> Result<usize, ConfigError> {
+        self.non_negative_integer(name, fallback, usize::MAX)
+    }
+
+    fn seconds(&self, name: &str, fallback: u64) -> Result<Duration, ConfigError> {
+        self.non_negative_integer(name, fallback, u64::MAX)
+            .map(Duration::from_secs)
+    }
+
+    fn non_negative_integer<T: FromStr + Display>(
+        &self,
+        name: &str,
+        fallback: T,
+        max: T,
+    ) -> Result<T, ConfigError> {
         let Some(raw) = self.value(name) else {
-            return Ok(Number(fallback));
+            return Ok(fallback);
         };
         let normalized = trim(raw);
         if normalized.is_empty() || !normalized.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -510,7 +525,11 @@ impl ConfigEnvironment<'_> {
                 "Invalid {name} value: {raw}. Must be a non-negative integer."
             )));
         }
-        Ok(Number(normalized.parse().unwrap_or(f64::INFINITY)))
+        normalized.parse().map_err(|_| {
+            ConfigError::Invalid(format!(
+                "Invalid {name} value: {raw}. Must be at most {max}."
+            ))
+        })
     }
 
     fn boolean(&self, name: &str, fallback: bool) -> Result<bool, ConfigError> {
@@ -585,8 +604,8 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(config.config_dir, profile.join(".garcon").to_str().unwrap());
+        assert_eq!(config.config_dir, profile.join(".garcon"));
         assert_eq!(config.project_base_path, profile_path);
-        assert_eq!(config.home_directory_path, profile_path);
+        assert_eq!(config.home_directory_path, profile);
     }
 }

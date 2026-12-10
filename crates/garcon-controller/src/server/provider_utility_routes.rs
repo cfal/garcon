@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::time::Duration;
 
 use garcon_contract::usage::USAGE_READ_TIMEOUT_MS;
 use garcon_execution::{
@@ -23,12 +24,16 @@ pub(super) fn create_provider_utility_routes(
     execution: &ExecutionHandles,
     providers: Rc<ApiProviderAccess>,
     clock: Rc<dyn Clock>,
-    http_idle_seconds: f64,
+    http_idle: Duration,
 ) -> Result<RouteMap<Route>, DuplicateRoute> {
-    let usage_timeout_ms = if http_idle_seconds > 0.0 {
-        ((http_idle_seconds * 1000.0 - 2000.0).max(1000.0) as u64).min(USAGE_READ_TIMEOUT_MS)
-    } else {
+    let usage_timeout_ms = if http_idle.is_zero() {
         USAGE_READ_TIMEOUT_MS
+    } else {
+        let budget = http_idle.saturating_sub(Duration::from_secs(2));
+        u64::try_from(budget.max(Duration::from_secs(1)).as_millis())
+            .map_or(USAGE_READ_TIMEOUT_MS, |budget| {
+                budget.min(USAGE_READ_TIMEOUT_MS)
+            })
     };
     compose_routes([
         &create_api_provider_discovery_routes(Rc::new(ApiProviderDiscoveryService {

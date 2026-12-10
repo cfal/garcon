@@ -15,7 +15,7 @@ use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_base::panic_containment::{contain_future, contain_sync, test_fault};
 use garcon_base::subscription::Subscription;
 use garcon_contract::ws_events::{SessionWsMessage, WsFaultMessage};
-use garcon_js::{Clock, Number, json};
+use garcon_js::{Clock, json};
 use garcon_stores::auth::service::AuthService;
 use hyper::upgrade::OnUpgrade;
 use hyper_util::rt::TokioIo;
@@ -25,6 +25,7 @@ use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 use yawc::OpCode;
 
+use crate::listener::timer_deadline;
 use crate::terminal_controller::TerminalController;
 use crate::websocket_auth::{BrowserAuth, BrowserClose, BrowserPrincipal};
 use crate::websocket_capacity::{Reservation, WebSocketAdmissionController};
@@ -52,7 +53,7 @@ pub struct BrowserSocketOptions {
 }
 
 pub struct BrowserSocketLimits {
-    idle_seconds: u16,
+    idle_timeout: Duration,
     max_message_bytes: usize,
     shared_message_bytes: usize,
     backpressure_bytes: usize,
@@ -60,41 +61,18 @@ pub struct BrowserSocketLimits {
 }
 
 impl BrowserSocketLimits {
-    pub fn from_config(
-        max_message: Number,
-        idle: Number,
-        backpressure: Number,
-    ) -> Result<Self, &'static str> {
-        // Bun.serve takes JSC's signed 52-bit integers, then narrows the
-        // shared listener options to u32, u16 and u32, respectively.
-        fn bun_integer(value: f64) -> bool {
-            value.fract() == 0.0 && (0.0..(1_u64 << 51) as f64).contains(&value)
+    pub fn new(
+        max_message_bytes: usize,
+        idle_timeout: Duration,
+        backpressure_bytes: usize,
+    ) -> Self {
+        Self {
+            idle_timeout,
+            max_message_bytes,
+            shared_message_bytes: max_message_bytes.max(SHARED_MESSAGE_FLOOR),
+            backpressure_bytes,
+            shared_backpressure_bytes: backpressure_bytes.max(SHARED_WRITE_BUDGET_FLOOR),
         }
-        let max_message = max_message.0;
-        let idle = idle.0;
-        let backpressure = backpressure.0;
-        if !bun_integer(max_message) {
-            return Err("WebSocket maxPayloadLength must be a nonnegative integer");
-        }
-        if !bun_integer(idle) {
-            return Err("WebSocket idleTimeout must be a nonnegative integer");
-        }
-        let idle_seconds = idle as u64 as u16;
-        if idle_seconds > 960 {
-            return Err("WebSocket idleTimeout must be at most 960 seconds");
-        }
-        if !bun_integer(backpressure) {
-            return Err("WebSocket backpressureLimit must be a nonnegative integer");
-        }
-        Ok(Self {
-            idle_seconds,
-            max_message_bytes: max_message as usize,
-            shared_message_bytes: (max_message as u64).max(SHARED_MESSAGE_FLOOR as u64) as u32
-                as usize,
-            backpressure_bytes: backpressure as usize,
-            shared_backpressure_bytes: (backpressure as u64).max(SHARED_WRITE_BUDGET_FLOOR as u64)
-                as u32 as usize,
-        })
     }
 }
 
@@ -315,7 +293,7 @@ impl BrowserSockets {
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
     {
-        let mut idle = IdleTimer::new(self.options.limits.idle_seconds, transport.last_input());
+        let mut idle = IdleTimer::new(self.options.limits.idle_timeout, transport.last_input());
         while peer.is_open() {
             idle.observe(transport.last_input());
             let frame = tokio::select! {
@@ -475,9 +453,9 @@ enum IdleAction {
 }
 
 impl IdleTimer {
-    fn new(seconds: u16, input: Instant) -> Self {
-        let enabled = seconds != 0;
-        let seconds = seconds.max(8);
+    fn new(timeout: Duration, input: Instant) -> Self {
+        let enabled = !timeout.is_zero();
+        let seconds = timeout.as_secs().max(8);
         let margin = if seconds >= 32 {
             16
         } else if seconds >= 16 {
@@ -486,11 +464,11 @@ impl IdleTimer {
             4
         };
         let until_ping =
-            Duration::from_secs(u64::from(seconds.saturating_sub(margin)).div_ceil(4) * 4);
-        let ping_grace = Duration::from_secs(u64::from(margin));
+            Duration::from_secs(seconds.saturating_sub(margin).div_ceil(4).saturating_mul(4));
+        let ping_grace = Duration::from_secs(margin);
         Self {
             input,
-            deadline: enabled.then(|| input + until_ping),
+            deadline: enabled.then(|| timer_deadline(input, until_ping)).flatten(),
             until_ping,
             ping_grace,
             pinged: false,
@@ -500,7 +478,9 @@ impl IdleTimer {
     fn observe(&mut self, input: Instant) {
         if input > self.input {
             self.input = input;
-            self.deadline = self.deadline.map(|_| input + self.until_ping);
+            self.deadline = self
+                .deadline
+                .and_then(|_| timer_deadline(input, self.until_ping));
             self.pinged = false;
         }
     }
@@ -521,7 +501,7 @@ impl IdleTimer {
             return IdleAction::Terminate;
         }
         self.pinged = true;
-        self.deadline = Some(now + self.ping_grace);
+        self.deadline = timer_deadline(now, self.ping_grace);
         IdleAction::Ping
     }
 }
@@ -682,12 +662,7 @@ mod tests {
             let sockets = BrowserSockets::with_handler(
                 BrowserSocketOptions {
                     max_clients,
-                    limits: BrowserSocketLimits::from_config(
-                        Number(max_message_bytes as f64),
-                        Number(0.0),
-                        Number(16_384.0),
-                    )
-                    .unwrap(),
+                    limits: BrowserSocketLimits::new(max_message_bytes, Duration::ZERO, 16_384),
                     auth_disabled,
                     shutting_down: closing.clone(),
                 },
@@ -711,7 +686,9 @@ mod tests {
                 router = router.with_executor_sockets(executor);
             }
             let router = Rc::new(router);
-            let listener = Listener::bind("127.0.0.1", 0, 1024, 0).await.unwrap();
+            let listener = Listener::bind("127.0.0.1", 0, 1024, Duration::ZERO)
+                .await
+                .unwrap();
             let address = SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
             let shutdown = CancellationToken::new();
             let listener = tokio::task::spawn_local(listener.serve(
@@ -1032,12 +1009,7 @@ mod tests {
     #[test]
     fn shared_native_frame_admission_reserves_only_the_noise_frame_ceiling() {
         for maximum in [1024, MAX_FRAME_BYTES, 1024 * 1024] {
-            let limits = BrowserSocketLimits::from_config(
-                Number(maximum as f64),
-                Number(60.0),
-                Number(1024.0),
-            )
-            .unwrap();
+            let limits = BrowserSocketLimits::new(maximum, Duration::from_secs(60), 1024);
             assert_eq!(limits.shared_message_bytes, maximum.max(MAX_FRAME_BYTES));
             assert_eq!(limits.max_message_bytes, maximum);
         }
@@ -2185,37 +2157,23 @@ mod tests {
     }
 
     #[test]
-    fn narrows_buns_shared_listener_limits_in_option_order() {
-        let limits = |max, idle, backpressure| {
-            BrowserSocketLimits::from_config(Number(max), Number(idle), Number(backpressure))
-        };
-        assert_eq!(limits(1.0, 960.0, 1.0).unwrap().idle_seconds, 960);
-        assert_eq!(limits(1.0, 65_536.0, 1.0).unwrap().idle_seconds, 0);
-        assert_eq!(
-            limits(1.0, 961.0, f64::INFINITY).err(),
-            Some("WebSocket idleTimeout must be at most 960 seconds")
-        );
-        assert_eq!(
-            limits(f64::INFINITY, 961.0, 1.0).err(),
-            Some("WebSocket maxPayloadLength must be a nonnegative integer")
-        );
-        assert_eq!(
-            limits(1.0, (1_u64 << 51) as f64, 1.0).err(),
-            Some("WebSocket idleTimeout must be a nonnegative integer")
-        );
-        assert_eq!(
-            limits(1.0, 0.0, f64::INFINITY).err(),
-            Some("WebSocket backpressureLimit must be a nonnegative integer")
-        );
-        let limits = limits(4_294_967_304.0, 1.0, 4_294_967_296.0).unwrap();
-        assert_eq!(limits.shared_message_bytes, 8);
-        assert_eq!(limits.shared_backpressure_bytes, 0);
+    fn keeps_configured_limits_beyond_buns_ranges_and_applies_the_shared_floors() {
+        let limits =
+            BrowserSocketLimits::new(4_294_967_304, Duration::from_secs(65_536), 4_294_967_296);
+        assert_eq!(limits.idle_timeout, Duration::from_secs(65_536));
+        assert_eq!(limits.max_message_bytes, 4_294_967_304);
+        assert_eq!(limits.shared_message_bytes, 4_294_967_304);
+        assert_eq!(limits.backpressure_bytes, 4_294_967_296);
+        assert_eq!(limits.shared_backpressure_bytes, 4_294_967_296);
+        let limits = BrowserSocketLimits::new(1, Duration::ZERO, 1);
+        assert_eq!(limits.shared_message_bytes, SHARED_MESSAGE_FLOOR);
+        assert_eq!(limits.shared_backpressure_bytes, SHARED_WRITE_BUDGET_FLOOR);
     }
 
     #[test]
     fn inbound_traffic_resets_buns_ping_grace_without_requiring_a_matching_pong() {
         let started = Instant::now();
-        let mut idle = IdleTimer::new(14, started);
+        let mut idle = IdleTimer::new(Duration::from_secs(14), started);
         let at = |seconds| started + Duration::from_secs(seconds);
         assert_eq!(idle.tick(at(11)), IdleAction::Wait);
         assert_eq!(idle.tick(at(12)), IdleAction::Ping);
@@ -2223,10 +2181,38 @@ mod tests {
         assert_eq!(idle.tick(at(16)), IdleAction::Wait);
         assert_eq!(idle.tick(at(25)), IdleAction::Ping);
         assert_eq!(idle.tick(at(29)), IdleAction::Terminate);
-        let mut minimum = IdleTimer::new(1, started);
+        let mut minimum = IdleTimer::new(Duration::from_secs(1), started);
         assert_eq!(minimum.tick(at(3)), IdleAction::Wait);
         assert_eq!(minimum.tick(at(4)), IdleAction::Ping);
         assert_eq!(minimum.tick(at(8)), IdleAction::Terminate);
-        assert_eq!(IdleTimer::new(0, started).tick(at(3600)), IdleAction::Wait);
+        assert_eq!(
+            IdleTimer::new(Duration::ZERO, started).tick(at(3600)),
+            IdleAction::Wait
+        );
+    }
+
+    #[test]
+    fn a_sub_second_idle_timeout_uses_the_eight_second_floor() {
+        let started = Instant::now();
+        let at = |seconds| started + Duration::from_secs(seconds);
+        let mut idle = IdleTimer::new(Duration::from_millis(500), started);
+        assert_eq!(idle.tick(at(3)), IdleAction::Wait);
+        assert_eq!(idle.tick(at(4)), IdleAction::Ping);
+        assert_eq!(idle.tick(at(8)), IdleAction::Terminate);
+    }
+
+    #[test]
+    fn an_idle_timeout_past_the_clock_range_never_expires() {
+        let started = Instant::now();
+        let mut idle = IdleTimer::new(Duration::from_secs(u64::MAX), started);
+        assert_eq!(
+            idle.tick(started + Duration::from_secs(3600)),
+            IdleAction::Wait
+        );
+        idle.observe(started + Duration::from_secs(1));
+        assert_eq!(
+            idle.tick(started + Duration::from_secs(7200)),
+            IdleAction::Wait
+        );
     }
 }

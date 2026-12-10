@@ -1,6 +1,6 @@
 [package]
 name = "garcon-agent-shell"
-version = "0.0.0"
+version.workspace = true
 description = "The Shell agent integration."
 edition.workspace = true
 license.workspace = true

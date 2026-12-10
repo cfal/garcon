@@ -77,7 +77,7 @@ async fn reverse_cli_answers_while_the_controller_is_binding_its_listener() {
                 .unwrap();
             let address = worker.listen(0, "127.0.0.1", None).await.unwrap();
             let connection_url = executor_connection_url(&address, &secret).unwrap();
-            let store = ExecutorConfigStore::open(&config.workspace_dir)
+            let store = ExecutorConfigStore::open(&config.workspace_dir.to_string_lossy())
                 .await
                 .unwrap();
             let executor = store

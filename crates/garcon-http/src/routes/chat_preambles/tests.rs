@@ -18,7 +18,9 @@ const REQUEST: &[u8] =
 async fn send(headers_and_body: &[u8]) -> String {
     LocalSet::new()
         .run_until(async {
-            let listener = Listener::bind("0.0.0.0", 0, 128 * 1024, 10).await.unwrap();
+            let listener = Listener::bind("0.0.0.0", 0, 128 * 1024, Duration::from_secs(10))
+                .await
+                .unwrap();
             let address = ("127.0.0.1", listener.local_addr().unwrap().port());
             let shutdown = CancellationToken::new();
             let server = tokio::task::spawn_local(listener.serve(

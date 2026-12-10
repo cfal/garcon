@@ -1,6 +1,6 @@
 [package]
 name = "garcon-agent-antigravity"
-version = "0.0.0"
+version.workspace = true
 description = "The Antigravity agent integration behind the shared ACP runtime."
 edition.workspace = true
 license.workspace = true

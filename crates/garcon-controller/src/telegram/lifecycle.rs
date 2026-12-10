@@ -170,7 +170,9 @@ impl Fixture {
             counted.set(counted.get() + 1);
             Ok(())
         }));
-        let listener = Listener::bind("127.0.0.1", 0, 1024, 0).await.unwrap();
+        let listener = Listener::bind("127.0.0.1", 0, 1024, std::time::Duration::ZERO)
+            .await
+            .unwrap();
         let address = SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
         let cancellations = Rc::new(RefCell::new(Vec::new()));
         let stop = CancellationToken::new();

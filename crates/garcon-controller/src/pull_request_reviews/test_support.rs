@@ -959,9 +959,14 @@ pub(super) struct Server {
 
 pub(super) async fn serve(routes: RouteMap<Route>) -> Server {
     let routes = Rc::new(routes);
-    let listener = Listener::bind("0.0.0.0", 0, 1024 * 1024, 30)
-        .await
-        .expect("the fixture server binds");
+    let listener = Listener::bind(
+        "0.0.0.0",
+        0,
+        1024 * 1024,
+        std::time::Duration::from_secs(30),
+    )
+    .await
+    .expect("the fixture server binds");
     let port = listener
         .local_addr()
         .expect("the fixture server has an address")

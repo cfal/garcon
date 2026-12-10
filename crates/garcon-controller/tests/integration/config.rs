@@ -1,6 +1,7 @@
 #![cfg(not(windows))]
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::process::Command;
 
 use garcon_cases::{CaseError, replay, round_tripped};
@@ -9,7 +10,7 @@ use garcon_controller::config::{
     parse_server_config,
 };
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn parse(
     args: &[String],
@@ -57,6 +58,35 @@ fn recorded_error(error: ConfigError) -> CaseError {
     }
 }
 
+/// The recorded configuration omits the controller's Local executor launch options.
+fn recorded_config(config: &ServerConfig) -> Value {
+    json!({
+        "configDir": config.config_dir.to_string_lossy(),
+        "workspaceDir": config.workspace_dir.to_string_lossy(),
+        "workspaceName": config.workspace_name,
+        "port": config.port,
+        "bindAddress": config.bind_address,
+        "publicUrl": config.public_url,
+        "basePath": config.base_path,
+        "jwtTokenExpiry": config.jwt_token_expiry,
+        "projectBasePath": config.project_base_path,
+        "homeDirectoryPath": config.home_directory_path.to_string_lossy(),
+        "userShell": config.user_shell,
+        "maxRequestBodySize": config.max_request_body_size,
+        "maxConnections": config.max_connections,
+        "maxWsClients": config.max_ws_clients,
+        "wsIdleTimeoutSeconds": config.ws_idle_timeout.as_secs(),
+        "wsBackpressureLimit": config.ws_backpressure_limit,
+        "wsMaxPayloadLength": config.ws_max_payload_length,
+        "httpIdleTimeoutSeconds": config.http_idle_timeout.as_secs(),
+        "maxSessions": config.max_sessions,
+        "authDisabled": config.auth_disabled,
+        "trustProxyEnabled": config.trust_proxy_enabled,
+        "httpCompressionEnabled": config.http_compression_enabled,
+        "webBuildDir": config.web_build_dir.to_string_lossy(),
+    })
+}
+
 #[test]
 fn recorded_configuration_cases_match() {
     const FIXTURE_PROCESS: &str = "GARCON_TEST_CONFIG_FIXTURE_PROCESS";
@@ -91,9 +121,7 @@ fn recorded_configuration_cases_match() {
             let arguments: Vec<String> = decode(function, args.first())?;
             let variables: BTreeMap<String, String> = decode(function, args.get(1))?;
             let config = parse(&arguments, &variables).map_err(recorded_error)?;
-            serde_json::to_vec(&config)
-                .and_then(|bytes| garcon_js::json::from_slice(&bytes))
-                .map_err(|error| CaseError::undeliverable(error.to_string()))
+            Ok(recorded_config(&config))
         },
     );
     assert_eq!(stats.with_wildcards, 0);
@@ -221,7 +249,7 @@ fn explicit_workspace_paths_override_inherited_names_and_empty_roots_are_rejecte
         ("GARCON_WORKSPACE", "inherited"),
     ];
     let config = configure(&["--workspace-dir", "/explicit/workspace"], &environment).unwrap();
-    assert_eq!(config.workspace_dir, "/explicit/workspace");
+    assert_eq!(config.workspace_dir, Path::new("/explicit/workspace"));
     assert_eq!(config.workspace_name, None);
     assert_eq!(
         configure(&["--config-dir", ""], &environment)
@@ -266,10 +294,7 @@ fn freezes_initialized_config_and_resolves_the_process_home_against_cwd() {
     variables.insert("HOME".into(), "changed-home".into());
     assert_eq!(config.port, 9001);
     let cwd = std::env::current_dir().unwrap();
-    assert_eq!(
-        config.home_directory_path,
-        cwd.join("configured-home").to_str().unwrap()
-    );
+    assert_eq!(config.home_directory_path, cwd.join("configured-home"));
     assert_eq!(config.project_base_path, "/fixture/process-home");
 }
 
@@ -292,7 +317,7 @@ fn needs_an_explicit_config_root_when_home_is_missing() {
     let unset = parse(&[], &[], process_home).unwrap();
     let empty = parse(&[], &[("HOME", "")], process_home).unwrap();
     assert_eq!(unset, empty);
-    assert_eq!(unset.config_dir, "/fixture/process-home/.garcon");
+    assert_eq!(unset.config_dir, Path::new("/fixture/process-home/.garcon"));
 
     for (variables, home) in [
         (&[][..], ""),
@@ -311,7 +336,10 @@ fn needs_an_explicit_config_root_when_home_is_missing() {
                 .contains("set HOME or specify --config-dir")
         );
         let config = parse(&["--config-dir=/fixture/config"], variables, home).unwrap();
-        assert_eq!(config.workspace_dir, "/fixture/config/workspace-default");
+        assert_eq!(
+            config.workspace_dir,
+            Path::new("/fixture/config/workspace-default")
+        );
     }
     let config = parse(
         &[
@@ -322,12 +350,15 @@ fn needs_an_explicit_config_root_when_home_is_missing() {
         "",
     )
     .unwrap();
-    assert_eq!(config.config_dir, "/fixture/config");
-    assert_eq!(config.workspace_dir, "/fixture/workspace");
-    assert_eq!(config.home_directory_path, "/fixture/config");
+    assert_eq!(config.config_dir, Path::new("/fixture/config"));
+    assert_eq!(config.workspace_dir, Path::new("/fixture/workspace"));
+    assert_eq!(config.home_directory_path, Path::new("/fixture/config"));
     assert_eq!(config.project_base_path, "/fixture/config");
     let config = parse(&[], &[("GARCON_CONFIG_DIR", "/fixture/config")], "").unwrap();
-    assert_eq!(config.workspace_dir, "/fixture/config/workspace-default");
+    assert_eq!(
+        config.workspace_dir,
+        Path::new("/fixture/config/workspace-default")
+    );
 }
 
 #[test]
@@ -467,7 +498,7 @@ fn resolves_an_explicit_executor_binary_with_cli_precedence_and_rejects_blank_pa
     );
     assert_eq!(
         binary(&["--executor-binary=bin/garcon-executor"], &[]).unwrap(),
-        Some(cwd.join("bin/garcon-executor").to_str().unwrap().to_owned())
+        Some(cwd.join("bin/garcon-executor"))
     );
     assert_eq!(
         binary(&[], &[("GARCON_EXECUTOR_BINARY", "/env/garcon-executor")]).unwrap(),
@@ -510,7 +541,7 @@ fn resolves_an_explicit_executor_binary_with_cli_precedence_and_rejects_blank_pa
     assert!(!config.local_executor_enabled);
     assert_eq!(
         config.executor_binary.as_deref(),
-        Some("/opt/garcon-executor")
+        Some(Path::new("/opt/garcon-executor"))
     );
 }
 
