@@ -2,7 +2,6 @@ use std::{collections::HashSet, error::Error, future::Future, rc::Rc};
 
 use garcon_base::{
     domain_error::DomainError,
-    event_loop::microtask_hop,
     keyed_lock::KeyedLock,
     log::{Logger, ScopedLogger, create_logger},
 };
@@ -158,12 +157,6 @@ impl ChatExecutionControlOperations {
             .await?
     }
 
-    async fn load(&self, chat_id: &str) -> Control {
-        let current = self.repository.load(chat_id);
-        microtask_hop().await;
-        current
-    }
-
     fn transition<T>(
         &self,
         receipt_chat: Option<&str>,
@@ -264,7 +257,7 @@ impl ChatExecutionControlOperations {
         admission_deadline: Option<f64>,
     ) -> ExecutionOperationResult<QueueEntryMutationResult> {
         self.exclusive(chat_id, || async {
-            let current = self.load(chat_id).await;
+            let current = self.repository.load(chat_id);
             let transition = self.transition(Some(chat_id), |context| {
                 create_queue_entry(&current, input, context)
             })?;
@@ -304,7 +297,7 @@ impl ChatExecutionControlOperations {
         submission: &StoredQueueSubmissionIdentity,
     ) -> ExecutionOperationResult<QueueCommandMutationResult> {
         self.exclusive(chat_id, || async {
-            let current = self.load(chat_id).await;
+            let current = self.repository.load(chat_id);
             let input = QueuedSteerInput {
                 content: content.to_owned(),
                 raw_content: raw_content.map(str::to_owned),
@@ -343,7 +336,7 @@ impl ChatExecutionControlOperations {
     ) -> ExecutionOperationResult<Control> {
         self.exclusive(chat_id, || async {
             self.assert_chat_exists(chat_id)?;
-            let current = self.load(chat_id).await;
+            let current = self.repository.load(chat_id);
             let transition = self.transition(None, |context| {
                 mark_queue_entry_steer(&current, input, context)
             })?;
@@ -369,7 +362,7 @@ impl ChatExecutionControlOperations {
         input: &ReplaceQueueEntryInput,
     ) -> ExecutionOperationResult<QueueEntryMutationResult> {
         self.exclusive(chat_id, || async {
-            let current = self.load(chat_id).await;
+            let current = self.repository.load(chat_id);
             let transition = self.transition(Some(chat_id), |context| {
                 replace_queue_entry(&current, input, context)
             })?;
@@ -408,7 +401,7 @@ impl ChatExecutionControlOperations {
         input: &DeleteQueueEntryInput,
     ) -> ExecutionOperationResult<QueueCommandMutationResult> {
         self.exclusive(chat_id, || async {
-            let current = self.load(chat_id).await;
+            let current = self.repository.load(chat_id);
             let transition = self.transition(Some(chat_id), |context| {
                 delete_queue_entry(&current, input, context)
             })?;
@@ -443,7 +436,7 @@ impl ChatExecutionControlOperations {
         input: &MoveQueueEntryInput,
     ) -> ExecutionOperationResult<QueueMoveResult> {
         self.exclusive(chat_id, || async {
-            let current = self.load(chat_id).await;
+            let current = self.repository.load(chat_id);
             let transition = self.transition(Some(chat_id), |context| {
                 move_queue_entry(&current, input, context)
             })?;
@@ -486,7 +479,7 @@ impl ChatExecutionControlOperations {
         change: fn(&Control, &TransitionContext<'_>) -> ControlTransition<()>,
     ) -> ExecutionOperationResult<Control> {
         self.exclusive(chat_id, || async {
-            let current = self.load(chat_id).await;
+            let current = self.repository.load(chat_id);
             let transition = self.transition(None, |context| change(&current, context))?;
             Ok(self
                 .commit_transition(chat_id, &current, transition)?
@@ -502,7 +495,7 @@ impl ChatExecutionControlOperations {
     ) -> ExecutionOperationResult<EnqueuedControl> {
         self.exclusive(chat_id, || async {
             self.assert_chat_exists(chat_id)?;
-            let current = self.load(chat_id).await;
+            let current = self.repository.load(chat_id);
             let transition = self.transition(None, |context| {
                 enqueue_control_input(&current, input, context)
             })?;
@@ -542,7 +535,7 @@ impl ChatExecutionControlOperations {
         eligible: impl FnOnce(&Control) -> bool,
     ) -> ExecutionOperationResult<ControlChangeResult> {
         self.exclusive(chat_id, || async {
-            let current = self.load(chat_id).await;
+            let current = self.repository.load(chat_id);
             if !eligible(&current) {
                 return Ok(ControlChangeResult {
                     control: clone_stored_chat_execution_control(&current),
@@ -568,7 +561,7 @@ impl ChatExecutionControlOperations {
         pause_id: &str,
     ) -> ExecutionOperationResult<ControlChangeResult> {
         self.exclusive(chat_id, || async {
-            let current = self.load(chat_id).await;
+            let current = self.repository.load(chat_id);
             let transition =
                 self.transition(None, |context| resume_queue(&current, pause_id, context))?;
             let committed = self.commit_transition(chat_id, &current, transition)?;
@@ -652,7 +645,7 @@ impl ChatExecutionControlOperations {
     ) -> ExecutionOperationResult<ReservedSteer> {
         self.exclusive(chat_id, || async {
             self.assert_chat_exists(chat_id)?;
-            let current = self.load(chat_id).await;
+            let current = self.repository.load(chat_id);
             let transition = self.transition(None, |context| reserve(&current, input, context))?;
             let control = self
                 .commit_transition(chat_id, &current, transition)?
@@ -703,7 +696,7 @@ impl ChatExecutionControlOperations {
     ) -> ExecutionOperationResult<Control> {
         self.exclusive(chat_id, || async {
             self.assert_chat_exists(chat_id)?;
-            let current = self.load(chat_id).await;
+            let current = self.repository.load(chat_id);
             let transition =
                 self.transition(None, |context| settle(&current, entry_id, context))?;
             let committed = self.commit_transition(chat_id, &current, transition)?;
@@ -722,7 +715,7 @@ impl ChatExecutionControlOperations {
         kind: AutomaticQueuePauseKind,
     ) -> ExecutionOperationResult<Control> {
         self.exclusive(chat_id, || async {
-            let current = self.load(chat_id).await;
+            let current = self.repository.load(chat_id);
             let prior_revision = revision(&current, entry_id);
             let transition = self.transition(None, |context| {
                 requeue_and_pause(
@@ -752,7 +745,7 @@ impl ChatExecutionControlOperations {
         cause: &FailurePauseCause,
     ) -> ExecutionOperationResult<()> {
         self.exclusive(chat_id, || async {
-            let current = self.load(chat_id).await;
+            let current = self.repository.load(chat_id);
             let transition = self.transition(None, |context| {
                 pause_after_failure(&current, cause, context)
             })?;
@@ -837,11 +830,7 @@ pub(crate) async fn read_execution_control(
     Ok(lock
         .run_exclusive(
             &format!("chat:{chat_id}"),
-            || async {
-                let current = repository.load(chat_id);
-                microtask_hop().await;
-                clone_stored_chat_execution_control(&current)
-            },
+            || async { clone_stored_chat_execution_control(&repository.load(chat_id)) },
             None,
         )
         .await?)

@@ -3,7 +3,6 @@ use std::rc::Rc;
 use async_trait::async_trait;
 use garcon_base::{
     domain_error::DomainError,
-    event_loop::microtask_hop,
     log::{Logger, create_logger},
 };
 use garcon_contract::error_codes::ErrorCode;
@@ -190,7 +189,6 @@ impl TitleGenerator {
         };
         let outcome: ExecutionOperationResult<_> = async {
             let ui = self.settings.ui_settings();
-            microtask_hop().await;
             let model = match usage {
                 TitleModelUse::Automatic => {
                     resolve_automatic_title_model_query(

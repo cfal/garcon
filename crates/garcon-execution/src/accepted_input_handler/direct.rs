@@ -186,7 +186,6 @@ impl AcceptedInputHandler {
                 .coordinator
                 .has_matching_input(chat, &input.content, &admission)
                 .await?;
-            microtask_hop().await;
             self.coordinator.checkpoint(&reservation)?;
             if duplicate {
                 input
@@ -210,9 +209,6 @@ impl AcceptedInputHandler {
                     }),
                 )
                 .await?;
-            } else {
-                microtask_hop().await;
-                self.coordinator.checkpoint(&reservation)?;
             }
             let prepared = (self.performance_now)();
             let deadline = match (input.preparation.is_some(), input.admission_deadline) {

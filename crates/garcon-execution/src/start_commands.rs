@@ -7,10 +7,7 @@ use std::{cell::Cell, rc::Rc};
 
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
-use garcon_base::{
-    domain_error::DomainError, event_loop::microtask_hop, interactive_deadline::read_before,
-    log::Logger,
-};
+use garcon_base::{domain_error::DomainError, interactive_deadline::read_before, log::Logger};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     chat_list_projector::ProjectedChatListEntry,
@@ -228,7 +225,6 @@ impl StartCommands {
                 &input.client_request_id,
             ))
             .await;
-        microtask_hop().await;
         let Some(existing) = existing else {
             return Ok(None);
         };

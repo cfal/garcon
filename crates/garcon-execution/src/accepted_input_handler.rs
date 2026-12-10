@@ -4,7 +4,6 @@ use async_trait::async_trait;
 use garcon_base::{
     domain_error::DomainError,
     errors::{DiagnosticError, ErrorMetadata},
-    event_loop::microtask_hop,
     log::{Logger, ScopedLogger, create_logger},
     panic_containment::{contain_future, contain_sync, defer, spawn_started_contained, test_fault},
 };

@@ -233,9 +233,7 @@ impl RegisteredTurnRunner {
                 let limit = number_to_string(self.options.max_sessions);
                 return Err(DomainError::new(ErrorCode::SESSION_LIMIT, format!("Session limit reached ({limit}). Wait for existing sessions to complete or increase GARCON_MAX_SESSIONS."), 429, true).into());
             }
-            let adoption = self.ensure_adopted(&launch, &options).await;
-            microtask_hop().await;
-            adoption?;
+            self.ensure_adopted(&launch, &options).await?;
             let pin = self.pin_for_launch(&launch).await?;
             Self::assert_admission(&options)?;
             let entry = require_chat_for_launch(&self.options.chats, chat, options.model.as_deref())?;
@@ -628,9 +626,7 @@ impl RegisteredTurnRunner {
         let chat = launch.chat;
         let prepare = async {
             Self::assert_admission(&options)?;
-            let adoption = self.ensure_adopted(&launch, &options).await;
-            microtask_hop().await;
-            adoption?;
+            self.ensure_adopted(&launch, &options).await?;
             require_chat_for_launch(&self.options.chats, chat, options.model.as_deref())
         };
         let entry = prepare.await.map_err(execution_setup_failure)?;

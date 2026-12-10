@@ -493,15 +493,17 @@ async fn provider_storage_unavailability_omits_only_endpoint_options() {
             .has_endpoint_models("sample-agent", Some("remote"))
             .unwrap()
     );
-    let mut read = std::pin::pin!(catalog.get_agent_catalog_entry(
-        "sample-agent",
-        AgentModelQuery {
-            executor_id: Some("remote"),
-            ..Default::default()
-        },
-    ));
-    assert!(futures::poll!(&mut read).is_pending());
-    let entry = read.await.unwrap().unwrap();
+    let entry = catalog
+        .get_agent_catalog_entry(
+            "sample-agent",
+            AgentModelQuery {
+                executor_id: Some("remote"),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(
         entry
             .models
