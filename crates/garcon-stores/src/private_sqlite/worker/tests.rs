@@ -1,13 +1,16 @@
 use std::{
     future::{Future, poll_fn},
     pin::Pin,
-    sync::mpsc::sync_channel,
+    sync::{Arc, mpsc::sync_channel},
     task::Poll,
     time::Duration,
 };
 
 use rusqlite::Connection;
-use tokio::task::LocalSet;
+use tokio::{
+    sync::{Semaphore, oneshot},
+    task::LocalSet,
+};
 
 use super::*;
 
