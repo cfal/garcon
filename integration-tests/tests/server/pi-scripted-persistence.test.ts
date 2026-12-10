@@ -125,6 +125,11 @@ describe('scripted Pi persistence', () => {
       });
       const query = new URLSearchParams({ agent: 'pi', executorId: fixture.client.executorId });
       expect((await fixture.client.fetch(`/api/v1/models?${query}`)).status).toBe(503);
+      const seeded = await fixture.client.getMessages(chatId);
+      expect(seeded.messages.map((entry) => entry.message)).toEqual([
+        expect.objectContaining({ type: 'transcript-notice', detail: { type: 'history-not-imported' } }),
+      ]);
+      await fixture.client.reloadChat(chatId);
       const restored = await fixture.client.getMessages(chatId);
       expect(userContents(restored.messages)).toEqual([legacyPrompt]);
       expect(assistantContents(restored.messages)).toEqual([legacyReply]);

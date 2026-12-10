@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCodexRolloutFileName } from '../../support/codex-rollout-filename.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
-import { restartWithSeededChat } from '../../support/persisted-chat.js';
+import { restartWithImportedChat } from '../../support/persisted-chat.js';
 
 describe('Codex history modes', () => {
   test('falls back to a frozen point fork when paginated native history cannot fork', async () => {
@@ -251,7 +251,7 @@ describe('Codex history modes', () => {
 });
 
 async function seedChat(fixture: IntegrationFixture, chatId: string, agentSessionId: string, nativePath: string): Promise<void> {
-  await restartWithSeededChat(fixture, chatId, {
+  await restartWithImportedChat(fixture, chatId, {
     agentId: 'codex', model: 'gpt-5.6-sol', agentSessionId,
     nativeSession: { ownerId: 'codex', schemaVersion: 1, value: { path: nativePath, agentSessionId } },
   });
