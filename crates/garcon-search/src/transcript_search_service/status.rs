@@ -388,7 +388,7 @@ impl TranscriptSearchService {
         });
     }
 
-    fn publish_status(self: &Rc<Self>) {
+    pub(super) fn publish_status(self: &Rc<Self>) {
         let immediate = {
             let mut status = self.status.borrow_mut();
             let ingest = self.ingest.borrow();

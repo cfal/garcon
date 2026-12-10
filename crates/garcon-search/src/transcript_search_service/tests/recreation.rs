@@ -27,7 +27,7 @@ async fn poll_then_drop<F: std::future::Future>(future: F, polls: usize) -> bool
 async fn settle(service: &TranscriptSearchService) {
     eventually(|| {
         service.operations.is_empty()
-            && service.removals.is_empty()
+            && service.filesystem.is_empty()
             && service.recreations.is_empty()
             && service.recreation_pending.get().is_none()
     })
@@ -839,7 +839,7 @@ async fn a_dropped_enable_cannot_remove_index_files_after_close_returns() {
                 .await
                 .unwrap()
                 .unwrap();
-            assert!(service.removals.is_empty());
+            assert!(service.filesystem.is_empty());
             assert!(service.indexer.current_worker().is_none());
             std::fs::write(&service.db_path, b"replacement").unwrap();
             sleep(Duration::from_millis(200)).await;
@@ -975,6 +975,7 @@ async fn an_enable_dropped_at_any_point_leaves_no_unsupervised_worker() {
                                 .unwrap();
                         }
                         assert_eq!(service.phase_override.get(), None);
+                        assert_eq!(service.status().phase, TranscriptSearchPhase::Disabled);
                         if invalid_file {
                             assert!(std::fs::read(&service.db_path).map_or(true, |bytes| {
                                 bytes == garbage
@@ -1012,10 +1013,10 @@ async fn an_enable_dropped_at_any_point_leaves_no_unsupervised_worker() {
 }
 
 #[tokio::test]
-async fn a_recreation_whose_requester_is_dropped_at_any_point_still_completes_under_supervision() {
+async fn a_corrupt_delete_dropped_after_admission_still_repairs_and_resyncs() {
     LocalSet::new()
         .run_until(async {
-            for polls in 0..=MAX_DROP_POINTS {
+            for polls in 1..=MAX_DROP_POINTS {
                 assert!(
                     polls < MAX_DROP_POINTS,
                     "the corrupt delete never completed"
@@ -1024,9 +1025,9 @@ async fn a_recreation_whose_requester_is_dropped_at_any_point_still_completes_un
                 let service = &index.service;
                 let completed = poll_then_drop(service.delete_chat(CHAT.into()), polls).await;
                 settle(service).await;
-                let _ = service.delete_chat(CHAT.into()).await;
-                settle(service).await;
-                assert!(everything_runs(service), "after {polls} polls");
+                assert_eq!(index.resyncs.get(), 1, "after {polls} polls");
+                assert!(everything_runs(service));
+                assert_eq!(service.indexer.worker().unwrap().epoch(), 2);
                 assert_eq!(
                     rusqlite::Connection::open(&service.db_path)
                         .unwrap()
@@ -1048,11 +1049,30 @@ async fn a_recreation_whose_requester_is_dropped_at_any_point_still_completes_un
                         .is_some_and(|worker| worker.epoch() > recreated)
                 })
                 .await;
+                assert_eq!(index.resyncs.get(), 2);
                 service.close().await;
                 if completed {
                     break;
                 }
             }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_corrupt_delete_that_is_never_polled_changes_nothing() {
+    LocalSet::new()
+        .run_until(async {
+            let index = corrupt_index(false, Readers::Production).await;
+            let service = &index.service;
+            assert!(!poll_then_drop(service.delete_chat(CHAT.into()), 0).await);
+            sleep(Duration::from_millis(200)).await;
+            settle(service).await;
+            assert_eq!(index.resyncs.get(), 0);
+            assert_eq!(service.indexer.worker().unwrap().epoch(), 1);
+            assert_eq!(file_identity(&service.db_path), index.identity);
+            assert_eq!(service.chat_states().await.unwrap().len(), 2);
+            service.close().await;
         })
         .await;
 }
@@ -1100,4 +1120,130 @@ async fn a_disable_dropped_behind_a_failing_recreation_still_removes_the_index()
             service.close().await;
         })
         .await;
+}
+
+#[tokio::test]
+async fn a_close_waits_for_a_disable_admitted_before_it_to_remove_the_index() {
+    LocalSet::new()
+        .run_until(async {
+            let index =
+                corrupt_index_removing_with(false, Readers::Production, controlled_removal).await;
+            let service = &index.service;
+            let blocked = removal_marker(&service.db_path, "removal-blocked");
+            let started = removal_marker(&service.db_path, "removal-started");
+            std::fs::write(&blocked, b"").unwrap();
+            let error = service.delete_chat(CHAT.into()).await.unwrap_err();
+            assert_eq!(error.to_string(), SEARCH_INDEX_CORRUPT);
+            eventually(|| started.exists()).await;
+            assert!(!poll_then_drop(service.disable_and_delete(&index.signal), 1).await);
+            let closing = tokio::task::spawn_local({
+                let service = service.clone();
+                async move { service.close().await }
+            });
+            sleep(Duration::from_millis(100)).await;
+            assert!(!closing.is_finished());
+            std::fs::write(removal_marker(&service.db_path, "removal-refused"), b"").unwrap();
+            std::fs::remove_file(&blocked).unwrap();
+            timeout(Duration::from_secs(10), closing)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!service.search_directory.exists());
+            assert!(nothing_runs(service));
+            assert!(service.torn_down.get());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_close_whose_teardown_did_not_finish_is_resumed_by_the_next_close() {
+    LocalSet::new()
+        .run_until(async {
+            let index = corrupt_index(false, Readers::Production).await;
+            let service = &index.service;
+            {
+                let _fault = garcon_base::panic_containment::test_fault::arm_once("search.close");
+                timeout(Duration::from_secs(10), service.close())
+                    .await
+                    .unwrap();
+            }
+            assert!(!service.torn_down.get());
+            assert!(service.indexer.current_worker().is_some());
+            timeout(Duration::from_secs(10), service.close())
+                .await
+                .unwrap();
+            assert!(service.torn_down.get());
+            assert!(nothing_runs(service));
+            settle(service).await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_recreation_dropped_before_its_first_poll_releases_its_pending_id() {
+    LocalSet::new()
+        .run_until(async {
+            let index = corrupt_index(false, Readers::Production).await;
+            let service = &index.service;
+            let detached = LocalSet::new();
+            detached
+                .run_until(async {
+                    service.request_recreation(
+                        crate::transcript_search_service::lifecycle::IndexRecreation::ChunkBodyCorrupt,
+                    );
+                })
+                .await;
+            assert!(service.recreation_pending.get().is_some());
+            drop(detached);
+            assert_eq!(service.recreation_pending.get(), None);
+            assert!(service.recreations.is_empty());
+            assert_eq!(service.chat_states().await.unwrap().len(), 2);
+            service.disable_and_delete(&index.signal).await.unwrap();
+            service.enable(&index.signal).await.unwrap();
+            assert!(service.chat_states().await.unwrap().is_empty());
+            service.close().await;
+        })
+        .await;
+}
+
+#[test]
+fn a_dropped_enable_cannot_create_the_index_directory_after_close_returns() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    runtime.block_on(LocalSet::new().run_until(async {
+        let dir = directory();
+        let service = service(dir.path(), Rc::new(Logs::default()));
+        let (occupied, release) = std::sync::mpsc::channel::<()>();
+        let (holding, held) = oneshot::channel();
+        let blocker = tokio::task::spawn_blocking(move || {
+            let _ = holding.send(());
+            let _ = release.recv();
+        });
+        held.await.unwrap();
+        let signal = CancellationToken::new();
+        assert!(!poll_then_drop(service.enable(&signal), 1).await);
+        let closing = tokio::task::spawn_local({
+            let service = service.clone();
+            async move { service.close().await }
+        });
+        sleep(Duration::from_millis(100)).await;
+        assert!(
+            !closing.is_finished(),
+            "close returned while the directory creation was queued"
+        );
+        drop(occupied);
+        blocker.await.unwrap();
+        timeout(Duration::from_secs(10), closing)
+            .await
+            .unwrap()
+            .unwrap();
+        let created = service.search_directory.exists();
+        sleep(Duration::from_millis(200)).await;
+        assert_eq!(service.search_directory.exists(), created);
+        assert!(service.filesystem.is_empty());
+        assert!(nothing_runs(&service));
+    }));
 }

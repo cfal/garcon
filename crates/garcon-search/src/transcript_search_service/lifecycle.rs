@@ -2,12 +2,12 @@ use std::{cell::RefCell, future::Future, io::ErrorKind, pin::Pin, rc::Rc, time::
 
 use garcon_base::{
     event_loop::spawn_started,
-    panic_containment::{contain_future, contain_sync, defer},
+    panic_containment::{contain_future, contain_sync, defer, test_fault},
 };
 use garcon_contract::chat_search::TranscriptSearchPhase;
 use serde_json::json;
 use tokio::time::{Instant, sleep};
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::{schema::SEARCH_SCHEMA_INVALID, worker_protocol::IndexerEvent};
 
@@ -106,10 +106,10 @@ impl TranscriptSearchService {
         }
     }
 
-    async fn settle_removals(&self) {
-        self.removals.close();
-        self.removals.wait().await;
-        self.removals.reopen();
+    async fn settle_filesystem(&self) {
+        self.filesystem.close();
+        self.filesystem.wait().await;
+        self.filesystem.reopen();
     }
 
     async fn settle_recreations(&self) {
@@ -120,11 +120,12 @@ impl TranscriptSearchService {
 
     fn spawn_operation(
         &self,
+        tracker: &TaskTracker,
         done: CancellationToken,
         operation: impl Future<Output = ()> + 'static,
     ) {
         let logger = self.logger.clone();
-        spawn_started(self.operations.track_future(async move {
+        spawn_started(tracker.track_future(async move {
             let _settled = done.drop_guard();
             if let Err(report) = contain_future("search.lifecycle", operation).await {
                 report.log_agent(
@@ -144,39 +145,53 @@ impl TranscriptSearchService {
         let service = self.clone();
         let signal = signal.clone();
         let finished = completion.clone();
-        self.spawn_operation(completion.done.clone(), async move {
+        self.spawn_operation(&self.deletions, completion.done.clone(), async move {
             finished.finish(service.delete_index(&signal).await);
         });
         completion.outcome().await
     }
 
     pub async fn close(self: &Rc<Self>) {
-        let existing = self.closing.borrow().clone();
+        if self.torn_down.get() {
+            return;
+        }
+        let existing = self
+            .closing
+            .borrow()
+            .clone()
+            .filter(|completion| !completion.done.is_cancelled());
         let completion = existing.unwrap_or_else(|| {
             let completion = Completion::new();
             self.closing.replace(Some(completion.clone()));
             let service = self.clone();
             let finished = completion.clone();
-            self.spawn_operation(completion.done.clone(), async move {
+            self.spawn_operation(&self.operations, completion.done.clone(), async move {
                 service.close_index().await;
                 finished.finish(());
             });
             completion
         });
         completion.done.cancelled().await;
+        if !self.torn_down.get() {
+            self.logger.error(
+                "Transcript search teardown did not finish.",
+                Some(&Self::log_fields("SEARCH_TEARDOWN_INCOMPLETE", [])),
+            );
+        }
     }
 
-    fn abandon_opening(&self) {
+    fn abandon_opening(self: &Rc<Self>) {
         self.indexer.retire();
         for slot in &self.readers.slots {
             slot.worker.retire();
         }
         self.phase_override.set(None);
+        self.publish_status();
     }
 
     pub async fn enable(self: &Rc<Self>, signal: &CancellationToken) -> SearchResult<()> {
         let _lifecycle = self.lifecycle.lock().await;
-        self.settle_removals().await;
+        self.settle_filesystem().await;
         if self.closed.get() {
             return Err(SearchServiceError::Closed);
         }
@@ -186,10 +201,17 @@ impl TranscriptSearchService {
         self.settle_recreations().await;
         cancelled(signal)?;
         let started = Instant::now();
-        private_file::async_directory_builder()
-            .recursive(true)
-            .create(&self.search_directory)
-            .await?;
+        let directory = self.search_directory.clone();
+        self.filesystem
+            .spawn_blocking(move || {
+                let mut builder = std::fs::DirBuilder::new();
+                builder.recursive(true);
+                #[cfg(unix)]
+                std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+                builder.create(directory)
+            })
+            .await
+            .map_err(std::io::Error::other)??;
 
         self.phase_override
             .set(Some(TranscriptSearchPhase::Opening));
@@ -256,10 +278,7 @@ impl TranscriptSearchService {
         self.enabled.set(false);
         self.lifecycle_token().cancel();
         let _lifecycle = self.lifecycle.lock().await;
-        self.settle_removals().await;
-        if self.closed.get() {
-            return Err(SearchServiceError::Closed);
-        }
+        self.settle_filesystem().await;
         self.enabled.set(false);
         self.lifecycle_token().cancel();
         self.clear_counts_retry();
@@ -270,7 +289,7 @@ impl TranscriptSearchService {
         cancelled(signal)?;
         let directory = self.search_directory.clone();
         let removed = self
-            .removals
+            .filesystem
             .spawn_blocking(move || std::fs::remove_dir_all(directory))
             .await
             .map_err(std::io::Error::other)?;
@@ -288,9 +307,12 @@ impl TranscriptSearchService {
         self.enabled.set(false);
         self.sealed.cancel();
         self.lifecycle_token().cancel();
+        self.deletions.close();
+        self.deletions.wait().await;
         let _lifecycle = self.lifecycle.lock().await;
-        self.removals.close();
-        self.removals.wait().await;
+        test_fault::maybe_panic("search.close");
+        self.filesystem.close();
+        self.filesystem.wait().await;
         self.lifecycle_token().cancel();
         self.reject_ingest();
         self.reject_readers();
@@ -298,6 +320,7 @@ impl TranscriptSearchService {
         self.stop_workers().await;
         self.recreations.close();
         self.recreations.wait().await;
+        self.torn_down.set(true);
     }
 
     async fn admit(self: &Rc<Self>, role: Role, signal: &CancellationToken) -> SearchResult<bool> {
@@ -472,15 +495,16 @@ impl TranscriptSearchService {
         self.note_status();
         let mut generation = self.lifecycle_token();
         let weak = Rc::downgrade(self);
-        self.recreations.spawn_local(async move {
-            let _pending = defer({
-                let weak = weak.clone();
-                move || {
-                    if let Some(service) = weak.upgrade() {
-                        service.finish_recreation(id);
-                    }
+        let pending = defer({
+            let weak = weak.clone();
+            move || {
+                if let Some(service) = weak.upgrade() {
+                    service.release_recreation(id);
                 }
-            });
+            }
+        });
+        self.recreations.spawn_local(async move {
+            let _pending = pending;
             for attempt in 0.. {
                 let Some(service) = weak.upgrade() else {
                     return;
@@ -507,6 +531,7 @@ impl TranscriptSearchService {
                     return;
                 }
                 if !service.running() || generation.is_cancelled() {
+                    service.finish_recreation(id);
                     return;
                 }
                 service.warn(
@@ -524,9 +549,16 @@ impl TranscriptSearchService {
         });
     }
 
-    fn finish_recreation(self: &Rc<Self>, id: u64) {
-        if self.recreation_pending.get() == Some(id) {
+    fn release_recreation(&self, id: u64) -> bool {
+        let owned = self.recreation_pending.get() == Some(id);
+        if owned {
             self.recreation_pending.set(None);
+        }
+        owned
+    }
+
+    fn finish_recreation(self: &Rc<Self>, id: u64) {
+        if self.release_recreation(id) {
             self.note_status();
         }
     }
@@ -540,7 +572,7 @@ impl TranscriptSearchService {
             () = generation.cancelled() => return Ok(None),
             lifecycle = self.lifecycle.lock() => lifecycle,
         };
-        self.settle_removals().await;
+        self.settle_filesystem().await;
         if !self.running() || generation.is_cancelled() {
             return Ok(None);
         }
@@ -577,7 +609,7 @@ impl TranscriptSearchService {
         self.stop_workers().await;
         let path = self.db_path.clone();
         let removal = self.index_removal;
-        self.removals
+        self.filesystem
             .spawn_blocking(move || removal(&path))
             .await
             .map_err(std::io::Error::other)??;
