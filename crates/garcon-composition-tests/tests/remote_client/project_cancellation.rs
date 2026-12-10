@@ -6,7 +6,7 @@ use futures::poll;
 use garcon_base::{
     errors::abort_error,
     executor_connection_url::create_executor_secret,
-    json_file_store::{JsonFileStore, JsonWriteOptions},
+    json_file_store::{FileAccess, JsonFileStore, JsonWriteOptions},
     log::create_logger,
     subscription::Subscription,
 };
@@ -61,7 +61,7 @@ async fn manager(project: &str, fixture: &Fixture) -> Rc<ExecutorManager> {
             "connection":{"kind":"executor-connects","advertisedUrl":null}
             }]}),
             JsonWriteOptions {
-                mode: Some(0o600),
+                access: FileAccess::OwnerOnly,
                 trailing_newline: None,
             },
         )
