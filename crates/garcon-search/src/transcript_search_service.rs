@@ -39,9 +39,14 @@ pub use status::{SearchStatusListener, TranscriptSearchResyncScope};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+const SEARCH_TEARDOWN_INCOMPLETE: &str = "SEARCH_TEARDOWN_INCOMPLETE";
 
 pub type SearchResult<T> = Result<T, SearchServiceError>;
 pub type ResyncHandler = Rc<dyn Fn() -> Pin<Box<dyn Future<Output = SearchResult<()>>>>>;
+
+#[derive(Debug, thiserror::Error)]
+#[error("{}", SEARCH_TEARDOWN_INCOMPLETE)]
+pub struct SearchTeardownIncomplete;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SearchServiceError {

@@ -12,8 +12,8 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use crate::{schema::SEARCH_SCHEMA_INVALID, worker_protocol::IndexerEvent};
 
 use super::{
-    CLOSE_TIMEOUT, REQUEST_TIMEOUT, SearchResult, SearchServiceError, TranscriptSearchService,
-    cancelled, milliseconds,
+    CLOSE_TIMEOUT, REQUEST_TIMEOUT, SEARCH_TEARDOWN_INCOMPLETE, SearchResult, SearchServiceError,
+    SearchTeardownIncomplete, TranscriptSearchService, cancelled, milliseconds,
 };
 
 const RESTART_DELAYS: [Duration; 3] = [
@@ -22,6 +22,7 @@ const RESTART_DELAYS: [Duration; 3] = [
     Duration::from_secs(30),
 ];
 const HEALTHY_RESET: Duration = Duration::from_secs(30);
+pub(super) const TEARDOWN_ATTEMPTS: usize = 2;
 
 #[derive(Clone, Copy)]
 enum Role {
@@ -151,9 +152,9 @@ impl TranscriptSearchService {
         completion.outcome().await
     }
 
-    pub async fn close(self: &Rc<Self>) {
+    pub async fn close(self: &Rc<Self>) -> Result<(), SearchTeardownIncomplete> {
         if self.torn_down.get() {
-            return;
+            return Ok(());
         }
         let existing = self
             .closing
@@ -166,17 +167,30 @@ impl TranscriptSearchService {
             let service = self.clone();
             let finished = completion.clone();
             self.spawn_operation(&self.operations, completion.done.clone(), async move {
-                service.close_index().await;
+                service.tear_down().await;
                 finished.finish(());
             });
             completion
         });
         completion.done.cancelled().await;
-        if !self.torn_down.get() {
-            self.logger.error(
-                "Transcript search teardown did not finish.",
-                Some(&Self::log_fields("SEARCH_TEARDOWN_INCOMPLETE", [])),
-            );
+        if self.torn_down.get() {
+            return Ok(());
+        }
+        self.logger.error(
+            "Transcript search teardown did not finish.",
+            Some(&Self::log_fields(SEARCH_TEARDOWN_INCOMPLETE, [])),
+        );
+        Err(SearchTeardownIncomplete)
+    }
+
+    async fn tear_down(self: &Rc<Self>) {
+        for _ in 0..TEARDOWN_ATTEMPTS {
+            match contain_future("search.close", self.close_index()).await {
+                Ok(()) => return,
+                Err(report) => {
+                    report.log_agent(&*self.logger, "Transcript search teardown failed.", &[])
+                }
+            }
         }
     }
 

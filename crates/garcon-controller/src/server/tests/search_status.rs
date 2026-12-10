@@ -8,9 +8,8 @@ use std::{
     time::Duration,
 };
 
-use garcon_base::{
-    panic_containment::test_fault::{self, Gate, GateReleaser},
-    path_boundary::realpath,
+use garcon_base::workspace_lease::{
+    AcquireWorkspaceLeaseError, WorkspaceLeaseOptions, acquire_workspace_lease,
 };
 use garcon_contract::{
     chat_search::{TranscriptSearchPhase, TranscriptSearchStatusV1},
@@ -359,6 +358,42 @@ async fn assert_startup_status_order(held_database: Option<HeldDatabase>) {
                 native,
                 json!({"before":"disabled","beforeRepeats":false,"after":0,"lateSocketPong":true})
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn shutdown_keeps_the_workspace_lease_while_the_search_index_is_not_released() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let config = config(root.path());
+            let workspace = config.workspace_dir.clone();
+            let controller = Controller::start_without_local(config).await.unwrap();
+            controller
+                .chats()
+                .search_index()
+                .initialize(true)
+                .await
+                .unwrap();
+            let _fault =
+                garcon_base::panic_containment::test_fault::arm_times("search.close", usize::MAX);
+            let error = controller.shutdown().await.unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "The transcript search index was not closed; the workspace lease is kept"
+            );
+            assert!(matches!(
+                acquire_workspace_lease(
+                    &workspace,
+                    WorkspaceLeaseOptions {
+                        retries: Some(0),
+                        ..Default::default()
+                    },
+                )
+                .await,
+                Err(AcquireWorkspaceLeaseError::InUse(_))
+            ));
         })
         .await;
 }

@@ -27,6 +27,7 @@ async fn poll_then_drop<F: std::future::Future>(future: F, polls: usize) -> bool
 async fn settle(service: &TranscriptSearchService) {
     eventually(|| {
         service.operations.is_empty()
+            && service.deletions.is_empty()
             && service.filesystem.is_empty()
             && service.recreations.is_empty()
             && service.recreation_pending.get().is_none()
@@ -469,7 +470,7 @@ impl Recreation {
             self.indexer_epoch
         );
         assert_eq!(service.recreation_pending.get(), None);
-        service.close().await;
+        service.close().await.unwrap();
         assert!(service.recreations.is_empty());
     }
 }
@@ -627,6 +628,7 @@ async fn closing_during_a_recreation_aborts_its_admissions_and_leaves_nothing_ru
                 .unwrap();
             timeout(Duration::from_secs(5), index.service.close())
                 .await
+                .unwrap()
                 .unwrap();
             index.assert_nothing_runs();
             assert!(index.service.recreations.is_empty());
@@ -698,7 +700,7 @@ async fn disabling_and_enabling_during_a_recreation_backoff_still_recreates_the_
                     .is_some_and(|worker| worker.epoch() > recreated)
             })
             .await;
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -790,6 +792,7 @@ async fn closing_during_a_recreation_backoff_drains_the_recreation() {
             assert!(!index.service.recreations.is_empty());
             timeout(Duration::from_secs(5), index.service.close())
                 .await
+                .unwrap()
                 .unwrap();
             assert!(index.service.recreations.is_empty());
             assert_eq!(index.service.recreation_pending.get(), None);
@@ -827,7 +830,7 @@ async fn a_dropped_enable_cannot_remove_index_files_after_close_returns() {
             }
             let closing = tokio::task::spawn_local({
                 let service = service.clone();
-                async move { service.close().await }
+                async move { service.close().await.unwrap() }
             });
             sleep(Duration::from_millis(200)).await;
             assert!(
@@ -868,7 +871,7 @@ async fn an_aborted_disable_during_a_recreation_backoff_still_drains_the_recreat
             assert_eq!(index.service.recreation_pending.get(), None);
             index.service.enable(&index.signal).await.unwrap();
             assert!(index.service.indexer.worker().is_some());
-            index.service.close().await;
+            index.service.close().await.unwrap();
         })
         .await;
 }
@@ -883,6 +886,7 @@ async fn a_close_dropped_at_any_point_still_joins_every_worker() {
                 let completed = poll_then_drop(index.service.close(), polls).await;
                 timeout(Duration::from_secs(10), index.service.close())
                     .await
+                    .unwrap()
                     .unwrap();
                 assert!(nothing_runs(&index.service), "dropped after {polls} polls");
                 settle(&index.service).await;
@@ -919,7 +923,7 @@ async fn a_disable_dropped_at_any_point_still_removes_the_index() {
                 service.enable(&index.signal).await.unwrap();
                 assert!(everything_runs(service));
                 assert!(service.chat_states().await.unwrap().is_empty());
-                service.close().await;
+                service.close().await.unwrap();
                 if completed {
                     break;
                 }
@@ -1002,7 +1006,7 @@ async fn an_enable_dropped_at_any_point_leaves_no_unsupervised_worker() {
                     service.disable_and_delete(&signal).await.unwrap();
                     assert!(!service.search_directory.exists());
                     assert!(nothing_runs(&service));
-                    service.close().await;
+                    service.close().await.unwrap();
                     if completed {
                         break;
                     }
@@ -1024,6 +1028,7 @@ async fn a_corrupt_delete_dropped_after_admission_still_repairs_and_resyncs() {
                 let index = corrupt_index(false, Readers::Production).await;
                 let service = &index.service;
                 let completed = poll_then_drop(service.delete_chat(CHAT.into()), polls).await;
+                eventually(|| index.resyncs.get() > 0).await;
                 settle(service).await;
                 assert_eq!(index.resyncs.get(), 1, "after {polls} polls");
                 assert!(everything_runs(service));
@@ -1050,7 +1055,7 @@ async fn a_corrupt_delete_dropped_after_admission_still_repairs_and_resyncs() {
                 })
                 .await;
                 assert_eq!(index.resyncs.get(), 2);
-                service.close().await;
+                service.close().await.unwrap();
                 if completed {
                     break;
                 }
@@ -1072,7 +1077,7 @@ async fn a_corrupt_delete_that_is_never_polled_changes_nothing() {
             assert_eq!(service.indexer.worker().unwrap().epoch(), 1);
             assert_eq!(file_identity(&service.db_path), index.identity);
             assert_eq!(service.chat_states().await.unwrap().len(), 2);
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -1088,6 +1093,7 @@ async fn a_second_close_waits_for_a_dropped_first_close_to_join_every_worker() {
             drop(lifecycle);
             timeout(Duration::from_secs(10), service.close())
                 .await
+                .unwrap()
                 .unwrap();
             assert!(nothing_runs(service));
             assert!(service.recreations.is_empty());
@@ -1117,7 +1123,7 @@ async fn a_disable_dropped_behind_a_failing_recreation_still_removes_the_index()
             assert_eq!(service.status().phase, TranscriptSearchPhase::Disabled);
             service.enable(&index.signal).await.unwrap();
             assert!(service.chat_states().await.unwrap().is_empty());
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -1138,7 +1144,7 @@ async fn a_close_waits_for_a_disable_admitted_before_it_to_remove_the_index() {
             assert!(!poll_then_drop(service.disable_and_delete(&index.signal), 1).await);
             let closing = tokio::task::spawn_local({
                 let service = service.clone();
-                async move { service.close().await }
+                async move { service.close().await.unwrap() }
             });
             sleep(Duration::from_millis(100)).await;
             assert!(!closing.is_finished());
@@ -1156,21 +1162,46 @@ async fn a_close_waits_for_a_disable_admitted_before_it_to_remove_the_index() {
 }
 
 #[tokio::test]
-async fn a_close_whose_teardown_did_not_finish_is_resumed_by_the_next_close() {
+async fn a_close_resumes_a_teardown_that_failed_once_before_reporting_success() {
+    LocalSet::new()
+        .run_until(async {
+            let index = corrupt_index(false, Readers::Production).await;
+            let service = &index.service;
+            let _fault = garcon_base::panic_containment::test_fault::arm_once("search.close");
+            timeout(Duration::from_secs(10), service.close())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(service.torn_down.get());
+            assert!(nothing_runs(service));
+            assert!(service.chat_states().await.is_err());
+            settle(service).await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_close_whose_teardown_cannot_finish_reports_it_and_the_next_close_completes_it() {
     LocalSet::new()
         .run_until(async {
             let index = corrupt_index(false, Readers::Production).await;
             let service = &index.service;
             {
-                let _fault = garcon_base::panic_containment::test_fault::arm_once("search.close");
-                timeout(Duration::from_secs(10), service.close())
+                let _fault = garcon_base::panic_containment::test_fault::arm_times(
+                    "search.close",
+                    crate::transcript_search_service::lifecycle::TEARDOWN_ATTEMPTS,
+                );
+                let error = timeout(Duration::from_secs(10), service.close())
                     .await
-                    .unwrap();
+                    .unwrap()
+                    .unwrap_err();
+                assert_eq!(error.to_string(), "SEARCH_TEARDOWN_INCOMPLETE");
             }
             assert!(!service.torn_down.get());
             assert!(service.indexer.current_worker().is_some());
             timeout(Duration::from_secs(10), service.close())
                 .await
+                .unwrap()
                 .unwrap();
             assert!(service.torn_down.get());
             assert!(nothing_runs(service));
@@ -1201,7 +1232,7 @@ async fn a_recreation_dropped_before_its_first_poll_releases_its_pending_id() {
             service.disable_and_delete(&index.signal).await.unwrap();
             service.enable(&index.signal).await.unwrap();
             assert!(service.chat_states().await.unwrap().is_empty());
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -1227,7 +1258,7 @@ fn a_dropped_enable_cannot_create_the_index_directory_after_close_returns() {
         assert!(!poll_then_drop(service.enable(&signal), 1).await);
         let closing = tokio::task::spawn_local({
             let service = service.clone();
-            async move { service.close().await }
+            async move { service.close().await.unwrap() }
         });
         sleep(Duration::from_millis(100)).await;
         assert!(

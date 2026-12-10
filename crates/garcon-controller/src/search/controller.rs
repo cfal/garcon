@@ -148,6 +148,7 @@ pub(crate) struct TranscriptSearchController {
     enabled: Cell<bool>,
     admission_failed: Cell<bool>,
     closed: Cell<bool>,
+    index_released: Cell<bool>,
     enable_abort: RefCell<Option<CancellationToken>>,
     admissions: RefCell<Admissions>,
     unsubscribe: RefCell<Option<Subscription>>,
@@ -168,6 +169,7 @@ impl TranscriptSearchController {
             enabled: Cell::default(),
             admission_failed: Cell::default(),
             closed: Cell::default(),
+            index_released: Cell::default(),
             enable_abort: RefCell::default(),
             admissions: RefCell::default(),
             unsubscribe: RefCell::default(),
@@ -282,9 +284,10 @@ impl TranscriptSearchController {
     }
 
     pub(super) async fn close(&self, timeout: std::time::Duration) -> ExecutorResult<()> {
-        if self.closed.replace(true) {
+        if self.index_released.get() {
             return Ok(());
         }
+        self.closed.set(true);
         self.enabled.set(false);
         self.cancel_enable();
         self.lifecycle_abort.cancel();
@@ -294,8 +297,13 @@ impl TranscriptSearchController {
         if drained.is_ok() {
             self.drain_jobs().await;
         }
-        self.deps.service.close().await;
+        self.deps.service.close().await?;
+        self.index_released.set(true);
         drained.map_err(|_| "server: transcript search drain timed out".into())
+    }
+
+    pub(crate) fn index_released(&self) -> bool {
+        self.index_released.get()
     }
 
     fn cancel_enable(&self) {

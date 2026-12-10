@@ -571,6 +571,10 @@ impl StartedChatSurface {
         self.search.settings()
     }
 
+    pub(crate) fn search_index(&self) -> Rc<crate::search::controller::TranscriptSearchController> {
+        self.search.index.clone()
+    }
+
     pub(crate) fn command_routes(&self) -> Result<RouteMap<Route>, DuplicateRoute> {
         chat_command_routes(
             &self.chats,

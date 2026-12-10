@@ -1127,3 +1127,52 @@ async fn status_listeners_may_query_and_resubscribe_while_a_status_is_announced(
         })
         .await;
 }
+
+#[tokio::test]
+async fn close_reports_success_only_after_a_failed_teardown_released_the_index_writer() {
+    LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                let f = Fixture::new(&[]);
+                f.controller.initialize(true).await.unwrap();
+                assert!(f.controller.deps.service.chat_states().await.is_ok());
+                let _fault = garcon_base::panic_containment::test_fault::arm_once("search.close");
+                f.controller.close(CLOSE_TIMEOUT).await.unwrap();
+                assert!(f.controller.index_released());
+                assert!(f.controller.deps.service.chat_states().await.is_err());
+                f.controller.close(CLOSE_TIMEOUT).await.unwrap();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_close_that_cannot_release_the_index_fails_and_a_later_close_releases_it() {
+    LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                let f = Fixture::new(&[]);
+                f.controller.initialize(true).await.unwrap();
+                {
+                    let _fault = garcon_base::panic_containment::test_fault::arm_times(
+                        "search.close",
+                        usize::MAX,
+                    );
+                    let error = f.controller.close(CLOSE_TIMEOUT).await.unwrap_err();
+                    assert!(error.is::<garcon_search::transcript_search_service::SearchTeardownIncomplete>());
+                    assert!(!f.controller.index_released());
+                    assert!(f.controller.deps.service.chat_states().await.is_ok());
+                    assert!(f.controller.close(CLOSE_TIMEOUT).await.is_err());
+                }
+                assert!(f.controller.initialize(true).await.is_err());
+                f.controller.close(CLOSE_TIMEOUT).await.unwrap();
+                assert!(f.controller.index_released());
+                assert!(f.controller.deps.service.chat_states().await.is_err());
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}

@@ -74,6 +74,10 @@ struct LedgerNotDrained {
     source: Box<dyn Error>,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("The transcript search index was not closed; the workspace lease is kept")]
+struct SearchIndexNotReleased;
+
 pub(super) struct LedgerRetirement {
     request: oneshot::Sender<()>,
     task: JoinHandle<Result<(), Box<dyn Error>>>,
@@ -162,8 +166,24 @@ impl ControllerResources {
         self.shutting_down.set(true);
         tokio::task::spawn_local(async move {
             let _timer_resolution = self.timer_resolution.take();
+            let search_index = self.chats.as_ref().map(StartedChatSurface::search_index);
             let result = self.close(listener, cli_listener, logger.as_ref()).await;
-            release(result, lease).await
+            if let Some(index) = search_index.filter(|index| !index.index_released()) {
+                std::mem::forget((index, lease));
+                if let Err(error) = result {
+                    logger.warn(&format!("server: shutdown cleanup error: {error}"));
+                }
+                return Err(SearchIndexNotReleased.into());
+            }
+            if result.as_ref().is_err_and(|error| {
+                error.is::<LedgerNotDrained>() || error.is::<LocalExecutorNotReaped>()
+            }) {
+                return result;
+            }
+            let released = lease.release().await;
+            result?;
+            released?;
+            Ok(())
         })
         .await?
     }
