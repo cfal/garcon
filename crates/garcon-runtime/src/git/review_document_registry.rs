@@ -6,6 +6,7 @@ use garcon_contract::git::{
     GitCommitFileStatus, GitCommitFileSummary, GitFileReviewCategory, GitReviewBodyState,
     GitReviewFilePatchBody, GitReviewFileSummary, GitReviewLimitReason, GitReviewMode,
 };
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Clock, Number, SystemClock};
 use indexmap::IndexMap;
@@ -71,8 +72,8 @@ pub struct RegisteredGitReviewFile {
     pub original_path: Option<String>,
     pub change: RegisteredGitReviewChange,
     pub category: GitFileReviewCategory,
-    pub additions: Number,
-    pub deletions: Number,
+    pub additions: JsSafeU64,
+    pub deletions: JsSafeU64,
     pub estimated_rows: Number,
     pub body_state: GitReviewBodyState,
     pub body_fingerprint: String,
@@ -532,8 +533,8 @@ mod tests {
                     raw_status: "M".into(),
                 },
                 category: GitFileReviewCategory::Normal,
-                additions: Number(1.0),
-                deletions: Number(1.0),
+                additions: JsSafeU64::new(1).unwrap(),
+                deletions: JsSafeU64::new(1).unwrap(),
                 estimated_rows: Number(3.0),
                 body_state: GitReviewBodyState::Unloaded,
                 body_fingerprint: "fingerprint:src/file.ts".into(),
@@ -604,7 +605,7 @@ mod tests {
     fn supersedes_changed_metadata_without_carrying_bodies_or_digests_forward() {
         let changes: [fn(&mut RegisteredGitReviewFile); 4] = [
             |file| {
-                file.additions = Number(2.0);
+                file.additions = JsSafeU64::new(2).unwrap();
                 file.estimated_rows = Number(4.0);
             },
             |file| {

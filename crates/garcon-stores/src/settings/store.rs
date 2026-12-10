@@ -26,9 +26,8 @@ use super::settings_shared::{
     sanitize_folder_filter, sanitize_string_array,
 };
 use super::startup_recents::{
-    dedupe_recent_agent_settings, full_execution_defaults_patch, legacy_execution_defaults,
-    legacy_recent_agent_setting, order_execution_defaults_keys,
-    sanitize_execution_defaults_settings, sanitize_path_settings, sanitize_recent_agent_settings,
+    dedupe_recent_agent_settings, sanitize_execution_defaults_settings, sanitize_path_settings,
+    sanitize_recent_agent_settings,
 };
 use super::types::{ChatFolder, ProjectSettings, SavedChatSearch};
 
@@ -36,16 +35,6 @@ type BoxError = Box<dyn Error>;
 type ChangeListener = dyn Fn(&SettingsChange) -> Result<(), BoxError>;
 
 const WRITE_LOCK: &str = "project-settings";
-const LEGACY_KEYS: [&str; 8] = [
-    "lastAgentId",
-    "lastProjectPath",
-    "lastModel",
-    "lastApiProviderId",
-    "lastModelEndpointId",
-    "lastModelProtocol",
-    "lastPermissionMode",
-    "lastThinkingMode",
-];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsChange {
@@ -414,24 +403,12 @@ fn sanitize_project_settings(raw: &Value) -> (ProjectSettings, bool) {
     migrated |= raw["savedChatSearches"]
         .as_array()
         .is_some_and(|rows| rows.len() != saved_chat_searches.len());
-    migrated |= LEGACY_KEYS.iter().any(|field| raw.get(*field).is_some());
 
     let (paths, paths_migrated) = sanitize_path_settings(raw);
-    let (mut recent, recent_migrated) = sanitize_recent_agent_settings(&raw["recentAgentSettings"]);
-    recent.extend(legacy_recent_agent_setting(raw));
-    let (mut execution_defaults, execution_migrated) =
+    let (recent, recent_migrated) = sanitize_recent_agent_settings(&raw["recentAgentSettings"]);
+    let (execution_defaults, execution_migrated) =
         sanitize_execution_defaults_settings(&raw["executionDefaults"]);
     migrated |= paths_migrated || recent_migrated || execution_migrated;
-    if raw.get("lastPermissionMode").is_some() || raw.get("lastThinkingMode").is_some() {
-        let legacy = legacy_execution_defaults(raw);
-        if let Some(agent_id) = optional_string(&raw["lastAgentId"]) {
-            execution_defaults
-                .by_agent
-                .insert(agent_id.into(), full_execution_defaults_patch(&legacy));
-            order_execution_defaults_keys(&mut execution_defaults);
-        }
-        execution_defaults.global = legacy;
-    }
     let chat_names = Value::Object(
         raw["chatNames"]
             .as_object()

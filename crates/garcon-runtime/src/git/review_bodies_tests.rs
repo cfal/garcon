@@ -13,6 +13,7 @@ use garcon_contract::git::{
 };
 use garcon_contract::git_execution::{GIT_MAX_RESULT_BYTES, GitExecutorScope};
 use garcon_contract::git_result_validation::validate_git_result;
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_js::Number;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -90,8 +91,8 @@ fn review_file(
             raw_status: raw_status.into(),
         },
         category: GitFileReviewCategory::Normal,
-        additions: Number(1.0),
-        deletions: Number(1.0),
+        additions: JsSafeU64::new(1).unwrap(),
+        deletions: JsSafeU64::new(1).unwrap(),
         estimated_rows: Number(rows),
         body_state: GitReviewBodyState::Unloaded,
         body_fingerprint: format!("fingerprint:{path}"),

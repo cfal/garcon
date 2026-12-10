@@ -1,5 +1,4 @@
 use hkdf::Hkdf;
-use rand_core::OsRng;
 use sha2::{Digest, Sha256};
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
@@ -73,12 +72,7 @@ pub struct NoiseHandshake {
 
 impl NoiseHandshake {
     pub fn new(initiator: bool, psk: &[u8], prologue: &[u8]) -> Result<Self, TypeError> {
-        Self::build(
-            initiator,
-            psk,
-            prologue,
-            StaticSecret::random_from_rng(OsRng),
-        )
+        Self::build(initiator, psk, prologue, StaticSecret::random())
     }
 
     #[cfg(test)]

@@ -252,7 +252,7 @@ fn summarize_commit_files(
             } else {
                 category_for_path(&file.path)
             };
-            let rows = (file.additions.0 + file.deletions.0 + 1.0).max(1.0);
+            let rows = (file.additions.as_f64() + file.deletions.as_f64() + 1.0).max(1.0);
             let is_too_large = !is_binary && rows > GIT_REVIEW_DOCUMENT_LIMITS.max_file_rows as f64;
             let (body_state, limit_reason, limit_message) = if is_binary {
                 (

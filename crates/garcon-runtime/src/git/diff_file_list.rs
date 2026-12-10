@@ -1,5 +1,6 @@
 use garcon_contract::git::DiffStats;
-use garcon_js::{Number, array_index, parse_int};
+use garcon_contract::js_safe_u64::JsSafeU64;
+use garcon_js::{array_index, parse_int};
 use indexmap::{IndexMap, IndexSet};
 use serde::Serialize;
 
@@ -12,18 +13,15 @@ pub struct ParsedDiffFile {
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub original_path: Option<String>,
-    pub additions: Number,
-    pub deletions: Number,
+    pub additions: JsSafeU64,
+    pub deletions: JsSafeU64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_binary: Option<bool>,
 }
 
-fn stat_number(value: &str) -> Number {
-    Number(
-        parse_int(value, 10)
-            .filter(|n| *n != 0.0)
-            .unwrap_or_default(),
-    )
+/// Reads a numstat count as `parseInt` does; a negative count is zero.
+fn stat_count(value: &str) -> JsSafeU64 {
+    parse_int(value, 10).map_or(JsSafeU64::ZERO, JsSafeU64::saturating_from_f64)
 }
 
 pub fn parse_numstat_z(numstat_output: &str) -> NumstatMap {
@@ -38,14 +36,14 @@ pub fn parse_numstat_z(numstat_output: &str) -> NumstatMap {
         };
         let is_binary = additions_raw == "-" || deletions_raw == "-";
         let additions = if is_binary {
-            Number(0.0)
+            JsSafeU64::ZERO
         } else {
-            stat_number(additions_raw)
+            stat_count(additions_raw)
         };
         let deletions = if is_binary {
-            Number(0.0)
+            JsSafeU64::ZERO
         } else {
-            stat_number(deletions_raw)
+            stat_count(deletions_raw)
         };
         let path = if path_part.is_empty() {
             let original = tokens.next();
@@ -97,8 +95,8 @@ pub fn parse_name_status_z(output: &str, stats: &NumstatMap) -> Vec<ParsedDiffFi
             path: path.into(),
             status: status.into(),
             original_path,
-            additions: file_stats.map_or(Number(0.0), |entry| entry.additions),
-            deletions: file_stats.map_or(Number(0.0), |entry| entry.deletions),
+            additions: file_stats.map_or(JsSafeU64::ZERO, |entry| entry.additions),
+            deletions: file_stats.map_or(JsSafeU64::ZERO, |entry| entry.deletions),
             is_binary: file_stats
                 .and_then(|entry| entry.is_binary)
                 .filter(|flag| *flag),

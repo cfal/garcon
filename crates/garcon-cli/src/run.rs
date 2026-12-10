@@ -48,7 +48,7 @@ use crate::{
     schedule_commands::run_schedule_command,
     schedule_definition::read_schedule_definition_stdin,
     terminal_output::terminal_line,
-    terminal_receipt::require_completed_turn_receipt,
+    terminal_receipt::{require_completed_turn_receipt, write_terminal_result},
     ticket_commands::{apply_ticket_stdin, run_ticket_command},
     ticket_stdin::read_ticket_stdin,
     transcript_search::{TranscriptSearchAction, run_transcript_search_administration},
@@ -406,7 +406,7 @@ async fn dispatch(
                         )?;
                         require_completed_turn_receipt(&result.turn_receipt)?;
                     } else {
-                        write_turn_text(output, &result.turn_receipt)?;
+                        write_terminal_result(&result.turn_receipt, output)?;
                     }
                 }
             } else {
@@ -584,19 +584,6 @@ fn write_json(
     output
         .result(&serde_json::to_string_pretty(value).map_err(output_error)?)
         .map_err(output_error)
-}
-
-fn write_turn_text(
-    output: &mut CliOutput<impl Write, impl Write>,
-    receipt: &garcon_contract::agent_turn_receipt::AgentTurnReceipt,
-) -> Result<(), CliError> {
-    let completed = require_completed_turn_receipt(receipt)?;
-    if let garcon_contract::agent_turn_receipt::AgentTurnOutput::Available(value) =
-        &completed.output
-    {
-        output.completed(&value.text).map_err(output_error)?;
-    }
-    Ok(())
 }
 
 fn output_error(error: impl std::error::Error + 'static) -> CliError {

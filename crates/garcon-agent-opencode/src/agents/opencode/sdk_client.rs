@@ -395,7 +395,8 @@ pub(super) mod tests {
     use super::*;
     use crate::agents::opencode::sse_events::stream_global_events;
 
-    pub(in crate::agents::opencode) const CONNECTION_CLOSED: &str = "ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()";
+    pub(in crate::agents::opencode) const CONNECTION_CLOSED: &str =
+        "ECONNRESET: The connection closed before the response was complete.";
 
     #[derive(Clone, Copy, Debug)]
     pub(in crate::agents::opencode) enum BodyFault {

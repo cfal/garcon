@@ -246,3 +246,6 @@ pub async fn run_chat_read(
         .map_err(|error| read_error(error.to_string()).with_cause(error))?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

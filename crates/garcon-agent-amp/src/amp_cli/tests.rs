@@ -105,6 +105,90 @@ async fn escalates_retains_unconfirmed_admission_and_recovers_on_late_exit() {
     })).await.unwrap();
 }
 
+#[tokio::test]
+async fn a_retired_turn_releases_its_waiter_while_its_unconfirmed_exit_still_fences_the_session() {
+    LocalSet::new().run_until(timeout(Duration::from_secs(10), async {
+        let root = tempfile::tempdir().unwrap();
+        let runtime = make_runtime(root.path());
+        // The child ignores SIGTERM, and its exit stays unobserved until the test reports it.
+        let mut child = Command::new("bun")
+            .args(["-e", "process.on('SIGTERM', () => console.log('term')); console.log('ready'); setInterval(() => {}, 1000)"])
+            .stdout(Stdio::piped())
+            .process_group(0)
+            .kill_on_drop(true)
+            .spawn().unwrap();
+        let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
+        assert_eq!(output.next_line().await.unwrap().as_deref(), Some("ready"));
+        let (observe, exited) = watch::channel(None);
+        let process = Rc::new(CommandChild::with_exit_observer(child.id(), exited));
+        let session = runtime.session("T-00000000-0000-4000-8000-000000000001", "synthetic-chat");
+        let recorder = |events: &Rc<RefCell<Vec<&'static str>>>| -> Rc<dyn Fn(AgentRuntimeEvent)> {
+            let events = events.clone();
+            Rc::new(move |event| events.borrow_mut().push(runtime_event_type(&event)))
+        };
+        let retired_events = Rc::default();
+        let turn = runtime.turn(&session.id, AgentRuntimeOperation {
+            run_id: "retired".into(),
+            publish: recorder(&retired_events),
+        });
+        turn.process.replace(Some(process));
+        session.active.replace(Some(turn.clone()));
+        session.sources.borrow_mut().push(turn.clone());
+        runtime.0.sessions.borrow_mut().insert(session.id.clone(), session.clone());
+
+        let next_events = Rc::default();
+        let resume = || AmpResumeRequest {
+            agent_session_id: session.id.clone(),
+            start: AmpStartRequest {
+                command: "fence-next".into(),
+                on_session_activated: None,
+                execution: AmpExecutionRequest {
+                    chat_id: session.chat_id.clone(),
+                    project_path: root.path().to_str().unwrap().into(),
+                    model: String::new(),
+                    permission_mode: PermissionMode::Default,
+                    attachments: Vec::new(),
+                    admission: None,
+                    operation: AgentRuntimeOperation {
+                        run_id: "next".into(),
+                        publish: recorder(&next_events),
+                    },
+                },
+            },
+        };
+        let waiter = tokio::task::spawn_local({
+            let turn = turn.clone();
+            async move { turn.completed.cancelled().await }
+        });
+        runtime.release_session("synthetic-chat", Some(&session.id));
+        let fenced = tokio::task::spawn_local({
+            let runtime = runtime.clone();
+            let request = resume();
+            async move { runtime.run_turn(request).await }
+        });
+        let termination = turn.termination.borrow().clone().unwrap();
+        assert_eq!(termination.await, Ok(false));
+        assert_eq!(child.wait().await.unwrap().signal(), Some(9));
+        assert_eq!(output.next_line().await.unwrap().as_deref(), Some("term"));
+        waiter.await.unwrap();
+
+        let error = fenced.await.unwrap().unwrap_err();
+        assert!(error.to_string().contains("has not exited"), "{error}");
+        let error = runtime.run_turn(resume()).await.unwrap_err();
+        assert!(error.to_string().contains("has not exited"), "{error}");
+        assert!(!root.path().join("next-ready").exists());
+
+        observe.send_replace(Some(137));
+        while runtime.0.exits.assert_clear(&session.id).is_err() {
+            tokio::task::yield_now().await;
+        }
+        runtime.run_turn(resume()).await.unwrap();
+        assert!(root.path().join("next-ready").exists());
+        assert!(retired_events.borrow().is_empty());
+        assert_eq!(*next_events.borrow(), ["steerable", "run-ended"]);
+    })).await.unwrap();
+}
+
 fn active_turn(runtime: &AmpCliRuntime, id: &str, publish: Rc<dyn Fn(AgentRuntimeEvent)>) -> Turn {
     let session = runtime.session(id, "synthetic-chat");
     let turn = runtime.turn(

@@ -1,7 +1,7 @@
 use std::io::Write;
 
 use garcon_contract::{
-    agent_turn_receipt::{AgentTurnOutput, AgentTurnReceipt},
+    agent_turn_receipt::AgentTurnReceipt,
     chat_command_contracts::{
         AgentHandoffRequest, AgentRunCommandRequest, AgentTurnAcknowledgement,
         AgentTurnCommandResponse, ClientChatStartOrigin, CommandRoutingOverrides,
@@ -33,7 +33,7 @@ use crate::{
     garcon_client::{GarconClient, GarconClientError},
     output::CliOutput,
     receipt_poller::{ReceiptPollerDependencies, poll_turn_receipt},
-    terminal_receipt::require_completed_turn_receipt,
+    terminal_receipt::write_terminal_result,
 };
 
 const START_CHAT_ID_ATTEMPTS: usize = 3;
@@ -395,10 +395,7 @@ pub async fn run_consultation(
         },
     )
     .await?;
-    let completed = require_completed_turn_receipt(&result.turn_receipt)?;
-    if let AgentTurnOutput::Available(value) = &completed.output {
-        output.completed(&value.text).map_err(output_error)?;
-    }
+    write_terminal_result(&result.turn_receipt, output)?;
     title_update_result(result.title_update)
 }
 

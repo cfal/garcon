@@ -63,13 +63,21 @@ pub fn require_completed_turn_receipt(
     }
 }
 
+/// Prints a completed turn's final response, if it has one.
 pub fn write_terminal_result(
     receipt: &AgentTurnReceipt,
     output: &mut CliOutput<impl Write, impl Write>,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), CliError> {
     let completed = require_completed_turn_receipt(receipt)?;
     if let AgentTurnOutput::Available(output_value) = &completed.output {
-        output.completed(&output_value.text)?;
+        output.completed(&output_value.text).map_err(|error| {
+            CliError::new(
+                CliErrorPhase::Submission,
+                error.to_string(),
+                CliExitCode::ConnectionFailure,
+            )
+            .with_cause(error)
+        })?;
     }
     Ok(())
 }

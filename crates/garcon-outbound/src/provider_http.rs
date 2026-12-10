@@ -46,7 +46,7 @@ fn socket_error_kinds(error: &reqwest::Error) -> impl Iterator<Item = io::ErrorK
 
 fn closed_connection(error: reqwest::Error) -> ProviderHttpError {
     ProviderHttpError {
-        message: "ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()",
+        message: "ECONNRESET: The connection closed before the response was complete.",
         cause: error.without_url(),
     }
 }
@@ -271,3 +271,6 @@ pub async fn until_done<T>(
         result = work => result,
     }
 }
+
+#[cfg(test)]
+mod tests;

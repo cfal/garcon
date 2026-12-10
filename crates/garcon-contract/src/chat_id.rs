@@ -9,8 +9,6 @@ use garcon_js::json::{Opaque, as_number};
 use garcon_js::{is_integer, is_safe_integer};
 
 pub const CHAT_ID_LENGTH: usize = 16;
-const LEGACY_SECONDS_CHAT_ID_LENGTH: usize = 10;
-const LEGACY_MILLISECONDS_CHAT_ID_LENGTH: usize = 13;
 const MICROSECONDS_PER_MILLISECOND: u64 = 1_000;
 const MAX_SAFE_CHAT_ID: u64 = 9_007_199_254_740_991;
 const MAX_DATE_MS: f64 = 8_640_000_000_000_000.0;
@@ -169,21 +167,6 @@ pub fn chat_id_created_at(chat_id: &str) -> Result<i64, InvalidChatIdError> {
     Ok((epoch_micros / MICROSECONDS_PER_MILLISECOND) as i64)
 }
 
-pub fn legacy_chat_id_to_canonical(value: &Value) -> Result<Option<ChatId>, InvalidChatIdError> {
-    let Some(text) = value.as_str() else {
-        return Ok(None);
-    };
-    if ascii_digits(text, LEGACY_SECONDS_CHAT_ID_LENGTH).is_none()
-        && ascii_digits(text, LEGACY_MILLISECONDS_CHAT_ID_LENGTH).is_none()
-    {
-        return Ok(None);
-    }
-    let mut padded = String::with_capacity(CHAT_ID_LENGTH);
-    padded.push_str(text);
-    padded.extend(std::iter::repeat_n('0', CHAT_ID_LENGTH - text.len()));
-    ChatId::parse_str(&padded).map(Some)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,45 +281,6 @@ mod tests {
                 InvalidChatIdValue::Json(Opaque::from_value(value)),
             );
         }
-    }
-
-    #[test]
-    fn migrates_only_common_seconds_and_milliseconds_lengths() {
-        let canonical = |value: &str| {
-            legacy_chat_id_to_canonical(&json!(value))
-                .map(|chat_id| chat_id.map(|chat_id| chat_id.to_string()))
-        };
-        assert_eq!(
-            canonical("1772710502"),
-            Ok(Some("1772710502000000".to_owned()))
-        );
-        assert_eq!(
-            canonical("1774634779935"),
-            Ok(Some("1774634779935000".to_owned()))
-        );
-        assert_eq!(canonical("177463477993"), Ok(None));
-        assert_eq!(canonical("17746347799350"), Ok(None));
-        assert_eq!(canonical("not-numeric"), Ok(None));
-        assert_eq!(legacy_chat_id_to_canonical(&Value::Null), Ok(None));
-        assert_eq!(
-            legacy_chat_id_to_canonical(&json!(1772710502_u64)),
-            Ok(None)
-        );
-    }
-
-    #[test]
-    fn rejects_a_legacy_id_whose_padded_timestamp_is_zero() {
-        for legacy in ["0000000000", "0000000000000"] {
-            let error = legacy_chat_id_to_canonical(&json!(legacy)).unwrap_err();
-            assert_eq!(
-                error.value,
-                InvalidChatIdValue::from_json(Some(&json!("0000000000000000")))
-            );
-        }
-        assert_eq!(
-            legacy_chat_id_to_canonical(&json!("0000000000001")),
-            Ok(Some(ChatId("0000000000001000".to_owned())))
-        );
     }
 
     #[test]

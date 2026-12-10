@@ -259,3 +259,6 @@ impl GarconClient {
         })?)
     }
 }
+
+#[cfg(test)]
+mod tests;

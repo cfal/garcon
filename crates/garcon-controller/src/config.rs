@@ -539,6 +539,49 @@ impl ConfigEnvironment<'_> {
 mod tests {
     use super::*;
 
+    /// Whether a row of the help's `Options:` block, at its two-space
+    /// indentation, declares `option`. Descriptions, wrapped lines, and the
+    /// other sections declare nothing.
+    fn declares(help: &str, option: &str) -> bool {
+        help.lines()
+            .skip_while(|line| *line != "Options:")
+            .skip(1)
+            .take_while(|line| !line.is_empty())
+            .any(|line| {
+                line.strip_prefix("  ")
+                    .and_then(|row| row.strip_prefix(option))
+                    .is_some_and(|rest| rest.starts_with([' ', ',']))
+            })
+    }
+
+    #[test]
+    fn every_option_appears_in_the_help() {
+        let missing = BOOLEAN_FLAGS
+            .into_iter()
+            .chain(CliValueFlag::ALL.map(|flag| flag.usage().0))
+            .filter(|option| !declares(HELP_OPTIONS, option))
+            .collect::<Vec<_>>();
+        assert!(missing.is_empty(), "help.txt does not declare {missing:?}");
+    }
+
+    #[test]
+    fn only_options_rows_declare_an_option() {
+        let help = "\
+Options:
+  --port <number>                Listen port.
+  --help, -h                     Show this help.
+                                 --wrapped continues a description.
+
+Notes:
+  --noted is mentioned in a note.
+";
+        assert!(declares(help, "--port"));
+        assert!(declares(help, "--help"));
+        assert!(!declares(help, "--wrapped"));
+        assert!(!declares(help, "--noted"));
+        assert!(!declares(help, "--por"));
+    }
+
     #[test]
     fn windows_environment_keys_are_ascii_case_insensitive() {
         let mut variables = BTreeMap::from([

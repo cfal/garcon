@@ -325,3 +325,6 @@ fn bulk_availability(value: ExecutorBulkAvailability) -> &'static str {
         ExecutorBulkAvailability::Offline => "offline",
     }
 }
+
+#[cfg(test)]
+mod tests;

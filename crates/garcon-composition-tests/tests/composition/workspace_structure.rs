@@ -4,6 +4,7 @@ mod panic_sites;
 mod path_modules;
 mod providers;
 mod roles;
+mod syntax;
 mod test_seams;
 mod transcript;
 
@@ -50,10 +51,6 @@ fn rust_sources(path: &Path) -> Vec<PathBuf> {
         path.display()
     );
     files
-}
-
-fn source_at(path: &str) -> String {
-    std::fs::read_to_string(crates_root().join(path)).unwrap()
 }
 
 fn provider_source_roots() -> Vec<PathBuf> {

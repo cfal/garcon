@@ -235,7 +235,7 @@ async fn returns_tree_and_review_summary_in_bun_order_for_both_directory_facet_o
                             .iter()
                             .find(|node| node.path == directory)
                             .unwrap();
-                        assert_eq!(node.additions.unwrap().0, 4.0);
+                        assert_eq!(node.additions.unwrap().get(), 4);
                         let wire = serde_json::to_vec(node).unwrap();
                         garcon_js::json::from_slice::<Value>(&wire)
                             .unwrap()
@@ -949,7 +949,7 @@ async fn reads_head_entries_only_for_deleted_working_files() {
             }
             if mode == GitReviewMode::Working {
                 let tabs = files.iter().find(|entry| entry.path == tab_file).unwrap();
-                assert_eq!((tabs.additions.0, tabs.deletions.0), (1.0, 0.0));
+                assert_eq!((tabs.additions.get(), tabs.deletions.get()), (1, 0));
                 if phase == 4 {
                     let conflicted = files.iter().find(|entry| entry.path == "conflict.txt").unwrap();
                     assert_eq!(conflicted.body_state, GitReviewBodyState::TooLarge);

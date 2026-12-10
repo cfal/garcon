@@ -1,6 +1,7 @@
 use std::{cell::RefCell, future::Future};
 
 use garcon_base::path_boundary::is_project_boundary_error;
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_contract::{
     git::{
         BlameOptions, CommitOptions, FileHistoryOptions, FileOptions, GitCommitSnapshotOptions,
@@ -506,8 +507,8 @@ async fn content_and_metadata_sinks_reject_outside_parents_before_accessing_the_
                                     work_tree_status: "?".into(),
                                 },
                                 category: GitFileReviewCategory::Normal,
-                                additions: Number(1.0),
-                                deletions: Number(0.0),
+                                additions: JsSafeU64::new(1).unwrap(),
+                                deletions: JsSafeU64::ZERO,
                                 estimated_rows: Number(2.0),
                                 body_state: GitReviewBodyState::Unloaded,
                                 body_fingerprint: "test".into(),

@@ -1,0 +1,40 @@
+# cargo deny configuration, checked by .github/workflows/rust-lint.yml.
+
+[advisories]
+version = 2
+# A yank is a warning: it can happen upstream at any time, and one that matters
+# for security also arrives as an advisory, which is refused.
+yanked = "warn"
+
+[licenses]
+version = 2
+# Licences compatible with distributing the workspace under GPL-3.0.
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "CDLA-Permissive-2.0",
+  "ISC",
+  "MIT",
+  "Unicode-3.0",
+  "Zlib",
+]
+exceptions = [
+  # Weak file-level copyleft, compatible with GPL-3.0 under MPL-2.0 section 3.3.
+  { crate = "yawc", allow = ["MPL-2.0"] },
+]
+
+[licenses.private]
+# The workspace crates themselves are GPL-3.0 and never published.
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+# Internal crates are path dependencies without a version.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

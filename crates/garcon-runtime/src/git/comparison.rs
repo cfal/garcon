@@ -10,6 +10,7 @@ use garcon_contract::git::{
     GitReviewBodyState, GitReviewCollectionLimit, GitReviewLimitReason,
 };
 use garcon_contract::git_diagnostics::GitReviewRoutePhaseName as Phase;
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Number, collation::Collation, trim};
 use indexmap::{IndexMap, IndexSet};
@@ -219,8 +220,8 @@ async fn summarize_files(
                 path: entry.path,
                 status: "?".into(),
                 original_path: None,
-                additions: Number(0.0),
-                deletions: Number(0.0),
+                additions: JsSafeU64::ZERO,
+                deletions: JsSafeU64::ZERO,
                 is_binary: None,
             });
         }
@@ -244,8 +245,10 @@ async fn summarize_files(
         };
         let conflicted = unmerged.contains(file.path.as_str());
         let binary = file.is_binary == Some(true) || untracked.is_some_and(|file| file.is_binary);
-        let additions = untracked.map_or(file.additions.0, |file| file.additions as f64);
-        let estimated = additions + file.deletions.0 + 1.0;
+        let additions = untracked.map_or(file.additions, |file| {
+            JsSafeU64::saturating_from_usize(file.additions)
+        });
+        let estimated = additions.as_f64() + file.deletions.as_f64() + 1.0;
         let estimated_rows = if estimated < 1.0 { 1.0 } else { estimated };
         let file_too_many_bytes = untracked.is_some_and(|file| file.is_too_large);
         let too_large =
@@ -310,7 +313,7 @@ async fn summarize_files(
             } else {
                 category
             },
-            additions: Number(additions),
+            additions,
             deletions: file.deletions,
             stats_known: untracked.filter(|file| !file.stats_known).map(|_| false),
             estimated_rows: Number(estimated_rows),

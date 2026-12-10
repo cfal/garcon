@@ -9,8 +9,8 @@ use super::*;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffStats {
-    pub additions: Number,
-    pub deletions: Number,
+    pub additions: JsSafeU64,
+    pub deletions: JsSafeU64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_binary: Option<bool>,
 }
@@ -34,8 +34,8 @@ pub struct CompatibleTreeFields {
     pub has_unstaged: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub change_kind: Option<GitChangeKind>,
-    pub additions: Number,
-    pub deletions: Number,
+    pub additions: JsSafeU64,
+    pub deletions: JsSafeU64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category: Option<GitFileReviewCategory>,
 }
@@ -63,8 +63,8 @@ pub struct TreeNodeFields {
     pub staged: Option<bool>,
     pub has_unstaged: Option<bool>,
     pub change_kind: Option<GitChangeKind>,
-    pub additions: Option<Number>,
-    pub deletions: Option<Number>,
+    pub additions: Option<JsSafeU64>,
+    pub deletions: Option<JsSafeU64>,
 }
 
 #[derive(Clone)]
@@ -130,8 +130,8 @@ impl TreeNode {
             staged: Some(staged_facet.is_some()),
             has_unstaged: Some(unstaged_facet.is_some()),
             change_kind: primary.map(|facet| facet.change_kind),
-            additions: Some(Number(primary.map_or(0.0, |facet| facet.stats.additions.0))),
-            deletions: Some(Number(primary.map_or(0.0, |facet| facet.stats.deletions.0))),
+            additions: Some(primary.map_or(JsSafeU64::ZERO, |facet| facet.stats.additions)),
+            deletions: Some(primary.map_or(JsSafeU64::ZERO, |facet| facet.stats.deletions)),
             staged_facet,
             unstaged_facet,
             children: None,
@@ -171,8 +171,8 @@ impl TreeNode {
                 staged: Some(false),
                 has_unstaged: Some(false),
                 change_kind: None,
-                additions: Some(Number(0.0)),
-                deletions: Some(Number(0.0)),
+                additions: Some(JsSafeU64::ZERO),
+                deletions: Some(JsSafeU64::ZERO),
             },
             order: vec![
                 "path",
@@ -224,23 +224,18 @@ impl TreeNode {
             .or(self.staged_facet.as_ref())
             .map(|facet| facet.change_kind);
         let primary = unstaged.or(staged);
-        let add_stats = |total: Option<Number>, count: f64| {
-            Number(
-                total
-                    .filter(|total| !total.0.is_nan())
-                    .map_or(0.0, |total| total.0)
-                    + count,
-            )
+        let add_stats = |total: Option<JsSafeU64>, count: JsSafeU64| {
+            total.unwrap_or_default().saturating_add(count)
         };
         self.remember_field("additions");
         self.fields.additions = Some(add_stats(
             self.additions,
-            primary.map_or(0.0, |facet| facet.stats.additions.0),
+            primary.map_or(JsSafeU64::ZERO, |facet| facet.stats.additions),
         ));
         self.remember_field("deletions");
         self.fields.deletions = Some(add_stats(
             self.deletions,
-            primary.map_or(0.0, |facet| facet.stats.deletions.0),
+            primary.map_or(JsSafeU64::ZERO, |facet| facet.stats.deletions),
         ));
     }
 

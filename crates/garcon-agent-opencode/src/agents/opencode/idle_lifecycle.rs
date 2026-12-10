@@ -1,6 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
 use garcon_agents_common::shared::idle_session_purger::{
@@ -26,19 +26,27 @@ use crate::logging::{log_contained, log_fields};
 const DEFAULT_RETIREMENT_DELAY_MS: f64 = 30_000.0;
 const DEFAULT_RETIREMENT_CHECK_INTERVAL_MS: f64 = 5_000.0;
 
+/// The runtime state the idle lifecycle reads and the transitions it asks of
+/// the runtime that owns it.
+pub trait OpenCodeIdleLifecycleHost {
+    fn sessions(&self) -> Vec<(String, OpenCodeSession)>;
+    fn purge_session(&self, id: String);
+    fn has_instance(&self) -> bool;
+    fn has_startup(&self) -> bool;
+    fn routes_idle(&self) -> bool;
+    fn decisions_idle(&self) -> bool;
+    fn has_pending_turn_waiters(&self) -> bool;
+    fn is_shutting_down(&self) -> bool;
+    fn invalidate_models(&self);
+    fn close_instance(&self);
+}
+
 pub struct OpenCodeIdleLifecycleOptions {
     pub logger: Rc<dyn AgentLogger>,
-    pub sessions: Rc<dyn Fn() -> Vec<(String, OpenCodeSession)>>,
-    pub purge_session: Rc<dyn Fn(String)>,
-    pub has_instance: Rc<dyn Fn() -> bool>,
-    pub has_startup: Rc<dyn Fn() -> bool>,
+    /// Held weakly because the host owns the lifecycle; a dropped host has
+    /// nothing left to purge or retire.
+    pub host: Weak<dyn OpenCodeIdleLifecycleHost>,
     pub endpoint: Rc<OpenCodeEndpointCoordinator>,
-    pub routes_idle: Rc<dyn Fn() -> bool>,
-    pub decisions_idle: Rc<dyn Fn() -> bool>,
-    pub has_pending_turn_waiters: Rc<dyn Fn() -> bool>,
-    pub is_shutting_down: Rc<dyn Fn() -> bool>,
-    pub invalidate_models: Rc<dyn Fn()>,
-    pub close_instance: Rc<dyn Fn()>,
     pub clock: Rc<dyn Clock>,
     pub retirement_delay_ms: Option<f64>,
     pub retirement_check_interval_ms: Option<f64>,
@@ -69,13 +77,17 @@ impl OpenCodeIdleLifecycle {
     }
 
     pub fn close_instance_if_idle(&self) -> bool {
-        let has_running_session = (self.options.sessions)()
+        let Some(host) = self.options.host.upgrade() else {
+            return false;
+        };
+        let has_running_session = host
+            .sessions()
             .into_iter()
             .any(|(_, session)| session.borrow().status == SessionStatus::Running);
         if has_running_session || !self.options.endpoint.idle() {
             return false;
         }
-        (self.options.close_instance)();
+        host.close_instance();
         true
     }
 
@@ -141,8 +153,11 @@ impl OpenCodeIdleLifecycle {
     }
 
     fn purge_idle_sessions(&self) {
+        let Some(host) = self.options.host.upgrade() else {
+            return;
+        };
         purge_idle_sessions(
-            (self.options.sessions)(),
+            host.sessions(),
             |session| {
                 let session = session.borrow();
                 session.status == SessionStatus::Running
@@ -150,7 +165,7 @@ impl OpenCodeIdleLifecycle {
                     || session.pending_steering_revert_message_id.is_some()
             },
             |session| session.borrow().last_activity_at as i64,
-            |id, _| (self.options.purge_session)(id),
+            |id, _| host.purge_session(id),
             self.options.clock.now_ms(),
             DEFAULT_IDLE_SESSION_MAX_AGE_MS,
         );
@@ -179,38 +194,40 @@ impl OpenCodeIdleLifecycle {
 
     fn retire_if_idle(&self) -> bool {
         test_fault::maybe_panic("opencode.idle_retirement");
+        let Some(host) = self.options.host.upgrade() else {
+            return false;
+        };
         let options = &self.options;
         let since_activity =
             options.clock.now_ms() as f64 - self.last_endpoint_activity_at.get() as f64;
-        if (options.is_shutting_down)()
+        if host.is_shutting_down()
             || since_activity
                 < options
                     .retirement_delay_ms
                     .unwrap_or(DEFAULT_RETIREMENT_DELAY_MS)
-            || !self.can_retire_instance()
+            || !self.can_retire_instance(host.as_ref())
         {
             return false;
         }
-        (options.invalidate_models)();
+        host.invalidate_models();
         options
             .logger
             .info("Retiring idle OpenCode server process", None);
-        (options.close_instance)();
+        host.close_instance();
         true
     }
 
-    fn can_retire_instance(&self) -> bool {
-        let options = &self.options;
-        if !(options.has_instance)()
-            || (options.has_startup)()
-            || !options.endpoint.idle()
-            || !(options.routes_idle)()
-            || !(options.decisions_idle)()
-            || (options.has_pending_turn_waiters)()
+    fn can_retire_instance(&self, host: &dyn OpenCodeIdleLifecycleHost) -> bool {
+        if !host.has_instance()
+            || host.has_startup()
+            || !self.options.endpoint.idle()
+            || !host.routes_idle()
+            || !host.decisions_idle()
+            || host.has_pending_turn_waiters()
         {
             return false;
         }
-        (options.sessions)().into_iter().all(|(_, session)| {
+        host.sessions().into_iter().all(|(_, session)| {
             let session = session.borrow();
             session.status != SessionStatus::Running
                 && session.aborting != Some(true)
@@ -245,49 +262,81 @@ mod tests {
         fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
     }
 
+    /// An instance with no sessions whose only other owner is a pending decision.
+    #[derive(Default)]
+    struct Host {
+        decision_pending: Cell<bool>,
+        outcomes: RefCell<Vec<&'static str>>,
+    }
+
+    impl OpenCodeIdleLifecycleHost for Host {
+        fn sessions(&self) -> Vec<(String, OpenCodeSession)> {
+            Vec::new()
+        }
+        fn purge_session(&self, _: String) {}
+        fn has_instance(&self) -> bool {
+            true
+        }
+        fn has_startup(&self) -> bool {
+            false
+        }
+        fn routes_idle(&self) -> bool {
+            true
+        }
+        fn decisions_idle(&self) -> bool {
+            !self.decision_pending.get()
+        }
+        fn has_pending_turn_waiters(&self) -> bool {
+            false
+        }
+        fn is_shutting_down(&self) -> bool {
+            false
+        }
+        fn invalidate_models(&self) {
+            self.outcomes.borrow_mut().push("invalidate");
+        }
+        fn close_instance(&self) {
+            self.outcomes.borrow_mut().push("close");
+        }
+    }
+
+    fn endpoint(logger: Rc<Logger>) -> Rc<OpenCodeEndpointCoordinator> {
+        OpenCodeEndpointCoordinator::new(OpenCodeEndpointCoordinatorOptions {
+            assert_available: Rc::new(|| Box::pin(std::future::ready(Ok(())))),
+            ensure_unlocked: Rc::new(|| {
+                Box::pin(async { Err(error("Error", "Unexpected provider startup")) })
+            }),
+            logger,
+            on_activity: Rc::new(|| {}),
+        })
+    }
+
+    fn lifecycle(
+        host: &Rc<Host>,
+        endpoint: Rc<OpenCodeEndpointCoordinator>,
+        clock: Rc<ManualClock>,
+    ) -> Rc<OpenCodeIdleLifecycle> {
+        OpenCodeIdleLifecycle::new(OpenCodeIdleLifecycleOptions {
+            logger: Rc::new(Logger),
+            host: Rc::downgrade(host) as Weak<dyn OpenCodeIdleLifecycleHost>,
+            endpoint,
+            clock,
+            retirement_delay_ms: Some(30.0),
+            retirement_check_interval_ms: Some(5.0),
+        })
+    }
+
     #[tokio::test(start_paused = true)]
     async fn retirement_waits_for_activity_and_all_owners_on_the_transition_queue() {
         LocalSet::new()
             .run_until(async {
-                let logger = Rc::new(Logger);
-                let endpoint =
-                    OpenCodeEndpointCoordinator::new(OpenCodeEndpointCoordinatorOptions {
-                        assert_available: Rc::new(|| Box::pin(std::future::ready(Ok(())))),
-                        ensure_unlocked: Rc::new(|| {
-                            Box::pin(async { Err(error("Error", "Unexpected provider startup")) })
-                        }),
-                        logger: logger.clone(),
-                        on_activity: Rc::new(|| {}),
-                    });
-                let active = Rc::new(Cell::new(true));
-                let clock = Rc::new(ManualClock::new(0));
-                let outcomes = Rc::new(RefCell::new(Vec::new()));
-                let lifecycle = OpenCodeIdleLifecycle::new(OpenCodeIdleLifecycleOptions {
-                    logger,
-                    sessions: Rc::new(Vec::new),
-                    purge_session: Rc::new(|_| {}),
-                    has_instance: Rc::new(|| true),
-                    has_startup: Rc::new(|| false),
-                    endpoint: endpoint.clone(),
-                    routes_idle: Rc::new(|| true),
-                    decisions_idle: Rc::new({
-                        let active = active.clone();
-                        move || !active.get()
-                    }),
-                    has_pending_turn_waiters: Rc::new(|| false),
-                    is_shutting_down: Rc::new(|| false),
-                    invalidate_models: Rc::new({
-                        let outcomes = outcomes.clone();
-                        move || outcomes.borrow_mut().push("invalidate")
-                    }),
-                    close_instance: Rc::new({
-                        let outcomes = outcomes.clone();
-                        move || outcomes.borrow_mut().push("close")
-                    }),
-                    clock: clock.clone(),
-                    retirement_delay_ms: Some(30.0),
-                    retirement_check_interval_ms: Some(5.0),
+                let endpoint = endpoint(Rc::new(Logger));
+                let host = Rc::new(Host {
+                    decision_pending: Cell::new(true),
+                    ..Host::default()
                 });
+                let clock = Rc::new(ManualClock::new(0));
+                let lifecycle = lifecycle(&host, endpoint.clone(), clock.clone());
                 clock.set(30);
                 assert!(
                     !lifecycle
@@ -295,7 +344,7 @@ mod tests {
                         .await
                         .expect("pending decision retains instance")
                 );
-                active.set(false);
+                host.decision_pending.set(false);
                 endpoint.request_started();
                 assert!(
                     !lifecycle
@@ -319,38 +368,39 @@ mod tests {
                         .await
                         .expect("retired idle instance")
                 );
-                assert_eq!(*outcomes.borrow(), ["invalidate", "close"]);
+                assert_eq!(*host.outcomes.borrow(), ["invalidate", "close"]);
             })
             .await;
     }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_lifecycle_whose_host_is_gone_retires_nothing() {
+        LocalSet::new()
+            .run_until(async {
+                let host = Rc::new(Host::default());
+                let clock = Rc::new(ManualClock::new(0));
+                let lifecycle = lifecycle(&host, endpoint(Rc::new(Logger)), clock.clone());
+                drop(host);
+                clock.set(60);
+                assert!(
+                    !lifecycle
+                        .retire_instance()
+                        .await
+                        .expect("a check without a host settles")
+                );
+                assert!(!lifecycle.close_instance_if_idle());
+            })
+            .await;
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_retirement_check_dropped_before_its_first_poll_releases_the_check() {
-        let logger = Rc::new(Logger);
-        let endpoint = OpenCodeEndpointCoordinator::new(OpenCodeEndpointCoordinatorOptions {
-            assert_available: Rc::new(|| Box::pin(std::future::ready(Ok(())))),
-            ensure_unlocked: Rc::new(|| {
-                Box::pin(async { Err(error("Error", "Unexpected provider startup")) })
-            }),
-            logger: logger.clone(),
-            on_activity: Rc::new(|| {}),
-        });
-        let lifecycle = OpenCodeIdleLifecycle::new(OpenCodeIdleLifecycleOptions {
-            logger,
-            sessions: Rc::new(Vec::new),
-            purge_session: Rc::new(|_| {}),
-            has_instance: Rc::new(|| true),
-            has_startup: Rc::new(|| false),
-            endpoint,
-            routes_idle: Rc::new(|| true),
-            decisions_idle: Rc::new(|| true),
-            has_pending_turn_waiters: Rc::new(|| false),
-            is_shutting_down: Rc::new(|| false),
-            invalidate_models: Rc::new(|| {}),
-            close_instance: Rc::new(|| {}),
-            clock: Rc::new(ManualClock::new(0)),
-            retirement_delay_ms: Some(30.0),
-            retirement_check_interval_ms: Some(5.0),
-        });
+        let host = Rc::new(Host::default());
+        let lifecycle = lifecycle(
+            &host,
+            endpoint(Rc::new(Logger)),
+            Rc::new(ManualClock::new(0)),
+        );
         let local = LocalSet::new();
         local
             .run_until(async { lifecycle.clone().spawn_retirement_check() })

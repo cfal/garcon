@@ -174,3 +174,6 @@ fn submission_failure(message: impl Into<String>) -> CliError {
         CliExitCode::ConnectionFailure,
     )
 }
+
+#[cfg(test)]
+mod tests;

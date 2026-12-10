@@ -1,4 +1,6 @@
 use garcon_js::Number;
+
+use crate::js_safe_u64::JsSafeU64;
 use serde::{Deserialize, Serialize};
 
 pub use crate::git_refs::{

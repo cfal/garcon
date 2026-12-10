@@ -5,7 +5,6 @@ use garcon_contract::git::{
     GitReviewBodyPurpose, GitReviewDocumentFileBodiesOptions, GitReviewDocumentFileBodiesResponse,
     GitReviewFilePatchBody,
 };
-use garcon_js::Number;
 use tokio::fs;
 
 use super::*;
@@ -238,7 +237,7 @@ async fn refreshes_identical_revisions_after_working_tree_attributes_change() {
             let text = fixture.ready(&request, None).await;
             assert_eq!(paths(&text), ["a.txt"]);
             assert!(!text.files[0].is_binary);
-            assert_eq!(text.files[0].additions, Number(1.0));
+            assert_eq!(text.files[0].additions.get(), 1);
             fixture.put(".gitattributes", "a.txt -diff\n").await;
             let binary = fixture.ready(&request, None).await;
             assert_ne!(binary.document_id, text.document_id);
@@ -288,7 +287,7 @@ async fn reuses_unchanged_documents_but_refreshes_summaries_aliases_candidates_a
         assert_eq!(alias.files, first.files);
         assert!(trace.borrow().iter().any(|entry| entry.args[0] == "rev-parse"));
         assert_eq!(diff_count(), 2);
-        alias.files[0].additions = Number(999.0);
+        alias.files[0].additions = garcon_contract::js_safe_u64::JsSafeU64::new(999).unwrap();
         assert_eq!(fixture.ready(&request, None).await.files, first.files);
         for updated in [
             GitComparisonSnapshotOptions { context: Some(5), ..request.clone() },
@@ -393,7 +392,7 @@ async fn compares_resolved_revisions_and_lazily_loads_bodies() {
         assert!(matches!(&snapshot.to, GitResolvedComparisonTo::Revision { hash, .. } if hash != &base));
         assert_eq!(paths(&snapshot), ["a.txt"]);
         let summary = &snapshot.files[0];
-        assert_eq!(summary.additions, Number(1.0));
+        assert_eq!(summary.additions.get(), 1);
         assert_eq!(summary.body_state, GitReviewBodyState::Unloaded);
         let body = fixture.body(&snapshot.document_id, "a.txt").await;
         assert_eq!(body.body_fingerprint, summary.body_fingerprint);
@@ -615,7 +614,7 @@ async fn compares_a_revision_to_staged_unstaged_and_untracked_working_tree_conte
         assert!(matches!(snapshot.to, GitResolvedComparisonTo::WorkingTree { .. }));
         let names = ["a.txt", "new.txt", "wild[slug].txt"];
         assert_eq!(paths(&snapshot), names);
-        assert_eq!(snapshot.files[1].additions, Number(2.0));
+        assert_eq!(snapshot.files[1].additions.get(), 2);
         let loaded = fixture.read(&snapshot.document_id, &names).await;
         let GitReviewDocumentFileBodiesResponse::Ready { files, errors, deferred_files, .. } = loaded else { panic!("{loaded:?}"); };
         assert!(errors.is_empty() && deferred_files.is_empty());
