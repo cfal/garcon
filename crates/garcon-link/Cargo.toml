@@ -45,8 +45,8 @@ tokio-tungstenite = { workspace = true, features = ["connect", "handshake", "rus
 tokio-util.workspace = true
 url.workspace = true
 uuid.workspace = true
-x25519-dalek = { version = "2", default-features = false, features = ["static_secrets", "zeroize", "getrandom"] }
-zeroize = "1"
+x25519-dalek = { version = "3", default-features = false, features = ["static_secrets", "zeroize", "getrandom"] }
+zeroize = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 garcon-base = { workspace = true, features = ["test-support"] }
