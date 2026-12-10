@@ -1,6 +1,6 @@
 [package]
 name = "garcon-agent-direct-anthropic-compatible"
-version = "0.0.0"
+version.workspace = true
 description = "The direct Anthropic-compatible Messages integration."
 edition.workspace = true
 license.workspace = true

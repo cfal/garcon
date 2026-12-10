@@ -1,6 +1,6 @@
 [package]
 name = "garcon-bench"
-version = "0.0.0"
+version.workspace = true
 description = "Load generator for comparing the Garcon front door with the TypeScript original."
 edition.workspace = true
 license.workspace = true

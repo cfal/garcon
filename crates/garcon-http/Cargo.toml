@@ -1,6 +1,6 @@
 [package]
 name = "garcon-http"
-version = "0.0.0"
+version.workspace = true
 description = "The controller's HTTP and WebSocket surface: listener, routing, and routes."
 edition.workspace = true
 license.workspace = true

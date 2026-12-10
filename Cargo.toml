@@ -40,6 +40,9 @@ members = [
 ]
 
 [workspace.package]
+# The release version, kept equal to package.json; scripts/release-version.js
+# checks the two before a release.
+version = "0.4.2"
 edition = "2024"
 license = "GPL-3.0"
 publish = false

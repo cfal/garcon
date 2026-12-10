@@ -1,6 +1,6 @@
 [package]
 name = "garcon-remote-client"
-version = "0.0.0"
+version.workspace = true
 description = "Controller-side executor directory, link lifecycle, and remote runtime adapters."
 edition.workspace = true
 license.workspace = true

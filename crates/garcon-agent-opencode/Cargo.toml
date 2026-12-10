@@ -1,6 +1,6 @@
 [package]
 name = "garcon-agent-opencode"
-version = "0.0.0"
+version.workspace = true
 description = "The OpenCode integration: one supervised opencode serve process behind the shared message types."
 edition.workspace = true
 license.workspace = true

@@ -71,7 +71,7 @@ const PANIC_SITES: [(&str, [usize; 6]); 32] = [
     ("garcon-ipc", [0, 0, 0, 0, 0, 0]),
     ("garcon-js", [0, 0, 9, 0, 0, 1]),
     ("garcon-ledger", [0, 0, 4, 0, 0, 1]),
-    ("garcon-link", [0, 0, 23, 0, 0, 1]),
+    ("garcon-link", [0, 0, 21, 0, 0, 1]),
     ("garcon-outbound", [0, 0, 0, 0, 0, 0]),
     ("garcon-remote-client", [0, 0, 1, 0, 0, 1]),
     ("garcon-runtime", [0, 0, 13, 0, 0, 1]),

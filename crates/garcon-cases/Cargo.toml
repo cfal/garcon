@@ -1,6 +1,6 @@
 [package]
 name = "garcon-cases"
-version = "0.0.0"
+version.workspace = true
 description = "Runs native table tests from JSONL; a workspace test dependency."
 edition.workspace = true
 license.workspace = true

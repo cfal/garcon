@@ -1,6 +1,6 @@
 [package]
 name = "garcon-composition-tests"
-version = "0.0.0"
+version.workspace = true
 description = "Tests that compose the controller with its managed Local worker and remote executors."
 edition.workspace = true
 license.workspace = true

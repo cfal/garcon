@@ -1,6 +1,6 @@
 [package]
 name = "garcon-execution"
-version = "0.0.0"
+version.workspace = true
 description = "Process-local chat execution state and command coordination for the Garcon controller."
 edition.workspace = true
 license.workspace = true

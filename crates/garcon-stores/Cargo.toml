@@ -1,6 +1,6 @@
 [package]
 name = "garcon-stores"
-version = "0.0.0"
+version.workspace = true
 description = "Controller-owned stores: credentials, settings, and the workspace catalogs."
 edition.workspace = true
 license.workspace = true
