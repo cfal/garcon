@@ -88,7 +88,7 @@ async fn project_calls_go_to_the_primary_lane_with_their_requests() {
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_aborted_ticket_default_lookup_reports_the_abort_reason() {
     LocalSet::new()
         .run_until(async {

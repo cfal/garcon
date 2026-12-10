@@ -82,7 +82,7 @@ async fn settle() {
     time::sleep(Duration::from_millis(10)).await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_reader_for_another_worker_instance_is_never_opened() {
     LocalSet::new()
         .run_until(async {
@@ -124,7 +124,7 @@ async fn a_reader_for_another_worker_instance_is_never_opened() {
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_page_without_a_done_flag_fails_the_stream_and_closes_the_reader() {
     LocalSet::new()
         .run_until(async {
@@ -143,7 +143,7 @@ async fn a_page_without_a_done_flag_fails_the_stream_and_closes_the_reader() {
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn dropping_a_partly_read_history_closes_its_reader() {
     LocalSet::new()
         .run_until(async {
