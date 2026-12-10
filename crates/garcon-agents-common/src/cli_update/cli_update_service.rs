@@ -13,7 +13,7 @@ use futures::{
 };
 use garcon_base::{
     errors::{ErrorMetadata, SharedDiagnosticError, error_metadata},
-    event_loop::{microtask_hop, spawn_started},
+    event_loop::spawn_started,
     keyed_lock::LockAborted,
     panic_containment::{PanicReport, contain_future, contain_sync, defer, test_fault},
 };
@@ -234,9 +234,7 @@ impl CliUpdateService {
             .expect("update installation paths");
         let snapshot = self
             .inspect_installation(&installation, paths, &env, true)
-            .await;
-        microtask_hop().await;
-        let snapshot = snapshot?;
+            .await?;
         let generation = {
             let mut state = self.0.state.borrow_mut();
             state.run_snapshot = Some(snapshot.clone());
@@ -330,7 +328,7 @@ impl CliUpdateService {
                     self.progress(line);
                 }
             };
-            let work = run_bounded_command(
+            run_bounded_command(
                 &action.executable,
                 &action.args,
                 BoundedCommandOptions {
@@ -340,9 +338,7 @@ impl CliUpdateService {
                     on_line: Some(&publish),
                 },
             )
-            .await;
-            microtask_hop().await;
-            work
+            .await
         };
         let result = result?;
         test_fault::maybe_panic(EXECUTE_SITE);
