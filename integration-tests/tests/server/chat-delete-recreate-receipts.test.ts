@@ -3,7 +3,7 @@ import { parseAgentTurnReceipt } from '../../../contract/agent-turn-receipt.js';
 import type { ChatSessionDeletedWsMessage } from '../../../contract/ws-events.js';
 import type { PrimaryWsServerMessage } from '../../../contract/ws-protocol.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
-import type { GarconTestClient } from '../../support/garcon-client.js';
+import { GarconApiError, type GarconTestClient } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { readPublicationLedger } from '../../support/ledger-publication-witness.js';
 
@@ -47,7 +47,9 @@ test('same-ID recreation preserves each turn receipt and the replacement transcr
         output: { availability: 'unavailable', reason: 'no-final-response' },
       });
 
-      const newStart = client.startDirectChat({ chatId, projectPath, agent, ...replacement });
+      const newStart = retryWhileOwnershipTransferPending(
+        () => client.startDirectChat({ chatId, projectPath, agent, ...replacement }),
+      );
       const incoming = await Promise.race([newResponse.received, newStart.then(() => newResponse.received)]);
       expect(incoming.lastUserText).toBe(replacement.content);
       expect(incoming.body.previous_response_id ?? null).toBeNull();
@@ -116,4 +118,24 @@ async function settledReceipt(read: ReturnType<typeof receiptReader>) {
     if (performance.now() >= deadline) throw new Error(`Receipt did not settle: ${receipt.turnId}`);
     await Bun.sleep(10);
   }
+}
+
+async function retryWhileOwnershipTransferPending<T>(attempt: () => Promise<T>): Promise<T> {
+  const deadline = performance.now() + timeoutMs;
+  for (;;) {
+    try {
+      return await attempt();
+    } catch (error) {
+      if (!isRetryableOwnershipTransferPending(error) || performance.now() >= deadline) throw error;
+    }
+    await Bun.sleep(10);
+  }
+}
+
+function isRetryableOwnershipTransferPending(error: unknown): boolean {
+  if (!(error instanceof GarconApiError) || error.status !== 409) return false;
+  const body = error.body;
+  return typeof body === 'object' && body !== null
+    && 'errorCode' in body && body.errorCode === 'OWNERSHIP_TRANSFER_PENDING'
+    && 'retryable' in body && body.retryable === true;
 }

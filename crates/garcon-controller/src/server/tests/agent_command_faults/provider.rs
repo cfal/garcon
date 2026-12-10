@@ -188,7 +188,7 @@ impl Local {
             native_history_import: (!provider.native_history_disabled.get())
                 .then(|| provider.clone() as Rc<dyn AgentHistoryImport>),
             native_activity: Some(provider.clone()),
-            native_sessions: None,
+            native_sessions: provider.native_sessions.borrow().clone(),
             configuration_validation: Some(provider.clone()),
             session_configuration: Some(provider.clone()),
             project_path_updates: provider
@@ -409,6 +409,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) native_at: Cell<Option<&'static str>>,
     pub(super) native_probe_result: Cell<Option<ExecutorResult<AgentNativeActivityResult>>>,
     pub(super) probed: Notify,
+    pub(super) native_sessions: RefCell<Option<Rc<dyn AgentNativeSessionAccess>>>,
 }
 
 type Barrier = (oneshot::Sender<()>, oneshot::Receiver<()>);
