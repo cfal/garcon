@@ -306,7 +306,7 @@ impl TranscriptSearchController {
         Ok(())
     }
 
-    async fn drain(&self, timeout: std::time::Duration) -> ExecutorResult<()> {
+    pub(crate) async fn drain(&self, timeout: std::time::Duration) -> ExecutorResult<()> {
         self.seal();
         let drained = tokio::time::timeout(timeout, self.tasks.wait()).await;
         if drained.is_ok() {
@@ -383,4 +383,4 @@ fn fields(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

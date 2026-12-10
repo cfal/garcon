@@ -12,7 +12,7 @@ use garcon_ledger::{
     store::{InitializeViewInput, TranscriptLedgerStoreOptions},
 };
 use serde::Deserialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tokio::{sync::Notify, task::LocalSet};
 
 use super::frames::searchable_rows;
@@ -22,13 +22,15 @@ use crate::test_support::{WatchdogPhases, with_watchdog};
 const AT: &str = "2030-01-01T12:00:00.000Z";
 const CLOSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
-struct Adoption {
+pub(crate) struct Adoption {
     store: Rc<TranscriptLedgerStore>,
-    gate: Notify,
-    started: Notify,
+    pub(crate) gate: Notify,
+    pub(crate) started: Notify,
     calls: RefCell<Vec<String>>,
     unavailable: Cell<bool>,
-    ignores_abort: Cell<bool>,
+    pub(crate) ignores_abort: Cell<bool>,
+    held_file: PathBuf,
+    pub(crate) file_open: Cell<bool>,
 }
 
 #[async_trait(?Send)]
@@ -42,7 +44,11 @@ impl TranscriptSearchAdoption for Adoption {
         self.calls.borrow_mut().push(chat_id.into());
         self.started.notify_one();
         if self.ignores_abort.get() {
+            let file = std::fs::File::create(&self.held_file).unwrap();
+            self.file_open.set(true);
             self.gate.notified().await;
+            drop(file);
+            self.file_open.set(false);
             return Ok(seed(&self.store, chat_id, &[message("syntheticmarker legacy")]).await);
         }
         tokio::select! {
@@ -61,17 +67,24 @@ impl TranscriptSearchAdoption for Adoption {
     }
 }
 
-struct Fixture {
-    controller: Rc<TranscriptSearchController>,
+pub(crate) struct Fixture {
+    pub(crate) controller: Rc<TranscriptSearchController>,
     store: Rc<TranscriptLedgerStore>,
     registry: Rc<RefCell<Vec<String>>>,
-    adoption: Rc<Adoption>,
+    pub(crate) adoption: Rc<Adoption>,
     _workspace: tempfile::TempDir,
 }
 
 impl Fixture {
-    fn new(ids: &[&str]) -> Self {
-        let workspace = tempfile::tempdir().unwrap();
+    pub(crate) fn new(ids: &[&str]) -> Self {
+        Self::with_workspace(tempfile::tempdir().unwrap(), ids)
+    }
+
+    pub(crate) fn within(directory: &Path, ids: &[&str]) -> Self {
+        Self::with_workspace(tempfile::tempdir_in(directory).unwrap(), ids)
+    }
+
+    fn with_workspace(workspace: tempfile::TempDir, ids: &[&str]) -> Self {
         let activities = Rc::<ActivityTracker>::default();
         let store = Rc::new(
             TranscriptLedgerStore::new_managed(
@@ -101,6 +114,8 @@ impl Fixture {
             calls: RefCell::default(),
             unavailable: Cell::default(),
             ignores_abort: Cell::default(),
+            held_file: workspace.path().join("held-segment"),
+            file_open: Cell::default(),
         });
         let controller = TranscriptSearchController::new(TranscriptSearchControllerDeps {
             list_chat_ids: Rc::new({

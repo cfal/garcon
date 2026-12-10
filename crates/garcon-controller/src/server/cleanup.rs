@@ -75,8 +75,12 @@ struct LedgerNotDrained {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("The transcript search index was not closed; the workspace lease is kept")]
-struct SearchIndexNotReleased;
+pub(super) enum SearchIndexNotReleased {
+    #[error("Transcript search jobs did not finish; the workspace lease is kept")]
+    JobsRunning,
+    #[error("The transcript search index was not closed; the workspace lease is kept")]
+    IndexOpen,
+}
 
 pub(super) struct LedgerRetirement {
     request: oneshot::Sender<()>,
@@ -149,6 +153,7 @@ pub(super) struct SearchRetirement {
 struct SearchCustody {
     index: Rc<TranscriptSearchController>,
     lease: Rc<ControllerLease>,
+    drain_deadline: Duration,
     released: bool,
 }
 
@@ -162,9 +167,18 @@ impl Drop for SearchCustody {
 
 impl SearchRetirement {
     pub(super) fn new(index: Rc<TranscriptSearchController>, lease: Rc<ControllerLease>) -> Self {
+        Self::with_drain_deadline(index, lease, SHUTDOWN_TIMEOUT)
+    }
+
+    pub(super) fn with_drain_deadline(
+        index: Rc<TranscriptSearchController>,
+        lease: Rc<ControllerLease>,
+        drain_deadline: Duration,
+    ) -> Self {
         let mut custody = SearchCustody {
             index,
             lease,
+            drain_deadline,
             released: false,
         };
         let (request, start) = oneshot::channel::<()>();
@@ -175,18 +189,20 @@ impl SearchRetirement {
         Self { request, task }
     }
 
-    async fn finish(self) -> Result<(), SearchIndexNotReleased> {
+    pub(super) async fn finish(self) -> Result<(), SearchIndexNotReleased> {
         let _ = self.request.send(());
-        self.task.await.unwrap_or(Err(SearchIndexNotReleased))
+        self.task
+            .await
+            .unwrap_or(Err(SearchIndexNotReleased::IndexOpen))
     }
 }
 
 impl SearchCustody {
     async fn release(&mut self) -> Result<(), SearchIndexNotReleased> {
-        self.index
-            .release_index()
-            .await
-            .map_err(|_| SearchIndexNotReleased)?;
+        let drained = self.index.drain(self.drain_deadline).await;
+        let released = self.index.release_index().await;
+        drained.map_err(|_| SearchIndexNotReleased::JobsRunning)?;
+        released.map_err(|_| SearchIndexNotReleased::IndexOpen)?;
         self.released = true;
         Ok(())
     }

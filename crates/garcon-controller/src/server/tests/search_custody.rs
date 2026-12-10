@@ -2,6 +2,7 @@ use std::{
     io::{self, BufRead, Write},
     path::{Path, PathBuf},
     process::Stdio,
+    rc::Rc,
 };
 
 use garcon_base::{
@@ -14,18 +15,22 @@ use garcon_search::{fault_points, schema::open_or_create_search_database};
 use garcon_stores::settings::SettingsFeaturePatch;
 use rusqlite::Connection;
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    process::Command,
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
+    process::{Child, ChildStdin, ChildStdout, Command},
     task::LocalSet,
     time::{Duration, sleep, timeout},
 };
 
 use super::{Controller, config};
+use crate::{
+    search::controller::tests::Fixture,
+    server::cleanup::SearchRetirement,
+    workspace_lease::{ControllerLease, acquire_controller_lease},
+};
 
 const WAIT: Duration = Duration::from_secs(30);
 const OUTGOING: &str = "GARCON_SEARCH_CUSTODY_OUTGOING";
-const NOT_RELEASED: &str =
-    "The transcript search index was not closed; the workspace lease is kept";
+const REPORT: &str = "OUTGOING ";
 
 #[derive(Clone, Copy, Debug)]
 enum StartupRemoval {
@@ -225,53 +230,15 @@ async fn shutdown_keeps_the_workspace_lease_while_the_search_index_is_not_releas
                 return;
             }
             let root = tempfile::tempdir().unwrap();
-            let workspace = config(root.path()).workspace_dir;
-            let mut child = Command::new(std::env::current_exe().unwrap())
-                .arg("--exact")
-                .arg(test_name(
-                    "shutdown_keeps_the_workspace_lease_while_the_search_index_is_not_released",
-                ))
-                .args(["--nocapture", "--test-threads=1"])
-                .env(OUTGOING, root.path())
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .kill_on_drop(true)
-                .spawn()
-                .unwrap();
-            let mut input = child.stdin.take().unwrap();
-            let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
-            let reported = timeout(WAIT, async {
-                loop {
-                    let line = output
-                        .next_line()
-                        .await
-                        .unwrap()
-                        .expect("the outgoing controller exited before its shutdown report");
-                    if let Some(reported) = line.strip_prefix("SHUTDOWN ") {
-                        break reported.to_owned();
-                    }
-                }
-            })
-            .await
-            .expect("the outgoing controller never reported its shutdown");
-            assert_eq!(reported, NOT_RELEASED);
-            assert!(try_lease(&workspace).await.is_none());
-            input.write_all(b"exit\n").await.unwrap();
-            drop(input);
-            let exit = timeout(WAIT, child.wait()).await.unwrap().unwrap();
-            assert!(exit.success(), "{exit:?}");
-            acquire_workspace_lease(
-                &workspace,
-                WorkspaceLeaseOptions {
-                    stale_ms: Some(2_000),
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap()
-            .release()
-            .await
-            .unwrap();
+            let mut outgoing = Outgoing::spawn(
+                "shutdown_keeps_the_workspace_lease_while_the_search_index_is_not_released",
+                root.path(),
+            );
+            assert_eq!(
+                outgoing.report().await,
+                "The transcript search index was not closed; the workspace lease is kept"
+            );
+            outgoing.assert_lease_kept_until_exit(root.path()).await;
         })
         .await;
 }
@@ -281,7 +248,186 @@ async fn unreleased_search_shutdown(root: &Path) {
     enable_search(&controller).await;
     let _fault = test_fault::arm_times("search.close", usize::MAX);
     let error = controller.shutdown().await.unwrap_err();
-    println!("SHUTDOWN {error}");
+    report_and_wait_for_exit(&error.to_string());
+}
+
+#[tokio::test]
+async fn a_dropped_search_retirement_keeps_the_lease_while_a_search_job_holds_a_workspace_file() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let workspace = config(root.path()).workspace_dir;
+            let lease = outgoing_lease(root.path()).await;
+            let search = Fixture::within(root.path(), &["legacy"]);
+            search.adoption.ignores_abort.set(true);
+            let retirement = SearchRetirement::new(search.controller.clone(), lease);
+            search.controller.initialize(true).await.unwrap();
+            search.adoption.started.notified().await;
+            assert!(search.adoption.file_open.get());
+            drop(retirement);
+            sleep(Duration::from_millis(200)).await;
+            assert!(
+                try_lease(&workspace).await.is_none(),
+                "a successor acquired the workspace while a search job still held a file"
+            );
+            assert!(search.adoption.file_open.get());
+            search.adoption.gate.notify_one();
+            let successor = successor_lease(&workspace).await;
+            assert!(!search.adoption.file_open.get());
+            successor.release().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_search_job_that_outlives_the_retirement_drain_keeps_the_lease_until_process_exit() {
+    LocalSet::new()
+        .run_until(async {
+            if let Some(root) = std::env::var_os(OUTGOING) {
+                unfinished_search_job(Path::new(&root)).await;
+                return;
+            }
+            let root = tempfile::tempdir().unwrap();
+            let mut outgoing = Outgoing::spawn(
+                "a_search_job_that_outlives_the_retirement_drain_keeps_the_lease_until_process_exit",
+                root.path(),
+            );
+            assert_eq!(
+                outgoing.report().await,
+                "Transcript search jobs did not finish; the workspace lease is kept"
+            );
+            outgoing.assert_lease_kept_until_exit(root.path()).await;
+        })
+        .await;
+}
+
+async fn unfinished_search_job(root: &Path) {
+    let lease = outgoing_lease(root).await;
+    let search = Fixture::within(root, &["legacy"]);
+    search.adoption.ignores_abort.set(true);
+    let retirement = SearchRetirement::with_drain_deadline(
+        search.controller.clone(),
+        lease,
+        Duration::from_millis(200),
+    );
+    search.controller.initialize(true).await.unwrap();
+    search.adoption.started.notified().await;
+    let error = retirement.finish().await.unwrap_err();
+    assert!(search.adoption.file_open.get());
+    report_and_wait_for_exit(&error.to_string());
+}
+
+#[tokio::test]
+async fn search_retirement_after_a_completed_drain_does_not_wait_again() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let workspace = config(root.path()).workspace_dir;
+            let lease = outgoing_lease(root.path()).await;
+            let search = Fixture::within(root.path(), &[]);
+            search.controller.initialize(true).await.unwrap();
+            let retirement = SearchRetirement::with_drain_deadline(
+                search.controller.clone(),
+                lease,
+                Duration::from_secs(60),
+            );
+            search
+                .controller
+                .close(Duration::from_secs(5))
+                .await
+                .unwrap();
+            timeout(Duration::from_secs(5), retirement.finish())
+                .await
+                .expect("search retirement waited for jobs disposal had already drained")
+                .unwrap();
+            try_lease(&workspace)
+                .await
+                .expect("the workspace lease was kept after search retirement")
+                .release()
+                .await
+                .unwrap();
+        })
+        .await;
+}
+
+async fn outgoing_lease(root: &Path) -> Rc<ControllerLease> {
+    let config = config(root);
+    Rc::new(
+        acquire_controller_lease(&config.config_dir, &config.workspace_dir, Rc::new(|_| {}))
+            .await
+            .unwrap(),
+    )
+}
+
+struct Outgoing {
+    child: Child,
+    input: ChildStdin,
+    output: Lines<BufReader<ChildStdout>>,
+}
+
+impl Outgoing {
+    fn spawn(test: &str, root: &Path) -> Self {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg(test_name(test))
+            .args(["--nocapture", "--test-threads=1"])
+            .env(OUTGOING, root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let input = child.stdin.take().unwrap();
+        let output = BufReader::new(child.stdout.take().unwrap()).lines();
+        Self {
+            child,
+            input,
+            output,
+        }
+    }
+
+    async fn report(&mut self) -> String {
+        timeout(WAIT, async {
+            loop {
+                let line = self
+                    .output
+                    .next_line()
+                    .await
+                    .unwrap()
+                    .expect("the outgoing process exited before its report");
+                if let Some(reported) = line.strip_prefix(REPORT) {
+                    break reported.to_owned();
+                }
+            }
+        })
+        .await
+        .expect("the outgoing process never reported")
+    }
+
+    async fn assert_lease_kept_until_exit(mut self, root: &Path) {
+        let workspace = config(root).workspace_dir;
+        assert!(try_lease(&workspace).await.is_none());
+        self.input.write_all(b"exit\n").await.unwrap();
+        drop(self.input);
+        let exit = timeout(WAIT, self.child.wait()).await.unwrap().unwrap();
+        assert!(exit.success(), "{exit:?}");
+        acquire_workspace_lease(
+            &workspace,
+            WorkspaceLeaseOptions {
+                stale_ms: Some(2_000),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .release()
+        .await
+        .unwrap();
+    }
+}
+
+fn report_and_wait_for_exit(report: &str) -> ! {
+    println!("{REPORT}{report}");
     io::stdout().flush().unwrap();
     let mut line = String::new();
     io::stdin().lock().read_line(&mut line).unwrap();
