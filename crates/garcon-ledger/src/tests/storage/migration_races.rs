@@ -308,3 +308,50 @@ async fn admitted_input_and_producer_writers_wait_for_cutover_and_land_in_the_pr
         })
         .await;
 }
+
+#[tokio::test]
+async fn migration_publishes_no_transcript_commit_events() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (store, view, rows) = seeded_legacy(root.path()).await;
+            let ledger = Rc::new(TranscriptLedgerService::new(
+                store.clone(),
+                TranscriptLedgerServiceOptions::default(),
+            ));
+            let events = Rc::new(std::cell::Cell::new(0));
+            let _subscription = ledger.subscribe(Rc::new({
+                let events = events.clone();
+                move |_| {
+                    events.set(events.get() + 1);
+                    crate::service::TranscriptCommitWork::Complete(Ok(()))
+                }
+            }));
+            let migration = LedgerMigration::start(
+                &store,
+                Default::default(),
+                LedgerMigrationOptions {
+                    startup_delay: Duration::ZERO,
+                    duty_cycle_percent: 100,
+                    ..Default::default()
+                },
+            );
+            let key = store.capture_chat_key(CHAT).unwrap();
+            let pin = timeout(WAIT, store.ensure_open_pinned(&key))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                store.ledger_format_for_pin(&key, &pin).unwrap(),
+                LedgerFormat::V4
+            );
+            assert_eq!(store.current_view(CHAT).unwrap(), Some(view));
+            assert_eq!(store.current_rows(CHAT).unwrap().len(), rows.len());
+            drop(pin);
+            ledger.drain_commit_notifications().await;
+            assert_eq!(events.get(), 0);
+            migration.close().await;
+            ledger.drain_managed_for_shutdown().await.unwrap();
+        })
+        .await;
+}

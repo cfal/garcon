@@ -707,7 +707,7 @@ impl TranscriptLedgerStore {
         let residency = &state.connections.residency;
         residency
             .slot(key)
-            .is_ok_and(|slot| slot.checkout.is_none())
+            .map_or(true, |slot| slot.checkout.is_none())
     }
 
     pub(in crate::store) fn is_idle_for_migration(&self, key: &LedgerKey) -> bool {
