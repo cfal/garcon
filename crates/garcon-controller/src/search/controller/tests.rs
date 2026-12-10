@@ -28,6 +28,7 @@ struct Adoption {
     started: Notify,
     calls: RefCell<Vec<String>>,
     unavailable: Cell<bool>,
+    ignores_abort: Cell<bool>,
 }
 
 #[async_trait(?Send)]
@@ -40,6 +41,10 @@ impl TranscriptSearchAdoption for Adoption {
         let chat_id = key.chat_id();
         self.calls.borrow_mut().push(chat_id.into());
         self.started.notify_one();
+        if self.ignores_abort.get() {
+            self.gate.notified().await;
+            return Ok(seed(&self.store, chat_id, &[message("syntheticmarker legacy")]).await);
+        }
         tokio::select! {
             () = self.gate.notified() => {
                 if self.unavailable.replace(false) {
@@ -95,6 +100,7 @@ impl Fixture {
             started: Notify::new(),
             calls: RefCell::default(),
             unavailable: Cell::default(),
+            ignores_abort: Cell::default(),
         });
         let controller = TranscriptSearchController::new(TranscriptSearchControllerDeps {
             list_chat_ids: Rc::new({
@@ -1138,7 +1144,7 @@ async fn close_reports_success_only_after_a_failed_teardown_released_the_index_w
                 assert!(f.controller.deps.service.chat_states().await.is_ok());
                 let _fault = garcon_base::panic_containment::test_fault::arm_once("search.close");
                 f.controller.close(CLOSE_TIMEOUT).await.unwrap();
-                assert!(f.controller.index_released());
+                assert!(f.controller.index_released.get());
                 assert!(f.controller.deps.service.chat_states().await.is_err());
                 f.controller.close(CLOSE_TIMEOUT).await.unwrap();
             })
@@ -1149,7 +1155,7 @@ async fn close_reports_success_only_after_a_failed_teardown_released_the_index_w
 }
 
 #[tokio::test]
-async fn a_close_that_cannot_release_the_index_fails_and_a_later_close_releases_it() {
+async fn a_release_that_cannot_finish_fails_and_a_later_release_completes_it() {
     LocalSet::new()
         .run_until(async {
             tokio::time::timeout(Duration::from_secs(15), async {
@@ -1160,16 +1166,51 @@ async fn a_close_that_cannot_release_the_index_fails_and_a_later_close_releases_
                         "search.close",
                         usize::MAX,
                     );
-                    let error = f.controller.close(CLOSE_TIMEOUT).await.unwrap_err();
-                    assert!(error.is::<garcon_search::transcript_search_service::SearchTeardownIncomplete>());
-                    assert!(!f.controller.index_released());
+                    f.controller.close(CLOSE_TIMEOUT).await.unwrap();
+                    assert!(!f.controller.index_released.get());
                     assert!(f.controller.deps.service.chat_states().await.is_ok());
-                    assert!(f.controller.close(CLOSE_TIMEOUT).await.is_err());
+                    assert!(f.controller.release_index().await.is_err());
+                    assert!(!f.controller.index_released.get());
                 }
                 assert!(f.controller.initialize(true).await.is_err());
-                f.controller.close(CLOSE_TIMEOUT).await.unwrap();
-                assert!(f.controller.index_released());
+                f.controller.release_index().await.unwrap();
+                assert!(f.controller.index_released.get());
                 assert!(f.controller.deps.service.chat_states().await.is_err());
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_drain_timeout_is_reported_when_retirement_must_finish_the_teardown() {
+    LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                let f = Fixture::new(&["legacy"]);
+                f.adoption.ignores_abort.set(true);
+                f.controller.initialize(true).await.unwrap();
+                f.adoption.started.notified().await;
+                {
+                    let _fault =
+                        garcon_base::panic_containment::test_fault::arm_times("search.close", 2);
+                    let error = f
+                        .controller
+                        .close(Duration::from_millis(200))
+                        .await
+                        .unwrap_err();
+                    assert_eq!(
+                        error.to_string(),
+                        "server: transcript search drain timed out"
+                    );
+                    assert!(!f.controller.index_released.get());
+                    f.controller.release_index().await.unwrap();
+                }
+                assert!(f.controller.index_released.get());
+                assert!(f.controller.deps.service.chat_states().await.is_err());
+                f.adoption.gate.notify_one();
+                f.controller.tasks.wait().await;
             })
             .await
             .unwrap();

@@ -43,8 +43,9 @@ use garcon_search::{
     rows::HistoricalSearchMessageRow,
     schema::{SearchChatStatus, SearchSyncMode},
     transcript_search_service::{
-        SearchFrameSource, SearchServiceError, SearchStatusListener, TranscriptSearchRequest,
-        TranscriptSearchService, TranscriptSearchSyncFrame, TranscriptSearchSyncRequest,
+        SearchFrameSource, SearchServiceError, SearchStatusListener, SearchTeardownIncomplete,
+        TranscriptSearchRequest, TranscriptSearchService, TranscriptSearchSyncFrame,
+        TranscriptSearchSyncRequest,
     },
     worker_protocol::ReaderSearch,
 };
@@ -284,26 +285,43 @@ impl TranscriptSearchController {
     }
 
     pub(crate) async fn close(&self, timeout: std::time::Duration) -> ExecutorResult<()> {
+        let drained = self.drain(timeout).await;
+        if let Err(error) = self.release_index().await {
+            self.warn(
+                "Transcript search teardown is left to search retirement.",
+                &error.to_string(),
+                [],
+            );
+        }
+        drained
+    }
+
+    pub(crate) async fn release_index(&self) -> Result<(), SearchTeardownIncomplete> {
         if self.index_released.get() {
             return Ok(());
         }
+        self.seal();
+        self.deps.service.close().await?;
+        self.index_released.set(true);
+        Ok(())
+    }
+
+    async fn drain(&self, timeout: std::time::Duration) -> ExecutorResult<()> {
+        self.seal();
+        let drained = tokio::time::timeout(timeout, self.tasks.wait()).await;
+        if drained.is_ok() {
+            self.drain_jobs().await;
+        }
+        drained.map_err(|_| "server: transcript search drain timed out".into())
+    }
+
+    fn seal(&self) {
         self.closed.set(true);
         self.enabled.set(false);
         self.cancel_enable();
         self.lifecycle_abort.cancel();
         drop(self.unsubscribe.take());
         self.tasks.close();
-        let drained = tokio::time::timeout(timeout, self.tasks.wait()).await;
-        if drained.is_ok() {
-            self.drain_jobs().await;
-        }
-        self.deps.service.close().await?;
-        self.index_released.set(true);
-        drained.map_err(|_| "server: transcript search drain timed out".into())
-    }
-
-    pub(crate) fn index_released(&self) -> bool {
-        self.index_released.get()
     }
 
     fn cancel_enable(&self) {

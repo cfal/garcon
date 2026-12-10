@@ -183,10 +183,10 @@ impl SearchRetirement {
 
 impl SearchCustody {
     async fn release(&mut self) -> Result<(), SearchIndexNotReleased> {
-        let _ = self.index.close(SHUTDOWN_TIMEOUT).await;
-        if !self.index.index_released() {
-            return Err(SearchIndexNotReleased);
-        }
+        self.index
+            .release_index()
+            .await
+            .map_err(|_| SearchIndexNotReleased)?;
         self.released = true;
         Ok(())
     }
