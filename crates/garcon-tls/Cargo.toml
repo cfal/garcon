@@ -10,10 +10,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-rustls-pki-types = "1"
+rustls.workspace = true
+rustls-pki-types.workspace = true
 webpki-roots = "1"
 
 [dev-dependencies]
-rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
+rcgen.workspace = true
 tempfile.workspace = true

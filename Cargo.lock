@@ -1727,7 +1727,6 @@ dependencies = [
  "garcon-interface",
  "garcon-js",
  "garcon-outbound",
- "garcon-runtime",
  "indexmap",
  "libc",
  "portable-pty",

@@ -11,7 +11,7 @@ workspace = true
 
 [dependencies]
 async-trait.workspace = true
-base64 = "0.23"
+base64.workspace = true
 futures.workspace = true
 garcon-agents-common.workspace = true
 garcon-base.workspace = true
@@ -19,12 +19,12 @@ garcon-contract.workspace = true
 garcon-interface.workspace = true
 garcon-js.workspace = true
 indexmap.workspace = true
-regress = "0.12"
+regress.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
-uuid = { version = "1", features = ["v4"] }
+uuid.workspace = true
 
 [dev-dependencies]
 garcon-interface = { workspace = true, features = ["test-support"] }

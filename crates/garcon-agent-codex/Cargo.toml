@@ -10,8 +10,8 @@ workspace = true
 
 [dependencies]
 async-trait.workspace = true
-base64 = "0.23"
-encoding_rs = "0.8"
+base64.workspace = true
+encoding_rs.workspace = true
 futures.workspace = true
 garcon-agents-common.workspace = true
 garcon-base.workspace = true
@@ -26,20 +26,20 @@ oxc_parser = "=0.160.0"
 oxc_regular_expression = "=0.160.0"
 oxc_semantic = "=0.160.0"
 oxc_span = "=0.160.0"
-portable-pty = "0.9"
-regress = "0.12"
+portable-pty.workspace = true
+regress.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-stacker = "0.1"
+stacker.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
-uuid = { version = "1", features = ["v4"] }
+uuid.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+libc.workspace = true
 
 [dev-dependencies]
 garcon-base = { workspace = true, features = ["test-support"] }
