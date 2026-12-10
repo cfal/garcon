@@ -2,7 +2,7 @@ use std::{cell::RefCell, collections::HashMap, sync::LazyLock};
 
 use garcon_contract::usage::UsageCategoryCost;
 use garcon_js::{Number, trim};
-use regress::Regex;
+use regex::Regex;
 use serde::Serialize;
 
 use super::{
@@ -24,12 +24,15 @@ thread_local! {
 
 pub fn price_table_key(model: &str) -> String {
     static SUFFIXES: LazyLock<[Regex; 3]> = LazyLock::new(|| {
-        [r"-v\d+(?::\d+)?$", r"-\d{8}$", r"-\d{4}-\d{2}-\d{2}$"]
-            .map(|pattern| Regex::with_flags(pattern, "u").expect("version suffix pattern"))
+        [
+            r"-v[0-9]+(?::[0-9]+)?$",
+            r"-[0-9]{8}$",
+            r"-[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+        ]
+        .map(|pattern| Regex::new(pattern).expect("version suffix pattern"))
     });
-    static CLAUDE_DOTTED: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::with_flags(r"(\d)\.(\d)", "u").expect("dotted Claude version pattern")
-    });
+    static CLAUDE_DOTTED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[0-9]\.[0-9]").expect("dotted Claude version pattern"));
     let key = trim(model).to_lowercase();
     let key = key.rsplit_once('/').map_or(key.as_str(), |(_, name)| name);
     let key = key.split_once('[').map_or(key, |(name, _)| name);
@@ -113,4 +116,23 @@ pub fn price_usage_record(record: &UsageRecord) -> Option<PricedUsage> {
             cached_input_tokens * (rates.input.0 - rates.cache_read.0) * scale,
         ),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_version_suffixes_and_dotted_versions_with_ascii_digits_only() {
+        assert_eq!(
+            price_table_key("anthropic.claude-3.5-sonnet-20241022-v2:0"),
+            "claude-3-5-sonnet"
+        );
+        assert_eq!(
+            price_table_key(
+                "claude-3.\u{663}-model-\u{663}\u{663}\u{663}\u{663}\u{663}\u{663}\u{663}\u{663}"
+            ),
+            "claude-3.\u{663}-model-\u{663}\u{663}\u{663}\u{663}\u{663}\u{663}\u{663}\u{663}"
+        );
+    }
 }

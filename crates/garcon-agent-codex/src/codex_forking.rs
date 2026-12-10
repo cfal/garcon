@@ -13,7 +13,7 @@ use garcon_interface::{
     producer::AgentEstablishedSession,
     resources::{AgentInstanceCallOptions, ExecutorResult},
 };
-use regress::Regex;
+use regex::Regex;
 use serde_json::{Map, json};
 use tokio_util::sync::CancellationToken;
 
@@ -172,7 +172,7 @@ fn is_empty_source(error: &(dyn Error + 'static)) -> bool {
 
 pub fn is_codex_thread_not_found(error: &(dyn Error + 'static)) -> bool {
     static NO_ROLLOUT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::with_flags(r"^no rollout found for thread id [0-9a-f-]{36}$", "i")
+        Regex::new(r"(?i-u)^no rollout found for thread id [0-9a-f-]{36}$")
             .expect("Codex missing rollout pattern")
     });
     static MISSING_PATH: LazyLock<Regex> = LazyLock::new(|| {
@@ -183,8 +183,7 @@ pub fn is_codex_thread_not_found(error: &(dyn Error + 'static)) -> bool {
         .downcast_ref::<CodexAppServerRpcError>()
         .is_some_and(|error| {
             error.code.0 == -32600.0
-                && (NO_ROLLOUT.find(&error.message).is_some()
-                    || MISSING_PATH.find(&error.message).is_some())
+                && (NO_ROLLOUT.is_match(&error.message) || MISSING_PATH.is_match(&error.message))
         })
 }
 

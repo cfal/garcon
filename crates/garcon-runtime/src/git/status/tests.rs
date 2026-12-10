@@ -107,3 +107,12 @@ async fn drops_unstaged_rename_entries_reported_through_an_intent_to_add_destina
         })
         .await;
 }
+
+#[test]
+fn reads_tracking_counts_from_ascii_digits_only() {
+    let counts = super::TRACKING_COUNTS
+        .captures("ahead 3, behind 12")
+        .unwrap();
+    assert_eq!((&counts[1], &counts[2]), ("3", "12"));
+    assert!(!super::TRACKING_COUNTS.is_match("ahead \u{663}"));
+}

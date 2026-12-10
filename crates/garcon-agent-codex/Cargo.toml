@@ -27,7 +27,7 @@ oxc_regular_expression = "=0.160.0"
 oxc_semantic = "=0.160.0"
 oxc_span = "=0.160.0"
 portable-pty.workspace = true
-regress.workspace = true
+regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

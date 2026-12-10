@@ -4,6 +4,21 @@ use garcon_cases::{CaseError, replay, text};
 use tokio::io::{AsyncBufReadExt, BufReader, DuplexStream};
 use tokio::{sync::Notify, task::LocalSet};
 
+#[test]
+fn reads_device_codes_on_any_ecmascript_line() {
+    assert_eq!(
+        parse_device_auth(
+            "visit https://a.b/c\u{85}d\u{FEFF}\u{2028}\u{3000}WXYZ-0000\u{FEFF}\nmore"
+        ),
+        Some(AgentDeviceAuthInfo {
+            url: "https://a.b/c\u{85}d".into(),
+            code: Some("WXYZ-0000".into()),
+            needs_code: None,
+        })
+    );
+    assert_eq!(parse_device_auth("https://a.b\nWXYZ-0000\n"), None);
+}
+
 #[derive(Default)]
 struct Logger(RefCell<Vec<String>>);
 impl Logger {

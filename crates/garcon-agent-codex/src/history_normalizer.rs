@@ -14,7 +14,7 @@ use garcon_js::{
     json::{Opaque, as_number},
     trim,
 };
-use regress::Regex;
+use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -88,12 +88,13 @@ pub fn extract_text_content(content: &Value) -> String {
 
 pub fn parse_apply_patch(input: &str) -> ParsedApplyPatch {
     static FILE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\*\*\* (?:Add|Update|Delete) File: (.+)").expect("Codex patch file header")
+        Regex::new(r"\*\*\* (?:Add|Update|Delete) File: ([^\n\r\x{2028}\x{2029}]+)")
+            .expect("Codex patch file header")
     });
     let file_path = FILE
-        .find(input)
-        .and_then(|matched| matched.group(1))
-        .map_or("unknown", |range| trim(&input[range]))
+        .captures(input)
+        .and_then(|captures| captures.get(1))
+        .map_or("unknown", |path| trim(path.as_str()))
         .into();
     let mut old_lines = Vec::new();
     let mut new_lines = Vec::new();
@@ -407,12 +408,41 @@ fn tool_result(timestamp: &str, id: &str, output: Option<&Opaque>, failed: bool)
 
 fn parse_exec_output(output: &str) -> Option<(&str, bool)> {
     static WRAPPER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^Chunk ID: \S+\nWall time: [\d.]+ seconds\nProcess exited with code (\d+)\n(?:Original token count: \d+\n)?Output:\n")
-            .expect("Codex exec output wrapper")
+        Regex::new(concat!(
+            r"^Chunk ID: [^\s\x{FEFF}--\x{85}]+\nWall time: [0-9.]+ seconds\n",
+            r"Process exited with code ([0-9]+)\n(?:Original token count: [0-9]+\n)?Output:\n",
+        ))
+        .expect("Codex exec output wrapper")
     });
-    let matched = WRAPPER.find(output)?;
+    let matched = WRAPPER.captures(output)?;
     Some((
-        &output[matched.range().end..],
-        &output[matched.group(1)?] != "0",
+        &output[matched.get_match().end()..],
+        matched.get(1)?.as_str() != "0",
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_patch_path_up_to_an_ecmascript_line_terminator() {
+        let patch = parse_apply_patch("*** Begin Patch\n*** Update File: src/a.rs\u{2028}x\n@@");
+        assert_eq!(patch.file_path, "src/a.rs");
+    }
+
+    #[test]
+    fn reads_the_exec_wrapper_with_an_ecmascript_chunk_id() {
+        let wrapped =
+            "Chunk ID: a1\nWall time: 0.5 seconds\nProcess exited with code 2\nOutput:\nhello";
+        assert_eq!(parse_exec_output(wrapped), Some(("hello", true)));
+        assert_eq!(
+            parse_exec_output(&wrapped.replace("a1", "a\u{FEFF}1")),
+            None
+        );
+        assert_eq!(
+            parse_exec_output(&wrapped.replace("code 2", "code \u{663}")),
+            None
+        );
+    }
 }

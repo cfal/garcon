@@ -6,7 +6,7 @@ use garcon_base::executor_disconnect::as_agent_call_error;
 use garcon_base::path_boundary::is_project_boundary_error;
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode, is_git_service_error_code};
 use garcon_js::utf16;
-use regress::Regex;
+use regex::Regex;
 use serde_json::Value;
 
 use crate::gh::gh_error_classifier::classify_gh_error;
@@ -27,11 +27,14 @@ enum Domain {
 }
 
 static MISSING_GIT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::with_flags("Executable not found.*git|command not found.*git", "i")
-        .expect("valid missing Git pattern")
+    Regex::new(concat!(
+        r"(?i-u:executable not found)[^\n\r\x{2028}\x{2029}]*(?i-u:git)",
+        r"|(?i-u:command not found)[^\n\r\x{2028}\x{2029}]*(?i-u:git)",
+    ))
+    .expect("valid missing Git pattern")
 });
 static NON_WHITESPACE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\S+").expect("valid Git redaction pattern"));
+    LazyLock::new(|| Regex::new(r"[^\s\x{FEFF}--\x{85}]+").expect("valid Git redaction pattern"));
 
 fn bounded_service_error(domain: Domain, code: &str, message: &str) -> GitServiceError {
     let candidate = match code {
@@ -93,7 +96,7 @@ fn service_error(error: Box<dyn Error>, domain: Domain) -> Box<dyn Error> {
     if let Some(error) = error.downcast_ref::<GhDomainError>() {
         return bounded_service_error(domain, error.code, &error.message).into();
     }
-    if matches!(domain, Domain::Git) && MISSING_GIT.find(&error.to_string()).is_some() {
+    if matches!(domain, Domain::Git) && MISSING_GIT.is_match(&error.to_string()) {
         return GitServiceError::new(Code::GIT_MISSING, "Git is not installed on this executor")
             .into();
     }
@@ -139,6 +142,23 @@ mod tests {
     use crate::git::git_fixture::GitFixture;
     use crate::git::run::{read_only_git_options, run_git};
     use crate::git::stashes::drop_stash;
+
+    #[test]
+    fn matches_missing_git_with_ascii_case_folding_on_one_line() {
+        assert!(MISSING_GIT.is_match("bash: Command Not Found: GIT"));
+        assert!(MISSING_GIT.is_match("spawn: executable not found in PATH: git"));
+        assert!(!MISSING_GIT.is_match("command not found\u{2028}git"));
+        assert!(!MISSING_GIT.is_match("command not found: g\u{131}t"));
+    }
+
+    #[test]
+    fn redacts_words_split_on_ecmascript_white_space() {
+        let words: Vec<_> = NON_WHITESPACE
+            .find_iter("a\u{FEFF}https://b\u{85}c d")
+            .map(|word| word.as_str())
+            .collect();
+        assert_eq!(words, ["a", "https://b\u{85}c", "d"]);
+    }
     use crate::git::types::GitCommandOptions;
 
     fn mapped(error: Box<dyn Error>) -> GitServiceError {

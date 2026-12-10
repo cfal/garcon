@@ -1,42 +1,43 @@
 use std::{cmp::Ordering, sync::LazyLock};
 
 use garcon_js::collation::Collation;
-use regress::Regex;
+use regex::Regex;
 
 static CLI_VERSION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::with_flags(
-        r"(?:^|[\s(])v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?=[\s)]|$)",
-        "m",
-    )
+    Regex::new(concat!(
+        r"(?:\A|[\s\x{FEFF}(--\x{85}])v?([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)",
+        r"(?:[\s\x{FEFF})--\x{85}]|\z)",
+    ))
     .expect("CLI version pattern")
 });
 
 static VERSION_PARTS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$").expect("version parts pattern")
+    Regex::new(r"^([0-9]+)\.([0-9]+)\.([0-9]+)(?:-([0-9A-Za-z.-]+))?$")
+        .expect("version parts pattern")
 });
 
 pub fn parse_cli_version(output: &str) -> Option<&str> {
-    Some(&output[CLI_VERSION.find(output)?.group(1)?])
+    Some(CLI_VERSION.captures(output)?.get(1)?.as_str())
 }
 
 pub fn is_cli_version(value: &str) -> bool {
-    VERSION_PARTS.find(value).is_some()
+    VERSION_PARTS.is_match(value)
 }
 
 pub fn compare_cli_versions(left: &str, right: &str) -> Option<f64> {
-    let a = VERSION_PARTS.find(left)?;
-    let b = VERSION_PARTS.find(right)?;
+    let a = VERSION_PARTS.captures(left)?;
+    let b = VERSION_PARTS.captures(right)?;
     for index in 1..=3 {
         let difference =
-            decimal_number(&left[a.group(index)?]) - decimal_number(&right[b.group(index)?]);
+            decimal_number(a.get(index)?.as_str()) - decimal_number(b.get(index)?.as_str());
         if difference != 0.0 {
             return Some(js_sign(difference));
         }
     }
     Some(
         match (
-            a.group(4).map(|range| &left[range]),
-            b.group(4).map(|range| &right[range]),
+            a.get(4).map(|part| part.as_str()),
+            b.get(4).map(|part| part.as_str()),
         ) {
             (left, right) if left == right => 0.0,
             (None, _) => 1.0,
@@ -83,5 +84,23 @@ fn compare_prerelease(left: &str, right: &str) -> f64 {
                 },
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_a_version_delimited_by_ecmascript_white_space_or_parentheses() {
+        assert_eq!(parse_cli_version("codex-cli 0.1.2\u{FEFF}"), Some("0.1.2"));
+        assert_eq!(parse_cli_version("Claude (v2.1.3)"), Some("2.1.3"));
+        assert_eq!(
+            parse_cli_version("tool\u{2028}1.2.3-rc.1\nmore"),
+            Some("1.2.3-rc.1")
+        );
+        assert_eq!(parse_cli_version("x\u{85}1.2.3"), None);
+        assert_eq!(parse_cli_version("1.2.3x"), None);
+        assert!(!is_cli_version("1.2.\u{663}"));
     }
 }
