@@ -457,6 +457,40 @@ async fn a_schema_v2_ledger_is_upgraded_during_prepare_and_migrates() {
     .await;
 }
 
+#[tokio::test]
+async fn a_rollback_journal_legacy_ledger_migrates_without_switching_it_to_wal() {
+    run_local(async {
+        let root = tempfile::tempdir().unwrap();
+        let path = write_legacy(
+            root.path(),
+            "journal",
+            "journal-view",
+            &transcript("journal-view", 4),
+        );
+        let db = Connection::open(&path).unwrap();
+        let mode: String = db
+            .query_row("PRAGMA journal_mode = DELETE", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode, "delete");
+        db.close().unwrap();
+        let header = std::fs::read(&path).unwrap();
+        assert_eq!((header[18], header[19]), (1, 1));
+        let rows = legacy_rows(&path);
+        assert_eq!(std::fs::read(&path).unwrap()[18..20], [1, 1]);
+        let store = new_store(root.path());
+        registered(&store, &["journal"]);
+        let migration = LedgerMigration::start(&store, Default::default(), quick_options());
+        until("migration", || migration.is_idle()).await;
+        assert_eq!(migration.progress().migrated, 1);
+        let directory = root.path().join("journal");
+        assert_eq!(ledger_files(&directory), [V4_LEDGER_FILENAME]);
+        assert_eq!(v4_rows(&directory.join(V4_LEDGER_FILENAME)), rows);
+        migration.close().await;
+        store.close_for_test().await.unwrap();
+    })
+    .await;
+}
+
 fn build_temporary(directory: &Path) -> (ChatFiles, PathBuf) {
     let files = ChatFiles::new(directory);
     let control = BuildControl::new(100);

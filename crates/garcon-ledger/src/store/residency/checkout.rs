@@ -702,6 +702,14 @@ impl TranscriptLedgerStore {
         result
     }
 
+    pub(in crate::store) fn is_free_for_migration(&self, key: &LedgerKey) -> bool {
+        let state = self.state.borrow();
+        let residency = &state.connections.residency;
+        residency
+            .slot(key)
+            .is_ok_and(|slot| slot.checkout.is_none())
+    }
+
     pub(in crate::store) fn is_idle_for_migration(&self, key: &LedgerKey) -> bool {
         let state = self.state.borrow();
         let residency = &state.connections.residency;

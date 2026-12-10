@@ -839,6 +839,13 @@ impl LedgerMigration {
         key: &LedgerKey,
         work: CustodyWork<T>,
     ) -> Result<T, MigrationFailure> {
+        let deadline = Instant::now() + CHECKOUT_WAIT;
+        while !store.has_migration_checkout_slot(key)
+            && Instant::now() < deadline
+            && !self.state.borrow().closed
+        {
+            tokio::time::sleep(CHECKOUT_POLL).await;
+        }
         store
             .with_migration_custody(key, work)
             .await
@@ -893,6 +900,9 @@ impl LedgerMigration {
         })
     }
 }
+
+const CHECKOUT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+const CHECKOUT_POLL: std::time::Duration = std::time::Duration::from_millis(20);
 
 enum Next {
     Run(Item),

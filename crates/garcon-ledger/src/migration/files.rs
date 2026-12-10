@@ -9,6 +9,7 @@ use crate::directories::{LEGACY_LEDGER_FILENAME, V4_LEDGER_FILENAME};
 pub(crate) const TEMPORARY_PREFIX: &str = "ledger-v4.sqlite.tmp.";
 const WAL_SUFFIX: &str = "-wal";
 const SHM_SUFFIX: &str = "-shm";
+const JOURNAL_SUFFIX: &str = "-journal";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileIdentity {
@@ -126,8 +127,10 @@ impl ChatFiles {
     }
 
     pub fn source_unchanged(&self, expected: &SourceFingerprint) -> io::Result<bool> {
+        let legacy = self.legacy();
         Ok(self.source_fingerprint()?.as_ref() == Some(expected)
-            && non_empty_size(&sidecar(&self.legacy(), WAL_SUFFIX))? == 0)
+            && non_empty_size(&sidecar(&legacy, WAL_SUFFIX))? == 0
+            && non_empty_size(&sidecar(&legacy, JOURNAL_SUFFIX))? == 0)
     }
 }
 
@@ -137,8 +140,12 @@ pub fn sidecar(database: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-pub fn sqlite_sidecars(database: &Path) -> [PathBuf; 2] {
-    [sidecar(database, WAL_SUFFIX), sidecar(database, SHM_SUFFIX)]
+pub fn sqlite_sidecars(database: &Path) -> [PathBuf; 3] {
+    [
+        sidecar(database, WAL_SUFFIX),
+        sidecar(database, SHM_SUFFIX),
+        sidecar(database, JOURNAL_SUFFIX),
+    ]
 }
 
 pub fn fingerprint(path: &Path) -> io::Result<Option<FileFingerprint>> {

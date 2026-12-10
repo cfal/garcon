@@ -30,6 +30,10 @@ impl TranscriptLedgerStore {
         self.is_idle_for_migration(key)
     }
 
+    pub(crate) fn has_migration_checkout_slot(&self, key: &LedgerKey) -> bool {
+        self.is_free_for_migration(key)
+    }
+
     pub(crate) async fn with_migration_custody<T: 'static>(
         self: &Rc<Self>,
         key: &LedgerKey,
