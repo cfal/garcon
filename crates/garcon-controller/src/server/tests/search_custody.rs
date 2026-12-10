@@ -195,6 +195,28 @@ async fn a_controller_dropped_during_an_index_removal_keeps_the_lease_until_the_
 }
 
 #[tokio::test]
+async fn shutdown_succeeds_when_search_retirement_finishes_a_teardown_disposal_could_not() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let workspace = config(root.path()).workspace_dir;
+            let controller = Controller::start_without_local(config(root.path()))
+                .await
+                .unwrap();
+            enable_search(&controller).await;
+            let _fault = test_fault::arm_times("search.close", 2);
+            controller.shutdown().await.unwrap();
+            try_lease(&workspace)
+                .await
+                .expect("the workspace lease was kept after search retirement recovered")
+                .release()
+                .await
+                .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn shutdown_keeps_the_workspace_lease_while_the_search_index_is_not_released() {
     LocalSet::new()
         .run_until(async {

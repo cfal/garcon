@@ -1,3 +1,5 @@
+use garcon_search::transcript_search_service::SearchTeardownIncomplete;
+
 use super::*;
 
 impl StartedChatSurface {
@@ -93,7 +95,10 @@ impl StartedChatSurface {
         self.execution.runtime.unsubscribe();
         settle_shutdown_cleanups(
             [
-                Box::pin(self.search.close(timeout)),
+                Box::pin(close_search(
+                    self.search.close(timeout),
+                    self.logger.as_ref(),
+                )),
                 Box::pin(async {
                     self.carryover.close();
                     Ok(())
@@ -224,6 +229,21 @@ impl BackgroundDrain<'_> {
             ),
         )
         .await
+    }
+}
+
+async fn close_search(
+    closed: impl Future<Output = ExecutorResult<()>>,
+    logger: &dyn Logger,
+) -> ExecutorResult<()> {
+    match closed.await {
+        Err(error) if error.is::<SearchTeardownIncomplete>() => {
+            logger.warn(&format!(
+                "server: transcript search teardown is left to search retirement: {error}"
+            ));
+            Ok(())
+        }
+        closed => closed,
     }
 }
 
