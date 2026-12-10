@@ -101,7 +101,7 @@ impl OpenRequest {
         #[cfg(test)]
         let mut observer = self.probes;
         #[cfg(not(test))]
-        let mut observer = crate::connection_setup::ShippingObserver;
+        let mut observer = crate::connection_setup::ShippingObserver::default();
         match open_connection_observed(
             &self.root_directory,
             &self.chat_id,

@@ -29,7 +29,7 @@ pub fn read_submission(
     view_id: &TranscriptViewId,
     client_message_id: &str,
 ) -> LedgerResult<Option<LedgerRow>> {
-    run_query(|| -> LedgerResult<_> {
+    run_query(db, |db| -> LedgerResult<_> {
         let stored = db
             .prepare_cached(
                 "

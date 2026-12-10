@@ -56,7 +56,7 @@ pub(in super::super) fn trial<'a>(
         };
         wait_for_sqlite_hold(hold.unwrap())
     } else {
-        observe_sqlite(gate.recorder, path, kind)
+        observe_sqlite(&gate.recorder, path, kind)
     };
     let (arrived, arrival) = oneshot::channel();
     let before = gate.recorder.loop_io();

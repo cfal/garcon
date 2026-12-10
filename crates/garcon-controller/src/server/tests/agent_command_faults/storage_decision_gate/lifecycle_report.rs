@@ -4,7 +4,7 @@ use super::*;
 
 pub(super) struct LifecycleCapture {
     output: PathBuf,
-    recorder: &'static Recorder,
+    recorder: Recorder,
     artifact: Value,
 }
 
@@ -47,7 +47,7 @@ impl LifecycleCapture {
     pub fn new(gate: &Gate<'_>, healthy_view: &str, output: PathBuf) -> Self {
         let capture = Self {
             output,
-            recorder: gate.recorder,
+            recorder: gate.recorder.clone(),
             artifact: json!({"schemaVersion": 1, "metadata": metadata(gate.root), "ledgerLifecycleGate": true,
                 "optionAWarmWriter": true, "releaseBoundary": "before-unlock", "complete": false,
                 "inlineControl": std::env::var("GARCON_GATE_LIFECYCLE_INLINE_CONTROL").ok().filter(|name| !name.is_empty()),

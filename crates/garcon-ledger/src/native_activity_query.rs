@@ -10,7 +10,7 @@ pub fn read_provider_activity_watermark(
     view_id: &TranscriptViewId,
     content_start_ordinal: u64,
 ) -> LedgerResult<Option<NativeActivityProviderWatermark>> {
-    run_query(|| {
+    run_query(db, |db| {
         db.prepare_cached(
             "
     SELECT ordinal, at

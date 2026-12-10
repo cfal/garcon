@@ -426,22 +426,6 @@ async fn refuses_legacy_carryover_without_creating_a_ledger() {
 }
 
 #[cfg(feature = "test-support")]
-async fn in_held_storage_child(test: &str) -> bool {
-    const CHILD: &str = "GARCON_TEST_HELD_ADOPTION_CHILD";
-    if std::env::var_os(CHILD).is_some() {
-        crate::storage_gate::Recorder::shared();
-        return true;
-    }
-    let (_, module) = module_path!().split_once("::").unwrap();
-    let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
-    child
-        .args(["--exact", &format!("{module}::{test}")])
-        .env(CHILD, "1");
-    garcon_cases::child_test::run_passing_child_test(child).await;
-    false
-}
-
-#[cfg(feature = "test-support")]
 async fn until_held(
     adoption: &mut (impl std::future::Future<Output = LedgerResult<TranscriptView>> + Unpin),
     hold: &mut crate::storage_gate::StorageIoHold,
@@ -460,13 +444,6 @@ async fn until_held(
 #[cfg(feature = "test-support")]
 #[tokio::test]
 async fn managed_adoption_held_in_seeding_cannot_seed_notify_or_repair_a_same_id_successor() {
-    if !in_held_storage_child(
-        "managed_adoption_held_in_seeding_cannot_seed_notify_or_repair_a_same_id_successor",
-    )
-    .await
-    {
-        return;
-    }
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -519,13 +496,6 @@ fn deleted_underneath(error: &(dyn std::error::Error + 'static)) -> bool {
 #[cfg(feature = "test-support")]
 #[tokio::test]
 async fn does_not_recreate_a_deleted_ledger_when_a_queued_adoption_acquires_the_lock() {
-    if !in_held_storage_child(
-        "does_not_recreate_a_deleted_ledger_when_a_queued_adoption_acquires_the_lock",
-    )
-    .await
-    {
-        return;
-    }
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -554,13 +524,6 @@ async fn does_not_recreate_a_deleted_ledger_when_a_queued_adoption_acquires_the_
 #[cfg(feature = "test-support")]
 #[tokio::test]
 async fn does_not_recreate_a_ledger_deleted_just_after_the_final_ownership_check() {
-    if !in_held_storage_child(
-        "does_not_recreate_a_ledger_deleted_just_after_the_final_ownership_check",
-    )
-    .await
-    {
-        return;
-    }
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();

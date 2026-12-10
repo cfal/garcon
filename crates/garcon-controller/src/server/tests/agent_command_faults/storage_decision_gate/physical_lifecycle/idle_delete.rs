@@ -51,7 +51,7 @@ async fn idle_evict_then_http_delete_preserves_the_refused_close_and_provider_re
 
 async fn exercise(refuse_close: bool) {
     let root = tempfile::tempdir().unwrap();
-    let recorder = Recorder::shared();
+    let recorder = Recorder::install(root.path());
     let _loop_marker = recorder.mark_controller_loop();
     let releases = Rc::new(Releases::default());
     let controller = start_managed(root.path(), 1, Logs::default(), |local| {
@@ -72,7 +72,7 @@ async fn exercise(refuse_close: bool) {
     let database = gate.database(CHAT);
     let source = database.parent().unwrap().to_owned();
     let before = recorder.loop_io();
-    let closes = off_loop_close_count(recorder);
+    let closes = off_loop_close_count(&recorder);
     let close = gate.store.hold_next_physical_close_for_test(CHAT).unwrap();
     let (checked, check) = oneshot::channel();
     let (entered, driver) = witness_lifecycle_hold_with_followup(
@@ -125,7 +125,7 @@ async fn exercise(refuse_close: bool) {
     let mut rename = witness.followup;
     if let Some((status, body)) = escaped {
         assert_success(status, &body);
-        observed_physical_close(recorder, !refuse_close).await;
+        observed_physical_close(&recorder, !refuse_close).await;
         assert!(
             matches!(fenced_at_close, Err(ref error)
             if error.downcast_ref() == Some(&LedgerAdmissionError::Retired)),
@@ -146,7 +146,7 @@ async fn exercise(refuse_close: bool) {
             .ok()
             .expect("only the refused close may complete");
         assert_close(&close, false);
-        assert_eq!(off_loop_close_count(recorder), closes + 1);
+        assert_eq!(off_loop_close_count(&recorder), closes + 1);
         assert_registry_flushed(&gate).await;
         assert_prepared_reference(&gate).await;
         gate.controller
@@ -171,7 +171,7 @@ async fn exercise(refuse_close: bool) {
             .ok()
             .expect("close must finish before rename entry");
         assert_close(&close, true);
-        assert_eq!(off_loop_close_count(recorder), closes + 1);
+        assert_eq!(off_loop_close_count(&recorder), closes + 1);
         assert_registry_flushed(&gate).await;
         assert_prepared_reference(&gate).await;
         assert!(releases.0.borrow().is_empty());
@@ -201,7 +201,7 @@ async fn exercise(refuse_close: bool) {
             .wait_for_provider_cleanup()
             .await;
         assert!(!gate.controller.chats().ownership.has_pending(CHAT));
-        assert_eq!(off_loop_close_count(recorder), closes + 1);
+        assert_eq!(off_loop_close_count(&recorder), closes + 1);
         {
             let requests = releases.0.borrow();
             let [release] = requests.as_slice() else {

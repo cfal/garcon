@@ -424,16 +424,14 @@ async fn retirement_joins_an_open_passive_handle_before_touching_the_writer() {
 async fn warm_appends_share_wal_with_passive_and_activity_during_eviction() {
     LocalSet::new()
         .run_until(async {
+            let root = tempfile::tempdir().unwrap();
             #[cfg(feature = "test-support")]
             let (recorder, _loop_marker, before) = {
-                let recorder = crate::storage_gate::Recorder::shared();
-                (
-                    recorder,
-                    recorder.mark_controller_loop(),
-                    recorder.loop_io(),
-                )
+                let recorder = crate::storage_gate::Recorder::install(root.path());
+                let marker = recorder.mark_controller_loop();
+                let before = recorder.loop_io();
+                (recorder, marker, before)
             };
-            let root = tempfile::tempdir().unwrap();
             let store = managed(root.path());
             let (_, pin, view) = warm(&store, "a").await;
             let (other, other_pin, _) = warm(&store, "b").await;
@@ -640,9 +638,9 @@ async fn gate_stock_timeout_is_scoped_and_fast_fail_records_real_sqlite_entry() 
 
     LocalSet::new()
         .run_until(async {
-            let recorder = Recorder::shared();
-            let _loop_marker = recorder.mark_controller_loop();
             let root = tempfile::tempdir().unwrap();
+            let recorder = Recorder::install(root.path());
+            let _loop_marker = recorder.mark_controller_loop();
             let store = managed(root.path());
             let (key, a, view) = warm(&store, "a").await;
             let (_, b, _) = warm(&store, "b").await;
@@ -661,7 +659,7 @@ async fn gate_stock_timeout_is_scoped_and_fast_fail_records_real_sqlite_entry() 
             let locker = Connection::open(&path).unwrap();
             locker.execute_batch("BEGIN IMMEDIATE").unwrap();
             let (entered, receipt) = std::sync::mpsc::sync_channel(1);
-            recorder.arm(path, IoKind::WarmWriter, entered);
+            recorder.observe_next_io(path, IoKind::WarmWriter, entered);
             assert!(store.append("a", &view, &[notice()]).is_err());
             let records = recorder.take_io();
             let [record] = records.as_slice() else {
@@ -729,8 +727,8 @@ async fn gate_delete_reaches_physical_close_despite_reader_pinned_checkpoint() {
 
     LocalSet::new()
         .run_until(async {
-            let recorder = Recorder::shared();
             let root = tempfile::tempdir().unwrap();
+            let recorder = Recorder::install(root.path());
             let store = managed(root.path());
             let (key, pin, view) = warm(&store, "a").await;
             let reader = snapshot(root.path(), "a");

@@ -191,7 +191,7 @@ pub(super) async fn serving_gate<'a>(controller: &'a Controller, root: &'a Path)
         root,
         store: commands.transcript_store.clone(),
         ledger: commands.transcript_service.clone(),
-        recorder: Recorder::shared(),
+        recorder: Recorder::covering(root),
         client: Client::register(controller.address).await,
         logs: Logs::default(),
     }
@@ -243,7 +243,7 @@ async fn startup_replays_the_failed_rename_before_same_id_can_be_seeded() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let recorder = Recorder::shared();
+            let recorder = Recorder::install(root.path());
             let _loop_marker = recorder.mark_controller_loop();
             let controller = start_managed_controller(root.path(), 10).await;
             let gate = serving_gate(&controller, root.path()).await;
@@ -296,6 +296,7 @@ async fn startup_retires_the_bootstrapped_key_for_a_prepared_delete() {
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let controller = start_managed_controller(root.path(), 10).await;
+            let _recorder = Recorder::install(root.path());
             let gate = serving_gate(&controller, root.path()).await;
             seed_writer(&gate, CHAT).await;
             let registry = controller.chats().registry().path().to_owned();
@@ -326,6 +327,7 @@ async fn delete_success_keeps_a_refused_writer_fenced_until_shutdown_and_replay(
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let controller = start_managed_controller(root.path(), 10).await;
+            let _recorder = Recorder::install(root.path());
             let gate = serving_gate(&controller, root.path()).await;
             let (_, healthy) = seed_writer(&gate, HEALTHY_CHAT).await;
             let (key, _) = seed_writer(&gate, CHAT).await;
@@ -385,7 +387,7 @@ async fn idle_eviction_retires_the_unpinned_writer_without_stalling_serving() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let recorder = Recorder::shared();
+            let recorder = Recorder::install(root.path());
             let _loop_marker = recorder.mark_controller_loop();
             let before = recorder.loop_io();
             let controller = start_managed_controller(root.path(), 1).await;
@@ -419,7 +421,7 @@ async fn idle_eviction_retires_the_unpinned_writer_without_stalling_serving() {
             assert_eq!(gate.store.high_watermark(CHAT).unwrap().view_id, view);
             drop(pin);
             drop(healthy_pin);
-            assert_completed_hold(recorder, before, IoKind::PhysicalClose, witness);
+            assert_completed_hold(&recorder, before, IoKind::PhysicalClose, witness);
             controller.shutdown().await.unwrap();
         })
         .await;
@@ -431,7 +433,7 @@ async fn explicit_last_close_joins_after_its_waiter_is_cancelled() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let recorder = Recorder::shared();
+            let recorder = Recorder::install(root.path());
             let _loop_marker = recorder.mark_controller_loop();
             let before = recorder.loop_io();
             let controller = start_managed_controller(root.path(), 10).await;
@@ -467,7 +469,7 @@ async fn explicit_last_close_joins_after_its_waiter_is_cancelled() {
                 view,
             );
             drop(pin);
-            assert_completed_hold(recorder, before, IoKind::PhysicalClose, witness);
+            assert_completed_hold(&recorder, before, IoKind::PhysicalClose, witness);
             controller.shutdown().await.unwrap();
         })
         .await;
@@ -479,7 +481,7 @@ async fn delete_keeps_same_id_fenced_through_reader_join_and_trash_rename() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let recorder = Recorder::shared();
+            let recorder = Recorder::install(root.path());
             let _loop_marker = recorder.mark_controller_loop();
             let before = recorder.loop_io();
             let controller = start_managed_controller(root.path(), 10).await;
@@ -548,7 +550,7 @@ async fn delete_keeps_same_id_fenced_through_reader_join_and_trash_rename() {
                     tokio::task::yield_now().await;
                 }
             }).await.expect("the admitted delete did not finish after disconnect");
-            assert_completed_hold(recorder, before, IoKind::TrashRename, witness);
+            assert_completed_hold(&recorder, before, IoKind::TrashRename, witness);
             assert!(!gate.database(CHAT).exists());
             let (successor, view) = seed_writer(&gate, CHAT).await;
             assert!(successor != old_key);
@@ -708,8 +710,8 @@ async fn failed_startup_keeps_installed_writer_and_workspace_lease_until_physica
 }
 
 pub(super) async fn startup_unwind_evidence() -> ShutdownEvidence {
-    let recorder = Recorder::shared();
     let root = tempfile::tempdir().unwrap();
+    let recorder = Recorder::install(root.path());
     let config = config(root.path());
     let workspace = PathBuf::from(&config.workspace_dir);
     register_startup_chat(&workspace, root.path()).await;
@@ -753,7 +755,7 @@ pub(super) async fn startup_unwind_evidence() -> ShutdownEvidence {
         error.to_string().contains("agent-ownership-journal.json"),
         "{error}"
     );
-    let retired = observed_physical_close(recorder, true).await;
+    let retired = observed_physical_close(&recorder, true).await;
     let after = recorder.loop_io();
     assert_eq!(after.closes_on_loop, before.closes_on_loop);
     assert_eq!(after.handle_drops_on_loop, before.handle_drops_on_loop);
@@ -782,7 +784,7 @@ async fn cancelled_shutdown_waiter_does_not_release_the_workspace_lease() {
 pub(super) async fn shutdown_writer_evidence(cancel_waiter: bool) -> ShutdownEvidence {
     let root = tempfile::tempdir().unwrap();
     let workspace = config(root.path()).workspace_dir;
-    let recorder = Recorder::shared();
+    let recorder = Recorder::install(root.path());
     let _loop_marker = recorder.mark_controller_loop();
     let controller = start_managed_controller(root.path(), 10).await;
     let gate = serving_gate(&controller, root.path()).await;
@@ -824,7 +826,7 @@ pub(super) async fn shutdown_writer_evidence(cancel_waiter: bool) -> ShutdownEvi
     tokio::time::sleep(Duration::from_millis(1)).await;
     release.send(()).unwrap();
     let released = driver.await.unwrap();
-    let retired = observed_physical_close(recorder, true).await;
+    let retired = observed_physical_close(&recorder, true).await;
     if let Some(shutdown) = shutdown {
         timeout(WAIT, shutdown).await.unwrap().unwrap().unwrap();
     }
@@ -904,7 +906,7 @@ pub(super) async fn terminal_close_failure_evidence() -> ShutdownEvidence {
     const READY: &str = "undrained-shutdown-error-dropped";
     if let Some(root) = std::env::var_os(CHILD_ROOT) {
         let root = PathBuf::from(root);
-        let recorder = Recorder::shared();
+        let recorder = Recorder::install(&root);
         let _loop_marker = recorder.mark_controller_loop();
         let controller = start_managed_controller(&root, 10).await;
         let gate = serving_gate(&controller, &root).await;
@@ -920,7 +922,7 @@ pub(super) async fn terminal_close_failure_evidence() -> ShutdownEvidence {
         }));
         let error = controller.shutdown().await.unwrap_err();
         driver.await.unwrap();
-        observed_physical_close(recorder, false).await;
+        observed_physical_close(&recorder, false).await;
         assert!(
             error
                 .to_string()
@@ -1026,7 +1028,7 @@ async fn shutdown_admits_the_cold_probe_for_already_committed_fanout() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let recorder = Recorder::shared();
+            let recorder = Recorder::install(root.path());
             let _loop_marker = recorder.mark_controller_loop();
             let controller = start_managed_controller(root.path(), 10).await;
             let gate = serving_gate(&controller, root.path()).await;
@@ -1070,8 +1072,8 @@ async fn shutdown_admits_the_cold_probe_for_already_committed_fanout() {
 async fn cancelled_startup_holds_the_workspace_lease_through_orphan_rename() {
     LocalSet::new()
         .run_until(async {
-            let recorder = Recorder::shared();
             let root = tempfile::tempdir().unwrap();
+            let recorder = Recorder::install(root.path());
             let config = config(root.path());
             let workspace = PathBuf::from(&config.workspace_dir);
             register_startup_chat(&workspace, root.path()).await;

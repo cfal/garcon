@@ -46,7 +46,7 @@ pub(super) async fn capture_bulk_staging(
             let entered = if trial.held {
                 wait_for_sqlite_hold(hold_io_for_test(IoKind::BulkStage, path.clone()).unwrap())
             } else {
-                observe_sqlite(gate.recorder, path.clone(), IoKind::BulkStage)
+                observe_sqlite(&gate.recorder, path.clone(), IoKind::BulkStage)
             };
             CellTrial {
                 entered,

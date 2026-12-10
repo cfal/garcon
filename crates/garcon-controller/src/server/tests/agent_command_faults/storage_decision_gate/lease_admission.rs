@@ -206,9 +206,10 @@ impl WorkingDirectoryPorts for CwdPorts {
 async fn closed_producer_settlement_does_not_reopen_or_append() {
     LocalSet::new()
         .run_until(async {
-            let recorder = Recorder::install();
+            let root = tempfile::tempdir().unwrap();
+            let recorder = Recorder::install(root.path());
             let _controller_loop = recorder.mark_controller_loop();
-            let f = Fixture::open(true).await;
+            let f = Fixture::open_in(root, true, Rc::new(Provider::default()), None, None).await;
             let (entered, inspecting) = oneshot::channel();
             let (release, proceed) = oneshot::channel();
             let ports = Rc::new(CwdPorts {
@@ -294,7 +295,7 @@ async fn held_cold_open_preserves_local_source_child_permission_and_terminal() {
     let root = tempfile::tempdir().unwrap();
     LocalSet::new()
         .run_until(async {
-            let recorder = Recorder::install();
+            let recorder = Recorder::install(root.path());
             let _marker = recorder.mark_controller_loop();
             let logs = Logs::default();
             let mut config = config(root.path());
@@ -318,7 +319,7 @@ async fn held_cold_open_preserves_local_source_child_permission_and_terminal() {
                 root: root.path(),
                 store: commands.transcript_store.clone(),
                 ledger: commands.transcript_service.clone(),
-                recorder,
+                recorder: Recorder::clone(&recorder),
                 client: Client::register(controller.address).await,
                 logs,
             };
@@ -466,7 +467,7 @@ pub(super) async fn arm_local<'a>(
     } else if spec.held {
         wait_for_sqlite_hold(gate.store.hold_next_cold_open_for_test(COLD).unwrap())
     } else {
-        observe_sqlite(gate.recorder, gate.database(COLD), IoKind::ColdOpen)
+        observe_sqlite(&gate.recorder, gate.database(COLD), IoKind::ColdOpen)
     };
     let released = Arc::new(AtomicBool::new(false));
     let (observed, wait_entered) = oneshot::channel();

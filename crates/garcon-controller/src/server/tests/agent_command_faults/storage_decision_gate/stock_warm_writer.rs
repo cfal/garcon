@@ -78,7 +78,8 @@ async fn run(gate: &Gate<'_>, healthy_view: &str, save: impl FnMut(Value)) {
             };
             let acquired = locked.as_ref().map(|(_, acquired)| *acquired);
             let (enter, entered) = mpsc::sync_channel(1);
-            gate.recorder.arm(path.clone(), IoKind::WarmWriter, enter);
+            gate.recorder
+                .observe_next_io(path.clone(), IoKind::WarmWriter, enter);
             let held_view = view.clone();
             let (unlocked, after_unlock) = oneshot::channel();
             CellTrial {
@@ -190,7 +191,8 @@ async fn warm_writer_fails_fast_and_preserves_serving_unless_busy_wait_restored(
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let _marker = Recorder::shared().mark_controller_loop();
+            let recorder = Recorder::install(root.path());
+            let _marker = recorder.mark_controller_loop();
             let controller = start_managed_controller(root.path(), 10).await;
             let gate = serving_gate(&controller, root.path()).await;
             let view = gate.seed(HEALTHY_CHAT).await;

@@ -67,7 +67,7 @@ fn cold_hold(
     } else if trial.held {
         wait_for_sqlite_hold(gate.store.hold_next_cold_open_for_test(chat).unwrap())
     } else {
-        observe_sqlite(gate.recorder, gate.database(chat), IoKind::ColdOpen)
+        observe_sqlite(&gate.recorder, gate.database(chat), IoKind::ColdOpen)
     }
 }
 
@@ -662,7 +662,8 @@ mod tests {
         LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
-                let _loop_marker = Recorder::shared().mark_controller_loop();
+                let recorder = Recorder::install(root.path());
+                let _loop_marker = recorder.mark_controller_loop();
                 let controller = start_managed_controller(root.path(), 1).await;
                 let gate = serving_gate(&controller, root.path()).await;
                 let (_, healthy) = seed_writer(&gate, HEALTHY_CHAT).await;
@@ -696,7 +697,8 @@ mod tests {
         LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
-                let _loop_marker = Recorder::shared().mark_controller_loop();
+                let recorder = Recorder::install(root.path());
+                let _loop_marker = recorder.mark_controller_loop();
                 let controller = start_managed_controller(root.path(), 1).await;
                 let gate = serving_gate(&controller, root.path()).await;
                 let prospective = gate.store.reserve_prospective_chat(TARGET).await.unwrap();

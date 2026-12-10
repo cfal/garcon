@@ -207,16 +207,8 @@ async fn a_late_pin_is_not_a_credential_for_a_reinstalled_writer() {
 #[cfg(feature = "test-support")]
 #[tokio::test]
 async fn managed_cold_reads_do_not_open_and_prospects_join_physical_close_before_reuse() {
-    const CHILD: &str = "GARCON_TEST_MANAGED_PROSPECT_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
-        child.args(["--exact", "store::residency::tests::review::managed_cold_reads_do_not_open_and_prospects_join_physical_close_before_reuse"])
-            .env(CHILD, "1");
-        garcon_cases::child_test::run_passing_child_test(child).await;
-        return;
-    }
-    let recorder = crate::storage_gate::Recorder::shared();
     managed(async |root, store| {
+        let recorder = crate::storage_gate::Recorder::install(root);
         let _controller = recorder.mark_controller_loop();
         let before = recorder.loop_io();
         let key = store.register_chat_key("cold").unwrap();

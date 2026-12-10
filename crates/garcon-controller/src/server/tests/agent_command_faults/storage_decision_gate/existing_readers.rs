@@ -136,7 +136,7 @@ async fn cold_lookup_trials(
             } else if trial.held {
                 wait_for_sqlite_hold(gate.store.hold_next_cold_open_for_test(chat).unwrap())
             } else {
-                observe_sqlite(gate.recorder, gate.database(chat), IoKind::ColdOpen)
+                observe_sqlite(&gate.recorder, gate.database(chat), IoKind::ColdOpen)
             };
             let client = gate.client.clone();
             let view = target.to_string();
@@ -230,7 +230,8 @@ async fn held_existing_ticket_lookup_serves_other_chats_and_cannot_follow_recrea
     let root = tempfile::tempdir().unwrap();
     LocalSet::new()
         .run_until(async {
-            let _marker = Recorder::install().mark_controller_loop();
+            let recorder = Recorder::install(root.path());
+            let _marker = recorder.mark_controller_loop();
             let controller = start_managed_controller(root.path(), 10).await;
             let gate = serving_gate(&controller, root.path()).await;
             let healthy = seed(&gate, HEALTHY_CHAT, None).await;

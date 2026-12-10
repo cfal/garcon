@@ -577,10 +577,11 @@ async fn managed_definite_start_rejection_retires_the_writer_before_same_id_reus
     use rusqlite::{Connection, OpenFlags};
 
     LocalSet::new().run_until(async {
-        let recorder = Recorder::shared();
+        let root = tempfile::tempdir().unwrap();
+        let recorder = Recorder::install(root.path());
         let _loop_marker = recorder.mark_controller_loop();
         let resources = ControllerResources::default();
-        let f = Fixture::open_with_resources(tempfile::tempdir().unwrap(), false,
+        let f = Fixture::open_with_resources(root, false,
             Rc::new(Provider::default()), None, None, resources).await;
         let surface = f.controller.chats();
         let runtime = surface.execution.runtime.registry.clone();

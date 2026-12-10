@@ -109,12 +109,10 @@ fn a_failed_query_fences_only_the_originating_chat() {
             "one",
             || Ok(&mut a),
             |entry| {
-                run_query(|| {
-                    entry
-                        .db
-                        .query_row("SELECT nope FROM transcript_views", [], |row| {
-                            row.get::<_, String>(0)
-                        })
+                run_query(&entry.db, |db| {
+                    db.query_row("SELECT nope FROM transcript_views", [], |row| {
+                        row.get::<_, String>(0)
+                    })
                 })
             },
         )
@@ -187,10 +185,8 @@ fn corrupt_write() -> rusqlite::Error {
 #[test]
 fn query_failure_during_a_write_fences_reads_even_in_autocommit() {
     assert_read_fence_for_autocommit_write("SQLITE_ERROR", |entry| {
-        run_query(|| {
-            entry
-                .db
-                .query_row("SELECT nonexistent FROM transcript_views", [], |_| Ok(()))
+        run_query(&entry.db, |db| {
+            db.query_row("SELECT nonexistent FROM transcript_views", [], |_| Ok(()))
         })
     });
 }
@@ -199,10 +195,8 @@ fn query_failure_during_a_write_fences_reads_even_in_autocommit() {
 fn query_failure_during_rollback_fences_reads_after_the_connection_exits_its_transaction() {
     assert_read_fence_for_autocommit_write("SQLITE_ERROR", |entry| {
         let cause = entry.db.execute_batch("ROLLBACK").unwrap_err();
-        let rollback_failure = run_query(|| {
-            entry
-                .db
-                .query_row("SELECT nonexistent FROM transcript_views", [], |_| Ok(()))
+        let rollback_failure = run_query(&entry.db, |db| {
+            db.query_row("SELECT nonexistent FROM transcript_views", [], |_| Ok(()))
         })
         .unwrap_err();
         Err(TransactionFailure {

@@ -439,21 +439,8 @@ async fn lost_checkout_return_settles_without_proving_a_close_or_admitting_reuse
 #[cfg(feature = "test-support")]
 #[tokio::test]
 async fn held_open_transfers_to_retirement_and_never_serves_cancelled_or_late_waiters() {
-    const CHILD: &str = "GARCON_TEST_MANAGED_LEDGER_HOLD_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
-        child
-            .args(["--exact", "store::residency::tests::held_open_transfers_to_retirement_and_never_serves_cancelled_or_late_waiters"])
-            .env(CHILD, "1");
-        garcon_cases::child_test::run_passing_child_test(child).await;
-        return;
-    }
-    let recorder = crate::storage_gate::Recorder::shared();
-    assert!(std::ptr::eq(
-        recorder,
-        crate::storage_gate::Recorder::shared()
-    ));
     managed(async |root, store| {
+        let recorder = crate::storage_gate::Recorder::install(root);
         let key = store.register_chat_key("target").unwrap();
         let pin = store.ensure_open_pinned(&key).await.unwrap();
         store
@@ -524,17 +511,8 @@ async fn held_open_transfers_to_retirement_and_never_serves_cancelled_or_late_wa
 #[cfg(feature = "test-support")]
 #[tokio::test]
 async fn releasing_the_last_pin_on_the_loop_leaves_idle_eviction_off_the_loop() {
-    const CHILD: &str = "GARCON_TEST_MANAGED_PIN_RELEASE_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
-        child
-            .args(["--exact", "store::residency::tests::releasing_the_last_pin_on_the_loop_leaves_idle_eviction_off_the_loop"])
-            .env(CHILD, "1");
-        garcon_cases::child_test::run_passing_child_test(child).await;
-        return;
-    }
-    let recorder = crate::storage_gate::Recorder::shared();
-    managed(async |_, store| {
+    managed(async |root, store| {
+        let recorder = crate::storage_gate::Recorder::install(root);
         let _controller_loop = recorder.mark_controller_loop();
         let before = recorder.loop_io();
         let trim = tokio::task::spawn_local({
@@ -600,8 +578,8 @@ async fn releasing_the_last_pin_on_the_loop_leaves_idle_eviction_off_the_loop() 
 #[cfg(feature = "test-support")]
 #[tokio::test]
 async fn dropping_the_last_pins_and_the_shut_down_store_on_the_loop_touches_no_sqlite() {
-    let recorder = crate::storage_gate::Recorder::shared();
     let root = tempfile::tempdir().unwrap();
+    let recorder = crate::storage_gate::Recorder::install(root.path());
     LocalSet::new()
         .run_until(async {
             let store = Rc::new(

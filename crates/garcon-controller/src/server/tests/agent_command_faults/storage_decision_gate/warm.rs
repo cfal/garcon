@@ -47,7 +47,7 @@ pub(super) async fn run(gate: &Gate<'_>, mut save: impl FnMut(Value)) -> (Value,
                     peers,
                     round,
                     samples,
-                    recorder: gate.recorder,
+                    recorder: gate.recorder.clone(),
                 }
                 .measure(),
             )
@@ -74,7 +74,7 @@ struct Cell {
     peers: usize,
     round: usize,
     samples: usize,
-    recorder: &'static Recorder,
+    recorder: Recorder,
 }
 
 impl Cell {
