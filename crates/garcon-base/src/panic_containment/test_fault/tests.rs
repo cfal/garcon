@@ -1,0 +1,184 @@
+use std::{
+    future::Future,
+    pin::pin,
+    task::{Context, Poll, Waker},
+    time::Duration,
+};
+
+use tokio::time::timeout;
+use tokio_util::sync::CancellationToken;
+
+use super::*;
+
+const SITE: &str = "test_fault.gate";
+const WAIT: Duration = Duration::from_secs(5);
+
+#[test]
+fn an_unarmed_point_proceeds_and_resolves_on_its_first_poll() {
+    let _elsewhere = hold(SITE, "unarmed.elsewhere");
+    assert_eq!(reach_blocking(SITE, "unarmed"), Reached::Proceed);
+    let mut point = pin!(reach(SITE, "unarmed"));
+    assert_eq!(
+        point.as_mut().poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Ready(Reached::Proceed)
+    );
+}
+
+#[tokio::test]
+async fn a_held_gate_stops_a_worker_thread_until_it_is_released() {
+    let mut gate = hold(SITE, "worker");
+    let worker = tokio::task::spawn_blocking(|| reach_blocking(SITE, "worker"));
+    timeout(WAIT, gate.entered()).await.unwrap();
+    assert!(!worker.is_finished());
+    gate.release();
+    assert_eq!(
+        timeout(WAIT, worker).await.unwrap().unwrap(),
+        Reached::Proceed
+    );
+}
+
+#[tokio::test]
+async fn a_held_gate_fails_its_point_when_released_failing() {
+    let mut gate = hold(SITE, "release-failing");
+    let worker = tokio::task::spawn_blocking(|| reach_blocking(SITE, "release-failing"));
+    timeout(WAIT, gate.entered()).await.unwrap();
+    gate.release_failing();
+    assert_eq!(timeout(WAIT, worker).await.unwrap().unwrap(), Reached::Fail);
+}
+
+#[tokio::test]
+async fn dropping_a_held_gate_lets_its_point_proceed() {
+    let mut gate = hold(SITE, "dropped-held");
+    let worker = tokio::task::spawn_blocking(|| reach_blocking(SITE, "dropped-held"));
+    timeout(WAIT, gate.entered()).await.unwrap();
+    drop(gate);
+    assert_eq!(
+        timeout(WAIT, worker).await.unwrap().unwrap(),
+        Reached::Proceed
+    );
+}
+
+#[test]
+fn a_failing_gate_fails_one_point_at_once_and_reports_it() {
+    let mut gate = fail(SITE, "fail");
+    assert_eq!(reach_blocking(SITE, "fail"), Reached::Fail);
+    gate.entered_blocking();
+    assert_eq!(reach_blocking(SITE, "fail"), Reached::Proceed);
+}
+
+#[test]
+fn a_passing_gate_reports_one_point_and_lets_it_proceed() {
+    let mut gate = pass(SITE, "pass");
+    assert_eq!(reach_blocking(SITE, "pass"), Reached::Proceed);
+    gate.entered_blocking();
+}
+
+#[test]
+fn a_panicking_gate_panics_one_point_at_once() {
+    let mut gate = panic(SITE, "panic");
+    let report = crate::panic_containment::contain_sync("test_fault.panic", || {
+        reach_blocking(SITE, "panic")
+    })
+    .unwrap_err();
+    assert_eq!(report.message, format!("test fault at {SITE}"));
+    gate.entered_blocking();
+    assert_eq!(reach_blocking(SITE, "panic"), Reached::Proceed);
+}
+
+#[tokio::test]
+async fn a_held_gate_panics_its_point_when_released_panicking() {
+    let mut gate = hold(SITE, "release-panicking");
+    let worker = tokio::task::spawn_blocking(|| reach_blocking(SITE, "release-panicking"));
+    timeout(WAIT, gate.entered()).await.unwrap();
+    gate.release_panicking();
+    assert!(timeout(WAIT, worker).await.unwrap().unwrap_err().is_panic());
+}
+
+#[test]
+fn a_gate_scope_compares_as_a_path() {
+    let mut gate = fail(SITE, "root//chat/./ledger.sqlite");
+    assert_eq!(
+        reach_blocking(
+            SITE,
+            std::path::Path::new("root/chat")
+                .join("ledger.sqlite")
+                .as_path()
+        ),
+        Reached::Fail
+    );
+    gate.entered_blocking();
+}
+
+#[test]
+fn a_gate_stops_a_point_scoped_beneath_its_path() {
+    let mut gate = fail(SITE, "tree");
+    assert_eq!(reach_blocking(SITE, "treeline/leaf"), Reached::Proceed);
+    assert_eq!(reach_blocking(SITE, "tree/branch/leaf"), Reached::Fail);
+    gate.entered_blocking();
+}
+
+#[test]
+#[should_panic(expected = "already armed")]
+fn a_gate_is_refused_beneath_an_armed_one() {
+    let _outer = hold(SITE, "nested");
+    let _inner = fail(SITE, "nested/inner");
+}
+
+#[test]
+#[should_panic(expected = "already armed")]
+fn a_gate_is_refused_around_an_armed_one() {
+    let _inner = hold(SITE, "around/inner");
+    let _outer = fail(SITE, "around");
+}
+
+#[test]
+fn a_gate_stops_only_its_own_site_and_scope() {
+    let mut gate = fail(SITE, "scoped");
+    assert_eq!(reach_blocking(SITE, "scoped.other"), Reached::Proceed);
+    assert_eq!(
+        reach_blocking("test_fault.other", "scoped"),
+        Reached::Proceed
+    );
+    assert_eq!(reach_blocking(SITE, "scoped"), Reached::Fail);
+    gate.entered_blocking();
+}
+
+#[test]
+fn dropping_an_unreached_gate_disarms_it() {
+    drop(fail(SITE, "dropped-armed"));
+    assert_eq!(reach_blocking(SITE, "dropped-armed"), Reached::Proceed);
+}
+
+#[test]
+#[should_panic(expected = "already armed")]
+fn a_site_and_scope_take_one_gate_at_a_time() {
+    let _first = hold(SITE, "twice");
+    let _second = fail(SITE, "twice");
+}
+
+#[tokio::test]
+async fn a_held_point_on_the_loop_waits_without_blocking_the_thread() {
+    let mut gate = hold(SITE, "loop");
+    let point = tokio::spawn(reach(SITE, "loop"));
+    timeout(WAIT, gate.entered()).await.unwrap();
+    tokio::task::yield_now().await;
+    assert!(!point.is_finished());
+    gate.release_failing();
+    assert_eq!(timeout(WAIT, point).await.unwrap().unwrap(), Reached::Fail);
+}
+
+#[tokio::test]
+async fn a_cancellable_hold_ends_when_its_token_is_cancelled() {
+    let cancel = CancellationToken::new();
+    let mut gate = hold(SITE, "cancellable");
+    let token = cancel.clone();
+    let point = tokio::spawn(async move { reach_cancellable(SITE, "cancellable", &token).await });
+    timeout(WAIT, gate.entered()).await.unwrap();
+    cancel.cancel();
+    assert_eq!(timeout(WAIT, point).await.unwrap().unwrap(), None);
+    drop(gate);
+    assert_eq!(
+        reach_cancellable(SITE, "cancellable", &CancellationToken::new()).await,
+        Some(Reached::Proceed)
+    );
+}

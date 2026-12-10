@@ -273,7 +273,7 @@ async fn prove_handoff_full(disconnect: bool) {
                 gate.store.last_run_outcome(CHAT, &view).await.unwrap_err().to_string(),
                 "Ledger activity read was retired",
             );
-            release_reader.send(()).unwrap();
+            release_reader.release();
             assert!(timeout(WAIT, reader).await.unwrap().unwrap().is_err());
 
             tokio::select! {

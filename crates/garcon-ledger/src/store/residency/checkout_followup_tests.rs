@@ -128,7 +128,7 @@ async fn localized_reset_reopens_healthy_slots_without_reusing_an_unknown_close(
             let b_ticket = store.begin_drain_checkout(&reset, &b).unwrap();
             close_ticket(&store, &b_ticket).await.unwrap();
             let a_ticket = store.begin_drain_checkout(&reset, &a).unwrap();
-            store.opener().panic_in_next_close();
+            let _close_panic = store.opener().panic_in_next_close();
             let failure = close_ticket(&store, &a_ticket).await.unwrap_err();
             let cause = failure.to_string();
             let result = store.finish_ledger_reset_after_close_failures(reset, failure);

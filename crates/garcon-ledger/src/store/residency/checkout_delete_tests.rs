@@ -159,7 +159,7 @@ async fn reset_localizes_a_known_lost_close_and_keeps_its_delete_tombstone() {
             let mut delete = Box::pin(store.delete_chat(&a));
             assert!(futures::poll!(&mut delete).is_pending());
             let opener = store.opener();
-            opener.panic_in_next_close();
+            let _close_panic = opener.panic_in_next_close();
             let lost = opener.close_off_loop(a.clone(), writer).outcome().await;
             assert!(matches!(lost, CloseOutcome::Lost(_)));
             let original = store.finish_close(&closing, Some(lost)).unwrap_err();

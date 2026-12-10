@@ -38,8 +38,6 @@ pub(super) struct Probes {
     gates: Mutex<HashMap<String, Gate>>,
     report: Mutex<Option<Report>>,
     submitted: AtomicUsize,
-    close_panic: AtomicBool,
-    close_hold: Mutex<Option<Gate>>,
 }
 
 pub(super) struct OpenProbes {
@@ -68,14 +66,6 @@ impl Probes {
 
     pub(super) fn submitted(&self) {
         self.submitted.fetch_add(1, Ordering::SeqCst);
-    }
-
-    pub(super) fn take_close_panic(&self) -> bool {
-        self.close_panic.swap(false, Ordering::SeqCst)
-    }
-
-    pub(super) fn take_close_hold(&self) -> Option<Gate> {
-        self.close_hold.lock().unwrap().take()
     }
 }
 
@@ -177,21 +167,12 @@ impl LedgerOpener {
         self.probes.submitted.load(Ordering::SeqCst)
     }
 
-    pub(crate) fn panic_in_next_close(&self) {
-        self.probes.close_panic.store(true, Ordering::SeqCst);
+    pub(crate) fn panic_in_next_close(&self) -> test_fault::Gate {
+        test_fault::panic(fault_points::CLOSE, &self.root_directory)
     }
 
-    fn hold_next_close(&self) -> Hold {
-        let (gate, hold) = Gate::held(false);
-        assert!(
-            self.probes
-                .close_hold
-                .lock()
-                .unwrap()
-                .replace(gate)
-                .is_none()
-        );
-        hold
+    fn hold_next_close(&self) -> test_fault::Gate {
+        test_fault::hold(fault_points::SHUTDOWN_CLOSE, &self.root_directory)
     }
 }
 
@@ -909,7 +890,7 @@ fn drain_reports_a_lost_close_as_unknown() {
         let installer = Rc::new(Installer::default());
         let flight = start(&opener, CHAT, OpenMode::AcquireOrCreate, &installer);
         assert!(matches!(settle(&flight).await, FlightResult::Installed));
-        opener.panic_in_next_close();
+        let _close_panic = opener.panic_in_next_close();
         let outcome = timeout(
             WAIT,
             opener

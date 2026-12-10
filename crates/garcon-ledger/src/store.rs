@@ -48,8 +48,6 @@ use crate::{
 };
 
 mod activity;
-#[cfg(feature = "test-support")]
-pub use activity::ActivityReadFault;
 mod anchors;
 mod bulk;
 mod cleanup;
