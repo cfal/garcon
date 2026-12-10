@@ -211,9 +211,11 @@ async fn a_stored_lone_surrogate_escape_loads_and_saves_as_the_replacement_chara
     let workspace = tempfile::tempdir().unwrap();
     let writer = store(&workspace);
     writer.init().await.unwrap();
-    let mut entry = prompt("surrogate", FIRST);
+    writer.create(prompt("healthy", SECOND), 0).await.unwrap();
+    let healthy = writer.get("healthy").unwrap();
+    let mut entry = recurring("surrogate", FIRST, 60);
     entry.prompt = "Shell source".into();
-    writer.create(entry, 0).await.unwrap();
+    writer.create(entry, 1).await.unwrap();
     let file = fs::read_to_string(&writer.file_path).await.unwrap();
     let legacy = file.replacen(
         r#""prompt": "Shell source""#,
@@ -221,22 +223,40 @@ async fn a_stored_lone_surrogate_escape_loads_and_saves_as_the_replacement_chara
         1,
     );
     assert_ne!(legacy, file);
-    fs::write(&writer.file_path, legacy).await.unwrap();
+    fs::write(&writer.file_path, &legacy).await.unwrap();
 
     let reopened = store(&workspace);
     reopened.init().await.unwrap();
     assert_eq!(
+        fs::read_to_string(&reopened.file_path).await.unwrap(),
+        legacy
+    );
+    assert_eq!(
         reopened.get("surrogate").unwrap().prompt,
         "Shell source \u{fffd}"
     );
+    assert_eq!(reopened.get("healthy").unwrap(), healthy);
     let claim = reopened
         .claim_occurrence("surrogate", FIRST)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(claim.scheduled_prompt.prompt, "Shell source \u{fffd}");
-    let file = fs::read_to_string(&reopened.file_path).await.unwrap();
-    assert!(!file.contains(r"\ud800"), "{file}");
+    assert!(claim.next_scheduled_prompt.is_some());
+
+    let saved = fs::read_to_string(&reopened.file_path).await.unwrap();
+    assert!(
+        saved.contains("\"prompt\": \"Shell source \u{fffd}\""),
+        "{saved}"
+    );
+    assert!(!saved.contains(r"\ud800"), "{saved}");
+    let reloaded = store(&workspace);
+    reloaded.init().await.unwrap();
+    assert_eq!(
+        reloaded.get("surrogate").unwrap().prompt,
+        "Shell source \u{fffd}"
+    );
+    assert_eq!(reloaded.get("healthy").unwrap(), healthy);
 }
 
 #[tokio::test]
