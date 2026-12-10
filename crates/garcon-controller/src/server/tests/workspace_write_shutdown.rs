@@ -94,7 +94,7 @@ pub(super) async fn start_with_http_chats(
     let root = tempfile::tempdir().unwrap();
     let mut config = config(root.path());
     config.auth_disabled = true;
-    let controller = Controller::start_without_local(config).await.unwrap();
+    let controller = Controller::start_for_test(config).await.unwrap();
     let workspace = controller.lease.workspace_dir().to_owned();
     for chat in chats {
         add_controller_chat(&controller, chat);
@@ -252,7 +252,7 @@ async fn assert_parked_write_keeps_lease(
                 .unwrap();
             wait_for_held_rename(&mut client, &mut rename).await;
             let lock = workspace.join(WORKSPACE_LOCK_NAME);
-            let closed = controller.resources.test.closed.clone();
+            let closed = controller.closed();
             let controller = controller.with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
             let mut shutdown = Box::pin(controller.shutdown());
             tokio::time::pause();
@@ -398,7 +398,7 @@ async fn shutdown_keeps_the_sealed_listener_answering_while_a_held_write_delays_
         .run_until(async {
             let (_root, workspace, controller) = start_with_http_chats(&[CHAT, PARENT]).await;
             let lock = workspace.join(WORKSPACE_LOCK_NAME);
-            let closed = controller.resources.test.closed.clone();
+            let closed = controller.closed();
             let http_stop = controller.listener.stop.clone();
             let mut rename = hold_rename(&workspace.join("chats.json"), 0);
             let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
@@ -498,7 +498,7 @@ async fn shutdown_joins_transcript_rendering_after_the_listener_drains() {
         .run_until(async {
             let (_root, workspace, mut controller) = start_with_http_chats(&[]).await;
             let lock = workspace.join(WORKSPACE_LOCK_NAME);
-            let closed = controller.resources.test.closed.clone();
+            let closed = controller.closed();
             let rendering = controller.chats().transcript_rendering_for_test();
             let http_stop = std::mem::take(&mut controller.listener.stop);
             let shutdown = tokio::task::spawn_local(controller.shutdown());

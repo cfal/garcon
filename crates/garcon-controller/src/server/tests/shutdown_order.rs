@@ -47,7 +47,7 @@ async fn shutdown_joins_the_private_cli_request_before_closing_stores() {
 
             let cli_stop = std::mem::take(&mut controller.cli_listener.stop);
             let http_stop = controller.listener.stop.clone();
-            let closed = controller.resources.test.closed.clone();
+            let closed = controller.closed();
             let (shutdown, ()) = timeout(TEST_SHUTDOWN_TIMEOUT, async {
                 tokio::join!(controller.shutdown(), async {
                     http_stop.cancelled().await;
@@ -85,7 +85,7 @@ async fn shutdown_closes_every_resource_in_one_recorded_order() {
     LocalSet::new()
         .run_until(async {
             let (_root, _, controller) = start_with_http_chats(&[]).await;
-            let closed = controller.resources.test.closed.clone();
+            let closed = controller.closed();
             controller.shutdown().await.unwrap();
             assert_eq!(
                 *closed.borrow(),

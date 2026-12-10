@@ -11,8 +11,8 @@ pub(crate) struct RecordingTelegram {
 }
 
 impl RecordingTelegram {
-    pub(crate) fn transport(self: &Rc<Self>) -> ScriptedTransport {
-        ScriptedTransport(self.clone())
+    pub(crate) fn transport(self: &Rc<Self>) -> TelegramTransport {
+        TelegramTransport(self.clone())
     }
 
     pub(crate) fn answer_updates(&self, updates: Value) {

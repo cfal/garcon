@@ -27,7 +27,7 @@ const TEST_SEAMS: [(&str, [usize; 3]); 32] = [
     ("garcon-chats", [0, 0, 0]),
     ("garcon-cli", [0, 0, 0]),
     ("garcon-contract", [1, 0, 0]),
-    ("garcon-controller", [101, 6, 7]),
+    ("garcon-controller", [78, 4, 6]),
     ("garcon-execution", [2, 0, 1]),
     ("garcon-executor", [8, 0, 3]),
     ("garcon-http", [13, 0, 7]),

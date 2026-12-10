@@ -52,19 +52,12 @@ pub(super) struct ControllerResources {
     pub tickets: Option<TicketRuntimeOwner>,
     pub(super) local_executor: Option<LocalExecutorSupervisor>,
     pub shutting_down: Rc<Cell<bool>>,
+    pub shutdown_timeout: Option<Duration>,
+    pub shutdown_phases: Option<super::ShutdownPhases>,
     pub(super) ledger_retirement: Option<LedgerRetirement>,
     #[cfg(test)]
     pub test: super::ControllerTestHooks,
     pub(super) timer_resolution: Option<Rc<HighResolutionTimerGuard>>,
-}
-
-#[cfg(test)]
-impl ControllerResources {
-    pub(super) fn with_test_hooks(test: super::ControllerTestHooks) -> Self {
-        let mut resources = Self::default();
-        resources.test = test;
-        resources
-    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -182,20 +175,16 @@ impl ControllerResources {
         cli_listener: Option<RunningListener<Result<(), CloseError>>>,
         logger: &dyn Logger,
     ) -> Result<(), Box<dyn Error>> {
-        let timeout = SHUTDOWN_TIMEOUT;
-        #[cfg(test)]
-        let timeout = if listener.is_some() {
-            self.test
-                .shutdown_timeout
-                .unwrap_or(super::TEST_SHUTDOWN_TIMEOUT)
-        } else {
-            timeout
+        let timeout = match (&listener, self.shutdown_timeout) {
+            (Some(_), Some(timeout)) => timeout,
+            _ => SHUTDOWN_TIMEOUT,
         };
 
         macro_rules! closed {
             ($name:expr) => {
-                #[cfg(test)]
-                self.test.closed.borrow_mut().push($name);
+                if let Some(phases) = &self.shutdown_phases {
+                    phases.borrow_mut().push($name);
+                }
             };
         }
         macro_rules! close {
