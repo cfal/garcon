@@ -15,6 +15,7 @@ import type { ConversationSubmissionOutcome } from './conversation-submission-ou
 import {
 	effectiveTailOwner,
 	isSameAgentDestination,
+	queuedTailEntry,
 	queuedTailOwner,
 	type AgentOwnerLocation,
 } from './effective-agent-owner.js';
@@ -147,11 +148,13 @@ export class ConversationAgentTarget {
 		chat: ChatSessionRecord,
 		selected: boolean,
 	): { pinned: boolean; destination: QueueDestination | undefined } {
-		const tail = selected ? queuedTailOwner(this.deps.conversationUi.getExecutionControl(chat.id)) : null;
-		const { agentId, executorId, projectPath } = tail ?? chat;
+		const tail = selected ? queuedTailEntry(this.deps.conversationUi.getExecutionControl(chat.id)) : undefined;
+		const { agentId, executorId, projectPath } = tail?.owner ?? chat;
 		return {
-			pinned: tail !== null,
-			destination: agentId && projectPath ? { agentId, executorId: effectiveExecutorId(executorId), projectPath } : undefined,
+			pinned: tail !== undefined,
+			destination: agentId && projectPath
+				? { agentId, executorId: effectiveExecutorId(executorId), projectPath, tailEntryId: tail?.id ?? null }
+				: undefined,
 		};
 	}
 

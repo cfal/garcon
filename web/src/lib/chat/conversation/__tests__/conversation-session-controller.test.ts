@@ -4638,7 +4638,7 @@ describe('ConversationSessionController', () => {
 			content: 'queue this',
 			expectedAgentId: 'claude',
 			expectedAgentOwnershipEpoch: 'epoch-1',
-			expectedQueueDestination: { agentId: 'claude', executorId: 'local', projectPath: '/workspace/project' },
+			expectedQueueDestination: { agentId: 'claude', executorId: 'local', projectPath: '/workspace/project', tailEntryId: null },
 			expectedModel: undefined,
 			excludedResendOrdinals: [],
 		});
@@ -5005,7 +5005,7 @@ describe('ConversationSessionController', () => {
 			content: 'second queued message',
 			expectedAgentId: 'claude',
 			expectedAgentOwnershipEpoch: 'epoch-1',
-			expectedQueueDestination: { agentId: 'claude', executorId: 'local', projectPath: '/workspace/project' },
+			expectedQueueDestination: { agentId: 'claude', executorId: 'local', projectPath: '/workspace/project', tailEntryId: null },
 			expectedModel: undefined,
 			excludedResendOrdinals: [],
 		});
@@ -6688,7 +6688,7 @@ describe('ConversationSessionController', () => {
 			expect(await controller.submitForChat('chat-1')).toBe('rejected');
 			expect(mockCreateQueuedInput).toHaveBeenCalledWith(expect.objectContaining({
 				expectedAgentOwnershipEpoch: 'epoch-1',
-				expectedQueueDestination: { agentId: 'codex', executorId: 'local', projectPath: '/queued/project' },
+				expectedQueueDestination: { agentId: 'codex', executorId: 'local', projectPath: '/queued/project', tailEntryId: entry.id },
 			}));
 			expect(mockRunChat).not.toHaveBeenCalled();
 			expect(deps.composerState.inputText).toBe('Compose for the queued executor');

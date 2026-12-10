@@ -160,6 +160,7 @@ describe('native queued agent handoff', () => {
           expectedAgentId: source.agentId, expectedAgentOwnershipEpoch: source.agentOwnershipEpoch,
           expectedQueueDestination: {
             agentId: picked.agentId, executorId: picked.executorId, projectPath: picked.projectPath,
+            tailEntryId: switching.entryId,
           },
         };
         const denied = { status: 409, body: { errorCode: 'STALE_CHAT_OWNERSHIP' } };
@@ -168,6 +169,65 @@ describe('native queued agent handoff', () => {
         const after = await client.getChatSnapshot(chatId);
         expect(after.chat.agentOwnershipEpoch).toBe(source.agentOwnershipEpoch);
         expect(after.control.queue.entries).toEqual([]);
+      } finally {
+        held.releaseText('fixture cleanup');
+      }
+    });
+  });
+
+  test('rejects a stale composer tail with the same location but different pinned settings', async () => {
+    await withIntegrationFixture('queued-agent-handoff-stale-settings', async (fixture) => {
+      const { client, directAgents, executionDirs, fakeProviders } = fixture;
+      const chatId = fixture.newChatId();
+      const held = fakeProviders.openAi.holdNext({ lastUserText: 'initial turn' });
+      try {
+        await client.startDirectChat({
+          chatId, content: 'initial turn', projectPath: executionDirs.project, agent: directAgents.openAi,
+        });
+        await held.received;
+        const source = (await client.getChatSnapshot(chatId)).chat;
+        const enqueue = (agent: typeof directAgents.anthropic, permissionMode: 'default' | 'manualBypass') => {
+          const handoff = client.directHandoffRequest({ agent, expectedAgentOwnershipEpoch: source.agentOwnershipEpoch });
+          return client.enqueue({
+            chatId, clientRequestId: crypto.randomUUID(), content: 'switch to chosen settings',
+            handoff: { ...handoff, target: { ...handoff.target, permissionMode } },
+          });
+        };
+        const bypass = await enqueue(directAgents.anthropic, 'manualBypass');
+        await enqueue(directAgents.openAi, 'default');
+        const restricted = await enqueue(directAgents.anthropic, 'default');
+        const picked = restricted.control.queue.entries.at(-1)?.owner;
+        if (!picked?.projectPath) throw new Error('Expected a pinned queue destination');
+        const stale = {
+          chatId, clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+          content: 'written under default permissions',
+          expectedAgentOwnershipEpoch: source.agentOwnershipEpoch,
+          expectedQueueDestination: {
+            agentId: picked.agentId, executorId: picked.executorId, projectPath: picked.projectPath,
+            tailEntryId: restricted.entryId,
+          },
+        };
+        const moved = await client.moveQueued({
+          chatId, clientRequestId: crypto.randomUUID(), entryId: bypass.entryId,
+          targetEntryId: restricted.entryId, placement: 'after',
+          expectedReorderRevision: restricted.control.queue.reorderRevision,
+          expectedSourceRevision: 1, expectedTargetRevision: 1,
+        });
+        expect(moved.control.queue.entries.at(-1)?.owner).toMatchObject({ ...picked, permissionMode: 'manualBypass' });
+        expect(await rejectionOf(client.enqueue(stale))).toMatchObject({
+          status: 409, body: { errorCode: 'STALE_CHAT_OWNERSHIP' },
+        });
+        const after = await client.getChatSnapshot(chatId);
+        expect(after.chat.agentOwnershipEpoch).toBe(source.agentOwnershipEpoch);
+        expect(after.control.queue.entries).toEqual(moved.control.queue.entries);
+        const currentDestination = { ...stale.expectedQueueDestination, tailEntryId: bypass.entryId };
+        for (let index = 0; index < 2; index += 1) {
+          const queued = await client.enqueue({
+            ...stale, clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+            content: 'written for the updated permissions', expectedQueueDestination: currentDestination,
+          });
+          expect(queued.control.queue.entries.at(-1)?.owner?.permissionMode).toBe('manualBypass');
+        }
       } finally {
         held.releaseText('fixture cleanup');
       }

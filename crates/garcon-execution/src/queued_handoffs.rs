@@ -30,7 +30,9 @@ use crate::{
     catalog_service::AgentCatalogService,
     chat_execution_coordinator::ChatExecutionCoordinator,
     command_support::{CommandSupport, validation},
-    control_state::{QueueOwnerPlan, StoredChatExecutionControlState, next_queued_turn},
+    control_state::{
+        QueueOwnerPlan, StoredChatExecutionControlState, StoredQueueEntry, next_queued_turn,
+    },
     handoff_commands::{PromptlessHandoff, QueuedHandoffSuperseded, commit_promptless_handoff},
     types::{ChatExecutionCommands, ExecutionOperationResult},
 };
@@ -112,10 +114,10 @@ impl QueuedHandoffs {
                 pin_inherited: None,
             }));
         }
-        let preceding = queued_tail_owner(control);
+        let preceding = queued_tail_entry(control).and_then(|entry| entry.owner.as_deref());
         let durable = current_owner(&chat);
         if let Some(expected) = &input.expected_queue_destination {
-            assert_queue_destination(expected, preceding.unwrap_or(&durable))?;
+            assert_queue_destination(expected, control, &durable)?;
         }
         let owner = match &input.handoff {
             None if preceding.is_none() => return Ok(None),
@@ -376,14 +378,12 @@ pub(crate) fn pinned_target(target: ResolvedAgentHandoffTarget) -> AgentHandoffT
     }
 }
 
-pub(crate) fn queued_tail_owner(
-    control: &StoredChatExecutionControlState,
-) -> Option<&AgentHandoffTarget> {
+fn queued_tail_entry(control: &StoredChatExecutionControlState) -> Option<&StoredQueueEntry> {
     control
         .entries
         .iter()
         .rev()
-        .find_map(|entry| entry.owner.as_deref())
+        .find(|entry| entry.owner.is_some())
 }
 
 pub(crate) fn returns_to_source(
@@ -409,15 +409,34 @@ pub(crate) fn returns_to_source(
 
 pub(crate) fn assert_queue_destination(
     expected: &QueueDestination,
-    actual: &AgentHandoffTarget,
+    control: &StoredChatExecutionControlState,
+    durable: &AgentHandoffTarget,
 ) -> ExecutionOperationResult<()> {
+    let tail = queued_tail_entry(control);
+    let actual = tail
+        .and_then(|entry| entry.owner.as_deref())
+        .unwrap_or(durable);
+    // Appending another entry with identical settings need not invalidate the composer.
+    let same_selection = expected.tail_entry_id.as_deref() == tail.map(|entry| entry.id.as_str())
+        || match &expected.tail_entry_id {
+            None => actual == durable,
+            Some(id) => {
+                control
+                    .entries
+                    .iter()
+                    .find(|entry| &entry.id == id)
+                    .and_then(|entry| entry.owner.as_deref())
+                    == Some(actual)
+            }
+        };
     if expected.agent_id != actual.agent_id
         || expected.executor_id != effective_executor_id(actual.executor_id.as_deref())
         || Some(expected.project_path.as_str()) != actual.project_path.as_deref()
+        || !same_selection
     {
         return Err(validation(
             ErrorCode::STALE_CHAT_OWNERSHIP,
-            "The queue destination changed before the message was queued. Review the composer target and send again.",
+            "The queue destination or execution settings changed. Review the composer target and send again.",
             409,
         ).into());
     }
