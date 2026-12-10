@@ -30,8 +30,8 @@ export const rustWireFiles = new Set([
     'async_user_questions', 'attachments', 'chat_command_contracts', 'chat_message_coercion',
     'chat_modes', 'chat_plan', 'chat_stop', 'chat_types', 'command_output', 'executor_path',
     'executors', 'file_contracts', 'gh', 'git', 'git_execution', 'git_request_validation',
-    'http_error', 'input_format', 'json', 'project_resolution', 'server_runtime', 'slash_commands',
-    'terminal', 'terminal_error', 'tickets', 'tool_result_message', 'tool_schedule',
+    'http_error', 'input_format', 'js_safe_u64', 'json', 'project_resolution', 'server_runtime',
+    'slash_commands', 'terminal', 'terminal_error', 'tickets', 'tool_result_message', 'tool_schedule',
     'transcript_notice_details', 'transcript_seed', 'usage', 'user_message_presentation',
   ].map(module => `rust/garcon-contract/src/${module}.rs`),
   ...[
