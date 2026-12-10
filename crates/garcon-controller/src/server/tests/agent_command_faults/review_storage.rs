@@ -427,7 +427,7 @@ async fn two_review_permissions_and_the_attention_listener_progress_while_storag
                 }
             }));
             let reviews = controller.reviews();
-            let db = reviews.storage_for_test().db();
+            let db = reviews.db_for_test();
             let mut normal = Vec::new();
             for _ in 0..28 {
                 normal.push(db.reserve_settlement(NormalPayload::Small).await.unwrap());

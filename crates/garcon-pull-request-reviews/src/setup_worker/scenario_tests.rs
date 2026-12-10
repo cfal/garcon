@@ -491,8 +491,7 @@ async fn scan_started_before_a_review_write_cannot_invalidate_the_review() {
                 .await
                 .unwrap();
             reviews
-                .storage_for_test()
-                .db()
+                .db_for_test()
                 .reserve_settlement(NormalPayload::Small)
                 .await
                 .unwrap()

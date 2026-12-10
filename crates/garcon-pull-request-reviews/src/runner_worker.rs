@@ -49,13 +49,13 @@ use super::{
 const PERMISSION_STOP_RETRY: Duration = Duration::from_secs(30);
 const PERMISSION_TIMEOUT_MS: i64 = PULL_REQUEST_REVIEW_PERMISSION_TIMEOUT_MINUTES as i64 * 60_000;
 
-pub struct RunnerDeps {
-    pub storage: Rc<ReviewStorage>,
-    pub poster: Rc<PullRequestReviewPoster>,
-    pub commands: Rc<dyn ReviewCommands>,
-    pub turns: Rc<CommandLedger>,
-    pub clock: Rc<dyn Clock>,
-    pub tasks: TrackedTasks,
+pub(crate) struct RunnerDeps {
+    pub(crate) storage: Rc<ReviewStorage>,
+    pub(crate) poster: Rc<PullRequestReviewPoster>,
+    pub(crate) commands: Rc<dyn ReviewCommands>,
+    pub(crate) turns: Rc<CommandLedger>,
+    pub(crate) clock: Rc<dyn Clock>,
+    pub(crate) tasks: TrackedTasks,
 }
 
 struct Binding {
@@ -63,7 +63,7 @@ struct Binding {
     permissions: Rc<RunPermissions>,
 }
 
-pub struct ReviewRunner {
+pub(crate) struct ReviewRunner {
     deps: RunnerDeps,
     permission_settlements: Rc<PermissionSettlements>,
     abort: CancellationToken,
@@ -74,7 +74,7 @@ pub struct ReviewRunner {
 }
 
 impl ReviewRunner {
-    pub fn new(deps: RunnerDeps) -> Rc<Self> {
+    pub(crate) fn new(deps: RunnerDeps) -> Rc<Self> {
         let abort = CancellationToken::new();
         let permission_settlements = Rc::new(PermissionSettlements {
             db: deps.storage.db().clone(),
@@ -93,12 +93,12 @@ impl ReviewRunner {
         })
     }
 
-    pub fn start(self: &Rc<Self>) {
+    pub(crate) fn start(self: &Rc<Self>) {
         self.started.set(true);
         self.request_pump();
     }
 
-    pub fn stop(&self) {
+    pub(crate) fn stop(&self) {
         self.abort.cancel();
         for (_, timer) in self.timers.borrow_mut().drain() {
             timer.cancel();
@@ -106,7 +106,7 @@ impl ReviewRunner {
         self.bindings.borrow_mut().clear();
     }
 
-    pub fn request_pump(self: &Rc<Self>) {
+    pub(crate) fn request_pump(self: &Rc<Self>) {
         if !self.started.get() || self.abort.is_cancelled() || !self.dispatch.request() {
             return;
         }
@@ -143,7 +143,7 @@ impl ReviewRunner {
         Ok(())
     }
 
-    pub async fn review(
+    pub(crate) async fn review(
         self: &Rc<Self>,
         signal: &CancellationToken,
         assert_authority: impl FnOnce() -> ExecutorResult<()>,
@@ -185,7 +185,7 @@ impl ReviewRunner {
             .await??)
     }
 
-    pub async fn stop_run(
+    pub(crate) async fn stop_run(
         &self,
         signal: &CancellationToken,
         assert_authority: impl Fn() -> ExecutorResult<()>,
@@ -263,7 +263,7 @@ impl ReviewRunner {
         });
     }
 
-    pub fn handle_transcript_commit(self: &Rc<Self>, event: &TranscriptCommitEvent) {
+    pub(crate) fn handle_transcript_commit(self: &Rc<Self>, event: &TranscriptCommitEvent) {
         let TranscriptCommitEvent::Permission { chat_id, row, .. } = event else {
             return;
         };

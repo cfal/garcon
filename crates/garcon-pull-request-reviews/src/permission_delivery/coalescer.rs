@@ -20,8 +20,8 @@ pub(super) enum Update {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Observed {
-    pub head: Option<Update>,
-    pub overflowed: bool,
+    pub(super) head: Option<Update>,
+    pub(super) overflowed: bool,
 }
 
 #[derive(Default)]

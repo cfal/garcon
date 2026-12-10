@@ -122,8 +122,8 @@ impl PullRequestReviewsRuntime {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn storage_for_test(&self) -> &ReviewStorage {
-        &self.service().unwrap().store
+    pub fn db_for_test(&self) -> &Rc<garcon_stores::pull_request_reviews::database::ReviewDb> {
+        self.service().unwrap().store.db()
     }
 
     #[cfg(test)]

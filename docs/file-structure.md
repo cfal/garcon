@@ -114,7 +114,7 @@ The controller owns chats, ledgers, queues, schedules, provider configuration/cr
   `crates/garcon-ledger/`, which also owns native history seeding, adoption and
   the rollback of a failed staged view.
 - Automatic pull request review is
-  `crates/garcon-controller/src/pull_request_reviews/` (the scanner, runner and
+  `crates/garcon-pull-request-reviews/` (the scanner, runner and
   poster) over the SQLite store in
   `crates/garcon-stores/src/pull_request_reviews/`, which runs on a private
   SQLite worker thread.

@@ -13,13 +13,13 @@ use tokio::sync::{Mutex, OwnedMutexGuard};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Default)]
-pub struct RunDispatch {
+pub(crate) struct RunDispatch {
     gate: Arc<Mutex<()>>,
     pending: Cell<bool>,
 }
 
 impl RunDispatch {
-    pub async fn enter(
+    pub(crate) async fn enter(
         &self,
         db: &ReviewDb,
         signal: &CancellationToken,
@@ -32,15 +32,15 @@ impl RunDispatch {
         }
     }
 
-    pub fn request(&self) -> bool {
+    pub(crate) fn request(&self) -> bool {
         !self.pending.replace(true)
     }
 
-    pub fn take_request(&self) -> bool {
+    pub(crate) fn take_request(&self) -> bool {
         self.pending.replace(false)
     }
 
-    pub async fn reserve_manual(
+    pub(crate) async fn reserve_manual(
         &self,
         db: &ReviewDb,
         signal: &CancellationToken,
@@ -55,7 +55,7 @@ impl RunDispatch {
         Ok((gate, slot))
     }
 
-    pub async fn fill(
+    pub(crate) async fn fill(
         &self,
         db: &ReviewDb,
         _gate: &OwnedMutexGuard<()>,

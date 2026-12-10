@@ -142,13 +142,13 @@ pub(super) struct Deferred<T> {
 }
 
 impl<T> Deferred<T> {
-    pub fn release(&self, value: T) {
+    pub(crate) fn release(&self, value: T) {
         if let Some(answer) = self.answer.borrow_mut().take() {
             let _ = answer.send(value);
         }
     }
 
-    pub async fn started(&self) {
+    pub(crate) async fn started(&self) {
         self.started.notified().await;
     }
 }
@@ -198,11 +198,14 @@ impl<Request: Clone + 'static, T: 'static> Mock<Request, T> {
         }
     }
 
-    pub fn once(&self, step: impl Fn(Request) -> LocalFuture<'static, Reply<T>> + 'static) {
+    pub(crate) fn once(&self, step: impl Fn(Request) -> LocalFuture<'static, Reply<T>> + 'static) {
         self.once.borrow_mut().push_back(Box::new(step));
     }
 
-    pub fn always(&self, step: impl Fn(Request) -> LocalFuture<'static, Reply<T>> + 'static) {
+    pub(crate) fn always(
+        &self,
+        step: impl Fn(Request) -> LocalFuture<'static, Reply<T>> + 'static,
+    ) {
         self.always.borrow_mut().replace(Box::new(step));
     }
 
@@ -230,7 +233,7 @@ pub(super) struct Gh {
 }
 
 impl Gh {
-    pub fn new(
+    pub(crate) fn new(
         list: Answer<ListPullRequestsRequest, PullRequestListResult>,
         target: Answer<GetPullRequestReviewTargetRequest, PullRequestReviewTarget>,
         create: Answer<CreatePullRequestCommentRequest, PullRequestCommentRef>,
@@ -316,14 +319,14 @@ pub(super) struct GitHub {
 }
 
 impl GitHub {
-    pub fn new(pulls: Vec<PullRequestSummary>) -> Rc<Self> {
+    pub(crate) fn new(pulls: Vec<PullRequestSummary>) -> Rc<Self> {
         Rc::new(Self {
             pulls: RefCell::new(pulls),
             comments: RefCell::default(),
         })
     }
 
-    pub fn bodies(&self) -> Vec<String> {
+    pub(crate) fn bodies(&self) -> Vec<String> {
         self.comments
             .borrow()
             .iter()
@@ -331,7 +334,7 @@ impl GitHub {
             .collect()
     }
 
-    pub fn service(self: &Rc<Self>) -> Gh {
+    pub(crate) fn service(self: &Rc<Self>) -> Gh {
         let list = {
             let github = self.clone();
             move |_| -> LocalFuture<'static, Reply<PullRequestListResult>> {
@@ -530,17 +533,17 @@ pub(super) struct Commands {
 }
 
 impl Commands {
-    pub fn new(ledger: Rc<CommandLedger>) -> Rc<Self> {
+    pub(crate) fn new(ledger: Rc<CommandLedger>) -> Rc<Self> {
         let commands = Rc::new(Self::default());
         commands.ledger.replace(Some(ledger));
         commands
     }
 
-    pub fn started(&self, chat: &str) -> bool {
+    pub(crate) fn started(&self, chat: &str) -> bool {
         self.keys.borrow().contains_key(chat)
     }
 
-    pub fn record(&self, chat: &str) -> String {
+    pub(crate) fn record(&self, chat: &str) -> String {
         self.keys
             .borrow()
             .get(chat)
@@ -548,7 +551,7 @@ impl Commands {
             .expect("the runner started this chat")
     }
 
-    pub async fn finish_turn(&self, chat: &str, text: &str) {
+    pub(crate) async fn finish_turn(&self, chat: &str, text: &str) {
         let key = self.record(chat);
         let turn = format!("turn-{chat}");
         let ledger = self.ledger.borrow().clone().expect("a ledger is bound");
@@ -651,7 +654,7 @@ pub(super) struct Host {
 }
 
 impl Host {
-    pub fn new() -> Rc<Self> {
+    pub(crate) fn new() -> Rc<Self> {
         Rc::new(Self {
             has_chat: Cell::new(true),
             ready_error: RefCell::default(),
@@ -704,23 +707,23 @@ pub(super) struct Gate {
 }
 
 impl Gate {
-    pub fn new() -> Rc<Self> {
+    pub(crate) fn new() -> Rc<Self> {
         Rc::new(Self {
             started: Notify::new(),
             released: Notify::new(),
         })
     }
 
-    pub async fn started(&self) {
+    pub(crate) async fn started(&self) {
         self.started.notified().await;
     }
 
-    pub async fn enter(&self) {
+    pub(crate) async fn enter(&self) {
         self.started.notify_one();
         self.released.notified().await;
     }
 
-    pub fn release(&self) {
+    pub(crate) fn release(&self) {
         self.released.notify_one();
     }
 }
@@ -734,18 +737,18 @@ pub(super) struct Archive {
 }
 
 impl Archive {
-    pub fn new() -> Rc<Self> {
+    pub(crate) fn new() -> Rc<Self> {
         Rc::new(Self::default())
     }
 
-    pub fn once(
+    pub(crate) fn once(
         &self,
         answer: impl Fn(&str) -> LocalFuture<'static, ExecutorResult<()>> + 'static,
     ) {
         self.answers.borrow_mut().push_back(Box::new(answer));
     }
 
-    pub fn gated(&self, failure: Option<&'static str>) -> Rc<Gate> {
+    pub(crate) fn gated(&self, failure: Option<&'static str>) -> Rc<Gate> {
         let gate = Gate::new();
         self.once({
             let waiting = gate.clone();
@@ -925,12 +928,17 @@ async fn serve_request(
 }
 
 impl Server {
-    pub async fn stop(self) {
+    pub(crate) async fn stop(self) {
         self.shutdown.cancel();
         self.task.await.expect("the fixture server stops");
     }
 
-    pub async fn fetch(&self, method: &str, path: &str, body: Option<&Value>) -> (u16, String) {
+    pub(crate) async fn fetch(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> (u16, String) {
         let body = body.map(garcon_js::json::stringify).unwrap_or_default();
         let head = format!(
             "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
@@ -964,7 +972,12 @@ impl Server {
         (status, body.to_owned())
     }
 
-    pub async fn json(&self, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
+    pub(crate) async fn json(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> (u16, Value) {
         let (status, text) = self.fetch(method, path, body).await;
         (
             status,

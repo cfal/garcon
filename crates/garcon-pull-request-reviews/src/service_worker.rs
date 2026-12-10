@@ -37,24 +37,24 @@ use super::{
     storage::ReviewStorage,
 };
 
-pub struct PullRequestReviewRepositoriesDeps {
-    pub store: Rc<ReviewStorage>,
-    pub executors: Rc<dyn GhServiceSource>,
-    pub host: Rc<dyn ReviewRepositoryHost>,
-    pub scanner: Rc<PullRequestReviewScanner>,
-    pub poster: Rc<PullRequestReviewPoster>,
-    pub retain_executor_references: Option<RetainReferences>,
-    pub clock: Rc<dyn Clock>,
+pub(crate) struct PullRequestReviewRepositoriesDeps {
+    pub(crate) store: Rc<ReviewStorage>,
+    pub(crate) executors: Rc<dyn GhServiceSource>,
+    pub(crate) host: Rc<dyn ReviewRepositoryHost>,
+    pub(crate) scanner: Rc<PullRequestReviewScanner>,
+    pub(crate) poster: Rc<PullRequestReviewPoster>,
+    pub(crate) retain_executor_references: Option<RetainReferences>,
+    pub(crate) clock: Rc<dyn Clock>,
 }
 
-pub struct PullRequestReviewRepositories(PullRequestReviewRepositoriesDeps);
+pub(crate) struct PullRequestReviewRepositories(PullRequestReviewRepositoriesDeps);
 
 impl PullRequestReviewRepositories {
-    pub fn new(deps: PullRequestReviewRepositoriesDeps) -> Self {
+    pub(crate) fn new(deps: PullRequestReviewRepositoriesDeps) -> Self {
         Self(deps)
     }
 
-    pub fn project_snapshot(&self, rows: SnapshotRows) -> PullRequestReviewsSnapshot {
+    pub(crate) fn project_snapshot(&self, rows: SnapshotRows) -> PullRequestReviewsSnapshot {
         PullRequestReviewsSnapshot {
             revision: self.0.store.serve_snapshot_revision(rows.revision),
             repositories: rows.repositories,
@@ -88,7 +88,7 @@ impl PullRequestReviewRepositories {
         }
     }
 
-    pub fn project_run(&self, run: StoredRun) -> PullRequestReviewRun {
+    pub(crate) fn project_run(&self, run: StoredRun) -> PullRequestReviewRun {
         let chat_available = run
             .payload
             .chat_id
@@ -97,7 +97,7 @@ impl PullRequestReviewRepositories {
         run.project(chat_available)
     }
 
-    pub fn project_run_detail(&self, detail: StoredRunDetail) -> PullRequestReviewRunDetail {
+    pub(crate) fn project_run_detail(&self, detail: StoredRunDetail) -> PullRequestReviewRunDetail {
         PullRequestReviewRunDetail {
             run: self.project_run(detail.run),
             review: detail.review,
@@ -143,7 +143,7 @@ impl PullRequestReviewRepositories {
         }
     }
 
-    pub async fn connect(
+    pub(crate) async fn connect(
         &self,
         request: &PostAuthority,
         value: &Value,
@@ -179,7 +179,7 @@ impl PullRequestReviewRepositories {
             .await?
     }
 
-    pub async fn update(
+    pub(crate) async fn update(
         &self,
         request: &PostAuthority,
         id: &str,
@@ -255,7 +255,11 @@ impl PullRequestReviewRepositories {
             .await?)
     }
 
-    pub async fn remove(&self, request: &PostAuthority, id: &str) -> ExecutorResult<SnapshotRows> {
+    pub(crate) async fn remove(
+        &self,
+        request: &PostAuthority,
+        id: &str,
+    ) -> ExecutorResult<SnapshotRows> {
         let gate = self.reservation_gate(request).await?;
         let current = self.require(request, id).await?;
         let permit = self.reserve(request, NormalPayload::Snapshot).await?;
