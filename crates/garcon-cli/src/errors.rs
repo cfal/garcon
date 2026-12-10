@@ -4,7 +4,6 @@ use std::{error::Error, fmt};
 pub enum CliErrorPhase {
     Arguments,
     Discovery,
-    RuntimeVerification,
     Authentication,
     CatalogResolution,
     ResumeAdmission,
@@ -29,7 +28,6 @@ impl fmt::Display for CliErrorPhase {
         f.write_str(match self {
             Self::Arguments => "arguments",
             Self::Discovery => "discovery",
-            Self::RuntimeVerification => "runtime verification",
             Self::Authentication => "authentication",
             Self::CatalogResolution => "catalog resolution",
             Self::ResumeAdmission => "resume admission",
