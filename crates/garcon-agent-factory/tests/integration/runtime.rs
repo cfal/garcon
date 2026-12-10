@@ -235,6 +235,24 @@ async fn resolves_startsession_on_system_init_before_the_turn_finishes() {
 }
 
 #[tokio::test]
+async fn routes_a_first_stdout_frame_that_starts_with_a_byte_order_mark() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let runtime = setup(root.path());
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let start = request(root.path(), "byte-order-mark", "synthetic-chat", events);
+            let started = timeout(Duration::from_secs(10), runtime.start_session(start))
+                .await
+                .expect("the init frame after a byte order mark was not routed")
+                .unwrap();
+            assert_eq!(started.agent_session_id, "synthetic");
+            runtime.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn resolves_startsession_to_the_real_factory_jsonl_path_when_available() {
     LocalSet::new()
         .run_until(async {
