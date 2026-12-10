@@ -25,25 +25,28 @@ impl OpenCodeRuntime {
         }
         let started_at =
             garcon_js::to_iso_string(self.options.clock.now_ms()).expect("valid wall clock time");
-        self.state.borrow_mut().sessions.insert(
-            id.to_owned(),
-            OpenCodeSession::new(SessionData {
-                status: SessionStatus::Running,
-                aborting: None,
-                chat_id: input.chat_id,
-                model: input.model,
-                thinking_variant: input.thinking_variant,
-                permission_mode: input.permission_mode,
-                directory: input.directory,
-                started_at,
-                last_activity_at: self.now(),
-                provider_work_requires_quiescence: false,
-                active_steering_deliveries: 0,
-                deferred_terminal: None,
-                pending_steering_revert_message_id: None,
-                turn: input.turn,
-            }),
-        );
+        let session = OpenCodeSession::new(SessionData {
+            status: SessionStatus::Running,
+            aborting: None,
+            chat_id: input.chat_id,
+            model: input.model,
+            thinking_variant: input.thinking_variant,
+            permission_mode: input.permission_mode,
+            directory: input.directory,
+            started_at,
+            last_activity_at: self.now(),
+            provider_work_requires_quiescence: false,
+            active_steering_deliveries: 0,
+            deferred_terminal: None,
+            pending_steering_revert_message_id: None,
+            turn: input.turn,
+        });
+        let replaced = self
+            .state
+            .borrow_mut()
+            .sessions
+            .insert(id.to_owned(), session);
+        drop(replaced);
     }
 
     fn register_turn(

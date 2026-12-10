@@ -1,10 +1,11 @@
 use std::{
     cell::{Cell, RefCell},
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
 use async_trait::async_trait;
 use garcon_interface::{execution::AgentExecutionAdmission, resources::ExecutorResult};
+use garcon_js::Clock;
 use serde_json::{Value, json};
 use tokio::{sync::oneshot, task::LocalSet};
 use tokio_util::sync::CancellationToken;
@@ -120,6 +121,51 @@ async fn activates_after_admission_and_before_prompt_dispatch() {
 
             assert_eq!(agent_session_id, "session-1");
             assert_eq!(*order.borrow(), ["started", "activated", "prompt"]);
+            runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[derive(Default)]
+struct RuntimeReadingClock {
+    runtime: RefCell<Weak<OpenCodeRuntime>>,
+    reads: Cell<usize>,
+}
+
+impl Clock for RuntimeReadingClock {
+    fn now_ms(&self) -> i64 {
+        if let Some(runtime) = self.runtime.borrow().upgrade() {
+            runtime.running_sessions();
+            self.reads.set(self.reads.get() + 1);
+        }
+        1000
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_clock_that_reads_the_runtime_stamps_a_new_session() {
+    LocalSet::new()
+        .run_until(async {
+            let instance = InstanceFixture::new(true);
+            let _prompt = HeldReply::install(&instance.client.prompt_reply);
+            let (created, wait_created) = oneshot::channel();
+            instance.client.create.replace(Some(wait_created));
+            let clock = Rc::new(RuntimeReadingClock::default());
+            let runtime = runtime_with_options(
+                &[&instance],
+                OpenCodeRuntimeOptions {
+                    clock: Some(clock.clone()),
+                    ..Default::default()
+                },
+            );
+            clock.runtime.replace(Rc::downgrade(&runtime));
+            let published = Published::default();
+            let request = published.start("run-default");
+            created.send(json!({"id": "session-1"})).unwrap();
+
+            assert_eq!(runtime.start_session(request).await.unwrap(), "session-1");
+            assert!(runtime.is_running("session-1"));
+            assert!(clock.reads.get() > 0);
             runtime.shutdown().await;
         })
         .await;
