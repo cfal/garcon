@@ -10,7 +10,10 @@ fn row<'a>(payload_json: &'a str) -> BlockRowRef<'a> {
 }
 
 fn seal(start_ordinal: u64, rows: &[BlockRowRef<'_>]) -> SealedBlock {
-    BlockEncoder::new().unwrap().seal(start_ordinal, rows).unwrap()
+    BlockEncoder::new()
+        .unwrap()
+        .seal(start_ordinal, rows)
+        .unwrap()
 }
 
 fn reopen(block: &SealedBlock) -> Vec<BlockRow> {
@@ -27,6 +30,8 @@ fn owned(rows: &[BlockRowRef<'_>]) -> Vec<BlockRow> {
         })
         .collect()
 }
+
+type ErrorCheck = fn(&BlockError) -> bool;
 
 fn layout(version: u8, count: u32, fields: &[&[u8]]) -> Vec<u8> {
     let mut raw = vec![version];
@@ -105,7 +110,9 @@ fn an_oversized_row_seals_alone_but_never_with_another_row() {
     assert!(block.extent.raw_bytes > BLOCK_MAX_PAYLOAD_BYTES as u64);
     assert_eq!(reopen(&block), owned(&[row(&large)]));
     assert!(matches!(
-        BlockEncoder::new().unwrap().seal(3, &[row(&large), row("{}")]),
+        BlockEncoder::new()
+            .unwrap()
+            .seal(3, &[row(&large), row("{}")]),
         Err(BlockError::OverBudget)
     ));
     let half = "y".repeat(BLOCK_MAX_PAYLOAD_BYTES / 2);
@@ -168,7 +175,7 @@ fn a_damaged_frame_is_a_typed_error() {
     ));
     assert!(matches!(
         open_block(block.extent, &[]),
-        Err(BlockError::Decompression(_))
+        Err(BlockError::Decompression(_) | BlockError::SizeMismatch { .. })
     ));
 
     let smaller = BlockExtent {
@@ -242,17 +249,20 @@ fn a_malformed_layout_is_a_typed_error() {
     let (extent, frame) = compressed(&valid, 1, 1);
     assert_eq!(open_block(extent, &frame).unwrap().len(), 1);
 
-    let cases: [(Vec<u8>, fn(&BlockError) -> bool); 6] = [
-        (
-            layout(2, 1, &[&kind, &at, &[ABSENT], &payload]),
-            |error| matches!(error, BlockError::UnsupportedVersion(2)),
-        ),
+    let cases: [(Vec<u8>, ErrorCheck); 6] = [
+        (layout(2, 1, &[&kind, &at, &[ABSENT], &payload]), |error| {
+            matches!(error, BlockError::UnsupportedVersion(2))
+        }),
         (
             layout(BLOCK_LAYOUT_VERSION, 1, &[&kind, &at, &[7], &payload]),
             |error| matches!(error, BlockError::InvalidMarker),
         ),
         (
-            layout(BLOCK_LAYOUT_VERSION, 1, &[&kind, &at, &[ABSENT], &payload, &[0]]),
+            layout(
+                BLOCK_LAYOUT_VERSION,
+                1,
+                &[&kind, &at, &[ABSENT], &payload, &[0]],
+            ),
             |error| matches!(error, BlockError::TrailingBytes),
         ),
         (
@@ -268,7 +278,11 @@ fn a_malformed_layout_is_a_typed_error() {
             |error| matches!(error, BlockError::InvalidUtf8),
         ),
         (
-            layout(BLOCK_LAYOUT_VERSION, 1, &[&kind, &at, &[ABSENT], &[0xff; 4]]),
+            layout(
+                BLOCK_LAYOUT_VERSION,
+                1,
+                &[&kind, &at, &[ABSENT], &[0xff; 4]],
+            ),
             |error| matches!(error, BlockError::Truncated),
         ),
     ];

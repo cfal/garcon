@@ -7,6 +7,7 @@ mod carryover_service;
 mod clear;
 mod idle_residency;
 mod input_cases;
+mod legacy_fixture;
 mod native_activity;
 mod presentation_views;
 mod producer_lease;

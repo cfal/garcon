@@ -61,7 +61,7 @@ impl TranscriptLedgerStore {
             assert_current(entry, expected_current_view_id)?;
             let mut staging = view_record(&entry.db, staging_view_id, "staging")?
                 .ok_or_else(|| LedgerError::Schema("Transcript staging view is missing".into()))?;
-            let staging_next_ordinal = next_ordinal(&entry.db, staging_view_id.as_str())?;
+            let staging_next_ordinal = next_ordinal(entry.database(), staging_view_id.as_str())?;
             staging.status = "current".into();
             let promoted = to_view(&staging)?;
             measure_ledger_write(

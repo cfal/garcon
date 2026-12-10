@@ -21,6 +21,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     contracts::TranscriptViewId,
+    directories::LedgerFormat,
     errors::{LedgerError, UNDECODABLE_LEDGER_ROW},
     fault_points, off_loop_connection,
     sqlite_operations::{LedgerResult, SqliteError, bind_ordinal},
@@ -186,12 +187,9 @@ impl TranscriptLedgerStore {
                 })
         };
         verify_exists()?;
-        let (before_ordinal, path) = self.read(chat_id, |entry| {
+        let (before_ordinal, path, format) = self.read(chat_id, |entry| {
             assert_current(entry, view_id)?;
-            Ok((
-                entry.next_ordinal,
-                std::path::Path::new(&entry.directory).join("ledger.sqlite"),
-            ))
+            Ok((entry.next_ordinal, entry.database_path(), entry.format))
         })?;
         let admission = self.activity_reads.admit(chat_id)?;
         let retired = || -> Box<dyn Error> {
@@ -226,6 +224,7 @@ impl TranscriptLedgerStore {
             } else {
                 read_ledger_run_outcome(
                     &path,
+                    format,
                     &view_name,
                     before_ordinal,
                     &token,
@@ -324,6 +323,7 @@ impl ReadOutcomeError {
 
 fn read_ledger_run_outcome(
     path: &std::path::Path,
+    format: LedgerFormat,
     view_id: &str,
     before_ordinal: u64,
     token: &CancellationToken,
@@ -338,6 +338,7 @@ fn read_ledger_run_outcome(
     let outcome = scan_run_outcome(
         &db,
         path,
+        format,
         view_id,
         before_ordinal,
         token,
@@ -351,6 +352,7 @@ fn read_ledger_run_outcome(
 fn scan_run_outcome(
     db: &Connection,
     path: &std::path::Path,
+    format: LedgerFormat,
     view_id: &str,
     before_ordinal: u64,
     token: &CancellationToken,
@@ -366,6 +368,14 @@ fn scan_run_outcome(
     if current.as_deref() != Some(view_id) {
         return Err(ReadOutcomeError::Replaced);
     }
+    if format == LedgerFormat::V4 {
+        let outcome = read_marked_run_outcome(db, view_id, before_ordinal)?;
+        test_fault::reach_blocking(fault_points::ACTIVITY_BETWEEN_PAGES, path);
+        if token.is_cancelled() {
+            return Err(ReadOutcomeError::Replaced);
+        }
+        return Ok(outcome);
+    }
     let mut before = before_ordinal;
     loop {
         if token.is_cancelled() {
@@ -378,6 +388,32 @@ fn scan_run_outcome(
         #[cfg(feature = "test-support")]
         between_pages(db);
         test_fault::reach_blocking(fault_points::ACTIVITY_BETWEEN_PAGES, path);
+    }
+}
+
+fn read_marked_run_outcome(
+    db: &Connection,
+    view_id: &str,
+    before_ordinal: u64,
+) -> Result<Option<ChatRunOutcome>, ReadOutcomeError> {
+    let marker: Option<Option<String>> = db
+        .prepare_cached(
+            "SELECT markers.outcome
+             FROM transcript_activity_markers AS markers
+             JOIN transcript_views AS views ON views.view_seq = markers.view_seq
+             WHERE views.view_id = ? AND markers.ordinal < ?
+             ORDER BY markers.ordinal DESC LIMIT 1",
+        )?
+        .query_row(params![view_id, bind_ordinal(before_ordinal)], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    match marker.flatten().as_deref() {
+        None => Ok(None),
+        Some("finished") => Ok(Some(ChatRunOutcome::Finished)),
+        Some("failed") => Ok(Some(ChatRunOutcome::Failed)),
+        Some("interrupted") => Ok(Some(ChatRunOutcome::Interrupted)),
+        Some(_) => Err(ReadOutcomeError::Undecodable),
     }
 }
 

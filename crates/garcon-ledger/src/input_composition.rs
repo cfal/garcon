@@ -1,13 +1,18 @@
 use garcon_contract::chat_message_coercion::ChatContentMode;
-use rusqlite::{Connection, Row, params};
-use std::collections::{HashSet, VecDeque};
+use rusqlite::{Connection, params};
+use std::{
+    collections::{HashSet, VecDeque},
+    ops::ControlFlow,
+};
 
 use crate::{
-    codec::decode_stored_ledger_row,
-    connection_entry::ConnectionEntry,
+    codec::{StoredLedgerRow, decode_stored_ledger_row},
+    connection_entry::{ConnectionEntry, LedgerDatabase},
     contracts::{
         LedgerRow, LedgerRowData, RunOutcome, TranscriptViewId, is_presentation_only_provider_row,
     },
+    directories::LedgerFormat,
+    ledger_v4::ViewRows,
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row, run_query},
 };
 
@@ -40,8 +45,12 @@ impl ResendCache {
         }
     }
 
-    pub(crate) fn load(db: &Connection, view: &TranscriptViewId, tip: u64) -> LedgerResult<Self> {
-        let mut window = scan(db, view, Some(tip))?;
+    pub(crate) fn load(
+        database: LedgerDatabase<'_>,
+        view: &TranscriptViewId,
+        tip: u64,
+    ) -> LedgerResult<Self> {
+        let mut window = scan(database, view, Some(tip))?;
         window.through = tip;
         Ok(Self::from_window(view, window))
     }
@@ -193,7 +202,7 @@ fn candidates(
     {
         return Ok((select(rows), None));
     }
-    let mut scanned = scan(&entry.db, view, through)?;
+    let mut scanned = scan(entry.database(), view, through)?;
     if cached_through == tip && scanned.through <= tip {
         let rows = select(&scanned.rows);
         scanned.through = tip;
@@ -204,10 +213,33 @@ fn candidates(
 }
 
 fn scan(
-    db: &Connection,
+    database: LedgerDatabase<'_>,
     view: &TranscriptViewId,
     through: Option<u64>,
 ) -> LedgerResult<ResendWindow> {
+    let mut window = ScanWindow::default();
+    match database.format {
+        LedgerFormat::Legacy => scan_legacy(database.db, view, through, &mut window)?,
+        LedgerFormat::V4 => {
+            if let Some(rows) = ViewRows::open(database.db, view.as_str())? {
+                rows.descending(
+                    through.map_or(u64::MAX, |ordinal| ordinal.saturating_add(1)),
+                    &mut |row| window.visit(row),
+                )?;
+            }
+        }
+    }
+    let mut result = window.0;
+    result.rows.reverse();
+    Ok(result)
+}
+
+fn scan_legacy(
+    db: &Connection,
+    view: &TranscriptViewId,
+    through: Option<u64>,
+    window: &mut ScanWindow,
+) -> LedgerResult<()> {
     let mut statement = db
         .prepare(if through.is_some() {
             "SELECT view_id, ordinal, kind, at, client_message_id, payload_json
@@ -222,27 +254,46 @@ fn scan(
         None => statement.query([view.as_str()]),
     }
     .map_err(as_error)?;
-    let mut result = ResendWindow {
-        floor: 0,
-        through: 0,
-        rows: Vec::new(),
-    };
     while let Some(row) = rows.next().map_err(as_error)? {
+        if window
+            .visit(read_stored_row(row).map_err(as_error)?)?
+            .is_break()
+        {
+            break;
+        }
+    }
+    Ok(())
+}
+
+struct ScanWindow(ResendWindow);
+
+impl Default for ScanWindow {
+    fn default() -> Self {
+        Self(ResendWindow {
+            floor: 0,
+            through: 0,
+            rows: Vec::new(),
+        })
+    }
+}
+
+impl ScanWindow {
+    fn visit(&mut self, stored: StoredLedgerRow) -> LedgerResult<ControlFlow<()>> {
         #[cfg(test)]
         ROWS_VISITED.with(|count| count.set(count.get() + 1));
-        let row = decode_candidate(row)?;
+        let row = decode_stored_ledger_row(&stored)?;
+        let result = &mut self.0;
         result.through = result.through.max(row.ordinal);
         match classify(&row) {
             ResendRow::Input => result.rows.push(row),
             ResendRow::Skip => {}
             ResendRow::Stop => {
                 result.floor = row.ordinal;
-                break;
+                return Ok(ControlFlow::Break(()));
             }
         }
+        Ok(ControlFlow::Continue(()))
     }
-    result.rows.reverse();
-    Ok(result)
 }
 
 #[cfg(test)]
@@ -253,12 +304,6 @@ thread_local! {
 #[cfg(test)]
 pub(crate) fn take_rows_visited() -> usize {
     ROWS_VISITED.with(|count| count.replace(0))
-}
-
-fn decode_candidate(row: &Row<'_>) -> LedgerResult<LedgerRow> {
-    Ok(decode_stored_ledger_row(
-        &read_stored_row(row).map_err(as_error)?,
-    )?)
 }
 
 #[cfg(test)]

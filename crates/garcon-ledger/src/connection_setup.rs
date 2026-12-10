@@ -10,18 +10,17 @@ use garcon_base::{
     log::{Logger, ScopedLogger, create_logger},
     private_file::{self, OwnerOnly},
 };
-use garcon_js::path::native;
 use indexmap::IndexMap;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 
 use crate::{
-    connection_entry::{ConnectionCloseAttempt, ConnectionEntry, ViewRecord},
+    connection_entry::{ConnectionCloseAttempt, ConnectionEntry, LedgerDatabase, ViewRecord},
     contracts::{TranscriptView, TranscriptViewId, TranscriptViewStatus, transcript_view_id},
-    directories::ensure_ledger_chat_directory,
+    directories::{LedgerFormat, chmod, ensure_ledger_chat_directory, resolve_ledger_file},
     errors::LedgerError,
-    file_stat::stat_size_if_exists,
     input_composition::ResendCache,
+    ledger_v4,
     session_query::SESSION_INDEX_SQL,
     sqlite_operations::{
         LedgerResult, SqliteError, as_error, next_ordinal, non_negative_integer, run_query,
@@ -30,7 +29,7 @@ use crate::{
     ticket_outcome_query::TICKET_OUTCOME_INDEX_SQL,
 };
 
-const LEDGER_SCHEMA_VERSION: i64 = 3;
+const LEGACY_LEDGER_SCHEMA_VERSION: i64 = 3;
 static LOGGER: LazyLock<ScopedLogger> = LazyLock::new(|| create_logger("ledger:open"));
 
 const CREATE_SCHEMA_SQL: &str = "
@@ -164,7 +163,7 @@ fn open_connection_with_resend(
         if managed
             && let Some(view) = &entry.current
             && let Ok(cache) = timings.measure("resendTail", || {
-                ResendCache::load(&entry.db, &view.view_id, entry.next_ordinal - 1)
+                ResendCache::load(entry.database(), &view.view_id, entry.next_ordinal - 1)
             })
         {
             *entry.memory.resend.get_mut() = cache;
@@ -186,15 +185,12 @@ fn open_connection_timed(
     observer: &mut impl OpenObserver,
     timings: &mut OpenTimings<'_>,
 ) -> LedgerResult<ConnectionEntry> {
-    let (directory, database_path, existed) = timings.measure("directoryAndMetadata", || {
+    let (directory, file) = timings.measure("directoryAndMetadata", || {
         let directory = ensure_ledger_chat_directory(root_directory, chat_id)?;
-        let database_path = native::join(&[&directory, "ledger.sqlite"]);
-        for suffix in ["", "-wal", "-shm"] {
-            private_file::repair_read_only(format!("{database_path}{suffix}"))?;
-        }
-        let existed = stat_size_if_exists(&database_path)?.unwrap_or(0) > 0;
-        Ok::<_, Box<dyn std::error::Error>>((directory, database_path, existed))
+        let file = resolve_ledger_file(&directory)?;
+        Ok::<_, Box<dyn std::error::Error>>((directory, file))
     })?;
+    let database_path = file.path;
     let db = timings
         .measure("sqliteOpen", || {
             #[cfg(feature = "test-support")]
@@ -211,34 +207,52 @@ fn open_connection_timed(
         crate::storage_gate::track_handle(&mut db);
         db
     };
+    if !file.existed {
+        timings
+            .measure("autoVacuum", || ledger_v4::schema::prepare_new_file(&db))
+            .map_err(as_error)?;
+    }
     configure_connection(&db, synchronous, observer, timings)?;
-    if existed {
-        let version = timings.measure("schema", || check_schema(&db))?;
-        if version < LEDGER_SCHEMA_VERSION {
-            timings.measure("indexMigration", || migrate_schema(&db, version))?;
+    match (file.format, file.existed) {
+        (LedgerFormat::Legacy, _) => {
+            let version = timings.measure("schema", || check_legacy_schema(&db))?;
+            if version < LEGACY_LEDGER_SCHEMA_VERSION {
+                timings.measure("indexMigration", || migrate_schema(&db, version))?;
+            }
         }
-    } else {
-        timings.measure("schema", || create_schema(&db))?;
+        (LedgerFormat::V4, true) => {
+            timings.measure("schema", || ledger_v4::schema::check_schema(&db))?;
+        }
+        (LedgerFormat::V4, false) => {
+            timings.measure("schema", || ledger_v4::schema::create_schema(&db))?;
+        }
     }
     let (views, current) = timings.measure("currentView", || {
         let views = load_views(&db)?;
         let current = validated_current_view(&views)?;
         Ok::<_, Box<dyn std::error::Error>>((views, current))
     })?;
-    timings.measure("stagingCleanup", || {
-        clean_staging_views(&db, views, retained_staging_views)
-    })?;
-    timings.measure("permissions", || OwnerOnly::File.restrict(&database_path))?;
+    if file.format == LedgerFormat::V4 {
+        timings.measure("stagingCleanup", || {
+            clean_staging_views(&db, views, retained_staging_views)
+        })?;
+    }
+    timings.measure("permissions", || chmod(&database_path, 0o600))?;
+    let database = LedgerDatabase {
+        db: &db,
+        format: file.format,
+    };
     let ordinal = match &current {
-        Some(view) => {
-            timings.measure("nextOrdinal", || next_ordinal(&db, view.view_id.as_str()))?
-        }
+        Some(view) => timings.measure("nextOrdinal", || {
+            next_ordinal(database, view.view_id.as_str())
+        })?,
         None => 1,
     };
     Ok(ConnectionEntry {
         chat_id: chat_id.into(),
         directory,
         db,
+        format: file.format,
         current,
         next_ordinal: ordinal,
         memory: Default::default(),
@@ -301,7 +315,7 @@ fn configure_connection(
         .map_err(as_error)
 }
 
-pub fn create_schema(db: &Connection) -> LedgerResult<()> {
+pub fn create_legacy_schema(db: &Connection) -> LedgerResult<()> {
     run_transaction(db, || {
         db.execute_batch(CREATE_SCHEMA_SQL).map_err(as_error)?;
         db.execute_batch(TICKET_OUTCOME_INDEX_SQL)
@@ -312,13 +326,13 @@ pub fn create_schema(db: &Connection) -> LedgerResult<()> {
     })
 }
 
-fn check_schema(db: &Connection) -> LedgerResult<i64> {
+pub(crate) fn check_legacy_schema(db: &Connection) -> LedgerResult<i64> {
     let version = db
         .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
         .optional()
         .map_err(as_error)?
         .unwrap_or(0);
-    if !(1..=LEDGER_SCHEMA_VERSION).contains(&version) {
+    if !(1..=LEGACY_LEDGER_SCHEMA_VERSION).contains(&version) {
         return Err(LedgerError::Schema(format!(
             "Unsupported transcript ledger schema version {version}"
         ))
@@ -453,7 +467,7 @@ pub fn validated_current_view(views: &[ViewRecord]) -> LedgerResult<Option<Trans
 pub fn rehydrate_connection(entry: &mut ConnectionEntry) -> LedgerResult<()> {
     let current = validated_current_view(&load_views(&entry.db)?)?;
     let ordinal = match &current {
-        Some(view) => next_ordinal(&entry.db, view.view_id.as_str())?,
+        Some(view) => next_ordinal(entry.database(), view.view_id.as_str())?,
         None => 1,
     };
     if entry.next_ordinal != ordinal
@@ -475,7 +489,8 @@ pub(crate) fn rehydrate_checked_out_connection(entry: &mut ConnectionEntry) -> L
             .resend
             .get_mut()
             .covers_tip(&view.view_id, entry.next_ordinal - 1)
-        && let Ok(resend) = ResendCache::load(&entry.db, &view.view_id, entry.next_ordinal - 1)
+        && let Ok(resend) =
+            ResendCache::load(entry.database(), &view.view_id, entry.next_ordinal - 1)
     {
         *entry.memory.resend.get_mut() = resend;
     }

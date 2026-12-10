@@ -5,7 +5,6 @@ use crate::{
         LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, TranscriptViewStatus, transcript_view_id,
     },
     errors::{LedgerError, safe_fence_diagnostic},
-    sqlite_operations::read_stored_row,
     store::{
         InitializeViewInput, LedgerPin, StageViewInput, TranscriptLedgerStore,
         TranscriptLedgerStoreOptions,
@@ -69,14 +68,10 @@ fn notices(count: usize, label: &str) -> Vec<LedgerRowDraft> {
 }
 
 fn row_count(root: &Path, view_id: &str) -> i64 {
-    Connection::open(root.join("ledger/ledger.sqlite"))
-        .unwrap()
-        .query_row(
-            "SELECT count(*) FROM transcript_rows WHERE view_id = ?",
-            [view_id],
-            |row| row.get(0),
-        )
-        .unwrap()
+    crate::ledger_v4::test_support::view_row_count(
+        &Connection::open(root.join("ledger/ledger-v4.sqlite")).unwrap(),
+        view_id,
+    )
 }
 
 async fn read_current(root: &Path) -> Value {
@@ -84,25 +79,15 @@ async fn read_current(root: &Path) -> Value {
     let pin = store.pin_chat_for_test("ledger").await.unwrap();
     let view = store.existing_current_view("ledger").unwrap().unwrap();
     let page = store.page("ledger", &view.view_id, 4, None).unwrap();
-    let db = Connection::open(root.join("ledger/ledger.sqlite")).unwrap();
-    let mut statement = db
-        .prepare(
-            "SELECT view_id, ordinal, kind, at, client_message_id, payload_json
-        FROM transcript_rows WHERE view_id = ? ORDER BY ordinal",
-        )
-        .unwrap();
-    let stored = statement
-        .query_map([view.view_id.as_str()], read_stored_row)
-        .unwrap()
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .unwrap();
+    let db = Connection::open(root.join("ledger/ledger-v4.sqlite")).unwrap();
+    let stored = crate::ledger_v4::test_support::stored_rows(&db, view.view_id.as_str());
     drop(pin);
     store.close_for_test().await.unwrap();
     json!({"view": view, "page": page, "stored": stored})
 }
 
 fn view_count(root: &Path) -> i64 {
-    Connection::open(root.join("ledger/ledger.sqlite"))
+    Connection::open(root.join("ledger/ledger-v4.sqlite"))
         .unwrap()
         .query_row("SELECT count(*) FROM transcript_views", [], |row| {
             row.get(0)
@@ -327,7 +312,7 @@ async fn check_failed_promotion() {
         )
         .await
         .unwrap();
-    let db = Connection::open(root.join("ledger/ledger.sqlite")).unwrap();
+    let db = Connection::open(root.join("ledger/ledger-v4.sqlite")).unwrap();
     db.execute_batch(
         "CREATE TRIGGER reject_promotion BEFORE UPDATE OF status ON transcript_views
         WHEN new.view_id = 'staged' AND new.status = 'current'

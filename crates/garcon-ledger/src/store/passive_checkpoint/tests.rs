@@ -57,12 +57,12 @@ async fn warm(
 }
 
 fn db_path(root: &Path, chat: &str) -> PathBuf {
-    root.join(chat).join("ledger.sqlite")
+    root.join(chat).join("ledger-v4.sqlite")
 }
 
 fn snapshot(root: &Path, chat: &str) -> Connection {
     let db = Connection::open(db_path(root, chat)).unwrap();
-    db.execute_batch("BEGIN; SELECT ordinal FROM transcript_rows")
+    db.execute_batch("BEGIN; SELECT id FROM transcript_rows")
         .unwrap();
     db
 }
@@ -583,7 +583,7 @@ async fn warm_appends_survive_concurrent_off_loop_header_reads() {
                             .unwrap();
                             for _ in 0..16 {
                                 db.query_row(
-                                    "SELECT max(ordinal) FROM transcript_rows",
+                                    "SELECT max(id & 4294967295) FROM transcript_rows",
                                     [],
                                     |_| Ok(()),
                                 )

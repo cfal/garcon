@@ -377,7 +377,7 @@ async fn assert_drains_retained_again(opener: &LedgerOpener, first: &[RetainedCo
 }
 
 fn ledger_path(root: &Path, chat_id: &str) -> PathBuf {
-    root.join(chat_id).join("ledger.sqlite")
+    root.join(chat_id).join("ledger-v4.sqlite")
 }
 
 #[cfg(target_os = "linux")]
@@ -1093,6 +1093,10 @@ fn cold_open_inverse_selects_only_the_armed_ledger() {
             );
             let target = store.register_chat_key(CHAT).unwrap();
             let other = store.register_chat_key("other-chat").unwrap();
+            let target_path = Path::new(&directory).join(CHAT).join("ledger-v4.sqlite");
+            let other_path = Path::new(&directory)
+                .join(other.chat_id())
+                .join("ledger-v4.sqlite");
             let kind = InlineIoKind::ColdOpen;
             let mut held = if forced {
                 store.hold_next_io_on_loop_for_test(CHAT, kind)

@@ -1,10 +1,10 @@
-use std::{cell::RefCell, error::Error};
+use std::{cell::RefCell, error::Error, path::PathBuf};
 
 use rusqlite::Connection;
 
 use crate::{
-    blocking_store::LedgerKey, contracts::TranscriptView, input_composition::ResendCache,
-    sqlite_operations::SqliteError,
+    blocking_store::LedgerKey, contracts::TranscriptView, directories::LedgerFormat,
+    input_composition::ResendCache, sqlite_operations::SqliteError,
 };
 
 #[derive(Debug)]
@@ -31,9 +31,29 @@ pub struct ConnectionEntry {
     pub chat_id: String,
     pub directory: String,
     pub db: Connection,
+    pub format: LedgerFormat,
     pub current: Option<TranscriptView>,
     pub next_ordinal: u64,
     pub(crate) memory: Box<ConnectionMemory>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct LedgerDatabase<'a> {
+    pub db: &'a Connection,
+    pub format: LedgerFormat,
+}
+
+impl ConnectionEntry {
+    pub fn database(&self) -> LedgerDatabase<'_> {
+        LedgerDatabase {
+            db: &self.db,
+            format: self.format,
+        }
+    }
+
+    pub fn database_path(&self) -> PathBuf {
+        PathBuf::from(&self.directory).join(self.format.file_name())
+    }
 }
 
 #[derive(Debug, Default)]

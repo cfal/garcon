@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, ops::ControlFlow};
 
 use garcon_js::utf16;
 use rusqlite::{Connection, params};
@@ -9,8 +9,11 @@ use crate::{
         EncodedLedgerDraft, StoredLedgerRow, decode_stored_ledger_row, encode_draft_for_staging,
         materialize_staged_row,
     },
+    connection_entry::LedgerDatabase,
     contracts::{LedgerRow, LedgerRowDraft, TranscriptViewId},
+    directories::LedgerFormat,
     errors::LedgerError,
+    ledger_v4::{NewRow, TailInserter, ViewRows},
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row},
 };
 
@@ -82,63 +85,57 @@ pub fn materialize_rows(
 }
 
 pub fn insert_encoded_rows(
-    db: &Connection,
+    database: LedgerDatabase<'_>,
     view_id: &TranscriptViewId,
     rows: &[EncodedDraft<'_>],
     first_ordinal: u64,
 ) -> LedgerResult<()> {
     insert_rows(
-        db,
+        database,
         view_id,
-        rows.iter()
-            .map(|row| (row.draft.data.kind(), row.draft.at.as_str(), &row.encoded)),
+        rows.iter().map(|row| NewRow {
+            kind: row.draft.data.kind(),
+            at: row.draft.at.as_str(),
+            client_message_id: row.encoded.client_message_id.as_deref(),
+            payload_json: &row.encoded.payload_json,
+            data: &row.draft.data,
+        }),
         first_ordinal,
     )
 }
 
+pub(crate) fn require_writable_format(database: LedgerDatabase<'_>) -> LedgerResult<()> {
+    if database.format == LedgerFormat::Legacy {
+        return Err(LedgerError::Schema("Legacy transcript ledgers are read-only".into()).into());
+    }
+    Ok(())
+}
+
 fn insert_rows<'a>(
-    db: &Connection,
+    database: LedgerDatabase<'_>,
     view_id: &TranscriptViewId,
-    rows: impl ExactSizeIterator<Item = (&'static str, &'a str, &'a EncodedLedgerDraft)>,
+    rows: impl ExactSizeIterator<Item = NewRow<'a>>,
     first_ordinal: u64,
 ) -> LedgerResult<()> {
+    require_writable_format(database)?;
     #[cfg(feature = "test-support")]
     let mut timing = None;
     #[cfg(feature = "test-support")]
     let has_second_row = rows.len() > 1;
-    let mut statement = db
-        .prepare_cached(
-            "
-    INSERT INTO transcript_rows(
-      view_id, ordinal, kind, at, client_message_id, payload_json
-    ) VALUES (?, ?, ?, ?, ?, ?)
-  ",
-        )
-        .map_err(as_error)?;
-    for (index, (kind, at, encoded)) in rows.enumerate() {
-        statement
-            .execute(params![
-                view_id.as_str(),
-                bind_ordinal(first_ordinal + index as u64),
-                kind,
-                at,
-                encoded.client_message_id,
-                encoded.payload_json,
-            ])
-            .map_err(as_error)?;
+    let mut inserter = TailInserter::open(database.db, view_id.as_str())?;
+    for (index, row) in rows.enumerate() {
+        inserter.insert(first_ordinal + index as u64, row)?;
         #[cfg(feature = "test-support")]
         if index == 0 && has_second_row {
-            timing = Some(crate::storage_gate::enter_db_io(
-                crate::storage_gate::IoKind::BulkStage,
-                db,
-            ));
+            timing =
+                crate::storage_gate::enter_io(crate::storage_gate::IoKind::BulkStage, database.db);
         }
     }
     #[cfg(feature = "test-support")]
     if let Some(timing) = timing {
         timing.finish(true);
     }
-    Ok(())
+    inserter.finish()
 }
 
 pub(crate) fn promote_staging_view(
@@ -159,13 +156,13 @@ pub(crate) struct BoundedPage<Row> {
     pub exhausted: bool,
 }
 
-pub(crate) fn read_bounded_page(
-    db: &Connection,
+pub fn read_bounded_page(
+    database: LedgerDatabase<'_>,
     view_id: &TranscriptViewId,
     after_ordinal: u64,
     through_ordinal: u64,
 ) -> LedgerResult<BoundedPage<LedgerRow>> {
-    let page = read_bounded_stored_page(db, view_id, after_ordinal, through_ordinal)?;
+    let page = read_bounded_stored_page(database, view_id, after_ordinal, through_ordinal)?;
     let rows = page
         .rows
         .iter()
@@ -177,12 +174,41 @@ pub(crate) fn read_bounded_page(
     })
 }
 
-pub(crate) fn read_bounded_stored_page(
-    db: &Connection,
+pub fn read_bounded_stored_page(
+    database: LedgerDatabase<'_>,
     view_id: &TranscriptViewId,
     after_ordinal: u64,
     through_ordinal: u64,
 ) -> LedgerResult<BoundedPage<StoredLedgerRow>> {
+    let mut page = BoundedPageBuilder::default();
+    match database.format {
+        LedgerFormat::Legacy => read_legacy_stored_page(
+            database.db,
+            view_id,
+            after_ordinal,
+            through_ordinal,
+            &mut page,
+        )?,
+        LedgerFormat::V4 => {
+            if let Some(view) = ViewRows::open(database.db, view_id.as_str())? {
+                view.ascending(
+                    after_ordinal,
+                    through_ordinal,
+                    &mut |row| Ok(page.push(row)),
+                )?;
+            }
+        }
+    }
+    Ok(page.finish())
+}
+
+fn read_legacy_stored_page(
+    db: &Connection,
+    view_id: &TranscriptViewId,
+    after_ordinal: u64,
+    through_ordinal: u64,
+    page: &mut BoundedPageBuilder,
+) -> LedgerResult<()> {
     let mut statement = db
         .prepare(
             "
@@ -193,8 +219,6 @@ pub(crate) fn read_bounded_stored_page(
   ",
         )
         .map_err(as_error)?;
-    let mut rows = Vec::new();
-    let mut units = 0;
     let selected = statement
         .query_map(
             params![
@@ -206,20 +230,46 @@ pub(crate) fn read_bounded_stored_page(
         )
         .map_err(as_error)?;
     for row in selected {
-        let row = row.map_err(as_error)?;
-        units += utf16::len(&row.payload_json);
-        rows.push(row);
-        if rows.len() >= BULK_READ_ROWS || units >= BULK_READ_BYTES {
-            return Ok(BoundedPage {
-                rows,
-                exhausted: false,
-            });
+        if page.push(row.map_err(as_error)?).is_break() {
+            break;
         }
     }
-    Ok(BoundedPage {
-        rows,
-        exhausted: true,
-    })
+    Ok(())
+}
+
+struct BoundedPageBuilder {
+    rows: Vec<StoredLedgerRow>,
+    units: usize,
+    exhausted: bool,
+}
+
+impl Default for BoundedPageBuilder {
+    fn default() -> Self {
+        Self {
+            rows: Vec::new(),
+            units: 0,
+            exhausted: true,
+        }
+    }
+}
+
+impl BoundedPageBuilder {
+    fn push(&mut self, row: StoredLedgerRow) -> ControlFlow<()> {
+        self.units += utf16::len(&row.payload_json);
+        self.rows.push(row);
+        if self.rows.len() >= BULK_READ_ROWS || self.units >= BULK_READ_BYTES {
+            self.exhausted = false;
+            return ControlFlow::Break(());
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn finish(self) -> BoundedPage<StoredLedgerRow> {
+        BoundedPage {
+            rows: self.rows,
+            exhausted: self.exhausted,
+        }
+    }
 }
 
 #[cfg(test)]

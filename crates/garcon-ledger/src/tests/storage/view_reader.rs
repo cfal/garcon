@@ -10,10 +10,11 @@ use crate::{
         LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, RunOrigin, RunOutcome, TranscriptView,
         transcript_view_id,
     },
+    directories::LEGACY_LEDGER_FILENAME,
     errors::LedgerError,
+    ledger_v4::queries::TICKET_OUTCOME_LOOKUP_SQL,
     sqlite_operations::LedgerResult,
     store::{StageViewInput, TranscriptLedgerStore, TranscriptReadSignal},
-    ticket_outcome_query::TICKET_OUTCOME_QUERY_SQL,
     view_reader::{
         TranscriptHistoryUnavailableError, TranscriptViewAdoption, TranscriptViewReader,
     },
@@ -33,7 +34,10 @@ use rusqlite::Connection;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
-use super::bulk_views::{initialize, notice, store};
+use super::{
+    bulk_views::{initialize, notice, store},
+    legacy_fixture::{probe_pin, write_legacy_ledger},
+};
 
 const AT: &str = "2026-11-28T09:00:00.000Z";
 const CHAT_ID: &str = "1795856400000000";
@@ -146,10 +150,11 @@ async fn replay_rejects_a_missing_page_below_the_committed_watermark() {
             let _pin =
                 initialize(&store, CHAT_ID, VIEW, &[notice("first"), notice("second")]).await;
             let view = transcript_view_id(VIEW).unwrap();
-            let db = Connection::open(root.path().join(CHAT_ID).join("ledger.sqlite")).unwrap();
+            let db = Connection::open(root.path().join(CHAT_ID).join("ledger-v4.sqlite")).unwrap();
             assert_eq!(
                 db.execute(
-                    "DELETE FROM transcript_rows WHERE view_id = ? AND ordinal = 2",
+                    "DELETE FROM transcript_rows
+                     WHERE id = (SELECT (view_seq << 32) | 2 FROM transcript_views WHERE view_id = ?)",
                     [VIEW],
                 )
                 .unwrap(),
@@ -409,7 +414,7 @@ async fn tlv5_l11_01_view_reader_unit_01_presents_fenced_reads_as_non_retryable_
             let store = store(root.path());
             let _pin = initialize(&store, CHAT_ID, VIEW, &[notice("synthetic")]).await;
             let reader = reader(&store);
-            let db = Connection::open(root.path().join(CHAT_ID).join("ledger.sqlite")).unwrap();
+            let db = Connection::open(root.path().join(CHAT_ID).join("ledger-v4.sqlite")).unwrap();
             db.execute("UPDATE transcript_rows SET payload_json = '{}'", [])
                 .unwrap();
             let error = reader
@@ -648,16 +653,13 @@ async fn migrates_schema_v1_transactionally_on_lazy_open_without_rewriting_row_a
         .run_until(async {
     let root = tempfile::tempdir().unwrap();
     let store = store(root.path());
-    let _pin = initialize(&store, CHAT_ID, VIEW, &[ticket_outcome(VIEW, 1)]).await;
-    let original = store.current_rows(CHAT_ID).unwrap();
-    let database = root.path().join(CHAT_ID).join("ledger.sqlite");
-    drop(_pin);
-    store.close_chat_for_test(CHAT_ID).await.unwrap();
-    let db = Connection::open(&database).unwrap();
+    let db = write_legacy_ledger(root.path(), CHAT_ID, VIEW, &[ticket_outcome(VIEW, 1)]);
     db.execute_batch(
         "DROP INDEX transcript_ticket_outcome_correlation; DROP INDEX transcript_session_rows; PRAGMA user_version = 1",
     ).unwrap();
     db.close().unwrap();
+    let database = root.path().join(CHAT_ID).join(LEGACY_LEDGER_FILENAME);
+    let mut original = None;
 
     let source = TicketSource {
         chat_id: CHAT_ID.into(),
@@ -666,14 +668,17 @@ async fn migrates_schema_v1_transactionally_on_lazy_open_without_rewriting_row_a
     };
     let reader = reader(&store);
     for _ in 0..2 {
-        let pin = store.pin_chat_for_test(CHAT_ID).await.unwrap();
+        let pin = probe_pin(&store, CHAT_ID).await;
         assert_eq!(
             reader.resolve_ticket_source(&source, None).unwrap(),
             TicketSourceResolution::Found {
                 target: source.clone()
             }
         );
-        assert_eq!(store.current_rows(CHAT_ID).unwrap(), original);
+        let rows = store.current_rows(CHAT_ID).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].ordinal, 1);
+        assert_eq!(original.get_or_insert_with(|| rows.clone()), &rows);
         drop(pin);
         store.close_chat_for_test(CHAT_ID).await.unwrap();
         let migrated = Connection::open(&database).unwrap();
@@ -739,23 +744,19 @@ async fn finds_only_exact_correlation_deterministically_without_scanning_or_chan
             );
             assert_eq!(store.current_rows(CHAT_ID).unwrap(), before);
 
-            let db = Connection::open(root.path().join(CHAT_ID).join("ledger.sqlite")).unwrap();
+            let db = Connection::open(root.path().join(CHAT_ID).join("ledger-v4.sqlite")).unwrap();
             let mut explain = db
-                .prepare(&format!("EXPLAIN QUERY PLAN {TICKET_OUTCOME_QUERY_SQL}"))
+                .prepare(&format!("EXPLAIN QUERY PLAN {TICKET_OUTCOME_LOOKUP_SQL}"))
                 .unwrap();
             let plan: Vec<String> = explain
-                .query_map(rusqlite::params![VIEW, VIEW, 1], |row| row.get(3))
+                .query_map(rusqlite::params![1, VIEW, 1], |row| row.get(3))
                 .unwrap()
                 .collect::<Result<_, _>>()
                 .unwrap();
-            assert!(plan.iter().any(|detail| detail.starts_with(
-                "SEARCH transcript_rows USING INDEX transcript_ticket_outcome_correlation"
-            )));
-            assert!(
-                !plan
-                    .iter()
-                    .any(|detail| detail.starts_with("SCAN transcript_rows"))
-            );
+            assert!(plan.iter().any(|detail| {
+                detail.starts_with("SEARCH transcript_ticket_outcomes USING PRIMARY KEY")
+            }));
+            assert!(!plan.iter().any(|detail| detail.starts_with("SCAN")));
         })
         .await;
 }
@@ -798,7 +799,7 @@ async fn absent_ledgers_are_not_created_cancellation_propagates_corruption_is_no
 
             drop(initialize(&store, CHAT_ID, VIEW, &[]).await);
             store.close_chat_for_test(CHAT_ID).await.unwrap();
-            let db = Connection::open(root.path().join(CHAT_ID).join("ledger.sqlite")).unwrap();
+            let db = Connection::open(root.path().join(CHAT_ID).join("ledger-v4.sqlite")).unwrap();
             db.execute_batch("PRAGMA user_version = 999").unwrap();
             db.close().unwrap();
             let key = store.capture_chat_key(CHAT_ID).unwrap();

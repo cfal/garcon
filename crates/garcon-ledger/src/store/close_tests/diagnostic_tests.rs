@@ -116,17 +116,11 @@ async fn managed_probes(root: &Path) {
         )
         .await
         .unwrap();
-    let db = Connection::open(root.join("discard/ledger.sqlite")).unwrap();
+    let db = Connection::open(root.join("discard/ledger-v4.sqlite")).unwrap();
     db.execute_batch(&format!("CREATE TRIGGER refuse_discard BEFORE DELETE ON transcript_rows BEGIN SELECT RAISE(ABORT, '{STAGING_CAUSE}'); END;")).unwrap();
     drop(staged);
     settle_lifecycle(&store).await;
-    let rows: i64 = db
-        .query_row(
-            "SELECT count(*) FROM transcript_rows WHERE view_id = 'discard-staging'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
+    let rows = crate::ledger_v4::test_support::view_row_count(&db, "discard-staging");
     assert_eq!(rows, 1);
     db.execute_batch("DROP TRIGGER refuse_discard").unwrap();
     drop(db);

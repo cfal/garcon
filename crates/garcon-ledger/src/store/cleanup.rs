@@ -370,7 +370,7 @@ mod tests {
         fs::write(root.path().join("file"), "old").unwrap();
         let directory = root.path().join("directory");
         fs::create_dir(&directory).unwrap();
-        fs::write(directory.join("ledger.sqlite"), "old").unwrap();
+        fs::write(directory.join("ledger-v4.sqlite"), "old").unwrap();
         sweep_trash(root.path());
         assert!(!root.path().exists());
     }

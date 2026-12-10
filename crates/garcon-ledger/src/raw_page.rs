@@ -1,17 +1,68 @@
+use std::ops::ControlFlow;
+
 use rusqlite::{Connection, params};
 
 use crate::{
-    codec::decode_stored_ledger_row,
+    codec::{StoredLedgerRow, decode_stored_ledger_row},
+    connection_entry::LedgerDatabase,
     contracts::{TranscriptPage, TranscriptViewId},
+    directories::LedgerFormat,
+    ledger_v4::ViewRows,
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row},
 };
 
-pub(crate) fn read_raw_page(
-    db: &Connection,
+pub fn read_raw_page(
+    database: LedgerDatabase<'_>,
     view_id: &TranscriptViewId,
     limit: u64,
     before: Option<u64>,
 ) -> LedgerResult<TranscriptPage> {
+    let stored = match database.format {
+        LedgerFormat::Legacy => read_legacy_page(database.db, view_id, limit, before)?,
+        LedgerFormat::V4 => read_v4_page(database.db, view_id, limit, before)?,
+    };
+    let mut rows = stored
+        .iter()
+        .map(decode_stored_ledger_row)
+        .collect::<Result<Vec<_>, _>>()?;
+    rows.reverse();
+    let next_before = rows
+        .first()
+        .map(|row| row.ordinal)
+        .filter(|&ordinal| ordinal > 1);
+    Ok(TranscriptPage {
+        view_id: view_id.clone(),
+        rows,
+        next_before,
+    })
+}
+
+fn read_v4_page(
+    db: &Connection,
+    view_id: &TranscriptViewId,
+    limit: u64,
+    before: Option<u64>,
+) -> LedgerResult<Vec<StoredLedgerRow>> {
+    let mut stored = Vec::new();
+    if let Some(view) = ViewRows::open(db, view_id.as_str())? {
+        view.descending(before.unwrap_or(u64::MAX), &mut |row| {
+            stored.push(row);
+            Ok(if stored.len() as u64 >= limit {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            })
+        })?;
+    }
+    Ok(stored)
+}
+
+fn read_legacy_page(
+    db: &Connection,
+    view_id: &TranscriptViewId,
+    limit: u64,
+    before: Option<u64>,
+) -> LedgerResult<Vec<StoredLedgerRow>> {
     let stored = if let Some(before) = before {
         db.prepare_cached(
             "
@@ -48,18 +99,5 @@ pub(crate) fn read_raw_page(
         .collect::<rusqlite::Result<Vec<_>>>()
     }
     .map_err(as_error)?;
-    let mut rows = stored
-        .iter()
-        .map(decode_stored_ledger_row)
-        .collect::<Result<Vec<_>, _>>()?;
-    rows.reverse();
-    let next_before = rows
-        .first()
-        .map(|row| row.ordinal)
-        .filter(|&ordinal| ordinal > 1);
-    Ok(TranscriptPage {
-        view_id: view_id.clone(),
-        rows,
-        next_before,
-    })
+    Ok(stored)
 }

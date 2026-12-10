@@ -18,6 +18,8 @@ mod garcon_command_request;
 pub mod imported_drafts;
 mod input_composition;
 pub mod input_submission;
+pub mod ledger_v4;
+pub mod legacy_reader;
 mod native_activity_query;
 pub mod native_history_seed;
 mod off_loop_connection;

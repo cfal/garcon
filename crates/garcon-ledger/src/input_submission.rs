@@ -1,10 +1,13 @@
 use garcon_contract::{agent_execution::AgentAttachment, chat_types::UserMessage};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{OptionalExtension, params};
 
 use crate::{
     codec::{decode_stored_ledger_row, submission_fingerprint},
+    connection_entry::LedgerDatabase,
     contracts::{LedgerRow, LedgerRowData, LedgerUserInputDetail, TranscriptViewId},
+    directories::LedgerFormat,
     errors::LedgerError,
+    ledger_v4::{lookup_row, submission_ordinal},
     sqlite_operations::{LedgerResult, read_stored_row, run_query},
 };
 
@@ -25,11 +28,18 @@ pub fn input_detail(
 }
 
 pub fn read_submission(
-    db: &Connection,
+    database: LedgerDatabase<'_>,
     view_id: &TranscriptViewId,
     client_message_id: &str,
 ) -> LedgerResult<Option<LedgerRow>> {
-    run_query(db, |db| -> LedgerResult<_> {
+    let db = database.db;
+    run_query(|| -> LedgerResult<_> {
+        if database.format == LedgerFormat::V4 {
+            let stored = lookup_row(db, view_id.as_str(), |seq| {
+                submission_ordinal(db, seq, client_message_id)
+            })?;
+            return Ok(stored.as_ref().map(decode_stored_ledger_row).transpose()?);
+        }
         let stored = db
             .prepare_cached(
                 "
@@ -48,7 +58,7 @@ pub fn read_submission(
 }
 
 pub fn matching_input_submission(
-    db: &Connection,
+    database: LedgerDatabase<'_>,
     view_id: &TranscriptViewId,
     detail: &LedgerUserInputDetail,
 ) -> LedgerResult<Option<LedgerRow>> {
@@ -59,7 +69,7 @@ pub fn matching_input_submission(
     else {
         return Ok(None);
     };
-    let Some(existing) = read_submission(db, view_id, id)? else {
+    let Some(existing) = read_submission(database, view_id, id)? else {
         return Ok(None);
     };
     if let LedgerRowData::UserInput {

@@ -1,13 +1,17 @@
 use std::collections::HashSet;
 
-use rusqlite::{Connection, params};
+use rusqlite::params;
 
 use crate::{
+    blocks::BlockEncoder,
     codec::{EncodedLedgerDraft, materialize_staged_row},
+    connection_entry::LedgerDatabase,
     connection_setup::view_record,
     contracts::{LedgerRow, LedgerRowDraft, TranscriptViewId},
+    directories::LedgerFormat,
     errors::LedgerError,
     input_composition::ResendCache,
+    ledger_v4::{NewRow, delete_view_storage_batch, require_view_seq, seal_complete_blocks},
     sqlite_operations::{LedgerResult, as_error, run_transaction},
 };
 
@@ -68,22 +72,38 @@ impl Batch {
 
     pub(crate) fn insert(
         self,
-        db: &Connection,
+        database: LedgerDatabase<'_>,
         view: &TranscriptViewId,
         mut resend: ResendCache,
     ) -> LedgerResult<(ResendCache, Option<usize>)> {
+        let db = database.db;
         if view_record(db, view, "staging")?.is_none() {
             return Err(LedgerError::Schema("Transcript staging view was discarded".into()).into());
         }
+        let mut encoder = BlockEncoder::new()?;
         run_transaction(db, || {
             insert_rows(
-                db,
+                database,
                 view,
                 self.rows
                     .iter()
-                    .map(|row| (row.kind, row.at.as_str(), &row.encoded)),
+                    .zip(&self.materialized)
+                    .map(|(row, materialized)| NewRow {
+                        kind: row.kind,
+                        at: row.at.as_str(),
+                        client_message_id: row.encoded.client_message_id.as_deref(),
+                        payload_json: &row.encoded.payload_json,
+                        data: &materialized.data,
+                    }),
                 self.first_ordinal,
-            )
+            )?;
+            seal_complete_blocks(
+                db,
+                require_view_seq(db, view.as_str())?,
+                &mut encoder,
+                usize::MAX,
+            )?;
+            Ok(())
         })?;
         resend.record(view, &self.materialized);
         Ok((
@@ -99,11 +119,24 @@ impl Batch {
 }
 
 pub(crate) fn delete_staging_batch(
-    db: &Connection,
+    database: LedgerDatabase<'_>,
     view: &TranscriptViewId,
 ) -> LedgerResult<(bool, Option<usize>)> {
+    let db = database.db;
     if view_record(db, view, "staging")?.is_none() {
         return Ok((true, None));
+    }
+    if database.format == LedgerFormat::V4 {
+        return run_transaction(db, || {
+            if !delete_view_storage_batch(db, require_view_seq(db, view.as_str())?)? {
+                return Ok((false, Some(0)));
+            }
+            db.prepare_cached(
+                "DELETE FROM transcript_views WHERE status = 'staging' AND view_id = ?",
+            )?
+            .execute([view.as_str()])?;
+            Ok((true, Some(0)))
+        });
     }
     run_transaction(db, || {
         let deleted = db

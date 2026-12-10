@@ -304,7 +304,7 @@ mod tests {
         tokio::task::LocalSet::new()
             .run_until(async {
                 let (root, store, key, pin) = pinned_shutdown_writer().await;
-                let wal = root.path().join("shutdown/ledger.sqlite-wal");
+                let wal = root.path().join("shutdown/ledger-v4.sqlite-wal");
                 assert!(wal.is_file());
                 let ticket = store
                     .reserve_staging_checkout(&key, &pin)
@@ -504,7 +504,7 @@ mod tests {
                         .unwrap()
                         .unwrap();
                     let db = rusqlite::Connection::open_with_flags(
-                        root.path().join(chat).join("ledger.sqlite"),
+                        root.path().join(chat).join("ledger-v4.sqlite"),
                         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
                     )
                     .unwrap();

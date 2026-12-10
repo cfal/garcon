@@ -290,7 +290,7 @@ impl TranscriptLedgerStore {
             memory.bytes_since_checkpoint = 0;
             return Some(DueCheckpoint {
                 key: key.clone(),
-                path: Path::new(&entry.directory).join("ledger.sqlite"),
+                path: entry.database_path(),
             });
         }
         None

@@ -6,6 +6,9 @@ use rusqlite::{Connection, Row, ffi};
 
 use crate::{
     codec::StoredLedgerRow,
+    connection_entry::LedgerDatabase,
+    directories::LedgerFormat,
+    ledger_v4::ViewRows,
     write_timings::{LedgerWriteTimings, WritePhase},
 };
 
@@ -23,18 +26,27 @@ pub fn bind_ordinal(ordinal: u64) -> rusqlite::types::Value {
     }
 }
 
-pub fn next_ordinal(db: &Connection, view_id: &str) -> LedgerResult<u64> {
-    run_query(db, |db| {
-        db.prepare_cached(
-            "
+pub fn next_ordinal(database: LedgerDatabase<'_>, view_id: &str) -> LedgerResult<u64> {
+    if database.format == LedgerFormat::V4 {
+        let last = match ViewRows::open(database.db, view_id)? {
+            Some(rows) => rows.last_ordinal()?,
+            None => 0,
+        };
+        return Ok(last + 1);
+    }
+    run_query(|| {
+        database
+            .db
+            .prepare_cached(
+                "
       SELECT max(ordinal) AS maximum FROM transcript_rows WHERE view_id = ?
     ",
-        )?
-        .query_row([view_id], |row| {
-            row.get::<_, Option<i64>>(0)?
-                .map(|value| non_negative_integer(value, 0))
-                .transpose()
-        })
+            )?
+            .query_row([view_id], |row| {
+                row.get::<_, Option<i64>>(0)?
+                    .map(|value| non_negative_integer(value, 0))
+                    .transpose()
+            })
     })
     .map(|maximum| maximum.unwrap_or(0) + 1)
 }

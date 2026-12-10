@@ -130,7 +130,7 @@ async fn one_writer_survives_idle_pressure_and_preserves_the_full_mirror_after_r
         );
         drop(store.pin_installed(&active).unwrap());
         let fresh = rusqlite::Connection::open_with_flags(
-            root.join("active/ledger.sqlite"),
+            root.join("active/ledger-v4.sqlite"),
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
         )
         .unwrap();
@@ -302,7 +302,7 @@ async fn delete_ticket_holds_absence_until_the_rename_and_never_retargets_waiter
             error(store.register_chat_key("target")).downcast_ref(),
             Some(&Admission::Retired)
         );
-        assert!(root.join("target/ledger.sqlite").exists());
+        assert!(root.join("target/ledger-v4.sqlite").exists());
         std::fs::rename(root.join("target"), root.join("retired")).unwrap();
         store.finish_delete(ticket, Ok(())).unwrap();
         let next = store.register_chat_key("target").unwrap();
@@ -362,7 +362,7 @@ async fn failed_physical_close_retains_the_writer_through_delete_retry() {
             error(store.ensure_open_pinned(&key).await).downcast_ref(),
             Some(&Admission::Retired)
         );
-        assert!(root.join("held/ledger.sqlite").exists());
+        assert!(root.join("held/ledger-v4.sqlite").exists());
         drop(statement);
         let retry = store.begin_checkout(&key, CheckoutReason::Delete).unwrap();
         store.wait_checkout(&retry).await.unwrap();

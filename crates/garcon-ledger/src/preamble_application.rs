@@ -3,14 +3,17 @@ use garcon_contract::{
     preambles::{PendingPreambleBoundary, Preamble, render_preamble_content},
     template_tokens::runtime_template_values,
 };
-use garcon_js::{InvalidTimeValue, parse_iso_timestamp};
-use rusqlite::{Connection, OptionalExtension, params};
+use garcon_js::{InvalidTimeValue, date_parse::date_parse};
+use rusqlite::{OptionalExtension, params};
 
 use crate::{
+    connection_entry::LedgerDatabase,
     contracts::{
         LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, LedgerUserInputDetail, TranscriptViewId,
     },
+    directories::LedgerFormat,
     errors::LedgerCodecError,
+    ledger_v4::{has_preamble_boundary, preamble_boundary_key, view_seq},
     sqlite_operations::{LedgerResult, as_error, bind_ordinal},
 };
 
@@ -21,27 +24,23 @@ pub(crate) struct PreparedPreambleInput {
     pub provider_prefix: String,
 }
 
-pub(crate) fn has_preamble_boundary_proof(
-    db: &Connection,
+pub fn has_preamble_boundary_proof(
+    database: LedgerDatabase<'_>,
     view_id: &TranscriptViewId,
     boundary: &PendingPreambleBoundary,
 ) -> LedgerResult<bool> {
-    let (kind, epoch) = match boundary {
-        PendingPreambleBoundary::NewChat { ownership_epoch } => ("new-chat", ownership_epoch),
-        PendingPreambleBoundary::Fork { ownership_epoch } => ("fork", ownership_epoch),
-        PendingPreambleBoundary::Continuation { ownership_epoch } => {
-            ("continuation", ownership_epoch)
-        }
-        PendingPreambleBoundary::AgentSwitch { ownership_epoch } => {
-            ("agent-switch", ownership_epoch)
-        }
-        PendingPreambleBoundary::SelectionChange {
-            ownership_epoch,
-            selection_revision,
-        } => {
-            let found = db
-                .prepare_cached(
-                    "
+    let db = database.db;
+    let key = preamble_boundary_key(boundary);
+    if database.format == LedgerFormat::V4 {
+        return match view_seq(db, view_id.as_str())? {
+            Some(seq) => has_preamble_boundary(db, seq, key),
+            None => Ok(false),
+        };
+    }
+    if let Some(selection_revision) = key.selection_revision {
+        let found = db
+            .prepare_cached(
+                "
       SELECT 1 AS found
       FROM transcript_rows
       WHERE view_id = ? AND kind = 'user-input'
@@ -50,22 +49,21 @@ pub(crate) fn has_preamble_boundary_proof(
         AND json_extract(payload_json, '$.value.preambleBoundary.selectionRevision') = ?
       LIMIT 1
     ",
-                )
-                .map_err(as_error)?
-                .query_row(
-                    params![
-                        view_id.as_str(),
-                        "selection-change",
-                        ownership_epoch,
-                        bind_ordinal(*selection_revision)
-                    ],
-                    |row| row.get::<_, i64>(0),
-                )
-                .optional()
-                .map_err(as_error)?;
-            return Ok(found.is_some());
-        }
-    };
+            )
+            .map_err(as_error)?
+            .query_row(
+                params![
+                    view_id.as_str(),
+                    key.kind,
+                    key.ownership_epoch,
+                    bind_ordinal(selection_revision)
+                ],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(as_error)?;
+        return Ok(found.is_some());
+    }
     let found = db
         .prepare_cached(
             "
@@ -78,9 +76,10 @@ pub(crate) fn has_preamble_boundary_proof(
   ",
         )
         .map_err(as_error)?
-        .query_row(params![view_id.as_str(), kind, epoch], |row| {
-            row.get::<_, i64>(0)
-        })
+        .query_row(
+            params![view_id.as_str(), key.kind, key.ownership_epoch],
+            |row| row.get::<_, i64>(0),
+        )
         .optional()
         .map_err(as_error)?;
     Ok(found.is_some())

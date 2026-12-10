@@ -264,14 +264,10 @@ mod tests {
                 ));
                 assert!(futures::poll!(staging.as_mut()).is_pending());
                 let committed = || -> i64 {
-                    Connection::open(workspace.path().join("chat/ledger.sqlite"))
-                        .unwrap()
-                        .query_row(
-                            "SELECT count(*) FROM transcript_rows WHERE view_id = 'staging'",
-                            [],
-                            |row| row.get(0),
-                        )
-                        .unwrap()
+                    crate::ledger_v4::test_support::view_row_count(
+                        &Connection::open(workspace.path().join("chat/ledger-v4.sqlite")).unwrap(),
+                        "staging",
+                    )
                 };
                 let pin = store.pin_chat_for_test("chat").await.unwrap();
                 assert_eq!(committed(), 2);

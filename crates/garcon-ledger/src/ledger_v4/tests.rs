@@ -1,0 +1,679 @@
+use std::ops::ControlFlow;
+
+use garcon_contract::{
+    chat_types::{UserMessage, parse_chat_message},
+    preambles::PendingPreambleBoundary,
+    transcript_anchor_page::TranscriptAnchorDirection,
+};
+use garcon_interface::producer::AgentEstablishedSession;
+use rusqlite::{Connection, params};
+use serde_json::{Value, json};
+
+use super::*;
+use crate::{
+    anchor_page::{AnchorScanInput, AnchorScanProgress, read_anchor_batch},
+    blocks::BlockEncoder,
+    codec::StoredLedgerRow,
+    connection_entry::LedgerDatabase,
+    connection_setup::create_legacy_schema,
+    contracts::{
+        LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, RunOrigin, RunOutcome, TranscriptView,
+        TranscriptViewId, TranscriptViewStatus, transcript_view_id,
+    },
+    directories::LedgerFormat,
+    input_composition::ResendCache,
+    input_submission::{input_detail, read_submission},
+    native_activity_query::read_provider_activity_watermark,
+    preamble_application::has_preamble_boundary_proof,
+    projection::read_preview_edges,
+    raw_page::read_raw_page,
+    session_query::find_current_session,
+    sqlite_operations::{bind_ordinal, next_ordinal, run_transaction},
+    staging_views::{BoundedPage, encode_drafts, insert_encoded_rows, read_bounded_stored_page},
+    ticket_outcome_query::find_ticket_outcome_ordinal,
+};
+
+const AT: &str = "2026-12-01T00:00:00.000Z";
+const VIEW: &str = "parity-view";
+
+fn view_id() -> TranscriptViewId {
+    transcript_view_id(VIEW).unwrap()
+}
+
+fn notice(detail: Value) -> LedgerRowDraft {
+    LedgerRowDraft {
+        at: AT.into(),
+        provider_meta: None,
+        data: LedgerRowData::Notice {
+            message: "synthetic".into(),
+            detail: LedgerNoticeDetail::Other(detail.into()),
+        },
+    }
+}
+
+fn provider(message: Value) -> LedgerRowDraft {
+    LedgerRowDraft {
+        at: AT.into(),
+        provider_meta: Some(json!({"synthetic": 1e21}).into()),
+        data: LedgerRowData::ProviderRow {
+            message: parse_chat_message(&message).unwrap().unwrap(),
+        },
+    }
+}
+
+fn assistant(content: &str) -> LedgerRowDraft {
+    provider(json!({"type": "assistant-message", "timestamp": AT, "content": content}))
+}
+
+fn session(id: &str) -> LedgerRowDraft {
+    LedgerRowDraft {
+        at: AT.into(),
+        provider_meta: None,
+        data: LedgerRowData::Session {
+            detail: AgentEstablishedSession {
+                agent_session_id: id.into(),
+                native_session: None,
+                native_seed_receipt: None,
+            },
+        },
+    }
+}
+
+fn ended(outcome: RunOutcome, origin: RunOrigin) -> LedgerRowDraft {
+    LedgerRowDraft {
+        at: AT.into(),
+        provider_meta: None,
+        data: LedgerRowData::RunEnded {
+            outcome,
+            origin,
+            error: None,
+        },
+    }
+}
+
+fn input(
+    client_message_id: Option<&str>,
+    boundary: Option<PendingPreambleBoundary>,
+) -> LedgerRowDraft {
+    let mut detail = input_detail(
+        UserMessage {
+            timestamp: AT.into(),
+            content: "synthetic \u{1f642} input".into(),
+            images: None,
+            metadata: None,
+            presentation: None,
+        },
+        Vec::new(),
+        client_message_id.map(str::to_owned),
+        false,
+    );
+    detail.preamble_boundary = boundary;
+    LedgerRowDraft {
+        at: AT.into(),
+        provider_meta: None,
+        data: LedgerRowData::UserInput { detail },
+    }
+}
+
+fn epoch(kind: &str, ownership_epoch: &str) -> PendingPreambleBoundary {
+    let ownership_epoch = ownership_epoch.to_owned();
+    match kind {
+        "new-chat" => PendingPreambleBoundary::NewChat { ownership_epoch },
+        "fork" => PendingPreambleBoundary::Fork { ownership_epoch },
+        "continuation" => PendingPreambleBoundary::Continuation { ownership_epoch },
+        _ => PendingPreambleBoundary::AgentSwitch { ownership_epoch },
+    }
+}
+
+fn selection(ownership_epoch: &str, selection_revision: u64) -> PendingPreambleBoundary {
+    PendingPreambleBoundary::SelectionChange {
+        ownership_epoch: ownership_epoch.into(),
+        selection_revision,
+    }
+}
+
+fn ticket(request_view_id: &str, request_ordinal: Value) -> LedgerRowDraft {
+    notice(json!({
+        "type": "ticket-command-outcome", "command": "create", "ref": "synthetic", "status": "ok",
+        "ticketId": "G-1", "revision": 1, "requestViewId": request_view_id,
+        "requestOrdinal": request_ordinal,
+    }))
+}
+
+fn transcript() -> Vec<LedgerRowDraft> {
+    let mut rows = vec![
+        notice(json!({"type": "chat-id-request"})),
+        session("first"),
+        input(Some("c1"), Some(epoch("new-chat", "e1"))),
+        assistant("reply"),
+        ended(RunOutcome::Finished, RunOrigin::Provider),
+        ticket(VIEW, json!(3)),
+        ticket("other-view", json!(3)),
+        ticket(VIEW, json!(3)),
+        input(Some("c2"), Some(selection("e1", 4))),
+        provider(json!({"type": "user-message", "timestamp": AT, "content": "native"})),
+        ended(RunOutcome::Interrupted, RunOrigin::Core),
+        session("second"),
+        notice(json!({"type": "agent-start-outcome", "nativeResultInput": true})),
+        input(None, None),
+        ended(RunOutcome::Failed, RunOrigin::Provider),
+        notice(json!({"type": "chat-id-discovery-failure", "reason": "disabled"})),
+        notice(json!({})),
+        ticket(VIEW, json!(9.5)),
+        input(Some("c3"), Some(epoch("fork", "e2"))),
+        input(Some("c4"), Some(selection("e2", 7))),
+    ];
+    for index in 0..150 {
+        rows.push(assistant(&"\u{754c}x".repeat(index * 97 % 1500)));
+    }
+    rows.push(assistant(&"y".repeat(700 * 1024)));
+    rows.push(input(Some("c5"), Some(epoch("agent-switch", "e3"))));
+    for index in 0..70 {
+        rows.push(assistant(&format!("tail {index}")));
+    }
+    rows.push(ended(RunOutcome::Finished, RunOrigin::Core));
+    rows.push(notice(json!({"type": "garcon-command-rejection-input"})));
+    rows
+}
+
+fn legacy_ledger(rows: &[LedgerRowDraft]) -> Connection {
+    let db = Connection::open_in_memory().unwrap();
+    create_legacy_schema(&db).unwrap();
+    db.execute(
+        "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+         VALUES (?, 'current', ?, 1)",
+        params![VIEW, AT],
+    )
+    .unwrap();
+    for (index, row) in encode_drafts(rows).unwrap().iter().enumerate() {
+        db.execute(
+            "INSERT INTO transcript_rows(view_id, ordinal, kind, at, client_message_id, payload_json)
+             VALUES (?, ?, ?, ?, ?, ?)",
+            params![
+                VIEW,
+                bind_ordinal(index as u64 + 1),
+                row.draft.data.kind(),
+                row.draft.at,
+                row.encoded.client_message_id,
+                row.encoded.payload_json,
+            ],
+        )
+        .unwrap();
+    }
+    db
+}
+
+fn v4_ledger() -> Connection {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("PRAGMA foreign_keys = ON").unwrap();
+    schema::create_schema(&db).unwrap();
+    db.execute(
+        "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+         VALUES (?, 'current', ?, 1)",
+        params![VIEW, AT],
+    )
+    .unwrap();
+    db
+}
+
+fn append(db: &Connection, rows: &[LedgerRowDraft], first_ordinal: u64) {
+    let encoded = encode_drafts(rows).unwrap();
+    run_transaction(db, || {
+        insert_encoded_rows(v4(db), &view_id(), &encoded, first_ordinal)
+    })
+    .unwrap();
+}
+
+fn seal(db: &Connection) -> usize {
+    run_transaction(db, || {
+        seal_complete_blocks(
+            db,
+            require_view_seq(db, VIEW)?,
+            &mut BlockEncoder::new()?,
+            usize::MAX,
+        )
+    })
+    .unwrap()
+    .rows
+}
+
+fn v4(db: &Connection) -> LedgerDatabase<'_> {
+    LedgerDatabase {
+        db,
+        format: LedgerFormat::V4,
+    }
+}
+
+fn legacy(db: &Connection) -> LedgerDatabase<'_> {
+    LedgerDatabase {
+        db,
+        format: LedgerFormat::Legacy,
+    }
+}
+
+fn block_count(db: &Connection) -> i64 {
+    db.query_row("SELECT count(*) FROM transcript_blocks", [], |row| {
+        row.get(0)
+    })
+    .unwrap()
+}
+
+fn tail_count(db: &Connection) -> i64 {
+    db.query_row("SELECT count(*) FROM transcript_rows", [], |row| row.get(0))
+        .unwrap()
+}
+
+fn current(content_start_ordinal: u64) -> TranscriptView {
+    TranscriptView {
+        view_id: view_id(),
+        status: TranscriptViewStatus::Current,
+        created_at: AT.into(),
+        content_start_ordinal,
+    }
+}
+
+fn page(database: LedgerDatabase<'_>, after: u64, through: u64) -> BoundedPage<StoredLedgerRow> {
+    read_bounded_stored_page(database, &view_id(), after, through).unwrap()
+}
+
+fn anchor(database: LedgerDatabase<'_>, input: AnchorScanInput) -> String {
+    match read_anchor_batch(
+        database,
+        &view_id(),
+        &input,
+        AnchorScanProgress {
+            cursor_ordinal: input.cursor_ordinal,
+            anchors_remaining: input.anchors_remaining,
+        },
+        || false,
+    ) {
+        Ok(batch) => serde_json::to_string(&batch).unwrap(),
+        Err(error) => error.to_string(),
+    }
+}
+
+fn parity_ledgers() -> (Connection, Connection, u64) {
+    let rows = transcript();
+    let legacy = legacy_ledger(&rows);
+    let modern = v4_ledger();
+    let split = 172;
+    append(&modern, &rows[..split], 1);
+    assert_eq!(seal(&modern), 171);
+    append(&modern, &rows[split..], split as u64 + 1);
+    assert_eq!(block_count(&modern), 4);
+    assert_eq!(tail_count(&modern), rows.len() as i64 - 171);
+    (legacy, modern, rows.len() as u64)
+}
+
+#[test]
+fn sealed_and_tail_rows_read_exactly_like_the_legacy_layout() {
+    let (legacy_db, v4_db, last) = parity_ledgers();
+    let (legacy_db, v4_db) = (&legacy_db, &v4_db);
+    assert_eq!(next_ordinal(legacy(legacy_db), VIEW).unwrap(), last + 1);
+    assert_eq!(next_ordinal(v4(v4_db), VIEW).unwrap(), last + 1);
+    let mut after = 0;
+    let mut legacy_rows = Vec::new();
+    loop {
+        let expected = page(legacy(legacy_db), after, last);
+        let actual = page(v4(v4_db), after, last);
+        assert_eq!(actual.rows, expected.rows, "after {after}");
+        assert_eq!(actual.exhausted, expected.exhausted, "after {after}");
+        after = expected
+            .rows
+            .last()
+            .map_or(after, |row| row.ordinal.0 as u64);
+        legacy_rows.extend(expected.rows);
+        if expected.exhausted {
+            break;
+        }
+    }
+    assert_eq!(legacy_rows.len() as u64, last);
+    let rows = ViewRows::open(v4_db, VIEW).unwrap().unwrap();
+    for ordinal in 0..=last + 1 {
+        assert_eq!(
+            rows.row(ordinal).unwrap(),
+            ordinal
+                .checked_sub(1)
+                .and_then(|index| legacy_rows.get(index as usize).cloned()),
+            "ordinal {ordinal}"
+        );
+    }
+    for after in [
+        0,
+        1,
+        19,
+        20,
+        63,
+        64,
+        65,
+        127,
+        128,
+        129,
+        169,
+        170,
+        171,
+        last - 1,
+        last,
+    ] {
+        for through in [
+            after,
+            after + 1,
+            after + 63,
+            after + 64,
+            after + 65,
+            last,
+            last + 5,
+        ] {
+            assert_eq!(
+                page(v4(v4_db), after, through).rows,
+                page(legacy(legacy_db), after, through).rows,
+                "{after}..={through}"
+            );
+        }
+    }
+    for limit in [1, 7, 64, 65, 200, 1000] {
+        for before in [
+            None,
+            Some(1),
+            Some(2),
+            Some(65),
+            Some(130),
+            Some(171),
+            Some(last),
+            Some(last + 1),
+        ] {
+            let expected = read_raw_page(legacy(legacy_db), &view_id(), limit, before).unwrap();
+            let actual = read_raw_page(v4(v4_db), &view_id(), limit, before).unwrap();
+            assert_eq!(actual, expected, "limit {limit} before {before:?}");
+        }
+    }
+    for direction in [
+        TranscriptAnchorDirection::Forward,
+        TranscriptAnchorDirection::Backward,
+    ] {
+        for cursor in [0, 1, 20, 64, 150, 171, last, last + 1] {
+            for anchors_remaining in [0, 1, 5, 300] {
+                let input = AnchorScanInput {
+                    direction,
+                    cursor_ordinal: cursor,
+                    watermark_ordinal: last,
+                    anchors_remaining,
+                };
+                assert_eq!(
+                    anchor(v4(v4_db), input),
+                    anchor(legacy(legacy_db), input),
+                    "{input:?}"
+                );
+            }
+        }
+    }
+    for edge in [last, 40, 3] {
+        assert_eq!(
+            serde_json::to_value(read_preview_edges(v4(v4_db), &view_id(), edge).unwrap()).unwrap(),
+            serde_json::to_value(read_preview_edges(legacy(legacy_db), &view_id(), edge).unwrap())
+                .unwrap(),
+            "preview through {edge}"
+        );
+    }
+    for tip in [last, last - 1, 172, 171, 25, 10, 3] {
+        assert_eq!(
+            format!(
+                "{:?}",
+                ResendCache::load(v4(v4_db), &view_id(), tip).unwrap()
+            ),
+            format!(
+                "{:?}",
+                ResendCache::load(legacy(legacy_db), &view_id(), tip).unwrap()
+            ),
+            "resend tip {tip}"
+        );
+    }
+}
+
+#[test]
+fn lookup_tables_answer_the_legacy_json_queries() {
+    let (legacy_db, v4_db, last) = parity_ledgers();
+    let (legacy_db, v4_db) = (&legacy_db, &v4_db);
+    for content_start in [1, 2, 3, 12, 13, 14, 17, 18, 171, last, last + 1] {
+        let view = current(content_start);
+        assert_eq!(
+            find_current_session(v4(v4_db), &view).unwrap(),
+            find_current_session(legacy(legacy_db), &view).unwrap(),
+            "session from {content_start}"
+        );
+        assert_eq!(
+            read_provider_activity_watermark(v4(v4_db), &view_id(), content_start).unwrap(),
+            read_provider_activity_watermark(legacy(legacy_db), &view_id(), content_start).unwrap(),
+            "provider activity from {content_start}"
+        );
+    }
+    for client_message_id in ["c1", "c2", "c3", "c4", "c5", "missing", ""] {
+        assert_eq!(
+            read_submission(v4(v4_db), &view_id(), client_message_id).unwrap(),
+            read_submission(legacy(legacy_db), &view_id(), client_message_id).unwrap(),
+            "{client_message_id}"
+        );
+    }
+    for request_ordinal in [1, 3, 9, 10] {
+        assert_eq!(
+            find_ticket_outcome_ordinal(v4(v4_db), VIEW, request_ordinal).unwrap(),
+            find_ticket_outcome_ordinal(legacy(legacy_db), VIEW, request_ordinal).unwrap(),
+            "ticket {request_ordinal}"
+        );
+    }
+    assert_eq!(
+        find_ticket_outcome_ordinal(v4(v4_db), VIEW, 3).unwrap(),
+        Some(6)
+    );
+    let boundaries = [
+        epoch("new-chat", "e1"),
+        epoch("new-chat", "e2"),
+        epoch("fork", "e2"),
+        epoch("fork", "e1"),
+        epoch("continuation", "e1"),
+        epoch("agent-switch", "e3"),
+        selection("e1", 4),
+        selection("e1", 5),
+        selection("e2", 7),
+        selection("e3", 7),
+    ];
+    for boundary in boundaries {
+        assert_eq!(
+            has_preamble_boundary_proof(v4(v4_db), &view_id(), &boundary).unwrap(),
+            has_preamble_boundary_proof(legacy(legacy_db), &view_id(), &boundary).unwrap(),
+            "{boundary:?}"
+        );
+    }
+}
+
+#[test]
+fn a_lookup_finds_the_same_row_before_and_after_a_seal_between_two_reads() {
+    let rows = transcript();
+    let db = v4_ledger();
+    append(&db, &rows[..100], 1);
+    let view = ViewRows::open(&db, VIEW).unwrap().unwrap();
+    let before: Vec<_> = (1..=100)
+        .map(|ordinal| view.row(ordinal).unwrap())
+        .collect();
+    let session = find_current_session(v4(&db), &current(1)).unwrap();
+    let submission = read_submission(v4(&db), &view_id(), "c2").unwrap();
+    assert_eq!(block_count(&db), 0);
+    assert_eq!(seal(&db), 64);
+    assert_eq!(block_count(&db), 1);
+    assert_eq!(tail_count(&db), 36);
+    let after: Vec<_> = (1..=100)
+        .map(|ordinal| view.row(ordinal).unwrap())
+        .collect();
+    assert_eq!(after, before);
+    assert_eq!(find_current_session(v4(&db), &current(1)).unwrap(), session);
+    assert_eq!(
+        read_submission(v4(&db), &view_id(), "c2").unwrap(),
+        submission
+    );
+    append(&db, &rows[100..130], 101);
+    assert_eq!(seal(&db), 64);
+    assert_eq!(view.sealed_through().unwrap(), 128);
+    assert_eq!(view.last_ordinal().unwrap(), 130);
+    let mut visited = Vec::new();
+    view.ascending(60, 70, &mut |row| {
+        visited.push(row.ordinal.0 as u64);
+        Ok(ControlFlow::Continue(()))
+    })
+    .unwrap();
+    assert_eq!(visited, (61..=70).collect::<Vec<_>>());
+    let mut visited = Vec::new();
+    view.descending(131, &mut |row| {
+        visited.push(row.ordinal.0 as u64);
+        Ok(if visited.len() == 5 {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        })
+    })
+    .unwrap();
+    assert_eq!(visited, [130, 129, 128, 127, 126]);
+}
+
+#[test]
+fn a_failed_append_leaves_no_row_block_or_lookup_behind() {
+    let db = v4_ledger();
+    append(&db, &[input(Some("taken"), None), session("one")], 1);
+    let counts = |db: &Connection| -> Vec<i64> {
+        [
+            "transcript_rows",
+            "transcript_blocks",
+            "transcript_submissions",
+            "transcript_sessions",
+            "transcript_ticket_outcomes",
+            "transcript_preamble_boundaries",
+            "transcript_activity_markers",
+        ]
+        .iter()
+        .map(|table| {
+            db.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap()
+        })
+        .collect()
+    };
+    let watermark = |db: &Connection| -> (Option<i64>, Option<String>) {
+        db.query_row(
+            "SELECT last_provider_activity_ordinal, last_provider_activity_at FROM transcript_views",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+    };
+    let before = (counts(&db), watermark(&db));
+    let rows = [
+        session("two"),
+        ticket(VIEW, json!(1)),
+        input(Some("fresh"), Some(epoch("fork", "e9"))),
+        ended(RunOutcome::Failed, RunOrigin::Provider),
+        input(Some("taken"), None),
+    ];
+    let encoded = encode_drafts(&rows).unwrap();
+    let error = run_transaction(&db, || {
+        insert_encoded_rows(v4(&db), &view_id(), &encoded, 3)
+    })
+    .unwrap_err();
+    assert!(error.to_string().contains("UNIQUE"), "{error}");
+    assert_eq!((counts(&db), watermark(&db)), before);
+}
+
+#[test]
+fn deleting_a_view_removes_its_rows_and_blocks_in_bounded_batches() {
+    let db = v4_ledger();
+    let rows = transcript();
+    append(&db, &rows, 1);
+    seal(&db);
+    db.execute(
+        "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+         VALUES ('neighbour', 'staging', ?, 1)",
+        [AT],
+    )
+    .unwrap();
+    let neighbour = transcript_view_id("neighbour").unwrap();
+    let encoded = encode_drafts(&rows[..3]).unwrap();
+    run_transaction(&db, || {
+        insert_encoded_rows(v4(&db), &neighbour, &encoded, 1)
+    })
+    .unwrap();
+    let seq = require_view_seq(&db, VIEW).unwrap();
+    while !run_transaction(&db, || delete_view_storage_batch(&db, seq)).unwrap() {}
+    db.execute("DELETE FROM transcript_views WHERE view_id = ?", [VIEW])
+        .unwrap();
+    assert_eq!(block_count(&db), 0);
+    assert_eq!(tail_count(&db), 3);
+    for table in ["transcript_submissions", "transcript_activity_markers"] {
+        let remaining: i64 = db
+            .query_row(
+                &format!("SELECT count(*) FROM {table} WHERE view_seq = ?"),
+                [seq.value()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(remaining, 0, "{table}");
+    }
+    assert_eq!(
+        ViewRows::open(&db, "neighbour")
+            .unwrap()
+            .unwrap()
+            .last_ordinal()
+            .unwrap(),
+        3
+    );
+    db.execute(
+        "DELETE FROM transcript_views WHERE view_id = 'neighbour'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(tail_count(&db), 0);
+}
+
+#[test]
+fn an_ordinal_outside_the_packed_range_is_refused() {
+    let db = v4_ledger();
+    let seq = require_view_seq(&db, VIEW).unwrap();
+    assert!(seq.row_id(0).is_err());
+    assert!(seq.row_id(MAX_V4_ORDINAL + 1).is_err());
+    assert_eq!(
+        ordinal_of_id(seq.row_id(MAX_V4_ORDINAL).unwrap()),
+        MAX_V4_ORDINAL
+    );
+    let view = ViewRows::open(&db, VIEW).unwrap().unwrap();
+    assert_eq!(view.row(MAX_V4_ORDINAL + 1).unwrap(), None);
+    assert!(ViewRows::open(&db, "missing").unwrap().is_none());
+}
+
+#[test]
+fn a_corrupt_block_fences_reads_with_an_undecodable_row() {
+    let db = v4_ledger();
+    append(&db, &transcript()[..70], 1);
+    seal(&db);
+    db.execute("UPDATE transcript_blocks SET payload_zstd = x'00'", [])
+        .unwrap();
+    let error = read_bounded_stored_page(v4(&db), &view_id(), 0, 70).unwrap_err();
+    assert!(
+        error.is::<crate::errors::UndecodableLedgerRowError>(),
+        "{error}"
+    );
+    let error = ViewRows::open(&db, VIEW)
+        .unwrap()
+        .unwrap()
+        .row(5)
+        .unwrap_err();
+    assert!(
+        error.is::<crate::errors::UndecodableLedgerRowError>(),
+        "{error}"
+    );
+    assert!(
+        ViewRows::open(&db, VIEW)
+            .unwrap()
+            .unwrap()
+            .row(66)
+            .unwrap()
+            .is_some()
+    );
+}

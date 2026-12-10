@@ -179,9 +179,9 @@ async fn check_held_anchor_batch() {
             CloseStore => retirement = Some(Box::pin(store.close_for_test())),
             Abort => token.cancel(),
             Corrupt | QueryFailure => {
-                let db = Connection::open(root.path().join("ledger/ledger.sqlite")).unwrap();
+                let db = Connection::open(root.path().join("ledger/ledger-v4.sqlite")).unwrap();
                 db.execute_batch(if matches!(change, Corrupt) {
-                    "UPDATE transcript_rows SET payload_json = 'invalid' WHERE ordinal = 350"
+                    "UPDATE transcript_rows SET payload_json = 'invalid' WHERE id & 4294967295 = 350"
                 } else {
                     "DROP TABLE transcript_rows"
                 })
@@ -347,9 +347,9 @@ async fn check_batch_limit() {
     {
         let root = tempfile::tempdir().unwrap();
         let store = open(root.path(), &vec![hidden(); 205]).await;
-        let db = Connection::open(root.path().join("ledger/ledger.sqlite")).unwrap();
+        let db = Connection::open(root.path().join("ledger/ledger-v4.sqlite")).unwrap();
         db.execute(
-            "UPDATE transcript_rows SET payload_json = 'invalid' WHERE ordinal = ?",
+            "UPDATE transcript_rows SET payload_json = 'invalid' WHERE id & 4294967295 = ?",
             [poisoned],
         )
         .unwrap();
@@ -361,7 +361,10 @@ async fn check_batch_limit() {
         };
         let mut consumed = 0;
         let batch = read_anchor_batch(
-            &db,
+            crate::connection_entry::LedgerDatabase {
+                db: &db,
+                format: crate::directories::LedgerFormat::V4,
+            },
             &transcript_view_id("initial").unwrap(),
             &input,
             AnchorScanProgress {
@@ -381,7 +384,13 @@ async fn check_batch_limit() {
         assert_eq!(batch.rows[199].ordinal, last);
         assert_eq!(batch.progress.cursor_ordinal, last);
         // SAFETY: the handle belongs to this live connection; null requests its first statement.
-        assert!(unsafe { ffi::sqlite3_next_stmt(db.handle(), ptr::null_mut()) }.is_null());
+        let mut statement = unsafe { ffi::sqlite3_next_stmt(db.handle(), ptr::null_mut()) };
+        while !statement.is_null() {
+            // SAFETY: the statement was just listed by its live connection and is not finalized.
+            assert_eq!(unsafe { ffi::sqlite3_stmt_busy(statement) }, 0);
+            // SAFETY: the statement is live; SQLite returns the connection's next statement.
+            statement = unsafe { ffi::sqlite3_next_stmt(db.handle(), statement) };
+        }
         store.close_for_test().await.unwrap();
     }
 }
@@ -401,10 +410,13 @@ async fn check_missing_row() {
             let store = open(root.path(), &vec![hidden(); 405]).await;
             let healthy = store.pin_chat_for_test("healthy").await.unwrap();
             let pin = store.pin_chat_for_test("ledger").await.unwrap();
-            let db = Connection::open(root.path().join("ledger/ledger.sqlite")).unwrap();
+            let db = Connection::open(root.path().join("ledger/ledger-v4.sqlite")).unwrap();
             assert_eq!(
-                db.execute("DELETE FROM transcript_rows WHERE ordinal = ?", [missing])
-                    .unwrap(),
+                db.execute(
+                    "DELETE FROM transcript_rows WHERE id & 4294967295 = ?",
+                    [missing]
+                )
+                .unwrap(),
                 1
             );
             let Err(error) = store

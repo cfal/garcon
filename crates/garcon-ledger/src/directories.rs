@@ -6,6 +6,55 @@ use garcon_base::{
 };
 use garcon_js::path::native;
 
+use crate::file_stat::stat_size_if_exists;
+
+pub const LEGACY_LEDGER_FILENAME: &str = "ledger.sqlite";
+pub const V4_LEDGER_FILENAME: &str = "ledger-v4.sqlite";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LedgerFormat {
+    Legacy,
+    V4,
+}
+
+impl LedgerFormat {
+    pub fn file_name(self) -> &'static str {
+        match self {
+            Self::Legacy => LEGACY_LEDGER_FILENAME,
+            Self::V4 => V4_LEDGER_FILENAME,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerFile {
+    pub format: LedgerFormat,
+    pub path: String,
+    pub existed: bool,
+}
+
+pub fn ledger_file_path(chat_directory: &str, format: LedgerFormat) -> String {
+    native::join(&[chat_directory, format.file_name()])
+}
+
+pub fn resolve_ledger_file(chat_directory: &str) -> io::Result<LedgerFile> {
+    for format in [LedgerFormat::V4, LedgerFormat::Legacy] {
+        let path = ledger_file_path(chat_directory, format);
+        if stat_size_if_exists(&path)?.unwrap_or(0) > 0 {
+            return Ok(LedgerFile {
+                format,
+                path,
+                existed: true,
+            });
+        }
+    }
+    Ok(LedgerFile {
+        format: LedgerFormat::V4,
+        path: ledger_file_path(chat_directory, LedgerFormat::V4),
+        existed: false,
+    })
+}
+
 pub fn ensure_ledger_root_directory(root_directory: &str) -> io::Result<String> {
     private_file::directory_builder()
         .recursive(true)

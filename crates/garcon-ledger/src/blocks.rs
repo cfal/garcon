@@ -162,8 +162,7 @@ pub struct BlockEncoder {
 
 impl BlockEncoder {
     pub fn new() -> Result<Self, BlockError> {
-        let mut compressor =
-            Compressor::new(COMPRESSION_LEVEL).map_err(BlockError::Compression)?;
+        let mut compressor = Compressor::new(COMPRESSION_LEVEL).map_err(BlockError::Compression)?;
         compressor
             .include_checksum(true)
             .map_err(BlockError::Compression)?;
@@ -179,9 +178,9 @@ impl BlockEncoder {
         if count == 0 {
             return Err(BlockError::Empty);
         }
-        let payload_bytes = rows
-            .iter()
-            .fold(0_usize, |sum, row| sum.saturating_add(row.payload_json.len()));
+        let payload_bytes = rows.iter().fold(0_usize, |sum, row| {
+            sum.saturating_add(row.payload_json.len())
+        });
         if count > BLOCK_MAX_ROWS || (count > 1 && payload_bytes > BLOCK_MAX_PAYLOAD_BYTES) {
             return Err(BlockError::OverBudget);
         }
@@ -326,16 +325,16 @@ impl<'a> LayoutReader<'a> {
             .checked_add(length)
             .filter(|&end| end <= self.raw.len())
             .ok_or(BlockError::Truncated)?;
-        let bytes = self.raw.get(self.offset..end).ok_or(BlockError::Truncated)?;
+        let bytes = self
+            .raw
+            .get(self.offset..end)
+            .ok_or(BlockError::Truncated)?;
         self.offset = end;
         Ok(bytes)
     }
 
     fn byte(&mut self) -> Result<u8, BlockError> {
-        self.take(1)?
-            .first()
-            .copied()
-            .ok_or(BlockError::Truncated)
+        self.take(1)?.first().copied().ok_or(BlockError::Truncated)
     }
 
     fn length(&mut self) -> Result<usize, BlockError> {

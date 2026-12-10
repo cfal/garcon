@@ -14,8 +14,8 @@ use crate::{
     connection_setup::{
         CloseStaging, LedgerSynchronous, close_connection_with_staging, open_connection_observed,
     },
+    directories::resolve_ledger_file,
     errors::{LedgerError, safe_fence_diagnostic},
-    file_stat::stat_size_if_exists,
     sqlite_operations::{QueryFailure, SqliteError, TransactionFailure},
 };
 
@@ -91,10 +91,10 @@ impl OpenRequest {
 
     fn open(self) -> OpenOutcome {
         if !self.create {
-            let path = native::join(&[&self.root_directory, &self.chat_id, "ledger.sqlite"]);
-            match stat_size_if_exists(path) {
-                Ok(None | Some(0)) => return OpenOutcome::Missing,
-                Ok(Some(_)) => {}
+            let directory = native::join(&[&self.root_directory, &self.chat_id]);
+            match resolve_ledger_file(&directory) {
+                Ok(file) if !file.existed => return OpenOutcome::Missing,
+                Ok(_) => {}
                 Err(error) => return OpenOutcome::ProbeFailed(ProbeFailure::from_io(&error)),
             }
         }

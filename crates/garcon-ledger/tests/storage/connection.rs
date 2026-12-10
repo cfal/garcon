@@ -9,8 +9,13 @@ use std::{
 use garcon_js::json::from_str;
 use garcon_ledger::{
     connection_entry::ConnectionEntry,
-    connection_setup::{LedgerSynchronous, close_connection, open_connection},
-    directories::ensure_ledger_root_directory,
+    connection_setup::{
+        LedgerSynchronous, close_connection, create_legacy_schema, open_connection,
+    },
+    directories::{
+        LEGACY_LEDGER_FILENAME, LedgerFormat, V4_LEDGER_FILENAME, ensure_ledger_chat_directory,
+        ensure_ledger_root_directory,
+    },
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -67,7 +72,7 @@ fn schemas_pragmas_and_lazy_migrations_match_bun_in_both_directions() {
     .unwrap();
     let fixture_dir = Path::new(&root_path).join("bun-created");
     std::fs::create_dir(&fixture_dir).unwrap();
-    let fixture = Connection::open(fixture_dir.join("ledger.sqlite")).unwrap();
+    let fixture = Connection::open(fixture_dir.join(LEGACY_LEDGER_FILENAME)).unwrap();
     fixture
         .execute_batch(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -76,17 +81,18 @@ fn schemas_pragmas_and_lazy_migrations_match_bun_in_both_directions() {
         .unwrap();
     fixture.close().unwrap();
     let from_bun = native(&root_path, "bun-created");
+    assert_eq!(from_bun.format, LedgerFormat::Legacy);
     assert_eq!(snapshot(&from_bun), ts);
     assert!(matches!(
         close_connection(from_bun),
         garcon_ledger::connection_entry::ConnectionCloseAttempt::Closed { .. }
     ));
 
-    let from_rust = native(&root_path, "rust-created");
-    let rs = snapshot(&from_rust);
-    assert_eq!(rs, ts);
-    from_rust
-        .db
+    let legacy_dir = ensure_ledger_chat_directory(&root_path, "legacy-created").unwrap();
+    let legacy = Connection::open(Path::new(&legacy_dir).join(LEGACY_LEDGER_FILENAME)).unwrap();
+    legacy.execute_batch("PRAGMA journal_mode = WAL").unwrap();
+    create_legacy_schema(&legacy).unwrap();
+    legacy
         .execute_batch(
             "
         DROP INDEX transcript_ticket_outcome_correlation;
@@ -95,11 +101,11 @@ fn schemas_pragmas_and_lazy_migrations_match_bun_in_both_directions() {
     ",
         )
         .unwrap();
-    from_rust.db.close().unwrap();
-    assert_eq!(snapshot(&native(&root_path, "rust-created")), ts);
+    legacy.close().unwrap();
+    assert_eq!(snapshot(&native(&root_path, "legacy-created")), ts);
 
-    let from_rust = native(&root_path, "rust-created");
-    from_rust
+    let from_legacy = native(&root_path, "legacy-created");
+    from_legacy
         .db
         .execute_batch(
             "
@@ -108,6 +114,52 @@ fn schemas_pragmas_and_lazy_migrations_match_bun_in_both_directions() {
     ",
         )
         .unwrap();
+    from_legacy.db.close().unwrap();
+    assert_eq!(snapshot(&native(&root_path, "legacy-created")), ts);
+
+    let from_rust = native(&root_path, "rust-created");
+    assert_eq!(from_rust.format, LedgerFormat::V4);
+    let rs = snapshot(&from_rust);
+    assert_eq!(rs["version"], 4);
+    assert_eq!(rs["journal"], "wal");
+    assert_eq!(rs["synchronous"], 2);
+    assert_eq!(rs["foreignKeys"], 1);
+    assert_eq!(rs["busyTimeout"], 5000);
+    assert_eq!(rs["current"], Value::Null);
+    assert_eq!(rs["nextOrdinal"], 1);
+    let names: Vec<&str> = rs["schema"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "ledger_migration_receipt",
+            "transcript_activity_markers",
+            "transcript_blocks",
+            "transcript_one_current",
+            "transcript_preamble_boundaries",
+            "transcript_rows",
+            "transcript_sessions",
+            "transcript_submission",
+            "transcript_submissions",
+            "transcript_ticket_outcomes",
+            "transcript_view_storage_cleanup",
+            "transcript_views",
+        ]
+    );
+    let auto_vacuum: i64 = from_rust
+        .db
+        .query_row("PRAGMA auto_vacuum", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(auto_vacuum, 2);
+    let page_size: i64 = from_rust
+        .db
+        .query_row("PRAGMA page_size", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(page_size, 4096);
     from_rust.db.close().unwrap();
     assert_eq!(snapshot(&native(&root_path, "rust-created")), rs);
 
@@ -115,13 +167,17 @@ fn schemas_pragmas_and_lazy_migrations_match_bun_in_both_directions() {
     {
         use std::{fs, os::unix::fs::PermissionsExt};
 
-        for chat in ["bun-created", "rust-created"] {
+        for (chat, file) in [
+            ("bun-created", LEGACY_LEDGER_FILENAME),
+            ("legacy-created", LEGACY_LEDGER_FILENAME),
+            ("rust-created", V4_LEDGER_FILENAME),
+        ] {
             let directory = root.path().join(chat);
             assert_eq!(
                 fs::metadata(&directory).unwrap().permissions().mode() & 0o777,
                 0o700
             );
-            let file = directory.join("ledger.sqlite");
+            let file = directory.join(file);
             assert_eq!(
                 fs::metadata(file).unwrap().permissions().mode() & 0o777,
                 0o600
@@ -133,18 +189,22 @@ fn schemas_pragmas_and_lazy_migrations_match_bun_in_both_directions() {
 fn abandoned_stage(entry: &ConnectionEntry) {
     entry.db.execute_batch(r#"
       BEGIN IMMEDIATE;
-      INSERT INTO transcript_views VALUES ('current', 'current', 'synthetic-ts', 1);
-      INSERT INTO transcript_views VALUES ('abandoned', 'staging', 'synthetic-ts', 1);
-      INSERT INTO transcript_views VALUES ('retained', 'staging', 'synthetic-ts', 1);
-      INSERT INTO transcript_rows VALUES ('current', 1, 'notice', 'synthetic-ts', NULL, '{}');
-      INSERT INTO transcript_rows VALUES ('retained', 1, 'notice', 'synthetic-ts', NULL, '{}');
+      INSERT INTO transcript_views(view_seq, view_id, status, created_at, content_start_ordinal)
+        VALUES (1, 'current', 'current', 'synthetic-ts', 1);
+      INSERT INTO transcript_views(view_seq, view_id, status, created_at, content_start_ordinal)
+        VALUES (2, 'abandoned', 'staging', 'synthetic-ts', 1);
+      INSERT INTO transcript_views(view_seq, view_id, status, created_at, content_start_ordinal)
+        VALUES (3, 'retained', 'staging', 'synthetic-ts', 1);
+      INSERT INTO transcript_rows VALUES ((1 << 32) | 1, 'notice', 'synthetic-ts', NULL, 2, '{}');
+      INSERT INTO transcript_rows VALUES ((3 << 32) | 1, 'notice', 'synthetic-ts', NULL, 2, '{}');
       WITH RECURSIVE n(i) AS (
         VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 60000
       )
       INSERT INTO transcript_rows
-      SELECT 'abandoned', i, 'provider-row', 'synthetic-ts', NULL,
+      SELECT (2 << 32) | i, 'provider-row', 'synthetic-ts', NULL, 0,
         '{"providerMeta":null,"value":{"type":"assistant-message","content":"' || printf('%0200d', i) || '"}}'
       FROM n;
+      INSERT INTO transcript_blocks VALUES ((2 << 32) | 60001, 60064, 1, 1, x'00');
       COMMIT;
     "#).unwrap();
 }
@@ -157,11 +217,6 @@ fn reopen_cascades_abandoned_staging_and_keeps_owned_staging() {
     abandoned_stage(&entry);
     entry.db.close().unwrap();
 
-    let expected: Value = from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/storage_connection_oracle-measure.json"
-    )))
-    .unwrap();
     let started = Instant::now();
     let opened = open_connection(
         &root_path,
@@ -176,7 +231,11 @@ fn reopen_cascades_abandoned_staging_and_keeps_owned_staging() {
     );
     let remaining = opened
         .db
-        .prepare("SELECT view_id, count(*) FROM transcript_rows GROUP BY view_id ORDER BY view_id")
+        .prepare(
+            "SELECT views.view_id, count(*) FROM transcript_rows
+             JOIN transcript_views AS views ON views.view_seq = (transcript_rows.id >> 32)
+             GROUP BY views.view_id ORDER BY views.view_id",
+        )
         .unwrap()
         .query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
@@ -185,7 +244,19 @@ fn reopen_cascades_abandoned_staging_and_keeps_owned_staging() {
         .collect::<rusqlite::Result<Vec<_>>>()
         .unwrap();
     assert_eq!(remaining, [("current".into(), 1), ("retained".into(), 1)]);
-    assert_eq!(snapshot(&opened), expected);
+    let orphaned: i64 = opened
+        .db
+        .query_row(
+            "SELECT (SELECT count(*) FROM transcript_rows WHERE (id >> 32) = 2)
+               + (SELECT count(*) FROM transcript_blocks)",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(orphaned, 0);
+    let current = snapshot(&opened);
+    assert_eq!(current["current"]["viewId"], "current");
+    assert_eq!(current["nextOrdinal"], 2);
 }
 
 #[test]
@@ -194,7 +265,8 @@ fn an_open_waits_for_a_connection_that_holds_the_database_exclusively() {
     let root = tempfile::tempdir().unwrap();
     let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
     native(&root_path, "chat").db.close().unwrap();
-    let holder = Connection::open(Path::new(&root_path).join("chat/ledger.sqlite")).unwrap();
+    let holder =
+        Connection::open(Path::new(&root_path).join("chat").join(V4_LEDGER_FILENAME)).unwrap();
     holder
         .execute_batch("PRAGMA locking_mode = EXCLUSIVE")
         .unwrap();

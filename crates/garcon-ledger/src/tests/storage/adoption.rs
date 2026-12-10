@@ -576,6 +576,115 @@ async fn genesis_rechecks_ownership_before_creating_a_view() {
 }
 
 #[tokio::test]
+async fn runs_lazy_adoption_only_once_under_concurrent_first_opens() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let f = fixture(root.path(), false);
+            let (release, gate) = oneshot::channel();
+            f.frozen.hold_next.replace(Some(gate));
+            let mut first = std::pin::pin!(f.ensure(CHAT, None));
+            while f.frozen.calls.get() == 0 {
+                assert!(futures::poll!(first.as_mut()).is_pending());
+                tokio::task::yield_now().await;
+            }
+            let mut second = std::pin::pin!(f.ensure(CHAT, None));
+            assert!(futures::poll!(second.as_mut()).is_pending());
+            assert_eq!(f.frozen.calls.get(), 1);
+            assert_eq!(f.integrations.history.calls.get(), 0);
+            assert!(f.store.existing_current_view(CHAT).unwrap().is_none());
+            release.send(()).unwrap();
+
+            let adopted = first.await.unwrap();
+            assert_eq!(second.await.unwrap(), adopted);
+            assert_eq!(f.ensure(CHAT, None).await.unwrap(), adopted);
+            assert_eq!(f.frozen.calls.get(), 1);
+            assert_eq!(f.integrations.history.calls.get(), 1);
+            assert_eq!(f.adopted.get(), 1);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn does_not_recreate_a_deleted_ledger_when_a_queued_adoption_acquires_the_lock() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let f = fixture(root.path(), false);
+            let (release, gate) = oneshot::channel();
+            f.frozen.hold_next.replace(Some(gate));
+            let mut first = std::pin::pin!(f.ensure(CHAT, None));
+            while f.frozen.calls.get() == 0 {
+                assert!(futures::poll!(first.as_mut()).is_pending());
+                tokio::task::yield_now().await;
+            }
+            let mut queued = std::pin::pin!(f.ensure(CHAT, None));
+            assert!(futures::poll!(queued.as_mut()).is_pending());
+            assert_eq!(f.frozen.calls.get(), 1);
+
+            f.registry.removed.set(true);
+            f.store.delete_chat_for_test(CHAT).await.unwrap();
+            release.send(()).unwrap();
+            assert_eq!(
+                first.await.unwrap_err().to_string(),
+                format!("Chat ownership changed while adopting {CHAT}")
+            );
+            assert_eq!(
+                queued.await.unwrap_err().to_string(),
+                format!("Chat ownership changed while adopting {CHAT}")
+            );
+            assert_eq!(f.frozen.calls.get(), 1);
+            assert_eq!(f.adopted.get(), 0);
+            assert!(!root.path().join(CHAT).exists());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn does_not_recreate_a_ledger_deleted_just_after_the_final_ownership_check() {
+    LocalSet::new()
+        .run_until(async {
+    let root = tempfile::tempdir().unwrap();
+    let f = fixture(root.path(), false);
+    f.frozen.extra_rows.set(501);
+    let mut adoption = std::pin::pin!(f.ensure(CHAT, None));
+    poll_fn(|context| {
+        assert!(adoption.as_mut().poll(context).is_pending());
+        let path = root.path().join(CHAT).join("ledger-v4.sqlite");
+        if !path.exists() {
+            return Poll::Pending;
+        }
+        let db = rusqlite::Connection::open(path).unwrap();
+        let staged: i64 = db.query_row(
+            "SELECT (SELECT count(*) FROM transcript_rows r
+                     JOIN transcript_views v ON v.view_seq = (r.id >> 32) WHERE v.status = 'staging')
+              + (SELECT coalesce(sum(b.end_ordinal - (b.id & 4294967295) + 1), 0) FROM transcript_blocks b
+                 JOIN transcript_views v ON v.view_seq = (b.id >> 32) WHERE v.status = 'staging')",
+            [], |row| row.get(0)).unwrap();
+        if staged == 0 {
+            return Poll::Pending;
+        }
+        assert!(f.registry.lookups.get() >= 3);
+        assert_eq!(staged, 500);
+        assert!(f.store.existing_current_view(CHAT).unwrap().is_none());
+        Poll::Ready(())
+    }).await;
+
+    f.registry.removed.set(true);
+    let (deleted, error) = tokio::join!(f.store.delete_chat_for_test(CHAT), adoption);
+    deleted.unwrap();
+    let error = error.unwrap_err();
+    assert!(!root.path().join(CHAT).exists());
+    assert_eq!(
+        error.to_string(),
+        format!("Chat ownership changed while adopting {CHAT}")
+    );
+    assert_eq!(f.adopted.get(), 0);
+})
+        .await;
+}
+
+#[tokio::test]
 async fn rejects_an_unregistered_chat_without_materializing_its_ledger() {
     LocalSet::new()
         .run_until(async {
@@ -599,7 +708,7 @@ async fn tlv5_l11_02_corrupt_open_never_seeds_or_rewrites_the_file() {
             let f = fixture(root.path());
             let directory = root.path().join(CHAT);
             std::fs::create_dir(&directory).unwrap();
-            let path = directory.join("ledger.sqlite");
+            let path = directory.join("ledger-v4.sqlite");
             let corrupt = b"not a SQLite database";
             std::fs::write(&path, corrupt).unwrap();
 

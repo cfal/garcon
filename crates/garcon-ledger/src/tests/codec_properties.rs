@@ -18,7 +18,9 @@ use garcon_js::json::{self, Opaque};
 use proptest::prelude::*;
 use serde_json::{Map, Value, json};
 
-use crate::blocks::{BLOCK_MAX_PAYLOAD_BYTES, BLOCK_MAX_ROWS, BlockEncoder, BlockRowRef, open_block};
+use crate::blocks::{
+    BLOCK_MAX_PAYLOAD_BYTES, BLOCK_MAX_ROWS, BlockEncoder, BlockRowRef, open_block,
+};
 use crate::codec::{
     EncodedLedgerDraft, StoredLedgerRow, decode_cloned_stored_rows, decode_ledger_row,
     encode_draft_for_staging, encode_ledger_draft, materialize_staged_row,

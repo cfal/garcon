@@ -11,6 +11,8 @@ use crate::{
     connection_entry::ConnectionEntry,
     connection_setup::LedgerSynchronous,
     contracts::TranscriptView,
+    directories::LedgerFormat,
+    errors::LedgerError,
     failure_fences::SharedLedgerFailure,
     sqlite_operations::LedgerResult,
     staging_views::StagingViews,
@@ -425,8 +427,40 @@ impl TranscriptLedgerStore {
     }
 
     pub async fn ensure_open_pinned(self: &Rc<Self>, key: &LedgerKey) -> LedgerResult<LedgerPin> {
+        let pin = self.acquire_created_pinned(key).await?;
+        if self.ledger_format_for_pin(key, &pin)? == LedgerFormat::V4 {
+            return Ok(pin);
+        }
+        drop(pin);
+        self.upgrade_legacy_ledger(key).await?;
+        let pin = self.acquire_created_pinned(key).await?;
+        if self.ledger_format_for_pin(key, &pin)? == LedgerFormat::V4 {
+            return Ok(pin);
+        }
+        Err(LedgerError::LegacyLedgerReadOnly {
+            chat_id: key.chat_id().into(),
+        }
+        .into())
+    }
+
+    async fn acquire_created_pinned(self: &Rc<Self>, key: &LedgerKey) -> LedgerResult<LedgerPin> {
         self.acquire_pinned(key, OpenMode::AcquireOrCreate)
             .await?
+            .ok_or_else(|| Admission::NotInstalled.into())
+    }
+
+    pub fn ledger_format_for_pin(
+        &self,
+        key: &LedgerKey,
+        pin: &LedgerPin,
+    ) -> LedgerResult<LedgerFormat> {
+        self.current_view_for_pin(key, pin)?;
+        let state = self.state.borrow();
+        state
+            .connections
+            .entries
+            .get(key.chat_id())
+            .map(|entry| entry.format)
             .ok_or_else(|| Admission::NotInstalled.into())
     }
 

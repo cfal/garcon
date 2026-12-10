@@ -119,7 +119,7 @@ async fn reset_readmits_b_after_a_failed_delete_writer_is_physically_closed() {
                 .expect("a proven-closed delete tombstone must not fail Reset");
             assert_healthy_reset(&store, &a, &b).await;
             assert!(
-                root.path().join("a/ledger.sqlite").is_file(),
+                root.path().join("a/ledger-v4.sqlite").is_file(),
                 "Reset must not rename the pending deletion"
             );
             assert!(
@@ -174,7 +174,7 @@ async fn reset_localizes_a_known_lost_close_and_keeps_its_delete_tombstone() {
                 "known lost A must not seal B after Reset"
             );
             assert_healthy_reset(&store, &a, &b).await;
-            assert!(root.path().join("a/ledger.sqlite").is_file());
+            assert!(root.path().join("a/ledger-v4.sqlite").is_file());
             assert!(
                 delete_error
                     .to_string()
@@ -259,7 +259,7 @@ async fn pinned_close_or_full_arbitrates_delete_and_drains_without_duplicate_phy
                             };
                             assert_eq!(failure.downcast_ref(), Some(&expected));
                         }
-                        assert!(root.path().join("target/ledger.sqlite").is_file());
+                        assert!(root.path().join("target/ledger-v4.sqlite").is_file());
                         drop(pin);
 
                         timeout(WAIT, async {
@@ -431,7 +431,7 @@ async fn full_sql_failure_returns_the_writer_into_the_terminal_delete_fence() {
             drop(pin);
             let mut held = hold_io_for_test(
                 IoKind::FullCheckpoint,
-                std::path::Path::new(&directory).join("target/ledger.sqlite"),
+                std::path::Path::new(&directory).join("target/ledger-v4.sqlite"),
             )
             .unwrap();
             let mut full = Box::pin(store.checkpoint_managed_for_handoff(&key, head));

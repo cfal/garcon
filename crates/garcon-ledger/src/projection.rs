@@ -5,15 +5,20 @@ use garcon_contract::{
         is_publication_gap_notice_detail,
     },
 };
+use std::ops::ControlFlow;
+
 use rusqlite::{Connection, params, types::ValueRef};
 use serde::Serialize;
 
 use crate::{
     codec::decode_stored_ledger_row,
+    connection_entry::LedgerDatabase,
     contracts::{
         LedgerNoticeDetail, LedgerRow, LedgerRowData, LedgerRowDraft, TranscriptViewId,
         is_conversational_ledger_row, is_presentation_only_provider_row,
     },
+    directories::LedgerFormat,
+    ledger_v4::ViewRows,
     sqlite_operations::{
         LedgerResult, as_error, bind_ordinal, non_negative_integer, read_stored_row,
     },
@@ -45,7 +50,7 @@ impl TranscriptLedgerStore {
     ) -> LedgerResult<PreviewEdges> {
         self.read(chat_id, |entry| {
             assert_current(entry, view_id)?;
-            read_preview_edges(&entry.db, view_id, entry.next_ordinal - 1)
+            read_preview_edges(entry.database(), view_id, entry.next_ordinal - 1)
         })
     }
 }
@@ -128,7 +133,54 @@ pub fn frozen_conversation_drafts(rows: &[LedgerRow]) -> Vec<LedgerRowDraft> {
         .collect()
 }
 
-fn read_preview_edges(
+pub(crate) fn read_preview_edges(
+    database: LedgerDatabase<'_>,
+    view_id: &TranscriptViewId,
+    last: u64,
+) -> LedgerResult<PreviewEdges> {
+    match database.format {
+        LedgerFormat::Legacy => read_legacy_preview_edges(database.db, view_id, last),
+        LedgerFormat::V4 => read_v4_preview_edges(database.db, view_id, last),
+    }
+}
+
+fn read_v4_preview_edges(
+    db: &Connection,
+    view_id: &TranscriptViewId,
+    last: u64,
+) -> LedgerResult<PreviewEdges> {
+    let Some(view) = ViewRows::open(db, view_id.as_str())? else {
+        return Ok(PreviewEdges {
+            head: Vec::new(),
+            first_omitted_head_ordinal: None,
+            tail: Vec::new(),
+        });
+    };
+    let edge = |start: u64, end: u64| -> LedgerResult<(Vec<LedgerRow>, Option<u64>)> {
+        let mut first_omission = None;
+        let mut decoded = Vec::new();
+        view.ascending(start.saturating_sub(1), end, &mut |row| {
+            if row.kind == "user-input" || row.kind == "provider-row" {
+                if row.payload_json.len() as i64 <= PREVIEW_ROW_BYTES {
+                    decoded.push(decode_stored_ledger_row(&row)?);
+                } else if first_omission.is_none() {
+                    first_omission = Some(row.ordinal.0 as u64);
+                }
+            }
+            Ok(ControlFlow::Continue(()))
+        })?;
+        Ok((decoded, first_omission))
+    };
+    let (head, first_omitted_head_ordinal) = edge(1, PREVIEW_EDGE_ROWS)?;
+    let (tail, _) = edge(last.saturating_sub(PREVIEW_EDGE_ROWS - 1).max(1), last)?;
+    Ok(PreviewEdges {
+        head,
+        first_omitted_head_ordinal,
+        tail,
+    })
+}
+
+fn read_legacy_preview_edges(
     db: &Connection,
     view_id: &TranscriptViewId,
     last: u64,

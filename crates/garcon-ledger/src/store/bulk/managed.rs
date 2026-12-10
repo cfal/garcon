@@ -7,7 +7,7 @@ use garcon_base::{
 
 use crate::{
     blocking_store::OpenFailure,
-    connection_entry::ConnectionEntry,
+    connection_entry::LedgerDatabase,
     connection_setup::{rehydrate_checked_out_connection, restore_checked_out_writer},
     failure_fences::{ReadFence, StagedWriteError, staged_write_error},
     fault_points,
@@ -186,7 +186,7 @@ impl Stage {
         &self,
         signal: Option<TranscriptReadSignal<'_>>,
         check: &impl Fn() -> LedgerResult<()>,
-        sql: impl FnOnce(&ConnectionEntry, &TranscriptViewId) -> BatchOutcome<T> + Send + 'static,
+        sql: impl FnOnce(LedgerDatabase<'_>, &TranscriptViewId) -> BatchOutcome<T> + Send + 'static,
     ) -> LedgerResult<Option<T>> {
         let store = &self.store;
         let ticket = loop {
@@ -235,7 +235,8 @@ impl Stage {
         let view = self.view.view_id.clone();
         let job = tokio::task::spawn_blocking(move || {
             let mut entry = entry;
-            let result = match contain_sync("ledger.staging.batch", || sql(&entry, &view)) {
+            let result = match contain_sync("ledger.staging.batch", || sql(entry.database(), &view))
+            {
                 Ok(result) => result.map_err(|error| {
                     staged_write_error(&mut entry, error, rehydrate_checked_out_connection)
                 }),
