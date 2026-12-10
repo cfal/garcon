@@ -506,7 +506,8 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted provider preamb
         const db = new Database(childLedger, { readonly: true });
         try {
           expect(db.query('SELECT view_id FROM transcript_views').all()).toEqual([]);
-          expect(db.query('SELECT ordinal FROM transcript_rows').all()).toEqual([]);
+          expect(db.query('SELECT id FROM transcript_rows').all()).toEqual([]);
+          expect(db.query('SELECT id FROM transcript_blocks').all()).toEqual([]);
         } finally {
           db.close();
         }

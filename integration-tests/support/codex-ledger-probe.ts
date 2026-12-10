@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite';
 import { appendFileSync, existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { readCurrentLedgerFile, workspaceLedgerFile } from './ledger-v4.js';
 
 export interface CodexStoredRow {
   ordinal: number;
@@ -18,7 +19,7 @@ export interface CodexLedgerObservation {
 }
 
 export function codexLedgerPath(workspace: string, chatId: string): string {
-  return join(workspace, 'transcript-ledgers', chatId, 'ledger.sqlite');
+  return workspaceLedgerFile(workspace, chatId);
 }
 
 export function codexRowValue(row: CodexStoredRow): Record<string, unknown> {
@@ -26,16 +27,9 @@ export function codexRowValue(row: CodexStoredRow): Record<string, unknown> {
 }
 
 export function readCodexLedger(path: string): CodexStoredRow[] {
-  const db = new Database(path, { readonly: true });
-  try {
-    return db.query<CodexStoredRow, []>(`
-      SELECT r.ordinal, r.kind, r.client_message_id AS clientMessageId, r.payload_json AS payloadJson
-      FROM transcript_rows r JOIN transcript_views v ON r.view_id = v.view_id
-      WHERE v.status = 'current' ORDER BY r.ordinal
-    `).all();
-  } finally {
-    db.close();
-  }
+  return readCurrentLedgerFile(path).map(row => ({
+    ordinal: row.ordinal, kind: row.kind, clientMessageId: row.client_message_id, payloadJson: row.payload_json,
+  }));
 }
 
 export function readCodexLedgerViewId(path: string): string {

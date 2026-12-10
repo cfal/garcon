@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { join } from 'node:path';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { assistantContents, countUserContent } from '../../support/chat-assertions.js';
 import { GarconWsRequestError } from '../../support/garcon-client.js';
 import { backendsForTrace } from '../../support/execution-backend.js';
 import { waitForBulk } from '../../support/executor-bulk-fixture.js';
+import { workspaceLedgerFile } from '../../support/ledger-v4.js';
 
 for (const backend of backendsForTrace(['remote-controller-dials', 'remote-executor-dials'])) {
   test(`worker loss settles other chats after one terminal write fails (${backend})`, async () => {
@@ -22,7 +22,7 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
         chatId: healthyChat, content: 'Synthetic healthy job', projectPath: fixture.dirs.project, agent: fixture.directAgents.openAi,
       });
       await healthyOutput.received;
-      const db = new Database(join(fixture.dirs.workspace, 'transcript-ledgers', failedChat, 'ledger.sqlite'));
+      const db = new Database(workspaceLedgerFile(fixture.dirs.workspace, failedChat));
       try {
         db.exec("CREATE TRIGGER inject_terminal_failure BEFORE INSERT ON transcript_rows BEGIN SELECT RAISE(FAIL, 'synthetic terminal failure'); END");
       } finally { db.close(); }

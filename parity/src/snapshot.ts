@@ -4,6 +4,7 @@ import { copyFile, lstat, mkdtemp, readdir, readFile, readlink, rm } from 'node:
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { stableJsonStringify } from '../../contract/json.js';
+import { isV4Ledger, readStoredRows } from '../../integration-tests/support/ledger-v4.js';
 import type { ParityDirectories } from './environment.js';
 import { anyUuid, uuidNumbering, type DiskNormalizer, type NameUuid } from './normalize.js';
 import { isObject, type Json } from './wildcard.js';
@@ -20,19 +21,32 @@ function cell(value: unknown): Json {
   return value as Json;
 }
 
+function ledgerRows(db: Database): unknown[][] {
+  const views = db.query<{ viewId: string }, []>('SELECT view_id AS viewId FROM transcript_views').all();
+  return views.flatMap(({ viewId }) => readStoredRows(db, viewId).map((row) => [
+    row.view_id, row.ordinal, row.kind, row.at, row.client_message_id, row.payload_json,
+  ]));
+}
+
+function tableRows(db: Database, table: string, ledger: boolean): unknown[][] {
+  if (ledger && table === 'transcript_rows') return ledgerRows(db);
+  const quoted = `"${table.replaceAll('"', '""')}"`;
+  return (db.query(`SELECT * FROM ${quoted}`).all() as unknown[]).map((cells) => Object.values(cells as object));
+}
+
 function readDatabase(path: string, normalize: Normalize): Record<string, Json> {
   const db = new Database(path);
   try {
     const schema = db.query('SELECT type, name, tbl_name AS "table", sql FROM sqlite_master').all() as Json[];
     const { user_version: userVersion } = db.query('PRAGMA user_version').get() as { user_version: number };
     const normalizedSchema = normalize(schema) as Json[];
+    const ledger = isV4Ledger(db);
     const tables: Record<string, Json> = {};
     for (const row of schema as Array<Record<string, unknown>>) {
-      if (row.type !== 'table') continue;
-      const quoted = `"${String(row.name).replaceAll('"', '""')}"`;
+      if (row.type !== 'table' || (ledger && row.name === 'transcript_blocks')) continue;
       const name = normalize(String(row.name)) as string;
-      const rows = (db.query(`SELECT * FROM ${quoted}`).all() as unknown[])
-        .map((cells) => Object.values(cells as object).map(cell))
+      const rows = tableRows(db, String(row.name), ledger)
+        .map((cells) => cells.map(cell))
         .map((cells) => [JSON.stringify(normalize(cells, anyUuid)), cells] as const)
         .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
         .map(([, cells]) => JSON.stringify(normalize(cells)));

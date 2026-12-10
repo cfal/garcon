@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { join } from 'node:path';
 import { GarconWsRequestError } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
+import { workspaceLedgerFile, updateTailPayload, readStoredRows } from '../../support/ledger-v4.js';
 
 test('[TLV5-TEST.09-SERVER-01] keeps fenced append and replay diagnostics free of transcript contents', async () => {
   const prompt = 'synthetic-private-ledger-prompt';
@@ -27,7 +27,7 @@ test('[TLV5-TEST.09-SERVER-01] keeps fenced append and replay diagnostics free o
     const view = page.transcriptViewId;
     const assistant = page.messages.find(({ message }) => message.type === 'assistant-message');
     expect(assistant).toBeDefined();
-    const db = new Database(join(fixture.dirs.workspace, 'transcript-ledgers', chatId, 'ledger.sqlite'));
+    const db = new Database(workspaceLedgerFile(fixture.dirs.workspace, chatId));
     try {
       db.exec(`CREATE TRIGGER refuse_diagnostic_append BEFORE INSERT ON transcript_rows
         WHEN NEW.kind = 'notice' BEGIN SELECT RAISE(ABORT, '${appendCause}'); END;`);
@@ -43,10 +43,9 @@ test('[TLV5-TEST.09-SERVER-01] keeps fenced append and replay diagnostics free o
       expect(await response.json()).toEqual({
         success: false, error: 'Chat transcript is unavailable.', errorCode: 'TRANSCRIPT_UNAVAILABLE', retryable: false,
       });
-      expect(db.query('SELECT ordinal FROM transcript_rows WHERE client_message_id = ?').get('sentinel-append')).toBeNull();
+      expect(readStoredRows(db, view).find(row => row.client_message_id === 'sentinel-append')).toBeUndefined();
 
-      expect(db.query('UPDATE transcript_rows SET payload_json = ? WHERE view_id = ? AND ordinal = ?')
-        .run(replayCause, view, assistant!.ordinal).changes).toBe(1);
+      expect(updateTailPayload(db, view, assistant!.ordinal, replayCause)).toBe(1);
       const failure = await rejectionOf(fixture.client.subscribe(chatId, view, 0));
       expect(failure).toBeInstanceOf(GarconWsRequestError);
       if (!(failure instanceof GarconWsRequestError)) throw failure;

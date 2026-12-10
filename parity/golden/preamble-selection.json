@@ -1108,13 +1108,13 @@
             },
             "userVersion": 1
           },
-          "workspace/transcript-ledgers/{{target.body.chatId}}/ledger.sqlite": {
+          "workspace/transcript-ledgers/{{target.body.chatId}}/ledger-v4.sqlite": {
             "kind": "sqlite",
             "mode": "0600",
             "schema": [
               {
                 "name": "transcript_views",
-                "sql": "CREATE TABLE transcript_views (\n        view_id               TEXT PRIMARY KEY,\n        status                TEXT NOT NULL CHECK (status IN ('current', 'staging')),\n        created_at            TEXT NOT NULL,\n        content_start_ordinal INTEGER NOT NULL\n      ) STRICT",
+                "sql": "CREATE TABLE transcript_views (\n  view_seq                       INTEGER PRIMARY KEY AUTOINCREMENT,\n  view_id                        TEXT NOT NULL UNIQUE,\n  status                         TEXT NOT NULL CHECK (status IN ('current', 'staging')),\n  created_at                     TEXT NOT NULL,\n  content_start_ordinal          INTEGER NOT NULL,\n  last_provider_activity_ordinal INTEGER,\n  last_provider_activity_at      TEXT\n) STRICT",
                 "table": "transcript_views",
                 "type": "table"
               },
@@ -1125,37 +1125,88 @@
                 "type": "index"
               },
               {
+                "name": "sqlite_sequence",
+                "sql": "CREATE TABLE sqlite_sequence(name,seq)",
+                "table": "sqlite_sequence",
+                "type": "table"
+              },
+              {
                 "name": "transcript_one_current",
-                "sql": "CREATE UNIQUE INDEX transcript_one_current\n        ON transcript_views(status)\n        WHERE status = 'current'",
+                "sql": "CREATE UNIQUE INDEX transcript_one_current\n  ON transcript_views(status)\n  WHERE status = 'current'",
                 "table": "transcript_views",
                 "type": "index"
               },
               {
                 "name": "transcript_rows",
-                "sql": "CREATE TABLE transcript_rows (\n        view_id           TEXT NOT NULL\n                          REFERENCES transcript_views(view_id) ON DELETE CASCADE,\n        ordinal           INTEGER NOT NULL,\n        kind              TEXT NOT NULL,\n        at                TEXT NOT NULL,\n        client_message_id TEXT,\n        payload_json      TEXT NOT NULL,\n        PRIMARY KEY (view_id, ordinal)\n      ) WITHOUT ROWID, STRICT",
+                "sql": "CREATE TABLE transcript_rows (\n  id                INTEGER PRIMARY KEY,\n  kind              TEXT NOT NULL,\n  at                TEXT NOT NULL,\n  client_message_id TEXT,\n  payload_bytes     INTEGER NOT NULL,\n  payload_json      TEXT NOT NULL\n) STRICT",
                 "table": "transcript_rows",
                 "type": "table"
               },
               {
+                "name": "transcript_blocks",
+                "sql": "CREATE TABLE transcript_blocks (\n  id            INTEGER PRIMARY KEY,\n  end_ordinal   INTEGER NOT NULL,\n  raw_bytes     INTEGER NOT NULL,\n  max_row_bytes INTEGER NOT NULL,\n  payload_zstd  BLOB NOT NULL\n) STRICT",
+                "table": "transcript_blocks",
+                "type": "table"
+              },
+              {
+                "name": "transcript_submissions",
+                "sql": "CREATE TABLE transcript_submissions (\n  view_seq          INTEGER NOT NULL\n                    REFERENCES transcript_views(view_seq) ON DELETE CASCADE,\n  ordinal           INTEGER NOT NULL,\n  client_message_id TEXT NOT NULL,\n  PRIMARY KEY (view_seq, ordinal)\n) WITHOUT ROWID, STRICT",
+                "table": "transcript_submissions",
+                "type": "table"
+              },
+              {
                 "name": "transcript_submission",
-                "sql": "CREATE UNIQUE INDEX transcript_submission\n        ON transcript_rows(view_id, client_message_id)\n        WHERE client_message_id IS NOT NULL",
-                "table": "transcript_rows",
+                "sql": "CREATE UNIQUE INDEX transcript_submission\n  ON transcript_submissions(view_seq, client_message_id)",
+                "table": "transcript_submissions",
                 "type": "index"
               },
               {
-                "name": "transcript_ticket_outcome_correlation",
-                "sql": "CREATE INDEX transcript_ticket_outcome_correlation ON transcript_rows (\n    view_id,\n    json_extract(payload_json, '$.value.detail.requestViewId'),\n    json_extract(payload_json, '$.value.detail.requestOrdinal'),\n    ordinal\n  ) WHERE kind = 'notice'\n  AND json_extract(payload_json, '$.value.detail.type') = 'ticket-command-outcome'\n",
-                "table": "transcript_rows",
-                "type": "index"
+                "name": "transcript_sessions",
+                "sql": "CREATE TABLE transcript_sessions (\n  view_seq INTEGER NOT NULL\n           REFERENCES transcript_views(view_seq) ON DELETE CASCADE,\n  ordinal  INTEGER NOT NULL,\n  PRIMARY KEY (view_seq, ordinal)\n) WITHOUT ROWID, STRICT",
+                "table": "transcript_sessions",
+                "type": "table"
               },
               {
-                "name": "transcript_session_rows",
-                "sql": "CREATE INDEX transcript_session_rows ON transcript_rows (view_id, ordinal)\n  WHERE kind = 'session'\n",
-                "table": "transcript_rows",
-                "type": "index"
+                "name": "transcript_ticket_outcomes",
+                "sql": "CREATE TABLE transcript_ticket_outcomes (\n  view_seq        INTEGER NOT NULL\n                  REFERENCES transcript_views(view_seq) ON DELETE CASCADE,\n  request_view_id TEXT NOT NULL,\n  request_ordinal INTEGER NOT NULL,\n  ordinal         INTEGER NOT NULL,\n  PRIMARY KEY (view_seq, request_view_id, request_ordinal, ordinal)\n) WITHOUT ROWID, STRICT",
+                "table": "transcript_ticket_outcomes",
+                "type": "table"
+              },
+              {
+                "name": "transcript_preamble_boundaries",
+                "sql": "CREATE TABLE transcript_preamble_boundaries (\n  view_seq           INTEGER NOT NULL\n                     REFERENCES transcript_views(view_seq) ON DELETE CASCADE,\n  boundary_kind      TEXT NOT NULL,\n  ownership_epoch    TEXT NOT NULL,\n  ordinal            INTEGER NOT NULL,\n  selection_revision INTEGER,\n  PRIMARY KEY (view_seq, boundary_kind, ownership_epoch, ordinal)\n) WITHOUT ROWID, STRICT",
+                "table": "transcript_preamble_boundaries",
+                "type": "table"
+              },
+              {
+                "name": "transcript_activity_markers",
+                "sql": "CREATE TABLE transcript_activity_markers (\n  view_seq INTEGER NOT NULL\n           REFERENCES transcript_views(view_seq) ON DELETE CASCADE,\n  ordinal  INTEGER NOT NULL,\n  outcome  TEXT CHECK (outcome IN ('finished', 'failed', 'interrupted')),\n  PRIMARY KEY (view_seq, ordinal)\n) WITHOUT ROWID, STRICT",
+                "table": "transcript_activity_markers",
+                "type": "table"
+              },
+              {
+                "name": "ledger_migration_receipt",
+                "sql": "CREATE TABLE ledger_migration_receipt (\n  singleton             INTEGER PRIMARY KEY CHECK (singleton = 1),\n  view_id               TEXT NOT NULL,\n  content_start_ordinal INTEGER NOT NULL,\n  row_count             INTEGER NOT NULL,\n  rows_sha256           TEXT NOT NULL,\n  migrated_at           TEXT NOT NULL\n) STRICT",
+                "table": "ledger_migration_receipt",
+                "type": "table"
+              },
+              {
+                "name": "transcript_view_storage_cleanup",
+                "sql": "CREATE TRIGGER transcript_view_storage_cleanup\n  AFTER DELETE ON transcript_views\nBEGIN\n  DELETE FROM transcript_rows\n    WHERE id BETWEEN (old.view_seq << 32) AND ((old.view_seq << 32) | 4294967295);\n  DELETE FROM transcript_blocks\n    WHERE id BETWEEN (old.view_seq << 32) AND ((old.view_seq << 32) | 4294967295);\nEND",
+                "table": "transcript_views",
+                "type": "trigger"
               }
             ],
             "tables": {
+              "ledger_migration_receipt": [],
+              "sqlite_sequence": [
+                [
+                  "transcript_views",
+                  1
+                ]
+              ],
+              "transcript_activity_markers": [],
+              "transcript_preamble_boundaries": [],
               "transcript_rows": [
                 [
                   "{{target.body.transcriptViewId}}",
@@ -1166,16 +1217,28 @@
                   "{\"providerMeta\":null,\"value\":{\"detail\":{\"clientMessageId\":\"update-selection\",\"preambles\":[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"title\":\"Synthetic preamble\"}],\"requestFingerprint\":\"{\\\"chatId\\\":\\\"{{target.body.chatId}}\\\",\\\"expectedRevision\\\":0,\\\"orderedPreambleIds\\\":[\\\"22222222-2222-4222-8222-222222222222\\\",\\\"11111111-1111-4111-8111-111111111111\\\"],\\\"transcriptViewId\\\":\\\"{{target.body.transcriptViewId}}\\\"}\",\"selectionRevision\":1,\"type\":\"preamble-selection-change\"},\"message\":\"Preambles updated\"}}"
                 ]
               ],
+              "transcript_sessions": [],
+              "transcript_submissions": [
+                [
+                  1,
+                  1,
+                  "update-selection"
+                ]
+              ],
+              "transcript_ticket_outcomes": [],
               "transcript_views": [
                 [
+                  1,
                   "{{target.body.transcriptViewId}}",
                   "current",
                   "{{timestamp}}",
-                  1
+                  1,
+                  null,
+                  null
                 ]
               ]
             },
-            "userVersion": 3
+            "userVersion": 4
           },
           "workspace/workspace-version.json": {
             "kind": "json",

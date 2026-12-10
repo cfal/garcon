@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { TranscriptSearchStatusMessage } from '../../../contract/ws-events.js';
 import { userContents } from '../../support/chat-assertions.js';
 import { type GarconTestClient, UnavailableChatHistoryError } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { captureFixtureSettingsBeforeRestart } from '../../support/startup-preferences-barrier.js';
+import { workspaceLedgerFile } from '../../support/ledger-v4.js';
 
 function waitForIndexedAppend(client: GarconTestClient, afterIndex: number, append: string) {
   let rebuilding = false;
@@ -56,12 +56,7 @@ describe('transcript corruption isolation', () => {
           });
         } : undefined,
         beforeStart: () => writeFile(
-          join(
-            fixture.dirs.workspace,
-            'transcript-ledgers',
-            corruptChatId,
-            'ledger.sqlite',
-          ),
+          workspaceLedgerFile(fixture.dirs.workspace, corruptChatId),
           'not a sqlite database',
         ),
       });
@@ -157,7 +152,7 @@ describe('transcript corruption isolation', () => {
       await fixture.restartGarcon({
         observeStartupEvents: true,
         beforeStart: () => Promise.all(chatIds.map((chatId) => writeFile(
-          join(fixture.dirs.workspace, 'transcript-ledgers', chatId, 'ledger.sqlite'),
+          workspaceLedgerFile(fixture.dirs.workspace, chatId),
           'not a sqlite database',
         ))).then(() => undefined),
       });

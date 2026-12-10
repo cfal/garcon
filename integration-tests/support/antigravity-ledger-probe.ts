@@ -1,4 +1,3 @@
-import { Database } from 'bun:sqlite';
 import { once } from 'node:events';
 import { appendFileSync, existsSync, readFileSync, readSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -9,6 +8,7 @@ import type { IntegrationDirectories, IntegrationFixture, IntegrationFixtureOpti
 import { completeJsonLines } from './json-lines.js';
 import type { ScriptedAntigravityTestEnvironment } from './scripted-antigravity.js';
 import { superviseProbePipeline } from './supervised-probe-pipeline.js';
+import { readCurrentLedgerFile, workspaceLedgerFile } from './ledger-v4.js';
 
 interface StoredRow {
   ordinal: number;
@@ -32,14 +32,9 @@ export interface AcpFrame {
 }
 
 export function readScriptedLedgerRows(path: string): StoredRow[] {
-  const db = new Database(path, { readonly: true });
-  try {
-    return db.query<StoredRow, []>(`
-      SELECT r.ordinal, r.kind, r.client_message_id AS clientMessageId, r.payload_json AS payloadJson
-      FROM transcript_rows AS r JOIN transcript_views AS v ON r.view_id = v.view_id
-      WHERE v.status = 'current' ORDER BY r.ordinal
-    `).all();
-  } finally { db.close(); }
+  return readCurrentLedgerFile(path).map(row => ({
+    ordinal: row.ordinal, kind: row.kind, clientMessageId: row.client_message_id, payloadJson: row.payload_json,
+  }));
 }
 
 export function storedValue(row: StoredRow): Record<string, unknown> {
@@ -81,7 +76,7 @@ export async function writeAntigravityLedgerProbe(home: string): Promise<string>
 }
 
 export function scriptedLedgerPath(fixture: IntegrationFixture, chatId: string): string {
-  return join(fixture.dirs.workspace, 'transcript-ledgers', chatId, 'ledger.sqlite');
+  return workspaceLedgerFile(fixture.dirs.workspace, chatId);
 }
 
 export async function watchAntigravityLedger(fixture: IntegrationFixture, chatId: string): Promise<string> {

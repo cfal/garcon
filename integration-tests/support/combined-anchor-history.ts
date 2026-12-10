@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
 import { AssistantMessage, BashToolUseMessage, ThinkingMessage, UserMessage } from '../../contract/chat-types.js';
 import { LedgerFixture, type LedgerRowDraft } from './ledger-fixture.js';
+import { ledgerFile } from './ledger-v4.js';
 import type { IntegrationFixture } from './integration-fixture.js';
 import { startOpenAiAndObserveStartupPreferences } from './startup-preferences-barrier.js';
 
@@ -53,7 +54,7 @@ export async function seedCombinedAnchorHistory(
         store.append(chatId, view.viewId, rows.slice(offset, offset + 200));
       }
     } finally { store.close(); }
-    const database = new Database(join(root, chatId, 'ledger.sqlite'), { readonly: true });
+    const database = new Database(ledgerFile(join(root, chatId)), { readonly: true });
     try {
       schemaVersion = database.query<{ user_version: number }, []>('PRAGMA user_version').get()!.user_version;
     } finally { database.close(); }

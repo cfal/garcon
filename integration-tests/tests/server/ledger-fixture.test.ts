@@ -50,7 +50,7 @@ test('V5 ledger fixture persists exact rows and rejects stale or partial appends
 
     const db = new Database(path, { readwrite: true });
     try {
-      expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 3 });
+      expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 4 });
       expect(db.query('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' });
       db.run('PRAGMA user_version = 999');
     } finally {

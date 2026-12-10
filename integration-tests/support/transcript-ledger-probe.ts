@@ -1,5 +1,4 @@
-import { Database } from 'bun:sqlite';
-import { join } from 'node:path';
+import { readCurrentLedgerFile, workspaceLedgerFile } from './ledger-v4.js';
 
 export interface ProbedTranscriptRow {
   ordinal: number;
@@ -9,22 +8,14 @@ export interface ProbedTranscriptRow {
 }
 
 export function transcriptLedgerPath(workspace: string, chatId: string): string {
-  return join(workspace, 'transcript-ledgers', chatId, 'ledger.sqlite');
+  return workspaceLedgerFile(workspace, chatId);
 }
 
 export function probeTranscriptLedger(path: string): ProbedTranscriptRow[] {
-  const database = new Database(path, { readonly: true });
-  try {
-    const rows = database.query<Omit<ProbedTranscriptRow, 'value'> & { payload: string }, []>(`
-      SELECT r.ordinal, r.kind, r.client_message_id AS clientMessageId, r.payload_json AS payload
-      FROM transcript_rows AS r JOIN transcript_views AS v ON r.view_id = v.view_id
-      WHERE v.status = 'current' ORDER BY r.ordinal
-    `).all();
-    return rows.map(({ payload, ...row }) => ({
-      ...row,
-      value: (JSON.parse(payload) as { value: ProbedTranscriptRow['value'] }).value,
-    }));
-  } finally {
-    database.close();
-  }
+  return readCurrentLedgerFile(path).map(row => ({
+    ordinal: row.ordinal,
+    kind: row.kind,
+    clientMessageId: row.client_message_id,
+    value: (JSON.parse(row.payload_json) as { value: ProbedTranscriptRow['value'] }).value,
+  }));
 }
