@@ -1,11 +1,12 @@
 use std::{cell::Cell, rc::Rc, time::Duration};
 
-use garcon_base::domain_error::as_domain_error;
+use garcon_base::{domain_error::as_domain_error, executor_disconnect::as_agent_call_error};
 use garcon_contract::{
     error_codes::ErrorCode,
     file_contracts::{FileSaveConflictResolution, MAX_FILE_SAVE_BYTES, SaveTextRequest},
 };
 use garcon_interface::{
+    errors::AgentDeliveryOutcome,
     files::{
         ExecutionDirectoryCreation, ExecutionDirectoryRequest, ExecutionFileListRequest,
         ExecutionFileSave, ExecutionFileTarget, ExecutionFilesService,
@@ -56,6 +57,13 @@ fn domain_code<T>(result: ExecutorResult<T>) -> (ErrorCode, String, u16) {
     let error =
         as_domain_error(error.as_ref()).unwrap_or_else(|| panic!("not a domain error: {error}"));
     (error.code, error.message.clone(), error.status)
+}
+
+fn assert_unknown<T>(result: ExecutorResult<T>) {
+    let error = result.err().expect("the read fails");
+    let error = as_agent_call_error(error.as_ref())
+        .unwrap_or_else(|| panic!("not an agent call error: {error}"));
+    assert_eq!(error.outcome, AgentDeliveryOutcome::Unknown);
 }
 
 fn unknown_save() -> (ErrorCode, String, u16) {
@@ -142,11 +150,16 @@ async fn transfers_get_thirty_seconds_unless_the_caller_sets_a_timeout() {
             let cancelled = Rc::new(Cell::new(false));
             let worker = Worker::new(hold(cancelled.clone()));
             let started = time::Instant::now();
-            assert!(files(&worker).read(target(), None).await.is_err());
+            assert_unknown(files(&worker).read(target(), None).await);
             let waited = started.elapsed();
             assert!(
                 waited >= Duration::from_secs(30) && waited < Duration::from_secs(31),
                 "{waited:?}"
+            );
+            time::sleep(Duration::from_millis(1)).await;
+            assert!(
+                cancelled.replace(false),
+                "the expired read is cancelled on the worker"
             );
 
             let started = time::Instant::now();
@@ -154,11 +167,16 @@ async fn transfers_get_thirty_seconds_unless_the_caller_sets_a_timeout() {
                 timeout_ms: Some(2_000.0),
                 ..Default::default()
             });
-            assert!(files(&worker).read(target(), options).await.is_err());
+            assert_unknown(files(&worker).read(target(), options).await);
             let waited = started.elapsed();
             assert!(
                 waited >= Duration::from_secs(2) && waited < Duration::from_secs(3),
                 "{waited:?}"
+            );
+            time::sleep(Duration::from_millis(1)).await;
+            assert!(
+                cancelled.replace(false),
+                "the expired read is cancelled on the worker"
             );
         })
         .await;
@@ -209,7 +227,10 @@ async fn unconfirmed_saves_and_directory_creations_have_an_unknown_outcome() {
                     unknown_creation()
                 );
                 let calls = worker.calls.borrow();
-                assert_eq!(calls[0].method, "files.save");
+                assert_eq!(
+                    (calls[0].lane, calls[0].method.as_str()),
+                    (RpcLane::Bulk, "files.save")
+                );
                 assert_eq!(
                     calls[0].request,
                     json!({
@@ -220,7 +241,10 @@ async fn unconfirmed_saves_and_directory_creations_have_an_unknown_outcome() {
                         "data": "dGV4dA==",
                     })
                 );
-                assert_eq!(calls[1].method, "files.createDirectory");
+                assert_eq!(
+                    (calls[1].lane, calls[1].method.as_str()),
+                    (RpcLane::Bulk, "files.createDirectory")
+                );
                 assert_eq!(
                     calls[1].request,
                     json!({"parentPath": "/fixture", "name": "new"})
