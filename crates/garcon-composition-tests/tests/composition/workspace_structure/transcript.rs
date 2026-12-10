@@ -273,7 +273,7 @@ fn tlv5_l07_03_audits_the_captured_publisher_in_each_native_runtime_family() {
             Shape::Expr("(operation.publish)(event)"),
         ),
         (
-            "garcon-agent-pi/src/pi_rpc_runtime.rs",
+            "garcon-agent-pi/src/pi_rpc_runtime/events.rs",
             Shape::Expr("turn.borrow().operation.publish.clone()"),
         ),
         (
