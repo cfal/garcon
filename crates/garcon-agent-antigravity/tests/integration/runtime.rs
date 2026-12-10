@@ -13,7 +13,6 @@ use garcon_agents_common::{
         runtime_types::{AcpExecutionRequest, AcpResumeRequest, AcpStartRequest},
         transport::{AcpTransport, AcpTransportOptions},
     },
-    direct::conformance_host::conformance_host,
     execution::runtime_events::{
         AgentRuntimeEvent, ProviderRunOutcome, RuntimeSteerRequest, runtime_operation,
     },
@@ -32,6 +31,7 @@ use garcon_interface::{
     testing::{AgentIntegrationConformanceOptions, run_agent_integration_conformance},
     transcript::{AgentChatReference, AgentNativeSessionRef, AgentTranscriptSourceLocation},
 };
+use garcon_test_doubles::conformance_host;
 use serde_json::{Value, json};
 use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},

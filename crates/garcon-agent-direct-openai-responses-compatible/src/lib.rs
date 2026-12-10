@@ -66,11 +66,11 @@ impl AgentIntegrationClass for DirectOpenAiResponsesCompatibleIntegration {
 
 #[cfg(test)]
 mod tests {
-    use garcon_agents_common::direct::conformance_host::conformance_host;
     use garcon_interface::{
         services::AgentCatalogRequest,
         testing::{AgentIntegrationConformanceOptions, run_agent_integration_conformance},
     };
+    use garcon_test_doubles::conformance_host;
 
     use super::*;
 

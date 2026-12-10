@@ -1,11 +1,9 @@
 use std::path::Path;
 
-use garcon_agents_common::{
-    direct::conformance_host::conformance_host,
-    execution::runtime_events::{AgentRuntimeOperation, PrepareDelivery},
-};
+use garcon_agents_common::execution::runtime_events::{AgentRuntimeOperation, PrepareDelivery};
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_interface::execution::AgentExecutionAdmission;
+use garcon_test_doubles::conformance_host;
 use tokio::{io::AsyncWriteExt, process::Command, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
 

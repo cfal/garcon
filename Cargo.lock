@@ -945,6 +945,7 @@ dependencies = [
  "garcon-contract",
  "garcon-interface",
  "garcon-js",
+ "garcon-test-doubles",
  "indexmap",
  "serde_json",
  "tempfile",
@@ -965,6 +966,7 @@ dependencies = [
  "garcon-contract",
  "garcon-interface",
  "garcon-js",
+ "garcon-test-doubles",
  "indexmap",
  "libc",
  "serde",
@@ -988,6 +990,7 @@ dependencies = [
  "garcon-contract",
  "garcon-interface",
  "garcon-js",
+ "garcon-test-doubles",
  "icu_normalizer",
  "indexmap",
  "libc",
@@ -1016,6 +1019,7 @@ dependencies = [
  "garcon-contract",
  "garcon-interface",
  "garcon-js",
+ "garcon-test-doubles",
  "indexmap",
  "libc",
  "oxc_allocator",
@@ -1050,6 +1054,7 @@ dependencies = [
  "garcon-contract",
  "garcon-interface",
  "garcon-js",
+ "garcon-test-doubles",
  "indexmap",
  "md-5",
  "regex",
@@ -1070,6 +1075,7 @@ dependencies = [
  "garcon-contract",
  "garcon-interface",
  "garcon-js",
+ "garcon-test-doubles",
  "tempfile",
  "tokio",
 ]
@@ -1082,6 +1088,7 @@ dependencies = [
  "garcon-contract",
  "garcon-interface",
  "garcon-js",
+ "garcon-test-doubles",
  "tempfile",
  "tokio",
 ]
@@ -1094,6 +1101,7 @@ dependencies = [
  "garcon-contract",
  "garcon-interface",
  "garcon-js",
+ "garcon-test-doubles",
  "tempfile",
  "tokio",
 ]
@@ -1111,6 +1119,7 @@ dependencies = [
  "garcon-contract",
  "garcon-interface",
  "garcon-js",
+ "garcon-test-doubles",
  "indexmap",
  "regex",
  "serde_json",
@@ -1133,6 +1142,7 @@ dependencies = [
  "garcon-interface",
  "garcon-js",
  "garcon-outbound",
+ "garcon-test-doubles",
  "indexmap",
  "serde",
  "serde_json",
@@ -1155,6 +1165,7 @@ dependencies = [
  "garcon-contract",
  "garcon-interface",
  "garcon-js",
+ "garcon-test-doubles",
  "indexmap",
  "regex",
  "serde",
@@ -1179,6 +1190,7 @@ dependencies = [
  "garcon-contract",
  "garcon-interface",
  "garcon-js",
+ "garcon-test-doubles",
  "indexmap",
  "libc",
  "rusqlite",
@@ -1204,6 +1216,7 @@ dependencies = [
  "garcon-interface",
  "garcon-js",
  "garcon-outbound",
+ "garcon-test-doubles",
  "indexmap",
  "libc",
  "memchr",
@@ -1788,6 +1801,19 @@ dependencies = [
  "url",
  "uuid",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "garcon-test-doubles"
+version = "0.4.2"
+dependencies = [
+ "async-trait",
+ "garcon-interface",
+ "garcon-js",
+ "indexmap",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

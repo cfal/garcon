@@ -29,6 +29,7 @@ they own, not by the binary that happens to link them.
 | `garcon-js` | JavaScript-compatible JSON, numbers, strings, dates and paths where existing contracts require them. |
 | `garcon-tls`, `garcon-outbound` | TLS configuration and shared outbound network primitives. |
 | `garcon-cases`, `garcon-bench` | Recorded-case test support and benchmark workloads; neither is a production role. |
+| `garcon-test-doubles` | Shared test doubles for the workspace's ports, such as a recording agent logger and a conformance agent host. Crates take it only as a dev-dependency, which the architecture test checks. |
 | `garcon-composition-tests` | Tests that run the controller with its managed Local worker and remote executors, the workspace structure tests, and the test-only binaries they spawn. Never shipped. |
 
 The controller owns durable workspace state and execution policy. The executor

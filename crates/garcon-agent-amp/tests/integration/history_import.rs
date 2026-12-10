@@ -4,7 +4,6 @@ use std::{path::PathBuf, rc::Rc};
 
 use futures::TryStreamExt;
 use garcon_agent_amp::AmpAgentIntegration;
-use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_interface::{
     host::AgentEnvironmentReader,
     integration::{AgentIntegration, AgentIntegrationClass},
@@ -13,6 +12,7 @@ use garcon_interface::{
     transcript::{AgentChatReference, AgentNativeSessionRef},
 };
 use garcon_js::json::Opaque;
+use garcon_test_doubles::conformance_host;
 use serde_json::{Value, json};
 use tokio::{fs, task::LocalSet};
 

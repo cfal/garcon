@@ -368,9 +368,7 @@ pub(crate) fn system_home_dir() -> String {
 
 #[cfg(test)]
 mod tests {
-    use garcon_agents_common::{
-        direct::conformance_host::conformance_host, execution::runtime_events::ProviderRunOutcome,
-    };
+    use garcon_agents_common::execution::runtime_events::ProviderRunOutcome;
     use garcon_contract::{
         agent_execution::AgentEndpointSelection,
         agent_integration::AgentSettingsEnvelope,
@@ -382,6 +380,7 @@ mod tests {
         execution::AgentExecutionAdmission, host::AgentEnvironmentReader,
         transcript::AgentChatReference,
     };
+    use garcon_test_doubles::conformance_host;
     use tokio::{sync::mpsc, task::LocalSet};
     use tokio_util::sync::CancellationToken;
 

@@ -2,7 +2,6 @@ use std::{cell::Cell, rc::Rc};
 
 use futures::TryStreamExt;
 use garcon_agent_pi::{PiAgentIntegration, config::create_pi_config};
-use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_interface::integration::AgentIntegrationClass;
 use garcon_interface::testing::{
     AgentIntegrationConformanceOptions, run_agent_integration_conformance,
@@ -16,6 +15,7 @@ use garcon_interface::{
     transcript::{AgentChatReference, AgentNativeSessionRef, AgentTranscriptSourceLocation},
 };
 use garcon_js::json::Opaque;
+use garcon_test_doubles::conformance_host;
 use serde_json::json;
 use tokio::task::LocalSet;
 

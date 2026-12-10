@@ -1,7 +1,6 @@
 use std::{path::Path, rc::Rc};
 
 use garcon_agent_cursor::CursorAgentIntegration;
-use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_interface::{
     host::AgentEnvironmentReader,
     integration::{AgentIntegration, AgentIntegrationClass},
@@ -9,6 +8,7 @@ use garcon_interface::{
     resources::ExecutorResult,
     transcript::AgentChatReference,
 };
+use garcon_test_doubles::conformance_host;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 

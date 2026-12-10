@@ -36,6 +36,7 @@ members = [
   "crates/garcon-runtime",
   "crates/garcon-search",
   "crates/garcon-stores",
+  "crates/garcon-test-doubles",
   "crates/garcon-tls",
 ]
 
@@ -80,6 +81,7 @@ garcon-remote-client = { path = "crates/garcon-remote-client" }
 garcon-runtime = { path = "crates/garcon-runtime" }
 garcon-search = { path = "crates/garcon-search" }
 garcon-stores = { path = "crates/garcon-stores" }
+garcon-test-doubles = { path = "crates/garcon-test-doubles" }
 garcon-tls = { path = "crates/garcon-tls" }
 async-trait = "0.1"
 base64 = "0.23"

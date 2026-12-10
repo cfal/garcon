@@ -1,9 +1,9 @@
 use garcon_agent_factory::FactoryAgentIntegration;
-use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_interface::{
     integration::AgentIntegrationClass,
     testing::{AgentIntegrationConformanceOptions, run_agent_integration_conformance},
 };
+use garcon_test_doubles::conformance_host;
 use tokio::task::LocalSet;
 
 #[tokio::test]

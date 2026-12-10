@@ -29,6 +29,30 @@ fn a_test_support_feature_is_requested_only_by_a_dev_dependency() {
     assert!(violations.is_empty(), "{}", violations.join("\n"));
 }
 
+#[test]
+fn test_doubles_are_only_ever_a_dev_dependency() {
+    let metadata = metadata();
+    let members = strings(&metadata["workspace_members"]);
+    let mut violations = Vec::new();
+    for package in metadata["packages"].as_array().expect("workspace packages") {
+        let Some(id) = package["id"].as_str() else {
+            continue;
+        };
+        if !members.contains(&id) {
+            continue;
+        }
+        for dependency in package["dependencies"].as_array().into_iter().flatten() {
+            if dependency["name"] == "garcon-test-doubles" && dependency["kind"] != "dev" {
+                violations.push(format!(
+                    "{} depends on garcon-test-doubles outside its dev-dependencies",
+                    package["name"].as_str().unwrap_or(id),
+                ));
+            }
+        }
+    }
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
 fn enables_test_support(entry: &str) -> bool {
     entry == "test-support"
         || entry

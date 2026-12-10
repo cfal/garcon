@@ -42,8 +42,8 @@ use crate::{
         process_exit_fence::{DEFAULT_TIMINGS, TerminationTimings},
         process_group::ProcessGroupChild,
     },
-    test_support::RecordingLogger,
 };
+use garcon_test_doubles::RecordingLogger;
 
 const ID: &str = "synthetic-session";
 const CHAT: &str = "synthetic-chat";

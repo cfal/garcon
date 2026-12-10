@@ -4,7 +4,6 @@ use super::{
     ClaudeAgentIntegration, ClaudeExitUnconfirmed, UnconfirmedProcessExit, combine_login_exit,
 };
 use futures::TryStreamExt;
-use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_contract::chat_types::ChatMessage;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
@@ -16,6 +15,7 @@ use garcon_interface::{
     testing::{AgentIntegrationConformanceOptions, run_agent_integration_conformance},
     transcript::{AgentChatReference, AgentNativeSessionRef, AgentTranscriptSourceLocation},
 };
+use garcon_test_doubles::conformance_host;
 use indexmap::IndexMap;
 use serde_json::json;
 use tokio::{fs, task::LocalSet};

@@ -733,9 +733,9 @@ mod tests {
 
     use garcon_agents_common::{
         auth::cli_login_controller::{CliLoginPty, CliLoginPtyEvent},
-        direct::conformance_host::conformance_host,
         lifecycle::process_exit_fence::UnconfirmedProcessExit,
     };
+    use garcon_test_doubles::conformance_host;
     use tokio::{
         sync::{mpsc, oneshot},
         task::LocalSet,

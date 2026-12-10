@@ -313,8 +313,8 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn single_query_matches_the_original_binary_arguments_environment_and_output() {
-        use garcon_agents_common::direct::conformance_host::conformance_host;
         use garcon_cases::fixtures::write_executable;
+        use garcon_test_doubles::conformance_host;
         use tokio::task::LocalSet;
 
         LocalSet::new().run_until(async {
@@ -354,8 +354,8 @@ printf ' synthetic answer \n'
     #[cfg(unix)]
     #[tokio::test]
     async fn uses_the_same_argument_and_environment_policy_for_a_one_shot_query() {
-        use garcon_agents_common::direct::conformance_host::conformance_host;
         use garcon_cases::fixtures::write_executable;
+        use garcon_test_doubles::conformance_host;
         use tokio::task::LocalSet;
 
         LocalSet::new().run_until(async {
