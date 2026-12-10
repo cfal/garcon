@@ -7,79 +7,10 @@
         "body": {
           "kind": "json",
           "value": {
-            "scheduledPrompt": {
-              "createdAt": "{{timestamp}}",
-              "enabled": true,
-              "id": "{{uuid1}}",
-              "prompt": ": > scheduled-must-not-run; # \ud800",
-              "schedule": {
-                "nextRunAt": "{{timestamp}}",
-                "type": "once"
-              },
-              "target": {
-                "agentId": "shell",
-                "agentSettingsById": {
-                  "shell": {
-                    "ownerId": "shell",
-                    "schemaVersion": 1,
-                    "values": {}
-                  }
-                },
-                "apiProviderId": null,
-                "model": "bash",
-                "modelEndpointId": null,
-                "modelProtocol": null,
-                "permissionMode": "default",
-                "preambleChoice": {
-                  "mode": "defaults"
-                },
-                "projectPath": "{{projectDir}}",
-                "tags": [],
-                "thinkingMode": "none",
-                "type": "new-chat"
-              },
-              "updatedAt": "{{timestamp}}"
-            },
-            "snapshot": {
-              "prompts": [
-                {
-                  "createdAt": "{{timestamp}}",
-                  "enabled": true,
-                  "id": "{{uuid1}}",
-                  "prompt": ": > scheduled-must-not-run; # \ud800",
-                  "schedule": {
-                    "nextRunAt": "{{timestamp}}",
-                    "type": "once"
-                  },
-                  "target": {
-                    "agentId": "shell",
-                    "agentSettingsById": {
-                      "shell": {
-                        "ownerId": "shell",
-                        "schemaVersion": 1,
-                        "values": {}
-                      }
-                    },
-                    "apiProviderId": null,
-                    "model": "bash",
-                    "modelEndpointId": null,
-                    "modelProtocol": null,
-                    "permissionMode": "default",
-                    "preambleChoice": {
-                      "mode": "defaults"
-                    },
-                    "projectPath": "{{projectDir}}",
-                    "tags": [],
-                    "thinkingMode": "none",
-                    "type": "new-chat"
-                  },
-                  "updatedAt": "{{timestamp}}"
-                }
-              ],
-              "revision": 1,
-              "runLog": []
-            },
-            "success": true
+            "error": "Request body is not well-formed Unicode.",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
           }
         },
         "headers": {
@@ -92,74 +23,12 @@
           "method": "POST",
           "path": "/api/v1/scheduled-prompts"
         },
-        "status": 201
+        "status": 400
       },
       "noise": []
     },
     {
-      "name": "edit-schedule",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "snapshot": {
-              "prompts": [
-                {
-                  "createdAt": "{{timestamp}}",
-                  "enabled": true,
-                  "id": "{{create-schedule.body.scheduledPrompt.id}}",
-                  "prompt": ": > scheduled-must-not-run; # \udc01",
-                  "schedule": {
-                    "nextRunAt": "{{timestamp}}",
-                    "type": "once"
-                  },
-                  "target": {
-                    "agentId": "shell",
-                    "agentSettingsById": {
-                      "shell": {
-                        "ownerId": "shell",
-                        "schemaVersion": 1,
-                        "values": {}
-                      }
-                    },
-                    "apiProviderId": null,
-                    "model": "bash",
-                    "modelEndpointId": null,
-                    "modelProtocol": null,
-                    "permissionMode": "default",
-                    "preambleChoice": {
-                      "mode": "defaults"
-                    },
-                    "projectPath": "{{projectDir}}",
-                    "tags": [],
-                    "thinkingMode": "none",
-                    "type": "new-chat"
-                  },
-                  "updatedAt": "{{timestamp}}"
-                }
-              ],
-              "revision": 2,
-              "runLog": []
-            },
-            "success": true
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "PUT",
-          "path": "/api/v1/scheduled-prompts"
-        },
-        "status": 200
-      },
-      "noise": []
-    },
-    {
-      "name": "restart-keeps-raw-prompt",
+      "name": "restart-after-refusal",
       "expected": {
         "directories": {
           "config": "0700",
@@ -582,49 +451,6 @@
             },
             "userVersion": 0
           },
-          "workspace/scheduled-prompts.json": {
-            "kind": "json",
-            "mode": "0600",
-            "value": {
-              "prompts": [
-                {
-                  "createdAt": "{{timestamp}}",
-                  "enabled": true,
-                  "id": "{{create-schedule.body.scheduledPrompt.id}}",
-                  "prompt": ": > scheduled-must-not-run; # \udc01",
-                  "schedule": {
-                    "nextRunAt": "2099-01-01T00:00:00.000Z",
-                    "type": "once"
-                  },
-                  "target": {
-                    "agentId": "shell",
-                    "agentSettingsById": {
-                      "shell": {
-                        "ownerId": "shell",
-                        "schemaVersion": 1,
-                        "values": {}
-                      }
-                    },
-                    "apiProviderId": null,
-                    "model": "bash",
-                    "modelEndpointId": null,
-                    "modelProtocol": null,
-                    "permissionMode": "default",
-                    "preambleChoice": {
-                      "mode": "defaults"
-                    },
-                    "projectPath": "{{projectDir}}",
-                    "tags": [],
-                    "thinkingMode": "none",
-                    "type": "new-chat"
-                  },
-                  "updatedAt": "{{timestamp}}"
-                }
-              ],
-              "revision": 2,
-              "version": 4
-            }
-          },
           "workspace/tickets.sqlite": {
             "kind": "sqlite",
             "mode": "0600",
@@ -787,42 +613,8 @@
         "body": {
           "kind": "json",
           "value": {
-            "prompts": [
-              {
-                "createdAt": "{{timestamp}}",
-                "enabled": true,
-                "id": "{{create-schedule.body.scheduledPrompt.id}}",
-                "prompt": ": > scheduled-must-not-run; # \udc01",
-                "schedule": {
-                  "nextRunAt": "{{timestamp}}",
-                  "type": "once"
-                },
-                "target": {
-                  "agentId": "shell",
-                  "agentSettingsById": {
-                    "shell": {
-                      "ownerId": "shell",
-                      "schemaVersion": 1,
-                      "values": {}
-                    }
-                  },
-                  "apiProviderId": null,
-                  "model": "bash",
-                  "modelEndpointId": null,
-                  "modelProtocol": null,
-                  "permissionMode": "default",
-                  "preambleChoice": {
-                    "mode": "defaults"
-                  },
-                  "projectPath": "{{projectDir}}",
-                  "tags": [],
-                  "thinkingMode": "none",
-                  "type": "new-chat"
-                },
-                "updatedAt": "{{timestamp}}"
-              }
-            ],
-            "revision": 2,
+            "prompts": [],
+            "revision": 0,
             "runLog": []
           }
         },
@@ -1263,49 +1055,6 @@
               "review_runs": []
             },
             "userVersion": 0
-          },
-          "workspace/scheduled-prompts.json": {
-            "kind": "json",
-            "mode": "0600",
-            "value": {
-              "prompts": [
-                {
-                  "createdAt": "{{timestamp}}",
-                  "enabled": true,
-                  "id": "{{create-schedule.body.scheduledPrompt.id}}",
-                  "prompt": ": > scheduled-must-not-run; # \udc01",
-                  "schedule": {
-                    "nextRunAt": "2099-01-01T00:00:00.000Z",
-                    "type": "once"
-                  },
-                  "target": {
-                    "agentId": "shell",
-                    "agentSettingsById": {
-                      "shell": {
-                        "ownerId": "shell",
-                        "schemaVersion": 1,
-                        "values": {}
-                      }
-                    },
-                    "apiProviderId": null,
-                    "model": "bash",
-                    "modelEndpointId": null,
-                    "modelProtocol": null,
-                    "permissionMode": "default",
-                    "preambleChoice": {
-                      "mode": "defaults"
-                    },
-                    "projectPath": "{{projectDir}}",
-                    "tags": [],
-                    "thinkingMode": "none",
-                    "type": "new-chat"
-                  },
-                  "updatedAt": "{{timestamp}}"
-                }
-              ],
-              "revision": 2,
-              "version": 4
-            }
           },
           "workspace/tickets.sqlite": {
             "kind": "sqlite",

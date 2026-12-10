@@ -2,6 +2,33 @@
   "scenario": "auth-surrogate-username",
   "cases": [
     {
+      "name": "refuse-overwritten-lone-surrogate",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Request body is not well-formed Unicode.",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PATCH",
+          "path": "/api/v1/auth/username"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
       "name": "rename-final-replacement-character",
       "expected": {
         "body": {

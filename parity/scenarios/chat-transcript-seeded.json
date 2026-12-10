@@ -110,10 +110,17 @@
       }
     },
     {
-      "name": "accept-genuine-replacement-characters",
+      "name": "reject-surrogate-in-an-unread-field",
       "http": {
         "method": "POST", "path": "/api/v1/chats/rows",
         "json": { "clientRequestId": "request-unicode", "clientMessageId": "row-unicode", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "presentation": { "style": "notice" }, "format": "plain", "disclosure": "expanded", "title": "valid \ufffd", "content": "valid \ufffd \ud83d\ude80", "ignored": "bad \ud800" }
+      }
+    },
+    {
+      "name": "accept-genuine-replacement-characters",
+      "http": {
+        "method": "POST", "path": "/api/v1/chats/rows",
+        "json": { "clientRequestId": "request-unicode", "clientMessageId": "row-unicode", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "presentation": { "style": "notice" }, "format": "plain", "disclosure": "expanded", "title": "valid \ufffd", "content": "valid \ufffd \ud83d\ude80" }
       }
     },
     { "name": "read-genuine-replacement-characters", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&limit=1" } },

@@ -1,6 +1,6 @@
 {
   "name": "validator-surrogates",
-  "description": "Lone escapes in scheduled prompt metadata and ticket-refinement inputs retain the original field validation and error ordering.",
+  "description": "Scheduled prompt metadata and ticket-refinement drafts that hold a lone surrogate are refused before validation.",
   "server": {
     "files": {
       "workspace/workspace-version.json": "{\"version\":10}",
