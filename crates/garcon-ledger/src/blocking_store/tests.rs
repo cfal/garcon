@@ -7,7 +7,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -1215,7 +1215,7 @@ fn physical_close_only_plant_leaves_passive_off_loop() {
             }.unwrap();
             let (request, available) = oneshot::channel();
             let (ack, reply) = mpsc::sync_channel(1);
-            let released = Arc::new(AtomicBool::new(false));
+            let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let release_stamp = released.clone();
             let probe = tokio::spawn(async move {
                 available.await.unwrap();

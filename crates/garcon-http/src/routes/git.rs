@@ -304,6 +304,10 @@ fn read_limit(value: &Value, default: u32, max: u32) -> Result<u32, GitInputErro
     })
 }
 
+fn operation_timeout_ms(budget_ms: f64) -> f64 {
+    budget_ms.min(GIT_OPERATION_TIMEOUT_MS as f64)
+}
+
 async fn dispatch(
     executors: &ExecutorManager,
     executor_id: &str,
@@ -319,7 +323,7 @@ async fn dispatch(
         .await?;
     let options = Some(ExecutorCallOptions {
         signal: Some(signal.clone()),
-        timeout_ms: Some(budget_ms.min(GIT_OPERATION_TIMEOUT_MS as f64)),
+        timeout_ms: Some(operation_timeout_ms(budget_ms)),
         ..Default::default()
     });
     macro_rules! dispatch {

@@ -379,3 +379,11 @@ async fn assert_failed_git_body_reaches_outer_handler() {
         expected
     );
 }
+
+#[test]
+fn caps_the_operation_timeout_at_the_git_limit_whatever_the_idle_budget() {
+    let limit = GIT_OPERATION_TIMEOUT_MS as f64;
+    assert_eq!(operation_timeout_ms(1_000.0), 1_000.0);
+    assert_eq!(operation_timeout_ms(limit), limit);
+    assert_eq!(operation_timeout_ms(86_400_000.0), limit);
+}
