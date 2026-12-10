@@ -10,7 +10,13 @@ mod restart_listener;
 pub mod turns;
 mod watchdog;
 
-use std::{cell::RefCell, collections::HashMap, ffi::OsString, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    ffi::OsString,
+    rc::{Rc, Weak},
+    time::Duration,
+};
 
 use garcon_base::{
     executor_connection_url::create_executor_secret,
@@ -26,6 +32,7 @@ use garcon_interface::{
 use garcon_js::json::parse_transcript_envelope as parse;
 use garcon_link::{
     link_handshake::LinkRole,
+    message_session::{MessageSession, SessionFaults},
     rpc_lane::RpcLane,
     session_transport::SessionTransport,
     websocket_link::{WebSocketLink, WebSocketLinkOptions},
@@ -142,8 +149,10 @@ impl Fixture {
         options.executor_id = Some(ID.into());
         options.no_tls = true;
         options.redial_delays_ms = Some(vec![25]);
+        let from_controller = Wire::new();
+        from_controller.install(&mut options);
         let controller = WebSocketLink::new(options).unwrap();
-        let from_controller = Wire::new(&controller);
+        from_controller.watch_link(&controller);
         let setup_errors = Rc::new(RefCell::new(Vec::new()));
         let client_options = CreateRemoteExecutor {
             executor_id: ID.into(),
@@ -172,8 +181,10 @@ impl Fixture {
         let mut options = WebSocketLinkOptions::new(LinkRole::Worker, secret.clone());
         options.no_tls = true;
         options.redial_delays_ms = Some(vec![25]);
+        let from_worker = Wire::new();
+        from_worker.install(&mut options);
         let worker_link = WebSocketLink::new(options).unwrap();
-        let from_worker = Wire::new(&worker_link);
+        from_worker.watch_link(&worker_link);
         let mut provider = None;
         let mut data = None;
         let mut environment: Vec<_> = ["PATH", "SystemRoot"]
@@ -654,40 +665,163 @@ pub struct Frame {
     pub body: Value,
     pub method: String,
     encoded: String,
+    faults: Rc<WireFaults>,
 }
 
 impl Frame {
     pub fn release(self) {
-        self.session.channel.send_test_held(self.encoded).unwrap();
+        self.faults.resend(&self.session.channel, self.encoded);
     }
 
     pub fn replay_on(self, replacement: &SessionTransport) {
-        replacement.channel.send_test_held(self.encoded).unwrap();
+        self.faults.resend(&replacement.channel, self.encoded);
     }
 
     pub fn release_edited(self, edit: impl FnOnce(&mut Value)) {
         let mut body = self.body;
         edit(&mut body);
-        self.session
-            .channel
-            .send_test_held(serde_json::to_string(&body).unwrap())
-            .unwrap();
+        self.faults
+            .resend(&self.session.channel, serde_json::to_string(&body).unwrap());
+    }
+}
+
+type FramePredicate = Rc<dyn Fn(&str) -> bool>;
+type RequestMethods = Rc<RefCell<HashMap<String, String>>>;
+
+struct WireSession {
+    transport: Weak<SessionTransport>,
+    methods: RequestMethods,
+}
+
+#[derive(Default)]
+pub struct WireFaults {
+    me: RefCell<Weak<WireFaults>>,
+    rules: RefCell<Vec<Rule>>,
+    sessions: RefCell<Vec<WireSession>>,
+    passing: RefCell<Vec<(*const MessageSession, String)>>,
+    admissions: RefCell<Vec<(*const MessageSession, FramePredicate)>>,
+}
+
+impl WireFaults {
+    fn new() -> Rc<Self> {
+        let faults = Rc::new(Self::default());
+        faults.me.replace(Rc::downgrade(&faults));
+        faults
+    }
+
+    pub fn refuse_admission_once(
+        &self,
+        channel: &Rc<MessageSession>,
+        refuse: impl Fn(&str) -> bool + 'static,
+    ) {
+        self.admissions
+            .borrow_mut()
+            .push((Rc::as_ptr(channel), Rc::new(refuse)));
+    }
+
+    fn resend(&self, channel: &Rc<MessageSession>, body: String) {
+        self.passing
+            .borrow_mut()
+            .push((Rc::as_ptr(channel), body.clone()));
+        channel.send(body).unwrap();
+    }
+
+    fn transport(
+        &self,
+        session: &MessageSession,
+    ) -> Option<(Rc<SessionTransport>, RequestMethods)> {
+        self.sessions.borrow().iter().find_map(|entry| {
+            let transport = entry.transport.upgrade()?;
+            std::ptr::eq(Rc::as_ptr(&transport.channel), session)
+                .then(|| (transport, entry.methods.clone()))
+        })
+    }
+}
+
+impl SessionFaults for WireFaults {
+    fn intercepts_send(&self, session: &MessageSession, body: &str) -> bool {
+        {
+            let mut passing = self.passing.borrow_mut();
+            if let Some(index) = passing
+                .iter()
+                .position(|(channel, held)| std::ptr::eq(*channel, session) && held == body)
+            {
+                passing.remove(index);
+                return false;
+            }
+        }
+        let Some((session, methods)) = self.transport(session) else {
+            return false;
+        };
+        let Ok(value) = parse(body) else {
+            return false;
+        };
+        let method = match value["type"].as_str() {
+            Some("request") => value["method"].as_str().unwrap().into(),
+            Some("result" | "error") => methods
+                .borrow_mut()
+                .remove(value["id"].as_str().unwrap())
+                .unwrap_or_default(),
+            Some("producer") => value["notification"]["event"]["type"]
+                .as_str()
+                .unwrap()
+                .into(),
+            _ => String::new(),
+        };
+        let frame = Frame {
+            session,
+            body: value,
+            method,
+            encoded: body.into(),
+            faults: self.me.borrow().upgrade().unwrap(),
+        };
+        let action = self.rules.borrow().iter().find_map(|rule| rule(&frame));
+        match action {
+            Some(Action::Hold) => true,
+            Some(Action::Disconnect) => {
+                tokio::task::spawn_local(async move { frame.session.close(None) });
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn refuses_admission(&self, session: &MessageSession, body: &str) -> bool {
+        let mut admissions = self.admissions.borrow_mut();
+        let Some(index) = admissions
+            .iter()
+            .position(|(channel, refuse)| std::ptr::eq(*channel, session) && refuse(body))
+        else {
+            return false;
+        };
+        admissions.remove(index);
+        true
     }
 }
 
 pub struct Wire {
-    rules: Rc<RefCell<Vec<Rule>>>,
-    _links: [Subscription; 2],
-    _sessions: Rc<RefCell<Vec<Subscription>>>,
+    faults: Rc<WireFaults>,
+    links: RefCell<Vec<Subscription>>,
+    sessions: Rc<RefCell<Vec<Subscription>>>,
 }
 
 impl Wire {
-    pub fn new(link: &WebSocketLink) -> Self {
-        let rules = Rc::new(RefCell::new(Vec::<Rule>::new()));
-        let sessions = Rc::new(RefCell::new(Vec::new()));
+    pub fn new() -> Self {
+        Self {
+            faults: WireFaults::new(),
+            links: RefCell::default(),
+            sessions: Rc::default(),
+        }
+    }
+
+    pub fn install(&self, options: &mut WebSocketLinkOptions) {
+        options.session_faults = Some(self.faults.clone());
+    }
+
+    pub fn watch_link(&self, link: &WebSocketLink) {
         let setup = Rc::new({
-            let rules = rules.clone();
-            let sessions = sessions.clone();
+            let faults = Rc::downgrade(&self.faults);
+            let sessions = self.sessions.clone();
             move |session: Rc<SessionTransport>| {
                 let methods = Rc::new(RefCell::new(HashMap::<String, String>::new()));
                 sessions.borrow_mut().push(session.on_message(Rc::new({
@@ -705,51 +839,31 @@ impl Wire {
                         Ok(())
                     }
                 })));
-                let weak = Rc::downgrade(&session);
-                let rules = rules.clone();
-                session.channel.set_test_send_hook(Rc::new(move |body| {
-                    let Some(session) = weak.upgrade() else {
-                        return false;
-                    };
-                    let value = parse(body).unwrap();
-                    let method = match value["type"].as_str() {
-                        Some("request") => value["method"].as_str().unwrap().into(),
-                        Some("result" | "error") => methods
-                            .borrow_mut()
-                            .remove(value["id"].as_str().unwrap())
-                            .unwrap_or_default(),
-                        Some("producer") => value["notification"]["event"]["type"]
-                            .as_str()
-                            .unwrap()
-                            .into(),
-                        _ => String::new(),
-                    };
-                    let frame = Frame {
-                        session,
-                        body: value,
-                        method,
-                        encoded: body.into(),
-                    };
-                    match rules.borrow().iter().find_map(|rule| rule(&frame)) {
-                        Some(Action::Hold) => true,
-                        Some(Action::Disconnect) => {
-                            tokio::task::spawn_local(async move { frame.session.close(None) });
-                            true
-                        }
-                        None => false,
-                    }
-                }));
+                if let Some(faults) = faults.upgrade() {
+                    faults.sessions.borrow_mut().push(WireSession {
+                        transport: Rc::downgrade(&session),
+                        methods,
+                    });
+                }
                 Ok(())
             }
         });
-        Self {
-            rules,
-            _links: [
-                link.on_session(setup.clone()).unwrap(),
-                link.on_bulk_session(setup).unwrap(),
-            ],
-            _sessions: sessions,
-        }
+        self.links.borrow_mut().extend([
+            link.on_session(setup.clone()).unwrap(),
+            link.on_bulk_session(setup).unwrap(),
+        ]);
+    }
+
+    pub fn faults(&self) -> Rc<WireFaults> {
+        self.faults.clone()
+    }
+
+    pub fn refuse_admission_once(
+        &self,
+        channel: &Rc<MessageSession>,
+        refuse: impl Fn(&str) -> bool + 'static,
+    ) {
+        self.faults.refuse_admission_once(channel, refuse);
     }
 
     pub fn observe(&self, kind: &'static str, method: &'static str) -> Frames {
@@ -788,7 +902,7 @@ impl Wire {
     ) -> Frames {
         let (send, receive) = mpsc::unbounded_channel();
         let remaining = std::cell::Cell::new(times);
-        self.rules.borrow_mut().push(Box::new(move |frame| {
+        self.faults.rules.borrow_mut().push(Box::new(move |frame| {
             if frame.body["type"] != kind
                 || frame.method != method
                 || remaining.get() == 0
@@ -801,6 +915,7 @@ impl Wire {
                 body: frame.body.clone(),
                 method: frame.method.clone(),
                 encoded: frame.encoded.clone(),
+                faults: frame.faults.clone(),
             })
             .ok()?;
             remaining.set(remaining.get() - 1);

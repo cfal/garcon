@@ -2,6 +2,7 @@ pub mod bulk_connection;
 pub mod cli_admission;
 pub mod cli_protocol;
 pub mod failure_reason;
+pub mod fault_points;
 pub mod file_protocol;
 pub mod git_protocol;
 pub mod history_pages;

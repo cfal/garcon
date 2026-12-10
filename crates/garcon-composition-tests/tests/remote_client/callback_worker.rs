@@ -39,6 +39,8 @@ async fn bootstrap(
 ) -> Peer {
     let mut options = WebSocketLinkOptions::new(LinkRole::Worker, std::env::var(SECRET).unwrap());
     options.no_tls = true;
+    let wire = Wire::new();
+    wire.install(&mut options);
     let link = WebSocketLink::new(options).unwrap();
     let project = std::env::var(PROJECT).unwrap();
     let dial = std::env::var(DIAL).ok();
@@ -53,7 +55,7 @@ async fn bootstrap(
         announce(&format!("{LISTENING}{address}"));
     }
     let id = timeout(LIMIT, pairing).await.unwrap().unwrap();
-    let wire = Wire::new(&link);
+    wire.watch_link(&link);
     let worker = WorkerFixture::start(
         link.clone(),
         &id,

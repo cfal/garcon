@@ -3,6 +3,7 @@ mod tls;
 
 use std::cell::Cell;
 
+use garcon_base::panic_containment::test_fault;
 use garcon_cases::child_test::{run_child_test, run_passing_child_test};
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
 use garcon_js::json::parse;
@@ -18,6 +19,7 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 use url::Url;
 
 use crate::bulk_connection::{BulkConnectionTiming, BulkPhase};
+use crate::fault_points;
 use crate::limits::{BULK_CONTROL_RESERVE_MESSAGES, RPC_QUEUE_MESSAGES};
 use crate::link_handshake::LinkHello;
 use crate::message_session::SessionSocket;
@@ -3296,20 +3298,25 @@ async fn delayed_worker_socket_readiness_cannot_undo_bulk_activation() {
     LocalSet::new()
         .run_until(async {
             let pair = PairedRpc::new(LinkRole::Controller).await;
-            let gate = CancellationToken::new();
+            let gates = Rc::new(RefCell::new(Vec::new()));
             let observer = pair
                 .worker
                 .on_bulk_session(Rc::new({
-                    let gate = gate.clone();
+                    let gates = gates.clone();
                     move |session| {
-                        session.hold_ready_for_test(gate.clone());
+                        gates.borrow_mut().push(test_fault::hold(
+                            fault_points::WORKER_BULK_SESSION_READY,
+                            &session.id,
+                        ));
                         Ok(())
                     }
                 }))
                 .unwrap();
             let _path = pair.attach_bulk(LinkRole::Controller, false).await;
             let (caller, _) = pair.active_bulk().await;
-            gate.cancel();
+            for gate in gates.take() {
+                gate.release();
+            }
             yield_now().await;
             assert_eq!(pair.service.status().phase, BulkPhase::Ready);
             assert_eq!(

@@ -1,4 +1,8 @@
-use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
+use garcon_base::{
+    listener_set::ListenerSet,
+    panic_containment::test_fault::{self, Reached},
+    subscription::Subscription,
+};
 use std::cell::RefCell;
 use std::future::{Future, pending};
 use std::rc::{Rc, Weak};
@@ -7,6 +11,7 @@ use futures::FutureExt;
 use futures::channel::oneshot;
 use futures::future::Shared;
 
+use crate::fault_points;
 use crate::message_queue_budget::MessageQueueBudget;
 use crate::message_session::{
     AvailabilityChanged, InvalidSessionLimits, MessageSession, MessageSessionAttachment,
@@ -77,6 +82,8 @@ pub struct SessionTransportOptions {
     pub executor_id: String,
     pub lane: RpcLane,
     pub primary_session_id: Option<String>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub faults: Option<Rc<dyn crate::message_session::SessionFaults>>,
 }
 
 impl Default for SessionTransportOptions {
@@ -88,6 +95,8 @@ impl Default for SessionTransportOptions {
             executor_id: "local".to_owned(),
             lane: RpcLane::Primary,
             primary_session_id: None,
+            #[cfg(any(test, feature = "test-support"))]
+            faults: None,
         }
     }
 }
@@ -103,8 +112,6 @@ pub struct SessionTransport {
     pub channel: Rc<MessageSession>,
     events: Rc<Events>,
     ready: Shared<oneshot::Receiver<ReadyResult>>,
-    #[cfg(test)]
-    ready_gate: RefCell<Option<tokio_util::sync::CancellationToken>>,
 }
 
 impl SessionTransport {
@@ -143,6 +150,8 @@ impl SessionTransport {
             max_frame_bytes: Some(SESSION_MESSAGE_BYTES),
             budget: options.budget,
             lane: options.lane,
+            #[cfg(any(test, feature = "test-support"))]
+            faults: options.faults,
         })?;
         Ok(Rc::new(Self {
             owned_subscriptions: RefCell::default(),
@@ -155,8 +164,6 @@ impl SessionTransport {
             channel,
             events,
             ready: receiver.shared(),
-            #[cfg(test)]
-            ready_gate: RefCell::default(),
         }))
     }
 
@@ -166,13 +173,7 @@ impl SessionTransport {
 
     pub fn ready(&self) -> impl Future<Output = ReadyResult> + use<> {
         let ready = self.ready.clone();
-        #[cfg(test)]
-        let gate = self.ready_gate.borrow().clone();
         async move {
-            #[cfg(test)]
-            if let Some(gate) = gate {
-                gate.cancelled().await;
-            }
             match ready.await {
                 Ok(result) => result,
                 Err(_) => pending().await,
@@ -180,15 +181,15 @@ impl SessionTransport {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn hold_ready_for_test(&self, gate: tokio_util::sync::CancellationToken) {
-        self.ready_gate.replace(Some(gate));
-    }
-
     pub fn attach(
         &self,
         socket: Rc<dyn SessionSocket>,
     ) -> Result<MessageSessionAttachment, SessionError> {
+        if test_fault::reach_blocking(fault_points::SESSION_ATTACHMENT, &self.id) == Reached::Fail {
+            return Err(Rc::new(std::io::Error::other(
+                "Injected session attachment failure",
+            )));
+        }
         self.channel.attach(socket)
     }
 
