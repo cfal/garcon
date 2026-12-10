@@ -169,24 +169,23 @@ impl QueueCommands {
             .unwrap_or(&prepared_id)
             .to_owned();
         if duplicate && record.status != CommandLedgerStatus::Accepted {
-            if record.status == CommandLedgerStatus::Rejected
-                && record
-                    .error_code()
-                    .is_some_and(|code| code == ErrorCode::STALE_CHAT_OWNERSHIP.as_str())
-            {
-                return Err(validation(
-                    ErrorCode::STALE_CHAT_OWNERSHIP,
-                    record
-                        .error()
-                        .map_or("The queue destination changed.", String::as_str),
-                    409,
-                )
-                .into());
-            }
             let control = self
                 .queue
                 .read_chat_execution_control(input.chat_id.as_str())
                 .await?;
+            if record.status == CommandLedgerStatus::Rejected
+                && let Some(QueueEntryMutationCode::StaleDestination) =
+                    mutation_code(record.error_code().map(String::as_str))
+            {
+                return Err(QueueEntryMutationError::new(
+                    QueueEntryMutationCode::StaleDestination,
+                    record
+                        .error()
+                        .map_or("The queue destination changed.", String::as_str),
+                    &control,
+                )
+                .into());
+            }
             return Ok(entry_response(
                 record,
                 input.chat_id,
@@ -589,6 +588,7 @@ fn mutation_code(code: Option<&str>) -> Option<QueueEntryMutationCode> {
         "QUEUE_ENTRY_REVISION_CONFLICT" => QueueEntryMutationCode::RevisionConflict,
         "QUEUE_ENTRY_REORDER_CONFLICT" => QueueEntryMutationCode::ReorderConflict,
         "OPERATION_UNSUPPORTED" => QueueEntryMutationCode::UnsupportedOrder,
+        "STALE_CHAT_OWNERSHIP" => QueueEntryMutationCode::StaleDestination,
         _ => return None,
     })
 }

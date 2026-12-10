@@ -308,7 +308,13 @@ impl ChatExecutionControlOperations {
                                 404,
                             )
                         })?;
-                    assert_queue_destination(expected, actual)?;
+                    assert_queue_destination(expected, actual).map_err(|error| {
+                        QueueEntryMutationError::new(
+                            QueueEntryMutationCode::StaleDestination,
+                            error.to_string(),
+                            &current,
+                        )
+                    })?;
                 }
                 self.assert_supported_queue_order(chat_id, &current, &transition.next)?;
             }
