@@ -49,16 +49,6 @@ pub enum GitReviewBodyState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum GitDiffLimitReason {
-    PatchTooLarge,
-    TooManyRows,
-    LineTooLong,
-    Binary,
-    UnsupportedFileKind,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
 pub enum GitReviewLimitReason {
     CollectionTooManyFiles,
     CollectionTooManyRows,
@@ -138,41 +128,6 @@ pub struct GitReviewFilePatchBody {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub patch_digest: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum GitRenderedDiffRowKind {
-    Hunk,
-    Context,
-    Add,
-    Del,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GitRenderedDiffRow {
-    pub key: String,
-    pub kind: GitRenderedDiffRowKind,
-    pub hunk_index: Number,
-    pub hunk_id: String,
-    pub before_line: Option<Number>,
-    pub after_line: Option<Number>,
-    pub text: String,
-    pub diff_line_index: Number,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GitRenderedHunk {
-    pub id: String,
-    pub header: String,
-    pub old_start: Number,
-    pub old_lines: Number,
-    pub new_start: Number,
-    pub new_lines: Number,
-    pub row_start_index: Number,
-    pub row_end_index: Number,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

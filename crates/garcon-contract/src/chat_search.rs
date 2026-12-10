@@ -38,21 +38,12 @@ pub enum ChatSearchSort {
     Created,
 }
 
-pub const CHAT_SEARCH_SORT_VALUES: &[ChatSearchSort] = &[
-    ChatSearchSort::Relevance,
-    ChatSearchSort::Activity,
-    ChatSearchSort::Created,
-];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ChatSearchResultMode {
     Page,
     Prefix,
 }
-
-pub const CHAT_SEARCH_RESULT_MODES: &[ChatSearchResultMode] =
-    &[ChatSearchResultMode::Page, ChatSearchResultMode::Prefix];
 
 impl ChatSearchResultMode {
     pub fn as_str(self) -> &'static str {

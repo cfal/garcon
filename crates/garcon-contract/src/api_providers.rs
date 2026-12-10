@@ -145,53 +145,6 @@ pub struct ApiProviderUpdateResult {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ApiProviderEndpointInputModel {
-    pub value: String,
-    pub label: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub supports_images: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub is_local: Option<bool>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ApiProviderEndpointInput {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
-    pub protocol: ApiProtocol,
-    pub base_url: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub api_key: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clear_api_key: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub capabilities: Option<OpenAiEndpointCapabilities>,
-    pub default_model: String,
-    pub models: Vec<ApiProviderEndpointInputModel>,
-    pub supports_images: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model_discovery: Option<ModelDiscoveryKind>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ApiProviderInput {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub revision: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub api_provider_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub endpoint_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub executor_ids: Option<Vec<String>>,
-    pub template_id: ApiProviderTemplateId,
-    pub label: String,
-    pub endpoint: ApiProviderEndpointInput,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct ApiProviderEndpointCatalogEntry {
     pub id: String,
     pub protocol: ApiProtocol,

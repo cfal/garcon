@@ -14,8 +14,7 @@ use crate::{
     snippets::is_snippet_short_name,
     tags::normalize_tag_slug,
     template_tokens::{
-        CHAT_ID_TEMPLATE_TOKEN, RUNTIME_TEMPLATE_VARIABLES, RuntimeTemplateValues,
-        TemplateExpansionError, expand_template,
+        RUNTIME_TEMPLATE_VARIABLES, RuntimeTemplateValues, TemplateExpansionError, expand_template,
     },
 };
 
@@ -24,22 +23,13 @@ pub const PREAMBLE_TITLE_MAX_CODE_POINTS: usize = 120;
 pub const PREAMBLE_CONTENT_MAX_LENGTH: usize = 32_000;
 pub const PREAMBLE_COMBINED_MAX_LENGTH: usize = 64_000;
 pub const PREAMBLE_PATH_RULE_MAX_COUNT: usize = 32;
-pub const PREAMBLE_AGENT_FILTER_MAX_COUNT: usize = 32;
-pub const PREAMBLE_TAG_FILTER_MAX_COUNT: usize = 32;
-pub const PREAMBLE_TAG_MAX_CODE_POINTS: usize = 64;
+pub(crate) const PREAMBLE_AGENT_FILTER_MAX_COUNT: usize = 32;
+pub(crate) const PREAMBLE_TAG_FILTER_MAX_COUNT: usize = 32;
+pub(crate) const PREAMBLE_TAG_MAX_CODE_POINTS: usize = 64;
 pub const PREAMBLE_FILE_CONTEXT_SEPARATOR: &str =
     "\n\nReferenced file contents from @file mentions:\n\n";
-pub const PREAMBLE_CHAT_ID_TOKEN: &str = CHAT_ID_TEMPLATE_TOKEN;
 pub const PREAMBLE_ID_LIFETIME_MAX_COUNT: usize = 100_000;
 pub const PREAMBLES_FILE_MAX_BYTES: usize = 64 * 1024 * 1024;
-
-pub const PREAMBLE_BOUNDARY_KINDS: &[&str] = &[
-    "new-chat",
-    "fork",
-    "continuation",
-    "agent-switch",
-    "selection-change",
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -176,8 +166,6 @@ pub struct PreambleSelectionProjection {
     pub unavailable: Vec<UnavailablePreambleSelectionReference>,
 }
 
-pub const PREAMBLE_SELECTION_UNAVAILABLE_REASONS: &[&str] = &["missing", "out-of-scope"];
-
 pub fn is_preamble_selection_unavailable_reason(
     value: &Value,
 ) -> Option<PreambleSelectionUnavailableReason> {
@@ -241,52 +229,9 @@ pub struct Preamble {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PreambleDefinitionInput {
-    pub enabled: bool,
-    pub title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub snippet_short_name: Option<String>,
-    pub content: String,
-    pub scope: PreambleScope,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub agent_ids: Option<Vec<AgentId>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tag_filter: Option<PreambleTagFilter>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreamblesSnapshot {
     pub revision: u64,
     pub preambles: Vec<Preamble>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreatePreambleRequest {
-    pub expected_revision: u64,
-    pub preamble: PreambleDefinitionInput,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UpdatePreambleRequest {
-    #[serde(flatten)]
-    pub request: CreatePreambleRequest,
-    pub id: PreambleId,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RemovePreambleRequest {
-    pub expected_revision: u64,
-    pub id: PreambleId,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ReorderPreamblesRequest {
-    pub expected_revision: u64,
-    pub ordered_preamble_ids: Vec<PreambleId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -308,7 +253,8 @@ pub fn normalize_preambles_mutation_response(value: &Value) -> Option<PreamblesM
     })
 }
 
-pub const PREAMBLES_INVALIDATION_REASONS: &[&str] = &["created", "updated", "removed", "reordered"];
+pub(crate) const PREAMBLES_INVALIDATION_REASONS: &[&str] =
+    &["created", "updated", "removed", "reordered"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

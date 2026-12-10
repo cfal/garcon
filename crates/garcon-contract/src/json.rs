@@ -1,7 +1,5 @@
 use serde_json::{Map, Value};
 
-pub type JsonPrimitive = Value;
-
 pub type JsonValue = Value;
 
 pub type JsonObject = Map<String, Value>;

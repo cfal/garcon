@@ -22,7 +22,7 @@ impl PersistedChatOrderGroup {
     }
 }
 
-pub const PERSISTED_CHAT_ORDER_GROUPS: &[PersistedChatOrderGroup] = &[
+pub(crate) const PERSISTED_CHAT_ORDER_GROUPS: &[PersistedChatOrderGroup] = &[
     PersistedChatOrderGroup::Pinned,
     PersistedChatOrderGroup::Normal,
     PersistedChatOrderGroup::Archived,
@@ -35,18 +35,12 @@ pub enum ChatOrderBoundary {
     Bottom,
 }
 
-pub const CHAT_ORDER_BOUNDARIES: &[ChatOrderBoundary] =
-    &[ChatOrderBoundary::Top, ChatOrderBoundary::Bottom];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ChatRelativePosition {
     Before,
     After,
 }
-
-pub const CHAT_RELATIVE_POSITIONS: &[ChatRelativePosition] =
-    &[ChatRelativePosition::Before, ChatRelativePosition::After];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]

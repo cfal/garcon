@@ -16,13 +16,6 @@ pub struct GitExecutorScope {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct GitProjectTarget {
-    pub executor_id: String,
-    pub project_path: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct GitReviewDocumentRef {
     pub executor_id: String,
     pub instance_id: String,

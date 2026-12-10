@@ -58,12 +58,6 @@ pub struct PublicSharedChatSnapshot {
     pub messages: Vec<Opaque>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct GetSharedChatResponse {
-    pub snapshot: PublicSharedChatSnapshot,
-    pub page: SharedChatMessagePage,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SharedChatMessagePage {

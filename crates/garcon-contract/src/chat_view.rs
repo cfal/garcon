@@ -6,7 +6,7 @@ use crate::async_user_questions::InvalidAsyncQuestionReply;
 use crate::chat_types::{ChatMessage, ErrorMessage, parse_chat_message};
 
 pub const CHAT_MESSAGES_MAX_LIMIT: u64 = 200;
-pub const CHAT_MESSAGES_DEFAULT_LIMIT: u64 = 50;
+pub(crate) const CHAT_MESSAGES_DEFAULT_LIMIT: u64 = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -103,7 +103,9 @@ pub fn is_relationally_valid_bounded_transcript_page(
     page.next_before_ordinal == (continuation > 1.0).then_some(continuation)
 }
 
-pub fn is_relationally_valid_newest_transcript_page(page: TranscriptPageRelations<'_>) -> bool {
+pub(crate) fn is_relationally_valid_newest_transcript_page(
+    page: TranscriptPageRelations<'_>,
+) -> bool {
     page.page_newest_ordinal == page.last_ordinal && is_relationally_valid_transcript_page(page)
 }
 
@@ -324,10 +326,6 @@ fn required_integer(value: &Value, field: &str, minimum: f64) -> Result<u64, Inv
         .filter(|&n| is_safe_integer(n) && n >= minimum)
         .map(|n| n as u64)
         .ok_or_else(|| invalid(field))
-}
-
-pub fn is_unavailable_chat_history_response(response: &ChatHistoryResponse) -> bool {
-    matches!(response, ChatHistoryResponse::Unavailable(_))
 }
 
 pub fn parse_chat_history_state(value: &Value) -> Option<ChatHistoryState> {

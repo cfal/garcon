@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize, Serializer, ser::SerializeMap};
 use crate::chat_id::ChatId;
 use crate::chat_order_contracts::{PERSISTED_CHAT_ORDER_GROUPS, PersistedChatOrderGroup};
 
-pub type ChatFilterOrGroup = Vec<String>;
+pub(crate) type ChatFilterOrGroup = Vec<String>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

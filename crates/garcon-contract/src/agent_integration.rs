@@ -62,7 +62,7 @@ impl AgentSettingLabelKey {
     }
 }
 
-pub const AGENT_SETTING_LABEL_KEYS: &[AgentSettingLabelKey] = &[
+pub(crate) const AGENT_SETTING_LABEL_KEYS: &[AgentSettingLabelKey] = &[
     AgentSettingLabelKey::Thinking,
     AgentSettingLabelKey::Mode,
     AgentSettingLabelKey::Speed,
@@ -86,7 +86,7 @@ impl AgentSettingOptionLabelKey {
     }
 }
 
-pub const AGENT_SETTING_OPTION_LABEL_KEYS: &[AgentSettingOptionLabelKey] = &[
+pub(crate) const AGENT_SETTING_OPTION_LABEL_KEYS: &[AgentSettingOptionLabelKey] = &[
     AgentSettingOptionLabelKey::Automatic,
     AgentSettingOptionLabelKey::Enabled,
     AgentSettingOptionLabelKey::Disabled,
@@ -110,7 +110,7 @@ impl AgentSettingOptionDescriptionKey {
     }
 }
 
-pub const AGENT_SETTING_OPTION_DESCRIPTION_KEYS: &[AgentSettingOptionDescriptionKey] = &[
+pub(crate) const AGENT_SETTING_OPTION_DESCRIPTION_KEYS: &[AgentSettingOptionDescriptionKey] = &[
     AgentSettingOptionDescriptionKey::ThinkingAutomatic,
     AgentSettingOptionDescriptionKey::ThinkingEnabled,
     AgentSettingOptionDescriptionKey::ThinkingDisabled,

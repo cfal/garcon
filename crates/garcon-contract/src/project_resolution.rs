@@ -28,7 +28,7 @@ pub enum ProjectTarget {
     },
 }
 
-pub const PROJECT_UNAVAILABLE_REASONS: &[ProjectUnavailableReason] = &[
+pub(crate) const PROJECT_UNAVAILABLE_REASONS: &[ProjectUnavailableReason] = &[
     ProjectUnavailableReason::NotFound,
     ProjectUnavailableReason::NotADirectory,
     ProjectUnavailableReason::OutsideBase,

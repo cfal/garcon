@@ -8,7 +8,7 @@ use serde::Serialize;
 use crate::garcon_command_text::normalize_garcon_command_body;
 use crate::ticket_commands::TICKET_ACTIONS;
 
-pub const GARCON_COMMAND_ENVELOPE_MAX_BYTES: usize = 64 * 1024;
+pub(crate) const GARCON_COMMAND_ENVELOPE_MAX_BYTES: usize = 64 * 1024;
 pub const GARCON_ELEMENT_PREFIX: &str = "<garcon-";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]

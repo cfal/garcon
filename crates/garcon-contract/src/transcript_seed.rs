@@ -13,9 +13,9 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-pub const SEED_CONTEXT_OPEN: &str = "<carried-context>";
-pub const SEED_CONTEXT_CLOSE: &str = "</carried-context>";
-pub const CARRIED_CONTEXT_VERSION: u8 = 3;
+pub(crate) const SEED_CONTEXT_OPEN: &str = "<carried-context>";
+pub(crate) const SEED_CONTEXT_CLOSE: &str = "</carried-context>";
+pub(crate) const CARRIED_CONTEXT_VERSION: u8 = 3;
 pub const CARRYOVER_INJECTION_MAX_CHARS: usize = 250_000;
 pub const RECENT_TURNS_VERBATIM: usize = 3;
 

@@ -14,7 +14,7 @@ use crate::scheduled_prompts::{
     ScheduledPromptBusyBehavior, scheduled_prompt_fits_rendered_limit,
 };
 
-pub const GARCON_SCHEDULE_NAME: &str = "garcon-schedule";
+pub(crate) const GARCON_SCHEDULE_NAME: &str = "garcon-schedule";
 const ACTION_OPEN: &str = "<garcon-schedule-action>";
 const ACTION_CLOSE: &str = "</garcon-schedule-action>";
 const EMPTY_ACTION: &str = "<garcon-schedule-action />";

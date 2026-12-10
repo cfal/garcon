@@ -6,11 +6,11 @@ use serde_json::Value;
 
 use crate::chat_id::{ChatId, InvalidChatIdError, parse_chat_id_input};
 
-pub const CANVAS_MAX_NODES: usize = 1_000;
-pub const CANVAS_MAX_CONNECTIONS: usize = 2_000;
+pub(crate) const CANVAS_MAX_NODES: usize = 1_000;
+pub(crate) const CANVAS_MAX_CONNECTIONS: usize = 2_000;
 pub const CANVAS_MAX_COUNT: usize = 100;
-pub const CANVAS_TITLE_MAX_LENGTH: usize = 120;
-pub const CANVAS_LABEL_MAX_LENGTH: usize = 300;
+pub(crate) const CANVAS_TITLE_MAX_LENGTH: usize = 120;
+pub(crate) const CANVAS_LABEL_MAX_LENGTH: usize = 300;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct CanvasPosition {
@@ -136,27 +136,6 @@ pub struct CanvasSummary {
 pub struct CanvasListResponse {
     pub canvases: Vec<CanvasSummary>,
     pub unavailable_ids: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct CreateCanvasRequest {
-    pub id: String,
-    pub content: CanvasContent,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateCanvasRequest {
-    pub id: String,
-    pub content: CanvasContent,
-    pub expected_revision: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeleteCanvasRequest {
-    pub id: String,
-    pub expected_revision: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

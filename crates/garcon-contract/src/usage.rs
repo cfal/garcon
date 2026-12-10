@@ -12,9 +12,8 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-pub const USAGE_WINDOW_DAYS: &[u64] = &[7, 30, 90];
-pub type UsageWindowDays = u64;
-pub const MAX_USAGE_WINDOW_DAYS: u64 = 90;
+pub(crate) const USAGE_WINDOW_DAYS: &[u64] = &[7, 30, 90];
+pub(crate) const MAX_USAGE_WINDOW_DAYS: u64 = 90;
 pub const USAGE_RETENTION_DAYS: u64 = 92;
 pub const MAX_USAGE_BUCKETS: usize = 10_000;
 pub const MAX_USAGE_MODEL_NAME_LENGTH: usize = 200;
@@ -123,14 +122,6 @@ pub struct UsageSummary {
     pub pricing_as_of: Option<String>,
     pub agents: Vec<UsageAgentSummary>,
 }
-
-pub const EMPTY_USAGE_TOTALS: UsageTokenTotals = UsageTokenTotals {
-    uncached_input_tokens: 0,
-    cached_input_tokens: 0,
-    cache_write_tokens: 0,
-    output_tokens: 0,
-    reasoning_tokens: 0,
-};
 
 pub const EMPTY_USAGE_CATEGORY_COST: UsageCategoryCost = UsageCategoryCost {
     input: Number(0.0),

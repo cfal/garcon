@@ -31,7 +31,7 @@ const COMMENT_KEYS: &[&str] = &[
     "deletedAt",
 ];
 
-pub const TICKET_FIELDS: &[TicketField] = &[
+pub(crate) const TICKET_FIELDS: &[TicketField] = &[
     TicketField::Title,
     TicketField::Description,
     TicketField::Project,

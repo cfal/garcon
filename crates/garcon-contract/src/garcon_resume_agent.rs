@@ -8,7 +8,7 @@ use crate::garcon_agent_request::{
 };
 use crate::garcon_command_envelope::parse_garcon_prompt_envelope;
 
-pub const GARCON_RESUME_AGENT_NAME: &str = "garcon-resume-agent";
+pub(crate) const GARCON_RESUME_AGENT_NAME: &str = "garcon-resume-agent";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]

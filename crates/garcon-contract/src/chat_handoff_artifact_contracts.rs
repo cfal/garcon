@@ -24,7 +24,7 @@ pub struct ChatHandoffArtifactRequest {
 pub const CHAT_HANDOFF_ARTIFACT_FOLD: &str = "handoff-v1";
 pub const CHAT_HANDOFF_ARTIFACT_GAP_UNIT: &str = "eligible-entry";
 
-pub type ChatHandoffArtifactExclusionCategory = TranscriptEntryCategory;
+pub(crate) type ChatHandoffArtifactExclusionCategory = TranscriptEntryCategory;
 pub const CHAT_HANDOFF_ARTIFACT_EXCLUSION_CATEGORIES: [ChatHandoffArtifactExclusionCategory;
     TRANSCRIPT_EXPORT_CATEGORIES.len() + 1] = {
     let mut categories =
