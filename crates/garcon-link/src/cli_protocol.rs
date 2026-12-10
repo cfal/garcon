@@ -545,6 +545,9 @@ pub fn parse_cli_http_response(value: &Value) -> Result<CliHttpResponse, DomainE
 }
 
 #[cfg(test)]
+mod properties;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
