@@ -53,6 +53,7 @@ pub enum QueueEntryMutationCode {
     RevisionConflict,
     ReorderConflict,
     UnsupportedOrder,
+    StaleDestination,
 }
 
 impl From<QueueEntryMutationCode> for ErrorCode {
@@ -64,6 +65,7 @@ impl From<QueueEntryMutationCode> for ErrorCode {
             QueueEntryMutationCode::RevisionConflict => ErrorCode::QUEUE_ENTRY_REVISION_CONFLICT,
             QueueEntryMutationCode::ReorderConflict => ErrorCode::QUEUE_ENTRY_REORDER_CONFLICT,
             QueueEntryMutationCode::UnsupportedOrder => ErrorCode::OPERATION_UNSUPPORTED,
+            QueueEntryMutationCode::StaleDestination => ErrorCode::STALE_CHAT_OWNERSHIP,
         }
     }
 }

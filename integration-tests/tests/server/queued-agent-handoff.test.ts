@@ -154,14 +154,17 @@ describe('native queued agent handoff', () => {
         const picked = switching.control.queue.entries[0]?.owner;
         if (!picked?.projectPath) throw new Error('Expected a pinned queue destination');
         await client.deleteQueued({ chatId, clientRequestId: crypto.randomUUID(), entryId: switching.entryId });
-        const rejected = await rejectionOf(client.enqueue({
-          chatId, clientRequestId: crypto.randomUUID(), content: 'written only for the new owner',
+        const stale = {
+          chatId, clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+          content: 'written only for the new owner',
           expectedAgentId: source.agentId, expectedAgentOwnershipEpoch: source.agentOwnershipEpoch,
           expectedQueueDestination: {
             agentId: picked.agentId, executorId: picked.executorId, projectPath: picked.projectPath,
           },
-        }));
-        expect(rejected).toMatchObject({ status: 409, body: { errorCode: 'STALE_CHAT_OWNERSHIP' } });
+        };
+        const denied = { status: 409, body: { errorCode: 'STALE_CHAT_OWNERSHIP' } };
+        expect(await rejectionOf(client.enqueue(stale))).toMatchObject(denied);
+        expect(await rejectionOf(client.enqueue(stale))).toMatchObject(denied);
         const after = await client.getChatSnapshot(chatId);
         expect(after.chat.agentOwnershipEpoch).toBe(source.agentOwnershipEpoch);
         expect(after.control.queue.entries).toEqual([]);
