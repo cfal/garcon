@@ -43,9 +43,6 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
         return Ok(json!(request_record(&value).map_err(outcome)?));
     }
     let name = field(function, args.get(1))?;
-    if function == "optionalRecord" {
-        return Ok(optional(optional_record(&value, name).map_err(outcome)?));
-    }
     let body = request_record(&value).map_err(outcome)?;
     match function {
         "requiredString" => Ok(json!(required_string(body, name).map_err(outcome)?)),
