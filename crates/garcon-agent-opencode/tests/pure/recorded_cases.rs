@@ -459,7 +459,7 @@ fn turn_events_cases_match() {
                 let event = event(&unknown(function, args.get(1))?);
                 let logger = recording_logger();
                 let accepted = accept_unique_open_code_turn_event(&turn, &event, logger.as_ref());
-                let log = logger.lines.borrow().clone();
+                let log = lines(&logger);
                 Ok(json!({ "accepted": accepted, "turn": snapshot_turn(&turn), "log": log }))
             }
             "activateSessionTurn" => {
@@ -594,7 +594,7 @@ fn compaction_routing_cases_match() {
                         .resolve(&session_id, &event)
                         .is_some_and(|resolved| Rc::ptr_eq(&resolved, route))
                 });
-                let log = logger.lines.borrow().clone();
+                let log = lines(&logger);
                 Ok(json!({
                     "adopted": route.is_some(),
                     "resolvable": resolvable,
@@ -780,7 +780,7 @@ fn event_converter_cases_match() {
                 })
             })
             .collect::<Vec<_>>();
-        let log = logger.lines.borrow().clone();
+        let log = lines(&logger);
         Ok(json!({ "results": results, "turn": snapshot_turn(&turn), "log": log }))
     });
 }

@@ -2,8 +2,7 @@ use std::collections::VecDeque;
 
 use async_trait::async_trait;
 use garcon_interface::abort_signal::AbortSignal;
-use garcon_js::{ManualClock, json::Opaque};
-use indexmap::IndexMap;
+use garcon_js::ManualClock;
 use serde_json::Value;
 use tokio::task::LocalSet;
 
@@ -13,6 +12,7 @@ use crate::{
     endpoint_coordinator::OpenCodeEndpointCoordinatorOptions, instance_lifecycle::OpenCodeInstance,
     sdk_client::OpenCodeEnvelopes, sdk_result::OpenCodeSdkResult,
 };
+use garcon_test_doubles::RecordingLogger;
 
 struct CatalogClient {
     configured: bool,
@@ -51,15 +51,6 @@ impl OpenCodeClient for CatalogClient {
     fn supports_move_session(&self) -> bool {
         false
     }
-}
-
-struct Logger;
-
-impl AgentLogger for Logger {
-    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
 }
 
 #[derive(Default)]
@@ -110,7 +101,7 @@ fn fixture(configured: bool, replies: impl IntoIterator<Item = Option<Value>>) -
             let instance = instance.clone();
             async { Ok(instance) }.boxed_local()
         }),
-        logger: Rc::new(Logger),
+        logger: Rc::new(RecordingLogger::default()),
         on_activity: Rc::new(|| {}),
     });
     let clock = Rc::new(ManualClock::new(500));
@@ -118,7 +109,7 @@ fn fixture(configured: bool, replies: impl IntoIterator<Item = Option<Value>>) -
     let discovery = OpenCodeModelDiscovery::new(OpenCodeModelDiscoveryOptions {
         cache_ttl: Some(Duration::from_millis(20)),
         discovery_timeout: Some(Duration::from_millis(10)),
-        logger: Rc::new(Logger),
+        logger: Rc::new(RecordingLogger::default()),
         endpoint,
         host: Rc::downgrade(&host) as Weak<dyn OpenCodeModelDiscoveryHost>,
         clock: clock.clone(),

@@ -21,7 +21,6 @@ use garcon_interface::{
     resources::ExecutorResult,
 };
 use garcon_js::json::Opaque;
-use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 use tokio::{
     sync::mpsc,
@@ -32,6 +31,7 @@ use super::{
     abort::{HeldReply, called, calls, connect, flush_events, stream_for, wait_for},
     *,
 };
+use garcon_test_doubles::{LogLevel, RecordingLogger};
 
 mod permissions;
 mod session_status;
@@ -75,94 +75,6 @@ fn assert_matches(actual: &Value, expected: &Value) {
         matches(actual, expected),
         "expected {actual} to match {expected}"
     );
-}
-
-#[derive(Default)]
-struct Diagnostics(RefCell<Vec<(&'static str, String, Value)>>);
-
-impl AgentLogger for Diagnostics {
-    fn debug(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record("debug", message, fields);
-    }
-    fn info(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record("info", message, fields);
-    }
-    fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record("warn", message, fields);
-    }
-    fn error(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record("error", message, fields);
-    }
-}
-
-impl Diagnostics {
-    fn record(
-        &self,
-        level: &'static str,
-        message: &str,
-        fields: Option<&IndexMap<String, Opaque>>,
-    ) {
-        let fields = fields.map(|fields| {
-            Value::Object(
-                fields
-                    .iter()
-                    .map(|(key, value)| (key.clone(), value.as_value().clone()))
-                    .collect(),
-            )
-        });
-        self.0
-            .borrow_mut()
-            .push((level, message.to_owned(), fields.unwrap_or(Value::Null)));
-    }
-
-    fn of(&self, level: &str) -> Vec<(String, Value)> {
-        self.0
-            .borrow()
-            .iter()
-            .filter(|(entry, _, _)| *entry == level)
-            .map(|(_, message, fields)| (message.clone(), fields.clone()))
-            .collect()
-    }
-
-    fn debug(&self) -> Vec<(String, Value)> {
-        self.of("debug")
-    }
-
-    fn warnings(&self) -> Vec<(String, Value)> {
-        self.of("warn")
-    }
-
-    fn warned(&self, message: &str, event_id: &str) -> bool {
-        self.warnings()
-            .iter()
-            .any(|(logged, fields)| logged == message && fields["eventId"] == event_id)
-    }
-
-    fn compaction_warning_codes(&self) -> Vec<String> {
-        self.warnings()
-            .iter()
-            .filter(|(message, _)| message == DROPPING_COMPACTION_PART)
-            .map(|(_, fields)| fields["code"].as_str().unwrap().to_owned())
-            .collect()
-    }
-
-    fn any_level(&self, message: &str) -> bool {
-        self.0
-            .borrow()
-            .iter()
-            .any(|(_, logged, _)| logged == message)
-    }
-
-    fn debug_count(&self, message: &str) -> usize {
-        self.debug()
-            .iter()
-            .filter(|(logged, _)| logged == message)
-            .count()
-    }
-
-    fn json(&self, level: &str) -> String {
-        serde_json::to_string(&self.of(level)).unwrap()
-    }
 }
 
 #[derive(Default)]
@@ -556,7 +468,7 @@ struct Fixture {
     runtime: Rc<OpenCodeRuntime>,
     instance: InstanceFixture,
     stream: Stream,
-    diagnostics: Rc<Diagnostics>,
+    diagnostics: Rc<RecordingLogger>,
 }
 
 fn parameters(
@@ -576,7 +488,7 @@ async fn fixture(session_ids: &[&str]) -> Fixture {
     let instance = InstanceFixture::new(true);
     *instance.client.sessions.borrow_mut() = session_ids.iter().map(|id| json!(id)).collect();
     let stream = Stream::new(&instance);
-    let diagnostics = Rc::new(Diagnostics::default());
+    let diagnostics = Rc::new(RecordingLogger::default());
     let logger: Rc<dyn AgentLogger> = diagnostics.clone();
     let runtime = runtime_with_options(
         &[&instance],
@@ -2072,7 +1984,7 @@ async fn compacted_barrier(fixture: &mut Fixture) {
     wait_for(|| {
         fixture
             .diagnostics
-            .debug()
+            .of("debug")
             .iter()
             .any(|(_, fields)| fields["eventId"] == "event-barrier")
     })
@@ -2609,4 +2521,61 @@ async fn logs_one_fixed_warning_when_compaction_identities_collide() {
             fixture.runtime.shutdown().await;
         })
         .await;
+}
+
+fn level_name(level: LogLevel) -> &'static str {
+    match level {
+        LogLevel::Debug => "debug",
+        LogLevel::Info => "info",
+        LogLevel::Warn => "warn",
+        LogLevel::Error => "error",
+    }
+}
+
+trait Diagnostics {
+    fn of(&self, level: &str) -> Vec<(String, Value)>;
+    fn warned(&self, message: &str, event_id: &str) -> bool;
+    fn compaction_warning_codes(&self) -> Vec<String>;
+    fn any_level(&self, message: &str) -> bool;
+    fn debug_count(&self, message: &str) -> usize;
+    fn json(&self, level: &str) -> String;
+}
+
+impl Diagnostics for RecordingLogger {
+    fn of(&self, level: &str) -> Vec<(String, Value)> {
+        self.calls()
+            .into_iter()
+            .filter(|(logged, _, _)| level_name(*logged) == level)
+            .map(|(_, message, fields)| (message, fields))
+            .collect()
+    }
+
+    fn warned(&self, message: &str, event_id: &str) -> bool {
+        self.warnings()
+            .iter()
+            .any(|(logged, fields)| logged == message && fields["eventId"] == event_id)
+    }
+
+    fn compaction_warning_codes(&self) -> Vec<String> {
+        self.warnings()
+            .iter()
+            .filter(|(message, _)| message == DROPPING_COMPACTION_PART)
+            .map(|(_, fields)| fields["code"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn any_level(&self, message: &str) -> bool {
+        self.has(|logged, _| logged == message)
+    }
+
+    fn debug_count(&self, message: &str) -> usize {
+        self.of("debug")
+            .iter()
+            .filter(|(logged, _)| logged == message)
+            .count()
+    }
+
+    fn json(&self, level: &str) -> String {
+        serde_json::to_string(&self.of(level)).unwrap()
+    }
 }

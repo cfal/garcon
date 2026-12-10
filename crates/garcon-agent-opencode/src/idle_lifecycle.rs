@@ -246,23 +246,13 @@ impl Drop for OpenCodeIdleLifecycle {
 
 #[cfg(test)]
 mod tests {
-    use garcon_js::{ManualClock, json::Opaque};
-    use indexmap::IndexMap;
+    use garcon_js::ManualClock;
     use tokio::task::LocalSet;
 
     use super::*;
     use crate::endpoint_coordinator::OpenCodeEndpointCoordinatorOptions;
     use crate::errors::error;
-
-    struct Logger;
-
-    impl AgentLogger for Logger {
-        fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-        fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-        fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-        fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    }
-
+    use garcon_test_doubles::RecordingLogger;
     #[derive(Default)]
     struct Host {
         decision_pending: Cell<bool>,
@@ -300,7 +290,7 @@ mod tests {
         }
     }
 
-    fn endpoint(logger: Rc<Logger>) -> Rc<OpenCodeEndpointCoordinator> {
+    fn endpoint(logger: Rc<RecordingLogger>) -> Rc<OpenCodeEndpointCoordinator> {
         OpenCodeEndpointCoordinator::new(OpenCodeEndpointCoordinatorOptions {
             assert_available: Rc::new(|| Box::pin(std::future::ready(Ok(())))),
             ensure_unlocked: Rc::new(|| {
@@ -317,7 +307,7 @@ mod tests {
         clock: Rc<ManualClock>,
     ) -> Rc<OpenCodeIdleLifecycle> {
         OpenCodeIdleLifecycle::new(OpenCodeIdleLifecycleOptions {
-            logger: Rc::new(Logger),
+            logger: Rc::new(RecordingLogger::default()),
             host: Rc::downgrade(host) as Weak<dyn OpenCodeIdleLifecycleHost>,
             endpoint,
             clock,
@@ -330,7 +320,7 @@ mod tests {
     async fn retirement_waits_for_activity_and_all_owners_on_the_transition_queue() {
         LocalSet::new()
             .run_until(async {
-                let endpoint = endpoint(Rc::new(Logger));
+                let endpoint = endpoint(Rc::new(RecordingLogger::default()));
                 let host = Rc::new(Host {
                     decision_pending: Cell::new(true),
                     ..Host::default()
@@ -379,7 +369,11 @@ mod tests {
             .run_until(async {
                 let host = Rc::new(Host::default());
                 let clock = Rc::new(ManualClock::new(i64::MIN));
-                let lifecycle = lifecycle(&host, endpoint(Rc::new(Logger)), clock.clone());
+                let lifecycle = lifecycle(
+                    &host,
+                    endpoint(Rc::new(RecordingLogger::default())),
+                    clock.clone(),
+                );
                 clock.set(i64::MAX);
                 assert!(
                     lifecycle
@@ -398,7 +392,11 @@ mod tests {
             .run_until(async {
                 let host = Rc::new(Host::default());
                 let clock = Rc::new(ManualClock::new(0));
-                let lifecycle = lifecycle(&host, endpoint(Rc::new(Logger)), clock.clone());
+                let lifecycle = lifecycle(
+                    &host,
+                    endpoint(Rc::new(RecordingLogger::default())),
+                    clock.clone(),
+                );
                 drop(host);
                 clock.set(60);
                 assert!(
@@ -417,7 +415,7 @@ mod tests {
         let host = Rc::new(Host::default());
         let lifecycle = lifecycle(
             &host,
-            endpoint(Rc::new(Logger)),
+            endpoint(Rc::new(RecordingLogger::default())),
             Rc::new(ManualClock::new(0)),
         );
         let local = LocalSet::new();

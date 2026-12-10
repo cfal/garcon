@@ -117,11 +117,12 @@ async fn convert_every_stored_message_without_holding_the_event_loop_for_the_who
         sleep(Duration::from_millis(5)).await;
         let longest_poll = Cell::new(Duration::ZERO);
         let signal = AbortSignal::new();
+        let logger = RecordingLogger::default();
         let rows = measure(
             load_required_open_code_chat_messages(
                 Some("synthetic-session"),
                 &client,
-                &options(&signal),
+                &options(&signal, &logger),
                 ManualClock::new(0),
             ),
             &longest_poll,
