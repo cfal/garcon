@@ -1,17 +1,3 @@
-// Records transcripts from the Go reference program that @cfal/noise-ws ships for its own
-// interop check (`interop/main.go`, `flynn/noise` v1.1.0 at commit 4d9f71c) into
-// `flynn-noise.json`, beside this script. The Rust port replays them in
-// `src/noise_ws/tests/vectors.rs`.
-//
-// Build the reference from the package directory, then run this script with Bun:
-//
-//   cd <package>/interop && GOMAXPROCS=1 go build -p 1 -o <binary> .
-//   bun record_flynn_noise.ts <binary>
-//
-// The inputs come from a hash stream with fixed labels, so the same transcripts are
-// generated every time. The cases follow the package's `scripts/test-interop.ts`: random
-// keys and prologues, empty and maximum-length handshake payloads and transport records,
-// and two long transcripts whose counters cross 255 and 256 in both directions.
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 
@@ -49,7 +35,6 @@ const answers = output.trim().split('\n').map((line) => JSON.parse(line) as { ha
 const recorded = cases.map((item, index) => ({
   psk: item.psk, prologue: item.prologue, initiator: item.initiator, responder: item.responder,
   sizes: item.sizes,
-  // Each ciphertext by length and digest, which is all a file of this size can hold.
   digests: answers[index]!.messages.map((ciphertext) => sha256(Buffer.from(ciphertext, 'hex'))),
   hash: answers[index]!.hash,
 }));

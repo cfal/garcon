@@ -30,7 +30,6 @@ let captureCount = 0;
 let sameOriginHops = 0;
 const listener = Bun.listen<{ buffer: Buffer }>({
   hostname: "127.0.0.1", port: 0, data: { buffer: Buffer.alloc(0) },
-  // Bun.listen takes a wire-encoded ALPN list.
   ...(certificate && key ? { tls: { cert: Bun.file(certificate), key: Bun.file(key), ALPNProtocols: "\x02h2\x08http/1.1" } } : {}),
   socket: {
     open(socket) { socket.data = { buffer: Buffer.alloc(0) }; },
@@ -73,7 +72,7 @@ const redirect = crossOrigin ? Bun.serve({
 try {
   const baseUrl = `${certificate ? "https" : "http"}://127.0.0.1:${redirect?.port ?? listener.port}/v1`;
   console.log(JSON.stringify({ baseUrl, targetOrigin: `http://127.0.0.1:${listener.port}` }));
-  for await (const _ of Bun.stdin.stream()) { /* The test owns the listener lifetime. */ }
+  for await (const _ of Bun.stdin.stream()) {}
   console.log(JSON.stringify({ captureCount, sameOriginHops }));
 } finally {
   redirect?.stop(true);

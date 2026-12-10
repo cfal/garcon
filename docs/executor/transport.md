@@ -54,6 +54,38 @@ configuration mutations are blocked until controller restart. The candidate
 remains on disk and enumerable for reference accounting; it is not authorization.
 Unchanged executors and Local remain available.
 
+## Noise Test Vectors
+
+`crates/garcon-link/src/noise_ws/tests/vectors.rs` replays two fixtures from
+`crates/garcon-link/src/noise_ws/tests/fixtures/` against the NNpsk0 handshake
+and transport records:
+
+- `cacophony.json` is the public-domain `Noise_NNpsk0_25519_AESGCM_SHA256`
+  vector of the independent Haskell implementation,
+  [cacophony.txt lines 8716 to 8750](https://github.com/centromere/cacophony/blob/8ee9d41e34a1a596cfa3ab12aa4069ff87dc1247/vectors/cacophony.txt#L8716-L8750).
+- `flynn-noise.json` holds 20 transcripts recorded from the Go interop program,
+  `interop/main.go`, of `@cfal/noise-ws` 0.1.0
+  ([cfal/n at 6cf4a4b2ab25d300316a21c23cbcef1bb3558556](https://github.com/cfal/n/tree/6cf4a4b2ab25d300316a21c23cbcef1bb3558556)),
+  which runs `github.com/flynn/noise` v1.1.0 at commit
+  `4d9f71cd4ba1fe81415efac312664ccc4bc79b46`. The cases follow the package's
+  `scripts/test-interop.ts`: random keys and prologues, empty and
+  maximum-length handshake payloads and transport records, and two long
+  transcripts whose counters cross 255 and 256 in both directions. Every input
+  comes from a SHA-256 stream with fixed labels, so recording is deterministic,
+  and the fixture keeps each payload's size and each ciphertext's SHA-256
+  digest.
+
+To regenerate `flynn-noise.json`, build the reference program with Go and run
+the recording script with Bun from the repository root; the script writes the
+fixture beside itself:
+
+```sh
+git clone https://github.com/cfal/n "$HOME/tmp/noise-ws"
+git -C "$HOME/tmp/noise-ws" checkout 6cf4a4b2ab25d300316a21c23cbcef1bb3558556
+(cd "$HOME/tmp/noise-ws/interop" && GOMAXPROCS=1 go build -p 1 -o "$HOME/tmp/noise-ws-reference" .)
+bun crates/garcon-link/src/noise_ws/tests/fixtures/record_flynn_noise.ts "$HOME/tmp/noise-ws-reference"
+```
+
 ## Lanes And Authority
 
 The primary session ID is the connection generation. Both application proofs

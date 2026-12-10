@@ -1,7 +1,5 @@
 #!/usr/bin/env bun
 import { watch } from 'node:fs';
-// Synthetic GitHub CLI. Reads `gh-fixture.json` from the working directory and
-// keeps posted comments in `gh-comments.json` beside it so writes can be read back.
 const cwd = process.cwd();
 const config = await Bun.file(`${cwd}/gh-fixture.json`).json();
 const args = process.argv.slice(2);
