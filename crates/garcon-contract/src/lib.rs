@@ -101,6 +101,8 @@ pub mod preamble_prefix;
 pub mod preambles;
 pub mod project_resolution;
 pub mod prompt_refinement;
+#[cfg(test)]
+mod properties;
 pub mod pull_request_reviews;
 pub mod queue_state;
 pub mod run_or_steer;

@@ -1382,6 +1382,7 @@ dependencies = [
  "garcon-js",
  "icu_normalizer",
  "indexmap",
+ "proptest",
  "regex",
  "regress",
  "serde",
