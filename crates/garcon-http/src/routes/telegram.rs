@@ -3,7 +3,7 @@ use std::{future::Future, rc::Rc};
 use async_trait::async_trait;
 use garcon_base::{
     errors::{ErrorInput, error_message},
-    event_loop::{microtask_hop, spawn_started},
+    event_loop::spawn_started,
     http_error::{json_error, json_error_from_unknown},
     json_file_store::{CorruptStateFileError, ReadJsonStateError},
     tracked_tasks::TrackedTasks,
@@ -331,9 +331,7 @@ async fn put_token(
         )
         .map(Some));
     }
-    let reply = services.delivery.bot_identity(Some(bot_token)).await;
-    microtask_hop().await;
-    let identity = match reply {
+    let identity = match services.delivery.bot_identity(Some(bot_token)).await {
         Ok(identity) => identity,
         Err(error) => return token_test_failed(error.as_ref()),
     };
@@ -394,9 +392,7 @@ async fn resolve(
             pending.offset,
             Number(TELEGRAM_LINK_POLL_SECONDS),
         )
-        .await;
-    microtask_hop().await;
-    let result = result?;
+        .await?;
     context.assert_workspace_write()?;
     persist(services, |services| async move {
         link_result(&services, &pending, result).await
