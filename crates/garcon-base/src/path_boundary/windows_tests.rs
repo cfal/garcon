@@ -1,7 +1,7 @@
 use super::*;
 use std::process::Command;
 
-fn junction(link: &Path, target: &Path) {
+pub(crate) fn junction(link: &Path, target: &Path) {
     let output = Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-Command",
             "New-Item -ItemType Junction -Path $env:TEST_LINK -Target $env:TEST_TARGET -ErrorAction Stop | Out-Null"])

@@ -186,6 +186,7 @@ source of truth, and this table must change in the same commit as they do.
 | Windows | `garcon-ledger` | `--lib blocking_store::tests::` | 25 passed |
 | Windows | `garcon-runtime` | `--lib terminals::pty::thread_refusal_tests` | 6 passed |
 | Windows | `garcon-base` | `--lib path_boundary::windows_tests::` | 3 passed |
+| Windows | `garcon-base` | `--lib private_file::windows_tests::` | 3 passed |
 | Windows | `garcon-base` | `--test integration errors_fs_interop::maps_win32_codes_to_buns_diagnostic_names --exact` | 1 passed |
 | Windows | `garcon-agent-codex` | `--lib code_mode_command_parser` | 28 passed |
 | Windows | `garcon-agent-codex` | `--test cases code_mode_command_parser` | 8 passed |

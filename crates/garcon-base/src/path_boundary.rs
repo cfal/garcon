@@ -153,7 +153,7 @@ pub async fn assert_real_within_base(root: &str, target: &str) -> Result<String,
 }
 
 #[cfg(all(test, windows))]
-mod windows_tests;
+pub(crate) mod windows_tests;
 
 #[cfg(all(test, unix))]
 mod tests {
