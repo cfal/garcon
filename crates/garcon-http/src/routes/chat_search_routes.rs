@@ -1,5 +1,3 @@
-//! Transcript search routes: search, navigation, status, and rebuild.
-
 use std::{collections::HashSet, error::Error, rc::Rc, time::Instant};
 
 use async_trait::async_trait;
@@ -26,7 +24,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
 };
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::{collation::Collation, is_safe_integer, json::as_number, trim, utf16};
+use garcon_js::{is_safe_integer, json::as_number, trim, utf16};
 use http::{Method, StatusCode};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -125,7 +123,6 @@ pub fn parse_search_request(body: &Value) -> Result<NormalizedChatSearchRequest,
             "search must contain at most {CHAT_SEARCH_MAX_WORDS} words"
         )));
     }
-    // INFALLIBLE: a compiled query contains only strings, constants, and arrays of clauses.
     let compiled_bytes = serde_json::to_vec(&compiled)
         .expect("serializable search query")
         .len();
@@ -386,7 +383,6 @@ impl ChatSearchRouteDeps {
                     ));
                 }
                 if signal.is_cancelled() && is_abort_error(error.as_ref()) {
-                    // INFALLIBLE: 499 is a valid HTTP status code.
                     return Ok(crate::http_route::response(
                         StatusCode::from_u16(499).expect("client closed status"),
                         None,
@@ -442,7 +438,7 @@ impl ChatSearchRouteDeps {
         timestamps.sort_by(|(left_time, left_id), (right_time, right_id)| {
             right_time
                 .cmp(left_time)
-                .then_with(|| Collation::english().compare(left_id, right_id))
+                .then_with(|| left_id.cmp(right_id))
         });
         Ok(timestamps.into_iter().map(|(_, id)| id).collect())
     }

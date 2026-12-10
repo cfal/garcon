@@ -1,5 +1,3 @@
-// Collection invalidations that carry only the collection's new revision.
-
 export class TicketsInvalidatedMessage {
   readonly type = 'tickets-invalidated' as const;
   constructor(public revision: number) {}
@@ -21,7 +19,6 @@ export function isRevisionInvalidationType(type: unknown): type is keyof typeof 
   return typeof type === 'string' && Object.hasOwn(MESSAGES, type);
 }
 
-// Accepts exactly `type` and a non-negative integer `revision`.
 export function parseRevisionInvalidation(data: Record<string, unknown>): RevisionInvalidationMessage | null {
   if (!isRevisionInvalidationType(data.type) || Object.keys(data).length !== 2) return null;
   const { revision } = data;

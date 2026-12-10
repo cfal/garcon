@@ -1,5 +1,3 @@
-// Core HTTP client with auth token injection and typed request helpers.
-
 import type { HttpErrorResponse } from '$shared/http-error';
 import { isRecord } from '$shared/json';
 import { getAuthToken, canDispatchAuthenticated, notifyAuthRejection } from '$lib/auth/session';
@@ -16,7 +14,6 @@ export function withDefaultTimeout(options: ApiFetchOptions | undefined, timeout
 	return options?.timeoutMs === undefined ? { ...options, timeoutMs } : options;
 }
 
-/** Merges a default timeout signal with any caller-provided signal unless disabled. */
 function withTimeout(
 	options: RequestInit,
 	timeoutMs: number | null = DEFAULT_TIMEOUT_MS,
@@ -30,8 +27,6 @@ function withTimeout(
 	};
 }
 
-/** Wraps fetch with Authorization header, JSON content type for non-form request bodies,
- *  and a configurable timeout (default 30s). */
 export async function apiFetch(url: string, options: ApiFetchOptions = {}): Promise<Response> {
 	if (!canDispatchAuthenticated())
 		throw new ApiError(401, 'Sign in to continue.', 'AUTH_SESSION_INVALID');
@@ -60,7 +55,6 @@ export async function apiFetch(url: string, options: ApiFetchOptions = {}): Prom
 	return response;
 }
 
-/** Wraps an unauthenticated fetch with the standard configurable timeout. */
 export function publicApiFetch(url: string, options: ApiFetchOptions = {}): Promise<Response> {
 	const { timeoutMs, ...fetchOptions } = options;
 	return globalThis.fetch(appPath(url), withTimeout(fetchOptions, timeoutMs));
@@ -90,8 +84,6 @@ export class ApiError extends Error {
 	}
 }
 
-// Garcon's error envelopes always carry an errorCode, so an uncoded timeout, throttle, or
-// server error came from an intermediary, and the request may or may not have reached Garcon.
 export function isIntermediaryResponse(error: ApiError): boolean {
 	return (
 		error.errorCode === undefined &&
@@ -144,7 +136,6 @@ export function isHttpErrorResponse(value: unknown): value is HttpErrorResponse 
 	);
 }
 
-/** Parses a JSON response, throwing ApiError on non-ok status. */
 export async function parseApiResponse<T>(response: Response): Promise<T> {
 	if (!response.ok) {
 		let message = response.statusText;
@@ -166,7 +157,6 @@ export async function parseApiResponse<T>(response: Response): Promise<T> {
 				if (typeof body.details === 'string') details = body.details;
 			}
 		} catch {
-			// Uses statusText as fallback.
 		}
 		if (responseTokens.has(response))
 			notifyAuthRejection(responseTokens.get(response) ?? null, errorCode);

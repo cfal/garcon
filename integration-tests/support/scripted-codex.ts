@@ -1,8 +1,3 @@
-// Runs the real pinned Codex binary with its model swapped for a script. The topology is the
-// live one -- Codex talks to the credential proxy, the proxy forwards upstream -- with the
-// upstream pointed at FakeCodexModel, so provider behavior stays real while
-// every model choice is deterministic and no credential is required.
-
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { shellQuote } from './shell-quote.js';
@@ -24,7 +19,6 @@ export function scriptGatedCodexToolTurn(model: FakeCodexModel, callId: string, 
   const released = `.codex-${callId}-released`;
   model.scriptTurn([codexExecCommandCall(callId,
     `touch ${shellQuote(entered)} && while [ ! -f ${shellQuote(released)} ]; do sleep 0.05; done`)]);
-  // Codex can yield a running command back to the model before it exits.
   const continuation = model.scriptHeldTurn([codexAssistantMessage(reply)]);
   return {
     async waitForEntry(projectPath: string) {

@@ -1,5 +1,3 @@
-//! `#[path]` modules stay on their side of the crate.
-
 use std::path::Path;
 
 use syn::visit::Visit;
@@ -18,8 +16,6 @@ const MACRO_PATH_REJECTION: &str = "declares a module or a #[path] attribute ins
 const INCLUDE_PATH_REJECTION: &str = "uses include!, which pulls in a file the boundary check \
      does not follow; declare a module for the file instead";
 
-/// The values of an item's `#[path]` attributes, written directly or through
-/// `cfg_attr` at any depth; `None` for a value that is not a string literal.
 fn declared_paths(attrs: &[syn::Attribute]) -> Vec<Option<String>> {
     fn collect(meta: &syn::Meta, paths: &mut Vec<Option<String>>) {
         match meta {
@@ -54,7 +50,6 @@ fn declared_paths(attrs: &[syn::Attribute]) -> Vec<Option<String>> {
     paths
 }
 
-/// Whether an attribute's tokens set `path`, directly or inside `cfg_attr`.
 fn sets_a_path(attribute: proc_macro2::TokenStream) -> bool {
     use proc_macro2::TokenTree;
     let tokens: Vec<TokenTree> = attribute.into_iter().collect();
@@ -68,8 +63,6 @@ fn sets_a_path(attribute: proc_macro2::TokenStream) -> bool {
     })
 }
 
-/// The file-level `#[path]` modules of one source file, test code included,
-/// and the constructs that would load a module the scan cannot see.
 #[derive(Default)]
 struct PathModules {
     paths: Vec<String>,
@@ -171,8 +164,6 @@ fn path_modules_stay_on_their_side_of_the_crate() {
             .unwrap()
             .canonicalize()
             .unwrap();
-        // The top-level entry of the crate a path lies under: src, tests,
-        // benches, examples or a root file such as build.rs.
         let side = |path: &Path| {
             path.strip_prefix(&crate_root)
                 .ok()

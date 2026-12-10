@@ -1,7 +1,4 @@
 <script lang="ts">
-	// Dropdown menu for slash-command autocomplete via "/" in the chat composer.
-	// Fetches the command list for the active agent/project when first shown,
-	// then filters locally by query.
 
 	import { observeTypographyScale } from '$lib/theme/typography.js';
 	import { untrack } from 'svelte';
@@ -79,8 +76,6 @@
 	let activeLoad: AbortController | null = null;
 	const contextKey = $derived(JSON.stringify([executorId, executorContextKey, agent, chatId, projectPath]));
 
-	// Defers fetch until the menu becomes visible for the first time.
-	// Re-fetches when the agent/project identity changes.
 	$effect(() => {
 		const key = contextKey;
 		if (!conversationInput || !projectPath || !isVisible) return;
@@ -119,8 +114,6 @@
 		};
 	});
 
-	// Agent-discovered commands are appended after visible client built-ins.
-	// The app-owned /in command stays reserved when unavailable for draft chats.
 	let mergedCommands = $derived.by(() => {
 		const builtins = BUILTIN_SLASH_COMMANDS.filter((command) => {
 			if (command.name === 'clear') return canClear;
@@ -146,9 +139,6 @@
 		return [...builtins, ...discovered];
 	});
 
-	// Filters commands by query (case-insensitive). The list itself is scrollable,
-	// so discovered Codex skills remain visible beyond the built-ins.
-	// Exact matches rank ahead of prefixes so short aliases remain selectable.
 	let filteredCommands = $derived.by(() => {
 		if (!query) return mergedCommands;
 
@@ -185,7 +175,6 @@
 			.filter((entry): entry is { index: number; command: SlashCommand } => Boolean(entry.command)),
 	);
 
-	// Resets selection on open and when visible results change.
 	$effect(() => {
 		if (!isVisible) return;
 		void filteredCommands;
@@ -200,12 +189,10 @@
 		return virtualWindow.bindViewport();
 	});
 
-	// Tracks browser-owned viewport metrics that Svelte cannot derive.
 	$effect(() => {
 		return virtualWindow.observeViewport();
 	});
 
-	// Scrolls the highlighted item into view when selectedIndex changes.
 	$effect(() => {
 		selectedIndex;
 		virtualWindow.scrollIndexIntoView(selectedIndex);

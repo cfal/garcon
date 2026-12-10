@@ -41,8 +41,6 @@ function isLostReply(error: unknown): boolean {
 	return !(error instanceof ApiError) || isIntermediaryResponse(error);
 }
 
-// The server refuses these before it looks up the command, so after a lost reply they say
-// nothing about what the first attempt did.
 function isAdmissionRefusal(error: unknown): boolean {
 	return (
 		error instanceof ApiError &&
@@ -53,12 +51,6 @@ function isAdmissionRefusal(error: unknown): boolean {
 	);
 }
 
-/**
- * Retries one lost reply with the caller's unchanged command identity, for commands whose
- * server answers a repeated identity from its record of the first attempt or rejects it as
- * stale. The command's answer to the retry is then authoritative; a second lost reply or an
- * admission refusal leaves the outcome unknown.
- */
 export async function submitReplayedCommand<T>(submit: () => Promise<T>): Promise<T> {
 	try {
 		return await submit();
@@ -73,7 +65,6 @@ export async function submitReplayedCommand<T>(submit: () => Promise<T>): Promis
 	}
 }
 
-/** Retries one ambiguous transport outcome with the caller's unchanged command identity. */
 export async function submitIdempotentCommand<T>(submit: () => Promise<T>): Promise<T> {
 	try {
 		return await submit();

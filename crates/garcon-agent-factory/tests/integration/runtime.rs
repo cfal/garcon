@@ -9,18 +9,17 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_agent_factory::{
+    FactoryAgentIntegration,
     config::create_factory_config,
-    factory_cli::{FactoryCliRuntime, run_single_query},
+    factory_cli::{FactoryCliRuntime, factory_cli_runtime, run_single_query},
     factory_models::FactoryModelCatalogService,
     history_loader::load_factory_chat_messages,
-    runtime_types::{FactoryExecutionRequest, FactoryResumeRequest, FactoryStartRequest},
 };
 use garcon_agents_common::{
-    direct::conformance_host::conformance_host,
+    cli_turn::request::{CliExecutionRequest, CliResumeRequest, CliStartRequest},
     execution::runtime_events::{
         AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, runtime_event_type,
     },
-    test_support::RecordingLogger,
 };
 use garcon_base::errors::{ErrorInput, error_metadata, has_node_error_code};
 use garcon_contract::{
@@ -30,10 +29,12 @@ use garcon_contract::{
 use garcon_interface::{
     execution::AgentExecutionAdmission,
     host::{AgentEnvironmentReader, AgentLogger},
+    integration::AgentIntegrationClass,
     producer::AgentFinalResponse,
     resources::ExecutorResult,
 };
 use garcon_js::{Clock, ManualClock};
+use garcon_test_doubles::{ProducerProbe, RecordingLogger, conformance_host};
 use serde_json::{Value, json};
 use tokio::{sync::Notify, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
@@ -77,9 +78,9 @@ fn request(
     command: &str,
     chat_id: &str,
     events: Rc<RefCell<Vec<AgentRuntimeEvent>>>,
-) -> FactoryStartRequest {
-    FactoryStartRequest {
-        execution: FactoryExecutionRequest {
+) -> CliStartRequest {
+    CliStartRequest {
+        execution: CliExecutionRequest {
             chat_id: chat_id.to_owned(),
             project_path: root.to_str().unwrap().to_owned(),
             model: String::new(),
@@ -89,10 +90,10 @@ fn request(
                 run_id: command.to_owned(),
                 publish: Rc::new(move |event| events.borrow_mut().push(event)),
             },
-            execution_admission: None,
+            admission: None,
         },
         command: command.to_owned(),
-        images: Vec::new(),
+        attachments: Vec::new(),
         on_session_activated: None,
     }
 }
@@ -109,7 +110,7 @@ fn setup_with_logger(root: &Path, logger: Rc<dyn AgentLogger>) -> FactoryCliRunt
         config.clone(),
         clock.clone(),
     ));
-    FactoryCliRuntime::new(config, logger, models, clock, Default::default())
+    factory_cli_runtime(config, logger, models, clock, Default::default())
 }
 
 #[tokio::test]
@@ -128,7 +129,7 @@ async fn starts_only_with_a_native_transcript_and_resumes_after_the_process_exit
             assert!(runtime.running_sessions().is_empty());
             assert!(events.borrow().is_empty());
 
-            runtime.run_turn(FactoryResumeRequest {
+            runtime.run_turn(CliResumeRequest {
                 start: request(root.path(), "continued", "synthetic-chat", events.clone()), agent_session_id: id,
             }).await.unwrap();
             {
@@ -181,7 +182,7 @@ async fn a_termination_that_panics_fails_every_abort_and_a_later_turn_on_the_ses
                 }
                 assert!(runtime.running_sessions().is_empty());
                 runtime
-                    .run_turn(FactoryResumeRequest {
+                    .run_turn(CliResumeRequest {
                         start: request(root.path(), "continued", "synthetic-chat", events.clone()),
                         agent_session_id: id.clone(),
                     })
@@ -229,6 +230,54 @@ async fn resolves_startsession_on_system_init_before_the_turn_finishes() {
             assert_auto_updates_disabled(&invocation);
             assert!(invocation["env"].get("FACTORY_AIRGAP_ENABLED").is_none());
             assert!(runtime.abort(&started.agent_session_id).await.unwrap());
+            runtime.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn routes_a_first_stdout_frame_that_starts_with_a_byte_order_mark() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let runtime = setup(root.path());
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let start = request(root.path(), "byte-order-mark", "synthetic-chat", events);
+            let started = timeout(Duration::from_secs(10), runtime.start_session(start))
+                .await
+                .expect("the init frame after a byte order mark was not routed")
+                .unwrap();
+            assert_eq!(started.agent_session_id, "synthetic");
+            runtime.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn refuses_to_resume_without_a_session_or_chat_id() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let runtime = setup(root.path());
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let error = runtime
+                .run_turn(CliResumeRequest {
+                    start: request(root.path(), "continued", "synthetic-chat", events.clone()),
+                    agent_session_id: String::new(),
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), "Cannot resume without session ID");
+            let error = runtime
+                .run_turn(CliResumeRequest {
+                    start: request(root.path(), "continued", "", events.clone()),
+                    agent_session_id: "synthetic".to_owned(),
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), "Cannot resume without chat ID");
+            assert!(!root.path().join("droid-invocation.json").exists());
+            assert!(events.borrow().is_empty());
             runtime.shutdown().await.unwrap();
         })
         .await;
@@ -392,7 +441,7 @@ async fn rejects_a_cross_chat_native_session_collision_without_rebinding_either_
                 assert!(error.to_string().contains("already bound to another chat"));
                 wait_for_marker(root.path(), "unverified-child-terminated").await;
                 let reuse = runtime
-                    .run_turn(FactoryResumeRequest {
+                    .run_turn(CliResumeRequest {
                         start: request(root.path(), "fence-next", "chat-b", collision.clone()),
                         agent_session_id: "synthetic".into(),
                     })
@@ -429,7 +478,11 @@ async fn tlv5_l07_07_factory_unit_01_preserves_an_established_source_when_a_fres
                     .err()
                     .expect("replacement cannot spawn");
                 assert!(
-                    has_node_error_code(ErrorInput::Error(error.as_ref()), "ENOENT"),
+                    error.to_string().starts_with("Factory spawn failed: "),
+                    "{error}"
+                );
+                assert!(
+                    has_node_error_code(ErrorInput::Error(error.source().unwrap()), "ENOENT"),
                     "{error}"
                 );
                 owner.assert_still_publishes(root.path()).await;
@@ -450,13 +503,17 @@ async fn rolls_back_a_synchronous_resume_spawn_failure_so_the_session_can_retry(
                 let runtime = setup(root.path());
                 let binary = root.path().join("droid.ts");
                 tokio::fs::remove_file(&binary).await.unwrap();
-                let resume = |command| FactoryResumeRequest {
+                let resume = |command| CliResumeRequest {
                     start: request(root.path(), command, "synthetic-chat", Rc::default()),
                     agent_session_id: "synthetic".to_owned(),
                 };
                 let error = runtime.run_turn(resume("first")).await.unwrap_err();
                 assert!(
-                    has_node_error_code(ErrorInput::Error(error.as_ref()), "ENOENT"),
+                    error.to_string().starts_with("Factory spawn failed: "),
+                    "{error}"
+                );
+                assert!(
+                    has_node_error_code(ErrorInput::Error(error.source().unwrap()), "ENOENT"),
                     "{error}"
                 );
                 assert!(runtime.running_sessions().is_empty());
@@ -493,7 +550,7 @@ async fn continues_an_existing_session_and_emits_assistant_messages() {
                 publish(event);
             }
         });
-        timeout(Duration::from_secs(10), runtime.run_turn(FactoryResumeRequest {
+        timeout(Duration::from_secs(10), runtime.run_turn(CliResumeRequest {
             start, agent_session_id: id.to_owned(),
         })).await.unwrap().unwrap();
         assert!(matches!(events.borrow().as_slice(), [
@@ -561,7 +618,7 @@ async fn releases_session_sources_without_killing_a_sibling() {
                         let runtime = runtime.clone();
                         tokio::task::spawn_local(async move {
                             runtime
-                                .run_turn(FactoryResumeRequest {
+                                .run_turn(CliResumeRequest {
                                     start,
                                     agent_session_id: id.into(),
                                 })
@@ -723,7 +780,7 @@ async fn keeps_custom_model_resume_online_while_preserving_the_model_argument() 
             start.execution.model = CUSTOM_MODEL.to_owned();
             timeout(
                 Duration::from_secs(10),
-                runtime.run_turn(FactoryResumeRequest {
+                runtime.run_turn(CliResumeRequest {
                     start,
                     agent_session_id: "custom-synthetic".to_owned(),
                 }),
@@ -755,7 +812,7 @@ async fn does_not_add_factory_unsafe_bypass_flags_for_manual_bypass() {
             start.execution.permission_mode = PermissionMode::ManualBypass;
             timeout(
                 Duration::from_secs(10),
-                runtime.run_turn(FactoryResumeRequest {
+                runtime.run_turn(CliResumeRequest {
                     start,
                     agent_session_id: "manual-synthetic".to_owned(),
                 }),
@@ -793,7 +850,7 @@ async fn a_real_child_exiting_before_reading_a_large_prompt_reports_its_exit_cod
             start.command = "x".repeat(4 * 1024 * 1024);
             let error = timeout(
                 Duration::from_secs(10),
-                runtime.run_turn(FactoryResumeRequest {
+                runtime.run_turn(CliResumeRequest {
                     start,
                     agent_session_id: "synthetic".to_owned(),
                 }),
@@ -833,14 +890,18 @@ async fn kills_and_rolls_back_a_process_whose_prompt_write_fails_synchronously()
                 let mut start = request(root.path(), "blocked", "synthetic-chat", Rc::default());
                 start.command = "x".repeat(4 * 1024 * 1024);
                 let error = runtime
-                    .run_turn(FactoryResumeRequest {
+                    .run_turn(CliResumeRequest {
                         start,
                         agent_session_id: "synthetic".to_owned(),
                     })
                     .await
                     .unwrap_err();
                 assert!(
-                    has_node_error_code(ErrorInput::Error(error.as_ref()), "EPIPE"),
+                    error.to_string().starts_with("Factory spawn failed: "),
+                    "{error}"
+                );
+                assert!(
+                    has_node_error_code(ErrorInput::Error(error.source().unwrap()), "EPIPE"),
                     "{error}"
                 );
                 wait_for_marker(root.path(), "closed-prompt-terminated").await;
@@ -898,12 +959,12 @@ async fn release_during_admission_prevents_a_late_spawn() {
                     hold: Some(Default::default()),
                     ..Default::default()
                 });
-                start.execution.execution_admission = Some(admission.clone());
+                start.execution.admission = Some(admission.clone());
                 let running = tokio::task::spawn_local({
                     let runtime = runtime.clone();
                     async move {
                         runtime
-                            .run_turn(FactoryResumeRequest {
+                            .run_turn(CliResumeRequest {
                                 start,
                                 agent_session_id: "synthetic".to_owned(),
                             })
@@ -917,7 +978,7 @@ async fn release_during_admission_prevents_a_late_spawn() {
                 let error = running.await.unwrap().unwrap_err();
                 assert_eq!(
                     error.to_string(),
-                    "Factory session was retired before launch"
+                    "Factory spawn failed: Factory session was retired before launch"
                 );
                 assert!(runtime.running_sessions().is_empty());
                 runtime.shutdown().await.unwrap();
@@ -941,12 +1002,12 @@ async fn does_not_spawn_after_admission_closes_during_asynchronous_setup() {
                 let mut start = request(root.path(), "continue", "synthetic-chat", Rc::default());
                 start.execution.model = HOSTED_MODEL.to_owned();
                 let admission = Rc::new(Admission::default());
-                start.execution.execution_admission = Some(admission.clone());
+                start.execution.admission = Some(admission.clone());
                 let resume = tokio::task::spawn_local({
                     let runtime = runtime.clone();
                     async move {
                         runtime
-                            .run_turn(FactoryResumeRequest {
+                            .run_turn(CliResumeRequest {
                                 start,
                                 agent_session_id: "synthetic".to_owned(),
                             })
@@ -975,10 +1036,63 @@ async fn does_not_spawn_after_admission_closes_during_asynchronous_setup() {
 }
 
 #[tokio::test]
+async fn a_failed_launch_reaches_its_producer_once_through_the_existing_settlement() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let cwd = root.path().to_str().unwrap();
+            let missing = "garcon-factory-missing-4e8b1d";
+            let mut host = conformance_host("factory", root.path()).unwrap();
+            host.environment = Rc::new(Environment {
+                binary: missing.to_owned(),
+                home: cwd.to_owned(),
+            });
+            let integration = FactoryAgentIntegration.create(host);
+            let failure =
+                format!("Factory spawn failed: Executable not found in $PATH: \"{missing}\"");
+
+            let start = ProducerProbe::bind(&integration, "failed-start")
+                .await
+                .unwrap();
+            let error = integration
+                .execution
+                .start_with_admission(
+                    start
+                        .start_request(&integration, cwd, "fixture prompt")
+                        .unwrap(),
+                    None,
+                    None,
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), failure);
+            assert!(start.run_ends().is_empty());
+
+            let resume = ProducerProbe::bind(&integration, "failed-resume")
+                .await
+                .unwrap();
+            integration
+                .execution
+                .resume_with_admission(
+                    resume
+                        .resume_request(&integration, cwd, "synthetic", "fixture prompt")
+                        .unwrap(),
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+            resume.run_ended().await;
+            tokio::task::yield_now().await;
+            assert_eq!(resume.run_ends(), [Some(failure)]);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
     LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
-        // The name is nowhere on the PATH of a test machine.
         let missing = "garcon-factory-missing-4e8b1d";
         let host = conformance_host("factory", root.path()).unwrap();
         let config = Rc::new(create_factory_config(Rc::new(Environment {
@@ -987,7 +1101,7 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
         })));
         let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(0));
         let models = Rc::new(FactoryModelCatalogService::new(config.clone(), clock.clone()));
-        let runtime = FactoryCliRuntime::new(config.clone(), host.logger, models.clone(), clock, Default::default());
+        let runtime = factory_cli_runtime(config.clone(), host.logger, models.clone(), clock, Default::default());
         let options = json!({ "projectPath": root.path(), "thinkingMode": "none", "model": "synthetic/model" });
         let events = Rc::new(RefCell::new(Vec::new()));
         let reports = json!([
@@ -1002,7 +1116,7 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
             reports,
             json!([
                 {"label": "single query", "failure": not_found},
-                {"label": "start", "failure": not_found}
+                {"label": "start", "failure": format!("Factory spawn failed: {not_found}")}
             ])
         );
         assert!(events.borrow().is_empty());
@@ -1019,7 +1133,7 @@ async fn keeps_malformed_output_and_stderr_content_out_of_diagnostics() {
                 let logger = Rc::new(RecordingLogger::default());
                 let runtime = setup_with_logger(root.path(), logger.clone());
                 runtime
-                    .run_turn(FactoryResumeRequest {
+                    .run_turn(CliResumeRequest {
                         start: request(root.path(), "diagnostics", "synthetic-chat", Rc::default()),
                         agent_session_id: "synthetic".to_owned(),
                     })
@@ -1083,7 +1197,7 @@ async fn overlapping_turns(close_publisher: bool) {
         let prior_publisher = Rc::downgrade(&start.execution.operation.publish);
         let id = "overlapping-session";
         runtime
-            .run_turn(FactoryResumeRequest {
+            .run_turn(CliResumeRequest {
                 start,
                 agent_session_id: id.to_owned(),
             })
@@ -1100,7 +1214,7 @@ async fn overlapping_turns(close_publisher: bool) {
             let runtime = runtime.clone();
             async move {
                 runtime
-                    .run_turn(FactoryResumeRequest {
+                    .run_turn(CliResumeRequest {
                         start,
                         agent_session_id: id.to_owned(),
                     })
@@ -1173,7 +1287,7 @@ async fn publishes_output_before_the_process_exit_failure_on_its_own_operation()
             let prompt = "factory resume then exit";
             timeout(
                 Duration::from_secs(10),
-                runtime.run_turn(FactoryResumeRequest {
+                runtime.run_turn(CliResumeRequest {
                     start: request(root.path(), prompt, "synthetic-chat", events.clone()),
                     agent_session_id: "synthetic".to_owned(),
                 }),
@@ -1200,7 +1314,6 @@ async fn publishes_output_before_the_process_exit_failure_on_its_own_operation()
         .await;
 }
 
-/// Live processes whose command line names every marker; a zombie has exited.
 #[cfg(target_os = "linux")]
 fn live_processes_naming(markers: &[&str]) -> usize {
     std::fs::read_dir("/proc")
@@ -1230,7 +1343,6 @@ async fn a_panicking_event_route_kills_the_child_fails_the_start_and_admits_the_
                 let root = tempfile::tempdir().unwrap();
                 let marker = root.path().to_str().unwrap().to_owned();
                 let logger = Rc::new(RecordingLogger::default());
-                // The reader's failure log panics too, before the turn is settled.
                 let runtime = setup_with_logger(
                     root.path(),
                     Rc::new(PanicsOnError {
@@ -1260,7 +1372,6 @@ async fn a_panicking_event_route_kills_the_child_fails_the_start_and_admits_the_
                 }
                 assert!(logger.has(|message, _| message == "Factory stdout reader failed."));
 
-                // The fence admits the chat's next start once it observes the killed child's exit.
                 let started = loop {
                     match runtime
                         .start_session(request(
@@ -1272,7 +1383,11 @@ async fn a_panicking_event_route_kills_the_child_fails_the_start_and_admits_the_
                         .await
                     {
                         Ok(started) => break started,
-                        Err(error) if error.is::<PreviousProcessNotExited>() => {
+                        Err(error)
+                            if error
+                                .source()
+                                .is_some_and(|cause| cause.is::<PreviousProcessNotExited>()) =>
+                        {
                             tokio::time::sleep(Duration::from_millis(5)).await;
                         }
                         Err(error) => panic!("the next start failed: {error}"),
@@ -1287,7 +1402,6 @@ async fn a_panicking_event_route_kills_the_child_fails_the_start_and_admits_the_
         .await;
 }
 
-/// Records every call, then panics on one error message.
 #[cfg(target_os = "linux")]
 struct PanicsOnError {
     message: &'static str,
@@ -1348,14 +1462,12 @@ async fn a_reader_dropped_before_its_first_poll_still_kills_the_child_and_ends_t
                     .agent_session_id;
                 assert!(runtime.abort(&id).await.unwrap());
                 runtime
-                    .run_turn(FactoryResumeRequest {
+                    .run_turn(CliResumeRequest {
                         start: request(root.path(), "continued", "synthetic-chat", Rc::default()),
                         agent_session_id: id.clone(),
                     })
                     .await
                     .unwrap();
-                // The turn's process outlives its completion event; dropping its reader
-                // before the exit is observed would fence the session.
                 while live_processes_naming(&[&marker]) > 0 {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
@@ -1372,12 +1484,11 @@ async fn a_reader_dropped_before_its_first_poll_still_kills_the_child_and_ends_t
     let launching = LocalSet::new();
     launching
         .run_until(async {
-            let resume = runtime.run_turn(FactoryResumeRequest {
+            let resume = runtime.run_turn(CliResumeRequest {
                 start: request(root.path(), "hold", "synthetic-chat", events.clone()),
                 agent_session_id: id.clone(),
             });
             let mut resume = std::pin::pin!(resume);
-            // Stops at the poll that spawns the turn process and, with it, its reader.
             timeout(Duration::from_secs(10), async {
                 loop {
                     assert!(
@@ -1413,7 +1524,6 @@ async fn a_reader_dropped_before_its_first_poll_still_kills_the_child_and_ends_t
     .expect("the dropped reader left its child running");
 }
 
-/// Whether the process exists and has not exited; a zombie has exited.
 #[cfg(target_os = "linux")]
 fn process_running(pid: i32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
@@ -1433,8 +1543,6 @@ async fn the_kill_guard_alone_ends_a_turn_child_when_its_reader_panics() {
         .run_until(async {
             timeout(Duration::from_secs(20), async {
                 let root = tempfile::tempdir().unwrap();
-                // A droid stand-in that ignores TERM, so a fence cannot end it
-                // before its minute-long grace, and reports init only after `go`.
                 let binary = root.path().join("droid");
                 let script = r#"#!/bin/sh
 if [ "$1" = exec ] && [ "$2" = --help ]; then
@@ -1459,7 +1567,7 @@ exec sleep 60
                     config.clone(),
                     clock.clone(),
                 ));
-                let runtime = FactoryCliRuntime::new(
+                let runtime = factory_cli_runtime(
                     config,
                     Rc::new(RecordingLogger::default()),
                     models,

@@ -6,11 +6,12 @@ use garcon_base::{
     json_file_store::{AtomicBytesWriter, JsonFileStore, WriteFileError},
     stored_json::parse_stored_json,
 };
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_contract::snippets::{
     SNIPPET_MAX_COUNT, Snippet, SnippetDefinitionInput, SnippetErrorCode, SnippetsSnapshot,
     normalize_snippet, sort_snippets_by_short_name,
 };
-use garcon_js::{is_safe_integer, json, path::native};
+use garcon_js::{json, path::native};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::fs;
@@ -23,6 +24,7 @@ use crate::{
 };
 
 use super::{Result, errors::SnippetDomainError};
+use crate::error::StoreError;
 
 const FILE_VERSION: u8 = 2;
 
@@ -56,8 +58,8 @@ fn normalize_file(value: &Value) -> Result<(SnippetsFile, bool)> {
     let revision = raw
         .get("revision")
         .and_then(json::as_number)
-        .filter(|n| *n >= 0.0 && is_safe_integer(*n))
-        .unwrap_or(0.0) as u64;
+        .and_then(JsSafeU64::from_f64)
+        .map_or(0, JsSafeU64::get);
     let mut snippets = Vec::new();
     let mut ids = HashSet::new();
     let mut names = HashSet::new();
@@ -99,7 +101,7 @@ fn normalize_file(value: &Value) -> Result<(SnippetsFile, bool)> {
 
 #[derive(Debug, thiserror::Error)]
 #[error("The snippets catalog was committed, but its durability could not be confirmed.")]
-pub struct SnippetCatalogCommittedUnknownError(#[source] Box<dyn Error>);
+pub struct SnippetCatalogCommittedUnknownError(#[source] pub(crate) Box<dyn Error>);
 
 impl DiagnosticError for SnippetCatalogCommittedUnknownError {
     fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
@@ -127,7 +129,7 @@ impl CatalogPolicy for SnippetPolicy {
         Ok(serialize_pretty_json_bytes(state).map_err(WriteFileError::from)?)
     }
 
-    fn unknown_durability_error() -> Box<dyn Error> {
+    fn unknown_durability_error() -> StoreError {
         SnippetDomainError::new(
             SnippetErrorCode::CATALOG_SAVE_UNKNOWN,
             "The snippets catalog has an unconfirmed save; restart the server before further catalog changes.",
@@ -136,7 +138,7 @@ impl CatalogPolicy for SnippetPolicy {
         .into()
     }
 
-    fn revision_conflict_error(_current: &Self::State) -> Box<dyn Error> {
+    fn revision_conflict_error(_current: &Self::State) -> StoreError {
         let mut error = SnippetDomainError::new(
             SnippetErrorCode::REVISION_CONFLICT,
             "Snippets changed in another client; refresh and try again",
@@ -146,7 +148,7 @@ impl CatalogPolicy for SnippetPolicy {
         error.into()
     }
 
-    fn revision_exhausted_error() -> Box<dyn Error> {
+    fn revision_exhausted_error() -> StoreError {
         SnippetDomainError::new(
             SnippetErrorCode::REVISION_EXHAUSTED,
             "Snippet revision limit reached",
@@ -155,7 +157,7 @@ impl CatalogPolicy for SnippetPolicy {
         .into()
     }
 
-    fn committed_unknown_error(cause: Box<dyn Error>) -> Box<dyn Error> {
+    fn committed_unknown_error(cause: Box<dyn Error>) -> StoreError {
         SnippetCatalogCommittedUnknownError(cause).into()
     }
 }

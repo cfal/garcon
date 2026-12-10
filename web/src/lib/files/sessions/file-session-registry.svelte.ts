@@ -401,7 +401,6 @@ export class FileSessionRegistry {
 		return this.#io.checkFreshness(sessionId);
 	}
 
-	/** Checks open documents on one executor now instead of waiting for the next poll. */
 	checkExecutorFreshness(executorId: string): void {
 		for (const document of Object.values(this.documents)) {
 			if (document.executorId !== executorId) continue;
@@ -695,7 +694,6 @@ export class FileSessionRegistry {
 	}
 
 	#pruneOpenDrafts(): void {
-		// Live buffers take precedence over startup backups, except a Resume still awaiting disk.
 		for (const document of Object.values(this.documents)) {
 			if (document.pendingRecoveryContent !== null || (!document.loadedRevision && !document.dirty))
 				continue;

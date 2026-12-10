@@ -15,7 +15,6 @@ import type {
 } from '$lib/api/git.js';
 import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence';
 
-// Mock the git API module
 vi.mock('$lib/api/git.js', () => ({
 	getGitWorkbenchSnapshot: vi.fn(),
 	getGitWorkingTreeFingerprint: vi.fn(),

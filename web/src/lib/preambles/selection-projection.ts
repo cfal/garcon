@@ -1,7 +1,3 @@
-// Client-side draft projection. Mirrors the server's ordered selection
-// resolution closely enough to label unsaved rows: missing and out-of-scope
-// states keep their ID and position. The server projection stays
-// authoritative for saved selections; this derives status for added rows.
 import type {
 	Preamble,
 	PreambleId,

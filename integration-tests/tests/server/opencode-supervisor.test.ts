@@ -57,7 +57,6 @@ test('stops the provider before shutdown diagnostics can block supervisor exit',
     expect(processIdentityAlive(record.providerPid, record.providerStartTimeTicks)).toBe(true);
     supervisor.kill('SIGTERM');
     await waitFor(async () => await access(writeHeld).then(() => true, () => null));
-    // Models Garcon's escalation while the diagnostics write remains held.
     supervisor.kill('SIGKILL');
     await supervisor.exited;
     expect(processIdentityAlive(record.providerPid, record.providerStartTimeTicks)).toBe(false);

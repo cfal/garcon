@@ -152,7 +152,6 @@ export function installCompletionSoundUnlockListeners(isEnabled: () => boolean):
 			customBufferLoading = null;
 		}
 	};
-	// Unlocks on the trusted gesture even when its target stops propagation.
 	window.addEventListener('pointerdown', unlock, true);
 	document.addEventListener('keydown', unlock);
 	window.addEventListener('storage', invalidateCustomSound);

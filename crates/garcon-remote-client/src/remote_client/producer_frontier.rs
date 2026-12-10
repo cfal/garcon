@@ -19,7 +19,6 @@ impl Frontier {
         self.settled
     }
 
-    /// Records receipt separately from admission, which a refusal may roll back.
     pub(super) fn admit(&mut self, seq: u64) -> Option<Option<RangeInclusive<u64>>> {
         self.received = self.received.max(seq);
         let covered = self

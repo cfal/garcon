@@ -1,44 +1,14 @@
-//! A property that may be absent, `null`, or a value, as `T | null` written
-//! with `?` is in TypeScript. The three stay apart: an absent property is left
-//! out of the JSON written, a `null` is written as `null`.
-
 use std::fmt;
 use std::ops::Deref;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Visitor};
 
-/// `T | null | undefined`.
-///
-/// On a struct field it is declared with
-/// `#[serde(default, skip_serializing_if = "OptionalNullable::is_absent")]`,
-/// so that an absent property is left out and the other two are written.
-///
-/// ```
-/// use garcon_js::OptionalNullable;
-/// use serde::Serialize;
-///
-/// #[derive(Serialize)]
-/// struct Target<'a> {
-///     #[serde(default, skip_serializing_if = "OptionalNullable::is_absent")]
-///     executor_id: OptionalNullable<&'a str>,
-/// }
-///
-/// let absent = serde_json::to_string(&Target { executor_id: OptionalNullable::ABSENT }).unwrap();
-/// let null = serde_json::to_string(&Target { executor_id: OptionalNullable::NULL }).unwrap();
-/// let value =
-///     serde_json::to_string(&Target { executor_id: OptionalNullable::some("local") }).unwrap();
-/// assert_eq!(absent, "{}");
-/// assert_eq!(null, "{\"executor_id\":null}");
-/// assert_eq!(value, "{\"executor_id\":\"local\"}");
-/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct OptionalNullable<T>(Option<Option<T>>);
 
 impl<T> OptionalNullable<T> {
-    /// The property is absent.
     pub const ABSENT: Self = Self(None);
 
-    /// The property is `null`.
     pub const NULL: Self = Self(Some(None));
 
     pub const fn some(value: T) -> Self {
@@ -53,8 +23,6 @@ impl<T> OptionalNullable<T> {
         matches!(self.0, Some(None))
     }
 
-    /// The value, or `None` when the property is absent or `null`: what the
-    /// original reads where it collapses the two with `??` or `!= null`.
     pub const fn as_option(&self) -> Option<&T> {
         match &self.0 {
             Some(Some(value)) => Some(value),

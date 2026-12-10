@@ -174,7 +174,6 @@ async function waitForAssistantRelease(line: string): Promise<void> {
     || !Array.isArray(frame.message.content) || !frame.message.content.some((block: unknown) =>
       isRecord(block) && block.type === 'text' && block.text === heldAssistantContent)) return;
   appendFileSync(requiredEnvironment('GARCON_LIVE_CLAUDE_ASSISTANT_HELD_PATH'), '{"type":"assistant-held"}\n');
-  // Keeps the original stdout order without blocking the controller's interrupt request on stdin.
   const release = Bun.file(requiredEnvironment('GARCON_LIVE_CLAUDE_ASSISTANT_RELEASE_PATH'));
   while (!await release.exists()) await Bun.sleep(20);
 }

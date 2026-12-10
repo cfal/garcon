@@ -6,7 +6,6 @@ use crate::{domain_error::DomainError, log::Logger, panic_containment::PanicRepo
 
 pub type ExecutionOperationResult<T> = Result<T, Box<dyn Error>>;
 
-/// Logs a contained panic once and answers its caller with a generic internal error.
 pub fn contained_result<T>(
     logger: &dyn Logger,
     context: &str,

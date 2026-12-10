@@ -1,5 +1,3 @@
-//! Captures and delivers inline steering and steering from the queue.
-
 mod queued_entry;
 pub use queued_entry::{DeliveredQueueEntrySteer, QueueEntrySteerResponse, QueuedQueueEntrySteer};
 
@@ -96,7 +94,6 @@ pub struct SteerCommands {
 
 struct InlineSteer {
     input: SteerCommandRequest,
-    raw_content: Option<String>,
     initial_chat: Option<ChatRegistryEntry>,
     observed: Option<CapturedSteerTarget>,
     acceptance: LedgerAcceptInput,
@@ -121,7 +118,6 @@ impl SteerCommands {
     pub async fn submit(
         self: &Rc<Self>,
         input: SteerCommandRequest,
-        raw_content: Option<String>,
     ) -> ExecutionOperationResult<SteerResponse> {
         assert_content(&input.content, None)?;
         let request = require_request_id(&input.client_request_id)?.to_owned();
@@ -134,14 +130,7 @@ impl SteerCommands {
             .tasks
             .spawn_local(async move {
                 owner
-                    .prepare_and_submit(
-                        input,
-                        raw_content,
-                        request,
-                        message,
-                        initial_chat,
-                        deadline,
-                    )
+                    .prepare_and_submit(input, request, message, initial_chat, deadline)
                     .await
             })
             .await?
@@ -150,7 +139,6 @@ impl SteerCommands {
     async fn prepare_and_submit(
         &self,
         input: SteerCommandRequest,
-        raw_content: Option<String>,
         request_id: String,
         message_id: String,
         initial_chat: Option<ChatRegistryEntry>,
@@ -167,7 +155,7 @@ impl SteerCommands {
         } else {
             None
         };
-        let acceptance = steer_acceptance(&input, raw_content.as_deref(), &request_id, &message_id);
+        let acceptance = steer_acceptance(&input, &request_id, &message_id);
         let mut outcome_turn = observed.as_ref().map(|target| target.turn_id.clone());
         let integration = initial_chat.as_ref().map(|chat| chat.agent_id.clone());
         let result = self
@@ -189,7 +177,6 @@ impl SteerCommands {
                     };
                     Ok(InlineSteer {
                         input,
-                        raw_content,
                         initial_chat,
                         observed,
                         acceptance,
@@ -232,7 +219,6 @@ impl SteerCommands {
                             || submit(input),
                             None,
                         ));
-                    // Registers the mutation lock waiter before releasing preparation order.
                     let first =
                         poll_fn(|context| Poll::Ready(response.as_mut().poll(context))).await;
                     Ok::<_, Box<dyn std::error::Error>>((first, response))
@@ -253,7 +239,6 @@ impl SteerCommands {
     ) -> ExecutionOperationResult<SteerResponse> {
         let InlineSteer {
             input,
-            raw_content,
             initial_chat,
             observed,
             acceptance,
@@ -377,7 +362,6 @@ impl SteerCommands {
                         entry_id: (self.options.new_id)(),
                     },
                     content: input.content,
-                    raw_content,
                     client_message_id: message_id,
                     transcript_view_id: input.transcript_view_id,
                     settlement: self.settlement.clone(),
@@ -607,20 +591,16 @@ fn can_wait(input: &SteerCommandRequest) -> bool {
 
 fn steer_acceptance(
     input: &SteerCommandRequest,
-    raw_content: Option<&str>,
     request: &str,
     message: &str,
 ) -> LedgerAcceptInput {
-    let mut payload = json!({
+    let payload = json!({
         "chatId":input.chat_id, "transcriptViewId":input.transcript_view_id, "content":input.content,
         "clientMessageId":message, "userMessagePresentation":input.user_message_presentation,
         "whenTurnUnavailable":input.when_turn_unavailable.unwrap_or(SteerUnavailableTurnPolicy::Reject),
         "questionReply":input.question_reply, "expectedAgentId":input.expected_agent_id,
         "expectedAgentOwnershipEpoch":input.expected_agent_ownership_epoch,
     });
-    if let Some(raw) = raw_content {
-        payload["rawContent"] = json!(raw);
-    }
     LedgerAcceptInput {
         command_type: "steer".into(),
         chat_id: input.chat_id.to_string(),

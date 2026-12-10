@@ -35,7 +35,6 @@ pub struct TranscriptSearchSyncFrame {
 }
 
 #[async_trait(?Send)]
-/// Supplies bounded ledger pages after the frontier accepted by the writer.
 pub trait SearchFrameSource {
     async fn next(&mut self) -> Result<Option<TranscriptSearchSyncFrame>, Box<dyn Error>>;
 }
@@ -83,8 +82,6 @@ pub(super) struct Ingest {
     pub(super) progress: Option<TranscriptSearchActiveChat>,
 }
 
-/// Releases the queue's active claim and the current job's chat if a drain
-/// stops before settling them, including when its task is dropped unpolled.
 struct DrainGuard {
     service: Option<Weak<TranscriptSearchService>>,
     chat: Option<String>,
@@ -229,7 +226,6 @@ impl TranscriptSearchService {
                     Err(SearchServiceError::Unavailable)
                 }),
             };
-            // An unavailable worker can fail the entire queued backlog without suspending.
             microtask_hop().await;
             let _ = job.answer.send(outcome);
             let next = {
@@ -320,7 +316,6 @@ impl TranscriptSearchService {
             return Err(SearchServiceError::InvalidResponse);
         };
         if !current {
-            // The counts refresh can publish inline before this call returns.
             self.set_progress(indexed_through, request.target_through);
         }
         self.note_durable();

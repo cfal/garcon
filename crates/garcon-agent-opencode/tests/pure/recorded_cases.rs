@@ -1,60 +1,55 @@
-//! Replays against the port the cases the recorder took from the original
-//! for each pure module. One recording per module, under `tests/cases/<name>`.
-
 use std::borrow::Cow;
 use std::rc::Rc;
 
 use crate::support::*;
-use garcon_agent_opencode::agents::opencode::compaction_routing::{
+use garcon_agent_opencode::compaction_routing::{
     OpenCodeCompactionPartRouteInput, adopt_open_code_compaction_part_route,
     compaction_boundary_row, compaction_event_trigger,
 };
-use garcon_agent_opencode::agents::opencode::jsonc;
-use garcon_agent_opencode::agents::opencode::model_catalog::{
+use garcon_agent_opencode::jsonc;
+use garcon_agent_opencode::model_catalog::{
     configured_providers_from_result, connected_providers_from_list_result, models_from_providers,
 };
-use garcon_agent_opencode::agents::opencode::opencode_auth::{
-    OpenCodeAuthRuntime, get_open_code_auth_status,
-};
-use garcon_agent_opencode::agents::opencode::operation_routes::OpenCodeOperationRoutes;
-use garcon_agent_opencode::agents::opencode::permission_tool_converter::convert_opencode_permission_tool;
-use garcon_agent_opencode::agents::opencode::permissions::{
+use garcon_agent_opencode::opencode_auth::{OpenCodeAuthRuntime, get_open_code_auth_status};
+use garcon_agent_opencode::operation_routes::OpenCodeOperationRoutes;
+use garcon_agent_opencode::permission_tool_converter::convert_opencode_permission_tool;
+use garcon_agent_opencode::permissions::{
     extract_permission_request, map_permission_decision, map_permission_mode,
 };
-use garcon_agent_opencode::agents::opencode::prompt::{build_prompt_body, parse_open_code_model};
-use garcon_agent_opencode::agents::opencode::prompt_response::parse_open_code_prompt_response;
-use garcon_agent_opencode::agents::opencode::questions::{
+use garcon_agent_opencode::prompt::{build_prompt_body, parse_open_code_model};
+use garcon_agent_opencode::prompt_response::parse_open_code_prompt_response;
+use garcon_agent_opencode::questions::{
     OpenCodeQuestionDecision, extract_open_code_question_request, map_open_code_question_decision,
 };
-use garcon_agent_opencode::agents::opencode::sdk_result::{
+use garcon_agent_opencode::sdk_result::{
     OpenCodeRequestScope, OpenCodeSdkResultError, create_open_code_request_scope,
     has_open_code_result_error, is_open_code_not_found_result, open_code_result_error_message,
     throw_open_code_result_error, with_open_code_request_scope,
 };
-use garcon_agent_opencode::agents::opencode::server_instance::{
+use garcon_agent_opencode::server_instance::{
     ServerEnvironment, build_open_code_server_env, merge_open_code_config_content,
 };
-use garcon_agent_opencode::agents::opencode::session_identity_plugin::path_to_file_url;
-use garcon_agent_opencode::agents::opencode::sse_events::{
+use garcon_agent_opencode::session_identity_plugin::path_to_file_url;
+use garcon_agent_opencode::sse_events::{
     OpenCodeSessionRetryStatus, SseEvent, extract_session_id, extract_text_parts,
     is_open_code_compaction_assistant, is_open_code_compaction_continuation_part,
     is_open_code_compaction_control_part, is_open_code_manual_compaction_control_part,
     open_code_assistant_terminal, open_code_retry_notice, open_code_retry_notice_text,
     open_code_session_retry_status, unwrap_global_event,
 };
-use garcon_agent_opencode::agents::opencode::thinking_variant::{
+use garcon_agent_opencode::thinking_variant::{
     resolve_open_code_thinking_variant, thinking_modes_from_variants,
 };
-use garcon_agent_opencode::agents::opencode::tool_use_converter::{
+use garcon_agent_opencode::tool_use_converter::{
     convert_open_code_question_tool_use, convert_open_code_tool_use,
 };
-use garcon_agent_opencode::agents::opencode::turn_events::{
+use garcon_agent_opencode::turn_events::{
     ActivateTurnInput, accept_unique_open_code_turn_event, activate_open_code_session_turn,
     observe_open_code_steering_part, open_code_event_belongs_to_turn,
     open_code_turn_requires_provider_quiescence, relocate_open_code_session,
     should_warn_for_unrouted_open_code_event,
 };
-use garcon_agent_opencode::agents::opencode::turn_failure::{
+use garcon_agent_opencode::turn_failure::{
     latest_open_code_prompt_terminal, open_code_provider_failure_row,
 };
 use garcon_cases::{
@@ -72,8 +67,6 @@ use serde_json::{Map, Value, json};
 
 const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases");
 
-// The argument at `index` as JSON, and `null` where the original received
-// `undefined` or nothing: for the functions the original typed `unknown`.
 fn value(function: &str, args: &[Value], index: usize) -> Result<Value, CaseError> {
     unknown(function, args.get(index))
 }
@@ -82,7 +75,6 @@ fn unknown(function: &str, argument: Option<&Value>) -> Result<Value, CaseError>
     garcon_cases::unknown(function, argument).map(Cow::into_owned)
 }
 
-// A string argument, and the empty string for any other value.
 fn text_arg(function: &str, args: &[Value], index: usize) -> Result<String, CaseError> {
     required(function, args.get(index)).map(|argument| text(&argument).to_owned())
 }
@@ -91,7 +83,6 @@ fn required<'a>(function: &str, argument: Option<&'a Value>) -> Result<Cow<'a, V
     round_tripped(function, argument)?.ok_or_else(|| CaseError::unhandled(function))
 }
 
-// The argument at `index` as the object it must be.
 fn object(function: &str, args: &[Value], index: usize) -> Result<Map<String, Value>, CaseError> {
     required(function, args.get(index))?
         .as_object()
@@ -103,7 +94,6 @@ fn plain_error(_function: &str, error: impl std::fmt::Display) -> CaseError {
     CaseError::new("Error", error.to_string())
 }
 
-// The one error `new Date(value).toISOString()` raises.
 fn invalid_date(error: impl std::fmt::Display) -> CaseError {
     CaseError::new("RangeError", error.to_string())
 }
@@ -286,8 +276,6 @@ fn prompt_response_cases_match() {
     );
 }
 
-// The runtime facts a recorded state names, read by truthiness as the
-// original reads them; a fact the state leaves out is a missing method.
 struct RecordedRuntime<'a>(&'a Value);
 
 impl OpenCodeAuthRuntime for RecordedRuntime<'_> {
@@ -328,8 +316,6 @@ fn opencode_auth_cases_match() {
     );
 }
 
-// A recorded environment: a variable the state leaves as `undefined` is
-// absent, `null` stays `null`, and a string is its value.
 fn environment(state: &Map<String, Value>) -> ServerEnvironment {
     state
         .iter()
@@ -344,8 +330,6 @@ fn environment(state: &Map<String, Value>) -> ServerEnvironment {
         .collect()
 }
 
-// The environment as the recorder writes it: a property the original left
-// `undefined` is a marker, and one it set to `null` is `null`.
 fn environment_value(environment: &ServerEnvironment) -> Value {
     let mut state = Map::new();
     for (key, value) in environment {
@@ -475,7 +459,7 @@ fn turn_events_cases_match() {
                 let event = event(&unknown(function, args.get(1))?);
                 let logger = recording_logger();
                 let accepted = accept_unique_open_code_turn_event(&turn, &event, logger.as_ref());
-                let log = logger.lines.borrow().clone();
+                let log = lines(&logger);
                 Ok(json!({ "accepted": accepted, "turn": snapshot_turn(&turn), "log": log }))
             }
             "activateSessionTurn" => {
@@ -610,7 +594,7 @@ fn compaction_routing_cases_match() {
                         .resolve(&session_id, &event)
                         .is_some_and(|resolved| Rc::ptr_eq(&resolved, route))
                 });
-                let log = logger.lines.borrow().clone();
+                let log = lines(&logger);
                 Ok(json!({
                     "adopted": route.is_some(),
                     "resolvable": resolvable,
@@ -761,7 +745,7 @@ fn permission_tool_converter_cases_match() {
 
 #[test]
 fn event_converter_cases_match() {
-    use garcon_agent_opencode::agents::opencode::event_converter::convert_open_code_event_to_chat_messages;
+    use garcon_agent_opencode::event_converter::convert_open_code_event_to_chat_messages;
     use garcon_interface::native_message_source::get_native_message_revision_source;
 
     replay(format!("{CASES}/event-converter"), |function, args| {
@@ -796,14 +780,14 @@ fn event_converter_cases_match() {
                 })
             })
             .collect::<Vec<_>>();
-        let log = logger.lines.borrow().clone();
+        let log = lines(&logger);
         Ok(json!({ "results": results, "turn": snapshot_turn(&turn), "log": log }))
     });
 }
 
 #[test]
 fn history_loader_cases_match() {
-    use garcon_agent_opencode::agents::opencode::history_loader::{
+    use garcon_agent_opencode::history_loader::{
         convert_open_code_stored_messages, latest_open_code_stored_activity_at,
     };
     use garcon_base::event_loop::EventLoopSteps;
@@ -846,7 +830,7 @@ fn history_loader_cases_match() {
 
 #[test]
 fn tool_result_converter_cases_match() {
-    use garcon_agent_opencode::agents::opencode::tool_result_converter::normalize_open_code_tool_result_content;
+    use garcon_agent_opencode::tool_result_converter::normalize_open_code_tool_result_content;
 
     replay(
         format!("{CASES}/tool-result-converter"),

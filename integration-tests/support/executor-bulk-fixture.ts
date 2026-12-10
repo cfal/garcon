@@ -32,7 +32,6 @@ export async function withBulkFixture(
   try {
     await withIntegrationFixture(`${name}-${executionBackend}`, async fixture => {
       await waitForBulk(fixture);
-      // The authorized subordinate dial follows primary installation; no URL role marker is used.
       expect(proxy!.activeConnectionIds).toEqual([1, 2]);
       try { await run(fixture, proxy!, proxy!.capture(1), proxy!.capture(2)); }
       finally { proxy!.restore(); }
@@ -52,7 +51,6 @@ export function observePending<T>(promise: Promise<T>) {
 }
 
 export async function waitForFileText(file: string, matches: (text: string) => boolean, signal: AbortSignal): Promise<string> {
-  // File notifications can coalesce the truncate and write. Only the bytes release the barrier.
   while (true) {
     signal.throwIfAborted();
     const text = await readFile(file, 'utf8');

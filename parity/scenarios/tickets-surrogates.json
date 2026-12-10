@@ -1,6 +1,6 @@
 {
   "name": "tickets-surrogates",
-  "description": "Ticket mutations reject the actual ill-formed field before writing, preserve genuine replacement characters and paired escapes, and use the last value of duplicate fields.",
+  "description": "Ticket mutations that hold a lone surrogate in any field are refused before writing; genuine replacement characters and paired escapes are kept.",
   "steps": [
     {"name":"bootstrap","http":{"method":"GET","path":"/api/v1/tickets/bootstrap"}},
     {"name":"create-lone-title","http":{"method":"POST","path":"/api/v1/tickets/mutate","json":{"requestId":"00000000-0000-4000-8000-000000000001","expectedStoreId":"{{bootstrap.body.storeId}}","payload":{"action":"create","input":{"title":"bad \ud800","project":"parity"}}}}},
@@ -13,7 +13,8 @@
     {"name":"close-lone-comment","http":{"method":"POST","path":"/api/v1/tickets/mutate","json":{"requestId":"00000000-0000-4000-8000-000000000002","expectedStoreId":"{{bootstrap.body.storeId}}","payload":{"action":"close","ticketId":"{{create-replacement-character.body.ticket.id}}","expectedRevision":1,"comment":"bad \ud800"}}}},
     {"name":"update-lone-title","http":{"method":"POST","path":"/api/v1/tickets/mutate","json":{"requestId":"00000000-0000-4000-8000-000000000002","expectedStoreId":"{{bootstrap.body.storeId}}","payload":{"action":"update","ticketId":"{{create-replacement-character.body.ticket.id}}","expectedRevision":1,"patch":{"title":"bad \ud800"}}}}},
     {"name":"create-valid-pair","http":{"method":"POST","path":"/api/v1/tickets/mutate","json":{"requestId":"00000000-0000-4000-8000-000000000002","expectedStoreId":"{{bootstrap.body.storeId}}","payload":{"action":"create","input":{"title":"Paired \ud83d\ude03","project":"parity"}}}}},
-    {"name":"create-final-replacement-title","http":{"method":"POST","path":"/api/v1/tickets/mutate","headers":{"Content-Type":"application/json"},"body":"{\"requestId\":\"00000000-0000-4000-8000-000000000003\",\"expectedStoreId\":\"{{bootstrap.body.storeId}}\",\"payload\":{\"action\":\"create\",\"input\":{\"title\":\"bad \\ud800\",\"title\":\"Genuine \\ufffd\",\"project\":\"parity\"}}}"}},
+    {"name":"create-overwritten-lone-title","http":{"method":"POST","path":"/api/v1/tickets/mutate","headers":{"Content-Type":"application/json"},"body":"{\"requestId\":\"00000000-0000-4000-8000-000000000003\",\"expectedStoreId\":\"{{bootstrap.body.storeId}}\",\"payload\":{\"action\":\"create\",\"input\":{\"title\":\"bad \\ud800\",\"title\":\"Genuine \\ufffd\",\"project\":\"parity\"}}}"}},
+    {"name":"create-final-replacement-title","http":{"method":"POST","path":"/api/v1/tickets/mutate","headers":{"Content-Type":"application/json"},"body":"{\"requestId\":\"00000000-0000-4000-8000-000000000003\",\"expectedStoreId\":\"{{bootstrap.body.storeId}}\",\"payload\":{\"action\":\"create\",\"input\":{\"title\":\"Genuine \\ufffd\",\"project\":\"parity\"}}}"}},
     {"name":"list-only-valid-writes","http":{"method":"GET","path":"/api/v1/tickets"}}
   ]
 }

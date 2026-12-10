@@ -96,7 +96,6 @@
 		const actionRoot = root;
 		const rail = measurementRail;
 		if (!actionRoot || !rail) return;
-		// Equal-width replacements still need a fresh measurement of their individual pills.
 		measurementKey;
 		const totalTagCount = tags.length;
 		let availableWidth = 0;

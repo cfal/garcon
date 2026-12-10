@@ -1,6 +1,3 @@
-//! Fires agent events for the exact turn whose terminal was committed.
-//! Ledger wiring supplies the committed outcome; this bus does not append rows.
-
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use garcon_base::{

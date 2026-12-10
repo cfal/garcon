@@ -1,5 +1,3 @@
-//! Synthetic executors shared by manager and execution composition tests.
-
 use std::{
     cell::{Cell, RefCell},
     io::Write,

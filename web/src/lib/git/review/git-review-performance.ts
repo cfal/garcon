@@ -40,7 +40,6 @@ export function recordGitReviewWorkerTimings(timings: readonly GitReviewWorkerTi
 			timing.clearMeasures(name);
 			timing.measure(name, { start: timing.now(), duration: durationMs });
 		} catch {
-			/* Telemetry must never affect publication. */
 		}
 	}
 }
@@ -92,7 +91,6 @@ export function finishGitReviewPerformanceSpan(span: GitReviewPerformanceSpan): 
 		timing.clearMeasures(measureName);
 		timing.measure(measureName, span.startMark, endMark);
 	} catch {
-		// Performance telemetry must never affect the review flow.
 	} finally {
 		timing.clearMarks(span.startMark);
 		timing.clearMarks(endMark);
@@ -165,7 +163,6 @@ function markDocumentMilestone(documentId: string, milestone: string): void {
 			end: mark,
 		});
 	} catch {
-		// Performance telemetry must never affect the review flow.
 	} finally {
 		timing.clearMarks(mark);
 	}

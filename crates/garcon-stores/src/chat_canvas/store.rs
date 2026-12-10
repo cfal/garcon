@@ -1,9 +1,9 @@
-use std::{error::Error, rc::Rc};
+use std::rc::Rc;
 
 use garcon_base::persistence::{DetachedWrites, Persistence};
 use garcon_base::{
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, has_node_error_code},
-    json_file_store::{JsonFileStore, JsonWriteOptions, sync_directory},
+    json_file_store::{FileAccess, JsonFileStore, JsonWriteOptions, sync_directory},
     keyed_lock::KeyedLock,
 };
 use garcon_contract::chat_canvas::{
@@ -21,9 +21,10 @@ use garcon_js::{
 use serde_json::Value;
 use tokio::fs;
 
+use crate::error::{StoreError, StoreResult};
 use crate::revisioned_catalog::MAX_REVISION;
 
-type Result<T> = std::result::Result<T, Box<dyn Error>>;
+type Result<T> = StoreResult<T>;
 
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
@@ -110,10 +111,10 @@ impl CanvasStore {
         for id in ids {
             match self.get_with(&id, &read).await {
                 Ok(canvas) => catalog.canvases.push(canvas_summary(&canvas)),
-                Err(error) if is_not_found(error.as_ref()) => continue,
+                Err(error) if is_not_found(&error) => continue,
                 Err(error)
                     if error
-                        .downcast_ref::<CanvasError>()
+                        .canvas_error()
                         .is_some_and(|error| error.code == "CANVAS_CORRUPT") =>
                 {
                     catalog.unavailable_ids.push(id)
@@ -127,7 +128,6 @@ impl CanvasStore {
                 .compare(&right.updated_at, &left.updated_at)
                 .then_with(|| compare.compare(&left.id, &right.id))
         });
-        // Canvas IDs are ASCII, so this is also UTF-16 code-unit order.
         catalog.unavailable_ids.sort();
         Ok(catalog)
     }
@@ -194,7 +194,7 @@ impl CanvasStore {
                                         )
                                         .into());
                                     }
-                                    Err(error) if is_not_found(error.as_ref()) => {}
+                                    Err(error) if is_not_found(&error) => {}
                                     Err(error) => return Err(error),
                                 }
                                 let catalog = store.list().await?;
@@ -241,7 +241,6 @@ impl CanvasStore {
                     .persistence
                     .run_exclusive(&store.lock, &key, || async {
                         let current = store.get(&id).await?;
-                        // Repeating an identical update confirms durability before checking the revision.
                         if current.content == content {
                             sync_directory(&store.directory).await?;
                             return Ok(current);
@@ -280,7 +279,7 @@ impl CanvasStore {
                     .run_exclusive(&store.lock, &key, || async {
                         let current = match store.get(&id).await {
                             Ok(current) => current,
-                            Err(error) if is_not_found(error.as_ref()) => {
+                            Err(error) if is_not_found(&error) => {
                                 if let Err(sync) = sync_directory(&store.directory).await
                                     && !has_node_error_code(ErrorInput::Error(&sync), "ENOENT")
                                 {
@@ -308,9 +307,9 @@ impl CanvasStore {
     }
 }
 
-fn is_not_found(error: &(dyn Error + 'static)) -> bool {
+fn is_not_found(error: &StoreError) -> bool {
     error
-        .downcast_ref::<CanvasError>()
+        .canvas_error()
         .is_some_and(|error| error.status == 404)
 }
 
@@ -335,7 +334,7 @@ async fn write(path: &str, canvas: &ChatCanvas) -> Result<()> {
             path,
             canvas,
             JsonWriteOptions {
-                mode: Some(0o600),
+                access: FileAccess::OwnerOnly,
                 ..JsonWriteOptions::default()
             },
         )

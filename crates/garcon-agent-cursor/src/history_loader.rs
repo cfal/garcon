@@ -1,5 +1,3 @@
-//! Loads Cursor session history.
-
 use std::{
     collections::{HashMap, HashSet},
     error::Error,
@@ -76,14 +74,6 @@ impl DiagnosticError for CursorTranscriptNotFoundError {
             code: None,
         }
     }
-}
-
-pub(crate) fn is_cursor_transcript_not_found(error: &(dyn Error + 'static)) -> bool {
-    error.is::<CursorTranscriptNotFoundError>()
-        || error
-            .downcast_ref::<SharedDiagnosticError>()
-            .and_then(Error::source)
-            .is_some_and(|source| source.is::<CursorTranscriptNotFoundError>())
 }
 
 fn cursor_home() -> HistoryResult<String> {
@@ -824,7 +814,6 @@ pub async fn load_importable_cursor_chat_messages_by_session_id(
     home: Option<String>,
     signal: CancellationToken,
 ) -> ExecutorResult<Vec<ChatMessage>> {
-    // SQLite and every graph pass stay off the runtime's local event loop.
     tokio::task::spawn_blocking(move || read_session(&id, &project, home.as_deref(), &signal))
         .await?
         .map_err(

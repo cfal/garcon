@@ -1,4 +1,3 @@
-// Opt-in, isolated production workload; see docs/qa/webkit-spa-responsiveness/composer-input.md.
 import assert from 'node:assert/strict';
 import { parseArgs } from 'node:util';
 import type { PersistedWorkspaceLayoutNode, PersistedWorkspaceLayoutV2 } from '../../contract/workspace-layout.js';
@@ -85,7 +84,6 @@ try {
     const receiver = ids[2]!;
     async function steadyKeys() {
       await open(0);
-      // One normal turn makes the app socket identifiable before any measured sample.
       await terminal(receiver, (await f.client.runDirectChat({ chatId: receiver, agent: f.directAgents.openAi, content: 'Synthetic calibration' })).turnId);
       await call('socketReady');
       const p = await call('editorPoint'); assert.ok(p, 'Editor covered'); await d.click(p.x, p.y); await call('focusReady', 0);
@@ -163,12 +161,10 @@ try {
     emit('setup', { version: d.version, ...viewport, visible: compact ? 1 : 4, mode: 'formatted', smoke: !!values.smoke, diagnostic });
     if (!diagnostic) await steadyKeys();
     else {
-      // Matches the preceding calibration and eighteen short turns without running more measured keys.
       for (let i = 0; i < 19; i++) await terminal(receiver,
         (await f.client.runDirectChat({ chatId: receiver, agent: f.directAgents.openAi, content: 'Synthetic history ' + i })).turnId);
     }
 
-    // Each direction starts clean; an earlier lost/misrouted character cannot contaminate a later trial.
     const moves = diagnostic ? [[0,1],[1,0],[1,1],[1,0],[0,1],[0,0],[1,0],[0,1]] :
       (values.smoke ? [0] : [0, 1, 1, 0]).map(start => [start, 1-start]);
     for (const [start, dest] of position ? [] : moves) {

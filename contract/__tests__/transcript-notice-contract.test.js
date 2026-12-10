@@ -42,7 +42,6 @@ describe('preamble selection-changed notice contracts', () => {
     expect(parseTranscriptNoticeDetail(populated)).toEqual(populated);
     expect(isPreambleSelectionChangedNoticeDetail(empty)).toBe(true);
     expect(isPreambleSelectionChangedNoticeDetail(populated)).toBe(true);
-    // Zero entries remain invalid for the application notice.
     expect(isPreambleSelectionChangedNoticeDetail({
       type: 'preamble-application',
       preambles: [],
@@ -238,6 +237,10 @@ describe('transcript notice contracts', () => {
       artifactId: 'artifact-1',
       errorCode: 'CARRYOVER_PARSE_FAILED',
     });
+    expect(parseTranscriptNoticeDetail({
+      type: 'history-not-imported',
+      ignored: 'not projected',
+    })).toEqual({ type: 'history-not-imported' });
     expect(parseTranscriptNoticeDetail({
       type: 'chat-id-disclosure',
       delivery: 'queued',

@@ -3,6 +3,7 @@ mod cleanup;
 mod executor_routes;
 mod generation_routes;
 mod local_executor;
+mod options;
 mod provider_catalog_routes;
 mod provider_utility_routes;
 #[cfg(test)]
@@ -31,10 +32,10 @@ use garcon_base::shutdown_signal::ShutdownSignal;
 use garcon_base::subscription::Subscription;
 use garcon_base::timer_resolution::HighResolutionTimerGuard;
 use garcon_chats::chat_id_allocator::ChatIdAllocator;
+use garcon_contract::executors::LOCAL_EXECUTOR_ID;
 use garcon_contract::git_execution::GH_DETAIL_TIMEOUT_MS;
 use garcon_contract::server_runtime::CliContext;
 use garcon_contract::ws_revision_invalidations::TicketsInvalidatedMessage;
-use garcon_execution::scheduled_prompts::registered_commands::RegisteredScheduledPromptCommands;
 use garcon_http::app_title::resolve_public_app_title;
 use garcon_http::cli_listener::{CliListener, CliListenerOptions};
 use garcon_http::compose_routes::compose_routes;
@@ -67,10 +68,6 @@ use garcon_http::routes::{
 use garcon_http::ws::{
     BrowserSocketLimits, BrowserSocketOptions, BrowserSockets, CHAT_TOPIC, ExecutorSockets,
 };
-#[cfg(any(test, feature = "test-support"))]
-use garcon_interface::execution_runtime::ExecutionRuntimeApi;
-use garcon_interface::resources::ExecutorResult;
-use garcon_js::SystemClock;
 use garcon_remote_client::remote_client::cli_dispatcher::ControllerCliDispatcher;
 use garcon_stores::auth::passwords::BunPasswords;
 use garcon_stores::auth::service::AuthService;
@@ -85,6 +82,7 @@ use tokio_util::sync::CancellationToken;
 use self::catalog_configuration::CatalogConfiguration;
 use self::cleanup::{ControllerResources, LedgerRetirement, RunningListener};
 use self::local_executor::LocalExecutorSupervisor;
+use self::options::LocalExecutorStart;
 use super::chat_surface::{ChatSurfaceOptions, start_chat_surface};
 use super::config::{ServerConfig, help_text};
 use super::execution::LocalExecutor;
@@ -97,6 +95,7 @@ use super::workspace_version::open_workspace;
 
 pub use garcon_base::panic_containment::install_panic_hook;
 pub use garcon_base::runtime_thread::run_on_server_thread;
+pub use options::{ControllerOptions, ShutdownPhases};
 pub use runtime_environment::{ControllerStartup, install as install_runtime_environment};
 #[cfg(test)]
 pub(crate) use test_hooks::ControllerTestHooks;
@@ -110,7 +109,6 @@ pub struct Controller {
     pub instance_id: String,
     listener: RunningListener,
     cli_listener: RunningListener<Result<(), garcon_http::cli_listener::CloseError>>,
-    // Drop order keeps both leases held through resource teardown.
     resources: ControllerResources,
     lease: Rc<ControllerLease>,
     lease_lost: CancellationToken,
@@ -120,21 +118,10 @@ pub struct Controller {
 }
 
 struct StartingController {
-    // A cancelled bind must drop opened resources while still holding the lease.
     resources: ControllerResources,
     lease: Rc<ControllerLease>,
 }
 
-/// What startup composes as Local.
-enum LocalStart {
-    Managed(Box<LocalExecutorSupervisor>),
-    /// The controller tests' runtime double; production builds do not contain it.
-    #[cfg(any(test, feature = "test-support"))]
-    TestDouble(Rc<dyn ExecutionRuntimeApi>),
-}
-
-/// Runs `garcon-controller` on its server thread. Local is a managed
-/// `garcon-executor` child unless the configuration starts without it (ADR-030).
 pub fn run(startup: ControllerStartup) -> ExitCode {
     run_on_server_thread("garcon-controller", move || {
         let result = startup
@@ -158,30 +145,9 @@ pub fn run(startup: ControllerStartup) -> ExitCode {
     })
 }
 
-/// Binds the managed Local worker's link unless the configuration starts
-/// without Local (ADR-030).
-async fn start_configured_local(
-    config: &ServerConfig,
-    #[cfg(test)] hooks: local_executor::LocalExecutorTestHooks,
-) -> ExecutorResult<Option<LocalStart>> {
-    if !config.local_executor_enabled {
-        return Ok(None);
-    }
-    let supervisor = LocalExecutorSupervisor::bind(
-        config,
-        #[cfg(test)]
-        hooks,
-    )
-    .await?;
-    Ok(Some(LocalStart::Managed(Box::new(supervisor))))
-}
-
 fn run_process(config: ServerConfig) -> Result<(), Box<dyn Error>> {
     let runtime = build_server_runtime()?;
     let result = tokio::task::LocalSet::new().block_on(&runtime, run_until_shutdown(config));
-    // The process exits once its orderly shutdown returns, so a blocking read left
-    // behind by the teardown cannot hold it open. Dropping the runtime would wait
-    // for that read.
     runtime.shutdown_background();
     result
 }
@@ -209,81 +175,35 @@ async fn wait_for_shutdown(
 }
 
 impl Controller {
-    /// Starts the controller on the caller's LocalSet, with a managed Local
-    /// worker unless the configuration starts without Local (ADR-030).
     pub async fn start(config: ServerConfig) -> Result<Self, Box<dyn Error>> {
-        Self::start_with_local_resources(
-            config,
-            async |config, _| {
-                start_configured_local(
-                    config,
-                    #[cfg(test)]
-                    Default::default(),
-                )
-                .await
-            },
-            ControllerResources::default(),
-            Rc::new(create_logger("server")),
-            bind_listener,
+        Self::start_with(ControllerOptions::new(config)).await
+    }
+
+    pub async fn start_without_local(config: ServerConfig) -> Result<Self, Box<dyn Error>> {
+        Self::start_with(ControllerOptions::without_local(config)).await
+    }
+
+    pub async fn start_with(mut options: ControllerOptions) -> Result<Self, Box<dyn Error>> {
+        let local = std::mem::replace(&mut options.local, LocalExecutorStart::Disabled);
+        Self::start_composed(options, async move |_| Ok(local), bind_listener).await
+    }
+
+    async fn start_composed(
+        options: ControllerOptions,
+        start_local: impl AsyncFnOnce(
+            &Path,
         )
-        .await
-    }
-
-    /// Starts the controller without Local (ADR-030).
-    pub async fn start_without_local(mut config: ServerConfig) -> Result<Self, Box<dyn Error>> {
-        config.local_executor_enabled = false;
-        Self::start(config).await
-    }
-
-    /// Starts the controller with a runtime double as Local. This is the
-    /// controller tests' only Local seam; production builds do not contain it.
-    #[cfg(any(test, feature = "test-support"))]
-    pub async fn start_with_test_local(
-        config: ServerConfig,
-        local: Rc<dyn ExecutionRuntimeApi>,
-    ) -> Result<Self, Box<dyn Error>> {
-        Self::start_with_local_resources(
-            config,
-            async move |_, _| Ok(Some(LocalStart::TestDouble(local))),
-            ControllerResources::default(),
-            Rc::new(create_logger("server")),
-            bind_listener,
-        )
-        .await
-    }
-
-    /// Starts with injected resources and, when `start_test_local` returns
-    /// one, a runtime double as Local; it runs after the stores open, where
-    /// a managed worker's link would bind.
-    #[cfg(test)]
-    async fn start_with_resources(
-        config: ServerConfig,
-        start_test_local: impl AsyncFnOnce(&Path) -> ExecutorResult<Option<Rc<dyn ExecutionRuntimeApi>>>,
-        resources: ControllerResources,
-        logger: Rc<dyn Logger>,
+            -> garcon_interface::resources::ExecutorResult<LocalExecutorStart>,
         bind: impl AsyncFnOnce(&ServerConfig) -> ListenerBinding,
     ) -> Result<Self, Box<dyn Error>> {
-        Self::start_with_local_resources(
+        let ControllerOptions {
             config,
-            async move |_, workspace| {
-                Ok(start_test_local(workspace)
-                    .await?
-                    .map(LocalStart::TestDouble))
-            },
-            resources,
+            local: _,
+            clock,
             logger,
-            bind,
-        )
-        .await
-    }
-
-    async fn start_with_local_resources(
-        config: ServerConfig,
-        start_local: impl AsyncFnOnce(&ServerConfig, &Path) -> ExecutorResult<Option<LocalStart>>,
-        mut resources: ControllerResources,
-        logger: Rc<dyn Logger>,
-        bind: impl AsyncFnOnce(&ServerConfig) -> ListenerBinding,
-    ) -> Result<Self, Box<dyn Error>> {
+            telegram_transport,
+            mut resources,
+        } = options;
         if std::env::var_os("GARCON_AGENT_EXECUTOR_CONFIG").is_some_and(|value| !value.is_empty()) {
             logger.warn("GARCON_AGENT_EXECUTOR_CONFIG is ignored; configure executors in the app.");
         }
@@ -312,8 +232,12 @@ impl Controller {
         let result = bind_controller(
             &config,
             &startup.lease,
-            Rc::clone(&shutting_down),
-            &logger,
+            StartupCollaborators {
+                clock,
+                logger: logger.clone(),
+                shutting_down: Rc::clone(&shutting_down),
+                telegram_transport,
+            },
             start_local,
             &mut startup.resources,
             bind,
@@ -433,7 +357,6 @@ impl Controller {
     }
 
     pub fn reviews(&self) -> Rc<PullRequestReviewsRuntime> {
-        // INFALLIBLE: successful startup has already installed the workspace features.
         self.resources
             .features
             .as_ref()
@@ -449,54 +372,6 @@ impl Controller {
         self.fatal_shutdown.clone()
     }
 
-    #[cfg(test)]
-    fn chats(&self) -> &crate::chat_surface::StartedChatSurface {
-        self.resources.chats.as_ref().unwrap()
-    }
-
-    #[cfg(test)]
-    fn scheduled(&self) -> &crate::scheduled_prompts::ScheduledPrompts {
-        self.resources.scheduled.as_ref().unwrap()
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn start_with_test_hooks(
-        config: ServerConfig,
-        local: Option<Rc<dyn ExecutionRuntimeApi>>,
-        hooks: ControllerTestHooks,
-    ) -> Result<Self, Box<dyn Error>> {
-        Self::start_with_resources(
-            config,
-            async move |_| Ok(local),
-            ControllerResources::with_test_hooks(hooks),
-            Rc::new(create_logger("server")),
-            bind_listener,
-        )
-        .await
-    }
-
-    #[cfg(all(test, unix))]
-    pub(crate) async fn start_managed_with_test_hooks(
-        config: ServerConfig,
-        mut hooks: ControllerTestHooks,
-    ) -> Result<Self, Box<dyn Error>> {
-        let local = std::mem::take(&mut hooks.local_executor);
-        Self::start_with_local_resources(
-            config,
-            async move |config, _| start_configured_local(config, local).await,
-            ControllerResources::with_test_hooks(hooks),
-            Rc::new(create_logger("server")),
-            bind_listener,
-        )
-        .await
-    }
-
-    #[cfg(test)]
-    fn with_test_shutdown_timeout(mut self, timeout: std::time::Duration) -> Self {
-        self.resources.test.shutdown_timeout = Some(timeout);
-        self
-    }
-
     pub async fn shutdown(self) -> Result<(), Box<dyn Error>> {
         self.shutting_down.set(true);
         self.cli_listener.stop.cancel();
@@ -509,6 +384,13 @@ impl Controller {
             )
             .await
     }
+}
+
+struct StartupCollaborators {
+    clock: Rc<dyn garcon_js::Clock>,
+    logger: Rc<dyn Logger>,
+    shutting_down: Rc<Cell<bool>>,
+    telegram_transport: Option<crate::telegram::TelegramTransport>,
 }
 
 struct BoundController {
@@ -549,18 +431,24 @@ fn observe_event_loop(activities: &Rc<ActivityTracker>, logger: Rc<dyn Logger>) 
 async fn bind_controller(
     config: &ServerConfig,
     lease: &Rc<ControllerLease>,
-    shutting_down: Rc<Cell<bool>>,
-    logger: &Rc<dyn Logger>,
-    start_local: impl AsyncFnOnce(&ServerConfig, &Path) -> ExecutorResult<Option<LocalStart>>,
+    collaborators: StartupCollaborators,
+    start_local: impl AsyncFnOnce(
+        &Path,
+    )
+        -> garcon_interface::resources::ExecutorResult<LocalExecutorStart>,
     resources: &mut ControllerResources,
     bind: impl AsyncFnOnce(&ServerConfig) -> ListenerBinding,
 ) -> Result<BoundController, Box<dyn Error>> {
+    let StartupCollaborators {
+        clock,
+        logger,
+        shutting_down,
+        telegram_transport,
+    } = collaborators;
+    let logger = &logger;
     let activities = &resources.activities;
     let instance_id = uuid::Uuid::new_v4().to_string();
     open_workspace(lease.workspace_dir()).await?;
-    let clock: Rc<dyn garcon_js::Clock> = Rc::new(SystemClock);
-    #[cfg(test)]
-    let clock = resources.test.clock.take().unwrap_or(clock);
     let config_dir = config.config_dir.to_string_lossy();
     let store = AuthAccountStore::open(&config_dir, clock.clone()).await?;
     let auth = Rc::new(AuthService::new(
@@ -614,15 +502,17 @@ async fn bind_controller(
         auth_disabled: config.auth_disabled,
         shutting_down: Rc::clone(&shutting_down),
     };
-    let local = match start_local(config, lease.workspace_dir()).await? {
-        Some(LocalStart::Managed(supervisor)) => Some(LocalExecutor::Managed(
-            resources.local_executor.insert(*supervisor).link(),
+    let local = match start_local(lease.workspace_dir()).await? {
+        LocalExecutorStart::Disabled => None,
+        LocalExecutorStart::Managed(local) => Some(LocalExecutor::Managed(
+            resources
+                .local_executor
+                .insert(LocalExecutorSupervisor::bind(config, local).await?)
+                .link(),
         )),
         #[cfg(any(test, feature = "test-support"))]
-        Some(LocalStart::TestDouble(local)) => Some(LocalExecutor::TestDouble(local)),
-        None => None,
+        LocalExecutorStart::Runtime(local) => Some(LocalExecutor::TestDouble(local)),
     };
-    // A slow database open must not consume the chat surface's startup search publication window.
     #[cfg(not(test))]
     let prepared_tickets =
         garcon_stores::tickets::setup::prepare_tickets(lease.workspace_dir()).await;
@@ -696,11 +586,8 @@ async fn bind_controller(
         })
         .await?,
     );
-    // Local is ready before anything reads it.
     if let Some(local) = &mut resources.local_executor {
-        local
-            .launch(&chats.execution.runtime.manager, lease)
-            .await?;
+        local.launch(chats.executors(), lease).await?;
     }
     let browser_sockets = chats.sockets.clone();
     let boards = chats.boards.clone();
@@ -710,16 +597,12 @@ async fn bind_controller(
         .insert(Rc::new(ScheduledPrompts::initialize(ScheduledPromptDeps {
             workspace: lease.workspace_dir(),
             chats: chats.registry(),
-            directory: chats.execution.runtime.directory.clone(),
-            inspect_project: chats.execution.runtime.manager.clone(),
+            directory: chats.agent_directory().clone(),
+            inspect_project: chats.executors().clone(),
             preambles: catalogs.stores.preambles.clone(),
-            commands: RegisteredScheduledPromptCommands::new(
-                chats.execution.start_commands.clone(),
-                chats.execution.queue_commands.clone(),
-                chats.execution.session_commands.clone(),
-            ),
+            commands: chats.scheduled_prompt_commands(),
             chat_ids: chat_ids.clone(),
-            retain_executor_references: chats.execution.runtime.retain_executor_references.clone(),
+            retain_executor_references: chats.retain_executor_references().clone(),
             retain_provider_references: providers.settings_options().retain_provider_references,
             clock: clock.clone(),
         })));
@@ -733,28 +616,22 @@ async fn bind_controller(
                 registry: chats.registry(),
                 chat_ids: chat_ids.clone(),
                 settings: chats.settings.clone(),
-                metadata: chats.execution.start_commands.metadata.clone(),
+                metadata: chats.chat_metadata().clone(),
                 sockets: chats.sockets.clone(),
                 telegram,
                 providers: providers.access().store.clone(),
                 clock: clock.clone(),
-                project_base_path: chats
-                    .execution
-                    .runtime
-                    .manager
-                    .local_project_base_path()
-                    .map_or_else(
-                        || to_executor_path(&config.project_base_path, None),
-                        str::to_owned,
-                    ),
+                project_base_path: chats.executors().local_project_base_path().map_or_else(
+                    || to_executor_path(&config.project_base_path, None),
+                    str::to_owned,
+                ),
                 search_settings: chats.search_settings(),
-                #[cfg(test)]
-                telegram_transport: resources.test.telegram_transport.take(),
+                telegram_transport,
             })?);
     let executor_sockets = resources
         .executor_sockets
         .insert(Rc::new(ExecutorSockets::new({
-            let manager = Rc::downgrade(&chats.execution.runtime.manager);
+            let manager = Rc::downgrade(chats.executors());
             move |executor_id| manager.upgrade()?.inbound_link(executor_id)
         })?));
     let settings = chats.settings.clone();
@@ -763,7 +640,7 @@ async fn bind_controller(
     let session_name_routes = create_session_name_routes(&settings, chats.registry());
     let catalog_routes = catalogs.routes(chats, clock.clone())?;
     let provider_utility_routes = provider_utility_routes::create_provider_utility_routes(
-        &chats.execution,
+        chats,
         providers.access(),
         clock.clone(),
         config.http_idle_timeout,
@@ -771,12 +648,12 @@ async fn bind_controller(
     let generation_routes = generation_routes::create_generation_routes(
         settings.clone(),
         chats.registry(),
-        chats.execution.runtime.title_generator.clone(),
+        chats.title_generator().clone(),
         config.trust_proxy_enabled,
     )?;
     let (model_catalog_cache, model_catalog_subscriptions) =
         provider_catalog_routes::create_model_catalog_cache(
-            &chats.execution.runtime.manager,
+            chats.executors(),
             clock.clone(),
             logger.clone(),
         );
@@ -800,7 +677,7 @@ async fn bind_controller(
         }),
     );
     let provider_catalog_routes = provider_catalog_routes::create_provider_catalog_routes(
-        &chats.execution,
+        chats,
         providers.access(),
         model_catalog_cache.clone(),
         clock.clone(),
@@ -847,7 +724,6 @@ async fn bind_controller(
         tickets.clone(),
         garcon_stores::api_providers::service::ApiProviderService::new(providers.access()),
     )?;
-    // A due schedule can start a turn as soon as the scheduler starts.
     scheduled.start().await?;
     let idle = config.http_idle_timeout;
     let git_budget_ms = if idle.is_zero() {
@@ -864,29 +740,26 @@ async fn bind_controller(
             config.base_path.clone(),
         ),
         &create_executor_management_routes(
-            &chats.execution.runtime.manager,
+            chats.executors(),
             config.public_url.clone(),
             config.base_path.clone(),
         ),
         &provider_utility_routes,
         &create_ticket_routes(&tickets),
-        &create_ticket_project_routes(chats.execution.runtime.manager.clone()),
+        &create_ticket_project_routes(chats.executors().clone()),
         &create_chat_ticket_source_routes(chats.registry(), chats.transcript_reader()),
         &chats.routes,
         &chats.command_routes()?,
-        &create_chat_tag_routes(&chats.execution.chat_tags),
+        &create_chat_tag_routes(chats.chat_tags()),
         &create_chat_parent_routes(chats.parents.clone()),
         &create_fork_handoff_routes(chats.fork_handoff.clone()),
         &chats.search_routes,
-        &create_files_routes(chats.registry(), chats.execution.runtime.manager.clone()),
-        &create_gh_routes(chats.execution.runtime.manager.clone(), git_budget_ms),
-        &create_git_routes(chats.execution.runtime.manager.clone(), git_budget_ms),
-        &generation_routes::create_git_generation_routes(&chats.execution, chats.settings.clone()),
+        &create_files_routes(chats.registry(), chats.executors().clone()),
+        &create_gh_routes(chats.executors().clone(), git_budget_ms),
+        &create_git_routes(chats.executors().clone(), git_budget_ms),
+        &generation_routes::create_git_generation_routes(chats, chats.settings.clone()),
         &create_terminal_routes(chats.terminals.clone()),
-        &create_project_resolution_routes(
-            chats.registry(),
-            chats.execution.runtime.manager.clone(),
-        ),
+        &create_project_resolution_routes(chats.registry(), chats.executors().clone()),
         &provider_catalog_routes,
         &provider_routes,
         &generation_routes,
@@ -932,12 +805,8 @@ async fn bind_controller(
     .with_workspace_writes(chats.http_workspace_writes.clone())
     .with_browser_sockets(browser_sockets.clone())
     .with_executor_sockets(executor_sockets.clone());
-    // Installed before the listener binds, as in the original: remote executors are already
-    // dialing and must not find the controller CLI still initializing.
     chats
-        .execution
-        .runtime
-        .manager
+        .executors()
         .set_cli_dispatcher(Rc::new(ControllerCliDispatcher::new(
             cli_routes.clone(),
             instance_id.clone(),
@@ -970,14 +839,14 @@ async fn bind_controller(
         Path::new(&config.config_dir),
         CliContext {
             server_instance_id: instance_id.clone(),
-            default_executor_id: "local".into(),
+            default_executor_id: LOCAL_EXECUTOR_ID.into(),
             workspace_name: config.workspace_name.clone(),
         },
         cli_options,
     )
     .await?;
     resources.executor_changes = Some(executor_routes::ExecutorChanges::observe(
-        &chats.execution.runtime.manager,
+        chats.executors(),
         &browser_sockets,
         chats.settings.clone(),
         providers.access().assignments.clone(),
@@ -1034,6 +903,7 @@ mod tests {
     use super::*;
     use crate::config::{ConfigEnvironment, parse_server_config};
     use garcon_base::workspace_lease::WORKSPACE_LOCK_NAME;
+    use garcon_interface::{execution_runtime::ExecutionRuntimeApi, resources::ExecutorResult};
     use garcon_ipc::{Endpoint, RuntimeKind};
     use garcon_stores::settings::{SettingsStore, SettingsStoreOptions};
     use serde_json::Value;
@@ -1067,6 +937,125 @@ mod tests {
             .unwrap()
     }
 
+    pub(super) fn with_test_hooks(mut options: ControllerOptions) -> ControllerOptions {
+        let hooks = &mut options.resources.test;
+        if let Some(clock) = hooks.clock.take() {
+            options.clock = clock;
+        }
+        options.telegram_transport = hooks.telegram_transport.take();
+        if let LocalExecutorStart::Managed(local) = &mut options.local {
+            if let Some(timings) = hooks.local_timings.take() {
+                local.timings = timings;
+            }
+            local.on_spawned = hooks.local_spawned.take();
+            local.hold_reap = hooks.local_hold_reap;
+        }
+        options.resources.shutdown_timeout = hooks.shutdown_timeout;
+        options.resources.shutdown_phases = Some(hooks.closed.clone());
+        for_test(options)
+    }
+
+    pub(super) fn for_test(mut options: ControllerOptions) -> ControllerOptions {
+        options
+            .resources
+            .shutdown_timeout
+            .get_or_insert(TEST_SHUTDOWN_TIMEOUT);
+        options.resources.shutdown_phases.get_or_insert_default();
+        options
+    }
+
+    impl ControllerResources {
+        pub(super) fn with_test_hooks(test: ControllerTestHooks) -> Self {
+            let mut resources = Self::default();
+            resources.test = test;
+            resources
+        }
+    }
+
+    impl Controller {
+        pub(super) fn chats(&self) -> &crate::chat_surface::StartedChatSurface {
+            self.resources.chats.as_ref().unwrap()
+        }
+
+        pub(super) fn scheduled(&self) -> &crate::scheduled_prompts::ScheduledPrompts {
+            self.resources.scheduled.as_ref().unwrap()
+        }
+
+        pub(super) fn closed(&self) -> ShutdownPhases {
+            self.resources.shutdown_phases.clone().unwrap()
+        }
+
+        pub(super) async fn start_with_test_local(
+            config: ServerConfig,
+            local: Rc<dyn ExecutionRuntimeApi>,
+        ) -> Result<Self, Box<dyn Error>> {
+            Self::start_with(with_test_hooks(ControllerOptions::with_local_runtime(
+                config, local,
+            )))
+            .await
+        }
+
+        pub(super) async fn start_for_test(config: ServerConfig) -> Result<Self, Box<dyn Error>> {
+            Self::start_with(with_test_hooks(ControllerOptions::without_local(config))).await
+        }
+
+        pub(super) async fn start_with_resources(
+            config: ServerConfig,
+            start_test_local: impl AsyncFnOnce(
+                &Path,
+            )
+                -> ExecutorResult<Option<Rc<dyn ExecutionRuntimeApi>>>,
+            resources: ControllerResources,
+            logger: Rc<dyn Logger>,
+            bind: impl AsyncFnOnce(&ServerConfig) -> ListenerBinding,
+        ) -> Result<Self, Box<dyn Error>> {
+            let mut options = ControllerOptions::new(config);
+            options.logger = logger;
+            options.resources = resources;
+            Self::start_composed(
+                with_test_hooks(options),
+                async move |workspace| {
+                    Ok(match start_test_local(workspace).await? {
+                        Some(local) => LocalExecutorStart::Runtime(local),
+                        None => LocalExecutorStart::Disabled,
+                    })
+                },
+                bind,
+            )
+            .await
+        }
+
+        pub(super) async fn start_with_test_hooks(
+            config: ServerConfig,
+            local: Option<Rc<dyn ExecutionRuntimeApi>>,
+            hooks: ControllerTestHooks,
+        ) -> Result<Self, Box<dyn Error>> {
+            Self::start_with_resources(
+                config,
+                async move |_| Ok(local),
+                ControllerResources::with_test_hooks(hooks),
+                Rc::new(create_logger("server")),
+                bind_listener,
+            )
+            .await
+        }
+
+        #[cfg(unix)]
+        pub(super) async fn start_managed_with_test_hooks(
+            config: ServerConfig,
+            hooks: ControllerTestHooks,
+        ) -> Result<Self, Box<dyn Error>> {
+            let mut options = ControllerOptions::new(config);
+            options.resources.test = hooks;
+            Self::start_with(with_test_hooks(options)).await
+        }
+
+        pub(super) fn with_test_shutdown_timeout(mut self, timeout: Duration) -> Self {
+            self.resources.shutdown_timeout = Some(timeout);
+            self
+        }
+    }
+
     #[tokio::test]
     async fn accept_loop_panic_runs_orderly_shutdown_and_fails_the_run() {
         LocalSet::new()
@@ -1077,7 +1066,7 @@ mod tests {
                 let config_dir = PathBuf::from(&config.config_dir);
                 let config_lock = config_dir.join(WORKSPACE_LOCK_NAME);
                 let _fault = test_fault::arm_once("http.accept");
-                let controller = Controller::start_without_local(config)
+                let controller = Controller::start_for_test(config)
                     .await
                     .unwrap()
                     .with_test_shutdown_timeout(TEST_SHUTDOWN_TIMEOUT);
@@ -1488,8 +1477,6 @@ mod tests {
         (root, workspace, local, controller)
     }
 
-    /// Holds the chat lock, admits a write and drops its reply, and checks
-    /// that shutdown waits for the write before Local is disposed.
     async fn assert_shutdown_drains_parked_write(
         controller: Controller,
         local: &super::rollback_fixture::DisposeProbe,
@@ -1521,7 +1508,6 @@ mod tests {
             .unwrap();
         });
         held.await.unwrap();
-        // Polls the reply once, which admits the write, then drops it as a disconnected requester does.
         tokio::select! {
             biased;
             _ = reply => unreachable!("the chat lock is held"),
@@ -1646,7 +1632,7 @@ mod tests {
                 let root = tempfile::tempdir().unwrap();
                 let config = config(root.path());
                 let workspace_lock = PathBuf::from(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
-                let controller = Controller::start_without_local(config).await.unwrap();
+                let controller = Controller::start_for_test(config).await.unwrap();
                 let (release, started) = parked_schedule_work(controller.scheduled());
                 started.await.unwrap();
 
@@ -1673,7 +1659,7 @@ mod tests {
                 let root = tempfile::tempdir().unwrap();
                 let config = config(root.path());
                 let workspace_lock = PathBuf::from(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
-                let controller = Controller::start_without_local(config)
+                let controller = Controller::start_for_test(config)
                     .await
                     .unwrap()
                     .with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
@@ -1701,7 +1687,7 @@ mod tests {
                 let root = tempfile::tempdir().unwrap();
                 let mut config = config(root.path());
                 config.auth_disabled = true;
-                let controller = Controller::start_without_local(config)
+                let controller = Controller::start_for_test(config)
                     .await
                     .unwrap();
                 let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
@@ -1715,19 +1701,29 @@ mod tests {
                     assert!(head.starts_with(b"HTTP/1.1 101 "));
                     controller.chats().settings.ensure_in_normal(CHAT).await.unwrap();
                     controller.chats().settings.toggle_pin(CHAT).await.unwrap();
-                    for reason in ["chat-added", "pinned-toggled"] {
+                    let mut refreshes = Vec::new();
+                    while refreshes.len() < 2 {
                         assert_eq!(socket.read_u8().await.unwrap(), 0x81);
-                        let size = socket.read_u8().await.unwrap();
-                        assert!(size < 126);
-                        let mut bytes = vec![0; usize::from(size)];
+                        let size = match socket.read_u8().await.unwrap() {
+                            126 => usize::from(socket.read_u16().await.unwrap()),
+                            127 => usize::try_from(socket.read_u64().await.unwrap()).unwrap(),
+                            size => usize::from(size),
+                        };
+                        let mut bytes = vec![0; size];
                         socket.read_exact(&mut bytes).await.unwrap();
                         let event: Value = garcon_js::json::from_slice(&bytes).unwrap();
-                        assert_eq!(event, serde_json::json!({
+                        if event["type"] == "chat-list-refresh-requested" {
+                            refreshes.push(event);
+                        }
+                    }
+                    assert_eq!(
+                        refreshes,
+                        ["chat-added", "pinned-toggled"].map(|reason| serde_json::json!({
                             "type": "chat-list-refresh-requested",
                             "reason": reason,
                             "chatId": CHAT,
-                        }));
-                    }
+                        }))
+                    );
                 })
                 .await
                 .unwrap();
@@ -1748,7 +1744,7 @@ mod tests {
                 let mut config = config(root.path());
                 config.auth_disabled = true;
                 let workspace_lock = PathBuf::from(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
-                let controller = Controller::start_without_local(config)
+                let controller = Controller::start_for_test(config)
                     .await
                     .unwrap()
                     .with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
@@ -1839,7 +1835,7 @@ mod tests {
             let config = config(root.path());
             let lock = PathBuf::from(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
             let config_dir = PathBuf::from(&config.config_dir);
-            let controller = Controller::start_without_local(config).await.unwrap();
+            let controller = Controller::start_for_test(config).await.unwrap();
             let endpoint = cli_endpoint(&config_dir).await;
             assert!(!config_dir.join("runtime.json").exists());
             assert!(lock.is_dir());
@@ -1878,7 +1874,7 @@ mod tests {
         LocalSet::new()
             .run_until(async {
                 let dir = tempfile::tempdir().unwrap();
-                let controller = Controller::start_without_local(config(dir.path()))
+                let controller = Controller::start_for_test(config(dir.path()))
                     .await
                     .unwrap();
                 let manager = controller.chats().execution.runtime.manager.clone();
@@ -1902,7 +1898,7 @@ mod tests {
         LocalSet::new()
             .run_until(async {
                 let dir = tempfile::tempdir().unwrap();
-                let controller = Controller::start_without_local(config(dir.path()))
+                let controller = Controller::start_for_test(config(dir.path()))
                     .await
                     .unwrap();
                 let execution = &controller.chats().execution;
@@ -2017,7 +2013,7 @@ mod tests {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let controller =
-                    Controller::start_without_local(config(root.path()))
+                    Controller::start_for_test(config(root.path()))
                         .await
                         .unwrap();
                 let start = controller.chats().execution.runtime.title_generator.clone();
@@ -2047,7 +2043,6 @@ mod tests {
                     serde_json::json!({"enabled": true, "agentId": "synthetic", "model": "m"}),
                 );
                 settings.set_ui_settings(&patch).await.unwrap();
-                // Only the query is replaced; the store and settings stay the start path's.
                 let probe = Rc::new(Probe(RefCell::default()));
                 let routes = generation_routes::create_generation_routes(
                     settings,
@@ -2117,16 +2112,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn start_sweeps_unreferenced_carryover_but_preserves_registry_roots() {
+    async fn start_leaves_unimported_carryover_files_untouched() {
         use garcon_chats::{
-            carryover::{
-                segment_types::SeedSanitationOutcome,
-                transcript_store::{CarryOverTranscriptStore, PrepareCarryOverSegmentRequest},
-            },
             registry_entry_codec::normalize_chat_registry_entry,
             store::{ChatRegistry, NewChatRegistryEntry},
         };
-        use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
 
         LocalSet::new()
             .run_until(async {
@@ -2139,28 +2129,16 @@ mod tests {
                 let workspace = Path::new(&config.workspace_dir);
                 fs::create_dir_all(workspace).await.unwrap();
                 open_workspace(workspace).await.unwrap();
-                let archive = CarryOverTranscriptStore::new(workspace, Default::default());
-                archive.initialize().await.unwrap();
+                let carryover = workspace.join("carryover-transcripts");
+                let segments = carryover.join("segments");
                 for id in [ROOT, ORPHAN] {
-                    let prepared = archive
-                        .prepare_segment(PrepareCarryOverSegmentRequest {
-                            operation_id: "fixture",
-                            id,
-                            seed_sanitation: SeedSanitationOutcome::NotApplicable,
-                            messages: vec![ChatMessage::Assistant(AssistantMessage {
-                                timestamp: AT.into(),
-                                content: "Synthetic archive".into(),
-                                questions: None,
-                            })],
-                            signal: None,
-                        })
+                    fs::create_dir_all(segments.join(id)).await.unwrap();
+                    fs::write(segments.join(id).join("index.json"), b"{}")
                         .await
                         .unwrap();
-                    prepared.commit().await.unwrap();
-                    prepared.release_root();
                 }
-                let abandoned = workspace.join("carryover-transcripts/tmp/abandoned");
-                fs::create_dir(&abandoned).await.unwrap();
+                let abandoned = carryover.join("tmp/abandoned");
+                fs::create_dir_all(&abandoned).await.unwrap();
                 let registry = ChatRegistry::open(workspace).await.unwrap();
                 let raw = serde_json::json!({
                     "agentId": "codex", "agentOwnershipEpoch": "fixture-epoch",
@@ -2180,14 +2158,15 @@ mod tests {
                 registry.flush().await.unwrap();
                 drop(registry);
 
-                let segments = workspace.join("carryover-transcripts/segments");
-                let controller = Controller::start_without_local(config)
-                    .await
-                    .unwrap();
-                assert!(segments.join(ROOT).is_dir());
-                assert!(!segments.join(ORPHAN).exists());
-                assert!(!abandoned.exists());
+                let controller = Controller::start_for_test(config).await.unwrap();
                 controller.shutdown().await.unwrap();
+                for id in [ROOT, ORPHAN] {
+                    assert_eq!(
+                        fs::read(segments.join(id).join("index.json")).await.unwrap(),
+                        b"{}"
+                    );
+                }
+                assert!(abandoned.is_dir());
             })
             .await;
     }
@@ -2199,7 +2178,7 @@ mod tests {
                 let root = tempfile::tempdir().unwrap();
                 let initial = config(root.path());
                 let notifications = Path::new(&initial.config_dir).join("notifications.json");
-                let controller = Controller::start_without_local(initial).await.unwrap();
+                let controller = Controller::start_for_test(initial).await.unwrap();
                 let bytes = fs::read(&notifications).await.unwrap();
                 let value: Value = garcon_js::json::from_slice(&bytes).unwrap();
                 assert_eq!(value["version"], 1);
@@ -2209,7 +2188,7 @@ mod tests {
                 fs::write(&notifications, br#"{"version":2}"#)
                     .await
                     .unwrap();
-                let error = Controller::start_without_local(config(root.path()))
+                let error = Controller::start_for_test(config(root.path()))
                     .await
                     .err()
                     .unwrap();
@@ -2244,7 +2223,7 @@ mod tests {
             })).await.unwrap();
             drop(settings);
 
-            let controller = Controller::start_without_local(config).await.unwrap();
+            let controller = Controller::start_for_test(config).await.unwrap();
             let addr = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
             for path in ["/fixture/", "/fixture/chat/parity", "/fixture/site.webmanifest"] {
                 let mut stream = TcpStream::connect(addr).await.unwrap();
@@ -2300,7 +2279,7 @@ mod tests {
                     .unwrap();
                 let path = workspace.join("executors.json");
                 let before = fs::read(&path).await.unwrap();
-                let controller = Controller::start_without_local(config).await.unwrap();
+                let controller = Controller::start_for_test(config).await.unwrap();
                 let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
                 let connection_path = format!("/{}/connection", stored.id);
                 let response = read(address, &connection_path).await;
@@ -2366,7 +2345,7 @@ mod tests {
             config.auth_disabled = true;
             let workspace = PathBuf::from(&config.workspace_dir);
             seed_ticket_chat(&workspace).await;
-            let controller = Controller::start_without_local(config).await.unwrap();
+            let controller = Controller::start_for_test(config).await.unwrap();
             let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
             tokio::time::timeout(Duration::from_secs(3), async {
                 let mut ws = TcpStream::connect(address).await.unwrap();
@@ -2458,7 +2437,7 @@ mod tests {
                 },
             ).await.unwrap();
 
-            let controller = Controller::start_without_local(config).await.unwrap();
+            let controller = Controller::start_for_test(config).await.unwrap();
             let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
             let reply = tokio::time::timeout(Duration::from_secs(3), ticket_exchange(address, "GET", &format!(
                 "/chats/ticket-source?chatId={chat}&transcriptViewId={view}&ordinal=1"
@@ -2479,7 +2458,7 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let mut config = config(root.path());
             config.auth_disabled = true;
-            let controller = Controller::start_without_local(config).await.unwrap();
+            let controller = Controller::start_for_test(config).await.unwrap();
             let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
             let mut socket = TcpStream::connect(address).await.unwrap();
             socket.write_all(b"GET /fixture/ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n").await.unwrap();
@@ -2519,7 +2498,7 @@ mod tests {
                 let mut config = config(root.path());
                 config.http_idle_timeout = Duration::from_secs(256);
                 config.ws_idle_timeout = Duration::from_secs(961);
-                let controller = Controller::start_without_local(config).await.unwrap();
+                let controller = Controller::start_for_test(config).await.unwrap();
                 controller.shutdown().await.unwrap();
             })
             .await;
@@ -2540,7 +2519,7 @@ mod tests {
                 )
                 .await
                 .unwrap();
-                let error = Controller::start_without_local(config).await.err().unwrap();
+                let error = Controller::start_for_test(config).await.err().unwrap();
                 assert!(error.to_string().contains("open it with Garcon 0.4.2"));
                 assert!(!workspace.join(WORKSPACE_LOCK_NAME).exists());
                 assert!(!config_dir.join(WORKSPACE_LOCK_NAME).exists());
@@ -2554,7 +2533,7 @@ mod tests {
         LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
-                let controller = Controller::start_without_local(config(root.path())).await.unwrap();
+                let controller = Controller::start_for_test(config(root.path())).await.unwrap();
                 let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
                 let body = r#"{"username":"fixture","password":"password"}"#;
                 for attempt in 0..=10 {
@@ -2650,7 +2629,7 @@ mod tests {
                 let root = tempfile::tempdir().unwrap();
                 let mut config = config(root.path());
                 config.auth_disabled = true;
-                let controller = Controller::start_without_local(config).await.unwrap();
+                let controller = Controller::start_for_test(config).await.unwrap();
                 let (status, body) =
                     get_fixture_route(&controller, "/api/v1/pull-request-reviews").await;
                 assert!(status.starts_with("HTTP/1.1 200 "), "{status}: {body}");

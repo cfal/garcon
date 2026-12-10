@@ -223,7 +223,6 @@ export class TerminalRegistry {
 		try {
 			await this.#inventory.initialize();
 		} catch {
-			// The stream retries reconciliation when the initial control-plane request fails.
 			if (!this.#authSuspended) this.#transport.connect();
 		}
 	}

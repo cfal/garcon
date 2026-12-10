@@ -43,7 +43,6 @@ fn transcript() -> ForkTranscriptTransformInput {
 async fn assert_bounded_core_steps<F: Future>(label: &str, work: F) -> F::Output {
     let mut longest_poll = Duration::ZERO;
     tokio::pin!(work);
-    // Time the work in each poll, not the wait before the runtime can poll it again.
     let result = poll_fn(|context| {
         let start = Instant::now();
         let result = work.as_mut().poll(context);

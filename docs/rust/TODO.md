@@ -21,7 +21,6 @@ use frozen Rust assertions; live client and wire peers still use Bun.
 - Remove the roughly 25 to 30 `microtask_hop`s that only match port-era
   scheduler timing. Use held barriers to prove ADR-033 order and shutdown
   ownership still hold.
-- Simplify `Opaque` integer-key ordering where no consumer requires it.
 - Replace hard-coded JavaScript engine diagnostics with native errors where
   the public contract permits it.
 - Replace byte-level lone-surrogate rewriting and the second parse with
@@ -32,7 +31,6 @@ use frozen Rust assertions; live client and wire peers still use Bun.
   Callers whose corpora or external formats need `Date.parse` keep it:
   provider history and usage files, HTTP dates, search filters, chat
   ordering, and the canvas, preamble, CLI-update and file-tree validators.
-- Remove stale `//! Ports ...` comments.
 
 ## Platforms and Profile-Guided Performance
 

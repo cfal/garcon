@@ -1,5 +1,3 @@
-//! Maps GitHub CLI JSON and parsed patches to the shared pull request DTOs.
-
 use std::cmp::Ordering;
 use std::sync::LazyLock;
 
@@ -109,8 +107,8 @@ fn nonempty(raw: &Value) -> Option<&str> {
     raw.as_str().filter(|value| !value.is_empty())
 }
 
-fn integer_or_zero(raw: &Value, key: &str) -> Number {
-    Number(raw[key].as_f64().unwrap_or_default())
+fn count_or_zero(raw: &Value, key: &str) -> JsSafeU64 {
+    JsSafeU64::saturating_from_f64(raw[key].as_f64().unwrap_or_default())
 }
 
 fn required_number(raw: &Value, method: &str) -> Result<Number, GitServiceError> {
@@ -132,7 +130,6 @@ fn projected_pr_number(
     author: Option<&Value>,
 ) -> Result<Number, GitServiceError> {
     let number = required_number(&raw["number"], method)?;
-    // The original copies these values verbatim and rejects the wrong type at the RPC boundary.
     let text_fields = [
         "title",
         "headRefName",
@@ -189,9 +186,9 @@ pub fn map_summary(
         author: author.into(),
         head_ref_name: text(raw, "headRefName").into(),
         base_ref_name: text(raw, "baseRefName").into(),
-        additions: integer_or_zero(raw, "additions"),
-        deletions: integer_or_zero(raw, "deletions"),
-        changed_files: integer_or_zero(raw, "changedFiles"),
+        additions: count_or_zero(raw, "additions"),
+        deletions: count_or_zero(raw, "deletions"),
+        changed_files: count_or_zero(raw, "changedFiles"),
         created_at: text(raw, "createdAt").into(),
         updated_at: text(raw, "updatedAt").into(),
         url: text(raw, "url").into(),
@@ -246,11 +243,11 @@ pub(super) fn actor(raw: &Value) -> Option<GhActorIdentity> {
     })
 }
 
-static CANONICAL_MARKER: LazyLock<regress::Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the original's marker pattern is a fixed regular expression.
-    regress::Regex::new(
-        r"<!-- garcon-review [^\s#]+/[^\s#]+#[1-9]\d* (?:[a-f0-9]{40}|[a-f0-9]{64}) -->\s*$",
-    )
+static CANONICAL_MARKER: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(concat!(
+        r"<!-- garcon-review [^[\s\x{FEFF}--\x{85}]#]+/[^[\s\x{FEFF}--\x{85}]#]+",
+        r"#[1-9][0-9]* (?:[a-f0-9]{40}|[a-f0-9]{64}) -->[\s\x{FEFF}--\x{85}]*$",
+    ))
     .expect("valid review marker")
 });
 
@@ -265,7 +262,7 @@ pub fn build_review_target(raw: &Value, marker_prefix: &str) -> Option<PullReque
         .filter_map(|comment| {
             let id = nonempty(&comment["id"])?;
             let body = text(comment, "body");
-            let marker = trim_end(&body[CANONICAL_MARKER.find(body)?.range()]);
+            let marker = trim_end(CANONICAL_MARKER.find(body)?.as_str());
             if !marker.to_lowercase().starts_with(&prefix) {
                 return None;
             }
@@ -439,9 +436,12 @@ pub fn build_detail(
         author: author.and_then(Value::as_str).unwrap_or("unknown").into(),
         head_ref_name: text(raw, "headRefName").into(),
         base_ref_name: text(raw, "baseRefName").into(),
-        additions: integer_or_zero(raw, "additions"),
-        deletions: integer_or_zero(raw, "deletions"),
-        changed_files: Number(raw["changedFiles"].as_f64().unwrap_or(files.len() as f64)),
+        additions: count_or_zero(raw, "additions"),
+        deletions: count_or_zero(raw, "deletions"),
+        changed_files: raw["changedFiles"].as_f64().map_or(
+            JsSafeU64::saturating_from_usize(files.len()),
+            JsSafeU64::saturating_from_f64,
+        ),
         created_at: text(raw, "createdAt").into(),
         updated_at: text(raw, "updatedAt").into(),
         url: text(raw, "url").into(),
@@ -453,4 +453,19 @@ pub fn build_detail(
         file_bodies,
         threads,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_review_marker_allows_only_ecmascript_white_space_after_it() {
+        let marker =
+            "<!-- garcon-review owner/repo#12 0123456789abcdef0123456789abcdef01234567 -->";
+        assert!(CANONICAL_MARKER.is_match(&format!("{marker}\u{FEFF}\u{2028} ")));
+        assert!(!CANONICAL_MARKER.is_match(&format!("{marker}\u{85}")));
+        assert!(!CANONICAL_MARKER.is_match(&marker.replace("#12", "#1\u{663}")));
+        assert!(!CANONICAL_MARKER.is_match(&marker.replace("owner/", "own\u{FEFF}er/")));
+    }
 }

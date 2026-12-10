@@ -1,5 +1,3 @@
-//! Validation shared by ticket inputs and stored snapshots.
-
 use std::collections::HashSet;
 
 use garcon_js::{
@@ -247,7 +245,6 @@ pub fn ticket_resolution(value: &Value) -> Result<TicketResolution, TicketValida
 
 pub fn ticket_priority(value: &Value) -> Result<TicketPriority, TicketValidationError> {
     let priority = ticket_integer(value, "priority", Some(0.0), Some(3.0))?;
-    // INFALLIBLE: ticket_integer validated the full repr range above.
     Ok(TicketPriority::try_from(priority as u8).expect("validated ticket priority"))
 }
 
@@ -273,7 +270,6 @@ fn ticket_executor_id(value: &Value) -> Result<String, TicketValidationError> {
     if !is_remote_executor_id(value) {
         return ticket_invalid("Invalid executor identity.");
     }
-    // INFALLIBLE: the executor ID predicate requires a string.
     Ok(value
         .as_str()
         .expect("validated remote executor ID")

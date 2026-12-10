@@ -1,5 +1,3 @@
-//! The lifecycle facet shared by integrations.
-
 use std::cell::Cell;
 
 use async_trait::async_trait;

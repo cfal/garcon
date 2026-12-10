@@ -1,13 +1,9 @@
-//! The Amp integration.
-
 pub mod amp_auth;
 pub mod amp_cli;
 mod amp_message;
 pub mod amp_stream_input;
 pub mod config;
-mod execution;
 pub mod history_loader;
-pub mod runtime_types;
 pub mod tool_use_converter;
 
 use std::rc::Rc;
@@ -19,6 +15,7 @@ use garcon_agents_common::{
     chats::artificial_native_path::{
         create_artificial_native_path, get_artificial_agent_session_id,
     },
+    cli_turn::execution::CliTurnExecution,
     execution::{
         admission::check_signal, control_adapters::create_agent_steering,
         producer_adapter::create_agent_producer_adapter,
@@ -30,7 +27,7 @@ use garcon_agents_common::{
     logging::scoped_agent_logger::create_scoped_agent_logger,
     native_session::{
         evidence_source::{AgentNativeEvidenceSnapshot, AgentNativeEvidenceSource},
-        native_history_import::{create_history_import, create_native_history_import},
+        native_history_import::create_native_history_import,
         path_native_session::{PathNativeSessionCodec, PathNativeSessionValue},
     },
     shared::single_query_control::{
@@ -68,9 +65,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     amp_auth::get_amp_auth_status,
-    amp_cli::{AmpCliRuntime, run_single_query},
+    amp_cli::{AmpCliRuntime, AmpProtocol, run_single_query},
     config::{AmpConfig, create_amp_config},
-    execution::AmpExecution,
     history_loader::load_amp_chat_messages,
 };
 
@@ -92,12 +88,12 @@ impl AgentIntegrationClass for AmpAgentIntegration {
         let logger = create_scoped_agent_logger(host.logger.clone(), ID);
         let sessions = Rc::new(PathNativeSessionCodec::new(ID));
         let clock: Rc<dyn Clock> = Rc::new(SystemClock);
-        let runtime = Rc::new(AmpCliRuntime::new(
-            config.clone(),
+        let runtime = AmpCliRuntime::new(
+            AmpProtocol::new(config.clone()),
             logger.clone(),
             clock.clone(),
             DEFAULT_TIMINGS,
-        ));
+        );
         let settings = Rc::new(VersionedSettings::new(
             AgentSettingsEnvelope {
                 owner_id: ID.to_owned(),
@@ -109,10 +105,7 @@ impl AgentIntegrationClass for AmpAgentIntegration {
                 async { Ok(json!({}).into()) }.boxed_local()
             })),
         ));
-        let execution = Rc::new(AmpExecution {
-            runtime: runtime.clone(),
-            native_sessions: sessions.clone(),
-        });
+        let execution = Rc::new(CliTurnExecution::new(runtime.clone(), sessions.clone()));
         let new_id: Rc<dyn Fn() -> String> = Rc::new(|| uuid::Uuid::new_v4().to_string());
         let producer = create_agent_producer_adapter(
             execution.clone(),
@@ -125,10 +118,6 @@ impl AgentIntegrationClass for AmpAgentIntegration {
             sessions,
             runtime: runtime.clone(),
             clock,
-        });
-        let legacy_history = create_history_import({
-            let evidence = evidence.clone();
-            async move |request| evidence.load_history(request, false).await
         });
         let native_history = create_native_history_import({
             let evidence = evidence.clone();
@@ -202,7 +191,6 @@ impl AgentIntegrationClass for AmpAgentIntegration {
             steering: Some(steering),
             endpoints: None,
             single_query: Some(Rc::new(AmpSingleQuery { config, logger })),
-            legacy_history_import: Some(Rc::new(legacy_history)),
             native_history_import: Some(Rc::new(native_history)),
             native_activity: None,
             native_sessions: Some(evidence),
@@ -221,8 +209,6 @@ struct AmpAuth(Rc<AmpConfig>);
 impl AgentAuth for AmpAuth {
     async fn status(&self, signal: CancellationToken) -> ExecutorResult<AgentAuthStatus> {
         check_signal(Some(&signal))?;
-        // A cancelled read drops the probe, which kills its `amp usage` child,
-        // so a stopping executor does not wait for a stuck CLI.
         tokio::select! {
             status = get_amp_auth_status(&self.0) => Ok(status),
             () = signal.cancelled() => Err(garcon_base::errors::abort_error()),
@@ -265,7 +251,7 @@ impl AgentSingleQuery for AmpSingleQuery {
 
 struct AmpNativeEvidence {
     sessions: Rc<PathNativeSessionCodec>,
-    runtime: Rc<AmpCliRuntime>,
+    runtime: AmpCliRuntime,
     clock: Rc<dyn Clock>,
 }
 
@@ -282,25 +268,21 @@ impl AmpNativeEvidence {
     async fn load_history(
         &self,
         request: AgentHistoryImportRequest,
-        required: bool,
     ) -> ExecutorResult<AgentNativeEvidenceSnapshot> {
         check_signal(Some(&request.signal))?;
         let id = self.thread_id(&request.chat)?.filter(|id| !id.is_empty());
         let Some(id) = id else {
-            return if required {
-                Err(AgentIntegrationError::new(
-                    AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE,
-                    "Amp native transcript has no selected thread",
-                    false,
-                    None,
-                )
-                .into())
-            } else {
-                Ok(AgentNativeEvidenceSnapshot::default())
-            };
+            return Err(AgentIntegrationError::new(
+                AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE,
+                "Amp native transcript has no selected thread",
+                false,
+                None,
+            )
+            .into());
         };
         let export = self
             .runtime
+            .protocol()
             .export_thread(&id, &request.chat.project_path, Some(&request.signal))
             .await?;
         Ok(AgentNativeEvidenceSnapshot {
@@ -315,7 +297,7 @@ impl AgentNativeEvidenceSource for AmpNativeEvidence {
         &self,
         request: AgentHistoryImportRequest,
     ) -> ExecutorResult<AgentNativeEvidenceSnapshot> {
-        self.load_history(request, true).await
+        self.load_history(request).await
     }
 }
 
@@ -429,7 +411,6 @@ mod auth_tests {
                             .await
                             .unwrap();
                         let state = String::from_utf8_lossy(&ps.stdout);
-                        // A killed probe the runtime has not reaped yet is a zombie.
                         if state.trim().is_empty() || state.trim().starts_with('Z') {
                             break;
                         }

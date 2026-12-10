@@ -1,5 +1,3 @@
-//! Validating views, admitting candidate chats and running bounded transcript queries.
-
 use super::*;
 
 const DEFAULT_SEARCH_TIMEOUT: Duration = Duration::from_secs(5);
@@ -335,9 +333,7 @@ fn merge_search_failures(
     unindexed: u64,
 ) -> ChatSearchIndexStatus {
     index.failed_chat_count += failures.len() as u64;
-    failures.sort_by(|left, right| {
-        garcon_js::collation::Collation::english().compare(&left.chat_id, &right.chat_id)
-    });
+    failures.sort_by(|left, right| left.chat_id.cmp(&right.chat_id));
     let mut seen = HashSet::new();
     index.failed_chats = failures
         .into_iter()
@@ -357,4 +353,34 @@ pub(super) fn fenced(error: &(dyn Error + 'static)) -> bool {
         error.downcast_ref::<LedgerError>(),
         Some(LedgerError::Fenced { .. })
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn orders_failed_chats_by_identifier_bytes() {
+        let index = ChatSearchIndexStatus {
+            indexed_chat_count: 0,
+            pending_chat_count: 0,
+            failed_chat_count: 0,
+            unindexed_chat_count: 0,
+            unsupported_chat_count: 0,
+            results_truncated: false,
+            failed_chats: Vec::new(),
+            failed_chats_omitted_count: 0,
+        };
+        let failures = ["b", "A", "a", "B"]
+            .into_iter()
+            .map(|id| search_failure_detail(id, ChatSearchFailureStage::Ledger, "FENCED"))
+            .collect();
+        let merged = merge_search_failures(index, failures, 0);
+        let ids: Vec<_> = merged
+            .failed_chats
+            .iter()
+            .map(|failure| failure.chat_id.as_str())
+            .collect();
+        assert_eq!(ids, ["A", "B", "a", "b"]);
+    }
 }

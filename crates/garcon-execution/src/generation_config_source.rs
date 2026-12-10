@@ -1,6 +1,3 @@
-//! The generation context: agent readiness, auth, and the model inventory that
-//! generation settings resolve against.
-
 use std::{collections::HashSet, error::Error, rc::Rc};
 
 use async_trait::async_trait;
@@ -378,7 +375,6 @@ pub async fn resolve_automatic_title_generation_context(
         return Ok(GenerationContext::default());
     }
     let persisted = persisted.clone();
-    // Cancellation stops the wait, not the already-started discovery.
     let discovery = spawn_local(async move {
         let [context] =
             resolve_demanded_generation_contexts(source.as_ref(), [(&persisted, true)]).await?;
@@ -413,7 +409,6 @@ async fn resolve_demanded_generation_contexts<const N: usize>(
             .iter()
             .filter_map(|(id, generation)| Some((id.clone(), generation.clone()?)))
             .collect(),
-        // The no-ready-agent fallback uses inventory keys even when no models were listed.
         models_by_agent: inventory
             .keys()
             .map(|id| (id.clone(), Vec::new()))
@@ -470,7 +465,6 @@ async fn discover(
     let Some(signal) = signal else {
         return Ok(resolve_generation_context(source.as_ref()).await);
     };
-    // Cancellation stops the wait, not the already-started discovery.
     let discovery = spawn_local(async move { resolve_generation_context(source.as_ref()).await });
     tokio::select! {
         biased;

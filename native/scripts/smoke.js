@@ -216,7 +216,6 @@ async function setTitlebarHidden(page, hidden) {
 }
 
 async function nativeRemoteKey(key) {
-  // Exercises WebView keyboard handling with OS input, not synthesized DOM events.
   await focusNativeRemote();
   await nativeKey(key);
 }
@@ -773,7 +772,6 @@ try {
   throw error;
 } finally {
   try { await closeApp(); } catch (error) { console.error('WebDriver cleanup failed:', error); } finally {
-    // WebKit can retain the application after a failed WebDriver session creation.
     try { process.kill(-driver.pid, 'SIGTERM'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
     await driver.exited;
     await Bun.write(resolve(artifacts, 'driver.log'), (await stdout) + (await stderr));

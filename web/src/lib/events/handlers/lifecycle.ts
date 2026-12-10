@@ -1,6 +1,3 @@
-// Handles agent-run-finished and agent-run-failed events for all providers.
-// Covers chat completion, chat reloading, and error display.
-
 import type { AgentRunFinishedMessage, AgentRunFailedMessage } from '$shared/ws-events';
 import type { LocalNoticeType } from '$lib/chat/transcript/local-notice.js';
 import type { ConversationUiPort } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
@@ -43,7 +40,6 @@ export function handleAgentComplete(msg: AgentRunFinishedMessage, ctx: Lifecycle
 
 	const runFailed = agentReportedFailure(msg.exitCode);
 
-	// Navigate to completed chat if it was pending and didn't error.
 	if (pendingChatId && !currentChatId && !runFailed) {
 		ctx.setCurrentChatId(completedChatId);
 		ctx.setIsSystemChatChange(true);
@@ -55,7 +51,6 @@ export function handleAgentComplete(msg: AgentRunFinishedMessage, ctx: Lifecycle
 
 	if (agentRunSucceeded(msg) && !successorIsProcessing) ctx.notifyCompletion(msg.chatId);
 
-	// Preserve plan-exit permission requests across turn boundaries
 	if (!successorIsProcessing && completedChatId) {
 		ctx.conversationUi.clearTurnPermissionRequestsForChat(completedChatId);
 	}

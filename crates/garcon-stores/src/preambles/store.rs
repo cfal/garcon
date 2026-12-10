@@ -8,12 +8,13 @@ use garcon_base::{
     portable_path::is_canonical_executor_path,
     stored_json::parse_stored_json,
 };
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_contract::preambles::{
     PREAMBLE_ID_LIFETIME_MAX_COUNT, PREAMBLE_MAX_COUNT, PREAMBLES_FILE_MAX_BYTES, Preamble,
     PreambleDefinition, PreambleErrorCode, PreambleScope, PreamblesSnapshot, is_preamble_id,
     normalize_preamble,
 };
-use garcon_js::{clock::to_iso_string, is_safe_integer, json, path::native};
+use garcon_js::{clock::to_iso_string, json, path::native};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::fs;
@@ -32,6 +33,7 @@ use super::{
     catalog_budget::composition_violation,
     errors::{PreambleDomainError, assert_catalog_composition},
 };
+use crate::error::StoreError;
 
 const FILE_VERSION: u8 = 2;
 
@@ -130,8 +132,9 @@ fn parse_file(value: &Value, source: &str) -> Result<(PreamblesFile, bool)> {
     let revision = raw
         .get("revision")
         .and_then(json::as_number)
-        .filter(|number| *number >= 0.0 && is_safe_integer(*number))
-        .ok_or("preambles.json is invalid")? as u64;
+        .and_then(JsSafeU64::from_f64)
+        .ok_or("preambles.json is invalid")?
+        .get();
     let preambles = parse_active(&value["preambles"], source)?;
     let retired_preamble_ids = if migrated {
         Vec::new()
@@ -172,8 +175,6 @@ fn parse_active(raw: &Value, source: &str) -> Result<Vec<Preamble>> {
                     return Err(INVALID_PATH.into());
                 }
                 if rule.project_path.contains('\u{fffd}') {
-                    // A projected surrogate must not turn a refused v1 file into a v2 write.
-                    // The alternate parse is used only for paths; other content is unchanged.
                     if marked.is_none() {
                         marked = Some(json::parse_replacing_unpaired_surrogate_values(
                             source, false,
@@ -227,7 +228,7 @@ fn parse_retired(raw: &Value, preambles: &[Preamble]) -> Result<Vec<String>> {
 
 #[derive(Debug, thiserror::Error)]
 #[error("The preambles catalog was committed, but its durability could not be confirmed.")]
-pub struct PreambleCatalogCommittedUnknownError(#[source] Box<dyn Error>);
+pub struct PreambleCatalogCommittedUnknownError(#[source] pub(crate) Box<dyn Error>);
 
 impl DiagnosticError for PreambleCatalogCommittedUnknownError {
     fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
@@ -255,7 +256,7 @@ impl CatalogPolicy for PreamblePolicy {
         state.byte_payload()
     }
 
-    fn byte_limit() -> Option<(usize, fn() -> Box<dyn Error>)> {
+    fn byte_limit() -> Option<(usize, fn() -> StoreError)> {
         Some((PREAMBLES_FILE_MAX_BYTES, || {
             PreambleDomainError::new(
                 PreambleErrorCode::VALIDATION_FAILED,
@@ -266,7 +267,7 @@ impl CatalogPolicy for PreamblePolicy {
         }))
     }
 
-    fn unknown_durability_error() -> Box<dyn Error> {
+    fn unknown_durability_error() -> StoreError {
         PreambleDomainError::new(
             PreambleErrorCode::CATALOG_SAVE_UNKNOWN,
             "The preambles catalog has an unconfirmed save; restart the server before further catalog changes.",
@@ -275,7 +276,7 @@ impl CatalogPolicy for PreamblePolicy {
         .into()
     }
 
-    fn revision_conflict_error(_current: &Self::State) -> Box<dyn Error> {
+    fn revision_conflict_error(_current: &Self::State) -> StoreError {
         let mut error = PreambleDomainError::new(
             PreambleErrorCode::REVISION_CONFLICT,
             "Preambles changed in another client; refresh and try again",
@@ -285,7 +286,7 @@ impl CatalogPolicy for PreamblePolicy {
         error.into()
     }
 
-    fn revision_exhausted_error() -> Box<dyn Error> {
+    fn revision_exhausted_error() -> StoreError {
         PreambleDomainError::new(
             PreambleErrorCode::REVISION_EXHAUSTED,
             "Preamble revision limit reached",
@@ -294,7 +295,7 @@ impl CatalogPolicy for PreamblePolicy {
         .into()
     }
 
-    fn committed_unknown_error(cause: Box<dyn Error>) -> Box<dyn Error> {
+    fn committed_unknown_error(cause: Box<dyn Error>) -> StoreError {
         PreambleCatalogCommittedUnknownError(cause).into()
     }
 }
@@ -580,6 +581,7 @@ impl PreambleStore {
                     retain
                         .map(|retain| retain(&draft.executor_ids(), &before.executor_ids()))
                         .transpose()
+                        .map_err(StoreError::from)
                 },
             )
             .await?;

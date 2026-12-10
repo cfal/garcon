@@ -1,3 +1,4 @@
+use garcon_base::panic_containment::test_fault;
 use garcon_chats::{
     chat_activity_status::project_chat_activity_status, metadata_store::MetadataOutcomeReader,
 };
@@ -12,9 +13,10 @@ use garcon_execution::{
 };
 use garcon_ledger::{
     contracts::{LedgerUserInputDetail, TranscriptViewId, transcript_view_id},
+    fault_points,
     producer_lease::ProducerLease,
     service::AppendInput,
-    store::{ActivityReadFault, StageViewInput},
+    store::StageViewInput,
 };
 use tokio::{task::LocalSet, time::timeout};
 
@@ -342,14 +344,14 @@ async fn optional_worker_contention_at_restart_leaves_transcript_reads_and_execu
             fixture.ledger.drain_managed_for_shutdown().await.unwrap();
             drop(fixture);
             let fixture = open(workspace.path()).await;
-            let (attempted, observed) = oneshot::channel();
-            fixture
-                .store
-                .fault_next_activity_read(ActivityReadFault::Busy { attempted });
+            let mut attempted = test_fault::fail(
+                fault_points::ACTIVITY_READ,
+                &fixture.store.ledger_directory_for_test(CHAT),
+            );
             timeout(WAIT, fixture.wiring.deps.metadata.repair())
                 .await
                 .unwrap();
-            timeout(WAIT, observed).await.unwrap().unwrap();
+            timeout(WAIT, attempted.entered()).await.unwrap();
             assert_eq!(activity(&fixture), None);
             fixture
                 .pin
@@ -399,11 +401,10 @@ async fn settle_turn_during_replacement_recovery(failed: bool) {
         )
         .await
         .unwrap();
-    let (read, held) = oneshot::channel();
-    let (resume, release) = oneshot::channel();
-    fixture
-        .store
-        .fault_next_activity_read(ActivityReadFault::HoldAfterRead { read, release });
+    let mut held = test_fault::hold(
+        fault_points::ACTIVITY_READ_JOINED,
+        &fixture.store.ledger_directory_for_test(CHAT),
+    );
     let replaced = fixture
         .ledger
         .replace_managed_current_view(
@@ -412,7 +413,7 @@ async fn settle_turn_during_replacement_recovery(failed: bool) {
         )
         .unwrap();
     assert_ne!(replaced.view_id, view);
-    timeout(WAIT, held).await.unwrap().unwrap();
+    timeout(WAIT, held.entered()).await.unwrap();
     let producer = fixture.ledger.open_producer(CHAT, "shell").unwrap();
 
     let turn = "after-reload";
@@ -470,7 +471,7 @@ async fn settle_turn_during_replacement_recovery(failed: bool) {
         .release_direct_turn(&successor)
         .await
         .unwrap();
-    resume.send(()).unwrap();
+    held.release();
     timeout(WAIT, fixture.wiring.wait_for_idle())
         .await
         .unwrap()

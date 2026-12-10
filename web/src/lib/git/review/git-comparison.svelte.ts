@@ -343,7 +343,6 @@ export class GitComparisonController {
 					: m.git_compare_revision_changed(),
 			);
 		} catch {
-			// Freshness polling remains quiet until the next scheduled check.
 		}
 	}
 

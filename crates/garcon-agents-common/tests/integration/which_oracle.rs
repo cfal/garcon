@@ -1,5 +1,3 @@
-//! Path spelling and permission cases on a synthetic Unix PATH.
-
 #![cfg(unix)]
 
 use std::ffi::OsStr;
@@ -18,13 +16,11 @@ struct Case {
     name: String,
     path: Option<String>,
     cwd: String,
-    // A directory the case holds at mode 0000 while it runs.
     #[serde(default)]
     hold_directory: Option<String>,
     expected: Option<String>,
 }
 
-// Restores the directory's mode even when the case's assertion fails.
 struct Unsearchable<'a>(&'a Path);
 
 impl<'a> Unsearchable<'a> {
@@ -69,8 +65,6 @@ fn which_respects_path_spelling_and_permissions() {
             case.path.as_deref().map(expand).as_deref().map(OsStr::new),
             Path::new(&expand(&case.cwd)),
         );
-        // The three absolute leading-slash cases record the native spelling:
-        // which_in strips one leading slash, resolving to the same file.
         let expected = case.expected.as_deref().map(expand);
         assert_eq!(
             actual.as_deref().map(Path::as_os_str),

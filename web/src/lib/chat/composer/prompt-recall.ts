@@ -6,7 +6,6 @@ export interface RecallPrompt {
 	readonly content: string;
 }
 
-// Recall uses a bounded snapshot of loaded rows and never changes transcript paging.
 export function recentRecallPrompts(entries: readonly TranscriptMessage[]): RecallPrompt[] {
 	const prompts: RecallPrompt[] = [];
 	for (let index = entries.length - 1; index >= 0 && prompts.length < 100; index--) {

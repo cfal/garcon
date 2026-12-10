@@ -74,7 +74,6 @@ async function shellCommand(client: GarconTestClient, terminalId: string, attach
   await client.waitForEvent((message): message is Extract<PrimaryWsServerMessage, { type: 'terminal-output' }> => {
     if (message.type !== 'terminal-output' || message.attachmentId !== attachmentId) return false;
     output += message.data;
-    // The shell writes its next prompt separately after the fence, so only the prompt ends the command's output.
     return new RegExp(`\r\n${marker}\r\n[$#] `).test(output);
   }, 'CLI shell command', { afterIndex: cursor, timeoutMs: 20_000 });
   return output;
@@ -321,7 +320,6 @@ test.skipIf(!backendsForTrace(['remote-controller-dials']).length)('a missing wo
     const local = await inspectCliContext(fixture, 'controller');
     expect(local.target).toBe('local');
     await checkPublication(fixture);
-    // Native startup already refused the seeded non-directory; no live node is removed.
     await rm(join(fixture.executionDirs.workspace, '.ipc'));
     const chatId = fixture.newChatId();
     const turn = await client.startChat(client.directStartRequest({ chatId, projectPath: fixture.executionDirs.project,

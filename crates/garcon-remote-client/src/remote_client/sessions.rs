@@ -1,6 +1,3 @@
-//! Holds calls while the original executor reconnects. Transport replay and
-//! journal reconciliation belong to garcon-link, not this layer.
-
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
@@ -21,6 +18,7 @@ use garcon_link::{
     rpc::{DEFAULT_RPC_TIMEOUT_MS, ExecutorRpc, RpcCallOptions, RpcTimeout},
     rpc_admission::{RpcAdmissionBudgets, RpcAdmissionLease},
     rpc_lane::RpcLane,
+    rpc_protocol::RpcMethod,
     rpc_routing::rpc_lane,
 };
 use tokio::{
@@ -54,7 +52,6 @@ impl RemoteSessionBacking {
 #[derive(Clone)]
 pub(super) struct HeldCallOptions {
     pub signal: Option<CancellationToken>,
-    /// None means there is no RPC timeout, not the default timeout.
     pub timeout_ms: Option<f64>,
     pub dispatch_deadline: Option<f64>,
     pub instance_id: Option<String>,
@@ -96,7 +93,6 @@ impl HeldSession {
                 let value = if ms.fract() == 0.0 && (1.0..=f64::from(i32::MAX)).contains(&ms) {
                     ms as u64
                 } else {
-                    // The RPC layer rejects this as an invalid deadline.
                     0
                 };
                 RpcTimeout::Milliseconds(value)
@@ -252,7 +248,7 @@ impl RemoteSessions {
     pub async fn call(
         &self,
         integration_id: &str,
-        method: &str,
+        method: RpcMethod,
         request: Opaque,
         options: HeldCallOptions,
     ) -> ExecutorResult<Option<Opaque>> {

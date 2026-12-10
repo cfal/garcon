@@ -1,7 +1,4 @@
 <script lang="ts">
-	// Modal dialog wrapper for the new-chat form. Mounts at the AppShell
-	// level so it overlays any active tab. Orchestrates draft creation
-	// and navigation on submit.
 
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { getAppShell, getChatSessions, getWorkspaceCoordinator } from '$lib/context';

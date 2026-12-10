@@ -36,7 +36,6 @@ const worktree = (v: unknown) => shape(v, { path: str, branch: str, name: str, i
 const commit = (v: unknown) => shape(v, { hash: str, shortHash: str, parents: array(str), author: str, authorEmail: str, authorDate: str, committer: str, committerEmail: str, committerDate: str, subject: str, refs: array(str) });
 const digest: Check = v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
 const objectId: Check = v => typeof v === 'string' && /^[a-f0-9]{40,64}$/.test(v);
-// The Git surface keys rendered rows by these fields, so repeated values must not reach it.
 const uniqueBy = (key: string): Check => v => Array.isArray(v)
   && new Set(v.map(item => (isRecord(item) ? item[key] : item))).size === v.length;
 

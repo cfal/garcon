@@ -13,9 +13,6 @@ export const EXECUTOR_HEADER_ROW_HEIGHT = 36;
 export const DEFAULT_CHAT_ROW_OVERSCAN = 8;
 export const CHAT_ROW_SEPARATOR_SLOT_HEIGHT = 2;
 
-// Horizontal geometry shared by headers, chat rows, and separators. A header's
-// label follows its 12px chevron and 6px gap, so a chat one level deeper starts
-// exactly where its parent's label does.
 const SIDEBAR_HEADER_BASE_INSET = 6;
 const SIDEBAR_CHAT_BASE_INSET = 12;
 const SIDEBAR_NESTING_STEP = 12;
@@ -55,9 +52,7 @@ export interface SidebarVirtualProjectHeaderRow {
 	count: number;
 	containsChat: (chatId: string) => boolean;
 	isCollapsed: boolean;
-	/** True when an executor header already identifies this project's executor. */
 	executorGrouped?: boolean;
-	/** True when another displayed project shares this folder name. */
 	showParentPath?: boolean;
 }
 
@@ -102,7 +97,6 @@ export interface SidebarVirtualChatRow {
 	branch?: {
 		collapseKey: string;
 		isCollapsed: boolean;
-		/** False when toggling cannot change the listed rows: during search, or when a filter lists no descendants. */
 		collapsible: boolean;
 		descendants: number;
 		unread: number;
@@ -110,9 +104,7 @@ export interface SidebarVirtualChatRow {
 		activity: number;
 		containsChat: (chatId: string) => boolean;
 	};
-	/** True when an executor header already identifies this chat's executor. */
 	executorGrouped?: boolean;
-	/** Activity bucket in this chat's grouping path. */
 	section?: SidebarChatSection;
 }
 
@@ -173,7 +165,6 @@ export function clamp(value: number, min: number, max: number): number {
 	return Math.min(Math.max(value, min), max);
 }
 
-// Snaps a CSS pixel offset to the physical pixel grid of the given device ratio.
 export function snapCssPixel(value: number, pixelRatio: number): number {
 	const ratio = Math.max(pixelRatio, 1);
 	return Math.round(value * ratio) / ratio;
@@ -186,8 +177,6 @@ export interface SidebarChatSeparatorItem {
 	height: number;
 }
 
-// Positions the hairline separator inside each chat row's trailing separator
-// slot, snapped to the physical pixel grid and starting at the row's content.
 export function computeSidebarSeparatorItems(
 	virtualItems: readonly VirtualItem[],
 	rows: readonly SidebarVirtualRow[],

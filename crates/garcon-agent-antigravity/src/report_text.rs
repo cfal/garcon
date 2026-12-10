@@ -1,5 +1,3 @@
-//! The text of Antigravity tool reports and the echoes of it in their output.
-
 use std::rc::Rc;
 
 use garcon_contract::tool_result_content::tool_result_text_part;

@@ -1,6 +1,3 @@
-//! The steering state machine of the RPC runtime: target capture, delivery
-//! reservations, acknowledgement and retirement.
-
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -22,7 +19,6 @@ use super::harness::{
 
 type Delivery = Rc<dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<()>>>;
 
-/// Starts a turn on a session file and returns once Pi accepted its prompt.
 async fn active_turn(
     harness: &Harness,
     spawn: Value,
@@ -42,7 +38,6 @@ async fn active_turn(
     (runtime, harness.fake(0).await, turn)
 }
 
-/// A delivery preparation that counts its calls.
 fn counting_prepare(calls: &Rc<Cell<usize>>) -> Delivery {
     let calls = calls.clone();
     Rc::new(move || -> LocalBoxFuture<'static, ExecutorResult<()>> {
@@ -75,7 +70,6 @@ async fn captures_steer_targets_only_for_live_active_turns() {
             let turn = spawn_turn(runtime.clone(), request);
             let target = harness.wait_for_active(SESSION_ID).await;
 
-            // A second capture returns a distinct opaque token.
             let again = runtime.capture_steer_target(SESSION_ID).unwrap();
             assert!(!Rc::ptr_eq(&target, &again));
 
@@ -151,7 +145,6 @@ async fn rejects_steering_without_a_target_with_a_stale_target_and_for_input() {
             assert_eq!(slash["reason"], "invalid-input");
             assert_eq!(prepared.get(), 0);
 
-            // A captured target goes stale once the turn settles.
             let stale_target = runtime.capture_steer_target(SESSION_ID);
             fake.push_event(settled()).await;
             joined(turn).await.unwrap();
@@ -174,7 +167,6 @@ async fn accepts_steering_on_a_live_turn_and_reuses_it_only_after_the_queue_drai
         .run_until(async {
             let harness = Harness::new(None).await;
             let (runtime, fake, turn) = active_turn(&harness, json!({})).await;
-            // User echoes do not establish steering identity.
             fake.set_steering(&[]).await;
             fake.push_event(queue_update(json!([]), json!([]))).await;
             fake.push_event(user_message("continue")).await;
@@ -192,7 +184,6 @@ async fn accepts_steering_on_a_live_turn_and_reuses_it_only_after_the_queue_drai
                 command["type"] == "steer" && command["message"] == "do this instead"
             }));
 
-            // Provider acknowledgement then settle: the session stays warm and reusable.
             fake.set_steering(&[]).await;
             fake.push_event(queue_update(json!([]), json!([]))).await;
             fake.push_event(user_message("do this instead")).await;
@@ -215,8 +206,6 @@ async fn does_not_attribute_a_matching_user_message_to_a_late_queued_acknowledge
     LocalSet::new()
         .run_until(async {
             let harness = Harness::new(None).await;
-            // The original delays the fixture's own response; holding that response
-            // and answering by hand gives the same order without a timer.
             let (runtime, fake, turn) = active_turn(&harness, json!({ "steer": "hold" })).await;
             let steering = launch(
                 harness
@@ -323,7 +312,6 @@ async fn fails_steering_as_unknown_and_retires_when_the_process_exits_after_the_
             );
             assert!(runtime.capture_steer_target(SESSION_ID).is_none());
 
-            // The retired process is replaced by a fresh spawn on the next turn.
             let (recovery, _next) = harness.resume(ExecutionOptions::default(), SESSION_ID, None);
             let recovery = spawn_turn(runtime.clone(), recovery);
             harness.wait_for_active(SESSION_ID).await;
@@ -348,7 +336,6 @@ async fn does_not_require_a_persisted_text_match_when_an_acknowledged_queue_is_e
                 .await;
             assert_eq!(result, json!({ "kind": "accepted" }));
 
-            // An extension can clear a queue; acceptance does not promise persistence.
             fake.set_steering(&[]).await;
             fake.push_event(queue_update(json!([]), json!([]))).await;
             fake.push_event(settled()).await;
@@ -392,8 +379,6 @@ async fn reports_an_acknowledged_steer_that_missed_the_run_as_unknown_never_retr
     LocalSet::new()
         .run_until(async {
             let harness = Harness::new(None).await;
-            // The settle is processed before the response: the original relies on the
-            // fixture's response racing a settle; holding the response fixes that order.
             let (runtime, fake, turn) = active_turn(&harness, json!({ "steer": "hold" })).await;
             let steering = launch(harness.steer(runtime.clone(), "racing steer", "m-1").send());
             let command = fake.wait_for_command("steer").await;
@@ -496,7 +481,6 @@ async fn fences_independent_run(independent_settled: bool) {
     assert!(!events.contains("orphan"), "{events}");
     fake.wait_killed().await;
 
-    // The retired process is replaced by a fresh spawn on the next turn.
     let (request, _next) = harness.resume(ExecutionOptions::default(), SESSION_ID, None);
     let next = spawn_turn(runtime.clone(), request);
     harness.wait_for_active(SESSION_ID).await;
@@ -737,7 +721,6 @@ async fn defers_settlement_while_a_steer_delivery_is_reserved() {
             let fake = harness.fake(0).await;
             settle_io().await;
 
-            // Settle arrives mid-delivery: finish is stashed until the reservation releases.
             fake.push_event(settled()).await;
             settle_io().await;
             assert_eq!(json!(published.events()), json!([]));

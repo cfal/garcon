@@ -18,7 +18,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   appendFileSync(capture, line + '\n');
   const { method, id } = JSON.parse(line);
   if (method === 'initialize') send({ id, result: { protocolVersion: 1 } });
-  if (method === 'session/new') send({ id, result: { sessionId: 'query-session' } });
+  if (method === 'session/new') send({ id, result: mode === 'null-session' ? null : { sessionId: 'query-session' } });
   if (method === 'session/set_model') send({ id, result: {} });
   if (method === 'session/prompt' && mode !== 'timeout') {
     promptId = id;

@@ -11,7 +11,6 @@ pub type ReleaseTranscriptSnapshot = Box<dyn FnOnce() -> LocalBoxFuture<'static,
 pub type ReopenProducer = dyn Fn(&str) -> LedgerResult<()>;
 
 pub trait TranscriptMutationExecution {
-    /// The returned operation releases this exact reservation.
     fn reserve_transcript_snapshot(&self, chat_id: &str)
     -> LedgerResult<ReleaseTranscriptSnapshot>;
     fn has_pending_turn_input<'a>(
@@ -25,7 +24,6 @@ pub(crate) async fn settle_owned_mutation<T: 'static>(
     errors: Rc<DetachedFailures>,
     tasks: &TaskTracker,
 ) -> LedgerResult<T> {
-    // Claim the mutation lock in caller order; a dropped waiter cannot cancel owned work.
     if let Poll::Ready(result) = futures::poll!(&mut work) {
         return result;
     }

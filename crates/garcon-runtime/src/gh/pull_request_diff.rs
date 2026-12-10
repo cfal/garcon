@@ -1,10 +1,8 @@
-//! Splits a GitHub CLI diff into compact review bodies.
-
 use std::sync::LazyLock;
 
 use garcon_contract::git::GitReviewFilePatchBody;
 use garcon_js::{Number, trim, utf16};
-use regress::Regex;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
@@ -25,15 +23,15 @@ pub struct GitDiffPatchFile {
     pub body: GitReviewFilePatchBody,
 }
 
-static QUOTED_ESCAPE: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: this is the original's fixed C-style escape pattern.
-    Regex::new(r#"\\([0-7]{1,3}|[abfnrtv"\\])"#).expect("valid Git path escape")
-});
+static QUOTED_ESCAPE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"\\([0-7]{1,3}|[abfnrtv"\\])"#).expect("valid Git path escape"));
 
 static DIFF_PATHS: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: this is the original's fixed header path pattern.
-    Regex::new(r#"^("(?:[^"\\]|\\.)*"|a/.*?) ("(?:[^"\\]|\\.)*"|b/.*)$"#)
-        .expect("valid Git diff header paths")
+    Regex::new(concat!(
+        r#"^("(?:[^"\\]|\\[^\n\r\x{2028}\x{2029}])*"|a/[^\n\r\x{2028}\x{2029}]*?) "#,
+        r#"("(?:[^"\\]|\\[^\n\r\x{2028}\x{2029}])*"|b/[^\n\r\x{2028}\x{2029}]*)$"#,
+    ))
+    .expect("valid Git diff header paths")
 });
 
 fn strip_ab_prefix(path: &str) -> &str {
@@ -54,11 +52,11 @@ fn decode_git_path(value: &str) -> String {
     };
     let mut parts = Vec::new();
     let mut offset = 0;
-    for matched in QUOTED_ESCAPE.find_iter(quoted) {
-        let Some(range) = matched.group(1) else {
+    for captures in QUOTED_ESCAPE.captures_iter(quoted) {
+        let matched = captures.get_match();
+        let Some(escape) = captures.get(1).map(|group| group.as_str()) else {
             continue;
         };
-        let escape = &quoted[range];
         let byte = match escape {
             "a" => 0x07,
             "b" => 0x08,
@@ -83,7 +81,6 @@ fn decode_git_path(value: &str) -> String {
 }
 
 fn diff_header_paths(paths: &str) -> (Option<String>, Option<String>) {
-    // Equal unquoted paths disambiguate an embedded " b/" in the name.
     let length = utf16::len(paths);
     if length % 2 == 1 && paths.starts_with("a/") {
         let middle = (length / 2) as isize;
@@ -95,13 +92,13 @@ fn diff_header_paths(paths: &str) -> (Option<String>, Option<String>) {
             }
         }
     }
-    let Some(matched) = DIFF_PATHS.find(paths) else {
+    let Some(captures) = DIFF_PATHS.captures(paths) else {
         return (None, None);
     };
     let path = |group| {
-        matched
-            .group(group)
-            .map(|range| strip_ab_prefix(&decode_git_path(&paths[range])).into())
+        captures
+            .get(group)
+            .map(|path| strip_ab_prefix(&decode_git_path(path.as_str())).into())
     };
     (path(1), path(2))
 }
@@ -201,4 +198,22 @@ pub fn parse_multi_file_diff_patches(diff: &str) -> Vec<GitDiffPatchFile> {
     }
     files.extend(parse_diff_file_patch(&diff[start..]));
     files
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_header_paths_within_one_ecmascript_line() {
+        assert_eq!(
+            diff_header_paths("a/x b/y z"),
+            (Some("x".into()), Some("y z".into()))
+        );
+        assert_eq!(diff_header_paths("a/x b/y\u{2028}z"), (None, None));
+        assert_eq!(
+            diff_header_paths("\"a/\\303\\251\u{85}\" b/e"),
+            (Some("\u{e9}\u{85}".into()), Some("e".into()))
+        );
+    }
 }

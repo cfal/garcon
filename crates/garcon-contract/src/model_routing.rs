@@ -1,5 +1,3 @@
-//! Endpoint model option values, shared with `contract/model-routing.ts`.
-
 const ENDPOINT_MODEL_VALUE_SEPARATOR: char = ':';
 
 pub fn endpoint_model_option_value(endpoint_id: &str, raw_model: &str) -> String {

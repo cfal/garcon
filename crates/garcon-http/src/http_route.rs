@@ -27,6 +27,7 @@ use super::http_route_types::{
     AuthenticateHttpRequest, FileRouteResult, HttpRouteContext, LoggedRouteFailure, Route,
     RouteBody, RouteMetadata, RouteResponse, RouteResult, ServerPrincipal, WorkspaceWriteFence,
 };
+use super::json_route::InvalidRequestBody;
 use super::listener::{HttpRequest, HttpResponse};
 use super::route_table::RouteTable;
 use super::ws::{BrowserSockets, ExecutorSockets, UpgradeTarget, upgrade_target};
@@ -65,7 +66,6 @@ impl HttpRouter {
             .into_iter()
             .map(|(path, methods)| {
                 let mounted_path = format!("{}{path}", options.base_path);
-                // URLs can contain share tokens; only the registered pattern is logged.
                 let methods = methods
                     .into_iter()
                     .map(|(method, route)| {
@@ -98,7 +98,6 @@ impl HttpRouter {
         self
     }
 
-    /// Names each dispatched route in the stall reports of this tracker.
     pub fn with_activity_tracker(mut self, activities: Rc<ActivityTracker>) -> Self {
         self.activities = Some(activities);
         self
@@ -161,7 +160,6 @@ impl HttpRouter {
             return into_http(not_found(method));
         };
         let metadata = &mounted.route.metadata;
-        // The original catches a route's throw before it stamps the route's headers.
         let routed = contain_future(
             "http.route",
             self.wrap_route(mounted, metadata, request, peer),
@@ -342,9 +340,13 @@ pub(crate) async fn invoke_raw_route(
         {
             Ok(shutting_down().map(RouteBody::Buffered))
         }
-        Err(error) if error.is::<MalformedJsonError>() => {
-            Ok(malformed_json_response().map(RouteBody::Buffered))
-        }
+        Err(error) => match error.downcast_ref::<MalformedJsonError>() {
+            Some(malformed) => Ok(malformed_json_response(*malformed).map(RouteBody::Buffered)),
+            None => match error.downcast::<InvalidRequestBody>() {
+                Ok(invalid) => Ok(invalid.response().map(RouteBody::Buffered)),
+                Err(error) => Err(error),
+            },
+        },
         reply => reply,
     }
 }
@@ -395,8 +397,8 @@ pub fn shutting_down() -> RouteResponse {
     )
 }
 
-pub fn malformed_json_response() -> RouteResponse {
-    route_error("Malformed JSON", StatusCode::BAD_REQUEST, None, None)
+pub fn malformed_json_response(error: MalformedJsonError) -> RouteResponse {
+    route_error(error.message(), StatusCode::BAD_REQUEST, None, None)
 }
 
 pub(crate) fn route_error(
@@ -424,7 +426,6 @@ pub(crate) fn text_response(
     text: &'static str,
 ) -> RouteResponse {
     let mut reply = response(status, Some(Bytes::from_static(text.as_bytes())));
-    // Bun omits the implicit string-body media type on a HEAD response.
     if *method != Method::HEAD {
         reply.headers_mut().insert(
             CONTENT_TYPE,

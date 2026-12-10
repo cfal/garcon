@@ -104,7 +104,6 @@ export interface ChatSearchFailedChat {
 }
 
 const SOURCE_REQUIRED_SEARCH_FAILURES: ReadonlySet<string> = new Set([
-  'CARRYOVER_HISTORY_UNAVAILABLE',
   'HISTORY_LOAD_FAILED',
   'LEDGER_FENCED',
   'SOURCE_TRANSCRIPT_UNAVAILABLE',
@@ -254,7 +253,6 @@ export function compileChatSearchQuery(
 function compileSearchClause(term: ChatFilterTerm, browserText?: string): ChatSearchClauseV1 {
   const sourceText = term.quoted && !/^["']/u.test(term.source) ? term.source : term.text;
   const isLiteral = /[^\p{L}\p{N}\p{M}\p{Cf}\s\p{White_Space}]/u.test(sourceText);
-  // Browser lexical tokens retain the index's existing case-folding behavior.
   const text = isLiteral ? sourceText : (browserText ?? sourceText);
   const phrase = term.quoted || hasChatFilterWhitespace(text);
   const tokens = (text.match(/[\p{L}\p{N}_]+/gu) ?? []).map((word): ChatSearchTokenV1 => ({

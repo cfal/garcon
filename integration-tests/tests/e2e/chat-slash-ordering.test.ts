@@ -20,7 +20,6 @@ describe('Lightpanda chat slash ordering', () => {
         textarea.dispatchEvent(new Event('input', { bubbles: true }));
       });
       await app.waitForText('No matching commands');
-      // The seed echo can render before its send is admitted; Enter shares the send button's gate.
       await app.waitForButtonEnabled('Send message');
       await fixture.page.$eval('textarea[placeholder="Reply..."]', (element) => {
         element.dispatchEvent(new KeyboardEvent('keydown', {
@@ -40,7 +39,6 @@ describe('Lightpanda chat slash ordering', () => {
 
   test('renames, moves, and tags without reaching the provider', async () => {
     await withE2eFixture('chat-slash-ordering', async (fixture) => {
-      // Manual-order slash commands are exercised against manual sidebar sort.
       await fixture.page.evaluateOnNewDocument(seedLocalSettings, { sidebarSortMode: 'manual' });
       const messages = ['plain-a', 'plain-b', 'filter-pair-c', 'filter-pair-d'];
       const chatIds = messages.map(() => fixture.integration.newChatId());

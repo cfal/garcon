@@ -96,7 +96,6 @@ export class GitFileTreeVirtualController {
 			}
 			const key = gitWorkbenchTreeRowKey({ kind: 'file', path: selectedFile });
 			const index = rows.findIndex((row) => row.key === key);
-			// Keeps the reveal pending when selection arrives before its row becomes renderable.
 			if (index < 0) {
 				this.#lastRevealedSelectionKey = null;
 				return;

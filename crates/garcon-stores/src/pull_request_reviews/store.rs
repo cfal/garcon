@@ -1,7 +1,6 @@
 use std::{cell::RefCell, collections::HashMap, error::Error, path::Path};
 
 use garcon_base::{
-    domain_error::as_domain_error,
     errors::{ErrorInput, diagnostic_error_code},
     log::{Logger, create_logger},
 };
@@ -29,11 +28,12 @@ use super::{
     errors::{review_conflict, review_storage_unavailable},
     schema::{PENDING_REVIEW_POST_RECOVERY, pull_request_review_schema},
 };
+use crate::error::{StoreError, StoreResult};
 use crate::private_sqlite::{
     configure_durable_sqlite, open_private_sqlite_database, secure_private_sqlite_sidecars,
 };
 
-type Result<T> = std::result::Result<T, Box<dyn Error>>;
+type Result<T> = StoreResult<T>;
 pub const REVIEW_HISTORY_BATCH_SIZE: usize = 100;
 const SQL_HISTORY_BATCH_SIZE: i64 = REVIEW_HISTORY_BATCH_SIZE as i64;
 const SQL_PAGE_LIMIT: i64 = PULL_REQUEST_REVIEW_RUN_PAGE_SIZE as i64 + 1;
@@ -215,7 +215,7 @@ impl PullRequestReviewStore {
                 before_commit: options.before_commit,
             }),
             Err(error) => {
-                log_fault("open failed", error.as_ref());
+                log_fault("open failed", error);
                 Err(review_storage_unavailable().into())
             }
         }
@@ -236,8 +236,8 @@ impl PullRequestReviewStore {
             operation(database)
         };
         match outcome {
-            Err(error) if as_domain_error(error.as_ref()).is_none() => {
-                log_fault("fenced", error.as_ref());
+            Err(error) if error.domain_error().is_none() => {
+                log_fault("fenced", error);
                 self.close();
                 Err(review_storage_unavailable().into())
             }
@@ -360,7 +360,6 @@ impl PullRequestReviewStore {
             let pulls = serde_json::to_string(pulls)?;
             let changed = db.execute("UPDATE review_repositories SET scan_json = ?, pulls_json = ? WHERE id = ?", params![encoded, pulls, id])? > 0;
             if changed {
-                // Retention starts at observed closure; a reopened pull request starts afresh.
                 db.execute("UPDATE review_pulls SET closed_at = ? WHERE repository_id = ? AND closed_at IS NULL
                     AND number NOT IN (SELECT json_extract(value, '$.number') FROM json_each(?))", params![scan.scanned_at, id, pulls])?;
                 db.execute("UPDATE review_pulls SET closed_at = NULL WHERE repository_id = ? AND closed_at IS NOT NULL
@@ -718,10 +717,11 @@ impl PullRequestReviewStore {
     }
 }
 
-fn log_fault(reason: &str, error: &(dyn Error + 'static)) {
+fn log_fault(reason: &str, error: StoreError) {
+    let error: Box<dyn Error> = error.into();
     create_logger("pull-request-review-store").warn(&format!(
         "Pull request review storage {reason}. {{ errorCode: {} }}",
-        diagnostic_error_code(ErrorInput::Error(error))
+        diagnostic_error_code(ErrorInput::Error(error.as_ref()))
     ));
 }
 

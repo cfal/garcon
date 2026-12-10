@@ -1,4 +1,3 @@
-// Copy to plan-approval-probe.test.ts for the manual fixture measurement.
 import { expect, test } from 'bun:test';
 import { claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
 import { GarconApiError } from '../../support/garcon-client.js';
@@ -29,8 +28,6 @@ test.each(['acceptEdits', 'bypassPermissions'] as const)('resumes the Claude pla
       let resumeAt = client.markEvents();
       const resumed = await submitApproval().catch(async (error: unknown) => {
         if (!(error instanceof GarconApiError) || error.status !== 409) throw error;
-        // Preserve the pending-permission rejection, then measure the same
-        // approval request after settling the old turn. This is HTTP-only evidence.
         console.log(`Approval while ExitPlanMode was pending was rejected: ${error.message}`);
         await client.stopChat({ chatId, clientRequestId: crypto.randomUUID(), agentId: 'claude' });
         await client.waitForProcessing(chatId, false, { afterIndex: resumeAt });

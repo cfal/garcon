@@ -1,5 +1,3 @@
-//! Separates complete executor overrides from requests that use saved routing.
-
 use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     agents::is_agent_id,

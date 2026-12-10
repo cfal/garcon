@@ -112,7 +112,6 @@ async fn run(
             let _ = start.send(());
             handle(&state, command, &closed).await;
         });
-        // Each task starts before the next message is dispatched. Only its duty waits interleave work.
         let _ = started.await;
     }
 }

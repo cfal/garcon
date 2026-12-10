@@ -1,6 +1,3 @@
-// Derives conventional worktree paths from branch names.
-
-/** Sanitizes a branch name into a filesystem-safe directory name. */
 export function sanitizeBranchForPath(branch: string): string {
 	return branch
 		.trim()
@@ -11,7 +8,6 @@ export function sanitizeBranchForPath(branch: string): string {
 		.replace(/^\.+$/, '');
 }
 
-/** Derives a worktree path inside the repository's .worktrees directory. */
 export function deriveWorktreePath(repositoryRoot: string, branch: string): string {
 	const dir = sanitizeBranchForPath(branch);
 	const root = repositoryRoot;

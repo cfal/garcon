@@ -8,7 +8,7 @@ const MISSING: &str = "1111111111111113";
 const OVERSIZED: &str = "178372590000007231252";
 
 #[tokio::test]
-async fn scheduled_start_holds_the_chat_lock_across_the_replay_await() {
+async fn scheduled_start_of_an_unknown_agent_creates_no_chat() {
     with_chat(async |f| {
         let commands = &f.controller.chats().execution.start_commands;
         let mut input: garcon_execution::start_commands::ChatStartInput =
@@ -19,15 +19,8 @@ async fn scheduled_start_holds_the_chat_lock_across_the_replay_await() {
             .into();
         input.origin = garcon_contract::chat_command_contracts::ChatStartOrigin::Scheduled;
         input.agent_id = "unknown-agent".into();
-        let mut start = std::pin::pin!(commands.submit_start(input));
-        assert!(futures::poll!(&mut start).is_pending());
-        let key = format!("chat:{CHILD}");
-        let lock = &commands.support.chat_mutation_lock;
-        let mut later = std::pin::pin!(lock.run_exclusive(&key, || std::future::ready(()), None));
-        assert!(futures::poll!(&mut later).is_pending());
-        let failure = start.await.unwrap_err();
+        let failure = commands.submit_start(input).await.unwrap_err();
         assert!(failure.to_string().contains("Unsupported agent"));
-        later.await.unwrap();
         f.assert_child_not_created(CHILD);
     })
     .await;

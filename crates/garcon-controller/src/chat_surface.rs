@@ -1,5 +1,3 @@
-//! Controller composition for the ledger-backed chat read surface.
-
 mod agent_commands;
 mod artifacts;
 mod carryover;
@@ -20,7 +18,9 @@ use std::{collections::HashSet, path::Path, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_base::subscription::Subscription;
-use garcon_base::{KeyedLock, event_loop_stalls::ActivityTracker, log::Logger};
+use garcon_base::{
+    KeyedLock, domain_error::DomainError, event_loop_stalls::ActivityTracker, log::Logger,
+};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     chat_list_projector::{ChatListProjector, ChatListProjectorDeps, ChatListSettings},
@@ -38,23 +38,26 @@ use garcon_chats::{
         OperationalNotice,
     },
     native_activity_page_reader::NativeActivityReaders,
-    registry_contracts::{CarryOverSegmentRef, ChatRegistryEntry},
+    registry_contracts::ChatRegistryEntry,
     store::{ChatRegistry, ChatRegistryOptions},
     token_fitting::client::TokenFittingWorker,
 };
 use garcon_contract::{
     chat_activity::ChatRunOutcome, chat_id::ChatId, chat_view::ResendCandidate,
-    executors::effective_executor_id,
+    error_codes::ErrorCode, executors::effective_executor_id,
 };
 use garcon_execution::{
-    agent_registry::{AdoptionChatRegistry, AdoptionIntegrations, AgentRegistry},
+    agent_registry::{AdoptionChatRegistry, AgentRegistry},
     types::ChatExecutionQueries,
 };
 use garcon_http::{
     compose_routes::{RouteMap, compose_routes},
     http_route_types::Route,
     routes::{
-        chat_details::{ChatDetailsRoutes, DescribeTranscriptSource, create_chat_details_routes},
+        chat_details::{
+            ChatDetailsRoutes, DescribeTranscriptSource, TranscriptViewPresence,
+            create_chat_details_routes,
+        },
         chat_messages::{ChatMessagesRoutes, create_chat_messages_routes},
         chat_rows::create_chat_row_routes,
         chat_snapshot::{ChatSnapshotRoutes, create_chat_snapshot_routes},
@@ -69,13 +72,11 @@ use garcon_interface::{
 };
 use garcon_js::{Clock, Number};
 use garcon_ledger::{
-    adoption::{
-        TranscriptAdoptedListener, TranscriptAdoptionOptions, TranscriptAdoptionService,
-        TranscriptFrozenHistory,
-    },
+    adoption::{TranscriptAdoptedListener, TranscriptAdoptionOptions, TranscriptAdoptionService},
     contracts::{LedgerRowData, transcript_view_id},
     errors::LedgerError,
     service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
+    sqlite_operations::LedgerResult,
     store::{
         LedgerAdmissionError, TranscriptLedgerStore, TranscriptLedgerStoreOptions,
         TranscriptReadSignal, TranscriptWatermark,
@@ -124,11 +125,8 @@ impl ChatReadStorage {
         })
     }
 
-    // Startup builds this once, before the agent registry.
     pub(crate) fn transcript_adoption(
         &self,
-        directory: Rc<AgentDirectory>,
-        carryover: Rc<dyn TranscriptFrozenHistory<Vec<CarryOverSegmentRef>>>,
         on_adopted: Option<Rc<TranscriptAdoptedListener>>,
         logger: Rc<dyn AgentLogger>,
         clock: Rc<dyn Clock>,
@@ -136,8 +134,6 @@ impl ChatReadStorage {
         Rc::new(TranscriptAdoptionService::new(TranscriptAdoptionOptions {
             store: self.transcript.store.clone(),
             registry: Rc::new(AdoptionChatRegistry::new(self.registry.clone())),
-            integrations: Rc::new(AdoptionIntegrations::new(directory)),
-            frozen_history: carryover,
             on_adopted,
             logger: Some(logger),
             clock: Some(clock),
@@ -270,7 +266,6 @@ impl TranscriptStorage {
 pub(crate) struct ChatReadPorts {
     pub agents: Rc<AgentRegistry>,
     pub directory: Rc<AgentDirectory>,
-    pub archived_logical_count: fn(&[CarryOverSegmentRef]) -> u64,
     pub execution: Rc<dyn ChatExecutionQueries>,
     pub executors: Rc<ExecutorManager>,
     pub notify_operational_notice: Rc<OperationalNotice>,
@@ -452,7 +447,7 @@ impl ChatReadStartup {
                 registry: self.registry.clone(),
                 metadata: metadata.clone(),
                 sources: Rc::new(RegistrySources(self.ports.agents)),
-                archived_logical_count: self.ports.archived_logical_count,
+                views: Rc::new(LedgerViews(self.transcript.store.clone())),
             })),
             &create_chat_snapshot_routes(&Rc::new(ChatSnapshotRoutes {
                 summaries: projector.clone(),
@@ -579,6 +574,49 @@ impl DescribeTranscriptSource for RegistrySources {
     }
 }
 
+struct LedgerViews(Rc<TranscriptLedgerStore>);
+
+impl LedgerViews {
+    async fn current_view_exists(&self, chat_id: &str) -> LedgerResult<bool> {
+        let key = self.0.capture_chat_key(chat_id)?;
+        let Some(pin) = self.0.probe_existing_pinned(&key).await? else {
+            return Ok(false);
+        };
+        Ok(self.0.current_view_for_pin(&key, &pin)?.is_some())
+    }
+}
+
+#[async_trait(?Send)]
+impl TranscriptViewPresence for LedgerViews {
+    async fn has_current_view(&self, chat_id: &str) -> ExecutorResult<bool> {
+        self.current_view_exists(chat_id)
+            .await
+            .map_err(chat_details_ledger_error)
+    }
+}
+
+fn chat_details_ledger_error(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
+    match error.downcast_ref() {
+        Some(LedgerAdmissionError::UnknownChat | LedgerAdmissionError::Retired) => {
+            DomainError::new(
+                ErrorCode::SESSION_NOT_FOUND,
+                "Session not found",
+                404,
+                false,
+            )
+            .into()
+        }
+        Some(LedgerAdmissionError::Sealed) => DomainError::new(
+            ErrorCode::SERVER_SHUTTING_DOWN,
+            "Server is shutting down",
+            503,
+            true,
+        )
+        .into(),
+        _ => error,
+    }
+}
+
 struct RegistryRunningChats(Rc<AgentRegistry>);
 
 impl RunningChatSource for RegistryRunningChats {
@@ -629,11 +667,6 @@ fn activity_binding(
         }))
 }
 
-/// Whether reading `chat_id`'s resend candidates can return any. This is the
-/// one gate for both the read and a commit fanout's decision to pin the
-/// ledger for it: false means the read returns none without touching the
-/// ledger, because the chat is not registered, has no integration for its
-/// agent and executor, or its integration executes literal input itself.
 fn reads_resend_candidates(
     registry: &ChatRegistry,
     directory: &AgentDirectory,
@@ -678,6 +711,9 @@ fn read_resend_candidates(
 #[cfg(test)]
 mod resend_candidates_tests;
 
+#[cfg(test)]
+mod chat_details_tests;
+
 struct LedgerOutcomes(Rc<TranscriptLedgerService>);
 
 #[async_trait(?Send)]
@@ -688,8 +724,6 @@ impl MetadataOutcomeReader for LedgerOutcomes {
         transcript_view_id: &str,
     ) -> ExecutorResult<Option<ChatRunOutcome>> {
         let key = self.0.capture_chat_key(chat_id)?;
-        // The scan validates its view against the writer on both sides of the read.
-        // Retirement cancels activity reads before waiting for their writer pins.
         let _pin = self.0.probe_existing_pinned(&key).await?.ok_or_else(|| {
             LedgerError::ViewNotInitialized {
                 chat_id: chat_id.to_string(),

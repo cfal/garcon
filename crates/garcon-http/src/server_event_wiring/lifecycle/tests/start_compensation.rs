@@ -180,7 +180,6 @@ async fn compensation_during_settlement_leaves_the_replacement_reservation_to_pu
                         ))
                         .unwrap()
                 );
-                // ChatAdded must not supply the Running frame this test is looking for.
                 assert_eq!(fixture.wiring.deps.processing.phase(CHAT), None);
                 let _replacement = reserve("replacement-turn");
                 assert_eq!(

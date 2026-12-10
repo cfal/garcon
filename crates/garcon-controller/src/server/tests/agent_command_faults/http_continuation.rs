@@ -16,6 +16,7 @@ use garcon_execution::{
     command_validation_error::CommandValidationError,
 };
 use garcon_js::{OptionalNullable, json::Opaque};
+use garcon_ledger::adoption::LAST_RELEASE_IMPORTING_CARRYOVER;
 
 use super::*;
 
@@ -246,6 +247,44 @@ async fn creates_a_target_under_the_same_agent_after_seeding_its_ledger() {
 }
 
 #[tokio::test]
+async fn refuses_an_unimported_source_that_still_holds_legacy_carryover() {
+    with_source(true, async |f| {
+        f.remove_fixture_view(CHAT).await;
+        seed_old_carryover(f);
+        let (status, _, body) = f.http("POST", "handoff-run", input()).await;
+        assert_eq!(status, 422, "{body}");
+        assert_eq!(
+            body,
+            json!({
+                "success":false,"errorCode":"TRANSCRIPT_UNAVAILABLE","retryable":false,
+                "error":format!("This chat has earlier history that this release cannot import. Open it once with Garcon {LAST_RELEASE_IMPORTING_CARRYOVER} to import it."),
+            })
+        );
+        assert!(f.store.existing_current_view(CHAT).unwrap().is_none());
+        assert!(record(f).await.is_none());
+        assert_no_continuation(f);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn seeds_an_unimported_source_before_continuing_it() {
+    with_source(true, async |f| {
+        f.remove_fixture_view(CHAT).await;
+        assert_eq!(submit(f).await["chat"]["id"], TARGET);
+        let rows = f.rows(CHAT).unwrap();
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(matches!(rows[0].data, LedgerRowData::Session { .. }));
+        assert_eq!(
+            notice_value(&rows[1]),
+            Some(json!({"type": "history-not-imported"}))
+        );
+        assert!(f.controller.chats().registry().has_chat(TARGET));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn leaves_the_source_chat_untouched() {
     with_source(true, async |f| {
         seed_old_carryover(f);
@@ -357,10 +396,7 @@ async fn re_raises_a_recorded_execution_failure_instead_of_a_projection_error() 
         record_failure(f, "PROVIDER_FAILURE", "the provider failed").await;
         let commands = &f.controller.chats().fork_handoff.continuation;
         let error = commands
-            .submit(
-                parse_self_handoff_run_command_request(&input()).unwrap(),
-                None,
-            )
+            .submit(parse_self_handoff_run_command_request(&input()).unwrap())
             .await
             .unwrap_err();
         let error = error.downcast_ref::<CommandValidationError>().unwrap();
@@ -415,10 +451,7 @@ async fn preseed_target_metadata(f: &Fixture) {
 async fn fails_while_inheriting_the_source_metadata(f: &Fixture) {
     let commands = &f.controller.chats().fork_handoff.continuation;
     let error = commands
-        .submit(
-            parse_self_handoff_run_command_request(&input()).unwrap(),
-            None,
-        )
+        .submit(parse_self_handoff_run_command_request(&input()).unwrap())
         .await
         .unwrap_err();
     assert_eq!(
@@ -486,8 +519,6 @@ async fn keeps_a_surviving_target_named_rather_than_orphaning_it() {
 #[tokio::test]
 async fn deletes_the_prepared_ledger_when_seeding_fails_before_registering() {
     with_source(false, async |f| {
-        // The original title says "deletes", but its assertion preserves a ledger
-        // that this attempt did not create.
         let root = f._root.path().join("workspace/transcript-ledgers");
         let seed = Rc::new(
             TranscriptLedgerStore::new_managed(&root.to_string_lossy(), Default::default())

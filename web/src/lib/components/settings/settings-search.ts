@@ -15,7 +15,6 @@ export interface SettingsSearchEntry {
 	readonly section: string;
 }
 
-// Uses the same translated copy as the settings controls, without indexing user values.
 export function settingsSearchEntries(): SettingsSearchEntry[] {
 	return [
 		...[

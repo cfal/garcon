@@ -1,6 +1,3 @@
-//! The WebSocket link between a controller and a worker: dialing, listening,
-//! the handshake, redial delays, and closure causes.
-
 use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -540,7 +537,6 @@ impl WebSocketLink {
         let weak = Rc::downgrade(self);
         let target_lane = target.as_ref().map(|target| target.lane);
         NoiseOptions {
-            // INFALLIBLE: construction validates the key's canonical base64url encoding.
             psk: URL_SAFE_NO_PAD
                 .decode(&self.options.secret)
                 .expect("the validated shared key decodes"),
@@ -856,8 +852,6 @@ impl WebSocketLink {
                 let Some((link, connection)) = link.upgrade().zip(weak.upgrade()) else {
                     break;
                 };
-                // Wake latency must not pull expiry forward by an entire heartbeat interval.
-                // If an interval was missed, check the actual silence on resume.
                 let now = Instant::now();
                 let check_at = if now - scheduled >= every {
                     now

@@ -62,7 +62,6 @@ export class SidebarVirtualChatListController {
 				this.#lastShowProjectPath !== input.showProjectPath ||
 				this.#lastChatFontScale !== input.chatFontScale);
 		const source = this.#source;
-		// Preview and badge updates can replace every row object without moving a single item.
 		if (
 			!sizingOptionsChanged &&
 			this.#overscan === input.overscan &&

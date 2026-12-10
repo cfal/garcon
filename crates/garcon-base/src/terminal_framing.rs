@@ -1,5 +1,3 @@
-//! Frames terminal messages for bounded delivery.
-
 use base64::{Engine, engine::general_purpose::STANDARD};
 use garcon_contract::terminal::{
     TerminalEncodedOutputChunk, TerminalStreamServerMessage, TerminalStreamServerPayload,

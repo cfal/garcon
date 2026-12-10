@@ -73,7 +73,6 @@ export class TerminalExecutorInventoryStore {
 	}
 
 	async reconcileConnection(): Promise<void> {
-		// Accepted inventories, including retries, release readiness; discarded replies do not.
 		let onInventoryReady!: () => void;
 		const readiness = new Promise<void>((resolve, reject) => {
 			onInventoryReady = resolve;

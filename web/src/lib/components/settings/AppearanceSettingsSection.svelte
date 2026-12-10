@@ -33,7 +33,6 @@
 			hideIdleDelegatedChats: ls.sidebarHideIdleDelegatedChats,
 		}),
 	);
-	// Autohide reveals the sidebar on hover, so it cannot work without a hover-capable pointer.
 	const hoverCapability = new MediaQuery(HOVER_CAPABLE_MEDIA_QUERY);
 	const chatMaxWidthOptions: Array<{ value: ChatMaxWidth; label: () => string }> = [
 		{ value: 'none', label: m.settings_chat_max_width_none },

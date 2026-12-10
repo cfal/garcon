@@ -88,7 +88,6 @@ test('the live composer follows tile width and local group order without changin
     const sidebar = page.getByRole('separator', { name: 'Resize sidebar' });
     const grip = (await sidebar.boundingBox())!;
     const initialWidth = (await toolbar.boundingBox())!.width;
-    // The open picker can cover the middle of the divider when model controls are on the right.
     const gripOffset = { x: 3, y: 6 };
     await sidebar.hover({ position: gripOffset });
     await page.mouse.down();

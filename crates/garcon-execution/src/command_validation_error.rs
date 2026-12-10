@@ -1,5 +1,3 @@
-//! The standalone command validation error.
-
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_contract::error_codes::ErrorCode;
 

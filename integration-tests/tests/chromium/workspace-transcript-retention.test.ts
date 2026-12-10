@@ -67,7 +67,6 @@ test('updates an idle visible chat without a snapshot refetch after hidden-cache
         chatId,
       );
     }
-    // Disk fallback must not mask eviction of the idle panel's in-memory base.
     expect(await page.evaluate(
       (chatId) => localStorage.getItem(`chat_snapshot_${chatId}`), idleChatId,
     )).toBeNull();

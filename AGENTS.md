@@ -36,22 +36,27 @@ This is the operating model for how engineers design, implement, review, and evo
 - Antigravity (`agy`, `crates/garcon-agent-antigravity/`) has a scripted-model integration tier: the exact pinned CLI from `scripts/install-antigravity-cli.ts` (`ANTIGRAVITY_BIN`) runs behind `FakeGeminiModel` through `GOOGLE_GEMINI_BASE_URL`, fully isolated from user config and Google sign-in. It uses one ACP stdio process per session through the shared runtime in `crates/garcon-agents-common/src/acp/`. Cancellation is cooperative (`session/cancel`), and upstream model failures arrive in-band as a marked message chunk; see `docs/antigravity.md`.
 - Keep execution state ephemeral. Queue entries, pending user inputs, and the command ledger live only for the server process lifetime; restart intentionally starts them empty and must not replay or recover them from disk. Cross-provider ownership transfers and deletions are the durable exception, recorded in `crates/garcon-chats/src/agent_ownership_journal.rs`, not queue recovery. The per-chat SQLite transcript ledger in `crates/garcon-ledger/` is durable conversation state; the workspace-wide SQLite search index in `crates/garcon-search/` is separate, derived, and rebuildable.
 - Keep the controller and worker event loops responsive. Work proportional to a whole transcript or native history (ledger staging, seeding, copying, and deletion; native-history parsing; JSONL forks; token estimation and fitting) runs in bounded steps separated by event-loop turns or on a worker; one synchronous pass over a long chat stalls every browser socket, heartbeat, and executor link. Run a pure whole-transcript transform, such as rendering an export, a share, or a handoff artifact from stored rows, on a `TaskWorker` (`garcon_base::task_worker`): feed it rows as the ledger stores them and take its output as bytes, so the loop neither decodes nor serializes the transcript. Split work that must touch loop-owned state or arrives incrementally from I/O with a named `EventLoopSteps` (`garcon_base::event_loop`), one instance per operation shared by its consecutive passes, so a step that holds the loop for 50 ms or more is logged with its operation. Both processes log event-loop stalls of 250 ms or more with the activities that were running, tracked by `ActivityTracker::track_activity` (`garcon_base::event_loop_stalls`). `integration-tests/tests/server/long-chat-responsiveness.test.ts` guards this in every execution lane. Never block either loop on a cold SQLite open or close, a multi-fsync write, a checkpoint, or an unbounded transcript scan; `docs/rust/EVENT-LOOP.md` says which work stays on the loop and which primitive owns the rest.
-- Chat busy-ness has exactly two public questions: use `owns_execution` on the execution coordinator for exclusive access to a chat's transcript or view, and `ChatProcessingActivity::phase` in `garcon_chats::chat_processing_activity` for whether the user should see a turn running. Do not add an ownership boolean, public coordinator predicate, or ad hoc check combining ownership, provider running state, and reservations. Such checks previously made fork and reload guards contradict each other. If a predicate must be added or widened, update the documentation in `crates/garcon-execution/src/execution_ownership.rs` and the tests in `crates/garcon-execution/tests/cases/execution_api_contract.rs` in the same change.
+- Chat busy-ness has exactly two public questions: use `owns_execution` on the execution coordinator for exclusive access to a chat's transcript or view, and `ChatProcessingActivity::phase` in `garcon_chats::chat_processing_activity` for whether the user should see a turn running. Do not add an ownership boolean, public coordinator predicate, or ad hoc check combining ownership, provider running state, and reservations. Such checks previously made fork and reload guards contradict each other. If a predicate must be added or widened, update the tests in `crates/garcon-execution/tests/cases/execution_api_contract.rs` in the same change.
 - Use the official Claude Agent SDK as the primary reference when changing the Claude integration. It is not a complete source of truth because Garcon adds lifecycle requirements such as provider-neutral queue ownership, but its protocol, process, control, and cleanup behavior should guide the implementation.
 - When a provider's stream behavior is ambiguous, check its upstream SDK before inventing local semantics. The Python Agent SDK's inline comments and issue references document Claude CLI protocol rationale (turn versus run boundaries, task lifecycle frames versus `background_tasks_changed` snapshots), and its CHANGELOG maps each release to the bundled CLI version whose behavior it describes. Compare that against the CLI version Garcon runs.
-- Clone references into /tmp pinned to a commit, and cite file plus line as permalinks at that commit in comments and design docs, so the citation survives upstream drift:
+- Clone references into /tmp pinned to a commit, and cite file plus line as permalinks at that commit in design docs, so the citation survives upstream drift:
   - https://github.com/anthropics/claude-agent-sdk-python - the readable mirror of the closed-source TypeScript SDK; its comments state where they mirror the TypeScript implementation, so treat it as authoritative for both.
   - https://github.com/openai/codex - codex-rs holds core, rollout, and app-server behavior; verify fake-server and scripted-model assumptions against the pinned clone, not memory.
   - [https://github.com/anomalyco/opencode](https://github.com/anomalyco/opencode) - SDK contained inside
 
 ## Comment Style
 
-- Always be concise
-- Use third-person declarative form, eg. "Executes the provided command."
-- Include comments that would be helpful for future changes and where the rationale isn't clear from the code.
-- DO NOT use separator lines or emojis, eg === or ---
-- DO NOT enumerate steps, eg "N.", "Step N." or "Part N" - simply mention what is happening
-- DO NOT include comments that are already clear from the code
+Agents copy whatever already exists, so a comment explaining a workaround spreads, goes stale, and is then trusted over the code. The codebase carries no comments, and agents do not add them.
+
+- DO NOT add comments, including doc comments (`///`, `//!`, `/** */`), unless the user explicitly asks for them. Put rationale in the commit message, the PR description, or a design doc.
+- Make the code say it: rename, extract, add a type, or reshape the code instead of annotating a surprise. Encode a constraint such as "do not remove" or "keep in sync with X" as a type, test, or lint, never as prose.
+- When touching code, delete any comment that appears. Never restore one.
+- Exceptions, and only these:
+  - Legal or license headers.
+  - Comments that a tool requires: `// SAFETY:` blocks (`clippy::undocumented_unsafe_blocks`), `/// # Safety` sections on `unsafe fn` (`clippy::missing_safety_doc`), `@ts-expect-error`, `eslint-disable`, `prettier-ignore`, and `svelte-ignore` directives, `/// <reference>`, bundler hints such as `@vite-ignore`, and JSDoc type tags (`@typedef`, `@type`, `@param`) in `.js` files that `checkJs` type-checks. Prefer `.ts` for new files.
+  - Suppressions keep the rationale and durable reference required by the Quality Gate and Accessibility Baseline, and are allowed only when the rule is faulty, pedantic, or style-only. Never suppress a rule that protects correctness or safety.
+  - Non-obvious behavior forced by an outside dependency, platform, vendor, or protocol that cannot be reshaped, with an issue or RFC link. Surprises in our own code never qualify.
+- When the user does ask for a comment, keep it concise, in third-person declarative form (eg. "Executes the provided command."), with no separator lines, emojis, or enumerated steps.
 
 ## WebSocket and API Contract Discipline
 
@@ -138,7 +143,6 @@ Every CLI command and CLI-facing API change must account for both the controller
 - Avoid boolean-flag overload APIs; prefer specific methods.
 - Avoid duplicated business logic across components.
 - Avoid "magic strings" crossing module boundaries without types/constants.
-- Keep comments high-signal: explain why, not what.
 - Remove dead paths quickly.
 
 ## Quality Gate
@@ -204,14 +208,14 @@ Never block the controller or executor loop on a cold SQLite open or close, a mu
 - Choose the off-loop primitive by the work:
   - `TaskWorker` (`garcon_base::task_worker`) for a pure CPU or serialization transform over stored rows or large payloads (exports, shares, token fitting, handoff artifacts): feed raw stored rows, return encoded bytes, and drop deep trees off the loop.
   - `EventLoopSteps` (`garcon_base::event_loop`) for an incremental I/O stream or passes that must touch loop-owned `Rc`/`RefCell` state: share one named instance across the consecutive passes. A pass of 50 ms or more is logged with its operation, and the runtime watchdog (`garcon_base::event_loop_stalls`) logs stalls of 250 ms or more.
-  - `tokio::task::spawn_blocking` for a bounded synchronous operating system, filesystem, or CPU call (`canonicalize`, a `which` probe on `PATH`, asset compression, a carryover page codec). Never detach a `spawn_blocking` task that holds a workspace or chat file handle across teardown or rename.
+  - `tokio::task::spawn_blocking` for a bounded synchronous operating system, filesystem, or CPU call (`canonicalize`, a `which` probe on `PATH`, asset compression). Never detach a `spawn_blocking` task that holds a workspace or chat file handle across teardown or rename.
 
 ## Ordering, Teardown And Custodial Safety
 
 - Match the observable per-chat, per-socket contract order (ADR-033), not cross-chat scheduler interleavings. Use `microtask_hop` or `spawn_started` only where a documented contract or shutdown-registration boundary requires it; never add speculative hops.
 - A mutation that must outlive its request is spawned on a `TaskTracker` owned by its service, never with a bare `spawn_local`, and is drained during orderly teardown.
 - Shutdown seals admissions, drains background producers and the commit and wiring queues, physically closes and joins every SQLite writer, read-only `activity` worker, and `PASSIVE` checkpoint connection (`LedgerRetirement`), and releases the `ControllerLease` last. Withhold the lease only on unproven physical storage custody (`LedgerNotDrained`). On Windows, every SQLite and file handle on a chat or session directory is closed and joined before a `.trash` rename or unlink.
-- Return a typed `Result` on every recoverable path (ADR-034). No `unwrap`, `expect`, `panic!`, or `unreachable!` without `// INFALLIBLE: <why>` and an update to `PANIC_SITES` in `crates/garcon-composition-tests/tests/composition/workspace_structure/panic_sites.rs`. Silence a lint with `#[expect(lint, reason = "...")]`, never `#[allow]`. Every `unsafe` block carries `// SAFETY:`.
+- Return a typed `Result` on every recoverable path (ADR-034). No `unwrap`, `expect`, `panic!`, or `unreachable!` without an update to `PANIC_SITES` in `crates/garcon-composition-tests/tests/composition/workspace_structure/panic_sites.rs`; where a reason is wanted, it goes in the `expect("...")` message. Silence a lint with `#[expect(lint, reason = "...")]`, never `#[allow]`. Every `unsafe` block carries `// SAFETY:`.
 
 ## Crate Architecture, Design Hygiene And Verification
 

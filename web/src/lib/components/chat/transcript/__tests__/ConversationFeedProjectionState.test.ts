@@ -119,7 +119,6 @@ describe('ConversationFeedProjectionState', () => {
 		for (const value of Object.values(before)) {
 			if (value instanceof Map && !retained.has(value)) replacedIndexEntries += value.size;
 		}
-		// Only the presented virtual keys (including the two spacers) and durable row indexes change.
 		expect(replacedIndexEntries).toBeLessThanOrEqual(count * 4 / 3 + 2);
 		expect(before.indexByRowId.has(`${transcriptViewId}:${ordinal}`)).toBe(false);
 		expect(after.items.at(-2)).toMatchObject({ kind: 'transcript', item: { id: `${transcriptViewId}:${ordinal}` } });

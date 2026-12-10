@@ -1,5 +1,3 @@
-//! Prepares the pull request review feature and binds its runtime.
-
 use std::{path::Path, rc::Rc};
 
 use async_trait::async_trait;
@@ -18,6 +16,7 @@ use garcon_http::routes::pull_request_reviews_worker::{ReviewReadback, ReviewReq
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Clock, Number};
 use garcon_ledger::service::TranscriptCommitEvent;
+use garcon_stores::error::StoreResult;
 use garcon_stores::pull_request_reviews::{
     database::NormalPayload,
     errors::{review_not_found, review_storage_unavailable},
@@ -169,7 +168,6 @@ impl PullRequestReviewsRuntime {
         }
     }
 
-    /// Fails closed while review storage is unavailable.
     pub fn references_api_provider(&self, id: &str) -> bool {
         self.service
             .as_ref()
@@ -469,11 +467,11 @@ async fn read<T: Send + 'static>(
     store: &ReviewStorage,
     request: &ReviewRequest,
     payload: NormalPayload,
-    command: impl FnOnce(&PullRequestReviewStore) -> ExecutorResult<T> + Send + 'static,
+    command: impl FnOnce(&PullRequestReviewStore) -> StoreResult<T> + Send + 'static,
 ) -> ExecutorResult<T> {
     let permit = store.db().reserve_public(payload, request.signal()).await?;
     request.assert_current()?;
-    permit.read(command)?.await
+    Ok(permit.read(command)?.await?)
 }
 
 #[cfg(test)]

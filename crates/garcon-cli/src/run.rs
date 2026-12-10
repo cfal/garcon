@@ -1,5 +1,3 @@
-//! Command dispatch of the command-line client; the binary only starts it.
-
 use std::{cell::Cell, io::Write, process::ExitCode};
 
 use garcon_contract::{
@@ -13,47 +11,56 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::{
-    args::{CLI_HELP, CliInput, Command, ParsedCommand, parse_cli_args},
-    automation_output::{
-        CliAutomationContext, add_row_json_envelope, fork_json_envelope, fork_run_json_envelope,
-        resume_async_json_envelope, resume_json_envelope, start_async_json_envelope,
-        start_json_envelope, stop_json_envelope,
+    args::{
+        CLI_HELP, CliInput, Command, ParsedCommand,
+        connection_options::CliConnectionOptions,
+        executor::{apply_executor_connection_stdin, read_executor_connection_stdin},
+        executor_path::is_absolute_executor_path,
+        parse_cli_args,
+        schedule::apply_schedule_definition_stdin,
+        schedule_definition::read_schedule_definition_stdin,
+        ticket_stdin::read_ticket_stdin,
     },
-    catalog_query::run_catalog_query,
-    chat_catalog::run_chat_catalog,
-    chat_control::{ResumeChatAsyncInput, resume_chat_async, stop_chat},
-    chat_export::run_chat_export,
-    chat_fork::{ChatForkDependencies, create_fork, settle_fork_run, submit_fork_run},
-    chat_handoff::run_chat_handoff,
-    chat_metadata::run_chat_metadata,
-    chat_permission::run_permission_decision,
-    chat_read::run_chat_read,
-    chat_row::{add_row, validate_add_row_content, write_added_row},
-    chat_search::run_chat_search,
-    chat_status::run_chat_status,
-    chat_wait::run_chat_wait,
-    connection_options::CliConnectionOptions,
-    consultation::{
-        ConsultationDependencies, ConsultationInvocation, report_tag_mutation_outcome,
-        run_consultation, settle_consultation, start_consultation_async, title_update_result,
+    client::{
+        GarconClient, GarconClientError,
+        discovery::{RuntimeDiscoveryOptions, discover_runtime},
     },
-    discovery::{RuntimeDiscoveryOptions, discover_runtime},
+    commands::{
+        catalog_query::run_catalog_query,
+        chat_catalog::run_chat_catalog,
+        chat_control::{ResumeChatAsyncInput, resume_chat_async, stop_chat},
+        chat_export::run_chat_export,
+        chat_fork::{ChatForkDependencies, create_fork, settle_fork_run, submit_fork_run},
+        chat_handoff::run_chat_handoff,
+        chat_metadata::run_chat_metadata,
+        chat_permission::run_permission_decision,
+        chat_read::run_chat_read,
+        chat_row::{add_row, validate_add_row_content, write_added_row},
+        chat_search::run_chat_search,
+        chat_status::run_chat_status,
+        chat_wait::run_chat_wait,
+        consultation::{
+            ConsultationDependencies, ConsultationInvocation, report_tag_mutation_outcome,
+            run_consultation, settle_consultation, start_consultation_async, title_update_result,
+        },
+        executor::run_executor_command,
+        receipt_poller::SystemReceiptPollerDependencies,
+        schedule::run_schedule_command,
+        ticket::{apply_ticket_stdin, run_ticket_command},
+        transcript_search::{TranscriptSearchAction, run_transcript_search_administration},
+    },
     errors::{CliError, CliErrorPhase, CliExitCode, argument_error},
-    executor_args::{apply_executor_connection_stdin, read_executor_connection_stdin},
-    executor_commands::run_executor_command,
-    executor_path::is_absolute_executor_path,
-    garcon_client::{GarconClient, GarconClientError},
-    output::{CliOutput, ConfirmedStopOutcome},
+    output::{
+        CliOutput, ConfirmedStopOutcome,
+        automation::{
+            CliAutomationContext, add_row_json_envelope, fork_json_envelope,
+            fork_run_json_envelope, resume_async_json_envelope, resume_json_envelope,
+            start_async_json_envelope, start_json_envelope, stop_json_envelope,
+        },
+        terminal::terminal_line,
+        terminal_receipt::{require_completed_turn_receipt, write_terminal_result},
+    },
     read_prompt_stdin,
-    receipt_poller::SystemReceiptPollerDependencies,
-    schedule_args::apply_schedule_definition_stdin,
-    schedule_commands::run_schedule_command,
-    schedule_definition::read_schedule_definition_stdin,
-    terminal_output::terminal_line,
-    terminal_receipt::require_completed_turn_receipt,
-    ticket_commands::{apply_ticket_stdin, run_ticket_command},
-    ticket_stdin::read_ticket_stdin,
-    transcript_search::{TranscriptSearchAction, run_transcript_search_administration},
 };
 use serde_json::{Value, json};
 
@@ -408,7 +415,7 @@ async fn dispatch(
                         )?;
                         require_completed_turn_receipt(&result.turn_receipt)?;
                     } else {
-                        write_turn_text(output, &result.turn_receipt)?;
+                        write_terminal_result(&result.turn_receipt, output)?;
                     }
                 }
             } else {
@@ -588,19 +595,6 @@ fn write_json(
         .map_err(output_error)
 }
 
-fn write_turn_text(
-    output: &mut CliOutput<impl Write, impl Write>,
-    receipt: &garcon_contract::agent_turn_receipt::AgentTurnReceipt,
-) -> Result<(), CliError> {
-    let completed = require_completed_turn_receipt(receipt)?;
-    if let garcon_contract::agent_turn_receipt::AgentTurnOutput::Available(value) =
-        &completed.output
-    {
-        output.completed(&value.text).map_err(output_error)?;
-    }
-    Ok(())
-}
-
 fn output_error(error: impl std::error::Error + 'static) -> CliError {
     CliError::new(
         CliErrorPhase::Submission,
@@ -610,7 +604,6 @@ fn output_error(error: impl std::error::Error + 'static) -> CliError {
     .with_cause(error)
 }
 
-/// Runs one command line and returns the process's exit status.
 pub fn run() -> ExitCode {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -637,7 +630,6 @@ pub fn run() -> ExitCode {
             result = &mut command => result,
         }
     });
-    // An interrupted process may still have a blocking operating-system stdin read.
     runtime.shutdown_background();
     result
 }

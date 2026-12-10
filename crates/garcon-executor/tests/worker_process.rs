@@ -1,6 +1,3 @@
-//! Process tests for the worker: startup arguments, lifecycle, listeners, and
-//! TLS.
-
 #![cfg(unix)]
 
 use std::{
@@ -22,7 +19,7 @@ use garcon_link::{
     noise_ws::{NoiseClientOptions, connect_noise_web_socket},
     rpc::{ExecutorRpc, RpcResult},
     rpc_connection::ExecutorRpcConnection,
-    rpc_protocol::{ExecutorDescription, method},
+    rpc_protocol::{ExecutorDescription, RpcMethod},
     websocket_link::{EXECUTOR_NOISE_CONTEXT, WebSocketLink, WebSocketLinkOptions},
 };
 use serde_json::{Value, json};
@@ -76,13 +73,13 @@ async fn connected(
     connection
 }
 
-async fn call(rpc: &Rc<ExecutorRpc>, id: &str, method: &str, request: Value) -> RpcResult {
+async fn call(rpc: &Rc<ExecutorRpc>, id: &str, method: RpcMethod, request: Value) -> RpcResult {
     rpc.call(id, method, Opaque::from_value(request), Default::default())
         .await
 }
 
 async fn start_integration(rpc: &Rc<ExecutorRpc>, id: &str) {
-    call(rpc, id, method::LIFECYCLE_START, Value::Null)
+    call(rpc, id, RpcMethod::LifecycleStart, Value::Null)
         .await
         .unwrap();
 }
@@ -167,7 +164,12 @@ socket.on('close', () => process.exit());
                 let rpc = connected(&mut receive).await;
                 start_integration(&rpc.primary, "claude").await;
                 let (login, guard_connection) = tokio::join!(
-                    call(&rpc.primary, "claude", method::AUTH_LAUNCH_LOGIN, json!({})),
+                    call(
+                        &rpc.primary,
+                        "claude",
+                        RpcMethod::AuthLaunchLogin,
+                        json!({})
+                    ),
                     guard.accept(),
                 );
                 let (_socket, _) = guard_connection.unwrap();
@@ -246,7 +248,7 @@ async fn provider_and_executor_service_children_cannot_inherit_the_consumed_nati
                 .unwrap();
             let (_, text, stdout) = first_frame(&mut worker).await;
             let rpc = connected(&mut receive).await;
-            let description = call(&rpc.primary, "", method::EXECUTOR_DESCRIBE, json!({}))
+            let description = call(&rpc.primary, "", RpcMethod::ExecutorDescribe, json!({}))
                 .await
                 .unwrap()
                 .unwrap();
@@ -268,7 +270,7 @@ async fn provider_and_executor_service_children_cannot_inherit_the_consumed_nati
                 call(
                     &rpc.primary,
                     id,
-                    method::SINGLE_QUERY_RUN,
+                    RpcMethod::SingleQueryRun,
                     serde_json::to_value(AgentSingleQueryRequest {
                         prompt: "synthetic".into(),
                         model: model.into(),
@@ -282,7 +284,7 @@ async fn provider_and_executor_service_children_cannot_inherit_the_consumed_nati
                 )
             };
             for id in ["amp", "claude", "cursor"] {
-                let status = call(&rpc.primary, id, method::AUTH_STATUS, json!({}))
+                let status = call(&rpc.primary, id, RpcMethod::AuthStatus, json!({}))
                     .await
                     .unwrap()
                     .unwrap();
@@ -308,14 +310,14 @@ async fn provider_and_executor_service_children_cannot_inherit_the_consumed_nati
             let status = call(
                 &bulk,
                 "",
-                method.rpc_method(),
+                RpcMethod::Gh(method),
                 json!({"input": {}, "budgetMs": gh_operation_timeout_ms(method)}),
             )
             .await
             .unwrap()
             .unwrap();
             assert_eq!(status["login"], "synthetic");
-            let login = call(&rpc.primary, "codex", method::AUTH_LAUNCH_LOGIN, json!({}))
+            let login = call(&rpc.primary, "codex", RpcMethod::AuthLaunchLogin, json!({}))
                 .await
                 .unwrap()
                 .unwrap();
@@ -417,7 +419,7 @@ async fn assert_files_tree_home(project_base: Option<&str>) {
             let (_, text, stdout) = first_frame(&mut worker).await;
             let rpc = connected(&mut receive).await;
             let bulk = rpc.bulk.wait(None, None).await.unwrap();
-            let tree = call(&bulk, "", method::FILES_TREE, json!({}))
+            let tree = call(&bulk, "", RpcMethod::FilesTree, json!({}))
                 .await
                 .unwrap()
                 .unwrap();

@@ -8,6 +8,7 @@ use std::{
 use garcon_base::{
     event_loop_stalls::STALL_REPORT_THRESHOLD_MS,
     log::{Logger, ScopedLogger, create_logger},
+    private_file::OwnerOnly,
 };
 use garcon_js::path::native;
 use indexmap::IndexMap;
@@ -17,7 +18,7 @@ use serde::Serialize;
 use crate::{
     connection_entry::{ConnectionCloseAttempt, ConnectionEntry, ViewRecord},
     contracts::{TranscriptView, TranscriptViewId, TranscriptViewStatus, transcript_view_id},
-    directories::{chmod, ensure_ledger_chat_directory},
+    directories::ensure_ledger_chat_directory,
     errors::LedgerError,
     file_stat::stat_size_if_exists,
     input_composition::ResendCache,
@@ -83,8 +84,6 @@ pub fn open_connection(
     )
 }
 
-/// Observes one ledger open: it wraps the journal-mode pragma, inside that
-/// phase's measurement, and receives the open's slow-open diagnostic.
 pub(crate) trait OpenObserver {
     fn around_journal_mode(
         &mut self,
@@ -94,8 +93,6 @@ pub(crate) trait OpenObserver {
     fn slow_open(&mut self, line: &str);
 }
 
-/// Runs the pragma and logs the diagnostic, as every shipping open does. With
-/// `test-support`, both also feed the storage decision gate's receipts.
 pub(crate) struct ShippingObserver;
 
 impl OpenObserver for ShippingObserver {
@@ -123,7 +120,6 @@ impl OpenObserver for ShippingObserver {
     }
 }
 
-/// Runs [`open_connection`] under `observer`.
 pub(crate) fn open_connection_observed(
     root_directory: &str,
     chat_id: &str,
@@ -158,13 +154,13 @@ fn open_connection_with_resend(
             observer,
             timings,
         )?;
-        if managed && let Some(view) = &entry.current {
-            // Only the serving read/write boundary may fence a corrupt row.
-            if let Ok(cache) = timings.measure("resendTail", || {
+        if managed
+            && let Some(view) = &entry.current
+            && let Ok(cache) = timings.measure("resendTail", || {
                 ResendCache::load(&entry.db, &view.view_id, entry.next_ordinal - 1)
-            }) {
-                *entry.memory.resend.get_mut() = cache;
-            }
+            })
+        {
+            *entry.memory.resend.get_mut() = cache;
         }
         if managed {
             timings
@@ -222,7 +218,7 @@ fn open_connection_timed(
     timings.measure("stagingCleanup", || {
         clean_staging_views(&db, views, retained_staging_views)
     })?;
-    timings.measure("permissions", || chmod(&database_path, 0o600))?;
+    timings.measure("permissions", || OwnerOnly::File.restrict(&database_path))?;
     let ordinal = match &current {
         Some(view) => {
             timings.measure("nextOrdinal", || next_ordinal(&db, view.view_id.as_str()))?
@@ -270,9 +266,6 @@ fn configure_connection(
     observer: &mut impl OpenObserver,
     timings: &mut OpenTimings<'_>,
 ) -> LedgerResult<()> {
-    // Setting the timeout before the journal mode lets setup wait for a
-    // connection that holds the database exclusively; the original sets it
-    // last and fails at once.
     timings
         .measure("busyTimeout", || {
             db.execute_batch("PRAGMA busy_timeout = 5000")
@@ -405,7 +398,6 @@ fn measure_open<T, O: OpenObserver>(
             phases_ms: &'a IndexMap<&'static str, f64>,
             succeeded: bool,
         }
-        // A diagnostic failure cannot replace the storage result.
         let _ = catch_unwind(AssertUnwindSafe(|| {
             if let Ok(payload) = serde_json::to_string(&SlowOpen {
                 wall_ms,
@@ -454,7 +446,6 @@ pub fn rehydrate_connection(entry: &mut ConnectionEntry) -> LedgerResult<()> {
         Some(view) => next_ordinal(&entry.db, view.view_id.as_str())?,
         None => 1,
     };
-    // A rolled-back warm write leaves the committed view and cache intact.
     if entry.next_ordinal != ordinal
         || entry.current.as_ref().map(|view| &view.view_id)
             != current.as_ref().map(|view| &view.view_id)

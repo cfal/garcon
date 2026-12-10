@@ -1,5 +1,3 @@
-use std::error::Error;
-
 use garcon_contract::{
     gh::PullRequestSummary,
     pull_request_reviews::{
@@ -15,8 +13,9 @@ use super::{
     readback::SnapshotRows,
     store::{PullRequestReviewStore, StoredRepository},
 };
+use crate::error::StoreResult;
 
-type Result<T> = std::result::Result<T, Box<dyn Error>>;
+type Result<T> = StoreResult<T>;
 type RepositoryReadback = (PullRequestReviewRepository, SnapshotRows);
 
 pub struct RepositoryUpdate {

@@ -1,5 +1,3 @@
-// Agent HTTP client. Agents own runtime auth, readiness, and catalog state.
-
 import { ApiError, apiGet, apiPost } from './client.js';
 import { effectiveExecutorId } from '$shared/executors';
 import type { AgentId } from '$shared/agents';
@@ -83,7 +81,6 @@ export async function getAgentAuthLoginStatus(
 	);
 }
 
-// Reads every agent's CLI status, or only `agentIds` when given.
 export async function getAgentCliUpdates(
 	executorId: string,
 	options: { readonly refresh: boolean; readonly agentIds?: readonly string[] },

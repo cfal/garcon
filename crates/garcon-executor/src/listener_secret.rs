@@ -1,7 +1,5 @@
-//! Reads or creates the persisted secret of the worker's listener.
-
 use garcon_base::executor_connection_url::create_executor_secret;
-use garcon_base::json_file_store::{JsonFileStore, JsonWriteOptions};
+use garcon_base::json_file_store::{FileAccess, JsonFileStore, JsonWriteOptions};
 use garcon_base::private_file::assert_private_file;
 use garcon_contract::executors::is_executor_secret;
 use garcon_interface::resources::ExecutorResult;
@@ -59,7 +57,7 @@ pub async fn load_listener_secret(data_dir: &str) -> ExecutorResult<String> {
                 secret: &secret,
             },
             JsonWriteOptions {
-                mode: Some(0o600),
+                access: FileAccess::OwnerOnly,
                 ..Default::default()
             },
         )

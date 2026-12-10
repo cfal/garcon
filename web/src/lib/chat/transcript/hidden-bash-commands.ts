@@ -52,10 +52,6 @@ export const HIDDEN_BASH_COMMAND_PATTERN_PRESETS = [
 
 export type BashCommandMatcher = (command: string) => boolean;
 
-// Globs match the whole command: '*' spans any characters including
-// newlines, '?' matches a single character, everything else is literal.
-// The u flag makes '?' match one code point so astral characters count
-// as a single character.
 function globToRegExp(pattern: string): RegExp {
 	let source = '^';
 	for (const character of pattern) {
@@ -66,8 +62,6 @@ function globToRegExp(pattern: string): RegExp {
 	return new RegExp(`${source}$`, 'u');
 }
 
-// Regexes match substrings, grep-style; callers anchor explicitly when
-// they need whole-command matching.
 function compilePattern({ pattern, mode }: HiddenBashCommandPattern): RegExp | null {
 	if (pattern.length === 0) return null;
 	try {
@@ -77,9 +71,6 @@ function compilePattern({ pattern, mode }: HiddenBashCommandPattern): RegExp | n
 	}
 }
 
-// Compiles once per semantic settings change so the returned reference is
-// stable for projection inputs that recompute on row churn; null means no
-// valid pattern is configured and callers skip command filtering entirely.
 export function compileHiddenBashCommandPatterns(
 	patterns: readonly HiddenBashCommandPattern[],
 ): BashCommandMatcher | null {

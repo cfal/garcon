@@ -25,7 +25,6 @@ export type ChatLoadStatus = 'idle' | 'loading' | 'loaded' | 'empty' | 'error';
 
 export class ActiveTranscriptPresentationState {
 	activeChatId = $state<string | null>(null);
-	// Ledger rows are immutable; only interval replacement needs reactive publication.
 	#entries = $state.raw<TranscriptMessage[]>([]);
 	readonly rowIndex = new ActiveTranscriptRowIndex();
 

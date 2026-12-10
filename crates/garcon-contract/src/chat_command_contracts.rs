@@ -1,6 +1,3 @@
-//! Chat command requests, responses, and start origins, shared with
-//! `contract/chat-command-contracts.ts`.
-
 mod responses;
 pub use responses::*;
 
@@ -47,10 +44,9 @@ use crate::{
 };
 
 pub use crate::ask_user_question_response::{
-    ASK_USER_QUESTION_ID_MAX_BYTES, ASK_USER_QUESTION_MAX_ANSWERS,
-    ASK_USER_QUESTION_MAX_SELECTED_OPTIONS, ASK_USER_QUESTION_REASON_MAX_BYTES,
-    ASK_USER_QUESTION_RESPONSE_MAX_BYTES, AskUserQuestionAnswerPayload,
-    AskUserQuestionDecisionResponse, normalize_ask_user_question_decision_response,
+    ASK_USER_QUESTION_MAX_ANSWERS, ASK_USER_QUESTION_MAX_SELECTED_OPTIONS,
+    AskUserQuestionAnswerPayload, AskUserQuestionDecisionResponse,
+    normalize_ask_user_question_decision_response,
 };
 pub use crate::chat_execution_command_parsing::parse_agent_handoff_command_request;
 pub use crate::chat_fork_command_parsing::{
@@ -71,13 +67,6 @@ pub enum ChatStartOrigin {
     Cli,
     Scheduled,
 }
-
-pub const CHAT_START_ORIGINS: &[ChatStartOrigin] = &[
-    ChatStartOrigin::AgentCommand,
-    ChatStartOrigin::Interactive,
-    ChatStartOrigin::Cli,
-    ChatStartOrigin::Scheduled,
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -367,8 +356,6 @@ pub struct QueueMutationRequest {
     pub chat_id: ChatId,
 }
 
-pub type QueuePauseRequest = QueueMutationRequest;
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueResumeRequest {
@@ -389,8 +376,6 @@ impl<'de> Deserialize<'de> for PermissionDecisionResponse {
         if !response.is_object() {
             return Err(D::Error::custom("response must be an object"));
         }
-        // Executor providers own arbitrary response objects. Only the command
-        // parser normalizes an explicitly typed question response.
         Ok(Self::Provider(response))
     }
 }
@@ -436,31 +421,6 @@ pub struct CompactCommandRequest {
     pub chat_id: ChatId,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExecutionSettingsPatchRequest {
-    pub chat_id: ChatId,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub expected_agent_ownership_epoch: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub permission_mode: Option<PermissionMode>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub thinking_mode: Option<ThinkingMode>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub agent_settings_patch: Option<Opaque>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelPatchRequest {
-    pub chat_id: ChatId,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub expected_agent_ownership_epoch: Option<String>,
-    pub model: String,
-    #[serde(flatten)]
-    pub routing: CommandRoutingOverrides,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

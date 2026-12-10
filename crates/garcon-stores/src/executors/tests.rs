@@ -119,7 +119,8 @@ async fn serializes_conflicting_names_and_validates_connector_changes_before_wri
                 ""
             );
             let before = tokio::fs::read(&path).await.unwrap();
-            let error = store.remove("local".into()).await.unwrap_err();
+            let error: Box<dyn std::error::Error> =
+                store.remove("local".into()).await.unwrap_err().into();
             assert_eq!(
                 as_domain_error(error.as_ref()).unwrap().code,
                 ErrorCode::EXECUTOR_NOT_FOUND
@@ -159,7 +160,7 @@ async fn serializes_conflicting_names_and_validates_connector_changes_before_wri
             assert!(!disabled.enabled);
             store.remove(first.id.clone()).await.unwrap();
             assert!(store.list().is_empty());
-            let error = store.require(&first.id).err().unwrap();
+            let error: Box<dyn std::error::Error> = store.require(&first.id).err().unwrap().into();
             assert_eq!(
                 as_domain_error(error.as_ref()).unwrap().code,
                 ErrorCode::EXECUTOR_NOT_FOUND
@@ -212,7 +213,11 @@ async fn retains_legacy_grant_defaults_and_quarantines_retired_schema_without_ex
             entry.insert("allowInsecureDevelopment".into(), retired);
             let broken = stored.to_string();
             tokio::fs::write(&path, &broken).await.unwrap();
-            let error = ExecutorConfigStore::open(workspace).await.err().unwrap();
+            let error: Box<dyn std::error::Error> = ExecutorConfigStore::open(workspace)
+                .await
+                .err()
+                .unwrap()
+                .into();
             assert!(
                 error
                     .to_string()
@@ -586,7 +591,11 @@ async fn malformed_stored_connections_retain_their_validation_failure() {
                 let mut stored = garcon_js::json::parse(&raw).unwrap();
                 stored["executors"][0]["connection"] = connection;
                 tokio::fs::write(&path, stored.to_string()).await.unwrap();
-                let error = ExecutorConfigStore::open(workspace).await.err().unwrap();
+                let error: Box<dyn std::error::Error> = ExecutorConfigStore::open(workspace)
+                    .await
+                    .err()
+                    .unwrap()
+                    .into();
                 let Some(ReadJsonStateError::Corrupt(cause)) = error.downcast_ref() else {
                     panic!("expected a corrupt state file, got {error}");
                 };

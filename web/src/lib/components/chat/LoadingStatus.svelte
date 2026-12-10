@@ -1,4 +1,6 @@
 <script lang="ts">
+	import type { Attachment } from 'svelte/attachments';
+	import { prefersReducedMotion } from 'svelte/motion';
 	import * as m from '$lib/paraglide/messages.js';
 	import type { GitQuickSummaryReady } from '$lib/api/git.js';
 	import ComposerStatusBarFrame from './composer/ComposerStatusBarFrame.svelte';
@@ -34,25 +36,14 @@
 		announcementsEnabled = true,
 	}: Props = $props();
 
+	const FRAME_DURATION_MS = 120;
+
 	const SPINNER_SETS = [
-		['\u25D0', '\u25D3', '\u25D1', '\u25D2'],
-		[
-			'\u280B',
-			'\u2819',
-			'\u2839',
-			'\u2838',
-			'\u283C',
-			'\u2834',
-			'\u2826',
-			'\u2827',
-			'\u2807',
-			'\u280F',
-		],
-		['\u2736', '\u2737', '\u2738', '\u2739'],
+		['◐', '◓', '◑', '◒'],
+		['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'],
+		['✶', '✷', '✸', '✹'],
 	] as const;
 
-	// Each processing period mounts a fresh indicator. The primitive key gates
-	// the random pick so only a chat switch re-rolls the set while mounted.
 	const spinnerKey = $derived(spinnerSelectionKey ?? '');
 	const activeSpinners = $derived.by(() => {
 		void spinnerKey;
@@ -61,6 +52,37 @@
 
 	const statusText = $derived(status?.text || m.chat_loading_thinking());
 	const canInterrupt = $derived(status?.can_interrupt !== false);
+	const spinnerAnimated = $derived(!reduceMotion && !prefersReducedMotion.current);
+
+	function heldKeyframes(transforms: readonly string[]) {
+		return transforms.flatMap((transform, index) => [
+			{ offset: index / transforms.length, transform },
+			{ offset: (index + 1) / transforms.length, transform },
+		]);
+	}
+
+	function cycle(element: Element, transforms: readonly string[]): () => void {
+		const animation = element.animate(heldKeyframes(transforms), {
+			duration: transforms.length * FRAME_DURATION_MS,
+			easing: 'linear',
+			iterations: Infinity,
+		});
+		return () => animation.cancel();
+	}
+
+	const pulseSpinner: Attachment<HTMLElement> = (element) => {
+		if (!spinnerAnimated) return;
+		return cycle(element, ['scale(1.1)', 'scale(1)']);
+	};
+
+	const stepSpinnerFrames: Attachment<HTMLElement> = (element) => {
+		if (!spinnerAnimated) return;
+		const frameCount = activeSpinners.length;
+		return cycle(
+			element,
+			activeSpinners.map((_, index) => `translateY(${(-100 * index) / frameCount}%)`),
+		);
+	};
 </script>
 
 {#if isVisible}
@@ -68,12 +90,11 @@
 		<div class="flex min-w-0 items-center gap-1.5">
 			<span
 				class="loading-status-spinner flex-shrink-0 text-sm text-status-processing"
-				class:loading-status-spinner-animated={!reduceMotion}
-				style:--loading-status-frame-count={activeSpinners.length}
 				aria-hidden="true"
 				data-slot="loading-status-spinner"
+				{@attach pulseSpinner}
 			>
-				<span class="loading-status-spinner-frames">
+				<span class="loading-status-spinner-frames" {@attach stepSpinnerFrames}>
 					{#each activeSpinners as frame, index (index)}
 						<span>{frame}</span>
 					{/each}
@@ -112,9 +133,8 @@
 <style>
 	.loading-status-spinner {
 		display: inline-block;
-		height: 1.25rem;
+		height: 1lh;
 		overflow: hidden;
-		line-height: 1.25rem;
 	}
 
 	.loading-status-spinner-frames {
@@ -123,39 +143,7 @@
 		align-items: center;
 	}
 
-	/* Fallback glyph fonts can grow a line box, so each frame is pinned to the
-	   clip height to keep the stepped translation aligned with the frames. */
 	.loading-status-spinner-frames > span {
-		height: 1.25rem;
-	}
-
-	/* Transform-only keyframes stay on the compositor, so long main-thread
-	   tasks do not freeze the spinner the way a timer-driven frame index did. */
-	@keyframes loading-status-frames {
-		to {
-			transform: translateY(-100%);
-		}
-	}
-
-	@keyframes loading-status-pulse {
-		0% {
-			scale: 1.1;
-		}
-
-		50%,
-		100% {
-			scale: 1;
-		}
-	}
-
-	@media (prefers-reduced-motion: no-preference) {
-		.loading-status-spinner-animated {
-			animation: loading-status-pulse 240ms step-end infinite;
-		}
-
-		.loading-status-spinner-animated .loading-status-spinner-frames {
-			animation: loading-status-frames calc(var(--loading-status-frame-count) * 120ms)
-				steps(var(--loading-status-frame-count), end) infinite;
-		}
+		height: 1lh;
 	}
 </style>

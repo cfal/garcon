@@ -1,6 +1,3 @@
-//! Agent CLI update runs and their output limits, shared with
-//! `contract/agent-cli-update.ts`.
-
 use garcon_js::{array_index, date_parse::date_parse, utf16};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -69,14 +66,6 @@ pub struct AgentCliUpdateStatus {
 pub struct AgentCliUpdatesResponse {
     pub statuses: IndexMap<String, AgentCliUpdateStatus>,
     pub failures: IndexMap<String, String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentCliUpdateRequest {
-    pub agent_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub executor_id: Option<String>,
 }
 
 pub const IDLE_AGENT_CLI_UPDATE_RUN: AgentCliUpdateRun = AgentCliUpdateRun {

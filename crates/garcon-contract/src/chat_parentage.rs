@@ -1,5 +1,3 @@
-//! Chat lineage and relationships, shared with `contract/chat-parentage.ts`.
-
 use garcon_js::is_safe_integer;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,13 +18,6 @@ pub struct ChatLineage {
     pub kind: ChatLineageKind,
     pub transcript_view_id: String,
     pub ordinal: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatRelationships {
-    pub parent_chat_id: Option<ChatId>,
-    pub lineage: Option<ChatLineage>,
 }
 
 pub fn chat_lineages_equal(left: Option<&ChatLineage>, right: Option<&ChatLineage>) -> bool {

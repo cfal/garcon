@@ -191,7 +191,6 @@ fn keeps_the_per_chat_execution_lock_inside_the_coordinator() {
             owners.push(path);
         }
     }
-    // The coordinator constructs the lock; operations and the drainer may use injected locks.
     assert_eq!(owners, ["../../src/chat_execution_coordinator.rs"]);
 }
 

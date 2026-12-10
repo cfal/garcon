@@ -115,7 +115,6 @@ async fn native_read(root: &Path, write: bool) -> String {
     .unwrap()
 }
 
-// Lease-level evidence for TLV5-L03.01 and TLV5-L07.01.
 #[tokio::test]
 async fn decides_publish_and_close_by_synchronous_call_order_in_both_writers() {
     tokio::task::LocalSet::new()

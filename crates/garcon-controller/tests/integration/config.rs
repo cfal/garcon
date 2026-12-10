@@ -58,7 +58,6 @@ fn recorded_error(error: ConfigError) -> CaseError {
     }
 }
 
-/// The recorded configuration omits the controller's Local executor launch options.
 fn recorded_config(config: &ServerConfig) -> Value {
     json!({
         "configDir": config.config_dir.to_string_lossy(),
@@ -91,8 +90,6 @@ fn recorded_config(config: &ServerConfig) -> Value {
 fn recorded_configuration_cases_match() {
     const FIXTURE_PROCESS: &str = "GARCON_TEST_CONFIG_FIXTURE_PROCESS";
     if std::env::var_os(FIXTURE_PROCESS).is_none() {
-        // The fixture runs at a fixed cwd, but its live HOME must not match
-        // the injected process home that the config parser should use.
         let output = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -528,7 +525,6 @@ fn resolves_an_explicit_executor_binary_with_cli_precedence_and_rejects_blank_pa
         binary(&["--executor-binary"], &[]).unwrap_err().to_string(),
         "--executor-binary requires a value. Usage: --executor-binary <path>"
     );
-    // An explicit binary does not re-enable a disabled Local.
     let config = configure(
         &[
             "--without-local-executor",

@@ -1,5 +1,3 @@
-//! Shared admission helpers for registry-backed chat commands.
-
 use std::{future::Future, rc::Rc};
 
 use futures::FutureExt;
@@ -14,13 +12,12 @@ use garcon_contract::{
     error_codes::ErrorCode,
     ws_requests::AgentCommandImage,
 };
-use garcon_js::{json::map_json_string_chunks, trim};
+use garcon_js::trim;
 use garcon_ledger::{
     contracts::{LedgerRow, LedgerRowData, TranscriptView, TranscriptViewId},
     store::TranscriptLedgerStore,
     view_reader::TranscriptViewAdoption,
 };
-use serde_json::Value;
 use tokio_util::task::TaskTracker;
 
 use crate::{
@@ -110,11 +107,9 @@ impl CommandSupport {
             let keys: Vec<_> = keys.iter().map(String::as_str).collect();
             lock.run_exclusive_many(&keys, || work(deadline)).await
         }));
-        // Enter the FIFO lock on this turn, as KeyedPromiseLock does.
         if let Some(result) = operation.as_mut().now_or_never() {
             return result;
         }
-        // The operation keeps the lock through settlement after a request drops.
         tokio::task::spawn_local(operation).await?
     }
 
@@ -146,18 +141,6 @@ impl CommandSupport {
             if code.is_some() { 422 } else { 409 },
         ))
     }
-}
-
-pub(crate) fn include_raw_command_identity(
-    payload: &mut Value,
-    raw_command: Option<&str>,
-) -> ExecutionOperationResult<()> {
-    if let Some(source) = raw_command {
-        // The decoded text cannot distinguish lone surrogates from U+FFFD.
-        payload["rawCommand"] =
-            Value::String(map_json_string_chunks(source, |chunk, _| Ok(chunk.into()))?);
-    }
-    Ok(())
 }
 
 pub(crate) fn assert_content(

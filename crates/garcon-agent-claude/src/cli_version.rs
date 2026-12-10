@@ -16,7 +16,7 @@ use garcon_base::{
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Number, trim};
 use indexmap::IndexMap;
-use regress::Regex;
+use regex::Regex;
 use tokio::{io::AsyncReadExt, time::Instant};
 
 use crate::cli_process_transport::{
@@ -32,18 +32,12 @@ const VERSION_PROBE_EXIT_GRACE: Duration = Duration::from_secs(1);
 const MAX_VERSION_OUTPUT_BYTES: usize = 16 * 1024;
 
 static VERSION_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: The static expression is valid ECMAScript syntax.
-    Regex::new(r"(\d+)\.(\d+)\.(\d+)").expect("Claude CLI version expression")
+    Regex::new(r"([0-9]+)\.([0-9]+)\.([0-9]+)").expect("Claude CLI version expression")
 });
 
 pub fn parse_claude_cli_version(output: &str) -> Option<CliVersion> {
-    let version = VERSION_PATTERN.find(output)?;
-    let component = |group| {
-        output[version.group(group)?]
-            .parse::<f64>()
-            .ok()
-            .map(Number)
-    };
+    let version = VERSION_PATTERN.captures(output)?;
+    let component = |group| version.get(group)?.as_str().parse::<f64>().ok().map(Number);
     Some([component(1)?, component(2)?, component(3)?])
 }
 
@@ -216,7 +210,6 @@ impl ClaudeCliVersionProbe {
         let tasks = self.tasks.clone();
         let version = async move {
             let settled = contain_future("claude.version.probe", async {
-                // Clears this attempt's entry unless it succeeds, including on unwind or drop.
                 let remove_failed = defer(|| {
                     if let Some(cache) = cache.upgrade()
                         && let Ok(mut cache) = cache.try_borrow_mut()
@@ -262,6 +255,14 @@ impl ClaudeCliVersionProbe {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reads_the_first_version_of_ascii_digits() {
+        assert_eq!(
+            super::parse_claude_cli_version("\u{663}.1.2 3.4.5 (Claude Code)"),
+            Some([Number(3.0), Number(4.0), Number(5.0)])
+        );
+    }
+
     use garcon_cases::{CaseError, replay, text, unknown};
     use serde_json::{Value, json};
 

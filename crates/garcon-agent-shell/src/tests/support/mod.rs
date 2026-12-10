@@ -1,7 +1,3 @@
-//! The host of the shell integration tests: private storage below a temporary
-//! root, the process environment, and a credential reader that must stay
-//! unused.
-
 use std::{
     cell::{Cell, RefCell},
     path::{Path, PathBuf},
@@ -23,11 +19,8 @@ use indexmap::IndexMap;
 
 pub struct Host {
     root: String,
-    /// Answers every environment read with this value while it is set.
     pub environment: RefCell<Option<String>>,
-    /// Returns namespaces below this directory instead of the root.
     pub storage_root: RefCell<Option<PathBuf>>,
-    /// Fails the next directory request.
     pub storage_failure: Cell<bool>,
 }
 
@@ -95,8 +88,6 @@ impl AgentApiProviderReader for Host {
     }
 }
 
-/// Builds the original's host over a root and returns it with its storage and
-/// environment, which a test may change.
 pub fn host(root: &Path) -> (AgentHost, Rc<Host>) {
     let host = Rc::new(Host {
         root: root.to_str().unwrap().to_owned(),
@@ -121,7 +112,6 @@ pub fn host(root: &Path) -> (AgentHost, Rc<Host>) {
     )
 }
 
-/// A store built beside the integration, as the original tests build one.
 pub fn store(host: &AgentHost) -> ShellNativeStore {
     ShellNativeStore::new(
         host.agent_id.clone(),
@@ -130,7 +120,6 @@ pub fn store(host: &AgentHost) -> ShellNativeStore {
     )
 }
 
-/// The names of the entries of a directory, in order.
 pub fn entries(directory: impl AsRef<Path>) -> Vec<String> {
     let mut names = std::fs::read_dir(directory)
         .unwrap()

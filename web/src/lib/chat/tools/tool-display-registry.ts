@@ -1,6 +1,3 @@
-// Registry mapping explicit tool-use message types to display rules.
-// Known provider-specific tools must arrive here as typed messages.
-
 import { coerceTodoItems, type ToolUseChatMessage } from '$shared/chat-types';
 import { hasSchedulePrompt, toolScheduleDetails, toolScheduleTitle, type ToolScheduleRequest } from '$shared/tool-schedule';
 import * as m from '$lib/paraglide/messages.js';

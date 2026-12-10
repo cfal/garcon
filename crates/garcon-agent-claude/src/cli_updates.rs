@@ -41,8 +41,6 @@ pub fn create_claude_cli_updates(
         definition: CliInstallDefinition {
             package_name: "@anthropic-ai/claude-code".into(),
             native: NativeCliInstaller {
-                // A plain wrapper in ~/.local/bin is not a native release launcher.
-                // https://github.com/pingdotgg/t3code/blob/be9176761ce2f6597013678b4538c772ae507400/apps/server/src/provider/Drivers/ClaudeMaintenance.ts#L27-L45
                 owns_command_path: Rc::new(|path| {
                     path.ends_with("/.local/bin/claude.exe")
                         || path.contains("/.local/share/claude/")

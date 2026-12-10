@@ -479,7 +479,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 	}
 
 	snapshotHandoffGuard(): () => boolean {
-		// Snapshot publication preserves the selection; committed navigation and resets retire it.
 		const selectionRevision = this.#windowSelectionRevision;
 		return () => this.#windowSelectionRevision === selectionRevision
 			&& this.#activeWindowNavigationEpoch !== this.#windowNavigationEpoch;
@@ -870,7 +869,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		this.resetForNewChat();
 		if (!chatId) return null;
 		this.drainServerNotices(chatId);
-		// Publishes the bounded cache window atomically; the virtual feed limits mounted row work.
 		const restored = this.#snapshots.restoreCache(chatId);
 		if (!restored) return null;
 		const retainedMessages = retainTranscriptEntries(restored.messages, 'later');
@@ -879,7 +877,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		this.lastOrdinal = restored.lastOrdinal;
 		this.loadedThroughOrdinal = restored.lastOrdinal;
 		this.nextBeforeOrdinal = restored.nextBeforeOrdinal;
-		// Preserves the earlier boundary across cache restore so validation cannot insert it after paint.
 		this.hasEarlierMessages = restored.nextBeforeOrdinal !== null;
 		this.hasLaterMessages = false;
 		this.loadStatus = retainedMessages.length === 0 ? 'empty' : 'loaded';

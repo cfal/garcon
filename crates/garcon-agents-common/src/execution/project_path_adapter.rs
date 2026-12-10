@@ -1,5 +1,3 @@
-//! Adapts a runtime's path preparation to the project path update facet.
-
 use std::{cell::RefCell, error::Error, rc::Rc, time::Duration};
 
 use async_trait::async_trait;
@@ -151,7 +149,6 @@ impl AgentProjectPathUpdates for ProjectPathUpdates {
         let id = reference.clone();
         let table = Rc::downgrade(&self.preparations);
         let deadline = Instant::now() + PREPARATION_TIMEOUT;
-        // Expiry cannot undo an authoritative path decision with a lost acknowledgement.
         preparation.timer.replace(Some(spawn_local(async move {
             sleep_until(deadline).await;
             if let Some(table) = table.upgrade() {

@@ -1,5 +1,3 @@
-//! The chat snapshot route.
-
 use std::{error::Error, ops::Deref, rc::Rc};
 
 use garcon_base::{
@@ -173,6 +171,7 @@ async fn read_snapshot_transcript(
                 && let ChatHistoryState::Degraded {
                     error_code,
                     retryable,
+                    ..
                 } = &history.history_state
             {
                 return Ok(Unavailable(UnavailableChatSnapshotTranscript {
@@ -356,7 +355,6 @@ mod tests {
         };
         let mut control = empty_stored_chat_execution_control(INSTANCE);
         control.entries.push(StoredQueueEntry {
-            raw_content: None,
             id: "fixture-entry".into(),
             content: "Queued text".into(),
             kind: QueueEntryKind::Turn,

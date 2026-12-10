@@ -1,6 +1,3 @@
-//! Garcon agent results and child output, shared with
-//! `contract/garcon-agent-result.ts`.
-
 use std::borrow::Cow;
 
 use garcon_js::{
@@ -45,24 +42,6 @@ wire_enum!(AgentChildRejectionReason,
     NotDelegated => "not-delegated", TargetUnavailable => "target-unavailable", Busy => "busy",
     InvalidConfiguration => "invalid-configuration",
 );
-
-pub const AGENT_CHILD_REJECTION_REASONS: &[&str] = &[
-    "disabled",
-    "unsupported-agent",
-    "unknown-provider",
-    "ambiguous-provider",
-    "ambiguous-model",
-    "unknown-model",
-    "unsupported-permission-mode",
-    "unsupported-reasoning-effort",
-    "project-unavailable",
-    "source-unavailable",
-    "action-failed",
-    "not-delegated",
-    "target-unavailable",
-    "busy",
-    "invalid-configuration",
-];
 
 wire_enum!(AgentChildCompleteness, Complete => "complete", BestEffort => "best-effort");
 wire_enum!(

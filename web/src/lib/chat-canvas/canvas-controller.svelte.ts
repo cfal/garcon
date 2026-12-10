@@ -295,7 +295,6 @@ export class CanvasController implements PortableSingletonController {
 					.map(canvasSummary),
 			];
 		} catch {
-			// Storage failures must not prevent opening server documents; the session reports recovery availability.
 			return;
 		}
 		const visibleIds = new Set(this.canvases.map((entry) => entry.id));

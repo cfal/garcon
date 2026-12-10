@@ -215,7 +215,6 @@ export class WorkspaceShortcutDispatcher {
 		if (matches('scroll-half-page-up')) halfPageDirection = 'earlier';
 		else if (matches('scroll-half-page-down')) halfPageDirection = 'later';
 		if (halfPageDirection) {
-			// Terminal input is the sole exception; editable targets still use workspace scrolling.
 			if (ownerDescriptor?.type === 'terminal') return;
 			event.preventDefault();
 			event.stopPropagation();
@@ -265,7 +264,6 @@ export class WorkspaceShortcutDispatcher {
 				const commandContext = { viewId: descriptor.fileSessionId, surfaceId: descriptor.id };
 				const fileCommand = FILE_SHORTCUT_COMMANDS.find(([id]) => matches(id))?.[1] ?? null;
 				if (fileCommand) {
-					// File history must not fall through to browser navigation at its boundaries.
 					const ownsBrowserShortcut =
 						fileCommand === 'file.save' ||
 						fileCommand === 'file.navigate-back' ||

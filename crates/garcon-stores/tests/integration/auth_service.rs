@@ -11,6 +11,7 @@ use garcon_stores::auth::passwords::Passwords;
 use garcon_stores::auth::service::{AuthService, CredentialOperation};
 use garcon_stores::auth::store::{AuthAccountStore, AuthChange, AuthWriteFailure, AuthWriter};
 use garcon_stores::auth::token::{AuthTokens, VerifiedAuthClaims};
+use garcon_stores::error::StoreResult;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -130,7 +131,7 @@ impl Fixture {
         &self,
         principal: &VerifiedAuthClaims,
         signal: &CancellationToken,
-    ) -> Result<garcon_contract::auth::AuthSessionResponse, Box<dyn Error>> {
+    ) -> StoreResult<garcon_contract::auth::AuthSessionResponse> {
         self.service
             .change_credentials(
                 CredentialOperation::Username,
@@ -148,7 +149,8 @@ fn login() -> Value {
     json!({"username":"owner-before", "password":"password-before"})
 }
 
-fn code(error: &(dyn Error + 'static)) -> ErrorCode {
+fn code(error: impl Into<Box<dyn Error>>) -> ErrorCode {
+    let error: Box<dyn Error> = error.into();
     error.downcast_ref::<DomainError>().unwrap().code
 }
 
@@ -167,7 +169,7 @@ async fn login_verification_straddling_a_commit_cannot_sign_the_new_revision() {
     let (login, rename) = tokio::join!(f.service.login(&input, &f.cancel), rotate);
     assert_eq!(rename.unwrap().user.username, "owner-next");
     assert_eq!(
-        code(&*login.unwrap_err()),
+        code(login.unwrap_err()),
         ErrorCode::AUTH_CREDENTIALS_INVALID
     );
 }
@@ -187,7 +189,7 @@ async fn failed_login_verification_preserves_a_concurrent_storage_fence() {
     };
     let (login, rename) = tokio::join!(f.service.login(&input, &f.cancel), rotate);
     for result in [login, rename] {
-        let failure = result.unwrap_err();
+        let failure: Box<dyn Error> = result.unwrap_err().into();
         let error = failure.downcast_ref::<DomainError>().unwrap();
         assert_eq!(error.code, ErrorCode::AUTH_STORAGE_UNAVAILABLE);
         assert_eq!(error.status, 503);
@@ -235,7 +237,7 @@ async fn separate_changes_preserve_owner_and_atomically_issue_the_next_revision(
             )
             .await;
         assert_eq!(
-            code(&*rejected.unwrap_err()),
+            code(rejected.unwrap_err()),
             ErrorCode::AUTH_CREDENTIALS_INVALID
         );
     }
@@ -309,7 +311,7 @@ async fn cancelled_verification_retains_admission_until_actual_settlement() {
             let rejected = f.service.login(&input, &f.cancel).await.unwrap_err();
             first_release.send(()).unwrap();
             second_release.send(()).unwrap();
-            assert_eq!(code(&*rejected), ErrorCode::AUTH_BUSY);
+            assert_eq!(code(rejected), ErrorCode::AUTH_BUSY);
         };
         let (second, ()) = tokio::join!(second, try_third);
         assert!(second.is_ok());
@@ -345,7 +347,7 @@ async fn cancellation_after_persistence_begins_still_publishes_and_retires_autho
             .await
             .unwrap_err();
         release.send(()).unwrap();
-        assert_eq!(code(&*error), ErrorCode::AUTH_BUSY);
+        assert_eq!(code(error), ErrorCode::AUTH_BUSY);
     };
     let (result, ()) = tokio::join!(rotate, blocked);
     let result = result.unwrap();
@@ -396,7 +398,7 @@ async fn credential_admission_precedes_upload_and_is_shared_between_both_operati
             )
             .await;
         release.send(()).unwrap();
-        assert_eq!(code(&*rejected.unwrap_err()), ErrorCode::AUTH_BUSY);
+        assert_eq!(code(rejected.unwrap_err()), ErrorCode::AUTH_BUSY);
     };
     let (result, ()) = tokio::join!(first, overlap);
     assert_eq!(result.unwrap().user.username, "next");
@@ -424,7 +426,7 @@ async fn revision_exhaustion_cannot_sign_write_or_wrap() {
         .unwrap();
     f.writer.uncertain.set(true);
     assert_eq!(
-        code(&*f.rename(&principal, &f.cancel).await.unwrap_err()),
+        code(f.rename(&principal, &f.cancel).await.unwrap_err()),
         ErrorCode::AUTH_REVISION_EXHAUSTED
     );
     assert!(Rc::ptr_eq(&previous, &store.snapshot().await.unwrap()));
@@ -475,7 +477,7 @@ async fn wrong_password_no_op_local_principal_and_expired_sessions_cannot_commit
             .change_credentials(operation, actor, ready(Ok(input)), &f.cancel)
             .await
             .unwrap_err();
-        assert_eq!(code(&*rejected), expected);
+        assert_eq!(code(rejected), expected);
         assert!(Rc::ptr_eq(&store.snapshot().await.unwrap(), &before));
     }
 }
@@ -623,7 +625,7 @@ async fn write_failure_preserves_the_correct_authority() {
         }));
         f.writer.reject_before_rename.set(!renamed);
         f.writer.uncertain.set(renamed);
-        let failure = f.rename(&principal, &f.cancel).await.unwrap_err();
+        let failure: Box<dyn Error> = f.rename(&principal, &f.cancel).await.unwrap_err().into();
         let error = failure.downcast_ref::<DomainError>().unwrap();
         assert!(!error.retryable);
         assert_eq!(store.is_current(&principal.identity.owner_key, 1), !renamed);
@@ -632,7 +634,7 @@ async fn write_failure_preserves_the_correct_authority() {
             assert_eq!(*changes.borrow(), [AuthChange::StorageUnavailable]);
             assert_eq!(store.snapshot().await.err().unwrap().code, error.code);
             let original = f.service.login(&login(), &f.cancel).await.unwrap_err();
-            assert_eq!(code(&*original), error.code);
+            assert_eq!(code(original), error.code);
         } else {
             assert_eq!(error.code, ErrorCode::AUTH_SAVE_FAILED);
             assert!(changes.borrow().is_empty());
@@ -658,7 +660,7 @@ async fn pre_writer_failures_retain_the_previous_snapshot() {
 
     let failure = f.rename(&principal, &f.cancel).await.unwrap_err();
 
-    assert_eq!(code(&*failure), ErrorCode::AUTH_SAVE_FAILED);
+    assert_eq!(code(failure), ErrorCode::AUTH_SAVE_FAILED);
     assert!(Rc::ptr_eq(&previous, &store.snapshot().await.unwrap()));
 }
 
@@ -678,7 +680,7 @@ async fn logout_during_password_verification_prevents_a_credential_commit() {
         revoked.unwrap();
     };
     let (rename, ()) = tokio::join!(f.rename(&first, &f.cancel), logout);
-    assert_eq!(code(&*rename.unwrap_err()), ErrorCode::AUTH_SESSION_INVALID);
+    assert_eq!(code(rename.unwrap_err()), ErrorCode::AUTH_SESSION_INVALID);
     assert!(f.service.store.is_current(&first.identity.owner_key, 1));
 }
 
@@ -730,6 +732,7 @@ async fn concurrent_registration_produces_one_account_and_one_conflict() {
         _ => panic!("one registration must win"),
     };
     assert_eq!(result.user.id, "owner-before");
+    let error: Box<dyn Error> = error.into();
     let error = error.downcast::<DomainError>().unwrap();
     assert_eq!(error.status, 409);
     assert_eq!(error.message, "Account already configured");

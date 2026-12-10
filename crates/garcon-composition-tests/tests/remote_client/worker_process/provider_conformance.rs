@@ -1,5 +1,3 @@
-//! Tests that every shipped integration conforms in both dial directions.
-
 use std::{path::Path, rc::Rc};
 
 use garcon_base::executor_connection_url::{create_executor_secret, executor_connection_url};
@@ -45,7 +43,6 @@ async fn dial_controller(root: &Path) -> (Child, Rc<WebSocketLink>) {
     (child.spawn().unwrap(), link)
 }
 
-/// What a decoded integration manifest reports for one integration.
 #[derive(Debug, PartialEq)]
 struct Reported {
     id: String,
@@ -54,8 +51,6 @@ struct Reported {
     generation: Option<AgentGenerationModel>,
 }
 
-/// The shipped roster in registration order, written out so that a facet the
-/// codec drops in both dial directions still fails.
 fn expected_roster() -> Vec<Reported> {
     let generation = |priority: f64, model: &str| {
         Some(AgentGenerationModel {

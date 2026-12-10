@@ -60,7 +60,6 @@ export const BUNDLED_FONT_FAMILIES = {
 	'ibm-plex-mono': '"IBM Plex Mono"',
 	'source-code-pro': '"Source Code Pro"',
 	arimo: '"Arimo"',
-	// Avoids intercepting platform Roboto in the system UI fallback stack.
 	roboto: '"Garcon Roboto"',
 } as const;
 export type BundledFont = keyof typeof BUNDLED_FONT_FAMILIES;
@@ -89,7 +88,6 @@ async function loadFaces(family: string): Promise<boolean> {
 	let timeout: ReturnType<typeof setTimeout> | undefined;
 	try {
 		return await Promise.race([
-			// Loads real bold/italic faces before canvas terminals cache fallback glyphs.
 			Promise.all(
 				['400', '700', 'italic 400', 'italic 700'].map((style) =>
 					document.fonts.load(`${style} 16px ${family}`),

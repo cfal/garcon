@@ -1,6 +1,3 @@
-//! The test-seam table: `cfg` attributes that change a shipping crate's
-//! production code for tests. The table may only fall.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use syn::visit::Visit;
@@ -10,19 +7,8 @@ use super::panic_sites::{
     crate_panic_sites, expr_attrs, item_attrs, shipping_crate_roots, test_code,
 };
 
-/// The kinds of seam the table counts, in its column order. An attribute that
-/// names the test-support feature counts as `test-support`; otherwise one that
-/// negates `test` counts as `cfg(not(test))`, and one that names it as
-/// `cfg(test)`.
 const TEST_SEAM_KINDS: [&str; 3] = ["cfg(test)", "cfg(not(test))", "test-support"];
 
-/// Seam attributes in each shipping crate's production code, in the order of
-/// `TEST_SEAM_KINDS`: `cfg` and `cfg_attr` attributes on files, items, impl,
-/// trait and foreign members, generic parameters, fields, enum variants,
-/// parameters, patterns, statements, expressions, match arms, and inside macro
-/// bodies. Test modules are not counted, and nothing inside test-only code is.
-/// The table only falls: a new seam is refused, and the commit that removes one
-/// lowers it.
 const TEST_SEAMS: [(&str, [usize; 3]); 32] = [
     ("garcon-agent-amp", [0, 0, 0]),
     ("garcon-agent-antigravity", [0, 0, 0]),
@@ -37,32 +23,29 @@ const TEST_SEAMS: [(&str, [usize; 3]); 32] = [
     ("garcon-agent-pi", [0, 0, 0]),
     ("garcon-agent-shell", [8, 0, 0]),
     ("garcon-agents-common", [2, 0, 5]),
-    ("garcon-base", [1, 0, 6]),
-    ("garcon-chats", [2, 0, 0]),
+    ("garcon-base", [1, 0, 4]),
+    ("garcon-chats", [0, 0, 0]),
     ("garcon-cli", [0, 0, 0]),
     ("garcon-contract", [1, 0, 0]),
-    ("garcon-controller", [101, 6, 7]),
-    ("garcon-execution", [2, 0, 1]),
+    ("garcon-controller", [78, 4, 6]),
+    ("garcon-execution", [0, 0, 1]),
     ("garcon-executor", [8, 0, 3]),
-    ("garcon-http", [15, 0, 7]),
+    ("garcon-http", [13, 0, 7]),
     ("garcon-interface", [0, 0, 1]),
     ("garcon-ipc", [2, 0, 0]),
     ("garcon-js", [0, 0, 0]),
-    ("garcon-ledger", [28, 1, 84]),
+    ("garcon-ledger", [15, 1, 74]),
     ("garcon-link", [7, 0, 28]),
     ("garcon-outbound", [0, 0, 0]),
-    ("garcon-remote-client", [1, 0, 19]),
+    ("garcon-remote-client", [0, 0, 19]),
     ("garcon-runtime", [42, 0, 8]),
     ("garcon-search", [3, 0, 0]),
     ("garcon-stores", [3, 0, 25]),
     ("garcon-tls", [0, 0, 0]),
 ];
 
-/// Counts of each kind in `TEST_SEAM_KINDS`.
 type TestSeamCounts = [usize; 3];
 
-/// The seam kind of a `cfg` predicate, or `None` when it names neither `test`
-/// nor the test-support feature.
 fn seam_kind(predicate: &syn::Meta) -> Option<usize> {
     #[derive(Default)]
     struct Named {
@@ -113,11 +96,6 @@ fn seam_kind(predicate: &syn::Meta) -> Option<usize> {
     }
 }
 
-/// The seam kind of an attribute: a `cfg` whose predicate names `test` or the
-/// test-support feature, or a `cfg_attr` that applies such a `cfg`, or that
-/// under such a condition applies a `cfg`, a `path`, or another `cfg_attr`.
-/// A `cfg_attr` that only derives or documents under a test condition is not a
-/// seam.
 fn attribute_seam(meta: &syn::Meta) -> Option<usize> {
     let syn::Meta::List(list) = meta else {
         return None;
@@ -161,20 +139,16 @@ fn pat_attrs(pat: &syn::Pat) -> &[syn::Attribute] {
         syn::Pat::Tuple(pat) => &pat.attrs,
         syn::Pat::TupleStruct(pat) => &pat.attrs,
         syn::Pat::Wild(pat) => &pat.attrs,
-        // A typed pattern's attributes are counted by `visit_pat_type`.
         _ => &[],
     }
 }
 
-/// The seams in one source file.
 #[derive(Default)]
 struct TestSeamScan {
     counts: TestSeamCounts,
 }
 
 impl TestSeamScan {
-    /// Counts the seams among `attrs` and returns whether they compile what
-    /// they annotate only for tests, which the scan then does not enter.
     fn seams(&mut self, attrs: &[syn::Attribute]) -> bool {
         for kind in attrs.iter().filter_map(|attr| attribute_seam(&attr.meta)) {
             self.counts[kind] += 1;
@@ -182,8 +156,6 @@ impl TestSeamScan {
         test_code(attrs)
     }
 
-    /// Macro bodies are not parsed, so their outer and inner attributes are
-    /// matched in the tokens instead, at any depth.
     fn scan_macro_tokens(&mut self, tokens: proc_macro2::TokenStream) {
         use proc_macro2::{Delimiter, TokenTree};
         let tokens: Vec<TokenTree> = tokens.into_iter().collect();
@@ -210,7 +182,6 @@ impl TestSeamScan {
 }
 
 impl<'ast> Visit<'ast> for TestSeamScan {
-    // A test module is not a seam; the scan only skips it.
     fn visit_file(&mut self, file: &'ast syn::File) {
         if !test_code(&file.attrs) {
             self.seams(&file.attrs);
@@ -296,21 +267,18 @@ impl<'ast> Visit<'ast> for TestSeamScan {
         }
     }
 
-    // A typed function or closure parameter.
     fn visit_pat_type(&mut self, parameter: &'ast syn::PatType) {
         if !self.seams(&parameter.attrs) {
             syn::visit::visit_pat_type(self, parameter);
         }
     }
 
-    // An untyped closure parameter, or a pattern inside another.
     fn visit_pat(&mut self, pat: &'ast syn::Pat) {
         if !self.seams(pat_attrs(pat)) {
             syn::visit::visit_pat(self, pat);
         }
     }
 
-    // A field of a destructuring pattern.
     fn visit_field_pat(&mut self, field: &'ast syn::FieldPat) {
         if !self.seams(&field.attrs) {
             syn::visit::visit_field_pat(self, field);
@@ -514,7 +482,6 @@ fn the_test_seam_scanner_counts_attributes_inside_production_code() {
         ),
         [1, 0, 1]
     );
-    // A seam's own contents are not counted again; a production branch's are.
     assert_eq!(
         counts(
             "fn f() {

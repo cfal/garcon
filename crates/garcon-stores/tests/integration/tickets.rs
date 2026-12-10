@@ -94,7 +94,8 @@ fn write(service: &TicketService, number: u64, payload: Value) -> TicketWriteRes
         .unwrap()
 }
 
-fn code(error: Box<dyn std::error::Error>) -> ErrorCode {
+fn code(error: impl Into<Box<dyn std::error::Error>>) -> ErrorCode {
+    let error: Box<dyn std::error::Error> = error.into();
     error
         .downcast_ref::<TicketDomainError>()
         .unwrap()
@@ -121,7 +122,9 @@ async fn queued_writes_return_their_own_receipts_and_publish_in_commit_order() {
                     before_commit: Some(Box::new(move || {
                         if let Some(entered) = entered.take() {
                             entered.send(()).unwrap();
-                            released.recv_timeout(bound)?;
+                            released
+                                .recv_timeout(bound)
+                                .map_err(Box::<dyn std::error::Error>::from)?;
                         }
                         Ok(())
                     })),
@@ -1168,7 +1171,7 @@ fn does_not_alter_the_journal_or_contents_of_an_unrecognized_sqlite_database_at_
 fn replace_with_unrelated_database(
     path: &Path,
     moved: &Path,
-) -> std::result::Result<(), Box<dyn std::error::Error>> {
+) -> garcon_stores::error::StoreResult<()> {
     fs::rename(path, moved)?;
     Connection::open(path)?.execute_batch(
         "CREATE TABLE unrelated(value TEXT); INSERT INTO unrelated VALUES ('Synthetic replacement');",
@@ -1315,7 +1318,6 @@ fn reopen_preserves_immutable_identity_and_creates_or_repairs_private_file_modes
     assert_eq!(ticket_file_modes(root.path()), [0o600; 3]);
 }
 
-// A umask belongs to the process, so the permissive one is set in a child that runs this test.
 #[cfg(unix)]
 #[test]
 fn permissive_umask_child() {
@@ -1466,8 +1468,6 @@ fn current(tickets: &TicketService, id: &str) -> Ticket<Option<String>> {
         .ticket
 }
 
-// A chain of the given length and a separate ticket that has one child.
-// Request identities start at `first`; the next unused one is returned last.
 fn chain_and_subtree(
     tickets: &TicketService,
     length: u64,
@@ -1587,7 +1587,6 @@ fn combined_link_cap_includes_related_and_incoming_blocking_edges() {
     assert_eq!(current(&tickets, &extra.id).revision, 1);
 }
 
-// Rewrites every stored "G-<number>" reference to the legacy "ISS-<number>" spelling.
 fn edit_stored_payloads(root: &Path, columns: &[(&str, &str)], edit: impl Fn(&str) -> String) {
     let store = TicketStore::open(root, TicketStoreOptions::default()).unwrap();
     store

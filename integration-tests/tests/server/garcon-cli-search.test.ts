@@ -147,8 +147,10 @@ describe('garcon-cli chat research', () => {
       expect(nul.results.map((hit) => hit.chatId)).toEqual([chatIds[8]!]);
       for (const query of ['#731\ud800', '#731\udc00']) {
         const malformedUnicode = await fixture.client.timedSearchChats({ query, chatIds });
-        expect(malformedUnicode.status).toBe(200);
-        expect(malformedUnicode.body.results).toEqual([]);
+        expect(malformedUnicode.status).toBe(400);
+        expect(malformedUnicode.body).toMatchObject({
+          error: 'Request body is not well-formed Unicode.', errorCode: 'VALIDATION_FAILED',
+        });
       }
       const lexicalBound = await fixture.client.timedSearchChats({
         query: '', textTokens: Array(8).fill('\u754c'.repeat(1_024)),

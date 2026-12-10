@@ -1,12 +1,11 @@
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_cli::{
-    args::{CliInput, Command, ParsedCommand, parse_cli_args},
-    chat_metadata::ChatMetadataCommand,
-    chat_permission::PermissionDecision,
-    consultation::ConsultationOptions,
+    args::{CliInput, Command, ParsedCommand, parse_cli_args, parse_options::ParseOptionError},
+    commands::{
+        chat_metadata::ChatMetadataCommand, chat_permission::PermissionDecision,
+        consultation::ConsultationOptions, transcript_search::TranscriptSearchAction,
+    },
     errors::CliError,
-    parse_options::ParseOptionError,
-    transcript_search::TranscriptSearchAction,
 };
 use garcon_contract::{
     chat_id::{InvalidChatIdError, InvalidChatIdValue},
@@ -20,7 +19,6 @@ use serde_json::{Map, Value, json};
 #[test]
 #[cfg_attr(windows, ignore = "The recordings use POSIX paths and HOME selection")]
 fn cli_arguments_match_the_original() {
-    // The recorded empty HOME falls back to the process home in both implementations.
     const HOME: &str = "/synthetic/home";
     if std::env::var("HOME").as_deref() != Ok(HOME) {
         let output = std::process::Command::new(std::env::current_exe().unwrap())

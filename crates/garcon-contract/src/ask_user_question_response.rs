@@ -1,9 +1,3 @@
-//! Structured replies to a pending user question.
-//!
-//! The JSON boundary replaces an unpaired surrogate with U+FFFD. Bun
-//! rejects `{"questionId":"q","selectedOptionIds":[],"text":"\uD800"}`
-//! as an answer; the port accepts the projected text.
-
 use std::collections::{HashMap, HashSet};
 
 use garcon_js::{json::Opaque, trim};
@@ -24,10 +18,10 @@ pub struct AskUserQuestionAnswerPayload {
 
 pub const ASK_USER_QUESTION_MAX_ANSWERS: usize = 100;
 pub const ASK_USER_QUESTION_MAX_SELECTED_OPTIONS: usize = 100;
-pub const ASK_USER_QUESTION_ID_MAX_BYTES: usize = 1_024;
-pub const ASK_USER_QUESTION_REASON_MAX_BYTES: usize = 4_096;
+pub(crate) const ASK_USER_QUESTION_ID_MAX_BYTES: usize = 1_024;
+pub(crate) const ASK_USER_QUESTION_REASON_MAX_BYTES: usize = 4_096;
 pub const ASK_USER_QUESTION_TEXT_MAX_BYTES: usize = 16 * 1_024;
-pub const ASK_USER_QUESTION_RESPONSE_MAX_BYTES: usize = 64 * 1_024;
+pub(crate) const ASK_USER_QUESTION_RESPONSE_MAX_BYTES: usize = 64 * 1_024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AskUserQuestionDecisionResponse {

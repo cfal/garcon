@@ -7,7 +7,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -29,7 +29,6 @@ use crate::connection_setup::{OpenObserver, ShippingObserver};
 const CHAT: &str = "synthetic-chat";
 const WAIT: Duration = Duration::from_secs(10);
 const STILL: Duration = Duration::from_millis(300);
-// Held well past the slow-open report threshold.
 const HELD_PRAGMA: Duration = Duration::from_millis(750);
 
 type Report = Arc<dyn Fn(&str) + Send + Sync>;
@@ -39,8 +38,6 @@ pub(super) struct Probes {
     gates: Mutex<HashMap<String, Gate>>,
     report: Mutex<Option<Report>>,
     submitted: AtomicUsize,
-    close_panic: AtomicBool,
-    close_hold: Mutex<Option<Gate>>,
 }
 
 pub(super) struct OpenProbes {
@@ -70,19 +67,9 @@ impl Probes {
     pub(super) fn submitted(&self) {
         self.submitted.fetch_add(1, Ordering::SeqCst);
     }
-
-    pub(super) fn take_close_panic(&self) -> bool {
-        self.close_panic.swap(false, Ordering::SeqCst)
-    }
-
-    pub(super) fn take_close_hold(&self) -> Option<Gate> {
-        self.close_hold.lock().unwrap().take()
-    }
 }
 
 impl OpenObserver for OpenProbes {
-    // Each probe runs before the shipping hook, so tests of this crate and the
-    // controller's see the same storage gate instrumentation.
     fn around_journal_mode(
         &mut self,
         db: &rusqlite::Connection,
@@ -114,8 +101,6 @@ impl Gate {
         (gate, Hold { entered, release })
     }
 
-    // A dropped `Hold` releases the gate, so a failing test never strands
-    // a blocking thread.
     pub(super) fn hold(self) {
         let _ = self.entered.send(());
         if let Some(release) = self.release {
@@ -150,7 +135,6 @@ impl LedgerOpener {
         hold
     }
 
-    // Signals when the next open reaches its journal-mode pragma, without holding it.
     fn observe_next_open(&self, chat_id: &str) -> oneshot::Receiver<()> {
         let (entered_tx, entered) = oneshot::channel();
         self.install_gate(
@@ -183,31 +167,19 @@ impl LedgerOpener {
         self.probes.submitted.load(Ordering::SeqCst)
     }
 
-    pub(crate) fn panic_in_next_close(&self) {
-        self.probes.close_panic.store(true, Ordering::SeqCst);
+    pub(crate) fn panic_in_next_close(&self) -> test_fault::Gate {
+        test_fault::panic(fault_points::CLOSE, &self.root_directory)
     }
 
-    // Holds the next close a drain retries, before SQLite is called.
-    fn hold_next_close(&self) -> Hold {
-        let (gate, hold) = Gate::held(false);
-        assert!(
-            self.probes
-                .close_hold
-                .lock()
-                .unwrap()
-                .replace(gate)
-                .is_none()
-        );
-        hold
+    fn hold_next_close(&self) -> test_fault::Gate {
+        test_fault::hold(fault_points::SHUTDOWN_CLOSE, &self.root_directory)
     }
 }
 
-/// Stands in for the store: records every outcome and keeps installed entries.
 #[derive(Default)]
 struct Installer {
     unwanted: Cell<bool>,
     stale: Cell<bool>,
-    // Leaves a statement unfinalized on each stale entry, so SQLite refuses its close.
     block_stale_close: Cell<bool>,
     blocking_statement: Cell<Option<Statement>>,
     open_failures: RefCell<Vec<OpenFailure>>,
@@ -265,8 +237,6 @@ impl OpenInstaller for Installer {
     }
 }
 
-/// A raw statement left unfinalized, which makes SQLite refuse to close its
-/// connection until it is finalized.
 struct Statement(*mut rusqlite::ffi::sqlite3_stmt);
 
 impl Statement {
@@ -287,7 +257,6 @@ impl Statement {
         Self(statement)
     }
 
-    /// Finalizes the statement. Its connection must still be open.
     fn finalize(self) {
         // SAFETY: the statement was prepared above and is finalized once.
         unsafe { rusqlite::ffi::sqlite3_finalize(self.0) };
@@ -311,7 +280,6 @@ impl Installer {
     }
 }
 
-/// Closes `entry` through the opener and requires SQLite to release it.
 async fn close_entry(opener: &Rc<LedgerOpener>, entry: ConnectionEntry) {
     let chat_id = entry.chat_id.clone();
     let outcome = timeout(WAIT, opener.close_off_loop(key(&chat_id), entry).outcome())
@@ -347,10 +315,6 @@ fn on_both_runtimes<F: Future<Output = ()>>(case: impl Fn() -> F) {
     }
 }
 
-/// The process-wide storage gate recorder, whose loop counters observe SQLite
-/// opens, closes and handle destruction on a thread marked as the loop. The
-/// counters are shared by the whole process, so a test that drives lifecycle
-/// work on a marked loop of its own runs in a child process.
 #[cfg(feature = "test-support")]
 fn storage_gate() -> &'static crate::storage_gate::Recorder {
     crate::storage_gate::Recorder::shared()
@@ -401,7 +365,6 @@ async fn drain_clean(opener: &LedgerOpener) {
     assert!(matches!(outcome, DrainOutcome::Clean), "{outcome:?}");
 }
 
-/// Drains again, as a retried shutdown does, and requires the same report.
 async fn assert_drains_retained_again(opener: &LedgerOpener, first: &[RetainedConnection]) {
     let again = timeout(WAIT, opener.drain()).await.unwrap();
     let DrainOutcome::Retained(retained) = &again else {
@@ -418,7 +381,6 @@ fn ledger_path(root: &Path, chat_id: &str) -> PathBuf {
     root.join(chat_id).join("ledger.sqlite")
 }
 
-/// Reports whether this process holds a file in the chat's directory open.
 #[cfg(target_os = "linux")]
 fn holds_files_open(root: &Path, chat_id: &str) -> bool {
     let directory = fs::canonicalize(root.join(chat_id)).unwrap();
@@ -427,7 +389,6 @@ fn holds_files_open(root: &Path, chat_id: &str) -> bool {
     })
 }
 
-/// Fails if this process still holds a file in the chat's directory open.
 fn assert_physically_closed(root: &Path, chat_id: &str) {
     let directory = root.join(chat_id);
     #[cfg(target_os = "linux")]
@@ -443,7 +404,6 @@ fn assert_physically_closed(root: &Path, chat_id: &str) {
             }
         }
     }
-    // Windows refuses to rename a directory while a file in it is open.
     let moved = root.join(format!("{chat_id}-closed"));
     fs::rename(&directory, &moved).unwrap();
     fs::rename(&moved, &directory).unwrap();
@@ -475,7 +435,6 @@ fn staging_views(root: &Path, chat_id: &str) -> Vec<String> {
         .unwrap()
 }
 
-/// Creates the chat's ledger and closes it again.
 async fn create_ledger(opener: &Rc<LedgerOpener>, chat_id: &str) {
     let installer = Rc::new(Installer::default());
     let flight = start(opener, chat_id, OpenMode::AcquireOrCreate, &installer);
@@ -627,7 +586,6 @@ fn a_transient_stat_failure_is_a_typed_probe_failure_that_creates_nothing() {
         let root = tempfile::tempdir().unwrap();
         let opener = opener(&root);
         let installer = Rc::new(Installer::default());
-        // A file where the chat's directory belongs makes the stat fail.
         fs::write(root.path().join(CHAT), b"not a directory").unwrap();
         let probe = start(&opener, CHAT, OpenMode::ProbeExisting, &installer);
         let result = settle(&probe).await;
@@ -636,7 +594,6 @@ fn a_transient_stat_failure_is_a_typed_probe_failure_that_creates_nothing() {
             matches!(&result, FlightResult::ProbeFailed(failure) if failure.kind() == io::ErrorKind::NotADirectory),
             "{result:?}"
         );
-        // Windows reports a file in the path as a missing path.
         #[cfg(not(unix))]
         assert!(
             matches!(
@@ -782,7 +739,6 @@ fn sealing_refuses_new_opens_and_drain_waits_for_admitted_ones() {
         assert!(poll!(&mut drain).is_pending());
         sleep(STILL).await;
         assert!(poll!(&mut drain).is_pending());
-        // The admitted open still reaches the installer, whose entry the store closes.
         let completed = installer.completed.notified();
         hold.release();
         timeout(WAIT, completed).await.unwrap();
@@ -841,13 +797,11 @@ fn a_stale_entry_sqlite_refuses_to_close_stays_in_custody_with_its_key_fenced() 
         let FlightResult::StaleCloseFailed(failure) = settle(&flight).await else {
             panic!("expected a failed stale close");
         };
-        // The store slot learns the typed failure and keeps the key fenced.
         let reported = installer.close_failures.borrow().clone();
         assert!(matches!(reported.as_slice(), [one] if one.is_same_failure(&failure)));
         assert!(opener.holds_failed_close(&key(CHAT)));
         #[cfg(target_os = "linux")]
         assert!(holds_files_open(root.path(), CHAT));
-        // No incarnation of the chat may open a second connection beside it.
         let later = LedgerKey {
             epoch: 2,
             incarnation: ChatIncarnation::new("synthetic-incarnation-later"),
@@ -922,7 +876,6 @@ fn drain_reports_a_held_entry_sqlite_still_refuses_to_close() {
             Some("SQLITE_BUSY")
         );
         assert!(!opener.holds_failed_close(&key(CHAT)));
-        // The handle is left open rather than dropped.
         #[cfg(target_os = "linux")]
         assert!(holds_files_open(root.path(), CHAT));
         assert_drains_retained_again(&opener, &retained).await;
@@ -937,7 +890,7 @@ fn drain_reports_a_lost_close_as_unknown() {
         let installer = Rc::new(Installer::default());
         let flight = start(&opener, CHAT, OpenMode::AcquireOrCreate, &installer);
         assert!(matches!(settle(&flight).await, FlightResult::Installed));
-        opener.panic_in_next_close();
+        let _close_panic = opener.panic_in_next_close();
         let outcome = timeout(
             WAIT,
             opener
@@ -1001,8 +954,6 @@ fn cancelling_a_drain_mid_retry_keeps_the_entries_it_has_not_reached_in_custody(
             }
         }
         drop(drain);
-        // The entry under retry is out of reach; the one not yet retried
-        // stays in custody rather than being dropped with the drain.
         let (retried, kept) = if opener.holds_failed_close(&key(CHAT)) {
             (OTHER, CHAT)
         } else {
@@ -1055,7 +1006,6 @@ fn dropping_an_undrained_opener_leaks_its_held_handles() {
         .await
         .unwrap();
         assert!(opener.holds_failed_close(&key(CHAT)));
-        // SQLite would now accept a close, so only a leak keeps the files open.
         statement.finalize();
         assert_eq!(Rc::strong_count(&opener), 1);
         drop(opener);
@@ -1088,7 +1038,6 @@ fn a_close_progresses_while_every_open_permit_is_held() {
             hold.entered().await;
             holds.push(hold);
         }
-        // Every open permit is now held by an open inside SQLite.
         close_entry(&opener, entry).await;
         assert_physically_closed(root.path(), CHAT);
 
@@ -1266,7 +1215,7 @@ fn physical_close_only_plant_leaves_passive_off_loop() {
             }.unwrap();
             let (request, available) = oneshot::channel();
             let (ack, reply) = mpsc::sync_channel(1);
-            let released = Arc::new(AtomicBool::new(false));
+            let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let release_stamp = released.clone();
             let probe = tokio::spawn(async move {
                 available.await.unwrap();
@@ -1371,7 +1320,6 @@ fn a_refused_close_delivered_to_a_dropped_flight_stays_in_custody() {
         let entry = installer.take_entry();
         let _unfinalized = Statement::prepare(&entry.db);
         let close = opener.close_off_loop(key(CHAT), entry);
-        // The refusal is buffered in the flight once its close task has ended.
         timeout(WAIT, async {
             while !opener.work.is_empty() {
                 sleep(Duration::from_millis(5)).await;
@@ -1380,8 +1328,6 @@ fn a_refused_close_delivered_to_a_dropped_flight_stays_in_custody() {
         .await
         .unwrap();
         assert!(!opener.holds_failed_close(&key(CHAT)));
-        // The drop reclaims the buffered refusal instead of destroying the
-        // handle here, on the loop.
         drop(close);
         #[cfg(feature = "test-support")]
         assert_eq!(loop_lifecycle(storage_gate().loop_io()), before);
@@ -1397,7 +1343,6 @@ fn a_refused_close_delivered_to_a_dropped_flight_stays_in_custody() {
         };
         assert_eq!(connection.key, key(CHAT));
         assert_eq!(connection.handle, RetainedHandle::LeftOpen);
-        // No open, close or handle destruction ran on the loop.
         #[cfg(feature = "test-support")]
         assert_eq!(loop_lifecycle(storage_gate().loop_io()), before);
     });
@@ -1427,7 +1372,6 @@ fn a_held_wal_pragma_is_reported_once_and_does_not_hold_another_chat() {
         let installer = Rc::new(Installer::default());
         let entered = opener.observe_next_open(CHAT);
         let held = start(&opener, CHAT, OpenMode::ProbeExisting, &installer);
-        // The held open is at its journal-mode pragma, which the exclusive lock blocks.
         timeout(WAIT, entered).await.unwrap().unwrap();
         let parked = Instant::now();
         let other = start(
@@ -1444,10 +1388,6 @@ fn a_held_wal_pragma_is_reported_once_and_does_not_hold_another_chat() {
         holder.close().unwrap();
         assert!(matches!(settle(&held).await, FlightResult::Installed));
 
-        // An unheld open can be slow enough to report on its own, so only the
-        // held open's report is identified: the hook fires inside its
-        // journal-mode phase, which therefore spans the hold, and no open
-        // finished within the hold can.
         let lines = lines.lock().unwrap().clone();
         let phase =
             |phases: &serde_json::Map<String, Value>, name: &str| phases[name].as_f64().unwrap();

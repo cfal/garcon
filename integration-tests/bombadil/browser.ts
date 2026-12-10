@@ -90,7 +90,6 @@ export function bootstrap(config: BrowserConfig): void {
       super(url, protocols);
       const parsed = new URL(url, location.href);
       if (parsed.host !== location.host) return;
-      // The SPA retires its previous socket before creating a replacement.
       currentSocket = this;
       observation.documentWsOpen = false;
       persist();

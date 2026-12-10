@@ -4,7 +4,6 @@ use super::{
     ClaudeAgentIntegration, ClaudeExitUnconfirmed, UnconfirmedProcessExit, combine_login_exit,
 };
 use futures::TryStreamExt;
-use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_contract::chat_types::ChatMessage;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
@@ -16,6 +15,7 @@ use garcon_interface::{
     testing::{AgentIntegrationConformanceOptions, run_agent_integration_conformance},
     transcript::{AgentChatReference, AgentNativeSessionRef, AgentTranscriptSourceLocation},
 };
+use garcon_test_doubles::conformance_host;
 use indexmap::IndexMap;
 use serde_json::json;
 use tokio::{fs, task::LocalSet};
@@ -109,7 +109,7 @@ async fn read_history(
 }
 
 #[tokio::test]
-async fn lazy_native_history_resolves_a_stale_path_and_keeps_strict_and_legacy_errors_distinct() {
+async fn lazy_native_history_resolves_a_stale_path_and_reports_strict_errors() {
     let root = tempfile::tempdir().unwrap();
     let environment = Rc::new(Environment {
         values: IndexMap::from([(
@@ -142,8 +142,6 @@ async fn lazy_native_history_resolves_a_stale_path_and_keeps_strict_and_legacy_e
     };
     assert!(environment.reads.borrow().is_empty());
     let native = integration.native_history_import.as_deref().unwrap();
-    let legacy = integration.legacy_history_import.as_deref().unwrap();
-    assert!(read_history(legacy, chat.clone()).await.unwrap().is_empty());
     let error = read_history(native, chat.clone()).await.unwrap_err();
     let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
     assert_eq!(
@@ -183,12 +181,8 @@ async fn lazy_native_history_resolves_a_stale_path_and_keeps_strict_and_legacy_e
         .unwrap();
     fs::write(&recorded, r#"{"type":"user","sessionId":"synthetic-session","uuid":"synthetic-user","message":{"role":"user","content":"synthetic history"}}"#).await.unwrap();
 
-    for importer in [legacy, native] {
-        let rows = read_history(importer, chat.clone()).await.unwrap();
-        assert!(
-            matches!(&rows[..], [ChatMessage::User(user)] if user.content == "synthetic history")
-        );
-    }
+    let rows = read_history(native, chat.clone()).await.unwrap();
+    assert!(matches!(&rows[..], [ChatMessage::User(user)] if user.content == "synthetic history"));
     let outcome = forking.fork(fork_request, None).await.unwrap();
     let AgentNativeForkOutcome::Materialized { session } = outcome else {
         panic!("expected a materialized native fork");
@@ -234,15 +228,13 @@ async fn lazy_native_history_resolves_a_stale_path_and_keeps_strict_and_legacy_e
         }),
     );
     fs::write(&recorded, r#"{"type":"user","sessionId":"synthetic-session","message":{"role":"user","content":[{"type":"text"}]}}"#).await.unwrap();
-    for importer in [legacy, native] {
-        assert_eq!(
-            read_history(importer, chat.clone())
-                .await
-                .unwrap_err()
-                .to_string(),
-            "Claude transcript record 1 has an invalid message part",
-        );
-    }
+    assert_eq!(
+        read_history(native, chat.clone())
+            .await
+            .unwrap_err()
+            .to_string(),
+        "Claude transcript record 1 has an invalid message part",
+    );
 }
 
 #[tokio::test]
@@ -576,7 +568,6 @@ printf ' synthetic answer \n'
     }).await;
 }
 
-// Runs in a process of its own because it replaces the temporary directory.
 #[cfg(target_os = "linux")]
 #[test]
 fn cancelled_single_query_does_not_create_a_working_directory() {
@@ -600,7 +591,6 @@ fn cancelled_single_query_does_not_create_a_working_directory() {
         let root = tempfile::tempdir().unwrap();
         let tmp = root.path().join("tmp");
         fs::create_dir(&tmp).unwrap();
-        // module_path!() starts with the crate name, which test names omit.
         let (_, module) = module_path!().split_once("::").unwrap();
         let test = format!("{module}::cancelled_single_query_does_not_create_a_working_directory");
         let output = Command::new(std::env::current_exe().unwrap())
@@ -623,7 +613,6 @@ fn cancelled_single_query_does_not_create_a_working_directory() {
         return;
     };
 
-    // Observes creation even if the cancelled operation has already cleaned up.
     // SAFETY: inotify_init1 takes only flags.
     let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
     assert!(fd >= 0, "{}", io::Error::last_os_error());

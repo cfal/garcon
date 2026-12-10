@@ -11,12 +11,10 @@ use garcon_base::{
 use garcon_contract::{
     chat_message_coercion::ChatContentMode,
     chat_row_contracts::{parse_chat_row_content, parse_chat_row_title},
+    js_safe_u64::JsSafeU64,
     preambles::PendingPreambleBoundary,
 };
-use garcon_js::{
-    clock::{Clock, SystemClock, to_iso_string},
-    is_safe_integer,
-};
+use garcon_js::clock::{Clock, SystemClock, to_iso_string};
 use indexmap::IndexMap;
 use rusqlite::params;
 
@@ -48,8 +46,6 @@ use crate::{
 };
 
 mod activity;
-#[cfg(feature = "test-support")]
-pub use activity::ActivityReadFault;
 mod anchors;
 mod bulk;
 mod cleanup;
@@ -127,7 +123,6 @@ impl TranscriptLedgerStore {
         (self.create_view_id)()
     }
 
-    /// Constructs a store whose writers are opened, retired and closed by managed residency.
     pub fn new_managed(
         root_directory: &str,
         options: TranscriptLedgerStoreOptions,
@@ -136,7 +131,7 @@ impl TranscriptLedgerStore {
         let cache_size = options
             .connection_cache_size
             .unwrap_or(DEFAULT_CONNECTION_CACHE_SIZE);
-        if cache_size < 1 || !is_safe_integer(cache_size as f64) {
+        if cache_size < 1 || JsSafeU64::new(cache_size as u64).is_none() {
             return Err(type_error(
                 "Ledger connection cache size must be a positive integer",
             ));
@@ -271,7 +266,6 @@ impl TranscriptLedgerStore {
             let encoded = encode_drafts(&prepared.drafts)?;
             let first_ordinal = entry.next_ordinal;
             let committed_rows = materialize_rows(request.view_id, &encoded, first_ordinal)?;
-            // INFALLIBLE: preparing preambles always produces a final input draft.
             let input = committed_rows.last().expect("prepared input row").clone();
             let (prompt, scanned) = with_warm_writer_io(entry, || {
                 run_transaction(&entry.db, || {
@@ -494,7 +488,7 @@ impl TranscriptLedgerStore {
         before: Option<u64>,
     ) -> LedgerResult<TranscriptPage> {
         read_pages::validate_page_limit(limit)?;
-        if before.is_some_and(|value| value < 1 || !is_safe_integer(value as f64)) {
+        if before.is_some_and(|value| value < 1 || JsSafeU64::new(value).is_none()) {
             return Err(type_error(
                 "Transcript page cursor must be a positive integer",
             ));
@@ -513,8 +507,7 @@ impl TranscriptLedgerStore {
     ) -> LedgerResult<TranscriptView> {
         self.write(chat_id, |entry| {
             let mut current = assert_current(entry, view_id)?.clone();
-            if !is_safe_integer(content_start_ordinal as f64)
-                || content_start_ordinal < current.content_start_ordinal
+            if content_start_ordinal < current.content_start_ordinal
                 || content_start_ordinal > entry.next_ordinal
             {
                 return Err(type_error(
@@ -681,7 +674,7 @@ fn is_chat_directory_name(name: &str) -> bool {
 }
 
 pub(crate) fn validate_content_start_ordinal(value: u64, row_count: usize) -> LedgerResult<()> {
-    if !is_safe_integer(value as f64) || value < 1 || value > row_count as u64 + 1 {
+    if value < 1 || value > row_count as u64 + 1 {
         return Err(type_error(
             "Content-start ordinal must address the view or its append boundary",
         ));
@@ -713,7 +706,6 @@ fn append_notice(
     append()?;
     entry.next_ordinal += 1;
     entry.memory.resend.get_mut().record(view_id, &rows);
-    // INFALLIBLE: the notice append paths each pass one draft.
     Ok(rows.pop().expect("materialized notice"))
 }
 
@@ -829,7 +821,6 @@ mod close_tests {
                     let mut expected = Vec::new();
                     for (index, chat) in chats.iter().enumerate() {
                         if index == 2 {
-                            // Touching the first writer leaves the second least recently used.
                             let touched = store.with_installed_pin_for_test(&chats[0], |store| {
                                 store.current_view(&chats[0])
                             });
@@ -848,8 +839,6 @@ mod close_tests {
                         expected.push((rows, checkpoints, wal));
                     }
 
-                    // Three unpinned writers exceed the cache of two. The idle
-                    // trim retires exactly the least recently used one.
                     let candidate = store.idle_eviction_candidate().unwrap();
                     assert_eq!(candidate.chat_id(), chats[1]);
                     store.evict_if_idle(&candidate).await.unwrap();

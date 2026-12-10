@@ -1,5 +1,3 @@
-//! Project resolution rules shared by the routes.
-
 use garcon_base::{
     domain_error::DomainError,
     http_error::json_error,

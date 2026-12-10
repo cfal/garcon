@@ -11,7 +11,7 @@ use rusqlite::{
     Connection, ffi,
     hooks::{AuthAction, AuthContext, Authorization},
 };
-use tokio::{sync::oneshot, task::LocalSet, time::timeout};
+use tokio::{task::LocalSet, time::timeout};
 
 use super::*;
 use crate::{
@@ -141,7 +141,6 @@ async fn a_read_blocking_external_exclusive_lock_fences_both_directions() {
             let store = managed(root.path());
             let (_, a, view) = warm(&store, "a").await;
             let (_, b, other) = warm(&store, "b").await;
-            // WAL BEGIN EXCLUSIVE permits readers; rollback-journal EXCLUSIVE blocks them.
             let mode: String = store
                 .read("a", |entry| {
                     Ok(entry
@@ -273,7 +272,6 @@ async fn full_checkpoint_restoration_failure_fences_the_returned_writer() {
                 safe_fence_diagnostic(failure.as_ref()).cause_code,
                 "SQLITE_AUTH"
             );
-            // Snapshot and append both reject the fenced serving connection.
             assert!(matches!(
                 store.pin_installed(&key),
                 Err(error) if matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. }))
@@ -293,9 +291,7 @@ async fn a_pinned_wal_reader_gets_a_deduplicated_warning_and_one_recovery() {
             let store = managed(root.path());
             let (_, pin, view) = warm(&store, "a").await;
             let db = snapshot(root.path(), "a");
-            let initial_frames = checkpoint(&db_path(root.path(), "a"), None)
-                .unwrap()
-                .log_frames;
+            let initial_frames = checkpoint(&db_path(root.path(), "a")).unwrap().log_frames;
             store.configure_passive_checkpoints_for_test(1, usize::MAX, 1, i64::MAX);
             for _ in 0..8 {
                 store.append("a", &view, &[notice()]).unwrap();
@@ -337,27 +333,15 @@ async fn a_pinned_wal_reader_gets_a_deduplicated_warning_and_one_recovery() {
 }
 
 struct HeldClose {
-    entered: oneshot::Receiver<()>,
-    release: oneshot::Sender<()>,
-    closed: oneshot::Receiver<()>,
+    close: test_fault::Gate,
+    closed: test_fault::Gate,
 }
 
-fn hold_before_passive_close(store: &TranscriptLedgerStore) -> HeldClose {
-    let (enter, entered) = oneshot::channel();
-    let (release, wait) = oneshot::channel();
-    let (close, closed) = oneshot::channel();
-    store
-        .passive_checkpoints
-        .before_close
-        .replace(Some(BeforeClose {
-            entered: enter,
-            release: wait,
-            closed: close,
-        }));
+fn hold_before_passive_close(store: &TranscriptLedgerStore, chat: &str) -> HeldClose {
+    let path = store.ledger_directory_for_test(chat);
     HeldClose {
-        entered,
-        release,
-        closed,
+        close: test_fault::hold(fault_points::PASSIVE_CHECKPOINT_CLOSE, &path),
+        closed: test_fault::pass(fault_points::PASSIVE_CHECKPOINT_CLOSED, &path),
     }
 }
 
@@ -378,7 +362,7 @@ async fn retirement_joins_an_open_passive_handle_before_touching_the_writer() {
             let root = tempfile::tempdir().unwrap();
             let store = managed(root.path());
             let (key, pin, view) = warm(&store, "a").await;
-            let held = hold_before_passive_close(&store);
+            let mut held = hold_before_passive_close(&store, "a");
             store.configure_passive_checkpoints_for_test(1, usize::MAX, i64::MAX, i64::MAX);
             store.append("a", &view, &[notice()]).unwrap();
             let head = store.high_watermark("a").unwrap();
@@ -393,8 +377,7 @@ async fn retirement_joins_an_open_passive_handle_before_touching_the_writer() {
                 }))?;
                 Ok(())
             }).unwrap();
-            timeout(WAIT, held.entered).await.unwrap().unwrap();
-            // Admissions while the physical worker is held coalesce into one pending rerun.
+            timeout(WAIT, held.close.entered()).await.unwrap();
             store.append("a", &view, &[notice()]).unwrap();
             let head = if matches!(op, Retire::Full) { store.high_watermark("a").unwrap() } else { head };
             let job = store.passive_checkpoints.jobs.borrow().get(&key).unwrap().clone();
@@ -422,8 +405,8 @@ async fn retirement_joins_an_open_passive_handle_before_touching_the_writer() {
             assert!(!job.joined.is_cancelled(), "{op:?}: joined before physical close");
             assert!(!hit_writer.load(Ordering::Acquire), "{op:?}");
             assert!(root.path().join("a").is_dir(), "{op:?}");
-            held.release.send(()).unwrap();
-            timeout(WAIT, held.closed).await.unwrap().unwrap();
+            held.close.release();
+            timeout(WAIT, held.closed.entered()).await.unwrap();
             timeout(WAIT, pending).await.unwrap().unwrap();
             assert!(hit_writer.load(Ordering::Acquire), "{op:?}");
             assert!(job.joined.is_cancelled(), "{op:?}");
@@ -455,17 +438,16 @@ async fn warm_appends_share_wal_with_passive_and_activity_during_eviction() {
             let (_, pin, view) = warm(&store, "a").await;
             let (other, other_pin, _) = warm(&store, "b").await;
             drop(other_pin);
-            let held = hold_before_passive_close(&store);
+            let mut held = hold_before_passive_close(&store, "a");
             store.configure_passive_checkpoints_for_test(1, usize::MAX, i64::MAX, i64::MAX);
             store.append("a", &view, &[notice()]).unwrap();
-            timeout(WAIT, held.entered).await.unwrap().unwrap();
+            timeout(WAIT, held.close.entered()).await.unwrap();
             let writes = async {
                 for _ in 0..16 {
                     assert_eq!(store.append("a", &view, &[notice()]).unwrap().len(), 1);
                     tokio::task::yield_now().await;
                 }
-                // The rerun and subsequent checkpoints race with the remaining appends.
-                held.release.send(()).unwrap();
+                held.close.release();
                 for _ in 0..240 {
                     assert_eq!(store.append("a", &view, &[notice()]).unwrap().len(), 1);
                     tokio::task::yield_now().await;
@@ -486,7 +468,7 @@ async fn warm_appends_share_wal_with_passive_and_activity_during_eviction() {
             timeout(WAIT, async { tokio::join!(writes, activity, eviction) })
                 .await
                 .unwrap();
-            timeout(WAIT, held.closed).await.unwrap().unwrap();
+            timeout(WAIT, held.closed.entered()).await.unwrap();
             settled(&store).await;
             assert_eq!(store.current_rows("a").unwrap().len(), 258);
             drop(pin);
@@ -502,7 +484,6 @@ async fn warm_appends_share_wal_with_passive_and_activity_during_eviction() {
         .await;
 }
 
-/// Returns the main database file of `db` after a read has mapped its WAL index.
 fn wal_index_file(db: &Connection) -> *mut ffi::sqlite3_file {
     db.query_row("PRAGMA schema_version", [], |_| Ok(()))
         .unwrap();
@@ -520,8 +501,6 @@ fn wal_index_file(db: &Connection) -> *mut ffi::sqlite3_file {
     file
 }
 
-/// Takes or releases slot 0, the WAL write lock, which `walIndexReadHdr` takes
-/// after reading a torn WAL-index header.
 fn wal_write_lock(file: *mut ffi::sqlite3_file, flags: std::ffi::c_int) -> std::ffi::c_int {
     // SAFETY: `file` belongs to an open WAL database whose index is mapped.
     unsafe { (*(*file).pMethods).xShmLock.unwrap()(file, 0, 1, flags) }
@@ -593,8 +572,6 @@ async fn warm_appends_survive_concurrent_off_loop_header_reads() {
             let path = db_path(root.path(), "a");
             let stop = StopOnDrop(Arc::new(AtomicBool::new(false)));
             let reading = Arc::new(AtomicUsize::new(0));
-            // Each read begins a transaction, which reads the WAL-index header
-            // while the loop commits.
             let readers = (0..READERS)
                 .map(|_| {
                     let (path, stop, reading) = (path.clone(), stop.0.clone(), reading.clone());
@@ -711,7 +688,6 @@ async fn reader_pinned_incomplete_close_time_passive_never_blocks_retirement() {
             for op in [
                 Retire::Close,
                 Retire::Evict,
-                // SQLite on Windows does not share delete access with the external reader.
                 #[cfg(not(windows))]
                 Retire::Delete,
                 Retire::Shutdown,
@@ -721,7 +697,7 @@ async fn reader_pinned_incomplete_close_time_passive_never_blocks_retirement() {
                 let (key, pin, view) = warm(&store, "a").await;
                 let external = snapshot(root.path(), "a");
                 store.append("a", &view, &[notice()]).unwrap();
-                let frames = checkpoint(&db_path(root.path(), "a"), None).unwrap();
+                let frames = checkpoint(&db_path(root.path(), "a")).unwrap();
                 assert!(frames.log_frames > frames.checkpointed_frames, "{frames:?}");
                 drop(pin);
                 timeout(Duration::from_secs(2), async {
@@ -759,7 +735,7 @@ async fn gate_delete_reaches_physical_close_despite_reader_pinned_checkpoint() {
             let (key, pin, view) = warm(&store, "a").await;
             let reader = snapshot(root.path(), "a");
             store.append("a", &view, &[notice()]).unwrap();
-            let frames = checkpoint(&db_path(root.path(), "a"), None).unwrap();
+            let frames = checkpoint(&db_path(root.path(), "a")).unwrap();
             assert!(frames.log_frames > frames.checkpointed_frames, "{frames:?}");
             drop(pin);
             let mut close =

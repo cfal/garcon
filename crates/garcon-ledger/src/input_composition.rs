@@ -166,8 +166,6 @@ pub(crate) fn compose_input_prompt(
     excluded_ordinals: Option<&HashSet<u64>>,
 ) -> LedgerResult<(Vec<LedgerRow>, Option<ResendCache>)> {
     run_query(|| -> LedgerResult<_> {
-        // Any preamble notice in the uncommitted append is already validated and
-        // does not change the tail. Cache only the previously committed prefix.
         let through = (current.ordinal - 1).min(entry.next_ordinal - 1);
         let (mut prompt, scanned) = candidates(entry, view_id, Some(through), excluded_ordinals)?;
         prompt.push(current.clone());

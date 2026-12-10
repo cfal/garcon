@@ -460,7 +460,7 @@ async fn installs_the_candidate_and_fences_mutations_after_a_post_rename_failure
         let writer = Rc::new(FaultWriter { rename: true, write_started: Notify::new(), release_write: Notify::new() });
         let store = PreambleStore::open_with_writer(catalog.workspace(), writer.clone()).await.unwrap();
         writer.release_write.notify_one();
-        let error = store.remove(A.into(), 1, no_references()).await.unwrap_err();
+        let error: Box<dyn std::error::Error> = store.remove(A.into(), 1, no_references()).await.unwrap_err().into();
         assert!(error.is::<PreambleCatalogCommittedUnknownError>());
         assert_eq!(store.snapshot(), snapshot(2, vec![]));
         assert_eq!(catalog.disk().await, json!({"version":2,"revision":2,"preambles":[],"retiredPreambleIds":[A]}));

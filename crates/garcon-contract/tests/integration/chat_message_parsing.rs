@@ -1,5 +1,3 @@
-//! Chat message parsing and transcript notice wire contracts.
-
 use garcon_contract::chat_types::{ChatMessage, parse_chat_message, parse_chat_messages};
 use garcon_contract::chat_view::parse_transcript_message;
 use garcon_contract::ws_events::{ServerWsMessage, parse_server_ws_message};

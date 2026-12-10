@@ -37,7 +37,6 @@ async fn a_matching_duplicate_open_closes_stale_writer_without_stranding_the_slo
         assert!(poll!(acquire.as_mut()).is_pending());
         let rejected = open_flight(&store, &key);
         {
-            // Simulate a writer already published when this ticket completes.
             let mut state = store.state.borrow_mut();
             state.connections.entries.insert("target".into(), writer);
             state.connections.residency.slot_mut(&key).unwrap().pins = Some(pins);
@@ -190,8 +189,6 @@ async fn a_late_pin_is_not_a_credential_for_a_reinstalled_writer() {
             .unwrap();
         let entry = store.take_entry(&ticket).unwrap().unwrap();
 
-        // Admitted pins normally drain before take. Retain a detached
-        // installation token to exercise the late-drop defense itself.
         prior.count.set(1);
         let late = LedgerPin(prior);
         store.finish_return(ticket, entry, Ok(())).unwrap();

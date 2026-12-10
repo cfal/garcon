@@ -1,8 +1,3 @@
-// Single registry for every structured error code that can cross a server
-// boundary. `DomainError` is constructed with one of these, and the wire-facing
-// `CommandErrorCode` / `ClientRequestErrorCode` vocabularies are narrowing
-// subsets of it (see `chat-command-contracts.ts` and `ws-events.ts`). Adding a
-// server error code means adding it here first.
 export const ERROR_CODES = [
   'AUTH_VALIDATION_FAILED',
   'AUTH_CURRENT_PASSWORD_INVALID',
@@ -15,7 +10,6 @@ export const ERROR_CODES = [
   'AUTH_BUSY',
   'AUTH_SAVE_FAILED',
   'AUTH_STORAGE_UNAVAILABLE',
-  // Generic
   'VALIDATION_FAILED',
   'INTERNAL_ERROR',
   'SESSION_NOT_FOUND',
@@ -30,7 +24,6 @@ export const ERROR_CODES = [
   'TURN_RESULT_EXPIRED',
   'SERVER_SHUTTING_DOWN',
   'REQUEST_CANCELLED',
-  // Executor CLI bridge
   'CLI_CONTROLLER_UNAVAILABLE',
   'CLI_CONTROLLER_CHANGED',
   'CLI_ACCESS_DENIED',
@@ -38,7 +31,6 @@ export const ERROR_CODES = [
   'CLI_REQUEST_TOO_LARGE',
   'CLI_RESULT_TOO_LARGE',
   'CLI_OUTCOME_UNKNOWN',
-  // Queue mutations
   'QUEUE_ENTRY_NOT_FOUND',
   'QUEUE_ENTRY_ALREADY_SENT',
   'QUEUE_ENTRY_IN_FLIGHT',
@@ -47,7 +39,6 @@ export const ERROR_CODES = [
   'QUEUE_PAUSE_CHANGED',
   'CONTROL_INPUT_QUEUE_FULL',
   'QUEUE_ATTACHMENTS_FULL',
-  // Strict steering
   'STEER_NOT_DELIVERED',
   'STEER_OUTCOME_UNKNOWN',
   'STEER_PROVIDER_REJECTED',
@@ -60,7 +51,6 @@ export const ERROR_CODES = [
   'PERMISSION_NOT_ACTIONABLE',
   'PERMISSION_DECISION_NOT_DELIVERED',
   'PERMISSION_DECISION_OUTCOME_UNKNOWN',
-  // Agents and project paths
   'UNSUPPORTED_AGENT',
   'EXECUTOR_NOT_FOUND',
   'EXECUTOR_BUSY',
@@ -82,7 +72,6 @@ export const ERROR_CODES = [
   'CARRYOVER_COMPACTION_UNAVAILABLE',
   'CARRYOVER_COMPACTION_FAILED',
   'SOURCE_TRANSCRIPT_UNAVAILABLE',
-  'CARRYOVER_HISTORY_UNAVAILABLE',
   'CONTEXT_ENVELOPE_MISMATCH',
   'CHAT_DELETED',
   'OPERATION_UNSUPPORTED',
@@ -113,14 +102,12 @@ export const ERROR_CODES = [
   'FOLDER_ALREADY_EXISTS',
   'SAVED_SEARCH_ALREADY_EXISTS',
   'SEARCH_RESULT_STALE',
-  // Client-request transport
   'MISSING_CHAT_ID',
   'REQUEST_VALIDATION_FAILED',
   'CHAT_RUNNING',
   'NATIVE_PATH_UNRESOLVED',
   'HISTORY_LOAD_FAILED',
   'REQUEST_TIMEOUT',
-  // Feature-specific (not part of the command/client-request subsets)
   'TITLE_GENERATION_EMPTY',
   'TITLE_GENERATION_FAILED',
   'TITLE_GENERATION_UNAVAILABLE',
@@ -189,7 +176,6 @@ export const ERROR_CODES = [
   'PREAMBLE_SELECTION_COMPOSITION_INVALID',
   'PREAMBLE_SELECTION_NOTICE_FAILED',
   'PREAMBLE_SELECTION_SAVE_UNKNOWN',
-  // Workspace tickets
   'TICKET_VALIDATION_FAILED',
   'TICKET_UNAUTHORIZED',
   'TICKET_FORBIDDEN',

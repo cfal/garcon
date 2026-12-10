@@ -1,5 +1,3 @@
-//! Authenticated handoff artifact rendering.
-
 use std::{error::Error, rc::Rc};
 
 use garcon_base::domain_error::DomainError;

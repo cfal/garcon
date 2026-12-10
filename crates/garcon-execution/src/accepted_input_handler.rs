@@ -1,14 +1,9 @@
-//! Drives accepted commands through the coordinator and queue-control ports.
-//! Queued input is only recorded here as queue control; the drainer owns the
-//! synchronous durable admission before it dispatches the turn.
-
 use std::{error::Error, future::Future, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_base::{
     domain_error::DomainError,
     errors::{DiagnosticError, ErrorMetadata},
-    event_loop::microtask_hop,
     log::{Logger, ScopedLogger, create_logger},
     panic_containment::{contain_future, contain_sync, defer, spawn_started_contained, test_fault},
 };
@@ -142,7 +137,6 @@ pub trait AcceptedInputControls {
         &self,
         chat: &str,
         content: &str,
-        raw_content: Option<&str>,
         command: &QueueCommandIdentity,
         submission: &StoredQueueSubmissionIdentity,
     ) -> ExecutionOperationResult<QueueCommandMutationResult>;
@@ -210,19 +204,10 @@ impl AcceptedInputControls for ChatExecutionControlOperations {
         &self,
         chat: &str,
         content: &str,
-        raw_content: Option<&str>,
         command: &QueueCommandIdentity,
         submission: &StoredQueueSubmissionIdentity,
     ) -> ExecutionOperationResult<QueueCommandMutationResult> {
-        ChatExecutionControlOperations::create_steer(
-            self,
-            chat,
-            content,
-            raw_content,
-            command,
-            submission,
-        )
-        .await
+        ChatExecutionControlOperations::create_steer(self, chat, content, command, submission).await
     }
     async fn mark_steer(
         &self,
@@ -308,7 +293,6 @@ impl AcceptedInputHandler {
                     &command.chat_id,
                     &QueueEntryInput {
                         content: input.content,
-                        raw_content: input.raw_content,
                         images: input.images,
                         command: Some(queue_identity(&input.command)),
                         submission: Some(StoredQueueSubmissionIdentity {
@@ -347,7 +331,6 @@ impl AcceptedInputHandler {
                     &ReplaceQueueEntryInput {
                         entry_id: input.command.entry_id.clone(),
                         content: input.content,
-                        raw_content: input.raw_content,
                         expected_revision: input.expected_revision,
                         command: Some(queue_identity(&input.command)),
                     },

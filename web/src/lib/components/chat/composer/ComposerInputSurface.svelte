@@ -47,7 +47,6 @@
 	role="presentation"
 >
 	{#if draft}
-		<!-- The controller publishes a draft only after this cached import succeeds. -->
 		{#await loadComposerMarkdownEditor() then MarkdownEditor}
 			{#key draft.document}
 				<MarkdownEditor

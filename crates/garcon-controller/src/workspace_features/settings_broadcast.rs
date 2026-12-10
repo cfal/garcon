@@ -1,7 +1,6 @@
 use std::rc::Rc;
 
 use garcon_base::{
-    event_loop::microtask_hop,
     log::{Logger, create_logger},
     subscription::Subscription,
     tracked_tasks::TrackedTasks,
@@ -94,8 +93,6 @@ impl BroadcastCallback {
         let source = self.source.clone();
         self.tasks.spawn_started(async move {
             let snapshot = source.remote_settings_snapshot().await;
-            // Bun defers publication even when the snapshot is ready.
-            microtask_hop().await;
             let result = snapshot.and_then(|settings| {
                 serde_json::to_vec(&SettingsChanged {
                     kind: SettingsChangedMessage::TYPE,

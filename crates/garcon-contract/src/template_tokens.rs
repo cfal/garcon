@@ -1,5 +1,3 @@
-//! Template tokens and variables, shared with `contract/template-tokens.ts`.
-
 use std::{collections::HashSet, fmt, sync::LazyLock};
 
 use garcon_js::{
@@ -12,13 +10,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::chat_id::CHAT_ID_LENGTH;
 
-static TEMPLATE_TOKEN_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: this constant is a valid regex.
-    Regex::new(r"\\?\{\{([a-z_][a-z0-9_]*)\}\}").expect("template token pattern")
-});
+static TEMPLATE_TOKEN_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\\?\{\{([a-z_][a-z0-9_]*)\}\}").expect("template token pattern"));
 
-pub const CHAT_ID_TEMPLATE_VARIABLE: &str = "chat_id";
-pub const CHAT_ID_TEMPLATE_TOKEN: &str = "{{chat_id}}";
+pub(crate) const CHAT_ID_TEMPLATE_VARIABLE: &str = "chat_id";
+pub(crate) const CHAT_ID_TEMPLATE_TOKEN: &str = "{{chat_id}}";
 pub const RUNTIME_TEMPLATE_VARIABLES: &[&str] = &[
     CHAT_ID_TEMPLATE_VARIABLE,
     "current_date",
@@ -46,7 +42,6 @@ impl<S: AsRef<str>> RuntimeTemplateValues<S> {
 const VALIDATION_CHAT_ID: [u8; CHAT_ID_LENGTH] = [b'1'; CHAT_ID_LENGTH];
 
 pub const TEMPLATE_VALIDATION_VALUES: RuntimeTemplateValues<&str> = RuntimeTemplateValues {
-    // INFALLIBLE: the array contains only ASCII ones.
     chat_id: match std::str::from_utf8(&VALIDATION_CHAT_ID) {
         Ok(id) => id,
         Err(_) => panic!("ASCII chat ID"),

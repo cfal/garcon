@@ -63,7 +63,6 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       let revision = loaded.revision;
       const afterIndex = fixture.client.markEvents();
       for (const { chatId, scenario, scheduled } of targets) {
-        // Settings omits the capture when rebuilding an existing-chat target.
         const edited = await fixture.client.put<{ snapshot: ScheduledPromptsSnapshot }>('/api/v1/scheduled-prompts', {
           expectedRevision: revision, id: scheduled.id,
           scheduledPrompt: { target: { type: 'existing-chat', chatId, busyBehavior: 'skip' },

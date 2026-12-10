@@ -1,5 +1,3 @@
-//! Validation and decoding of Files RPC requests and payloads.
-
 use base64::{Engine, engine::general_purpose::STANDARD};
 use garcon_base::domain_error::DomainError;
 use garcon_contract::{error_codes::ErrorCode, file_contracts::MAX_FILE_VIEW_BYTES};
@@ -11,10 +9,7 @@ pub fn decode_file_data(value: &Value) -> Result<Vec<u8>, DomainError> {
     if utf16::len(value) > 4 * MAX_FILE_VIEW_BYTES.div_ceil(3) {
         return Err(file_too_large());
     }
-    // STANDARD requires canonical padding and zero trailing bits, so it accepts
-    // only the canonical encoding of the bytes it returns.
     let Ok(bytes) = STANDARD.decode(value) else {
-        // Buffer.from counts even noncanonical digits before checking the limit.
         let digits = value
             .bytes()
             .take_while(|&byte| byte != b'=')
@@ -92,14 +87,10 @@ mod tests {
 
     use super::*;
 
-    /// Symbols whose 6-bit values have clear and set trailing bits, padding,
-    /// URL-safe digits, whitespace, and a non-ASCII character.
     const PIECES: [&str; 15] = [
         "A", "Q", "g", "w", "E", "B", "f", "+", "/", "=", "-", "_", " ", "\n", "\u{e9}",
     ];
 
-    /// Asserts the result the former re-encode comparison would give, and
-    /// returns whether the input was accepted.
     fn matches_reencode_check(input: &str) -> bool {
         let reencoded = STANDARD
             .decode(input)

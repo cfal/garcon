@@ -1,13 +1,7 @@
-//! Tests for the OpenCode auth status.
-
 use crate::support::message_value;
-use garcon_agent_opencode::agents::opencode::opencode_auth::{
-    OpenCodeAuthRuntime, get_open_code_auth_status,
-};
+use garcon_agent_opencode::opencode_auth::{OpenCodeAuthRuntime, get_open_code_auth_status};
 use garcon_contract::agent_execution::{AgentAuthSource, AgentAuthStatus};
 
-// The runtime facts the original's test objects name. A fact the object
-// leaves out is a missing method, as in the original.
 struct Runtime<'a> {
     is_available: Option<&'a dyn Fn() -> bool>,
     is_temporarily_unavailable: Option<&'a dyn Fn() -> bool>,
@@ -39,8 +33,6 @@ fn status(runtime: Option<&dyn OpenCodeAuthRuntime>) -> serde_json::Value {
 
 #[test]
 fn treats_binary_availability_as_readiness_without_starting_opencode() {
-    // The original's runtime object also carries a `getClient` that throws:
-    // the status is read from the binary's presence alone.
     let available = true;
     let runtime = Runtime {
         is_available: Some(&|| available),
@@ -78,7 +70,6 @@ fn reports_unavailable_when_the_binary_is_missing() {
             "source": "none",
         })
     );
-    // A runtime that does not even name the fact, or none at all, reads the same.
     let bare = Runtime {
         is_available: None,
         is_temporarily_unavailable: None,

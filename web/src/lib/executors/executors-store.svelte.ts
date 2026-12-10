@@ -18,7 +18,6 @@ const localFallback: readonly ExecutorSnapshot[] = [
 		instanceId: null,
 		projectBasePath: null,
 		lastError: null,
-		// Creation stays hidden until the controller reports what Local supports.
 		executorServices: { files: true, git: true, gh: true, terminals: true, directoryCreation: false },
 	},
 ];
@@ -64,7 +63,6 @@ export class ExecutorsStore {
 		return this.isReady(id) && this.get(id)?.executorServices.files === true;
 	}
 
-	/** A capability of the executor, not its readiness: controls stay in place across a reconnect. */
 	supportsDirectoryCreation(id?: string | null): boolean {
 		return this.get(id)?.executorServices.directoryCreation === true;
 	}

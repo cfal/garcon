@@ -333,7 +333,6 @@ describe('scripted Claude interrupt lifecycle', () => {
         expect(assistantContents(original.messages)).toEqual([]);
         const stop = await client.stopChat({ chatId, clientRequestId: crypto.randomUUID() });
         expect(stop.outcome).toBe('interrupt-requested');
-        // The executor's history RPC fences native execution that has not drained.
         const stopped = await client.getMessages(chatId);
         expect(await rejectionOf(client.reloadChat(chatId))).toMatchObject({ response: {
           chatId,
@@ -341,7 +340,6 @@ describe('scripted Claude interrupt lifecycle', () => {
           message: 'The turn is still running on the executor. Reload from native history after it finishes.',
         } });
         expect(await client.getMessages(chatId)).toEqual(stopped);
-        // The released reply reaches only the stopped operation's retired sink.
         const logStart = fixture.executionLogs.length;
         await protocol.releaseHeldAssistant();
         await reloadFromNativeHistory(fixture, chatId);
@@ -360,7 +358,6 @@ describe('scripted Claude interrupt lifecycle', () => {
           type: 'user-message', metadata: { clientMessageId: request.clientMessageId },
         });
         await waitForVisibleResponse({ fixture, chatId, turnId: resumed.turnId, marker: next, afterIndex });
-        // Only the successor reached the model after the interrupted operation drained.
         expect(model.requestsSince(modelCursor)).toHaveLength(2);
         const final = await client.getMessages(chatId);
         expect(final.transcriptViewId).toBe(replaced.transcriptViewId);

@@ -45,7 +45,6 @@ pub fn parse_init_slash_commands(slash_commands: &Value, skills: &Value) -> Vec<
                 ),
                 _ => return None,
             };
-            // A native clear would discard context that the ledger still describes.
             if name == "clear" {
                 return None;
             }
@@ -142,7 +141,6 @@ impl ClaudeSlashCommandDiscovery {
         let state = Rc::downgrade(&self.0);
         let tasks = self.0.tasks.clone();
         let probe = async move {
-            // Releases the in-flight claim on completion, unwind or drop.
             let _release = defer(|| {
                 if let Some(state) = state.upgrade()
                     && let Ok(mut in_flight) = state.in_flight.try_borrow_mut()
@@ -424,7 +422,6 @@ mod tests {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let cli = root.path().join("fake-claude");
-                // The first child outlives stdin closure, so only the abandonment kill ends it.
                 write_executable(&cli, r#"#!/usr/bin/env bun
                     const { appendFileSync, existsSync } = require('node:fs');
                     const { createInterface } = require('node:readline');
@@ -567,7 +564,6 @@ mod tests {
                 );
                 let mut pending = Box::pin(discovery.discover("synthetic-project"));
                 assert!(futures::poll!(&mut pending).is_pending());
-                // The caller can cancel its wait without releasing ownership of the child.
                 drop(pending);
                 let start = Instant::now();
                 let mut shutdown = std::pin::pin!(discovery.shutdown());

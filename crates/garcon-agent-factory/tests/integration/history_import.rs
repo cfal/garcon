@@ -2,7 +2,6 @@ use std::path::Path;
 
 use futures::TryStreamExt;
 use garcon_agent_factory::FactoryAgentIntegration;
-use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_interface::{
     integration::{AgentIntegration, AgentIntegrationClass},
     native_history::{AgentHistoryImport, AgentHistoryImportRequest, AgentImportedTranscriptRow},
@@ -10,6 +9,7 @@ use garcon_interface::{
     transcript::{AgentChatReference, AgentNativeSessionRef},
 };
 use garcon_js::json::Opaque;
+use garcon_test_doubles::conformance_host;
 use serde_json::{Value, json};
 use tokio::fs;
 
@@ -93,46 +93,6 @@ async fn verify_repair(
     assert!(rows(importer, selected).await.unwrap().is_empty());
     fs::write(path, "").await.unwrap();
     assert!(rows(importer, selected).await.unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn tlv5_adopt_07_factory_read_failure_unit_01_retries_the_same_source_after_an_unreadable_legacy_file()
- {
-    let dir = tempfile::tempdir().unwrap();
-    let integration = integration(dir.path());
-    let importer = integration.legacy_history_import.as_deref().unwrap();
-    assert!(
-        rows(importer, &chat(&integration, dir.path(), None))
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    let path = dir.path().join("unreadable.jsonl");
-    fs::create_dir(&path).await.unwrap();
-    let selected = chat(&integration, dir.path(), Some(&path));
-    assert!(rows(importer, &selected).await.is_err());
-    fs::remove_dir(&path).await.unwrap();
-    fs::write(&path, "").await.unwrap();
-    assert!(rows(importer, &selected).await.unwrap().is_empty());
-    integration.lifecycle.stop().await.unwrap();
-}
-
-#[tokio::test]
-async fn tlv5_adopt_07_factory_unit_01_rejects_invalid_events_and_recognized_content_payloads_before_retry()
- {
-    let dir = tempfile::tempdir().unwrap();
-    let integration = integration(dir.path());
-    let importer = integration.legacy_history_import.as_deref().unwrap();
-    assert!(
-        rows(importer, &chat(&integration, dir.path(), None))
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    let path = dir.path().join("repairable.jsonl");
-    let selected = chat(&integration, dir.path(), Some(&path));
-    verify_repair(importer, &selected, &path).await;
-    integration.lifecycle.stop().await.unwrap();
 }
 
 #[tokio::test]

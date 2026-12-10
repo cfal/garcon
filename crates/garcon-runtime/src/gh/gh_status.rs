@@ -1,5 +1,3 @@
-//! Derives the GitHub CLI status.
-
 use garcon_base::errors::ErrorInput;
 use garcon_contract::gh::{GhAvailabilityReason as Reason, GhStatusResponse};
 use serde_json::Value;

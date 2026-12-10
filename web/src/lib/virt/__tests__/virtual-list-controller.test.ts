@@ -423,7 +423,6 @@ describe('VirtualListController', () => {
 			anchor: { kind: 'item', key: 'c' },
 		});
 
-		// The old 250px is unreachable, but 110px is user movement, not the new 200px edge.
 		test.setViewportSizeSilently(200);
 		expect(test.viewport.scrollHeight - test.viewport.clientHeight).toBe(200);
 		test.setPhysicalScrollTopSilently(110);

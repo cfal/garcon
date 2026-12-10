@@ -1,5 +1,3 @@
-// File operations API for reading, writing, browsing, and uploading files.
-
 import {
 	ApiMutationOutcomeUnknownError,
 	apiFetch,
@@ -77,7 +75,6 @@ export interface FileEntry {
 	type?: 'file' | 'directory';
 }
 
-/** Builds query string from chatId/projectPath/filePath. */
 function buildFileQuery(params: {
 	executorId?: string | null;
 	chatId?: string | null;
@@ -94,7 +91,6 @@ function buildFileQuery(params: {
 	return query.toString();
 }
 
-/** Builds query string from chatId/projectPath only. */
 function buildProjectQuery(params: {
 	executorId?: string | null;
 	chatId?: string | null;
@@ -107,7 +103,6 @@ function buildProjectQuery(params: {
 	return query.toString();
 }
 
-/** Reads file content as text. */
 export async function readText(
 	params: FilePathParams,
 	options?: ApiFetchOptions,
@@ -146,7 +141,6 @@ export async function resolveFileIdentity(
 	return parsed;
 }
 
-/** Saves text content to a file. */
 export async function saveText(
 	params: SaveTextParams,
 	options?: ApiFetchOptions,
@@ -167,7 +161,6 @@ export async function saveText(
 	return parsed;
 }
 
-/** Fetches and validates one directory under the configured project base. */
 export async function getTree(
 	params: FileTreeParams = {},
 	options?: ApiFetchOptions,
@@ -183,7 +176,6 @@ export async function getTree(
 	return response;
 }
 
-/** Fetches a flat file list for a project. */
 export async function getFileList(
 	params: ProjectParams = {},
 	options?: ApiFetchOptions,
@@ -193,7 +185,6 @@ export async function getFileList(
 	return apiGet<FileEntry[]>(url, options);
 }
 
-/** Returns the URL for fetching raw file content (no fetch performed). */
 export function getContentUrl(params: FilePathParams): string {
 	const qs = buildFileQuery(params);
 	return `/api/v1/files/content?${qs}`;
@@ -210,7 +201,6 @@ export async function readContent(
 	return { blob: await response.blob(), revision };
 }
 
-/** Fetches the directories inside one directory for the directory browser. */
 export async function browseDirectory(
 	path: string,
 	options?: ApiFetchOptions,
@@ -226,8 +216,6 @@ export async function browseDirectory(
 	return entries as DirectoryEntry[];
 }
 
-/** Creates one directory inside an existing parent on the selected executor.
- *  Rejects with ApiMutationOutcomeUnknownError when the directory may exist. */
 export async function createDirectory(params: CreateDirectoryParams, options?: ApiFetchOptions): Promise<DirectoryEntry> {
 	const query = new URLSearchParams({ path: params.parentPath });
 	if (params.executorId) query.set('executorId', params.executorId);

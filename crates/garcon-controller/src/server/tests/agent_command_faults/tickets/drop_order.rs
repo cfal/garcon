@@ -23,7 +23,9 @@ fn held_commit() -> (TicketStoreOptions, HeldCommit) {
         TicketStoreOptions {
             before_commit: Some(Box::new(move || {
                 entered.take().unwrap().send(()).unwrap();
-                released.recv_timeout(WAIT)?;
+                released
+                    .recv_timeout(WAIT)
+                    .map_err(Box::<dyn std::error::Error>::from)?;
                 Ok(())
             })),
             ..Default::default()

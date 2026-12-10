@@ -1,5 +1,3 @@
-//! Reads commit history and commit snapshots.
-
 use std::cell::RefCell;
 
 use garcon_contract::git::{
@@ -10,6 +8,7 @@ use garcon_contract::git::{
     GitReviewCollectionLimit, GitReviewLimitReason,
 };
 use garcon_contract::git_diagnostics::{GitReviewRouteMetrics, GitReviewRoutePhaseName};
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Number, trim, trim_end, utf16};
 use sha2::{Digest, Sha256};
@@ -57,6 +56,13 @@ fn parse_parents(value: &str) -> Vec<String> {
         .collect()
 }
 
+fn iso_strict_date(date: &str) -> String {
+    match date.strip_suffix("+00:00") {
+        Some(local) => format!("{local}Z"),
+        None => date.to_owned(),
+    }
+}
+
 fn parse_commit_list(output: &str) -> Vec<GitHistoryCommitListItem> {
     output
         .split('\x1e')
@@ -71,10 +77,10 @@ fn parse_commit_list(output: &str) -> Vec<GitHistoryCommitListItem> {
             let parents = parse_parents(next());
             let author = next().into();
             let author_email = next().into();
-            let author_date = next().into();
+            let author_date = iso_strict_date(next());
             let committer = next().into();
             let committer_email = next().into();
-            let committer_date = next().into();
+            let committer_date = iso_strict_date(next());
             let refs = parse_decorations(next());
             Some(GitHistoryCommitListItem {
                 hash: hash.into(),
@@ -100,10 +106,10 @@ fn parse_commit_details(output: &str) -> GitCommitDetails {
     let parents = parse_parents(next());
     let author = next().into();
     let author_email = next().into();
-    let author_date = next().into();
+    let author_date = iso_strict_date(next());
     let committer = next().into();
     let committer_email = next().into();
-    let committer_date = next().into();
+    let committer_date = iso_strict_date(next());
     let refs = parse_decorations(next());
     GitCommitDetails {
         hash: hash.into(),
@@ -254,8 +260,13 @@ fn summarize_commit_files(
             } else {
                 category_for_path(&file.path)
             };
-            let rows = (file.additions.as_f64() + file.deletions.as_f64() + 1.0).max(1.0);
-            let is_too_large = !is_binary && rows > GIT_REVIEW_DOCUMENT_LIMITS.max_file_rows as f64;
+            let rows = file
+                .additions
+                .saturating_add(file.deletions)
+                .saturating_add(JsSafeU64::ONE);
+            let is_too_large = !is_binary
+                && rows
+                    > JsSafeU64::saturating_from_usize(GIT_REVIEW_DOCUMENT_LIMITS.max_file_rows);
             let (body_state, limit_reason, limit_message) = if is_binary {
                 (
                     GitReviewBodyState::Binary,
@@ -287,7 +298,7 @@ fn summarize_commit_files(
                 additions: file.additions,
                 deletions: file.deletions,
                 stats_known: None,
-                estimated_rows: Number(rows),
+                estimated_rows: rows,
                 body_state,
                 body_fingerprint: String::new(),
                 is_generated: category == GitFileReviewCategory::Generated,
@@ -449,10 +460,13 @@ pub async fn get_commit_snapshot(
             collection_limit: (total > visible).then(|| GitReviewCollectionLimit {
                 reason: GitReviewLimitReason::CollectionTooManyFiles,
                 message: format!("Showing {visible} of {total} changed files."),
-                visible_files: Number(visible as f64),
-                total_files_known: Number(total as f64),
+                visible_files: JsSafeU64::saturating_from_usize(visible),
+                total_files_known: JsSafeU64::saturating_from_usize(total),
             }),
             first_body_candidates,
         },
     )))
 }
+
+#[cfg(test)]
+mod tests;

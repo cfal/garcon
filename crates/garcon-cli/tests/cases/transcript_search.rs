@@ -1,5 +1,5 @@
 use garcon_cases::{CaseError, replay, unknown};
-use garcon_cli::transcript_search::format_transcript_search_status;
+use garcon_cli::commands::transcript_search::format_transcript_search_status;
 use garcon_contract::chat_search::parse_transcript_search_status_response;
 use serde_json::json;
 

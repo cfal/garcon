@@ -127,7 +127,6 @@ impl Provider {
             steering: None,
             endpoints: None,
             single_query: None,
-            legacy_history_import: None,
             native_history_import: Some(self.clone()),
             native_activity: None,
             native_sessions: None,
@@ -480,8 +479,6 @@ pub fn resume(context: AgentExecutionContextV5) -> AgentResumeRequestV5 {
         agent_session_id: session().agent_session_id,
         native_session: None,
         prompt: "Synthetic input".into(),
-        prompt_had_unpaired_surrogate: false,
-        raw_prompt: None,
         attachments: vec![],
     }
 }
@@ -490,8 +487,6 @@ pub fn start(context: AgentExecutionContextV5) -> AgentStartRequestV5 {
     AgentStartRequestV5 {
         context,
         prompt: "Synthetic input".into(),
-        prompt_had_unpaired_surrogate: false,
-        raw_prompt: None,
         attachments: vec![],
         carried_context: None,
     }

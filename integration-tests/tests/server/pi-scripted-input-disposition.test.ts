@@ -172,7 +172,6 @@ export default function (pi) {
         })).type);
 
         const firstInput = JSON.parse((await readFile(join(fixture.dirs.project, 'pi-inputs.jsonl'), 'utf8')).split('\n')[0]) as { pid: number };
-        // A successor also fences busy processes, so retirement must precede its admission.
         await waitForProcessExit(firstInput.pid);
         expect(JSON.stringify((await fixture.client.getMessages(chatId)).messages)).not.toContain('orphan reply');
 

@@ -1,5 +1,3 @@
-//! The Garcon schedule command, shared with `contract/garcon-schedule.ts`.
-
 use std::sync::LazyLock;
 
 use garcon_js::{Number, parse_iso_timestamp, to_iso_string, trim, utf16};
@@ -16,13 +14,12 @@ use crate::scheduled_prompts::{
     ScheduledPromptBusyBehavior, scheduled_prompt_fits_rendered_limit,
 };
 
-pub const GARCON_SCHEDULE_NAME: &str = "garcon-schedule";
+pub(crate) const GARCON_SCHEDULE_NAME: &str = "garcon-schedule";
 const ACTION_OPEN: &str = "<garcon-schedule-action>";
 const ACTION_CLOSE: &str = "</garcon-schedule-action>";
 const EMPTY_ACTION: &str = "<garcon-schedule-action />";
 
 static MINUTE_INSTANT: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the minute-instant pattern is a fixed, tested literal.
     Regex::new(
         r"^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:00)(?:\.000)?(?:Z|([+-])([0-9]{2}):([0-9]{2}))$",
     )

@@ -1,8 +1,4 @@
-//! Maps Cursor models and permission modes onto ACP configuration and applies
-//! it to a session.
-
 use garcon_agents_common::acp::{client::AcpClient, policy::AcpSessionConfigurationContext};
-use garcon_base::errors::NamedError;
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use indexmap::IndexMap;
 use serde::Serialize;
@@ -246,7 +242,7 @@ pub async fn configure_cursor_acp_session_options(
             }
             let result = client.set_session_config_option(session_id, id, wanted).await?;
             if result.is_null() {
-                return Err(type_error("null is not an object (evaluating '(await context.client.setSessionConfigOption({\n        sessionId: context.sessionId,\n        configId: assignment.configId,\n        value: assignment.value\n      })).configOptions')"));
+                return Err("null is not an object (evaluating '(await context.client.setSessionConfigOption({\n        sessionId: context.sessionId,\n        configId: assignment.configId,\n        value: assignment.value\n      })).configOptions')".into());
             }
             options = result.get("configOptions").filter(|value| !value.is_null()).cloned().unwrap_or_else(|| json!([]));
             let current = find_option(&options, id)?.and_then(|option| option.get("currentValue"));
@@ -286,12 +282,10 @@ pub async fn configure_cursor_acp_session_options(
 }
 
 fn find_option<'a>(options: &'a Value, id: &str) -> ExecutorResult<Option<&'a Value>> {
-    let options = options.as_array().ok_or_else(|| type_error(
-        "options.find is not a function. (In 'options.find((option) => option.id === configId)', 'options.find' is undefined)",
-    ))?;
+    let options = options.as_array().ok_or("options.find is not a function. (In 'options.find((option) => option.id === configId)', 'options.find' is undefined)")?;
     for option in options {
         if option.is_null() {
-            return Err(type_error("null is not an object (evaluating 'option.id')"));
+            return Err("null is not an object (evaluating 'option.id')".into());
         }
         if option.get("id").and_then(Value::as_str) == Some(id) {
             return Ok(Some(option));
@@ -309,22 +303,11 @@ fn option_values(option: &Value) -> ExecutorResult<Vec<&str>> {
         .flatten()
     {
         if entry.is_null() {
-            return Err(type_error(
-                "null is not an object (evaluating 'entry.value')",
-            ));
+            return Err("null is not an object (evaluating 'entry.value')".into());
         }
         if let Some(value) = entry.get("value").and_then(Value::as_str) {
             values.push(value);
         }
     }
     Ok(values)
-}
-
-fn type_error(message: &str) -> Box<dyn std::error::Error> {
-    NamedError {
-        name: "TypeError".into(),
-        message: message.into(),
-        code: None,
-    }
-    .into()
 }

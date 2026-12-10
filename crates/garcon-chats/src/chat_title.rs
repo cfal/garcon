@@ -1,5 +1,3 @@
-//! Title fallback shared by the chat read projections.
-
 use garcon_js::js::trim;
 
 const DEFAULT_TITLE: &str = "New Session";

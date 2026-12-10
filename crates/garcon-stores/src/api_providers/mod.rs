@@ -2,11 +2,12 @@ use std::error::Error;
 
 use garcon_base::json_file_store::WriteFileError;
 use garcon_base::listener_set::ListenerSet;
-use garcon_js::{is_safe_integer, json};
+use garcon_contract::js_safe_u64::JsSafeU64;
+use garcon_js::json;
 use serde_json::Value;
 
 type BoxError = Box<dyn Error>;
-type Result<T> = std::result::Result<T, BoxError>;
+type Result<T> = crate::error::StoreResult<T>;
 
 pub mod access;
 pub mod assignments;
@@ -18,19 +19,19 @@ pub mod store;
 #[cfg(test)]
 mod tests;
 
-type Listener = dyn Fn() -> Result<()>;
+type Listener = dyn Fn() -> std::result::Result<(), BoxError>;
 
 fn publish(listeners: &ListenerSet<Listener>) -> Result<()> {
-    listeners
+    Ok(listeners
         .snapshot()
         .into_iter()
-        .try_for_each(|listener| listener())
+        .try_for_each(|listener| listener())?)
 }
 
 fn revision(value: &Value) -> Option<i64> {
     json::as_number(value)
-        .filter(|number| *number >= 0.0 && is_safe_integer(*number))
-        .map(|number| number as i64)
+        .and_then(JsSafeU64::from_f64)
+        .and_then(|number| i64::try_from(number.get()).ok())
 }
 
 fn js_truthy(value: &Value) -> bool {

@@ -36,7 +36,6 @@ export class ReloadCapture {
         if (typeof frame.phase === 'string' && progressPhases.has(frame.phase)
           && typeof frame.rows === 'number' && Number.isSafeInteger(frame.rows) && frame.rows >= 0) {
           this.lastPhase = frame.phase;
-          // The preceding captured frame, not the preceding phase or a normalized projection, must match.
           if (!this.terminal && isDeepStrictEqual(frame, previous)) return;
         }
       }

@@ -8,8 +8,6 @@ import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
 const backend = executionBackend();
 
-// The PTY child cannot report a failed exec, so a shell whose interpreter is missing is created
-// and then exits at once, where a missing or non-executable shell is refused.
 test.skipIf(process.platform === 'win32')(`a terminal shell whose interpreter is missing exits at once with code 1 (${backend})`, async () => {
   const shellDirectory = await mkdtemp(join(tmpdir(), 'garcon-terminal-shell-'));
   const shell = join(shellDirectory, 'shell');

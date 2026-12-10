@@ -10,9 +10,7 @@ use garcon_interface::{
     host::AgentLogger,
     producer::{AgentFinalResponse, AgentTerminalPermission},
 };
-use garcon_js::json::Opaque;
-use indexmap::IndexMap;
-use std::cell::RefCell;
+use garcon_test_doubles::RecordingLogger;
 
 struct Cursor {
     peer: Peer,
@@ -716,26 +714,10 @@ async fn ignores_buffered_updates_from_a_retired_acp_client_after_reconnect() {
     }).await;
 }
 
-type Fields = IndexMap<String, Opaque>;
-
-#[derive(Default)]
-struct Warnings(RefCell<Vec<(String, Value)>>);
-
-impl AgentLogger for Warnings {
-    fn debug(&self, _: &str, _: Option<&Fields>) {}
-    fn info(&self, _: &str, _: Option<&Fields>) {}
-    fn error(&self, _: &str, _: Option<&Fields>) {}
-    fn warn(&self, message: &str, fields: Option<&Fields>) {
-        self.0
-            .borrow_mut()
-            .push((message.into(), serde_json::to_value(fields).unwrap()));
-    }
-}
-
 #[tokio::test]
 async fn logs_and_drops_session_updates_without_a_native_session_identity() {
     bounded(async {
-        let warnings = Rc::new(Warnings::default());
+        let warnings = Rc::new(RecordingLogger::default());
         let mut cursor = Cursor::new(Some(warnings.clone()));
         let (send, mut events) = unbounded_channel();
         let started = cursor.start(cursor.peer.request(&send, "first", "run"));
@@ -748,7 +730,7 @@ async fn logs_and_drops_session_updates_without_a_native_session_identity() {
         process.finish(&prompt);
         assert_eq!(runtime_event_type(&events.recv().await.unwrap()), "run-ended");
         assert!(events.try_recv().is_err());
-        assert_eq!(*warnings.0.borrow(), [(
+        assert_eq!(warnings.warnings(), [(
             "Dropped an ACP session update without its owning native session.".into(),
             json!({"agentId":"cursor","sessionId":"cursor-session"})
         )]);

@@ -1,5 +1,3 @@
-//! The raw transcript history route.
-
 use std::rc::Rc;
 
 use garcon_base::{
@@ -140,7 +138,6 @@ async fn get_messages(
 pub(super) async fn transcript_json_response(
     reply: impl Serialize + Send + 'static,
 ) -> Result<RouteResponse, Box<dyn std::error::Error>> {
-    // Even a one-row history response can exceed the inline budget once encoded.
     Ok(tokio::task::spawn_blocking(move || json_response(StatusCode::OK, &reply)).await??)
 }
 
@@ -206,7 +203,6 @@ fn raw_messages_query(url: &Url) -> Result<RawMessagesQuery, DomainError> {
     })
 }
 
-// The raw-history route uses Number(text), unlike snapshot's decimal-only limit.
 fn positive_query_integer(raw: &str) -> Option<u64> {
     let number = match raw.as_bytes() {
         [b'0', b'x' | b'X', ..] => prefixed_integer(&raw[2..], 16)?,
@@ -228,7 +224,6 @@ fn prefixed_integer(digits: &str, radix: u32) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
-    mod adoption_privacy;
     mod http_boundary;
 
     use super::*;

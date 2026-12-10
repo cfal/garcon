@@ -1,5 +1,3 @@
-use std::error::Error;
-
 use garcon_base::log::{Logger, create_logger};
 use garcon_contract::settings::{ExecutionDefaultsPatch, parse_executor_project_preferences};
 use garcon_js::trim;
@@ -12,9 +10,10 @@ use super::startup_recents::{
 };
 use super::store::Mutation;
 use super::{SettingsChange, SettingsStore};
+use crate::error::StoreResult;
 
 impl SettingsStore {
-    pub async fn forget_executor(&self, executor_id: &str) -> Result<(), Box<dyn Error>> {
+    pub async fn forget_executor(&self, executor_id: &str) -> StoreResult<()> {
         self.mutate(|settings| {
             if let Some(mut by_executor) =
                 parse_executor_project_preferences(&settings.paths["byExecutor"])
@@ -73,7 +72,6 @@ impl SettingsStore {
             })
             .await;
         if let Err(error) = result {
-            // Startup preferences are advisory, after the chat has been dispatched.
             create_logger("settings:startup-defaults").warn(&format!(
                 "settings: failed to record chat startup preferences: {error}"
             ));
@@ -84,7 +82,7 @@ impl SettingsStore {
         &self,
         agent_id: &str,
         patch: ExecutionDefaultsPatch,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> StoreResult<()> {
         let agent_id = trim(agent_id);
         if agent_id.is_empty() {
             return Ok(());

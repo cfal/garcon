@@ -441,7 +441,6 @@ async fn trace_observed(
             .create(
                 CHAT,
                 &QueueEntryInput {
-                    raw_content: None,
                     content: if spec["slash"] == true {
                         "/blocked"
                     } else {
@@ -466,7 +465,6 @@ async fn trace_observed(
                 .create(
                     CHAT,
                     &QueueEntryInput {
-                        raw_content: None,
                         content: "later".into(),
                         images: Vec::new(),
                         submission: None,

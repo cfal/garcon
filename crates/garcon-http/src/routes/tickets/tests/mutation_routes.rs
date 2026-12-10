@@ -392,7 +392,8 @@ async fn returns_conflict_snapshots_and_typed_policies_without_raw_storage_error
                     .map(|code| (error, code))
             }) {
                 let policy = ticket_error_policy(code);
-                let error = ticket_error(registered, "Synthetic domain error");
+                let error: Box<dyn std::error::Error> =
+                    ticket_error(registered, "Synthetic domain error").into();
                 for reply in [
                     ticket_error_response(error.as_ref()),
                     unknown_error_response(error.as_ref()),

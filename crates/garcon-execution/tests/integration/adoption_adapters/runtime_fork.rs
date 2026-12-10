@@ -236,7 +236,7 @@ async fn trace(mode: &str) -> ExecutionOperationResult<Value> {
         replaced: Cell::default(),
         effects: RefCell::default(),
     });
-    let mut integration = Rc::into_inner(fixture_integration(None, None, None)).unwrap();
+    let mut integration = Rc::into_inner(fixture_integration(None, None)).unwrap();
     integration.producers = peer.clone();
     if !matches!(
         mode,

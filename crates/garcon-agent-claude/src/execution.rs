@@ -141,7 +141,6 @@ impl AgentRuntimeExecution for ClaudeExecution {
         };
         let runtime = self.runtime.clone();
         let logger = self.logger.clone();
-        // Starts the runtime inline while leaving its rejection handler detached.
         let start = spawn_started({
             let runtime = runtime.clone();
             async move { runtime.start_claude_cli_session(request).await }
@@ -154,7 +153,6 @@ impl AgentRuntimeExecution for ClaudeExecution {
                     ("error".into(), json!(message).into()),
                 ]);
                 logger.error("Claude session start failed", Some(&fields));
-                // The producer adapter rejects publication on the closed binding.
                 runtime.fail_claude_internal_session(&agent_session_id, message, operation);
                 if let Some(activated) = activated.take() {
                     let _ = activated.send(Err(error));
@@ -370,9 +368,7 @@ pub(crate) fn system_home_dir() -> String {
 
 #[cfg(test)]
 mod tests {
-    use garcon_agents_common::{
-        direct::conformance_host::conformance_host, execution::runtime_events::ProviderRunOutcome,
-    };
+    use garcon_agents_common::execution::runtime_events::ProviderRunOutcome;
     use garcon_contract::{
         agent_execution::AgentEndpointSelection,
         agent_integration::AgentSettingsEnvelope,
@@ -384,6 +380,7 @@ mod tests {
         execution::AgentExecutionAdmission, host::AgentEnvironmentReader,
         transcript::AgentChatReference,
     };
+    use garcon_test_doubles::conformance_host;
     use tokio::{sync::mpsc, task::LocalSet};
     use tokio_util::sync::CancellationToken;
 
@@ -746,7 +743,6 @@ mod tests {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let (mut provider, mut request) = fixture(root.path());
-                // Isolates the dispatch poll from native-path filesystem preparation.
                 request.context.project_path.clear();
                 provider.runtime =
                     ClaudeCli::new(Rc::new(|| "synthetic-cli".into()), provider.logger.clone());
@@ -766,8 +762,6 @@ mod tests {
                     provider.start(request, Rc::new(move |event| publish.send(event).unwrap()))
                 );
 
-                // No executor environment or filesystem work is pending in this fixture.
-                // The first two suspensions are the original's environment and path awaits.
                 assert!(futures::poll!(start.as_mut()).is_pending());
                 assert!(events.try_recv().is_err());
                 assert!(futures::poll!(start.as_mut()).is_pending());

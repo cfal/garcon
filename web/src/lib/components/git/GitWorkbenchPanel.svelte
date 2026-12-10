@@ -63,7 +63,6 @@
 	$effect(() => {
 		const owner = repository;
 		if (!pushBranch) return;
-		// Both the pending request and the displayed prompt end with this branch visit.
 		return () => {
 			owner.pushPrompt = null;
 		};
@@ -111,7 +110,6 @@
 		try {
 			return await wb.runLocalGitMutation(target, () => action(target));
 		} catch {
-			// The coordinator publishes failures for the captured target, even after disconnection.
 			return null;
 		}
 	}

@@ -135,7 +135,6 @@ impl PreambleHistoryCollector {
     }
 }
 
-/// Retains the receipt and immutable title references, not the removed prompt or body.
 pub fn retained_preamble_history_metadata(evidence: &[PreambleHistoryEvidence]) -> Option<Opaque> {
     (!evidence.is_empty()).then(|| json!({ "garconPreambleHistory": evidence }).into())
 }

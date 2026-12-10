@@ -90,8 +90,6 @@ describe('Codex scripted per-chat speed', () => {
         const afterIndex = fixture.client.markEvents();
         const turn = await submit(chatId);
         await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker, afterIndex });
-        // Codex sends explicit Standard to its thread API, then omits the tier on inference.
-        // https://github.com/openai/codex/blob/d32063f96c2dff1dc96af839b3952abb6acfeda4/codex-rs/protocol/src/openai_models.rs#L1144-L1149
         const body = environment.model.requests()[index]!.body;
         expect(body).toMatchObject({ model: codexRequestModel(), reasoning: { effort: LIVE_CODEX_THINKING_MODE } });
         expect(body.service_tier).toBe(expectedTier);
@@ -133,7 +131,6 @@ describe('Codex scripted per-chat speed', () => {
       try {
         expect((await held.requested).body.service_tier).toBe('priority');
         await fixture.client.enqueueNew(fastChat, queuedPrompt);
-        // The next operation reloads config; the active turn keeps its admitted tier.
         expect(await readFile(config, 'utf8')).toBe(restrictedConfig);
         await writeFile(config, originalConfig);
         await changeSpeed(fastChat, 'ultrafast');
@@ -198,7 +195,6 @@ describe('Codex scripted per-chat speed', () => {
           .toMatchObject({ type: 'agent-run-failed', error: expect.stringContaining('Ultrafast speed is unavailable') });
       }
       expect(environment.model.requests()).toHaveLength(beforeRejection);
-      // Fork-run creates the native child from source settings before applying run overrides.
       expect(await rejectionOf(fixture.client.forkRunChat({
         sourceChatId: fastChat, chatId: fixture.newChatId(), model: codexRequestModel(),
         command: 'An override must not bypass source fork validation.', thinkingMode: LIVE_CODEX_THINKING_MODE,
@@ -272,7 +268,6 @@ describe('Codex scripted per-chat speed', () => {
       prepareWorkspace: async (directories) => {
         await prepareScriptedCodexSpeed(environment, directories);
         const config = join(directories.home, '.codex', 'config.toml');
-        // Isolates Garcon's retry policy from the native transport's own retry budget.
         await writeFile(config, `${await readFile(config, 'utf8')}stream_max_retries = 0\n`);
       },
     });

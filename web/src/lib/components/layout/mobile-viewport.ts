@@ -43,7 +43,6 @@ export function computeMobileViewportMetrics(
 			: fallbackHeight;
 	const appHeight = Math.round(Math.max(minAppHeight, stableVisualHeight));
 	const keyboardReferenceHeight = visualViewportHeight ?? appHeight;
-	// Zoom reduces the expected visual height, and panning alone does not occlude it.
 	const expectedVisualHeight = windowInnerHeight === null ? appHeight : windowInnerHeight / scale;
 	const keyboardHeight = Math.max(
 		0,

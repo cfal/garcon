@@ -1,6 +1,16 @@
+pub mod atomic_document;
+pub mod automation;
+pub mod catalog;
+pub mod shell_quote;
+pub mod terminal;
+pub mod terminal_receipt;
+pub mod text_table;
+pub mod ticket;
+pub(crate) mod transcript_message;
+
 use std::io::{self, IsTerminal, Write};
 
-use crate::terminal_output::{terminal_body, terminal_line};
+use crate::output::terminal::{terminal_body, terminal_line};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AsyncDelivery {

@@ -1,5 +1,3 @@
-//! Converts Cursor ACP events into chat messages.
-
 use std::{cell::RefCell, rc::Rc};
 
 use garcon_agents_common::acp::event_converter::{
@@ -179,7 +177,6 @@ impl ToolCallSnapshot {
     }
 }
 
-// A final null in an alias chain is evidence of a supplied value, unlike an omitted field.
 fn snapshot_value(raw: &Map<String, Value>, keys: &[&str]) -> Option<Value> {
     let (last, leading) = keys.split_last()?;
     leading

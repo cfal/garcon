@@ -94,7 +94,6 @@
 		const cache = new ComposerMarkdownCache(composerMarkdownCodec.serialize);
 		let original: readonly DocumentNode[] = [];
 		let originalSources: (string | null)[] = [];
-		// Native history retains fragments; their source baselines avoid lossy reserialization on Undo.
 		const sourceHistory = new WeakMap<
 			DocumentNode['content'],
 			{ original: readonly DocumentNode[]; sources: (string | null)[] }
@@ -110,17 +109,13 @@
 				(a, b) => a === b || a.eq(b),
 			);
 		let mentionOpen = false;
-		// Inline leaves take one position each, so text offsets line up with document positions.
 		const blockText = (block: DocumentNode) =>
 			block.textBetween(0, block.content.size, undefined, (leaf) =>
 				leaf.type.name === 'hardBreak' ? '\n' : '\ufffc',
 			);
 		const serialize = (doc: DocumentNode) =>
 			joinComposerMarkdownBlocks(blocks(doc), original.length, (nodes) => cache.run(nodes));
-		// `crypto.randomUUID` is unavailable on the plain HTTP origins Garcon supports.
 		const sourceMarker = (prefix: string) => `${prefix}${createRandomId().replaceAll('-', '')}`;
-		// The snippet palette replaces a range of the source, which only the plain editor can
-		// address, so a trigger typed here is located in the source the draft serializes to.
 		const snippetSource = (current: Editor): { text: string; caret: number } | null => {
 			const { selection } = current.state;
 			const head = selection.$from;
@@ -157,7 +152,6 @@
 			onMention({
 				query: trigger.query,
 				insert(path) {
-					// Mirrors the plain editor: one space follows the mention unless the line ends there.
 					const after = text.slice(trigger.end);
 					const lineEnd = after.startsWith('\n');
 					const skipped = lineEnd ? 0 : (/^[ \t]*/.exec(after)?.[0].length ?? 0);
@@ -233,7 +227,6 @@
 				view.dispatch(view.state.tr.insertText(text, position));
 				return;
 			}
-			// Carries the bounded selection and its marks into off-thread serialization.
 			const marker = sourceMarker('garconClipboard');
 			onLargePaste({
 				blocks: blocks(view.state.tr.insertText(marker, position).doc).map((block) =>
@@ -246,7 +239,6 @@
 		};
 		const mountedEditor: Editor = new Editor({
 			element: container,
-			// Replacing the base stylesheet on each editor mount restyles the whole workspace.
 			injectCSS: false,
 			extensions: [
 				...extensions,
@@ -282,7 +274,6 @@
 				if (!snippet || !onSnippet(snippet.text, snippet.caret)) onChange(source);
 			},
 			onTransaction: ({ editor: current, transaction }) => {
-				// Runs before onUpdate, including history steps that leave an equal document.
 				const snapshot = sourceHistory.get(current.state.doc.content);
 				if (snapshot) {
 					original = snapshot.original;
@@ -290,7 +281,6 @@
 				} else {
 					rememberSource(current.state.doc);
 				}
-				// Typing opens the menu; a restored draft that ends in a mention does not.
 				if (transaction.docChanged || mentionOpen) reportMention(current);
 			},
 			editorProps: {
@@ -307,9 +297,6 @@
 					}
 					if (event.isComposing || _view.composing || event.keyCode === 229) return false;
 					if (onCompletionKeydown(event)) return true;
-					// Virtual keyboards replay Enter without reliable modifiers. A replay edits,
-					// but never submits or steers:
-					// https://github.com/ProseMirror/prosemirror-view/blob/17af0f4b25933933f644a655ad6bb9a0249d7cb5/src/input.ts#L118-L127
 					if (event.key === 'Enter' && !event.isTrusted) {
 						return mountedEditor.commands.command(composerMarkdownNewline);
 					}
@@ -320,14 +307,11 @@
 					return event.defaultPrevented;
 				},
 				handleDOMEvents: {
-					// ProseMirror applies its selection 20 ms after focus; until then the browser's
-					// caret sits at the document start and immediate input would land there.
 					focus(view) {
 						view.focus();
 						return false;
 					},
 					keydown(_view, event) {
-						// Leaves native IME input alone without running editor keymaps or preventing it.
 						if (event.isComposing || _view.composing || event.keyCode === 229) return true;
 						return false;
 					},
@@ -388,7 +372,6 @@
 <style>
 	.composer-markdown-editor :global(.tiptap) {
 		outline: none;
-		/* Keeps whole words in table columns; `anywhere` would let columns shrink mid-word. */
 		overflow-wrap: break-word;
 		white-space: pre-wrap;
 	}
@@ -447,7 +430,6 @@
 	.composer-markdown-editor :global(table) {
 		border-collapse: collapse;
 		width: 100%;
-		/* Sizes columns by content so short columns leave room for prose. */
 		table-layout: auto;
 	}
 	.composer-markdown-editor :global(th),
@@ -459,7 +441,6 @@
 		vertical-align: top;
 		text-align: left;
 	}
-	/* Aligns the table's text with the surrounding paragraphs. */
 	.composer-markdown-editor :global(:is(th, td):first-child) {
 		padding-left: 0;
 	}
@@ -479,7 +460,6 @@
 		list-style: none;
 		padding-left: 0;
 	}
-	/* The task item node view renders a bare `li` holding a label and a content block. */
 	.composer-markdown-editor :global(ul[data-type='taskList'] > li) {
 		display: flex;
 		align-items: baseline;

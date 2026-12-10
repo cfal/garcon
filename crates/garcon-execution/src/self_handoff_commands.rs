@@ -1,5 +1,3 @@
-//! Continues a settled conversation in a fresh, provider-neutral chat.
-
 use std::{cell::Cell, future::Future, rc::Rc};
 
 use async_trait::async_trait;
@@ -36,10 +34,7 @@ use crate::{
     command_ledger::{
         CommandLedgerStatus, LedgerAcceptInput, PRE_SCHEDULE_FAILURE_ERROR_CODE, command_ledger_key,
     },
-    command_support::{
-        assert_content, include_raw_command_identity, require_message_id, require_request_id,
-        validation,
-    },
+    command_support::{assert_content, require_message_id, require_request_id, validation},
     fork_chat::inherit_chat_presentation,
     fork_commands::{assert_agent_available, normalize_source_thinking, source_chat},
     session_commands::{ScheduleAcceptedHttpRun, SessionCommands},
@@ -66,7 +61,6 @@ impl SelfHandoffCommands {
     pub async fn submit(
         self: &Rc<Self>,
         input: SelfHandoffRunCommandRequest,
-        raw_command: Option<String>,
     ) -> ExecutionOperationResult<ForkRunCommandResponse> {
         assert_content(&input.command, input.images.as_deref())?;
         if input.source_chat_id == input.chat_id {
@@ -82,7 +76,7 @@ impl SelfHandoffCommands {
         self.session
             .support
             .with_chat_mutation_locks(&keys, move |deadline| async move {
-                this.submit_locked(input, raw_command, deadline).await
+                this.submit_locked(input, deadline).await
             })
             .await
     }
@@ -90,7 +84,6 @@ impl SelfHandoffCommands {
     async fn submit_locked(
         &self,
         input: SelfHandoffRunCommandRequest,
-        raw_command: Option<String>,
         deadline: f64,
     ) -> ExecutionOperationResult<ForkRunCommandResponse> {
         let session = &self.session;
@@ -149,6 +142,10 @@ impl SelfHandoffCommands {
                     input.images.as_deref().unwrap_or_default(),
                 ),
             )?;
+            session
+                .support
+                .current_transcript_view(&input.source_chat_id)
+                .await?;
             let ledgers = self
                 .handoffs
                 .reserve_continuation_ledgers(&input.source_chat_id, chat)
@@ -179,7 +176,6 @@ impl SelfHandoffCommands {
         if let Some(images) = &input.images {
             payload["images"] = serde_json::to_value(images)?;
         }
-        include_raw_command_identity(&mut payload, raw_command.as_deref())?;
         let record = session
             .ledger
             .accept(&LedgerAcceptInput {
@@ -199,7 +195,6 @@ impl SelfHandoffCommands {
                     client_message_id: client_message.into(),
                     options: RunAgentTurnOptions {
                         images: input.images,
-                        raw_command,
                         command_type: Some(TurnCommandType::ForkRun),
                         ..Default::default()
                     },
@@ -218,7 +213,6 @@ impl SelfHandoffCommands {
     }
 }
 
-/// The source chat and the ledgers reserved for a continuation that is not a replay.
 struct ContinuationSeed {
     entry: ChatRegistryEntry,
     ledgers: ContinuationLedgers,
@@ -327,8 +321,13 @@ impl DirectInputPreparation for ContinuationPreparation {
             compensate_continuation(
                 &self.chat,
                 self.ownership.delete(&self.chat),
-                async || self.settings.remove_from_all_order_lists(&self.chat).await,
-                async || self.settings.remove_session_name(&self.chat).await,
+                async || {
+                    Ok(self
+                        .settings
+                        .remove_from_all_order_lists(&self.chat)
+                        .await?)
+                },
+                async || Ok(self.settings.remove_session_name(&self.chat).await?),
             )
             .await;
         }

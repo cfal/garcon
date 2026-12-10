@@ -83,7 +83,6 @@ export class TicketsPanelState {
 
 	restore(bookmark = this.memory.focus, fallbackIndex = this.memory.returnIndex): void {
 		restoreTicketFocus(this.roots(), bookmark, fallbackIndex);
-		// Focus events precede selection restoration; subsequent host focus must retain the final selection.
 		this.memory.focus = captureTicketFocus(document.activeElement) ?? this.memory.focus;
 	}
 

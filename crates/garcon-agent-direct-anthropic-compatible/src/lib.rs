@@ -1,5 +1,3 @@
-//! The direct Anthropic-compatible integration.
-
 use garcon_agents_common::direct::{
     integration::{DirectIntegrationOptions, create_direct_integration},
     router::create_direct_anthropic_runtime,
@@ -69,12 +67,12 @@ impl AgentIntegrationClass for DirectAnthropicCompatibleIntegration {
 
 #[cfg(test)]
 mod tests {
-    use garcon_agents_common::direct::conformance_host::conformance_host;
     use garcon_contract::attachments::FileAttachmentMimeTypes;
     use garcon_interface::{
         services::AgentCatalogRequest,
         testing::{AgentIntegrationConformanceOptions, run_agent_integration_conformance},
     };
+    use garcon_test_doubles::conformance_host;
 
     use super::*;
 

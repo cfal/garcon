@@ -1,5 +1,3 @@
-//! Disposable real repositories for Git tests.
-
 use std::path::Path;
 use std::process::Stdio;
 

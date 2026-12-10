@@ -264,9 +264,6 @@
 
 	let commandMenu = $state<{ toggle: () => void } | null>(null);
 
-	// Connects WebSocket after authentication.
-	// Uses untrack to prevent the effect from re-running when connect() mutates
-	// internal $state fields (which would cause an infinite reconnect loop).
 	let fileRecoveryInitialized = false;
 	$effect(() => {
 		if (!visible) {
@@ -309,7 +306,6 @@
 		const identity = terminalIdentity;
 		let current = true;
 		untrack(() => {
-			// An early terminal create can request attachment before initialization.
 			if (!identity.established) terminals.authChanged(false);
 			void identity.ready.then(async (clientId) => {
 				if (!current || clientId === null || !identity.established) return;
@@ -395,8 +391,6 @@
 			void executors.refresh();
 			apiProviders.invalidate();
 			void modelCatalog.refreshIfStale();
-			// A reconnect also refreshes an already-open chat selection editor;
-			// its dirty draft is preserved by the controller's refresh path.
 			chatPreambleSelectionInvalidationHub.publishReconnect();
 			chatBoardInvalidations.publishReconnect();
 			ticketsInvalidations.publishReconnect();
@@ -447,15 +441,11 @@
 		};
 	});
 
-	// Preload remote settings after authentication so root-global values
-	// (projectBasePath, etc.) are available before feature-specific fetches.
 	$effect(() => {
 		if (!auth.isAuthenticated) return;
 		void remoteSettings.ensureLoadedInBackground();
 	});
 
-	// Preloads saved searches outside the sidebar mount lifecycle so the
-	// mobile drawer opens with persistent search context already available.
 	$effect(() => {
 		if (!auth.isAuthenticated) return;
 		untrack(() => {
@@ -463,8 +453,6 @@
 		});
 	});
 
-	// Refreshes the model catalog only after auth is known, since the models
-	// endpoint is protected when auth is enabled.
 	$effect(() => {
 		if (!auth.isAuthenticated) return;
 		untrack(() => {
@@ -473,8 +461,6 @@
 		});
 	});
 
-	// Keeps root-global remote values synchronized after both HTTP refreshes
-	// and settings-changed WebSocket updates.
 	$effect(() => {
 		if (!auth.isAuthenticated) {
 			if (!auth.presentationOwner) appShell.projectBasePath = '/';

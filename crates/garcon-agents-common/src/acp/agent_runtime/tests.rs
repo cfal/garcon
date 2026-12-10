@@ -502,7 +502,7 @@ async fn accepts_an_empty_string_id_but_preserves_the_null_reply_type_error() {
             .expect("null has no sessionId property");
         assert_eq!(
             garcon_base::errors::error_metadata(error.as_ref()).name,
-            "TypeError"
+            "Error"
         );
         assert_eq!(
             error.to_string(),
@@ -679,7 +679,6 @@ async fn resumes_the_exact_session_and_replaces_only_the_restart_policy_process(
     .await;
 }
 
-/// Receives a run's events through its terminal, returning the rows before it.
 async fn through_terminal(
     events: &mut UnboundedReceiver<AgentRuntimeEvent>,
 ) -> (Vec<ChatMessage>, String, ProviderRunOutcome) {

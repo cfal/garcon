@@ -92,7 +92,6 @@
 			showBackToTop = nextVisible;
 		};
 
-		// Keeps visibility state reads from re-subscribing the DOM lifecycle effect.
 		untrack(updateViewport);
 		measuredViewport = viewport;
 		viewport.addEventListener('scroll', updateViewport, { passive: true });

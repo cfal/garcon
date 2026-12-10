@@ -56,8 +56,6 @@ export class SpaDriver {
 
   async #openUrl(url: string): Promise<void> {
     const response = await this.#page.goto(url, {
-      // Lightpanda 0.3.5 executes the document but does not consistently report
-      // DOMContentLoaded over CDP. The rendered control is the readiness boundary.
       waitUntil: [],
     });
     if (!response?.ok()) throw new Error(`SPA navigation failed with status ${response?.status()}`);
@@ -464,8 +462,6 @@ export class SpaDriver {
         },
       );
     } catch (error) {
-      // Lightpanda may collect the CDP evaluation promise when a click replaces
-      // the document. The next positive product milestone still verifies it.
       if (!(error instanceof Error) || !error.message.includes('Promise was collected'))
         throw error;
     }
@@ -796,7 +792,6 @@ export class SpaDriver {
   async setViewport(width: number, height: number): Promise<void> {
     const workspaceMounted =
       (await this.#page.$('[role="region"][aria-label="Workspace"]')) !== null;
-    // Resizes only; changing Puppeteer device emulation can reload and erase ephemeral focus.
     await this.#page.setViewport({ width, height });
     await this.#page.waitForFunction(
       (expected) => matchMedia('(max-width: 768px)').matches === expected,
@@ -824,8 +819,6 @@ export class SpaDriver {
         if (trigger.getAttribute('aria-expanded') !== 'true') trigger.click();
       }, targetWindowId);
     } catch (error) {
-      // Lightpanda can collect the CDP promise while the click mounts the menu.
-      // Each caller's next menu step still verifies that the menu opened.
       if (!(error instanceof Error) || !error.message.includes('Promise was collected'))
         throw error;
     }
@@ -857,7 +850,6 @@ export class SpaDriver {
         },
       );
     } catch (error) {
-      // Lightpanda can collect the CDP promise when activation unmounts the menu.
       if (
         intent !== 'activate' ||
         !(error instanceof Error) ||
@@ -970,8 +962,6 @@ export class SpaDriver {
         item.click();
       }, name);
     } catch (error) {
-      // Lightpanda can collect the CDP promise when the click unmounts the menu.
-      // Each caller's next product milestone still verifies that the click took effect.
       if (!(error instanceof Error) || !error.message.includes('Promise was collected'))
         throw error;
     }
@@ -1113,7 +1103,6 @@ export class SpaDriver {
   }
 
   async waitForChatScrollRequest(timeout = 20_000): Promise<void> {
-    // Lightpanda proves that navigation reaches the viewport; Chromium owns landing geometry.
     await this.#page.waitForFunction(
       () => {
         const feed = document.querySelector<HTMLElement>('[data-chat-scroll-viewport]');
@@ -1359,8 +1348,6 @@ export class SpaDriver {
     );
   }
 
-  // Counts user rows rather than any leaf, so a reply quoting the prompt back cannot be
-  // mistaken for a second delivery.
   async waitForExactUserMessageCount(text: string, count: number, timeout = 20_000): Promise<void> {
     await this.#page.waitForFunction(
       (expected, expectedCount) => {

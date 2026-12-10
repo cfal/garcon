@@ -1,7 +1,7 @@
 use std::{path::Path, rc::Rc, sync::LazyLock, time::Duration};
 
 use garcon_contract::agent_cli_update::AgentCliInstallMethod as Method;
-use regress::Regex;
+use regex::Regex;
 use serde::Serialize;
 
 use super::{
@@ -322,10 +322,8 @@ pub fn npm_global_prefix_from_command_path(
     real_command_path: &str,
     package_name: &str,
 ) -> Option<String> {
-    static MISE: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
-        Regex::new(r"/mise/installs/([^/]+)/[^/]+$").expect("mise path pattern")
-    });
+    static MISE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"/mise/installs/([^/]+)/[^/]+$").expect("mise path pattern"));
     let slash_path = real_command_path.replace('\\', "/");
     let normalized = slash_path.to_lowercase();
     let package_index = normalized.rfind(&format!(
@@ -336,8 +334,8 @@ pub fn npm_global_prefix_from_command_path(
     if prefix.contains("/node_modules/") {
         return None;
     }
-    if let Some(found) = MISE.find(prefix).and_then(|m| m.group(1))
-        && &prefix[found] != "node"
+    if let Some(found) = MISE.captures(prefix).and_then(|m| m.get(1))
+        && found.as_str() != "node"
     {
         return None;
     }
@@ -351,17 +349,16 @@ pub fn npm_global_prefix_from_command_path(
 
 pub fn homebrew_keg_from_command_path(real_command_path: &str) -> Option<HomebrewKeg> {
     static KEG: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
-        Regex::with_flags(r"^(.*)/(Cellar|Caskroom)/([^/]+)/[^/]+/", "i")
+        Regex::new(r"^([^\n\r\x{2028}\x{2029}]*)/((?i-u:cellar|caskroom))/([^/]+)/[^/]+/")
             .expect("Homebrew keg pattern")
     });
     let path = real_command_path.replace('\\', "/");
-    let matched = KEG.find(&path)?;
-    let prefix = &path[matched.group(1)?];
+    let matched = KEG.captures(&path)?;
+    let prefix = matched.get(1)?.as_str();
     Some(HomebrewKeg {
         prefix: if prefix.is_empty() { "/" } else { prefix }.into(),
-        name: path[matched.group(3)?].into(),
-        cask: path[matched.group(2)?].eq_ignore_ascii_case("caskroom"),
+        name: matched.get(3)?.as_str().into(),
+        cask: matched.get(2)?.as_str().eq_ignore_ascii_case("caskroom"),
     })
 }
 
@@ -397,5 +394,30 @@ fn quote_executable(executable: &str, platform: &str) -> String {
         format!("& {quoted}")
     } else {
         quoted
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_homebrew_kegs_with_ascii_case_folding_on_one_line() {
+        assert_eq!(
+            homebrew_keg_from_command_path("/opt/homebrew/CELLAR/codex/1.0/bin/codex"),
+            Some(HomebrewKeg {
+                prefix: "/opt/homebrew".into(),
+                name: "codex".into(),
+                cask: false,
+            })
+        );
+        assert_eq!(
+            homebrew_keg_from_command_path("/a\u{2028}b/Cellar/x/1/y"),
+            None
+        );
+        assert_eq!(
+            homebrew_keg_from_command_path("/opt/Ca\u{17F}kroom/x/1/y"),
+            None
+        );
     }
 }

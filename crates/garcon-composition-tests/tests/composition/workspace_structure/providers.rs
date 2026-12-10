@@ -1,7 +1,5 @@
-//! Provider isolation: each integration in its own crate, composed only by the
-//! executor behind the `garcon-interface` ports.
-
-use super::{crates_root, metadata, provider_source_roots, rust_sources, source_at, strings};
+use super::syntax::Source;
+use super::{crates_root, metadata, provider_source_roots, rust_sources, strings};
 
 #[test]
 fn provider_crates_are_composed_only_by_the_executor_in_production() {
@@ -77,14 +75,12 @@ fn uses_direct_integrations_without_a_legacy_compatibility_layer() {
             .join("garcon-agents-common/src/legacy")
             .exists()
     );
-    assert!(!source_at("garcon-agents-common/src/lib.rs").contains("mod legacy;"));
+    assert!(!Source::at("garcon-agents-common/src/lib.rs").declares_module("legacy"));
     for root in provider_source_roots() {
         assert!(
             rust_sources(&root)
                 .iter()
-                .any(|path| std::fs::read_to_string(path)
-                    .unwrap()
-                    .contains("impl AgentIntegrationClass for ")),
+                .any(|path| Source::read(path).implements("AgentIntegrationClass")),
             "{root:?}"
         );
     }
@@ -106,9 +102,10 @@ fn imports_provider_packages_only_from_the_default_composition_module() {
     let root = crates_root().join("garcon-executor/src");
     let composition = root.join("default_agent_integrations.rs");
     for path in rust_sources(&root) {
-        let source = std::fs::read_to_string(&path).unwrap();
+        let source = Source::read(&path);
+        let whole = source.whole();
         for name in &imports {
-            let cited = source.contains(&format!("{name}::"));
+            let cited = whole.mentions(name);
             assert_eq!(cited, path == composition, "provider {name} in {path:?}");
         }
     }
@@ -120,39 +117,55 @@ fn forwards_canonical_controls_through_every_single_query_integration() {
     for root in provider_source_roots() {
         let sources = rust_sources(&root)
             .iter()
-            .map(|path| std::fs::read_to_string(path).unwrap())
+            .map(|path| Source::read(path))
             .collect::<Vec<_>>();
-        if !sources
-            .iter()
-            .any(|source| source.contains("single_query: Some("))
-        {
+        let offers_single_query = |source: &Source| {
+            source
+                .production()
+                .field_values("single_query")
+                .into_iter()
+                .any(|value| matches!(
+                    value,
+                    syn::Expr::Call(call)
+                        if matches!(&*call.func, syn::Expr::Path(path) if path.path.is_ident("Some"))
+                ))
+        };
+        if !sources.iter().any(offers_single_query) {
             continue;
         }
         adapters += 1;
         assert!(
             sources.iter().any(|source| {
-                source.contains("single_query_runtime_options(")
-                    || source.contains("single_query_cli_options(")
+                let production = source.production();
+                !production
+                    .function_calls("single_query_runtime_options", false)
+                    .is_empty()
+                    || !production
+                        .function_calls("single_query_cli_options", false)
+                        .is_empty()
             }),
             "{root:?}"
         );
     }
     assert!(adapters > 0);
-    let direct = source_at("garcon-agents-common/src/direct/integration.rs");
-    let controls = direct
-        .split_once("DirectSingleQueryOptions {")
-        .unwrap()
-        .1
-        .split_once('}')
-        .unwrap()
-        .0;
-    for field in [
-        "model: request.model",
-        "thinking_mode: request.thinking_mode",
-        "timeout_ms: request.timeout_ms",
-        "signal: request.signal",
+    let direct = Source::at("garcon-agents-common/src/direct/integration.rs");
+    let production = direct.production();
+    let [controls] = production.struct_literals("DirectSingleQueryOptions")[..] else {
+        panic!("the direct integration builds its single query options once");
+    };
+    for (field, value) in [
+        ("model", "request.model"),
+        ("thinking_mode", "request.thinking_mode"),
+        ("timeout_ms", "request.timeout_ms"),
+        ("signal", "request.signal"),
     ] {
-        assert!(controls.contains(field), "{field}");
+        assert!(
+            controls.fields.iter().any(|control| {
+                matches!(&control.member, syn::Member::Named(name) if name == field)
+                    && production.contains_within(&control.expr, value)
+            }),
+            "{field}: {value}"
+        );
     }
 }
 

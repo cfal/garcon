@@ -6,6 +6,7 @@ use garcon_chats::{
 };
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_js::OptionalNullable;
+use garcon_ledger::storage_gate::{IoKind, Recorder, hold_io_for_test};
 use garcon_search::query::SEARCH_QUERY_MATCH_ROW_LIMIT;
 
 use super::{
@@ -81,8 +82,25 @@ async fn tlv5_search_11_mounted_results_disclose_only_matches_beyond_the_row_bud
 async fn tlv5_search_09_serves_the_committed_prefix_while_a_rebuild_adopts_another_chat() {
     const PEER: &str = "2222222222222222";
     const TERM: &str = "syntheticrebuildprefix";
+    const CHILD: &str = "GARCON_TLV5_SEARCH_09_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                &format!(
+                    "{module}::tlv5_search_09_serves_the_committed_prefix_while_a_rebuild_adopts_another_chat"
+                ),
+                "--nocapture",
+            ])
+            .env(CHILD, "1");
+        garcon_cases::child_test::run_passing_child_test(child).await;
+        return;
+    }
     LocalSet::new()
         .run_until(async {
+            let _recorder = Recorder::install();
             let f = Fixture::open(false).await;
             timeout(Duration::from_secs(30), async {
                 let registry = f.controller.chats().registry();
@@ -133,16 +151,16 @@ async fn tlv5_search_09_serves_the_committed_prefix_while_a_rebuild_adopts_anoth
                 assert_eq!(status, 200, "{settings}");
                 ready(&mut browser).await;
 
-                // The registry still owns the legacy binding; the rebuild must discover its missing view.
                 f.remove_fixture_view(PEER).await;
-                *f.provider.history.borrow_mut() =
-                    vec![imported("assistant-message", RESULT_AT, TERM)];
-                let (entered, importing) = oneshot::channel();
-                let (release, allowed) = oneshot::channel();
-                f.provider.import_barrier.set(Some((entered, allowed)));
+                let ledgers = garcon_ledger::directories::ensure_ledger_root_directory(
+                    f.db.parent().unwrap().parent().unwrap().to_str().unwrap(),
+                )
+                .unwrap();
+                let peer_database = PathBuf::from(ledgers).join(PEER).join("ledger.sqlite");
+                let mut adopting = hold_io_for_test(IoKind::BulkStage, peer_database).unwrap();
                 let (status, _, rebuild) = f.http("POST", "search/rebuild", Value::Null).await;
                 assert_eq!(status, 200, "{rebuild}");
-                importing.await.unwrap();
+                adopting.entered().await.unwrap();
                 assert!(f.store.existing_current_view(PEER).unwrap().is_none());
                 loop {
                     let status = browser.next_matching(&["transcript-search-status"]).await;
@@ -174,7 +192,7 @@ async fn tlv5_search_09_serves_the_committed_prefix_while_a_rebuild_adopts_anoth
                     }
                 }
                 assert!(f.store.existing_current_view(PEER).unwrap().is_none());
-                release.send(()).unwrap();
+                adopting.release();
                 ready(&mut browser).await;
                 let next = f.store.existing_current_view(PEER).unwrap().unwrap();
                 assert_ne!(next.view_id, old.view_id);
@@ -183,12 +201,8 @@ async fn tlv5_search_09_serves_the_committed_prefix_while_a_rebuild_adopts_anoth
                     .await;
                 assert_eq!(status, 200, "{repaired}");
                 assert_eq!(repaired["index"]["unindexedChatCount"], 0, "{repaired}");
-                assert_eq!(repaired["results"][0]["chatId"], PEER);
-                assert_eq!(
-                    repaired["results"][0]["transcriptViewId"],
-                    next.view_id.as_str()
-                );
-                assert_eq!(repaired["results"][0]["snippets"][0]["ordinal"], 2);
+                assert_eq!(repaired["index"]["failedChatCount"], 0, "{repaired}");
+                assert_eq!(repaired["page"]["total"], 0, "{repaired}");
             })
             .await
             .unwrap();

@@ -174,7 +174,6 @@ impl CommandReaders {
                 });
             }
         });
-        // Drops the kill guard before settlement, including when the task is never polled.
         let guards = (kill_on_unwind, abandoned);
         spawn_local({
             let logger = logger.clone();
@@ -201,7 +200,6 @@ impl CommandReaders {
             }
         });
         if let Some(mut stderr) = stderr {
-            // Stderr keeps the launch ID; reader failures name the current ID.
             let session_id = session_id();
             spawn_local(async move {
                 let message = format!("{} stderr output.", diagnostics.provider);
@@ -232,7 +230,6 @@ pub fn start_termination<F: Future<Output = bool> + 'static>(
     let Some((session_id, settled)) = begin() else {
         return async { Ok(true) }.boxed_local().shared();
     };
-    // Contains the termination before sharing it so its failure settles every waiter.
     let termination = contain_future(diagnostics.termination_site, {
         let (logger, session_id) = (logger.clone(), session_id.clone());
         async move {
@@ -303,7 +300,6 @@ impl CommandChild {
                     }
                 }
             };
-            // A failed wait may already have reaped the child; never signal it after that.
             disarm.iter().for_each(ChildKillDisarm::disarm);
             if let Ok(status) = status {
                 sender.send_replace(Some(exit_code(status)));
@@ -346,7 +342,6 @@ impl CommandChild {
         cause
     }
 
-    /// `pid` must lead its own process group.
     #[cfg(all(unix, any(test, feature = "test-support")))]
     pub fn with_exit_observer(pid: Option<u32>, exited: watch::Receiver<Option<i32>>) -> Self {
         Self { pid, exited }
@@ -405,9 +400,9 @@ mod tests {
     use super::*;
     #[cfg(unix)]
     use crate::lifecycle::process_exit_fence::{ProcessExitFence, TerminationTimings};
-    use crate::test_support::RecordingLogger;
     #[cfg(unix)]
     use crate::test_support::{GrandchildTerm, OwnedGrandchild};
+    use garcon_test_doubles::RecordingLogger;
     use std::{future::ready, time::Duration};
     use tokio::{sync::oneshot, task::LocalSet, time::timeout};
 
@@ -450,7 +445,6 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn unpolled_reader_drop_kills_the_child() {
-        // Keeping the child outside the LocalSet isolates the reader's kill guard.
         let grandchild = OwnedGrandchild::default();
         let (mut child, _stdin, readers) = parked_child(&grandchild).await;
         grandchild.assert_running().await;

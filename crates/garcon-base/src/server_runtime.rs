@@ -1,5 +1,3 @@
-//! Listener URLs and controller readiness logging.
-
 use crate::log::Logger;
 
 pub fn advertised_server_url(bind_address: &str, port: u16) -> String {

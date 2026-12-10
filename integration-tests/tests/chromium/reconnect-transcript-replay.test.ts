@@ -94,7 +94,6 @@ async function installReplayGate(context: BrowserContext): Promise<void> {
           try {
             gate.events.push(JSON.parse(String(event.data)));
           } catch {
-            // Product code owns malformed-message handling.
           }
         });
         socket.send = (data) => {
@@ -336,8 +335,6 @@ function assertNoUnexpectedReconnectBrowserErrors(errors: string[]): void {
   ))).toEqual([]);
 }
 
-// Keyboard paging starts a native smooth scroll that the later programmatic jump does not
-// cancel, so a reading anchor captured before it ends moves by the remaining distance.
 async function waitForSettledReadingPosition(page: Page): Promise<void> {
   await page.locator(FEED_SELECTOR).evaluate(async (feedElement, { itemSelector, sizerSelector }) => {
     const feed = feedElement as HTMLElement;
@@ -772,7 +769,6 @@ describe('Chromium reconnect transcript replay', () => {
         content: liveTurnContent,
         agent: fixture.integration.directAgents.openAi,
       });
-      // The reply must be committed before the replacement replay's watermark.
       await fixture.integration.client.waitForTurnTerminal(chatId, liveTurn.turnId);
 
       markPhase('closing the held replay socket to restart from the applied cursor');

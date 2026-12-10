@@ -293,10 +293,11 @@ async fn invalid_ui_generation_selection_uses_the_validation_error_class() {
     .await
     .unwrap();
     let patch = json!({ "chatTitle": { "executorId": 42 } });
-    let error = store
+    let error: Box<dyn std::error::Error> = store
         .set_ui_settings(patch.as_object().unwrap())
         .await
-        .unwrap_err();
+        .unwrap_err()
+        .into();
     let metadata = error_metadata(error.as_ref());
     assert_eq!(metadata.name, "ValidationDomainError");
     assert_eq!(metadata.code, Some("VALIDATION_FAILED"));
@@ -316,10 +317,12 @@ async fn assert_non_object_settings_are_quarantined(bytes: &[u8]) {
     let workspace = root.path().to_str().unwrap();
     let file = root.path().join("project-settings.json");
     tokio::fs::write(&file, bytes).await.unwrap();
-    let error = SettingsStore::open(workspace, SettingsStoreOptions::default())
-        .await
-        .err()
-        .unwrap();
+    let error: Box<dyn std::error::Error> =
+        SettingsStore::open(workspace, SettingsStoreOptions::default())
+            .await
+            .err()
+            .unwrap()
+            .into();
     let Some(ReadJsonStateError::Corrupt(error)) = error.downcast_ref::<ReadJsonStateError>()
     else {
         panic!("{error}");
@@ -566,8 +569,6 @@ async fn bun_and_rust_mutate_each_others_settings_without_losing_owned_fields() 
     }
 }
 
-// `setArchived` with a writer that fails after the rename. The plain cases are
-// in `chat_order_state_tests.rs`.
 mod desired_archive_state {
     use garcon_contract::chat_order_contracts::{
         PersistedChatOrderGroup, PersistedChatOrderGroup::*,

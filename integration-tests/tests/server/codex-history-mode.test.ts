@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCodexRolloutFileName } from '../../support/codex-rollout-filename.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
-import { restartWithSeededChat } from '../../support/persisted-chat.js';
+import { restartWithImportedChat } from '../../support/persisted-chat.js';
 
 describe('Codex history modes', () => {
   test('falls back to a frozen point fork when paginated native history cannot fork', async () => {
@@ -71,8 +71,6 @@ describe('Codex history modes', () => {
       const sessionDirectory = dirname(sourceNativePath);
       const sessionFiles = (await readdir(sessionDirectory)).filter((name) => name.endsWith('.jsonl'));
       expect(sessionFiles).toEqual([sourceNativePath.split('/').at(-1)!]);
-      // The user-message row anchors no native point, so the point fork stays the frozen
-      // session-less copy; only the whole fork reaches the app-server and is refused there.
       expect(await readFile(callLogPath, 'utf8')).toBe('thread/fork\n');
     }, {
       serverEnvironment,
@@ -253,7 +251,7 @@ describe('Codex history modes', () => {
 });
 
 async function seedChat(fixture: IntegrationFixture, chatId: string, agentSessionId: string, nativePath: string): Promise<void> {
-  await restartWithSeededChat(fixture, chatId, {
+  await restartWithImportedChat(fixture, chatId, {
     agentId: 'codex', model: 'gpt-5.6-sol', agentSessionId,
     nativeSession: { ownerId: 'codex', schemaVersion: 1, value: { path: nativePath, agentSessionId } },
   });

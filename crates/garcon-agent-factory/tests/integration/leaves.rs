@@ -17,9 +17,8 @@ use garcon_agent_factory::{
     factory_transcript_source::{FactoryTranscriptReader, FactoryTranscriptReference},
     native_activity::create_factory_native_activity_probe,
 };
-use garcon_agents_common::{
-    direct::conformance_host::conformance_host,
-    native_session::path_native_session::{PathNativeSessionCodec, PathNativeSessionValue},
+use garcon_agents_common::native_session::path_native_session::{
+    PathNativeSessionCodec, PathNativeSessionValue,
 };
 use garcon_contract::chat_types::ChatMessage;
 use garcon_interface::{
@@ -28,6 +27,7 @@ use garcon_interface::{
     resources::ExecutorResult,
 };
 use garcon_js::path::native;
+use garcon_test_doubles::conformance_host;
 use serde_json::json;
 
 struct Environment {

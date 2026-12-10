@@ -1,5 +1,3 @@
-//! The recorded cases of `contract/terminal-error.ts`.
-
 use garcon_cases::{CaseError, markers, text};
 use garcon_contract::terminal::TerminalErrorCode;
 use garcon_contract::terminal_error::TerminalError;
@@ -17,7 +15,6 @@ fn dispatch_terminal_error(function: &str, args: &[Value]) -> Result<Value, Case
                 text(function, args.get(1))?.ok_or_else(|| CaseError::unhandled(function))?;
             let unhandled = || CaseError::unhandled(function);
             let error = match args.get(2) {
-                // The default status applies only where the original received `undefined`.
                 None => TerminalError::new(code, message),
                 Some(value) if markers::is_undefined(value) => TerminalError::new(code, message),
                 Some(value) => TerminalError::with_status(

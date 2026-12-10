@@ -169,7 +169,6 @@ function capacityLayout(count: number, rows: number, chatIds: string[]) {
       ]);
     }
   }
-  // The final window exercises real split admission rather than restored topology.
   snapshot = reduceWorkspaceLayout(snapshot, [
     { type: 'close-window', windowId: windows.at(-1)!.id },
   ]);

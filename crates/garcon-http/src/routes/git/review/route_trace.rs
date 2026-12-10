@@ -132,7 +132,7 @@ impl From<&GitCommitSnapshotResponse> for GitRouteTrace {
                     snapshot
                         .files
                         .iter()
-                        .map(|file| file.estimated_rows.0)
+                        .map(|file| file.estimated_rows.as_f64())
                         .sum(),
                 )),
             ),
@@ -157,7 +157,7 @@ impl From<&GitWorkbenchSnapshotResponse> for GitRouteTrace {
                         .review_summary
                         .files
                         .iter()
-                        .map(|file| file.estimated_rows.0)
+                        .map(|file| file.estimated_rows.as_f64())
                         .sum(),
                 )),
             ),
@@ -222,7 +222,7 @@ impl From<&GitComparisonSnapshotResponse> for GitRouteTrace {
                     snapshot
                         .files
                         .iter()
-                        .map(|file| file.estimated_rows.0)
+                        .map(|file| file.estimated_rows.as_f64())
                         .sum(),
                 )),
             ),

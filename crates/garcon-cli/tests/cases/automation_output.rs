@@ -1,12 +1,16 @@
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_cli::{
-    automation_output::{
-        CliAutomationContext, resume_async_json_envelope, resume_json_envelope,
-        start_async_json_envelope, start_json_envelope, stop_json_envelope,
+    commands::consultation::{
+        ConsultationResult, ConsultationTitleUpdate, StartConsultationAsyncResult,
     },
-    consultation::{ConsultationResult, ConsultationTitleUpdate, StartConsultationAsyncResult},
     errors::{CliError, CliErrorPhase, CliExitCode},
-    output::AsyncDelivery,
+    output::{
+        AsyncDelivery,
+        automation::{
+            CliAutomationContext, resume_async_json_envelope, resume_json_envelope,
+            start_async_json_envelope, start_json_envelope, stop_json_envelope,
+        },
+    },
 };
 use garcon_contract::{
     agent_turn_receipt::parse_agent_turn_receipt,

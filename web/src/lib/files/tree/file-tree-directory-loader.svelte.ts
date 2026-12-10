@@ -284,9 +284,6 @@ export class FileTreeDirectoryLoader {
 		});
 	}
 
-	// Focus stays on the parent row rather than the directory just left. Focusing
-	// that directory scrolls it into view, which slides a sibling row under the
-	// pointer so the next click enters it instead of continuing upward.
 	async goToParent(): Promise<void> {
 		const response = this.readyResponse;
 		const parentPath = response?.directory.parentPath;
@@ -435,7 +432,6 @@ export class FileTreeDirectoryLoader {
 		this.expandedDirs = expanded;
 		const entries = this.childrenCache.get(path);
 		if (entries) {
-			// Insertion order tracks eviction priority; the listing itself has not changed.
 			this.childrenCache.delete(path);
 			this.childrenCache.set(path, entries);
 		}

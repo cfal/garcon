@@ -35,7 +35,6 @@ for (const executionBackend of remoteBackendsForTrace()) {
             expect(denied).toMatchObject({ exitCode: 2, stdout: '' });
             expect(denied.stderr).toContain('explicit absolute --cwd');
           }
-          // Identical path strings must not collapse distinct executor identities.
           const started = await runCli(fixture, [...args, '--cwd', projectPath], runtime);
           expect(started, started.stderr).toMatchObject({ exitCode: 0, stderr: '' });
           const receipt = JSON.parse(started.stdout).receipt;

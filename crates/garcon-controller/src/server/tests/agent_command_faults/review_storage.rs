@@ -65,7 +65,9 @@ async fn hold_review_update(root: &Path) -> HeldReviewWrite {
                         active.store(false, Ordering::Release)
                     });
                     enter.send(()).unwrap();
-                    released.recv_timeout(WAIT)?;
+                    released
+                        .recv_timeout(WAIT)
+                        .map_err(Box::<dyn std::error::Error>::from)?;
                     assert!(
                         lock.is_dir(),
                         "the lease ended before the held review commit"
@@ -76,8 +78,6 @@ async fn hold_review_update(root: &Path) -> HeldReviewWrite {
         })),
         ..Default::default()
     };
-    // The initial scan of the seeded repository fails without a Local executor.
-    // Settle its invalidation before attaching the browsers for the later update.
     let controller = Controller::start_with_test_hooks(
         options,
         None,
@@ -276,7 +276,7 @@ async fn provider_deletion_checks_both_review_references_until_a_detached_update
                         )?;
                         if provider.as_deref() == Some(new.as_str()) && let Some(enter) = enter.take() {
                             enter.send(()).unwrap();
-                            released.recv_timeout(WAIT)?;
+                            released.recv_timeout(WAIT).map_err(Box::<dyn std::error::Error>::from)?;
                         }
                         Ok(())
                     }
@@ -377,7 +377,7 @@ async fn two_review_permissions_and_the_attention_listener_progress_while_storag
                         [], |row| row.get::<_, bool>(0),
                     )? && let Some(enter) = entry.take() {
                         enter.send(()).unwrap();
-                        released.recv_timeout(WAIT)?;
+                        released.recv_timeout(WAIT).map_err(Box::<dyn std::error::Error>::from)?;
                     }
                     Ok(())
                 })),
@@ -644,7 +644,6 @@ async fn controller_drop_joins_the_held_review_worker_with_retained_routes() {
                 reviews.references_api_provider("unreferenced"),
                 "retained handle did not fail closed"
             );
-            // The lease is released once the asynchronous ledger drain retires the store.
             timeout(WAIT, async {
                 while workspace.join(WORKSPACE_LOCK_NAME).exists() {
                     tokio::task::yield_now().await;

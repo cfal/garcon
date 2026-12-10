@@ -1,12 +1,8 @@
-//! Applies the transcript search setting: enables, disables, and rebuilds the
-//! index.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;
 use garcon_base::{
     errors::{DiagnosticError, ErrorMetadata},
-    event_loop::microtask_hop,
     keyed_lock::KeyedLock,
 };
 use garcon_contract::{error_codes::ErrorCode, settings::TranscriptSearchFeatureSettings};
@@ -64,7 +60,7 @@ pub trait TranscriptSearchFeatureStore {
 #[async_trait(?Send)]
 impl TranscriptSearchFeatureStore for SettingsStore {
     async fn confirm_durability(&self) -> ExecutorResult<()> {
-        SettingsStore::confirm_durability(self).await
+        Ok(SettingsStore::confirm_durability(self).await?)
     }
 
     fn is_enabled(&self) -> bool {
@@ -72,7 +68,7 @@ impl TranscriptSearchFeatureStore for SettingsStore {
     }
 
     async fn set_features(&self, patch: SettingsFeaturePatch) -> ExecutorResult<()> {
-        self.set_feature_settings(patch).await.map(|_| ())
+        Ok(self.set_feature_settings(patch).await.map(|_| ())?)
     }
 }
 
@@ -155,10 +151,7 @@ impl TranscriptSearchSettingsCoordinator {
             .run_exclusive(
                 SETTINGS_LOCK_KEY,
                 || async {
-                    let confirmed = self.settings.confirm_durability().await;
-                    // A ready confirmation must not disable the index in the caller's stack.
-                    microtask_hop().await;
-                    confirmed?;
+                    self.settings.confirm_durability().await?;
                     if !self.settings.is_enabled() {
                         return Err(TranscriptSearchSettingsError {
                             code: TranscriptSearchSettingsErrorCode::Disabled,

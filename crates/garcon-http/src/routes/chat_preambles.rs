@@ -1,5 +1,3 @@
-//! Chat preamble selection routes.
-
 #[cfg(test)]
 mod tests;
 
@@ -7,7 +5,7 @@ use std::{error::Error, rc::Rc};
 
 use garcon_base::{
     domain_error::DomainError,
-    http_body::{MalformedJsonError, fetch_header_value},
+    http_body::{MalformedJsonError, fetch_header_value, parse_request_json},
     http_error::json_error,
 };
 use garcon_contract::{
@@ -23,7 +21,7 @@ use garcon_contract::{
 use garcon_execution::chat_selection_service::{
     ChatPreambleSelectionPartialError, ChatPreambleSelectionService,
 };
-use garcon_js::{OptionalNullable, json, string_to_number};
+use garcon_js::{OptionalNullable, string_to_number};
 use garcon_ledger::store::TranscriptReadSignal;
 use garcon_stores::preambles::{
     matching::NewChatPreambleContext,
@@ -206,12 +204,12 @@ async fn limited_json(mut request: HttpRequest) -> Result<Value, Box<dyn Error>>
             bytes.extend_from_slice(&chunk);
         }
     }
-    let text = std::str::from_utf8(&bytes).map_err(|_| MalformedJsonError)?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| MalformedJsonError::Syntax)?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if text.is_empty() {
         return Ok(Value::Object(Default::default()));
     }
-    Ok(json::parse(text).map_err(|_| MalformedJsonError)?)
+    Ok(parse_request_json(text)?)
 }
 
 fn validation(error: impl std::fmt::Display) -> DomainError {
@@ -221,7 +219,6 @@ fn validation(error: impl std::fmt::Display) -> DomainError {
 fn no_store(result: RouteResult) -> RouteResult {
     let mut response = match result {
         Ok(response) => response,
-        Err(error) if error.is::<MalformedJsonError>() => malformed_json_response(),
         Err(error) if error.is::<BodyTooLarge>() => json_error(
             format!("Request body exceeds {CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES} bytes"),
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -231,7 +228,10 @@ fn no_store(result: RouteResult) -> RouteResult {
         )
         .map(Some),
         Err(error) => {
-            if let Some(partial) = error.downcast_ref::<ChatPreambleSelectionPartialError>() {
+            if let Some(&malformed) = error.downcast_ref::<MalformedJsonError>() {
+                malformed_json_response(malformed)
+            } else if let Some(partial) = error.downcast_ref::<ChatPreambleSelectionPartialError>()
+            {
                 let code = match partial.0.error_code {
                     PreambleSelectionPartialErrorCode::NoticeFailed => {
                         "PREAMBLE_SELECTION_NOTICE_FAILED"

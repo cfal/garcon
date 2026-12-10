@@ -24,7 +24,6 @@ pub(crate) async fn collect_codex_command(mut child: Child) -> io::Result<(Strin
     let stderr = child.stderr.take();
     #[cfg(unix)]
     let mut child = TerminateOnDrop(Some(child));
-    // Retains the unreaped group leader while descendants can still hold a pipe.
     let (stdout, stderr) = tokio::try_join!(response_text(stdout), response_text(stderr))?;
     Ok((stdout, stderr, exit_code(child.wait().await?)))
 }

@@ -130,7 +130,7 @@ pub fn derive_ticket_caller(
 }
 
 pub fn validate_ticket_caller(caller: TicketCaller) -> Result<TicketCaller> {
-    validate_ticket_input(|| -> Result<_> {
+    Ok(validate_ticket_input(|| -> Result<_> {
         let actor = ticket_actor(&serde_json::to_value(&caller.actor)?)?;
         let owner = ticket_owner(&serde_json::to_value(&caller.owner)?)?;
         if let (
@@ -151,11 +151,10 @@ pub fn validate_ticket_caller(caller: TicketCaller) -> Result<TicketCaller> {
             actor,
             owner,
         })
-    })
+    })?)
 }
 
 pub fn ticket_fingerprint(payload: &impl Serialize, caller: &TicketCaller) -> Result<String> {
-    // Durable operation hashes use the legacy user spelling, in the original field order.
     let mut projected = serde_json::to_value(payload)?;
     let field = match projected["action"].as_str() {
         Some("create") => Some("input"),

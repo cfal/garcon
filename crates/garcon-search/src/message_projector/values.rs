@@ -1,6 +1,3 @@
-// Walks typed nested objects in the original's property order without
-// serializing or traversing values beyond the extraction budget.
-
 use garcon_contract::{
     chat_plan::{CursorPlanPhase, CursorPlanTodo},
     chat_types::{
@@ -27,7 +24,6 @@ pub(super) fn ask_question(
             budget.list(&value.options, depth, question_option)
         });
         object.optional_text("header", value.header.as_deref());
-        // These keys are assigned even when the parser leaves a value undefined.
         object.boolean("allowMultiple", value.allow_multiple);
         object.boolean("allowFreeText", value.allow_free_text);
         object.boolean("allowNotes", value.allow_notes);

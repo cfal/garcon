@@ -1,5 +1,3 @@
-//! Commit history lists, commit details and commit snapshots.
-
 use garcon_js::OptionalNullable;
 
 use super::*;
@@ -92,7 +90,7 @@ pub struct GitCommitFileSummary {
     pub deletions: JsSafeU64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stats_known: Option<bool>,
-    pub estimated_rows: Number,
+    pub estimated_rows: JsSafeU64,
     pub body_state: GitReviewBodyState,
     pub body_fingerprint: String,
     pub is_generated: bool,

@@ -1,3 +1,14 @@
+pub mod connection_options;
+pub mod executor;
+pub mod executor_path;
+pub mod parse_options;
+pub mod schedule;
+pub mod schedule_definition;
+pub mod shared_options;
+pub(crate) mod stdin;
+pub mod ticket;
+pub mod ticket_stdin;
+
 mod lifecycle;
 
 use std::collections::HashSet;
@@ -28,28 +39,32 @@ use garcon_js::trim;
 use serde_json::json;
 
 use crate::{
-    catalog_query::{LIST_RESOURCES, ListCliCommand},
-    chat_catalog::ChatsCliCommand,
-    chat_export::{ExportCliCommand, export_category_name},
-    chat_handoff::HandoffCliCommand,
-    chat_metadata::ChatMetadataCommand,
-    chat_permission::{PermissionControl, PermissionDecision},
-    chat_read::ReadCliCommand,
-    chat_row::AddRowCliCommand,
-    chat_search::SearchCliCommand,
-    chat_status::StatusCliCommand,
-    chat_wait::WaitCliCommand,
-    connection_options::CliConnectionOptions,
-    consultation::{ResumeInvocation, StartInvocation},
+    args::{
+        connection_options::CliConnectionOptions,
+        executor::{EXECUTOR_STRING_OPTIONS, ExecutorCliCommand, parse_executor_cli_command},
+        parse_options::{OptionSpec, OptionToken, OptionType, ParsedOptions, parse_options},
+        schedule::{ScheduleCliCommand, parse_schedule_cli_command},
+        ticket::{TicketCliCommand, parse_ticket_cli_command, ticket_parse_options},
+    },
+    commands::{
+        catalog_query::{LIST_RESOURCES, ListCliCommand},
+        chat_catalog::ChatsCliCommand,
+        chat_export::{ExportCliCommand, export_category_name},
+        chat_handoff::HandoffCliCommand,
+        chat_metadata::ChatMetadataCommand,
+        chat_permission::{PermissionControl, PermissionDecision},
+        chat_read::ReadCliCommand,
+        chat_row::AddRowCliCommand,
+        chat_search::SearchCliCommand,
+        chat_status::StatusCliCommand,
+        chat_wait::WaitCliCommand,
+        consultation::{ResumeInvocation, StartInvocation},
+        transcript_search::TranscriptSearchAction,
+    },
     errors::{CliError, argument_error},
-    executor_args::{EXECUTOR_STRING_OPTIONS, ExecutorCliCommand, parse_executor_cli_command},
-    parse_options::{OptionSpec, OptionToken, OptionType, ParsedOptions, parse_options},
-    schedule_args::{ScheduleCliCommand, parse_schedule_cli_command},
-    ticket_args::{TicketCliCommand, parse_ticket_cli_command, ticket_parse_options},
-    transcript_search::TranscriptSearchAction,
 };
 
-pub const CLI_HELP: &str = include_str!("help.txt");
+pub const CLI_HELP: &str = include_str!("args/help.txt");
 const SAFE_INTEGER_MAX: u64 = 9_007_199_254_740_991;
 
 pub enum CliInput {
@@ -697,6 +712,9 @@ fn one_chat(args: &[&str], verb: &str) -> Result<ChatId, CliError> {
     };
     control_chat_id(chat, verb)
 }
+
+#[cfg(test)]
+mod tests;
 
 #[cfg(all(test, windows))]
 mod config_directory_tests {

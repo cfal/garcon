@@ -1,99 +1,42 @@
-//! Shared by the tests of the pure modules: a recorded argument as the
-//! port's event type, and turn or session state in the recorded shape.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use garcon_agent_opencode::agents::opencode::sse_events::{OpenCodeAssistantTerminal, SseEvent};
-use garcon_agent_opencode::agents::opencode::turn_events::{
+use garcon_agent_opencode::sse_events::{OpenCodeAssistantTerminal, SseEvent};
+use garcon_agent_opencode::turn_events::{
     OpenCodeSession, OpenCodeTurnContext, SessionData, SessionStatus, create_open_code_turn_context,
 };
 use garcon_agents_common::execution::runtime_events::{AgentRuntimeEvent, AgentRuntimeOperation};
 use garcon_contract::chat_modes::{PermissionMode, is_permission_mode};
 use garcon_contract::chat_types::ToolUseChatMessage;
-use garcon_interface::host::AgentLogger;
+use garcon_test_doubles::LogLevel;
+pub use garcon_test_doubles::RecordingLogger;
 use indexmap::{IndexMap, IndexSet};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-/// The wall clock the oracle fixes while a recorded call runs.
 pub const FIXED_NOW: i64 = 1_700_000_000_012;
 
-/// The prompt part ID the oracle gives every turn it builds.
 pub const ORACLE_PROMPT_PART_ID: &str = "prt_oracle";
 
-// The events a turn's operation published.
 pub type Published = Rc<RefCell<Vec<Value>>>;
 
-#[derive(Default)]
-pub struct RecordingLogger {
-    pub lines: RefCell<Vec<Value>>,
-}
-
-impl AgentLogger for RecordingLogger {
-    fn debug(&self, message: &str, fields: Option<&IndexMap<String, garcon_js::json::Opaque>>) {
-        self.record("debug", message, fields);
-    }
-
-    fn info(&self, message: &str, fields: Option<&IndexMap<String, garcon_js::json::Opaque>>) {
-        self.record("info", message, fields);
-    }
-
-    fn warn(&self, message: &str, fields: Option<&IndexMap<String, garcon_js::json::Opaque>>) {
-        self.record("warn", message, fields);
-    }
-
-    fn error(&self, message: &str, fields: Option<&IndexMap<String, garcon_js::json::Opaque>>) {
-        self.record("error", message, fields);
-    }
-}
-
-impl RecordingLogger {
-    fn record(
-        &self,
-        level: &str,
-        message: &str,
-        fields: Option<&IndexMap<String, garcon_js::json::Opaque>>,
-    ) {
-        let fields = fields.map(|fields| {
-            Value::Object(
-                fields
-                    .iter()
-                    .map(|(key, value)| (key.clone(), value.as_value().clone()))
-                    .collect(),
-            )
-        });
-        self.lines.borrow_mut().push(serde_json::json!({
-            "level": level,
-            "message": message,
-            "fields": fields,
-        }));
-    }
-}
-
-// Publishes straight to the turn's operation, as the runtime does when nothing panics.
 pub fn publish_direct(operation: &AgentRuntimeOperation, event: AgentRuntimeEvent) {
     (operation.publish)(event);
 }
 
-// A logger that keeps every line it is given.
 pub fn recording_logger() -> Rc<RecordingLogger> {
     Rc::default()
 }
 
-// A string argument, and the empty string for any other value.
 pub fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
 
-// A message of the port as JSON text, read back in the port's own key order.
 pub fn message_value(message: &impl Serialize) -> Value {
     let bytes = serde_json::to_vec(message).expect("a message serializes");
     garcon_js::json::from_slice(&bytes).expect("a message is JSON")
 }
 
-// A tool-use message the OpenCode converters produce, as the recorder
-// encodes the original's class instance: the class name and its own fields.
 pub fn tool_use_instance(message: &ToolUseChatMessage) -> Value {
     use ToolUseChatMessage as Message;
     let name = match message {
@@ -131,7 +74,6 @@ pub fn tool_use_instance(message: &ToolUseChatMessage) -> Value {
     garcon_cases::markers::instance(name, fields)
 }
 
-// The recorded `SSEEvent` as the port's event.
 pub fn event(value: &Value) -> SseEvent {
     SseEvent {
         id: value.get("id").and_then(Value::as_str).map(str::to_owned),
@@ -140,14 +82,12 @@ pub fn event(value: &Value) -> SseEvent {
     }
 }
 
-// A permission mode by name, and the default for any other value.
 pub fn permission_mode(value: Option<&Value>) -> PermissionMode {
     value
         .and_then(is_permission_mode)
         .unwrap_or(PermissionMode::Default)
 }
 
-// A terminal as the oracle's JSON state names it.
 pub fn terminal_value(terminal: &OpenCodeAssistantTerminal) -> Value {
     match terminal {
         OpenCodeAssistantTerminal::Finished { message_id } => {
@@ -169,7 +109,6 @@ pub fn terminal_value(terminal: &OpenCodeAssistantTerminal) -> Value {
     }
 }
 
-// The terminal the oracle's JSON state names.
 pub fn terminal(value: &Value) -> Option<OpenCodeAssistantTerminal> {
     let message_id = || text(value.get("messageId").unwrap_or(&Value::Null)).to_owned();
     match value.get("outcome").and_then(Value::as_str)? {
@@ -205,7 +144,6 @@ fn string_list(state: &Value, key: &str) -> Vec<String> {
         .collect()
 }
 
-// A turn from the oracle's JSON state.
 pub fn build_turn(state: &Value, published: Option<Published>) -> OpenCodeTurnContext {
     let operation = AgentRuntimeOperation {
         run_id: match state.get("runId") {
@@ -309,14 +247,12 @@ fn string_map(values: &IndexMap<String, String>) -> Value {
     )
 }
 
-// A map with its keys in the order JavaScript enumerates them.
 pub fn javascript_object(map: Map<String, Value>) -> Value {
     let mut value = Value::Object(map);
     garcon_js::json::normalize(&mut value);
     value
 }
 
-/// The turn as the oracle reads it back.
 pub fn snapshot_turn(turn: &OpenCodeTurnContext) -> Value {
     let data = turn.borrow();
     let mut snapshot = serde_json::json!({
@@ -355,7 +291,6 @@ pub fn snapshot_turn(turn: &OpenCodeTurnContext) -> Value {
     snapshot
 }
 
-// A session from the oracle's JSON state.
 pub fn build_session(state: &Value) -> OpenCodeSession {
     OpenCodeSession::new(SessionData {
         status: match state.get("status").and_then(Value::as_str) {
@@ -401,7 +336,6 @@ pub fn build_session(state: &Value) -> OpenCodeSession {
     })
 }
 
-/// The session as the oracle reads it back.
 pub fn snapshot_session(session: &OpenCodeSession) -> Value {
     let data = session.borrow();
     serde_json::json!({
@@ -424,4 +358,20 @@ pub fn snapshot_session(session: &OpenCodeSession) -> Value {
         "pendingSteeringRevertMessageId": data.pending_steering_revert_message_id,
         "turn": snapshot_turn(&data.turn),
     })
+}
+
+pub fn lines(logger: &RecordingLogger) -> Vec<Value> {
+    logger
+        .calls()
+        .into_iter()
+        .map(|(level, message, fields)| {
+            let level = match level {
+                LogLevel::Debug => "debug",
+                LogLevel::Info => "info",
+                LogLevel::Warn => "warn",
+                LogLevel::Error => "error",
+            };
+            serde_json::json!({"level": level, "message": message, "fields": fields})
+        })
+        .collect()
 }

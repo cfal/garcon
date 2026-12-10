@@ -1,5 +1,3 @@
-//! Direct turn admission, execution, release and the hidden turn a control input schedules.
-
 use garcon_base::executor_disconnect::as_agent_call_error;
 use garcon_interface::errors::AgentDeliveryOutcome;
 
@@ -21,7 +19,6 @@ impl Drop for PendingControlReservation {
     fn drop(&mut self) {
         if let Some(reservation) = self.reservation.take() {
             let owner = self.owner.clone();
-            // Armed before the spawn: an unpolled task still releases the reservation.
             let abandon = defer({
                 let owner = owner.clone();
                 let reservation = reservation.clone();
@@ -66,7 +63,6 @@ impl ChatExecutionCoordinator {
     ) -> ExecutionOperationResult<DirectTurnReservation> {
         self.assert_unowned(chat_id)?;
         let reservation = self.ownership.reserve_direct(chat_id, turn)?;
-        // The caller never receives a reservation whose notification panicked.
         let abandon = defer({
             let reservation = reservation.clone();
             move || self.abandon_direct(&reservation)
@@ -82,7 +78,6 @@ impl ChatExecutionCoordinator {
             ))
         });
         test_fault::maybe_panic("execution.direct.reserve.settle");
-        // An ordinary notification error also leaves the caller without a reservation.
         if matches!(notified, Ok(Ok(()))) {
             abandon.disarm();
         }
@@ -250,8 +245,6 @@ impl ChatExecutionCoordinator {
     ) -> ExecutionOperationResult<()> {
         let client_message_id = options.client_message_id.clone();
         let returned = Cell::new(false);
-        // An ordinary error that returns before settlement also releases the reservation; the
-        // run's own path already discarded its input once it settled.
         let abandon = defer(|| {
             if !returned.get() || self.ownership.is_direct_current(reservation) {
                 let chat = &reservation.chat_id;
@@ -303,7 +296,6 @@ impl ChatExecutionCoordinator {
             attempt.replace_reserved_turn(identity)?;
         }
         attempt.mark_launching();
-        // A dispatch panic settles like a dispatch failure so the turn publishes its outcome.
         let dispatched = contain_future("execution.direct.dispatch", async {
             check_admission(reservation)?;
             if let Some(dispatch) = dispatch {
@@ -322,10 +314,6 @@ impl ChatExecutionCoordinator {
         let (outcome, result) = match self.execution_result(dispatched) {
             Ok(()) => (DirectOutcome::Completed, Ok(())),
             Err(error) => {
-                // An executor link forwards an aborted admission's cancellation but not
-                // its reason, so the start fails with an unknown-outcome call error. The
-                // receipt keeps the recorded cause, as an integration that reads the
-                // admission does; any other failure keeps its own receipt.
                 let cancelled_in_flight = reservation.execution_admission.abort_reason().is_some()
                     && as_agent_call_error(error.as_ref())
                         .is_some_and(|call| call.outcome == AgentDeliveryOutcome::Unknown);
@@ -345,8 +333,6 @@ impl ChatExecutionCoordinator {
                         ),
                     };
                 }
-                // A committed terminal owns the outcome before settlement. Unlike
-                // Bun's direct catch, this fallback applies its ledger and queue fence.
                 let publish = if reservation.execution_admission.signal().is_cancelled()
                     || attempt.has_terminal_commit()
                 {
@@ -383,8 +369,6 @@ impl ChatExecutionCoordinator {
                 turn_id: Some(turn_id.clone()),
             },
         )?;
-        // The callback borrows the caller's state. The guard releases a reservation
-        // if that caller stops waiting before the hidden run can be scheduled.
         let mut guard = PendingControlReservation {
             owner: self.owned(),
             reservation: Some(reservation.clone()),
@@ -478,7 +462,6 @@ impl ChatExecutionCoordinator {
         self.invalidate_processing(chat)
     }
 
-    /// Retires a panicked drain's attempt unless its provider or committed terminal still settles it.
     pub(super) fn retire_abandoned_attempt(&self, chat: &str) {
         let retired = contain_sync("execution.drain.abandon", || {
             if let Some(attempt) = self.ownership.attempt(chat)
@@ -493,7 +476,6 @@ impl ChatExecutionCoordinator {
         self.settle_detached("queue: abandoned drain cleanup failed", retired);
     }
 
-    /// Releases a reservation whose holder panicked, unless Stop or a successor already replaced it.
     fn abandon_direct(&self, reservation: &DirectTurnReservation) {
         let released = contain_sync("execution.direct.abandon", || {
             if !self.ownership.is_direct_current(reservation) {
@@ -540,7 +522,6 @@ impl ChatExecutionCoordinator {
         })))
     }
 
-    /// Runs when the last holder drops a snapshot it never released, such as a panicked mutation.
     fn release_abandoned_snapshot(&self, reservation: &TranscriptSnapshotReservation) {
         let released = contain_sync("execution.snapshot.release", || {
             if self.ownership.release_matching_snapshot(reservation)? {

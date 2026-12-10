@@ -24,7 +24,6 @@ function operationalFile(file: string, layout: ReturnType<typeof checkoutLayout>
   if (/^\.github\/workflows\/.*\.ya?ml$/.test(file)) return true;
   if (['Dockerfile', '.gitignore', '.dockerignore', '.gitattributes', 'eslint.config.js'].includes(file)) return true;
   if (/(?:^|\/)(?:package|tsconfig[^/]*|manifest)\.json$/.test(file) || file === 'bun.lock') return true;
-  // The history gates deliberately contain the retired identities.
   if (/^scripts\/(?:layout-paths|protocol-review-gate|repository-layout-checks)\.ts$/.test(file)) return false;
   if (/^scripts\/[^/]+\.[jt]s$/.test(file) || /^integration-tests\/support\/[^/]+\.ts$/.test(file)) return true;
   return file.startsWith(layout.parityRoot + '/')
@@ -211,7 +210,6 @@ test('rejects planted parent counts without a web build or a Cargo compile', () 
       mkdirSync(dirname(join(scratch, path)), { recursive: true });
       writeFileSync(join(scratch, path), '');
     }
-    // A stale build directory must not make the bad anchor look valid.
     mkdirSync(join(scratch, 'server/web/build'), { recursive: true });
     const inputExists = repositoryInputExists(scratch, files, nested);
     const oracle = 'server/crates/garcon-test/tests/oracles/config.ts';

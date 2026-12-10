@@ -1,12 +1,8 @@
-//! Writes a single query prompt to a child's stdin and captures failures.
-
 use std::error::Error;
 
 use tokio::io::AsyncWriteExt;
 use tokio::process::ChildStdin;
 
-/// Writes the prompt to a child's stdin and ends it. A failure is captured,
-/// so drained output and the exit status take precedence over EPIPE.
 pub async fn capture_single_query_input_failure(
     stdin: Option<&mut ChildStdin>,
     input: Option<&str>,
@@ -89,7 +85,6 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_failed_write_is_captured() {
-        // The reader exits without reading, so a large write fails with EPIPE.
         let mut child = Command::new("sh")
             .args(["-c", "exec 0<&-; exec sleep 30"])
             .stdin(Stdio::piped())

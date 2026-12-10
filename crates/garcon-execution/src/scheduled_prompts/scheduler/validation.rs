@@ -1,5 +1,3 @@
-//! Validation of definitions, chat targets and schedule-for-chat requests.
-
 use super::*;
 
 pub(super) fn run_source(prompt: &ScheduledPrompt) -> ScheduledPromptRunSource {
@@ -84,18 +82,8 @@ impl ScheduledPromptScheduler {
         raw: &Value,
         now: i64,
     ) -> ExecutorResult<ScheduledPromptDefinitionInput> {
-        self.validate_definition_with_raw_prompt(raw, now, None)
-    }
-
-    pub(super) fn validate_definition_with_raw_prompt(
-        &self,
-        raw: &Value,
-        now: i64,
-        raw_prompt: Option<String>,
-    ) -> ExecutorResult<ScheduledPromptDefinitionInput> {
-        let mut definition =
+        let definition =
             normalize_scheduled_prompt_definition_input(raw).ok_or_else(invalid_definition)?;
-        definition.raw_prompt = raw_prompt;
         self.validate_normalized_definition(definition, now)
     }
 
@@ -154,22 +142,6 @@ impl ScheduledPromptScheduler {
         }
         if !scheduled_prompt_fits_rendered_limit(&definition.prompt, None)? {
             return Err(invalid_definition().into());
-        }
-        if let Some(token) = &definition.raw_prompt {
-            definition.raw_prompt = Some(garcon_js::json::map_json_string_chunks(
-                token,
-                |mut chunk, range| {
-                    if policy == Some(AgentExecutionPolicy::Conversation) {
-                        if range.start == 1 {
-                            chunk = garcon_js::trim_start(chunk);
-                        }
-                        if range.end == token.len() - 1 {
-                            chunk = garcon_js::trim_end(chunk);
-                        }
-                    }
-                    Ok(chunk.to_owned())
-                },
-            )?);
         }
         Ok(definition)
     }

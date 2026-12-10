@@ -71,7 +71,6 @@ impl CodexAppServerRuntime {
                     result["serviceTier"].as_str(),
                     result["model"].as_str().unwrap_or("undefined"),
                 ) {
-                    // Archives only the unpublished child, not the source thread.
                     if let Err(cause) = client
                         .request(
                             "thread/archive",
@@ -126,9 +125,6 @@ fn classify_fork_rpc_error(
     source_thread_id: &str,
     at_point: bool,
 ) -> Box<dyn Error> {
-    // Codex 0.171.0 reports a concurrent projection's stale checkpoint before creating the child.
-    // https://github.com/openai/codex/blob/ccf9be8cc458bd6b8336fe84d68d8893f2691a5e/codex-rs/thread-store/src/local/thread_history.rs#L125-L145
-    // https://github.com/openai/codex/blob/ccf9be8cc458bd6b8336fe84d68d8893f2691a5e/codex-rs/app-server/src/request_processors/thread_processor.rs#L5628-L5643
     if !error.downcast_ref::<CodexAppServerRpcError>().is_some_and(|rpc| {
         rpc.code.0 == -32603.0 && rpc.message == format!(
             "failed to prepare paginated fork: thread-store internal error: thread history projection for {source_thread_id} is behind durable rollout"

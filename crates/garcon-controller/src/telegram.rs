@@ -1,5 +1,3 @@
-//! The Telegram notifier: recipient linking and message delivery.
-
 use std::{cell::RefCell, error::Error, future::Future, pin::Pin, rc::Rc, time::Duration};
 
 use async_trait::async_trait;
@@ -116,24 +114,17 @@ pub struct TelegramNotifier {
     logger: Rc<dyn Logger>,
 }
 
-/// A transport a controller test gives the workspace notifier to hold Telegram's replies.
-#[cfg(test)]
-pub(crate) struct ScriptedTransport(Rc<dyn Transport>);
+pub(crate) struct TelegramTransport(Rc<dyn Transport>);
 
 impl TelegramNotifier {
     pub fn new(bot_token: String) -> Self {
-        Self::with_transport(bot_token, Rc::new(Http))
+        Self::with_transport(bot_token, TelegramTransport(Rc::new(Http)))
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_scripted_transport(bot_token: String, transport: ScriptedTransport) -> Self {
-        Self::with_transport(bot_token, transport.0)
-    }
-
-    fn with_transport(bot_token: String, transport: Rc<dyn Transport>) -> Self {
+    pub(crate) fn with_transport(bot_token: String, transport: TelegramTransport) -> Self {
         Self {
             bot_token: RefCell::new(bot_token),
-            transport,
+            transport: transport.0,
             logger: Rc::new(create_logger("notifications:telegram")),
         }
     }
@@ -354,8 +345,6 @@ impl TelegramNotifier {
     }
 }
 
-// The Telegram routes read the notifier through this trait, because the HTTP
-// crate sits below the controller.
 #[async_trait(?Send)]
 impl TelegramDelivery for TelegramNotifier {
     fn is_configured(&self) -> bool {
@@ -452,7 +441,6 @@ fn display_name(info: &Value) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-// Matches /^\/start(?:@\w+)?(?:\s+(.+))?$/i after the original trims the message.
 fn start_payload_from_text(value: &Value) -> Result<Option<&str>> {
     if !is_truthy(value) {
         return Ok(None);

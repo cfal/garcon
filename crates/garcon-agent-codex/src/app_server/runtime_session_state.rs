@@ -98,7 +98,6 @@ impl CodexTurnRoutes {
         if !routes.borrow_mut().route_turn(turn_id, operation.clone()) {
             return false;
         }
-        // Publication can read the route to capture the newly steerable turn.
         (operation.publish)(AgentRuntimeEvent::Steerable);
         true
     }
@@ -206,8 +205,6 @@ mod tests {
         routes.borrow_mut().reactivate(operation.clone());
         assert!(steerable_turns.borrow().is_empty());
 
-        // The managed RPC response, a turn/started notification, and a retry RPC
-        // response can each be the first report of a new native turn.
         for (turn_id, expected) in [("managed", 1), ("notification", 2), ("retry", 3)] {
             routes.borrow_mut().finish_active_turn();
             routes.borrow_mut().expect_turn(operation.clone());

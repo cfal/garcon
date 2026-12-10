@@ -1,11 +1,9 @@
-//! Transcript rules: provider-neutral core, captured operation publishers, and
-//! native activity scheduling.
-
 use std::path::{Path, PathBuf};
 
 use syn::visit::Visit;
 
-use super::{crates_root, provider_source_roots, rust_sources, source_at};
+use super::syntax::{Source, is_call_with_first_argument};
+use super::{crates_root, provider_source_roots, rust_sources};
 
 #[test]
 fn tlv5_l12_01_transcript_core_does_not_select_providers_or_parse_native_formats() {
@@ -120,172 +118,282 @@ fn routes_transcript_events_through_concrete_operation_publishers() {
         .chain([shared])
         .flat_map(|root| rust_sources(&root))
     {
-        let source = std::fs::read_to_string(&path).unwrap();
-        for legacy in [
-            "AgentRunTracker",
-            "subscribe_runtime_events",
-            "execution::run_tracker",
-        ] {
-            assert!(!source.contains(legacy), "{path:?}: {legacy}");
+        let source = Source::read(&path);
+        let whole = source.whole();
+        for legacy in ["AgentRunTracker", "subscribe_runtime_events", "run_tracker"] {
+            assert!(!whole.mentions(legacy), "{path:?}: {legacy}");
         }
-        if source.contains("impl AgentRuntimeExecution for ") {
+        if source.implements("AgentRuntimeExecution") {
             adapters += 1;
-            assert!(source.contains("AgentRuntimePublisher"), "{path:?}");
+            assert!(whole.mentions("AgentRuntimePublisher"), "{path:?}");
         }
     }
     assert!(adapters > 0);
 }
 
+enum Shape {
+    Expr(&'static str),
+    Binding(&'static str),
+    CallWith(&'static str, &'static str),
+    Call(&'static str),
+}
+
+impl Shape {
+    fn is_in(&self, source: &Source) -> bool {
+        let production = source.production();
+        match self {
+            Self::Expr(pattern) => production.contains(pattern),
+            Self::Binding(pattern) => production.contains_binding(pattern),
+            Self::CallWith(function, argument) => {
+                production.calls_with_first_argument(function, argument)
+            }
+            Self::Call(name) => !production.function_calls(name, false).is_empty(),
+        }
+    }
+}
+
 #[test]
 fn tlv5_l07_03_audits_the_captured_publisher_in_each_native_runtime_family() {
-    let adapter = source_at("garcon-agents-common/src/execution/producer_adapter.rs");
-    assert!(adapter.contains("owner.publish(&operation, event)"));
-    assert!(adapter.contains("let binding = &operation.binding;"));
-    assert!(adapter.contains("self.emit(binding, provider(event))"));
-    let publish = adapter
-        .split_once("fn publish_event(")
-        .unwrap()
-        .1
-        .split_once("self.emit(binding, provider(event))")
-        .unwrap()
-        .0;
-    for mutable_lookup in [
-        "self.bindings.get(",
-        "self.active.get(",
-        "get_chat(",
-        "latest_for_chat(",
+    let adapter = Source::at("garcon-agents-common/src/execution/producer_adapter.rs");
+    let production = adapter.production();
+    assert!(production.contains("owner.publish(&operation, event)"));
+    assert!(production.contains_binding("let binding = &operation.binding;"));
+    let publish = adapter.function("publish_event");
+    let emit = publish.position("self.emit(binding, provider(event))");
+    for (receiver, lookup) in [
+        (Some("bindings"), "get"),
+        (Some("active"), "get"),
+        (None, "get_chat"),
+        (None, "latest_for_chat"),
     ] {
+        let mut calls = publish.method_calls(receiver, lookup);
+        if receiver.is_none() {
+            calls.extend(publish.function_calls(lookup, false));
+        }
         assert!(
-            !publish.contains(mutable_lookup),
-            "the adapter retargets a captured operation through {mutable_lookup}"
+            calls.iter().all(|call| emit < *call),
+            "the adapter retargets a captured operation through {receiver:?}.{lookup}"
         );
     }
 
-    for (path, capture) in [
+    let captures = [
         (
-            "garcon-agent-amp/src/execution.rs",
-            "runtime_operation(context.run_id, publish)",
+            "garcon-agents-common/src/cli_turn/execution.rs",
+            Shape::Expr("runtime_operation(context.run_id, publish)"),
         ),
         (
             "garcon-agent-claude/src/execution.rs",
-            "runtime_operation(context.run_id, publish)",
+            Shape::Expr("runtime_operation(context.run_id, publish)"),
         ),
         (
             "garcon-agent-codex/src/execution.rs",
-            "codex_operation(&context.chat_id, &context.run_id, publish)",
+            Shape::Expr("codex_operation(&context.chat_id, &context.run_id, publish)"),
         ),
         (
-            "garcon-agent-factory/src/execution.rs",
-            "runtime_operation(context.run_id, publish)",
-        ),
-        (
-            "garcon-agent-opencode/src/agents/opencode/execution.rs",
-            "runtime_operation(request.run_id, publish)",
+            "garcon-agent-opencode/src/execution.rs",
+            Shape::Expr("runtime_operation(request.run_id, publish)"),
         ),
         (
             "garcon-agent-pi/src/execution.rs",
-            "runtime_operation(context.run_id, publish)",
+            Shape::Expr("runtime_operation(context.run_id, publish)"),
         ),
         (
             "garcon-agents-common/src/acp/execution.rs",
-            "runtime_operation(context.run_id, publish)",
+            Shape::Expr("runtime_operation(context.run_id, publish)"),
         ),
         (
             "garcon-agents-common/src/direct/execution.rs",
-            "runtime_operation(context.run_id, publish)",
+            Shape::Expr("runtime_operation(context.run_id, publish)"),
         ),
         (
             "garcon-agent-antigravity/src/lib.rs",
-            "Rc::new(AcpExecution",
+            Shape::CallWith("Rc::new", "AcpExecution"),
         ),
         (
             "garcon-agent-cursor/src/integration.rs",
-            "Rc::new(AcpExecution",
+            Shape::CallWith("Rc::new", "AcpExecution"),
+        ),
+        (
+            "garcon-agent-amp/src/lib.rs",
+            Shape::CallWith("Rc::new", "CliTurnExecution::new"),
+        ),
+        (
+            "garcon-agent-factory/src/lib.rs",
+            Shape::CallWith("Rc::new", "CliTurnExecution::new"),
         ),
         (
             "garcon-agent-direct-anthropic-compatible/src/lib.rs",
-            "create_direct_integration(",
+            Shape::Call("create_direct_integration"),
         ),
         (
             "garcon-agent-direct-openai-compatible/src/lib.rs",
-            "create_direct_integration(",
+            Shape::Call("create_direct_integration"),
         ),
         (
             "garcon-agent-direct-openai-responses-compatible/src/lib.rs",
-            "create_direct_integration(",
+            Shape::Call("create_direct_integration"),
         ),
-    ] {
+        (
+            "garcon-agent-shell/src/execution.rs",
+            Shape::Binding(
+                "let binding = self.0.bindings.get(&request.context.producer_binding)?;",
+            ),
+        ),
+    ];
+    for (path, capture) in &captures {
         assert!(
-            source_at(path).contains(capture),
+            capture.is_in(&Source::at(path)),
             "{path} does not capture the admitted publisher"
         );
     }
 
-    for (path, emit) in [
+    let emits = [
         (
-            "garcon-agent-amp/src/amp_cli.rs",
-            "publish_contained(&turn.operation.publish, event)",
+            "garcon-agents-common/src/cli_turn/runtime.rs",
+            Shape::Expr("publish_contained(&turn.operation.publish, event)"),
         ),
         (
             "garcon-agent-claude/src/turn_publisher.rs",
-            "(turn.operation.publish)(event)",
+            Shape::Expr("(turn.operation.publish)(event)"),
         ),
         (
             "garcon-agent-codex/src/app_server/runtime/turn_events.rs",
-            "source_for_client_turn(client, thread_id, turn_id)",
+            Shape::Expr("registry.borrow().source_for_client_turn(client, thread_id, turn_id)"),
         ),
         (
             "garcon-agent-codex/src/app_server/operation_routes.rs",
-            "let event = build(&owned.run_id);",
+            Shape::Binding("let event = build(&owned.run_id);"),
         ),
         (
             "garcon-agent-codex/src/app_server/operation_routes.rs",
-            "(owned.publish)(event);",
+            Shape::Expr("(owned.publish)(event)"),
         ),
         (
-            "garcon-agent-factory/src/factory_cli.rs",
-            "publish_contained(&turn.operation.publish, event)",
-        ),
-        (
-            "garcon-agent-opencode/src/agents/opencode/opencode.rs",
-            "(operation.publish)(event)",
+            "garcon-agent-opencode/src/runtime.rs",
+            Shape::Expr("(operation.publish)(event)"),
         ),
         (
             "garcon-agent-pi/src/pi_rpc_runtime.rs",
-            "turn.borrow().operation.publish.clone()",
+            Shape::Expr("turn.borrow().operation.publish.clone()"),
         ),
         (
             "garcon-agents-common/src/acp/agent_runtime/turn.rs",
-            "Rc::clone(&turn.operation.publish)",
+            Shape::Expr("Rc::clone(&turn.operation.publish)"),
         ),
         (
             "garcon-agents-common/src/direct/direct_chat_runtime_base.rs",
-            "(operation.publish)(AgentRuntimeEvent::Rows",
+            Shape::CallWith("(operation.publish)", "AgentRuntimeEvent::Rows"),
         ),
         (
             "garcon-agent-shell/src/execution.rs",
-            "state.emit(&invocation.binding, provider(terminal))",
+            Shape::Expr("state.emit(&invocation.binding, provider(terminal))"),
         ),
-    ] {
+    ];
+    for (path, emit) in &emits {
         assert!(
-            source_at(path).contains(emit),
+            emit.is_in(&Source::at(path)),
             "{path} no longer publishes through an operation"
         );
     }
+
+    audit_covers_every_publishing_crate(&captures, &emits);
+}
+
+const SHARED_RUNTIMES: [(&str, &str); 7] = [
+    ("garcon-agent-amp", "cli_turn"),
+    ("garcon-agent-antigravity", "acp"),
+    ("garcon-agent-cursor", "acp"),
+    ("garcon-agent-direct-anthropic-compatible", "direct"),
+    ("garcon-agent-direct-openai-compatible", "direct"),
+    ("garcon-agent-direct-openai-responses-compatible", "direct"),
+    ("garcon-agent-factory", "cli_turn"),
+];
+
+fn audit_covers_every_publishing_crate(captures: &[(&str, Shape)], emits: &[(&str, Shape)]) {
+    fn has_row(rows: &[(&str, Shape)], prefix: &str) -> bool {
+        rows.iter().any(|(path, _)| path.starts_with(prefix))
+    }
+    let providers: Vec<String> = provider_source_roots()
+        .iter()
+        .map(|root| relative(root.parent().unwrap()))
+        .collect();
+    for provider in &providers {
+        assert!(
+            has_row(captures, &format!("{provider}/")),
+            "{provider} has no captured-publisher row"
+        );
+        match SHARED_RUNTIMES
+            .iter()
+            .find(|(name, _)| *name == provider.as_str())
+        {
+            Some((_, runtime)) => {
+                let runtime = format!("garcon-agents-common/src/{runtime}/");
+                assert!(
+                    has_row(captures, &runtime) && has_row(emits, &runtime),
+                    "{provider} publishes through {runtime}, which has no captured-publisher and publication rows"
+                );
+            }
+            None => assert!(
+                has_row(emits, &format!("{provider}/")),
+                "{provider} has no publication row and names no shared runtime"
+            ),
+        }
+    }
+    for (provider, _) in SHARED_RUNTIMES {
+        assert!(
+            providers.iter().any(|name| name == provider),
+            "{provider} is not a provider crate"
+        );
+    }
+
+    let shared = crates_root().join("garcon-agents-common/src");
+    for path in provider_source_roots()
+        .into_iter()
+        .chain([shared.clone()])
+        .flat_map(|root| rust_sources(&root))
+    {
+        if !Source::read(&path).implements("AgentRuntimeExecution") {
+            continue;
+        }
+        let file = relative(&path);
+        assert!(
+            captures.iter().any(|(row, _)| *row == file),
+            "{file} implements AgentRuntimeExecution without a captured-publisher row"
+        );
+        if let Ok(inner) = path.strip_prefix(&shared) {
+            let runtime = format!(
+                "garcon-agents-common/src/{}/",
+                relative_to(inner).split('/').next().unwrap()
+            );
+            assert!(
+                has_row(emits, &runtime),
+                "{runtime} executes turns without a publication row"
+            );
+        }
+    }
+}
+
+fn relative(path: &Path) -> String {
+    relative_to(path.strip_prefix(crates_root()).unwrap())
+}
+
+fn relative_to(path: &Path) -> String {
+    path.components()
+        .map(|component| component.as_os_str().to_str().unwrap())
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 #[test]
 fn tlv5_l09_03_native_activity_can_only_be_scheduled_by_history_activation() {
     let root = crates_root();
-    for (needle, expected) in [
+    for (name, expected) in [
         (
-            "request_activation_check(",
+            "request_activation_check",
             "garcon-chats/src/native_activity_page_reader.rs",
         ),
-        ("last_activity(", "garcon-chats/src/native_activity.rs"),
+        ("last_activity", "garcon-chats/src/native_activity.rs"),
     ] {
-        let method = format!(".{needle}");
-        let qualified = format!("::{needle}");
         let mut call_sites = Vec::new();
         for owner in [
             "garcon-chats",
@@ -294,22 +402,31 @@ fn tlv5_l09_03_native_activity_can_only_be_scheduled_by_history_activation() {
             "garcon-http",
         ] {
             for path in rust_sources(&root.join(owner).join("src")) {
-                let source = std::fs::read_to_string(&path).unwrap();
-                let production = source.split("\n#[cfg(test)]\nmod tests").next().unwrap();
-                for _ in production
-                    .matches(&method)
-                    .chain(production.matches(&qualified))
-                {
+                let source = Source::read(&path);
+                let production = source.production();
+                let calls = production.method_calls(None, name).len()
+                    + production.function_calls(name, true).len();
+                for _ in 0..calls {
                     call_sites.push(path.strip_prefix(root).unwrap().to_owned());
                 }
             }
         }
-        assert_eq!(call_sites, [PathBuf::from(expected)], "{needle}");
+        assert_eq!(call_sites, [PathBuf::from(expected)], "{name}");
     }
 
-    let surface = source_at("garcon-controller/src/chat_surface.rs");
-    assert_eq!(surface.matches("NativeTranscriptActivity::new(").count(), 1);
-    assert!(surface.contains("native_activity: Rc::new(NativeTranscriptActivity::new("));
+    let surface = Source::at("garcon-controller/src/chat_surface.rs");
+    let surface = surface.production();
+    assert_eq!(surface.calls_to("NativeTranscriptActivity::new").len(), 1);
+    assert!(
+        surface
+            .field_values("native_activity")
+            .into_iter()
+            .any(|value| is_call_with_first_argument(
+                value,
+                "Rc::new",
+                "NativeTranscriptActivity::new"
+            ))
+    );
 }
 
 #[test]
@@ -321,26 +438,22 @@ fn keeps_ledger_conversation_projection_out_of_the_universal_execution_contract(
     ]);
     for path in roots.flat_map(|root| rust_sources(&root)) {
         assert!(
-            !std::fs::read_to_string(&path)
-                .unwrap()
-                .contains("prior_context"),
+            !Source::read(&path).whole().mentions_part("prior_context"),
             "{path:?}"
         );
     }
-    let launch = source_at("garcon-execution/src/runtime_router/launch.rs");
-    let calls = launch
-        .match_indices(".create_carried_context(")
-        .map(|(offset, _)| offset)
-        .collect::<Vec<_>>();
-    assert_eq!(calls.len(), 1);
-    assert!(calls[0] < launch.find(".start_with_admission(").unwrap());
-    let contract = source_at("garcon-interface/src/execution_v5.rs");
-    let resume = contract
-        .split_once("pub struct AgentResumeRequestV5 {")
-        .unwrap()
-        .1
-        .split_once('}')
-        .unwrap()
-        .0;
-    assert!(!resume.contains("carried_context"));
+    let launch = Source::at("garcon-execution/src/runtime_router/launch.rs");
+    let launch = launch.production();
+    let [carried] = launch.method_calls(None, "create_carried_context")[..] else {
+        panic!("launch creates the carried context exactly once");
+    };
+    let admission = launch
+        .method_calls(None, "start_with_admission")
+        .into_iter()
+        .min()
+        .unwrap();
+    assert!(carried < admission);
+    let resume =
+        Source::at("garcon-interface/src/execution_v5.rs").struct_fields("AgentResumeRequestV5");
+    assert!(!resume.iter().any(|field| field.contains("carried_context")));
 }

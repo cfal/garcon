@@ -95,7 +95,6 @@ describe.skipIf(process.platform === 'win32')('scripted Pi deletion', () => {
             await environment.prepareWorkspace(directories);
             pidLog = join(directories.root, 'pi-pids');
             const shim = join(directories.root, 'pi-record-pid');
-            // Exec preserves the recorded PID and leaves Pi's real RPC transport untouched.
             await writeFile(shim, '#!/bin/sh\n'
               + 'if [ "$1" = "--mode" ] && [ "$2" = "rpc" ]; then\n'
               + '  printf "%s\\n" "$$" >> "$GARCON_TEST_PI_PID_LOG"\n'

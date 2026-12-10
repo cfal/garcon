@@ -24,8 +24,6 @@ function parseHead(bytes: Buffer) {
   return { status: Number(match[1]), headers };
 }
 
-// HTTP clients discard HEAD bodies before returning a response. A fresh,
-// closing connection witnesses the wire, but not keep-alive behavior.
 export async function captureHeadResponse(url: URL, headers: readonly (readonly [string, string])[], signal: AbortSignal) {
   if (url.protocol !== 'http:') throw new InvalidHttpFraming('HEAD capture requires the HTTP/1.1 listener');
   const request = [`HEAD ${url.pathname}${url.search} HTTP/1.1`, ...headers.map(([name, value]) => `${name}: ${value}`), '', ''].join('\r\n');

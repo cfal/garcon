@@ -1,13 +1,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const CLI_PRESET_PRESENTATION_STYLES: &[&str] = &["info", "notice", "error"];
-pub const CLI_PRESENTATION_STYLES: &[&str] = &["info", "notice", "error", "custom"];
 pub const CLI_PRESENTATION_STYLE_LIST: &str = "info, notice, error, custom";
-pub const CLI_ROW_FORMATS: &[&str] = &["plain", "markdown"];
-pub const CLI_BODY_DISCLOSURES: &[&str] = &["expanded", "collapsed"];
 
-pub type HexColor = String;
+pub(crate) type HexColor = String;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

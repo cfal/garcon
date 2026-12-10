@@ -1,5 +1,3 @@
-//! Server WebSocket events and messages, shared with `contract/ws-events.ts`.
-
 #[cfg(test)]
 mod tests;
 
@@ -291,24 +289,6 @@ event_vocab!(ChatListInvalidationReason {
     MetadataRepaired => "metadata-repaired",
 });
 
-pub const CHAT_RELOAD_PHASES: &[ChatReloadPhase] = &[
-    ChatReloadPhase::Preparing,
-    ChatReloadPhase::Reading,
-    ChatReloadPhase::Saving,
-];
-
-pub const CHAT_LIST_INVALIDATION_REASONS: &[ChatListInvalidationReason] = &[
-    ChatListInvalidationReason::ChatAdded,
-    ChatListInvalidationReason::PinnedToggled,
-    ChatListInvalidationReason::ArchiveToggled,
-    ChatListInvalidationReason::TagsUpdated,
-    ChatListInvalidationReason::ParentUpdated,
-    ChatListInvalidationReason::ChatsReordered,
-    ChatListInvalidationReason::AgentHandoff,
-    ChatListInvalidationReason::ExecutionSettingsUpdated,
-    ChatListInvalidationReason::MetadataRepaired,
-];
-
 pub fn is_chat_list_invalidation_reason(value: &Value) -> Option<ChatListInvalidationReason> {
     ChatListInvalidationReason::parse(value)
 }
@@ -588,7 +568,6 @@ impl TranscriptSearchStatusMessage {
     }
 
     fn from_wire(value: &Value) -> Option<Self> {
-        // The original wraps the validated object without rebuilding its keys.
         Some(Self {
             status: is_transcript_search_status_v1(value)?,
             original: Some(Opaque::from(value.clone())),

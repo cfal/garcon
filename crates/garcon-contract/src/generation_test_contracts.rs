@@ -1,6 +1,3 @@
-//! Generation model test targets, requests, and responses, shared with
-//! `contract/generation-test-contracts.ts`.
-
 use garcon_js::Number;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -16,13 +13,6 @@ pub enum GenerationTestTarget {
     CommitMessage,
     PromptRefinement,
 }
-
-pub const GENERATION_TEST_TARGETS: &[GenerationTestTarget] = &[
-    GenerationTestTarget::ChatTitle,
-    GenerationTestTarget::AgentSwitchCompaction,
-    GenerationTestTarget::CommitMessage,
-    GenerationTestTarget::PromptRefinement,
-];
 
 pub fn is_generation_test_target(value: &Value) -> Option<GenerationTestTarget> {
     match value.as_str()? {
@@ -74,6 +64,5 @@ pub fn generation_model_test_configuration_key(config: &Map<String, Value>) -> S
             DEFAULT_THINKING_MODE,
         ),
     };
-    // INFALLIBLE: this key consists only of strings, null, and a string enum.
     serde_json::to_string(&key).expect("serialize generation test key")
 }

@@ -10,9 +10,7 @@ export type ConversationScrollContactPhase = 'start' | 'end';
 
 export interface ConversationScrollIntent {
 	direction: TranscriptPageDirection | null;
-	// Carries the native touch lifetime; a directionless start stays stateless for settlement.
 	touch: ConversationNativeTouchPhase | null;
-	// Contact reports delimit a press lifetime and never carry a direction.
 	contact: ConversationScrollContactPhase | null;
 }
 
@@ -107,7 +105,6 @@ export function observeConversationViewportScrollGestures(
 	};
 	const handleTouchEnd = (event: TouchEvent) => {
 		touchGesture.end(touchPoints(event));
-		// Ownership ends only when the last finger lifts; a partial lift keeps the gesture alive.
 		if (event.touches.length === 0) {
 			report({ direction: null, touch: 'end', contact: 'end' });
 		}

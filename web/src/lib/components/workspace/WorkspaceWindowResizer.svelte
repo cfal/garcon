@@ -4,7 +4,6 @@
 	import type { WorkspacePartitionDirection } from '$lib/workspace/surface-types.js';
 	import * as m from '$lib/paraglide/messages.js';
 
-	// Pixel step applied per arrow-key press when resizing via keyboard.
 	const KEYBOARD_RESIZE_STEP = 24;
 	const HORIZONTAL_RESIZE_HIT_AREA_CLASS = cn(
 		'-left-2.5 bottom-0 w-6',
@@ -21,8 +20,6 @@
 		direction: WorkspacePartitionDirection;
 		ratio: number;
 		style: string;
-		// Fraction of the host region this partition spans on its axis, used to
-		// convert pointer pixels into a ratio delta for nested partitions.
 		boundsFraction: number;
 		minRatio: number;
 		maxRatio: number;
@@ -126,8 +123,6 @@
 		pointerCleanup = () => finish(false);
 	}
 
-	// Each key press is an independent preview+commit pair so held keys
-	// re-measure the container between steps.
 	function handleKeyDown(e: KeyboardEvent) {
 		if (disabled) return;
 		const decreaseKey = isHorizontal ? 'ArrowLeft' : 'ArrowUp';
@@ -181,7 +176,6 @@
 				: 'inset-x-0 top-1/2 h-px -translate-y-1/2',
 		)}
 	></div>
-	<!-- Devices with coarse input retain a protected touch target, including touchscreen laptops. -->
 	<div
 		data-workspace-window-resize-hit-area
 		class={cn(

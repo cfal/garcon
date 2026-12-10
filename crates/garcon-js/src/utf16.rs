@@ -1,30 +1,16 @@
-//! JavaScript measures and slices strings in UTF-16 code units. Every limit,
-//! truncation, offset, and index the ported code takes from `.length`,
-//! `.slice`, `.substring`, `.charCodeAt`, or a regex match index goes through
-//! this module.
-//!
-//! A JavaScript string can hold the lone surrogate that slicing a surrogate
-//! pair in two produces, and a Rust `String` cannot. A boundary that would
-//! split a pair drops the half pair instead, so the result keeps every
-//! character and is never longer than the JavaScript result.
-
 use std::borrow::Cow;
 use std::cmp::Ordering;
 
-/// `.length`: the number of UTF-16 code units.
 pub fn len(text: &str) -> usize {
     text.chars().map(char::len_utf16).sum()
 }
 
-/// `String.prototype.charCodeAt(index)`: the UTF-16 code unit at `index`, or
-/// `None` when `index` is past the end, where JavaScript yields `NaN`.
 pub fn char_code_at(text: &str, index: usize) -> Option<u16> {
     let mut offset = 0;
     for character in text.chars() {
         let units = character.len_utf16();
         if index < offset + units {
             if units == 1 {
-                // INFALLIBLE: a one-unit character is a BMP code point.
                 return Some(character as u16);
             }
             let code_point = character as u32 - 0x1_0000;
@@ -39,9 +25,6 @@ pub fn char_code_at(text: &str, index: usize) -> Option<u16> {
     None
 }
 
-/// The byte offset of UTF-16 code unit `index`. An index inside a surrogate
-/// pair moves after the pair when the range starts there and before it when
-/// the range ends there.
 fn byte_offset(text: &str, index: usize, starts: bool) -> usize {
     let mut offset = 0;
     for (at, character) in text.char_indices() {
@@ -61,8 +44,6 @@ fn byte_offset(text: &str, index: usize, starts: bool) -> usize {
     text.len()
 }
 
-/// `String.prototype.slice(start, end)`. A negative index counts from the end
-/// and `end` of `None` means the end of the string.
 pub fn slice(text: &str, start: isize, end: Option<isize>) -> &str {
     let length = len(text) as isize;
     let start = if start < 0 {
@@ -86,8 +67,6 @@ pub fn slice(text: &str, start: isize, end: Option<isize>) -> &str {
     &text[byte_offset(text, start as usize, true)..byte_offset(text, end as usize, false)]
 }
 
-/// `String.prototype.substring(start, end)`: as `slice`, but the two indices
-/// are swapped when `start` is the larger and both clamp to the string.
 pub fn substring(text: &str, start: isize, end: Option<isize>) -> &str {
     let length = len(text) as isize;
     let start = start.clamp(0, length);
@@ -98,19 +77,15 @@ pub fn substring(text: &str, start: isize, end: Option<isize>) -> &str {
     slice(text, start.min(end), Some(start.max(end)))
 }
 
-/// The longest prefix of at most `max_units` code units.
 pub fn truncate(text: &str, max_units: usize) -> &str {
     slice(text, 0, isize::try_from(max_units).ok())
 }
 
-/// `String.prototype.indexOf(needle)`: the UTF-16 code unit where `needle`
-/// starts, or `None` when the string does not contain it.
 pub fn index_of(text: &str, needle: &str) -> Option<usize> {
     let at = text.find(needle)?;
     Some(len(&text[..at]))
 }
 
-/// `String.prototype.padEnd(target_length, pad)`.
 pub fn pad_end<'a>(text: &'a str, target_length: usize, pad: &str) -> Cow<'a, str> {
     let missing = target_length.saturating_sub(len(text));
     if missing == 0 || pad.is_empty() {
@@ -132,9 +107,6 @@ pub fn pad_end<'a>(text: &'a str, target_length: usize, pad: &str) -> Cow<'a, st
     Cow::Owned(padded)
 }
 
-/// The order `Array.prototype.sort` and `localeCompare`-free string
-/// comparison use: by UTF-16 code unit. `str::cmp` orders astral characters
-/// differently.
 pub fn cmp(left: &str, right: &str) -> Ordering {
     left.encode_utf16().cmp(right.encode_utf16())
 }
@@ -163,15 +135,12 @@ mod tests {
 
     #[test]
     fn slices_with_negative_and_clamped_indices() {
-        // The string is five code units: `a`, the pair, `c`, `d`.
         let text = "a\u{1F600}cd";
         assert_eq!(len(text), 5);
         assert_eq!(slice(text, 0, Some(3)), "a\u{1F600}");
-        // An end inside the pair drops the pair.
         assert_eq!(slice(text, 0, Some(2)), "a");
         assert_eq!(slice(text, 0, Some(1)), "a");
         assert_eq!(slice(text, 1, None), "\u{1F600}cd");
-        // A start inside the pair drops the pair.
         assert_eq!(slice(text, 2, Some(4)), "c");
         assert_eq!(slice(text, 3, Some(5)), "cd");
         assert_eq!(slice(text, -2, None), "cd");

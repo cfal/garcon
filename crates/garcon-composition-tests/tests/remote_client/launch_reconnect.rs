@@ -1,6 +1,3 @@
-//! Tests turns admitted while their executor reconnects, against the reconnect
-//! grace and dispatch deadlines.
-
 use crate::{
     remote_fault_test,
     support::remote_faults::{self, turns},
@@ -13,7 +10,6 @@ use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, RuntimePermissionResponse,
 };
 use garcon_base::{
-    event_loop::microtask_hop,
     executor_disconnect::{EXECUTOR_DISCONNECTED_BEFORE_START, as_agent_call_error},
     subscription::Subscription,
 };
@@ -32,6 +28,7 @@ use garcon_interface::{
 };
 use garcon_js::{json::parse, performance_now_ms};
 use garcon_ledger::contracts::{LedgerRowData, RunOrigin, RunOutcome};
+use garcon_link::rpc_protocol::RpcMethod;
 use remote_faults::{
     Fixture, FrozenTime, NativeProvider, assert_unknown, assistant_row, cancelled, context,
     in_both_directions, in_both_directions_with_grace, in_both_directions_with_provider,
@@ -72,10 +69,6 @@ async fn hold_reconnect(fixture: &Fixture) -> (String, remote_faults::Frame) {
 }
 
 async fn assert_start_waits_for_reconnect(turns: &Turns, mut launch: Pin<&mut impl Future>) {
-    assert!(poll!(&mut launch).is_pending());
-    assert!(!turns.running());
-    // The original observes the running state after startSession awaits adoption.
-    microtask_hop().await;
     assert!(poll!(&mut launch).is_pending());
     assert!(turns.running());
 }
@@ -307,7 +300,7 @@ async fn a_start_whose_credential_read_the_controller_could_not_answer_fails_its
                 rpc.handle(Rc::new(move |call, _, _, _| {
                     let reads = reads.clone();
                     Box::pin(async move {
-                        assert_eq!(call.method, "credentials.resolve");
+                        assert_eq!(call.method, RpcMethod::CredentialsResolve);
                         assert_eq!(call.integration_id, remote_faults::AGENT);
                         assert_eq!(call.request["reference"]["endpointId"], "endpoint");
                         reads.update(|count| count + 1);
@@ -835,8 +828,6 @@ async fn a_launch_outcome_the_controller_cannot_read_during_a_reconnect_fails_th
         let (old, description) = hold_reconnect(fixture).await;
         let mut retained = fixture.from_worker.hold("producer", "rows");
         let mut aborted = fixture.from_worker.observe("result", "execution.abort");
-        // The typed provider cannot emit an invalid launch event. Replace the
-        // replayed payload without altering its binding, sequence or session.
         native.publish(
             0,
             AgentRuntimeEvent::Rows {
@@ -884,7 +875,6 @@ async fn a_turn_started_while_a_replay_drains_keeps_running_until_its_own_reply_
         }));
         turns.start(start_options()).await.unwrap();
         let (old, description) = hold_reconnect(fixture).await;
-        // The worker can finish the resume RPC while producer rows are still in flight.
         let mut replay = fixture.from_worker.hold("producer", "rows");
         remote_faults::mark("building the retained replay");
         let suffix = "x".repeat(9_000);

@@ -1,5 +1,3 @@
-//! The conformance kit every agent integration runs against.
-
 use std::{cell::Cell, collections::HashSet, rc::Rc};
 
 use async_trait::async_trait;
@@ -99,7 +97,6 @@ pub async fn run_agent_integration_conformance(
     checks
 }
 
-/// An admission its caller cancelled before the start reached the integration.
 struct CancelledAdmission {
     signal: CancellationToken,
     marked_started: Cell<bool>,
@@ -121,10 +118,6 @@ impl AgentExecutionAdmission for CancelledAdmission {
     }
 }
 
-/// A start whose admission is already cancelled must be refused for that
-/// reason, without marking the execution started or publishing for its
-/// producer binding. A remote facet forwards only the cancellation, so its
-/// refusal is a call that was not dispatched.
 async fn assert_cancelled_admission_refused(
     integration: &AgentIntegration,
     settings: AgentSettingsEnvelope,
@@ -183,8 +176,6 @@ async fn assert_cancelled_admission_refused(
             submission: None,
         },
         prompt: "Synthetic conformance prompt".to_owned(),
-        prompt_had_unpaired_surrogate: false,
-        raw_prompt: None,
         attachments: Vec::new(),
         carried_context: None,
     };
@@ -210,7 +201,6 @@ async fn assert_cancelled_admission_refused(
             .into());
         }
     };
-    // The remote facet refuses a cancelled call before dispatch as unavailable.
     let not_dispatched = error.downcast_ref::<AgentCallError>().is_some_and(|call| {
         call.outcome == AgentDeliveryOutcome::NotDispatched
             && call.code == AgentIntegrationErrorCode::UNAVAILABLE
@@ -263,7 +253,6 @@ fn same_settings(left: &AgentSettingsEnvelope, right: &AgentSettingsEnvelope) ->
 fn same_json(left: &Value, right: &Value) -> bool {
     match (left, right) {
         (Value::Number(left), Value::Number(right)) => {
-            // isDeepStrictEqual distinguishes positive and negative zero.
             left.as_f64().map(f64::to_bits) == right.as_f64().map(f64::to_bits)
         }
         (Value::Array(left), Value::Array(right)) => {

@@ -1,12 +1,10 @@
-//! Lists Cursor models.
-
 use std::{collections::HashSet, sync::LazyLock, time::Duration};
 
 use garcon_contract::agents::AgentModelOption;
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use garcon_js::trim;
 use indexmap::IndexMap;
-use regress::Regex;
+use regex::Regex;
 use serde_json::json;
 
 use crate::{cli_process, config::CursorConfig};
@@ -30,13 +28,15 @@ fn title_case(value: &str) -> String {
 
 pub fn parse_cursor_models_output(output: &str) -> Vec<AgentModelOption> {
     static BULLET: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: This is the original's fixed bullet pattern.
-        Regex::new(r"^[-*]\s+").expect("valid constant model bullet pattern")
+        Regex::new(r"^[-*][\s\x{FEFF}--\x{85}]+").expect("valid constant model bullet pattern")
     });
     static MODEL: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: This is the original's fixed model line pattern.
-        Regex::new(r"^([a-zA-Z0-9][a-zA-Z0-9._:/+-]*)(?:\s+[-\u2013\u2014]\s+(.+)|\s+\((.+)\))?$")
-            .expect("valid constant model line pattern")
+        Regex::new(concat!(
+            r"^([a-zA-Z0-9][a-zA-Z0-9._:/+-]*)(?:[\s\x{FEFF}--\x{85}]+[-\x{2013}\x{2014}]",
+            r"[\s\x{FEFF}--\x{85}]+([^\n\r\x{2028}\x{2029}]+)",
+            r"|[\s\x{FEFF}--\x{85}]+\(([^\n\r\x{2028}\x{2029}]+)\))?$",
+        ))
+        .expect("valid constant model line pattern")
     });
     let mut seen = HashSet::new();
     output
@@ -48,9 +48,9 @@ pub fn parse_cursor_models_output(output: &str) -> Vec<AgentModelOption> {
             }
             let line = BULLET
                 .find(line)
-                .map_or(line, |bullet| &line[bullet.range.end..]);
-            let model = MODEL.find(line)?;
-            let value = &line[model.group(1)?];
+                .map_or(line, |bullet| &line[bullet.end()..]);
+            let model = MODEL.captures(line)?;
+            let value = model.get(1)?.as_str();
             if ["model", "models", "available"]
                 .iter()
                 .any(|heading| value.eq_ignore_ascii_case(heading))
@@ -59,9 +59,9 @@ pub fn parse_cursor_models_output(output: &str) -> Vec<AgentModelOption> {
                 return None;
             }
             let label = model
-                .group(2)
-                .or_else(|| model.group(3))
-                .map_or_else(|| title_case(value), |range| trim(&line[range]).into());
+                .get(2)
+                .or_else(|| model.get(3))
+                .map_or_else(|| title_case(value), |label| trim(label.as_str()).into());
             Some(AgentModelOption {
                 value: value.into(),
                 label,
@@ -112,5 +112,22 @@ pub async fn get_cursor_models(
             );
             vec![]
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_model_lines_with_ecmascript_white_space() {
+        let models = parse_cursor_models_output(
+            "- gpt-5\u{FEFF}\u{2014}\u{FEFF}GPT Five\ngpt-6\u{85}- Six\n",
+        );
+        let models: Vec<_> = models
+            .iter()
+            .map(|model| (model.value.as_str(), model.label.as_str()))
+            .collect();
+        assert_eq!(models, [("gpt-5", "GPT Five")]);
     }
 }

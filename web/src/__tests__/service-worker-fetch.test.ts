@@ -9,7 +9,6 @@ interface FetchEventPort {
 	respondWith(response: Response | PromiseLike<Response>): void;
 }
 
-// Keeps the worker's global declarations outside the application's DOM type environment.
 const installWorker = () => vi.importActual('../service-worker/index.js');
 
 function harness() {

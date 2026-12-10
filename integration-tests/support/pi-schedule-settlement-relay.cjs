@@ -36,7 +36,7 @@ async function forward() {
       const line = pending.subarray(0, lf + 1);
       pending = pending.subarray(lf + 1);
       let event;
-      try { event = JSON.parse(line); } catch { /* Keep unknown output in order too. */ }
+      try { event = JSON.parse(line); } catch { }
       if (!held && commandEmitted && event?.type === 'agent_settled') {
         held = true;
         await releaseFromFixture(line);

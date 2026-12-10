@@ -3,7 +3,6 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isRecord } from '../../contract/json.js';
 
-// A fixed `username` keeps responses that echo it comparable across runs.
 export async function prepareFixtureAuth(
   configDir: string,
   username = 'integration',
@@ -21,7 +20,6 @@ export async function prepareFixtureAuth(
 	ownerKey: typeof stored.ownerKey === 'string' ? stored.ownerKey : credentials.username,
 	credentialRevision: typeof stored.credentialRevision === 'number' ? stored.credentialRevision : 1,
     passwordHash: await Bun.password.hash(credentials.password, { algorithm: 'bcrypt', cost: 4 }),
-    // Existing browser tokens remain valid through a controller restart.
     jwtSecret: typeof stored.jwtSecret === 'string' && stored.jwtSecret
       ? stored.jwtSecret : randomBytes(32).toString('hex'),
   }), { mode: 0o600 });

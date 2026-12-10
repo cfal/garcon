@@ -115,7 +115,6 @@
 			return;
 		}
 		isLoading = false;
-		// Scrolls after rendering so shared links open at the latest message.
 		await tick();
 		window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' });
 	}
@@ -137,8 +136,6 @@
 				return;
 			}
 			const olderMessages = parseSharedMessages(resp.snapshot.messages ?? [], resp.page.start);
-			// Capture the live viewport immediately before prepending. The reader may
-			// scroll while the request is in flight.
 			const anchor = readingAnchor();
 			const anchorTop = anchor?.getBoundingClientRect().top;
 			const previousHeight = document.documentElement.scrollHeight;
@@ -146,7 +143,6 @@
 			messages = [...olderMessages, ...messages];
 			applyPage(resp.page);
 			await tick();
-			// Pairing can reveal results below the reader as well as rows above them.
 			const top = anchor?.isConnected && anchorTop !== undefined
 				? window.scrollY + anchor.getBoundingClientRect().top - anchorTop
 				: previousScrollY + document.documentElement.scrollHeight - previousHeight;
@@ -421,7 +417,6 @@
 </div>
 
 <style>
-	/* The standalone view scrolls the document rather than the app shell. */
 	:global(html:has(.shared-chat-page)) {
 		overflow: auto !important;
 	}

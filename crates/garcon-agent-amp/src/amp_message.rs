@@ -1,5 +1,3 @@
-//! Converts Amp messages into chat messages.
-
 use std::collections::HashSet;
 
 use garcon_agents_common::shared::normalize_util::normalize_tool_result_content;

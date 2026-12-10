@@ -65,7 +65,6 @@
 		}),
 	);
 
-	// The folder is validated on its executor as it changes.
 	$effect(() => {
 		void form.startup.nonblankPath;
 		void form.startup.pathContextKey;

@@ -1,6 +1,6 @@
 {
   "name": "shell-run-surrogate-retries",
-  "description": "An adopted Shell chat accepts a direct turn before storing its failure. Fork and continuation retries compare decoded UTF-16 code units, not JSON escape spelling or lossy UTF-8.",
+  "description": "Direct, fork and continuation runs that hold a lone surrogate are refused before admission, so a later well-formed request with the same identity is a new command.",
   "server": {
     "files": {
       "workspace/workspace-version.json": "{\"version\":10}",
@@ -14,16 +14,15 @@
     {"name":"source-settled","http":{"method":"GET","path":"/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{seed-source.body.turnId}}","waitForTurnReceipt":true}},
     {"name":"source-view","http":{"method":"GET","path":"/api/v1/chats/rows?chatId=1000000000000001"}},
     {"name":"direct-run","http":{"method":"POST","path":"/api/v1/chats/run","headers":{"Content-Type":"application/json"},"body":"{\"chatId\":\"1000000000000001\",\"transcriptViewId\":\"{{source-view.body.transcriptViewId}}\",\"clientRequestId\":\"direct-run\",\"clientMessageId\":\"direct-input\",\"command\":\": > direct-must-not-run; # \\ud800\"}"}},
-    {"name":"direct-failure","http":{"method":"GET","path":"/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{direct-run.body.turnId}}","waitForTurnReceipt":true}},
     {"name":"no-direct-effect","http":{"method":"GET","path":"/api/v1/files/revision?projectPath={{projectDir}}&path=direct-must-not-run"}},
     {"name":"fork-run","http":{"method":"POST","path":"/api/v1/chats/fork-run","headers":{"Content-Type":"application/json"},"body":"{\"sourceChatId\":\"1000000000000001\",\"chatId\":\"1000000000000002\",\"clientRequestId\":\"fork-run\",\"clientMessageId\":\"fork-input\",\"allowHandoffFork\":true,\"command\":\"# \\udC01\"}"}},
-    {"name":"fork-failure","http":{"method":"GET","path":"/api/v1/chats/turn-receipt?chatId=1000000000000002&turnId={{fork-run.body.turnId}}","waitForTurnReceipt":true}},
     {"name":"fork-equivalent-escapes","http":{"method":"POST","path":"/api/v1/chats/fork-run","headers":{"Content-Type":"application/json"},"body":"{\"sourceChatId\":\"1000000000000001\",\"chatId\":\"1000000000000002\",\"clientRequestId\":\"fork-run\",\"clientMessageId\":\"fork-input\",\"allowHandoffFork\":true,\"command\":\"\\u0023 \\uDC01\"}"}},
-    {"name":"fork-replacement-conflicts","http":{"method":"POST","path":"/api/v1/chats/fork-run","json":{"sourceChatId":"1000000000000001","chatId":"1000000000000002","clientRequestId":"fork-run","clientMessageId":"fork-input","allowHandoffFork":true,"command":"# \ufffd"}}},
+    {"name":"fork-replacement-runs","http":{"method":"POST","path":"/api/v1/chats/fork-run","json":{"sourceChatId":"1000000000000001","chatId":"1000000000000002","clientRequestId":"fork-run","clientMessageId":"fork-input","allowHandoffFork":true,"command":"# \ufffd"}}},
+    {"name":"fork-replacement-settled","http":{"method":"GET","path":"/api/v1/chats/turn-receipt?chatId=1000000000000002&turnId={{fork-replacement-runs.body.turnId}}","waitForTurnReceipt":true}},
     {"name":"continuation-run","http":{"method":"POST","path":"/api/v1/chats/handoff-run","json":{"sourceChatId":"1000000000000001","chatId":"1000000000000003","clientRequestId":"continuation-run","clientMessageId":"continuation-input","command":": # \ufffd"}}},
     {"name":"continuation-settled","http":{"method":"GET","path":"/api/v1/chats/turn-receipt?chatId=1000000000000003&turnId={{continuation-run.body.turnId}}","waitForTurnReceipt":true}},
     {"name":"continuation-equivalent-escapes","http":{"method":"POST","path":"/api/v1/chats/handoff-run","headers":{"Content-Type":"application/json"},"body":"{\"sourceChatId\":\"1000000000000001\",\"chatId\":\"1000000000000003\",\"clientRequestId\":\"continuation-run\",\"clientMessageId\":\"continuation-input\",\"command\":\"\\u003a # \\uFFFD\"}"}},
-    {"name":"continuation-surrogate-conflicts","http":{"method":"POST","path":"/api/v1/chats/handoff-run","headers":{"Content-Type":"application/json"},"body":"{\"sourceChatId\":\"1000000000000001\",\"chatId\":\"1000000000000003\",\"clientRequestId\":\"continuation-run\",\"clientMessageId\":\"continuation-input\",\"command\":\": # \\udC01\"}"}},
+    {"name":"continuation-surrogate-refused","http":{"method":"POST","path":"/api/v1/chats/handoff-run","headers":{"Content-Type":"application/json"},"body":"{\"sourceChatId\":\"1000000000000001\",\"chatId\":\"1000000000000003\",\"clientRequestId\":\"continuation-run\",\"clientMessageId\":\"continuation-input\",\"command\":\": # \\udC01\"}"}},
     {"name":"source-session","http":{"method":"GET","path":"/api/v1/chats/details?chatId=1000000000000001"}},
     {"name":"continuation-session","http":{"method":"GET","path":"/api/v1/chats/details?chatId=1000000000000003"}}
   ]

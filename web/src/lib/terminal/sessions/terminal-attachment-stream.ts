@@ -90,7 +90,6 @@ export class TerminalAttachmentStream {
 	sendInput(terminalId: string, data: string): void {
 		const session = this.options.sessions()[terminalId];
 		if (session?.attachmentState !== 'attached') return;
-		// Each UTF-16 code unit encodes to at most three UTF-8 bytes.
 		if (
 			data.length > MAX_TERMINAL_INPUT_BYTES ||
 			(data.length * 3 > MAX_TERMINAL_INPUT_BYTES &&

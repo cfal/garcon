@@ -1,7 +1,3 @@
-//! The shared selection/admission lock covers dequeue and synchronous transcript
-//! admission. A queued adapter must commit before dequeue and must not take the
-//! same lock again or use the async direct-admission path.
-
 use std::{error::Error, rc::Rc};
 
 use async_trait::async_trait;
@@ -241,7 +237,6 @@ impl QueueDrainer {
 
     fn should_halt(&self, chat_id: &str) -> bool {
         let deps = &self.deps;
-        // Original QueueDrainer dispatch fence; the execution API contract keeps it private.
         deps.callbacks.is_shutting_down()
             || !deps.callbacks.can_dispatch(chat_id)
             || deps
@@ -430,7 +425,6 @@ impl QueueDrainer {
             }
             let client_message_id = options.client_message_id.clone();
             let user_input = matches!(result.input, DequeuedTurnInput::User { .. });
-            // The coordinator's drain boundary retires the attempt; this guard owns only the input.
             let discard_after_panic = defer(|| {
                 if user_input {
                     self.discard_after_panic(chat_id, client_message_id.as_deref());
@@ -467,7 +461,6 @@ impl QueueDrainer {
             input,
             &*self.new_id,
         ));
-        // INFALLIBLE: options_for_turn always assigns a turn identifier.
         callbacks.publish_turn_started(
             chat_id,
             turn.turn_id.as_deref().expect("dequeue assigned a turn id"),
@@ -532,7 +525,6 @@ impl QueueDrainer {
         match discarded {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
-                // Runs while a panic unwinds the drain; the log call must not unwind again.
                 let _ = contain_sync("execution.drain.discard.log", || {
                     self.logger.warn(&format!(
                         "queue: prepared input cleanup failed: {chat_id}: {error}"
@@ -559,10 +551,8 @@ impl QueueDrainer {
             DequeuedTurnInput::User { entry } => Some(entry.id.clone()),
             DequeuedTurnInput::Control { .. } => None,
         };
-        // INFALLIBLE: options_for_turn assigns nonempty UUIDs to both identifiers.
         let identity =
             execution_turn_identity(&options.identity()).expect("dequeue assigned a turn identity");
-        // INFALLIBLE: the turn UUID is part of the identity.
         let run_id = identity
             .turn_id
             .clone()
@@ -613,8 +603,6 @@ impl QueueDrainer {
             "queue: queued turn failed: {chat_id}/{}: {message}",
             entry_id(input)
         ));
-        // Fence the Rust-only commit wait before the original User pause so
-        // its established pause-to-publication behavior does not change.
         let callbacks = &self.deps.callbacks;
         callbacks
             .wait_for_transcript_commit_dispatch(chat_id)
@@ -638,7 +626,6 @@ impl QueueDrainer {
                 .await?;
         }
         callbacks.publish_turn_failed(chat_id, &message, &options)?;
-        // Original QueueDrainer retirement rule; the execution API contract keeps it private.
         if !attempt.is_settled() && !self.deps.turn_runner.is_chat_running(chat_id) {
             callbacks.retire_attempt(chat_id, attempt)?;
         }
@@ -651,8 +638,6 @@ impl QueueDrainer {
         attempt: &QueueExecutionAttempt,
     ) -> ExecutionOperationResult<()> {
         if let Some(run) = attempt.identity().turn_id.as_deref() {
-            // Drain cleanup publishes a phase of its own. It must follow the
-            // committed terminal, not just the transcript row that carries it.
             self.deps
                 .callbacks
                 .wait_for_terminal_enqueue(chat_id, run)
@@ -681,7 +666,6 @@ impl QueueDrainer {
             biased;
             result = &mut run => result,
             () = attempt.wait_until_settled() => {
-                // The losing Promise.race branch observes completion without publishing it.
                 tokio::task::spawn_local(async move { let _ = run.await; });
                 Ok(())
             }
@@ -717,7 +701,6 @@ fn options_for_turn(
             options.created_at = Some(entry.input.created_at.clone());
         }
         DequeuedTurnInput::User { entry } => {
-            options.raw_command.clone_from(&entry.raw_content);
             if let Some(submission) = submission {
                 options.transcript_view_id = Some(submission.transcript_view_id.clone());
                 if let Some(ordinals) = submission
@@ -753,28 +736,3 @@ fn content(input: &DequeuedTurnInput) -> &str {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-#[test]
-fn dequeued_surrogate_source_is_carried_to_the_turn_options() {
-    use crate::control_state::StoredQueueEntry;
-    use garcon_contract::queue_state::QueueEntryKind;
-
-    let raw = r#""Shell input \ud801""#;
-    let input = DequeuedTurnInput::User {
-        entry: StoredQueueEntry {
-            id: "entry".into(),
-            content: "Shell input \u{fffd}".into(),
-            raw_content: Some(raw.into()),
-            images: Vec::new(),
-            kind: QueueEntryKind::Turn,
-            revision: 2,
-            status: StoredQueueEntryStatus::Queued,
-            created_at: "2026-01-01T00:00:00.000Z".into(),
-            updated_at: "2026-01-01T00:00:00.000Z".into(),
-            submission: None,
-        },
-    };
-    let options = options_for_turn(RunAgentTurnOptions::default(), &input, &|| "id".into());
-    assert_eq!(options.raw_command.as_deref(), Some(raw));
-}

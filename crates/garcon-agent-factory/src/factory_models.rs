@@ -1,5 +1,3 @@
-//! The Factory model catalog.
-
 use std::{
     cell::{Cell, RefCell},
     process::Stdio,
@@ -17,7 +15,7 @@ use garcon_contract::{agents::AgentModelOption, models::FACTORY_MODELS};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Clock, trim};
 use indexmap::IndexMap;
-use regress::{Flags, Regex};
+use regex::Regex;
 use tokio::process::Command;
 
 use crate::{
@@ -129,37 +127,26 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
 }
 
 static MODEL: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the static pattern is the original's literal regexp.
-    Regex::new(r"^\s{2}(\S+)\s{2,}(.+?)\s*$").expect("model listing pattern")
+    Regex::new(concat!(
+        r"^[\s\x{FEFF}--\x{85}]{2}([^\s\x{FEFF}--\x{85}]+)[\s\x{FEFF}--\x{85}]{2,}",
+        r"([^\n\r\x{2028}\x{2029}]+?)[\s\x{FEFF}--\x{85}]*$",
+    ))
+    .expect("model listing pattern")
 });
 static DETAILS: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the static pattern is the original's literal regexp.
-    Regex::new(
-        r"^\s{2}- (.+?): supports reasoning: (Yes|No); supported: \[(.*?)\]; default: (.+)\s*$",
-    )
+    Regex::new(concat!(
+        r"^[\s\x{FEFF}--\x{85}]{2}- ([^\n\r\x{2028}\x{2029}]+?): supports reasoning: (Yes|No); ",
+        r"supported: \[([^\n\r\x{2028}\x{2029}]*?)\]; default: ([^\n\r\x{2028}\x{2029}]+)",
+        r"[\s\x{FEFF}--\x{85}]*$",
+    ))
     .expect("model details pattern")
 });
 static DEFAULT_TAG: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the static pattern is the original's literal regexp.
-    Regex::with_flags(
-        r"\(default\)\s*$",
-        Flags {
-            icase: true,
-            ..Flags::default()
-        },
-    )
-    .expect("model default pattern")
+    Regex::new(r"\((?i-u:default)\)[\s\x{FEFF}--\x{85}]*$").expect("model default pattern")
 });
 static LABEL_DEFAULT_TAG: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the static pattern is the original's literal regexp.
-    Regex::with_flags(
-        r"\s+\(default\)\s*$",
-        Flags {
-            icase: true,
-            ..Flags::default()
-        },
-    )
-    .expect("labeled default pattern")
+    Regex::new(r"[\s\x{FEFF}--\x{85}]+\((?i-u:default)\)[\s\x{FEFF}--\x{85}]*$")
+        .expect("labeled default pattern")
 });
 
 enum Section {
@@ -184,13 +171,13 @@ fn parse_factory_help_output(raw: &str) -> FactoryHelpCatalog {
         match section {
             Some(Section::Models) => {
                 let fields = MODEL
-                    .find(line)
-                    .and_then(|entry| Some((&line[entry.group(1)?], &line[entry.group(2)?])));
+                    .captures(line)
+                    .and_then(|entry| Some((entry.get(1)?.as_str(), entry.get(2)?.as_str())));
                 if let Some((value, raw_label)) = fields {
                     let label = LABEL_DEFAULT_TAG
                         .find(raw_label)
-                        .map_or(raw_label, |tag| &raw_label[..tag.range().start]);
-                    if DEFAULT_TAG.find(raw_label).is_some() {
+                        .map_or(raw_label, |tag| &raw_label[..tag.start()]);
+                    if DEFAULT_TAG.is_match(raw_label) {
                         default_model = value.to_owned();
                     }
                     options.push((value.to_owned(), trim(label).to_owned()));
@@ -200,8 +187,8 @@ fn parse_factory_help_output(raw: &str) -> FactoryHelpCatalog {
             }
             Some(Section::Details) => {
                 let fields = DETAILS
-                    .find(line)
-                    .and_then(|entry| Some((&line[entry.group(1)?], &line[entry.group(3)?])));
+                    .captures(line)
+                    .and_then(|entry| Some((entry.get(1)?.as_str(), entry.get(3)?.as_str())));
                 if let Some((label, supported)) = fields {
                     reasoning_by_label.insert(
                         trim(label).to_owned(),
@@ -328,7 +315,6 @@ impl FactoryModelCatalogService {
         let running = shared_probe(&self.0.probes, &id.to_string(), || {
             async move {
                 let catalog = load_factory_model_catalog(&state.config).await;
-                // Even an immediate spawn refusal publishes after the caller installs its probe.
                 microtask_hop().await;
                 state
                     .cached
@@ -358,5 +344,19 @@ impl FactoryModelCatalogService {
             return Ok(None);
         }
         Ok(self.get_catalog(false).await?.metadata.shift_remove(model))
+    }
+}
+
+#[cfg(test)]
+mod help_output_tests {
+    use super::*;
+
+    #[test]
+    fn reads_model_listings_with_ecmascript_white_space_and_ascii_case() {
+        let catalog = parse_factory_help_output(
+            "Available Models:\n\u{FEFF}\u{FEFF}gpt-5\u{FEFF}\u{FEFF}GPT 5 (DEFAULT)\u{FEFF}\n\u{85}\u{85}gpt-6  Six\n",
+        );
+        assert_eq!(catalog.default_model, "gpt-5");
+        assert_eq!(catalog.options, [("gpt-5".to_owned(), "GPT 5".to_owned())]);
     }
 }

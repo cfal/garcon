@@ -58,10 +58,7 @@ pub(super) fn require_ticket(database: &Connection, id: &str) -> Result<Ticket> 
     let mut rows = statement.query([ticket_number(id)? as i64])?;
     match rows.next()? {
         Some(row) => decode_ticket(row),
-        None => Err(ticket_error(
-            ErrorCode::TICKET_NOT_FOUND,
-            "Ticket not found.",
-        )),
+        None => Err(ticket_error(ErrorCode::TICKET_NOT_FOUND, "Ticket not found.").into()),
     }
 }
 
@@ -72,7 +69,8 @@ pub(super) fn require_ticket_revision(ticket: &Ticket, revision: u64) -> Result<
             "Ticket changed. Read it before retrying.",
             Some(ticket.clone()),
             None,
-        ));
+        )
+        .into());
     }
     Ok(())
 }
@@ -100,7 +98,8 @@ pub(super) fn require_collection_revision(
         return Err(ticket_error(
             ErrorCode::TICKET_COLLECTION_CHANGED,
             "Tickets changed. Refresh before loading the next page.",
-        ));
+        )
+        .into());
     }
     Ok(revision)
 }
@@ -183,6 +182,7 @@ pub(super) fn require_comment(
                 ErrorCode::TICKET_COMMENT_NOT_FOUND,
                 "Comment not found on this ticket.",
             )
+            .into()
         })
 }
 
@@ -270,7 +270,8 @@ pub(super) fn read_operation(
         return Err(ticket_error(
             ErrorCode::TICKET_REQUEST_CONFLICT,
             "This request identity was already used for different ticket content.",
-        ));
+        )
+        .into());
     }
     let parsed = parse_stored_json(&result, "Ticket operation result")?;
     let result =

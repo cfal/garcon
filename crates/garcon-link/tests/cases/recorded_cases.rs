@@ -17,11 +17,10 @@ use garcon_link::cli_protocol::{
 };
 use garcon_link::failure_reason::{Failure, failure_reason};
 use garcon_link::file_protocol::{decode_file_data, decode_file_text, validate_file_rpc_request};
-use garcon_link::git_protocol::is_git_rpc_method;
 use garcon_link::limits::*;
 use garcon_link::message_queue_budget::{MessageQueueBudget, MessageQueueLimits};
 use garcon_link::rpc_lane::{RpcLane, is_session_id, parse_bulk_control};
-use garcon_link::rpc_protocol::rpc_continuity;
+use garcon_link::rpc_protocol::{RpcMethod, unknown_rpc_method};
 use garcon_link::rpc_routing::rpc_lane;
 use garcon_link::terminal_protocol::{parse_terminal_notification, validate_terminal_rpc};
 use serde::Serialize;
@@ -71,7 +70,7 @@ fn recorded_connection_url_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/transport/connection-url"
         ),
-        1, // The random createExecutorSecret result.
+        1,
         |function, args| match function {
             "createExecutorSecret" => Ok(json!(create_executor_secret().unwrap())),
             "parseConnectionUrl" => {
@@ -119,7 +118,7 @@ fn recorded_connection_url_cases_match() {
             _ => Err(CaseError::unhandled(function)),
         },
     );
-    assert_eq!(stats.with_wildcards, 1); // The random createExecutorSecret result.
+    assert_eq!(stats.with_wildcards, 1);
 }
 
 #[test]
@@ -275,7 +274,11 @@ fn recorded_rpc_routing_cases_match() {
                         .ok_or_else(|| CaseError::undeliverable("expected a lane string"))?,
                 )?,
             };
-            Ok(match rpc_lane(method, &request, lane) {
+            let routed = RpcMethod::parse(method).map_or_else(
+                || Err(unknown_rpc_method().into()),
+                |method| rpc_lane(method, &request, lane),
+            );
+            Ok(match routed {
                 Ok(lane) => serialized(lane),
                 Err(error) => {
                     if let Some(domain) = error.downcast_ref::<DomainError>() {
@@ -310,10 +313,10 @@ fn recorded_rpc_continuity_matches_every_classified_method() {
             if function != "rpcContinuity" {
                 return Err(CaseError::unhandled(function));
             }
-            Ok(serialized(rpc_continuity(required_text(
-                function,
-                args.first(),
-            )?)))
+            let method = required_text(function, args.first())?;
+            let method = RpcMethod::parse(method)
+                .ok_or_else(|| CaseError::undeliverable("undeclared RPC method"))?;
+            Ok(serialized(method.continuity()))
         },
     );
     assert_eq!(stats.with_wildcards, 0);
@@ -554,10 +557,11 @@ fn recorded_git_protocol_cases_match() {
             if function != "isGitRpcMethod" {
                 return Err(CaseError::unhandled(function));
             }
-            Ok(json!(is_git_rpc_method(required_text(
-                function,
-                args.first()
-            )?)))
+            let method = RpcMethod::parse(required_text(function, args.first())?);
+            Ok(json!(matches!(
+                method,
+                Some(RpcMethod::Git(_) | RpcMethod::Gh(_))
+            )))
         },
     );
     assert_eq!(stats.with_wildcards, 0);

@@ -1,6 +1,3 @@
-//! The Garcon start-agent command, shared with
-//! `contract/garcon-start-agent.ts`.
-
 use garcon_js::trim;
 use serde::Serialize;
 use serde_json::json;
@@ -12,7 +9,7 @@ use crate::garcon_agent_request::{
 };
 use crate::garcon_command_envelope::parse_garcon_prompt_envelope;
 
-pub const GARCON_START_AGENT_NAME: &str = "garcon-start-agent";
+pub(crate) const GARCON_START_AGENT_NAME: &str = "garcon-start-agent";
 pub const GARCON_START_PROMPT_MAX_BYTES: usize = GARCON_AGENT_PROMPT_MAX_BYTES;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

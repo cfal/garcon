@@ -25,13 +25,12 @@ const events = {
   ignored: 0x8000,
 };
 
-// Unlike fs.watch, inotify distinguishes unlink from replacement and reports queue overflow.
 function watchCandidates(directory: string) {
   const libc = dlopen('libc.so.6', {
     inotify_init1: { args: [FFIType.i32], returns: FFIType.i32 },
     inotify_add_watch: { args: [FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
   });
-  const fd = libc.symbols.inotify_init1(0x80800); // O_CLOEXEC | O_NONBLOCK
+  const fd = libc.symbols.inotify_init1(0x80800);
   try {
     if (fd < 0) throw new Error('Could not open inotify for settings write');
     const mask = events.open | events.closeWrite | events.create | events.delete | events.movedFrom | events.movedTo;
@@ -159,7 +158,7 @@ describe.skipIf(process.platform !== 'linux')('settings filesystem errors (Linux
       const status = await readFile(`/proc/${pid}/status`, 'utf8');
       const ignored = /^SigIgn:\s+([0-9a-f]+)$/m.exec(status);
       if (!ignored) throw new Error('Controller ignored-signal mask is missing');
-      expect(BigInt(`0x${ignored[1]}`) & (1n << 24n)).not.toBe(0n); // Linux SIGXFSZ is 25.
+      expect(BigInt(`0x${ignored[1]}`) & (1n << 24n)).not.toBe(0n);
       const saved = await processLimit(pid);
       expect(saved.soft).not.toBe('0');
       const watch = watchCandidates(dirs.workspaceDir);

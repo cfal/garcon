@@ -5,6 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use garcon_base::private_file::{self, OwnerOnly};
 use garcon_contract::chat_message_coercion::as_optional_number;
 use garcon_js::{trim, trim_end};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params, types::Value as SqlValue};
@@ -248,13 +249,9 @@ fn unlink_database_files(path: &Path) -> SearchSchemaResult<()> {
     Ok(())
 }
 
-fn protect_database_files(_path: &Path) -> SearchSchemaResult<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        for file in database_files(_path) {
-            ignore_missing(fs::set_permissions(file, fs::Permissions::from_mode(0o600)))?;
-        }
+fn protect_database_files(path: &Path) -> SearchSchemaResult<()> {
+    for file in database_files(path) {
+        ignore_missing(OwnerOnly::File.restrict(file))?;
     }
     Ok(())
 }
@@ -273,13 +270,8 @@ fn create_fresh_database(db_path: &Path) -> SearchSchemaResult<SearchDatabase> {
 }
 
 pub fn open_search_database(db_path: &Path) -> SearchSchemaResult<SearchDatabase> {
-    let mut directory = fs::DirBuilder::new();
+    let mut directory = private_file::directory_builder();
     directory.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        directory.mode(0o700);
-    }
     let parent = db_path
         .parent()
         .filter(|path| !path.as_os_str().is_empty())

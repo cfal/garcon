@@ -1,15 +1,10 @@
-//! Controller-facing registry queries. The router owns the live-run projection.
-//! Chat processing consumes `get_running_chat_ids_snapshot` without loading
-//! provider state or using execution ownership as a proxy for a running turn.
-//! Native launch and registry mutations are ported separately.
-
 mod adoption;
 mod project_path;
 mod transcript_commits;
 mod transcript_source;
 
+pub use adoption::AdoptionChatRegistry;
 pub(crate) use adoption::registered_transcript_chat;
-pub use adoption::{AdoptionChatRegistry, AdoptionIntegrations};
 pub use transcript_commits::RegistryTranscriptListener;
 
 use std::rc::Rc;

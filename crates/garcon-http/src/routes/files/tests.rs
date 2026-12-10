@@ -321,7 +321,6 @@ async fn rejects_a_file_put_when_the_chat_moves_to_a_remote_executor_while_its_b
                 "PUT {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nExpect: 100-continue\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
                 EDIT.len(),
             ).as_bytes()).await.unwrap();
-            // Hyper sends 100 Continue when the route reaches its first body read.
             let mut line = String::new();
             client.read_line(&mut line).await.unwrap();
             assert_eq!(line, "HTTP/1.1 100 Continue\r\n");

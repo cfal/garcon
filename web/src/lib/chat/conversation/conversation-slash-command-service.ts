@@ -115,12 +115,9 @@ export interface ConversationSlashCommandDeps {
 	modelCatalogForExecutor(executorId: string): SlashCommandModelCatalog;
 	navigation: {
 		navigateToChat?(chatId: string): void;
-		// Presents a fork without replacing its source chat's view.
 		openForkedChat(chatId: string, sourceChatId: string): void;
 	};
 	refetchTranscript?: (chatId: string) => Promise<void>;
-	// Asks the user whether to continue when the provider cannot materialize a native fork.
-	// Without it the refusal reads as a plain failure.
 	confirmHandoffFork?: () => Promise<boolean>;
 	scrollToBottom(): void;
 }
@@ -136,7 +133,6 @@ export type SlashCommandSubmissionResolution =
 export class ConversationSlashCommandService {
 	readonly #forkHandoff: ConversationForkHandoffService;
 	readonly #scheduleInFlight = new Set<string>();
-	// Serializes each chat's complete incremental tag read-modify-write operation.
 	readonly #tagMutationTails = new Map<string, Promise<void>>();
 
 	constructor(

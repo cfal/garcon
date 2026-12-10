@@ -1,13 +1,12 @@
-use std::error::Error;
-
 use garcon_contract::pull_request_reviews::{
     PullRequestReviewRunState as State, is_active_pull_request_review_run,
 };
 use garcon_js::clock::to_iso_string;
 
 use super::{run_commands::unposted, store::PullRequestReviewStore};
+use crate::error::StoreResult;
 
-type Result<T> = std::result::Result<T, Box<dyn Error>>;
+type Result<T> = StoreResult<T>;
 
 const OVERFLOW_MESSAGE: &str = "Too many pending permission requests were active on this review, so review tracking stopped and this review cannot be published.";
 
@@ -49,8 +48,6 @@ impl PullRequestReviewStore {
         self.update_run(
             id,
             |mut run| {
-                // A started run is never rebound. Removal can clear its link
-                // before the already-admitted overflow reaches this row.
                 let owns_attempt = match run.payload.chat_id.as_deref() {
                     Some(current) => current == chat,
                     None => run.payload.chat_archived && run.payload.started_at.is_some(),

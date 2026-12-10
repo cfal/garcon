@@ -104,7 +104,6 @@ for (const backend of ['local', 'remote-controller-dials', 'remote-executor-dial
       const before = (await client.getMessages(chatId)).messages.map(row => row.message).filter(message => ['user-message', 'command-output', 'command-result'].includes(message.type));
       await client.reloadChat(chatId);
       const after = (await client.getMessages(chatId)).messages.map(row => row.message).filter(message => ['user-message', 'command-output', 'command-result'].includes(message.type));
-      // Stop admits the successor before late cleanup rows; native Reload groups each command.
       expect(after.map(message => JSON.stringify(message)).sort())
         .toEqual(before.map(message => JSON.stringify(message)).sort());
 

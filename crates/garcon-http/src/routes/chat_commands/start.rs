@@ -4,7 +4,7 @@ use garcon_base::{http_body::MalformedJsonError, http_error::json_error};
 use garcon_contract::chat_command_contracts::{
     PartialChatRelationships, parse_start_chat_command_request,
 };
-use garcon_execution::start_commands::{ChatStartInput, StartChatResponse, StartCommands};
+use garcon_execution::start_commands::{StartChatResponse, StartCommands};
 use garcon_stores::api_providers::endpoint_resolver::ModelSelectionError;
 use http::{Method, StatusCode};
 use serde::Serialize;
@@ -12,13 +12,10 @@ use serde::Serialize;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body_with},
+    json_route::{json_response, read_json_body},
 };
 
-use super::{
-    attachments::validate_attachments, command_error, parse_launch_body, receipt_location,
-    validation,
-};
+use super::{attachments::validate_attachments, command_error, receipt_location, validation};
 
 #[derive(Serialize)]
 struct StartResponse {
@@ -34,16 +31,11 @@ pub fn create_chat_start_routes(commands: Rc<StartCommands>) -> RouteMap<Route> 
         async move {
             url.set_path(request.uri().path());
             let result: RouteResult = async {
-                let (body, raw_command) = read_json_body_with(request, parse_launch_body).await?;
+                let body = read_json_body(request).await?;
                 let mut input = parse_start_chat_command_request(&body).map_err(validation)?;
                 validate_attachments(&mut input.images)?;
                 context.assert_current()?;
-                let result = commands
-                    .submit_start(ChatStartInput {
-                        raw_command,
-                        ..input.into()
-                    })
-                    .await?;
+                let result = commands.submit_start(input.into()).await?;
                 let relationships = PartialChatRelationships {
                     parent_chat_id: result
                         .chat

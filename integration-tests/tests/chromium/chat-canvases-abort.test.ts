@@ -107,7 +107,6 @@ for (const gesture of ['connection', 'node'] as const) {
         expect(await page.evaluate(() => window.canvasGestureFrames())).toBeLessThanOrEqual(baseline.frames);
         expect(await page.locator('.svelte-flow__connection').count()).toBe(0);
         expect((await integration.client.get<ChatCanvas>('/api/v1/chat-canvases?id=diagram')).content).toEqual(original.content);
-        // Cancellation is verified before resetting the browser's physical button state.
         await page.mouse.up();
         if (interruption === 'hide') {
           await page.getByRole('tab', { name: 'Canvas', exact: true }).dispatchEvent('click');

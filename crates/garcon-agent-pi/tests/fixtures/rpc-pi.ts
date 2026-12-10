@@ -1,9 +1,4 @@
 #!/usr/bin/env bun
-// Scripted Pi RPC process for the Rust runtime tests. GARCON_TEST_PI_OPTIONS
-// selects the handshake identity and the behavior of each command. When it names
-// a control socket, the test drives this process through newline-delimited JSON
-// while the runtime speaks RPC on stdio: it pushes events and output, changes
-// behavior and ends the process, and this process reports spawns and commands.
 import { createConnection } from 'node:net';
 import { createInterface } from 'node:readline';
 import { resolve } from 'node:path';
@@ -36,7 +31,6 @@ const behaviorOf: Record<string, keyof typeof behavior> = {
   prompt: 'prompt',
   steer: 'steer',
 };
-// A held command is answered when a later control message releases its behavior.
 const held = new Map<string, any>();
 
 let control: import('node:net').Socket | null = null;
@@ -59,7 +53,6 @@ const respond = (id: string, body: object, delayMs = 0) => {
 const exit = (code: number) => {
   if (closed) return;
   closed = true;
-  // Lets the final report and stdout frames reach their readers before the process ends.
   setTimeout(() => process.exit(code), 5);
 };
 
@@ -185,7 +178,6 @@ report({
     env: Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith('PI_'))),
   },
 });
-// The runtime closes stdin before it signals; only a signal or a control message ends this process.
 setInterval(() => {}, 1_000);
 
 if (options.exitAfterMs !== undefined) {

@@ -1,5 +1,3 @@
-//! Converts Antigravity tool calls into canonical tool-use messages.
-
 use std::borrow::Cow;
 
 use garcon_agents_common::{
@@ -125,7 +123,6 @@ fn antigravity_plan_steps(raw: &Value) -> Option<Vec<PlanStep>> {
         .collect()
 }
 
-/// Reads the identity from a tool update or a permission request.
 pub fn antigravity_tool_call(raw: &Map<String, Value>) -> Option<AntigravityToolCall> {
     let tool_call_id = raw
         .get("toolCallId")?

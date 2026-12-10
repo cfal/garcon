@@ -20,10 +20,10 @@ use serde::Serialize;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body, read_json_body_with},
+    json_route::{json_response, read_json_body},
 };
 
-use super::{command_error, parse_command_source, relationships, validation};
+use super::{command_error, relationships, validation};
 
 #[derive(Serialize)]
 struct QueuedSteer {
@@ -56,14 +56,13 @@ pub fn create_chat_steer_routes(
         let registry = registry.clone();
         let commands = inline.clone();
         async move {
-            let (body, raw_content) =
-                read_json_body_with(request, |text| parse_command_source(text, "content")).await?;
+            let body = read_json_body(request).await?;
             let input = match parse_steer_command_request(&body) {
                 Ok(input) => input,
                 Err(error) => return command_error(&validation(error)),
             };
             let chat_id = input.chat_id.clone();
-            let response = match commands.submit(input, raw_content).await {
+            let response = match commands.submit(input).await {
                 Ok(response) => response,
                 Err(error) => return inline_steer_error(error.as_ref()),
             };
@@ -202,7 +201,6 @@ mod tests {
                 control.reorder_revision = 7;
                 control.updated_at = Some(AT.into());
                 control.entries.push(StoredQueueEntry {
-                    raw_content: None,
                     id: ENTRY.into(),
                     content: "Synthetic authorized guidance".into(),
                     kind: QueueEntryKind::Turn,

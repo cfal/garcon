@@ -249,7 +249,6 @@ describe('Lightpanda queue workflow', () => {
       await app.fillQueuedEditor('ui-queue-b-edited');
       await app.clickDialogButton('Save edit');
       await app.waitForQueuedOrder(['ui-queue-b-edited', 'ui-queue-c']);
-      // The queue update can arrive before the save response closes the editor.
       await fixture.page.waitForFunction(() => document.querySelector('[role="dialog"]') === null);
       await app.clickQueuedRowAction('ui-queue-c', 'Queue actions');
       await app.clickMenuItem('Remove from queue');

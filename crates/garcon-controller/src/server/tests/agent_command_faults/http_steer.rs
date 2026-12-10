@@ -142,7 +142,6 @@ async fn queued_steer_retries_into_the_run_before_its_immediate_terminal() {
 
             provider.steer_available.set(true);
             run.steerable().unwrap();
-            // Only the notification's synchronous prefix can register a pass before this wait.
             timeout(WAIT, f.execution().wait_for_dispatches())
                 .await
                 .unwrap()

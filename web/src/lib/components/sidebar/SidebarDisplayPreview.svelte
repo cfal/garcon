@@ -26,7 +26,6 @@
 	const displayRows = $derived(
 		sidebarDisplayRows(projection.rowModel.rows, options.chatItemLayout),
 	);
-	// The sample archived delegate is the only preview chat that idle delegate hiding can omit.
 	const summary = $derived(
 		projection.rowModel.visibleChatIds.length < SIDEBAR_PREVIEW_CHATS.length
 			? m.sidebar_display_preview_summary_idle_hidden()

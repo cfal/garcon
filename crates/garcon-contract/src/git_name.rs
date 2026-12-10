@@ -1,18 +1,9 @@
-//! Git name generation requests and limits, shared with `contract/git-name.ts`.
-
 use garcon_js::utf16;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const GIT_NAME_DESCRIPTION_LIMIT: usize = 2_000;
 pub const GIT_NAME_LIMIT: usize = 64;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GenerateGitNameRequest {
-    pub description: String,
-    pub previous_name: String,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GenerateGitNameResponse {

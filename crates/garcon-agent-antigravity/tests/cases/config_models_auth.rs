@@ -89,8 +89,6 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
 
 #[test]
 fn recorded_antigravity_config_models_auth_and_prompt_cases_match() {
-    // The native catalog groups thinking-level IDs into model families; the
-    // grouping is covered by reads_tab_separated_ids_and_labels_and_ignores_status_lines.
     replay(
         concat!(
             env!("CARGO_MANIFEST_DIR"),

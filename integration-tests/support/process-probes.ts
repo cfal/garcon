@@ -47,7 +47,6 @@ export function trackPeakRss(pid: number, intervalMs = 500): { stop(): Promise<n
   };
 }
 
-/** Children named `garcon-executor` of any thread of `pid`: the controller's managed Local worker. */
 export async function managedLocalWorkers(pid: number): Promise<number[]> {
   if (process.platform !== 'linux') {
     throw new Error('Managed Local worker PIDs are only found through /proc on Linux');

@@ -38,7 +38,6 @@ import {
 	type MarkdownToken,
 } from '@tiptap/core';
 
-// Shared with the editing mark without importing its URL detection and paste plugins into the Worker.
 export const composerLinkMarkdown = {
 	parseMarkdown: (token: MarkdownToken, helpers: MarkdownParseHelpers) =>
 		helpers.applyMark('link', helpers.parseInline(token.tokens ?? []), {
@@ -60,8 +59,6 @@ const CodecLink = Mark.create({
 	...composerLinkMarkdown,
 });
 
-// The stock renderer always writes a three-backtick fence, which a body line of three or more
-// backticks would close early. The serializer hands code blocks to this renderer instead.
 export const DRAFT_CODE_BLOCK = 'draftCodeBlock';
 const DraftCodeBlock = Extension.create({
 	name: DRAFT_CODE_BLOCK,
@@ -74,8 +71,6 @@ const DraftCodeBlock = Extension.create({
 	},
 });
 
-// Emphasis keeps the delimiter it was written with, so an identifier such as `__init__.py` is
-// not rewritten to `**init**.py` when its block is edited.
 function writtenDelimiter(name: string, stock: string, alternate: string) {
 	return {
 		addAttributes: () => ({ delimiter: { default: null, rendered: false } }),
@@ -124,7 +119,6 @@ const DraftItalic = Italic.extend({
 
 const DraftStrike = Strike.extend(writtenDelimiter('strike', '~~', '~'));
 
-// Records a break written as `<br>`, which prose keeps as written and a table cell requires.
 const DraftHardBreak = HardBreak.extend({
 	addAttributes: () => ({ html: { default: false, rendered: false } }),
 	parseMarkdown: (token) => ({
@@ -133,14 +127,12 @@ const DraftHardBreak = HardBreak.extend({
 	}),
 });
 
-// Draft resources remain visible as text without fetching or navigating them.
 const DraftImage = Image.extend({
 	renderHTML({ node }) {
 		return ['span', { class: 'draft-image' }, node.attrs.alt || 'Image'];
 	},
 });
 
-// Unpadded cells preserve code whitespace and keep serialization proportional to the draft.
 const DraftTable = Table.extend({
 	renderMarkdown(node, helpers) {
 		const rows = node.content ?? [];

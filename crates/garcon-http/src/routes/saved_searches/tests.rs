@@ -290,8 +290,6 @@ struct RemoveOnTimestamp {
 impl Clock for RemoveOnTimestamp {
     fn now_ms(&self) -> i64 {
         self.calls.set(self.calls.get() + 1);
-        // The update has read the old snapshot. The earlier removal owns a
-        // detached mutation even after its request waiter is dropped.
         let mut remove = pin!(self.store.remove_saved_search(ID.into()));
         assert!(
             remove

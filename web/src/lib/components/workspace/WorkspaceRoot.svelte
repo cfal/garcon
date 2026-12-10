@@ -194,7 +194,6 @@
 	const visibleChatPlacements = $derived(
 		visibleChatPresentations(snapshot, isMobile ? 'mobile' : 'desktop'),
 	);
-	// The primitive signature stays stable when chat records change without changing admission.
 	const visibleChatAdmissions = $derived(
 		visibleChatPlacements
 			.map(({ chatId }) => {
@@ -715,7 +714,6 @@
 	{/if}
 	{#if highlightedWindow}
 		{@const rect = highlightedWindow.rect}
-		<!-- Covers the shared separators' pixels instead of drawing a second inset line. -->
 		<div
 			data-workspace-window-active-border={highlightedWindow.workspaceWindow.id}
 			aria-hidden="true"

@@ -3,7 +3,6 @@ import type { AgentTurnCommandResponse } from '$shared/chat-command-contracts';
 type TurnReply = Pick<AgentTurnCommandResponse, 'status' | 'chatId' | 'turnId'>;
 
 export interface PendingTurnReply {
-	/** Returns whether the acceptance is still current, even if no status needs seeding. */
 	apply(response: TurnReply): boolean;
 	dispose(): void;
 }

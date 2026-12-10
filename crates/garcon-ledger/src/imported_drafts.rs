@@ -16,13 +16,12 @@ use garcon_contract::{
         parse_garcon_ticket_result, parse_ticket_command_outcome, ticket_command_outcome,
     },
     ticket_command_notice::ticket_command_notice_text,
-    transcript_notice_details::TranscriptNoticeDetail,
 };
 use garcon_js::json::Opaque;
 use serde_json::{Value, json};
 
 use crate::{
-    contracts::{LedgerAgentSwitchDetail, LedgerRowData, LedgerRowDraft, LedgerUserInputDetail},
+    contracts::{LedgerRowData, LedgerRowDraft, LedgerUserInputDetail},
     garcon_command_publication::message_timestamp,
     garcon_command_request::{notice, request_notice},
     sqlite_operations::LedgerResult,
@@ -50,25 +49,6 @@ pub async fn imported_drafts(
                 signal.check()?;
             }
             drafts.extend(imported_draft_for(row, now)?);
-            Ok::<_, Box<dyn std::error::Error>>(())
-        })
-        .await?;
-    Ok(drafts)
-}
-
-pub async fn frozen_drafts(
-    messages: impl IntoIterator<Item = ChatMessage>,
-    now: &impl Fn() -> LedgerResult<String>,
-    steps: &mut EventLoopSteps,
-    signal: Option<TranscriptReadSignal<'_>>,
-) -> LedgerResult<Vec<LedgerRowDraft>> {
-    let mut drafts = Vec::new();
-    steps
-        .try_for_each(messages, |message| {
-            if let Some(signal) = signal {
-                signal.check()?;
-            }
-            drafts.extend(frozen_draft_for(message, now)?);
             Ok::<_, Box<dyn std::error::Error>>(())
         })
         .await?;
@@ -120,7 +100,6 @@ fn imported_draft_for(
                 .then(|| user.metadata.as_ref()?.client_message_id.clone())
                 .flatten()
                 .filter(|id| !id.is_empty());
-            // Literal inputs never carry interpreted preamble evidence.
             let preamble_application = preamble_application.filter(|_| !literal);
             let (preamble_boundary, preamble_prefix_receipt, mut drafts) =
                 if let Some(evidence) = preamble_application {
@@ -172,7 +151,6 @@ fn imported_control_input(
     }
     if let Some(result) = parse_garcon_ticket_result(content) {
         let outcome = ticket_command_outcome(&serde_json::to_value(result)?);
-        // The result parser validates the identity and outcome fields used by the notice.
         let typed = parse_ticket_command_outcome(&outcome).ok_or_else(|| {
             crate::errors::LedgerError::Schema("Invalid imported ticket command outcome".into())
         })?;
@@ -223,61 +201,6 @@ fn imported_control_input(
         )]));
     }
     Ok(None)
-}
-
-fn frozen_draft_for(
-    message: ChatMessage,
-    now: &impl Fn() -> LedgerResult<String>,
-) -> LedgerResult<Option<LedgerRowDraft>> {
-    use ChatMessage::*;
-    let at = draft_timestamp(&message, now)?;
-    Ok(Some(match message {
-        User(user) => {
-            let client_id = user
-                .metadata
-                .as_ref()
-                .and_then(|meta| meta.upstream_request_id.clone());
-            user_draft(at, user, client_id, None)
-        }
-        Assistant(_) | CommandOutput(_) | CommandResult(_) | Thinking(_) | ToolUse(_)
-        | ToolResult(_) | Error(_) | Compaction(_) => provider_draft(&at, message, None),
-        AgentSwitch(switch) => LedgerRowDraft {
-            at,
-            provider_meta: None,
-            data: LedgerRowData::AgentSwitch {
-                detail: LedgerAgentSwitchDetail {
-                    from_agent_id: switch.from_agent_id,
-                    from_executor_id: switch.from_executor_id.filter(|id| !id.is_empty()),
-                    to_executor_id: switch.to_executor_id.filter(|id| !id.is_empty()),
-                    to_agent_id: switch.to_agent_id,
-                    from_model: switch.from_model,
-                    to_model: switch.to_model,
-                },
-            },
-        },
-        Notice(message) => {
-            let detail = match message.detail {
-                Some(TranscriptNoticeDetail::PublicationGap) => {
-                    let mut detail = json!({"type": "publication-gap"});
-                    if let Some(title) = message.title.filter(|title| !title.is_empty()) {
-                        detail["title"] = json!(title);
-                    }
-                    detail
-                }
-                Some(
-                    detail @ (TranscriptNoticeDetail::CarryoverMigrationQuarantine { .. }
-                    | TranscriptNoticeDetail::PreambleApplication { .. }),
-                ) => serde_json::to_value(detail)?,
-                _ => return Ok(None),
-            };
-            notice(&at, message.content, detail)
-        }
-        CliRow(_)
-        | PermissionRequest(_)
-        | PermissionResolved(_)
-        | PermissionCancelled(_)
-        | PermissionExpired(_) => return Ok(None),
-    }))
 }
 
 fn draft_timestamp(

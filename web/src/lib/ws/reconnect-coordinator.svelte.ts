@@ -1,5 +1,3 @@
-// Coordinates transcript and execution-control catch-up after a WebSocket reconnect.
-
 import { untrack } from 'svelte';
 import {
 	ChatExecutionControlUpdatedMessage,
@@ -138,7 +136,6 @@ export class ChatReconnectCoordinator {
 			case 'chat-transcript-replaced': {
 				const message = parseServerWsMessage(data);
 				if (message instanceof ChatTranscriptReplacedMessage && this.#suppressedChats.has(message.chatId)) {
-					// A replacement invalidates snapshots before its new view reaches the cache.
 					this.#suppressedChats.set(message.chatId, Symbol());
 				}
 				return false;
@@ -164,7 +161,6 @@ export class ChatReconnectCoordinator {
 				} else {
 					return false;
 				}
-				// Ambiguous live frames cannot replace an instance observed after this socket began.
 				if (this.options.conversationUi.acceptsExecutionControlSocketObservation(serverInstanceId, context.connectionStartedAt)) return false;
 				this.#suppressedChats.set(message.chatId, Symbol());
 				return true;
@@ -266,7 +262,6 @@ export class ChatReconnectCoordinator {
 			}
 			panels.transcriptCache.markValidated(chatId);
 		} catch {
-			// Stops replay from buffering live commits during snapshot recovery.
 			panels.abortReconnectReplay(replayToken, chatId);
 			if (epoch === this.#reconnectEpoch) await this.#loadRenderedSnapshot(chatId, epoch);
 		} finally {
@@ -285,7 +280,6 @@ export class ChatReconnectCoordinator {
 	async #loadRenderedSnapshot(chatId: string, epoch: number): Promise<void> {
 		const panels = this.options.panels;
 		if (epoch !== this.#reconnectEpoch) return;
-		// A pending read may predate live commits discarded with an abandoned replay.
 		panels.invalidateChatSnapshot(chatId);
 		try {
 			await panels.loadChatSnapshot(chatId);
@@ -369,7 +363,6 @@ export class ChatReconnectCoordinator {
 			if (expectedEpoch !== undefined && expectedEpoch !== this.#reconnectEpoch) return;
 			response.setExecutionControlFromRefresh(chatId, result.control);
 		} catch {
-			// Later queue broadcasts will converge the visible queue state.
 		}
 	}
 
@@ -404,7 +397,6 @@ export class ChatReconnectCoordinator {
 			if (panels.transcriptCache.readAppliedCursor(chatId)?.transcriptViewId !== capturedViewId
 				|| ui.getTransientFeed(chatId)?.transcriptViewId !== capturedTransientViewId) return;
 			response.setTransientFeedFromSnapshot(snapshot.transientFeed);
-			// Unavailable history may carry only a placeholder view, not a replacement.
 			if (capturedViewId && snapshot.transcript.availability === 'available' && snapshot.transcript.transcriptViewId !== capturedViewId) {
 				panels.handleViewReplacement(chatId);
 				if (panels.panelsForChat(chatId).length > 0) {
@@ -417,7 +409,6 @@ export class ChatReconnectCoordinator {
 			if (isCurrent()) this.#suppressedChats.delete(chatId);
 		} catch (error) {
 			if (isCurrent() && error instanceof ApiError && error.status === 404) this.#suppressedChats.delete(chatId);
-			// Other failures remain pending for the next correlated pong.
 		}
 	}
 
@@ -446,7 +437,6 @@ export class ChatReconnectCoordinator {
 			.filter((cursor) => cursor.transcriptViewId && cursor.lastOrdinal > 0)
 			.slice(0, BACKGROUND_RESUME_LIMIT);
 		const cache = this.options.panels.transcriptCache;
-		// Captures cursors first, then invalidates even persisted-only and pending-only tails.
 		cache.markStaleExcept(excludedChatIds);
 		const validations = new Map(cursors.map((cursor) => [cursor.chatId, cache.trackReplayValidation(cursor.chatId)]));
 		const replayTokens = this.#beginParkedBackgroundReplays(cursors);

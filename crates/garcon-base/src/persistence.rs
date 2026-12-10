@@ -1,5 +1,3 @@
-//! Shutdown cancels admission to persistence, never an active lock owner.
-
 use std::{error::Error, future::Future, rc::Rc};
 
 use garcon_contract::error_codes::ErrorCode;
@@ -74,7 +72,6 @@ impl Persistence {
         .await
     }
 
-    /// Cancels only the lock wait. The preflight admits persistence separately.
     pub async fn run_preflight<T, F: Future<Output = T>>(
         &self,
         lock: &KeyedLock,
@@ -100,8 +97,6 @@ impl Persistence {
     }
 }
 
-/// Tracks detached `LocalSet` writes so caller cancellation never drops an admitted mutation
-/// before its persistence settles, and shutdown can drain all in-flight writes.
 #[derive(Clone, Default)]
 pub struct DetachedWrites(TaskTracker);
 
@@ -118,7 +113,6 @@ impl DetachedWrites {
         self.0.spawn_local(work)
     }
 
-    // The returned future carries the join handle, not the possibly large write future.
     pub fn run<T, E, F>(&self, work: F) -> impl Future<Output = Result<T, E>> + use<T, E, F>
     where
         T: 'static,

@@ -177,7 +177,6 @@ impl CodexSourceRegistry {
         Some((source, operation))
     }
 
-    /// Returns the previous sources for the caller to shut down.
     pub fn activate(&mut self, source: Rc<CodexSessionSource>) -> Vec<Rc<CodexSessionSource>> {
         let latest = self.latest_for_chat(&source.chat_id);
         let active = self.active(&source.thread_id);

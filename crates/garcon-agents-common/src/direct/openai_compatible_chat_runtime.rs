@@ -1,8 +1,5 @@
-//! The OpenAI-compatible Chat Completions protocol for direct integrations.
-
 use std::time::Duration;
 
-use async_trait::async_trait;
 use garcon_contract::agent_execution::AgentAttachment;
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_interface::resources::ExecutorResult;
@@ -218,7 +215,6 @@ pub async fn run_open_ai_compatible_single_query(
     .await
 }
 
-#[async_trait(?Send)]
 impl DirectChatProtocol for OpenAiCompatibleChatProtocol {
     type Message = OpenAiCompatibleMessage;
 

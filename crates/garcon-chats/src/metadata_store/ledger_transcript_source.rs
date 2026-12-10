@@ -1,5 +1,3 @@
-//! Bounded ledger preview reads; they never adopt a chat or contact a provider.
-
 use std::rc::Rc;
 
 use futures::TryStreamExt;
@@ -98,7 +96,6 @@ impl MetadataTranscriptSource for LedgerMetadataSource {
                         .current_session(chat_id)?
                         .is_some_and(|row| row.ordinal == 1))
             {
-                // A bounded read without a candidate does not prove the view is empty.
                 return Ok(None);
             }
             AgentPreviewMetadata {
@@ -115,8 +112,6 @@ impl MetadataTranscriptSource for LedgerMetadataSource {
 }
 
 fn preview_message_text(message: &ChatMessage) -> &str {
-    // Unlike the live metadata fold, the registry preview uses any string
-    // content and falls back to the message's wire type.
     match message {
         ChatMessage::User(_) | ChatMessage::Assistant(_) | ChatMessage::CommandOutput(_) => {
             text(message)

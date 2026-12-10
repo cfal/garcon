@@ -1,12 +1,9 @@
-//! Error message and error code helpers shared by integrations.
-
 use std::borrow::Cow;
 
 use garcon_base::errors::{ErrorInput, js_string};
 
 pub use garcon_base::errors::has_node_error_code;
 
-/// Returns the message of an `Error`; any other thrown value prints as `String(value)` does.
 pub fn error_message(error: ErrorInput<'_>) -> Cow<'_, str> {
     js_string(error)
 }

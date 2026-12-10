@@ -455,7 +455,6 @@ describe('ChatSessionsStore', () => {
 
 		expect(store.startupByChatId['draft-1']).toBeTruthy();
 
-		// Server now knows about this chat.
 		store.upsertFromServer([makeServerSession({ id: 'draft-1', title: 'Test' })]);
 
 		expect(store.startupByChatId['draft-1']).toBeUndefined();
@@ -480,10 +479,8 @@ describe('ChatSessionsStore', () => {
 
 		store.upsertFromServer([makeServerSession({ id: 'server-chat', title: 'Server' })]);
 
-		// Draft should still exist.
 		expect(store.byId['local-draft']).toBeTruthy();
 		expect(store.byId['local-draft']?.status).toBe('draft');
-		// Draft should be before server chats in order.
 		expect(store.order[0]).toBe('local-draft');
 		expect(store.order[1]).toBe('server-chat');
 	});
@@ -1043,13 +1040,11 @@ describe('ChatSessionsStore', () => {
 	it('reconcileProcessing after upsertFromServer correctly sets processing state', () => {
 		const store = new ChatSessionsStore();
 
-		// Session list arrives first (correct sequencing).
 		store.upsertFromServer([
 			makeServerSession({ id: 'a' }),
 			makeServerSession({ id: 'b', title: 'B' }),
 		]);
 
-		// Active-chats snapshot arrives after.
 		store.reconcileProcessing([{ chatId: 'a', phase: 'running' }]);
 
 		expect(store.byId['a']?.isProcessing).toBe(true);
@@ -1131,7 +1126,6 @@ describe('ChatSessionsStore', () => {
 		store.upsertFromServer([makeServerSession({ id: 'a' })]);
 		const ref = store.byId['a'];
 
-		// Upsert with isUnread change.
 		store.upsertFromServer([
 			makeServerSession({
 				id: 'a',

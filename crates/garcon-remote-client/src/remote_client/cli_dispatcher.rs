@@ -1,6 +1,3 @@
-//! Dispatches allowlisted reverse CLI calls without creating a second HTTP
-//! listener or granting Local authority to a remote executor.
-
 use std::{error::Error, future::pending, pin::pin, rc::Rc, time::Duration};
 
 use async_trait::async_trait;
@@ -36,15 +33,12 @@ use tokio_util::sync::CancellationToken;
 type BoxError = Box<dyn Error>;
 type Assertion = dyn Fn() -> Result<(), DomainError>;
 
-/// Affirms the captured manager entry, parent and actual lane, readiness and
-/// CLI grant. Both assertions must consult current authority, not dial config.
 #[derive(Clone)]
 pub struct CliDispatchAccess {
     transport: Rc<SessionTransport>,
     signal: CancellationToken,
     assert_current: Rc<Assertion>,
     assert_management: Rc<Assertion>,
-    raw_http_body: Option<Rc<str>>,
 }
 
 impl CliDispatchAccess {
@@ -59,24 +53,15 @@ impl CliDispatchAccess {
             signal,
             assert_current,
             assert_management,
-            raw_http_body: None,
         }
-    }
-
-    pub fn with_raw_http_body(mut self, raw_http_body: Option<Rc<str>>) -> Self {
-        self.raw_http_body = raw_http_body;
-        self
     }
 }
 
-/// Only the application route adapter converts this to its executor principal.
-/// The optional target remains in the request and cannot change the origin.
 #[derive(Clone)]
 pub struct DelegatedCliContext {
     executor_id: String,
     signal: CancellationToken,
     assert_current: Rc<Assertion>,
-    raw_http_body: Option<Rc<str>>,
 }
 
 impl DelegatedCliContext {
@@ -91,25 +76,16 @@ impl DelegatedCliContext {
     pub fn assert_current(&self) -> Result<(), DomainError> {
         (self.assert_current)()
     }
-
-    pub fn raw_http_body(&self) -> Option<&str> {
-        self.raw_http_body.as_deref()
-    }
 }
 
 pub struct CliRouteResponse {
     pub status: u16,
-    /// The adapter reads the header with Fetch semantics, including repeats.
     pub retry_after: Option<String>,
-    /// Dropping an incomplete body cancels the producer, just like HTTP.
     pub body: Option<LocalBoxStream<'static, Result<Bytes, BoxError>>>,
 }
 
 #[async_trait(?Send)]
 pub trait ControllerCliRoutes {
-    /// Invokes the existing handler with the delegated context and translates
-    /// its application errors as the direct HTTP route would. None means that
-    /// the handler has not been installed.
     async fn invoke(
         &self,
         request: CliHttpRequest,
@@ -237,7 +213,6 @@ impl ControllerCliDispatcher {
         let context = DelegatedCliContext {
             executor_id: access.transport.executor_id.clone(),
             signal: signal.clone(),
-            raw_http_body: access.raw_http_body.clone(),
             assert_current: Rc::new({
                 let signal = signal.clone();
                 let assert = assert.clone();
@@ -257,8 +232,6 @@ impl ControllerCliDispatcher {
             .timeout_ms
             .map(|ms| Instant::now() + Duration::from_millis(ms));
         let (reply, received) = oneshot::channel();
-        // The work owns admission until settlement, even when the RPC waiter stops.
-        // The original invokes the route handler before returning from dispatch.
         spawn_started(async move {
             let _lease = lease;
             let mut work = pin!(async move {
@@ -275,7 +248,6 @@ impl ControllerCliDispatcher {
                             true,
                         )
                     })?;
-                // A ready handler must not publish its reply in the dispatching poll.
                 microtask_hop().await;
                 encode_response(response, policy, &*publication).await
             });

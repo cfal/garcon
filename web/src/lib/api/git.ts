@@ -63,8 +63,6 @@ import {
 	startGitReviewPerformanceSpan,
 } from '$lib/git/review/git-review-performance.js';
 
-// Workbench contract types
-
 export type GitChangeKind = Wire.GitChangeKind;
 export type GitStatusCode = ' ' | 'M' | 'A' | 'D' | 'R' | 'C' | 'T' | 'U' | '?' | '!';
 export type GitFileReviewCategory = Wire.GitFileReviewCategory;
@@ -421,8 +419,6 @@ export async function gitDeleteUntracked(
 		file,
 	}, options);
 }
-
-// Workbench API
 
 export async function getGitWorkbenchSnapshot(
 	target: GitProjectTarget,

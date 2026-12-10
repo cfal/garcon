@@ -1,4 +1,3 @@
-<!-- Renders one agent's native CLI version and its update controls. -->
 <script lang="ts">
 	import { Badge } from '$lib/components/ui/badge/index.js';
 	import { Button } from '$lib/components/ui/button/index.js';
@@ -35,7 +34,6 @@
 		if (copiedTimer) clearTimeout(copiedTimer);
 	});
 	const view = $derived(status ? agentCliUpdateView(status) : null);
-	// A failed check reports no status, so the row falls back to the agent's name.
 	const label = $derived(status?.cliLabel ?? agentName);
 	const busy = $derived(starting || view?.running === true);
 

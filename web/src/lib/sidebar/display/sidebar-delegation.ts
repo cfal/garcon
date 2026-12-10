@@ -72,7 +72,6 @@ export function buildSidebarDelegationForest(
 		const pending = [...roots];
 		while (pending.length) {
 			const id = pending.pop()!;
-			// Archived branches retain all descendants, regardless of their own archive state.
 			if (byId.get(id)!.isArchived) continue;
 			const branch = branches.get(id)!;
 			const retainedChildren: string[] = [];

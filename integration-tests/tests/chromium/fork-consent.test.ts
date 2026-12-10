@@ -8,7 +8,7 @@ import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
 import { claudeText } from '../../support/fake-claude-model.js';
 import { liveClaudeStartRequest } from '../../support/live-claude.js';
-import { restartWithSeededChat, waitForPersistedNativeSession } from '../../support/persisted-chat.js';
+import { restartWithImportedChat, waitForPersistedNativeSession } from '../../support/persisted-chat.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 
 const forkRoute = '**/api/v1/chats/fork';
@@ -24,7 +24,7 @@ test('[TLV5-FORK.02-CHROMIUM-01] requires consent before retrying an unmateriali
       const nativePath = join(integration.executionDirs.home, `${agentSessionId}.jsonl`);
       const nativeRows = ['mode', 'queue-operation', 'last-prompt'];
       await writeFile(nativePath, nativeRows.map(type => JSON.stringify({ type, sessionId: agentSessionId })).join('\n') + '\n');
-      await restartWithSeededChat(integration, sourceChatId, {
+      await restartWithImportedChat(integration, sourceChatId, {
         agentId: 'claude',
         model: 'haiku',
         permissionMode: 'bypassPermissions',

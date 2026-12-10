@@ -1,6 +1,3 @@
-//! Session-scoped producer leases under ADR-035 managed residency: an idle
-//! chat's writer retires to the cache size while its lease stays open.
-
 use std::{rc::Rc, time::Duration};
 
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
@@ -136,7 +133,6 @@ async fn idle_session_leases_retire_writers_to_the_cache_and_rewarm_for_late_and
                 leases.push(lease);
             }
 
-            // Every session lease stays open, yet only the most recent writers stay warm.
             assert_eq!(settle_to_cache(&store).await, chats[CHATS - CACHE..]);
             assert!(leases.iter().all(|lease| !lease.closed()));
 

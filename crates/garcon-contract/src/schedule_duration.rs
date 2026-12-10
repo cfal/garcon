@@ -1,5 +1,3 @@
-//! Schedule durations, shared with `contract/schedule-duration.ts`.
-
 use std::sync::LazyLock;
 
 use garcon_js::{
@@ -11,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::scheduled_prompts::SCHEDULED_PROMPT_INTERVAL_MINUTES_MAX;
 
-pub const SCHEDULE_IN_MIN_DELAY_MINUTES: u64 = 1;
+pub(crate) const SCHEDULE_IN_MIN_DELAY_MINUTES: u64 = 1;
 pub const SCHEDULE_IN_MAX_DELAY_MINUTES: u64 = 365 * 24 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,7 +31,6 @@ pub struct ScheduleDuration {
 pub type ScheduleDurationResult = Result<ScheduleDuration, ScheduleDurationError>;
 
 static DURATION_RE: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the original's ASCII suffixes and digits form a valid pattern.
     Regex::new(r"^(?:([0-9]+)[dD])?(?:([0-9]+)[hH])?(?:([0-9]+)[mM])?$").expect("duration pattern")
 });
 

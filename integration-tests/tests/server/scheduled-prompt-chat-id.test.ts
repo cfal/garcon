@@ -107,7 +107,6 @@ describe('scheduled prompt runtime variables', () => {
       expect(executionWindow.map(at => localDate.format(at))).toContain(match?.[3]);
       expect(providerRequest.lastUserText).not.toContain('Private task list name');
       expect(after.prompts).toEqual([]);
-      // The one-off is gone, so the entry carries the label it ran with.
       expect(after.runLog).toContainEqual(expect.objectContaining({
         scheduledPromptId: created.snapshot.prompts[0]?.id,
         promptLabel: rawPrompt,

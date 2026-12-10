@@ -1,4 +1,4 @@
-use std::{collections::HashSet, future::Future, rc::Rc};
+use std::{collections::HashSet, error::Error, future::Future, rc::Rc};
 
 use garcon_base::{
     chat_board_error::ChatBoardDomainError,
@@ -18,11 +18,11 @@ use uuid::Uuid;
 
 use super::{
     Result,
-    errors::ChatBoardCatalogCommittedUnknownError,
     store::{CatalogRevisionLease, ChatBoardMutationCommit, ChatBoardStore, validation_error},
 };
 
-pub type InvalidationListener = Rc<dyn Fn(ChatBoardsInvalidatedMessage) -> Result<()>>;
+pub type InvalidationListener =
+    Rc<dyn Fn(ChatBoardsInvalidatedMessage) -> std::result::Result<(), Box<dyn Error>>>;
 
 pub struct ChatBoardService {
     store: Rc<ChatBoardStore>,
@@ -156,7 +156,7 @@ impl ChatBoardService {
                     service.emit_invalidation(commit.catalog.revision, reason);
                     Ok(commit)
                 }
-                Err(error) if error.is::<ChatBoardCatalogCommittedUnknownError>() => {
+                Err(error) if error.chat_board_committed_unknown() => {
                     service.emit_invalidation(service.snapshot().revision, reason);
                     Err(ChatBoardDomainError::new(CODE.catalog_save_unknown,
                         "The chat board catalog was saved, but its durability could not be confirmed.",

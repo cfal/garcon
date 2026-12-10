@@ -1,5 +1,3 @@
-use std::error::Error;
-
 use garcon_base::domain_error::DomainError;
 use garcon_contract::settings::{
     ExecutorProjectPreferences, GENERATION_UI_SETTING_KEYS, generation_selection_executor_error,
@@ -12,19 +10,17 @@ use super::settings_shared::{normalize_ui_settings, record};
 use super::startup_recents::normalize_path_settings;
 use super::store::Mutation;
 use super::{SettingsChange, SettingsStore};
+use crate::error::StoreResult;
 
 impl SettingsStore {
     pub fn ui_settings(&self) -> Opaque {
         self.snapshot().ui.clone()
     }
 
-    pub async fn set_ui_settings(
-        &self,
-        patch: &Map<String, Value>,
-    ) -> Result<Opaque, Box<dyn Error>> {
+    pub async fn set_ui_settings(&self, patch: &Map<String, Value>) -> StoreResult<Opaque> {
         for key in GENERATION_UI_SETTING_KEYS {
             if let Some(error) = patch.get(key).and_then(generation_selection_executor_error) {
-                return Err(Box::new(DomainError::new_validation(error)));
+                return Err(DomainError::new_validation(error).into());
             }
         }
         self.mutate(|settings| {
@@ -44,10 +40,7 @@ impl SettingsStore {
         self.snapshot().paths.clone()
     }
 
-    pub async fn set_path_settings(
-        &self,
-        patch: &Map<String, Value>,
-    ) -> Result<Opaque, Box<dyn Error>> {
+    pub async fn set_path_settings(&self, patch: &Map<String, Value>) -> StoreResult<Opaque> {
         let executor_patches = patch
             .get("byExecutor")
             .map(|raw| {

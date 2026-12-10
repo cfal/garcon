@@ -200,9 +200,6 @@ export class GitWorkbenchStore {
 		return this.porcelainController;
 	}
 
-	// Applies the target and owns tab coherence: a retained same-path document
-	// switching tabs runs the full tab transition so the loaded tree and review
-	// document always correspond to the active tab.
 	async setTarget(nextTarget: GitWorkbenchTarget | null, activeTab?: GitDiffTab): Promise<void> {
 		const nextKey = targetKey(nextTarget);
 		if (nextKey === this.lastTargetKey) {
@@ -236,8 +233,6 @@ export class GitWorkbenchStore {
 		}
 	}
 
-	// Clears user interaction state that must not survive a surface identity
-	// change even when the physical target and its loaded data are retained.
 	resetReviewInteraction(): void {
 		this.lineSelection.clearSelection();
 		this.reviewDrafts.closeCommentComposer();

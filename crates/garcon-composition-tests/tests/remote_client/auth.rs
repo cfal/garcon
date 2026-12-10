@@ -1,6 +1,3 @@
-//! Tests that agent auth status, login, and provider validation behave the same
-//! through Local and remote calls.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::{cell::Cell, rc::Rc};

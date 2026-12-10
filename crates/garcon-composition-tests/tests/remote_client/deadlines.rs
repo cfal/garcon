@@ -1,5 +1,3 @@
-//! Tests remote call deadlines, offline facades, and single query cancellation.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::{
@@ -46,10 +44,12 @@ fn observe_deadlines() -> (BindReverseRequests, ObservedTimeouts) {
         let observed = observed.clone();
         rpc.set_test_before_call(Rc::new(move |method, options| {
             if matches!(
-                method,
+                method.as_str(),
                 "execution.start" | "execution.resume" | "compaction.compact" | "singleQuery.run"
             ) {
-                observed.borrow_mut().push((method.into(), options.timeout));
+                observed
+                    .borrow_mut()
+                    .push((method.to_string(), options.timeout));
             }
         }));
     });

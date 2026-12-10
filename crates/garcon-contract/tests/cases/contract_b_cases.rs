@@ -1,5 +1,3 @@
-//! ADR-020 recordings for the browser WebSocket and controller contracts.
-
 use garcon_cases::{CaseError, javascript_number, markers, replay, round_tripped, text, unknown};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -1375,6 +1373,10 @@ fn transcript_notice_details_identify_and_project_publication_gaps_and_quarantin
         )
         .is_none()
     );
+    let parsed =
+        parse_transcript_notice_detail(&json!({"type":"history-not-imported","extra":"ignored"}));
+    assert_eq!(parsed, Some(TranscriptNoticeDetail::HistoryNotImported));
+    assert_eq!(json!(parsed), json!({"type":"history-not-imported"}));
 }
 
 #[test]

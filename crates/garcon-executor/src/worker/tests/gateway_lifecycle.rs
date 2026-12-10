@@ -239,9 +239,9 @@ async fn worker_keeps_its_lease_until_an_admitted_bulk_save_commits() {
         }).await;
         let bulk = worker.connection.bulk.wait(None, None).await.unwrap();
         let target = json!({ "projectPath": data.to_str().unwrap(), "filePath": "held.txt" });
-        let revision = worker.connection.primary.call("", method::FILES_REVISION, Opaque::from_value(target.clone()), Default::default())
+        let revision = worker.connection.primary.call("", RpcMethod::FilesRevision, Opaque::from_value(target.clone()), Default::default())
             .await.unwrap().unwrap();
-        let save = bulk.call("", method::FILES_SAVE, Opaque::from_value(json!({
+        let save = bulk.call("", RpcMethod::FilesSave, Opaque::from_value(json!({
             "projectPath": target["projectPath"], "filePath": target["filePath"],
             "data": STANDARD.encode(SAVED), "expectedRevision": revision["revision"], "conflictResolution": "reject",
         })), Default::default());
@@ -345,7 +345,6 @@ async fn worker_keeps_its_lease_until_an_admitted_native_fork_commits() {
                 data_dir: data_dir.to_owned(),
                 transform: Rc::new(move |input| {
                     let (entered, resume) = barrier.take().expect("one admitted native fork");
-                    // The real JSONL writer consumes these entries immediately next.
                     Box::pin(async move {
                         entered.send(()).unwrap();
                         resume.await.unwrap();
@@ -365,7 +364,7 @@ async fn worker_keeps_its_lease_until_an_admitted_native_fork_commits() {
         }).await;
         let id = provider.integration_id();
         let settings = json!({ "ownerId": id, "schemaVersion": 1, "values": {} });
-        let fork = worker.connection.primary.call(id, method::FORKING_FORK, Opaque::from_value(json!({
+        let fork = worker.connection.primary.call(id, RpcMethod::ForkingFork, Opaque::from_value(json!({
             "chatId": "fork", "projectPath": data, "model": "synthetic",
             "permissionMode": "default", "thinkingMode": "none",
             "settings": settings, "providerMeta": null,
@@ -406,7 +405,6 @@ async fn gateway_startup_failure_leaves_old_descriptors_inert_and_keeps_children
                     "synthetic-inherited-root".into(),
                 ),
                 ("GARCON_CLI_RUNTIME".into(), "controller".into()),
-                // Bun on Windows refuses to start without SystemRoot, which a real worker inherits.
                 #[cfg(windows)]
                 ("SystemRoot".into(), std::env::var_os("SystemRoot").unwrap()),
             ];
@@ -516,8 +514,6 @@ async fn gateway_cleanup_errors_do_not_skip_listener_shutdown_or_lease_release_o
                     .unwrap()
                     .is_cancelled()
             );
-            // Another test can hold the port number by the time the failure returns, so
-            // binding that port again would not say which listener held it.
             assert_eq!(
                 link.take().unwrap().listener_stopped(),
                 Some(true),

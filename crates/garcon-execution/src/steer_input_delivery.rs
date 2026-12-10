@@ -77,7 +77,6 @@ impl SteerInputDelivery {
         deadline: Option<f64>,
     ) -> Option<CapturedSteerTarget> {
         let mut captured = self.capture_attempt(chat_id, deadline)?;
-        // Capture cannot send input; fallback still waits for the captured attempt.
         captured.provider_target = self
             .options
             .turn_runner

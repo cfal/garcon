@@ -1,6 +1,3 @@
-//! Transcript pages, chat history responses, and transcript read purposes,
-//! shared with `contract/chat-view.ts`.
-
 use garcon_js::{Number, is_integer, is_safe_integer, json::as_number, trim};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -9,7 +6,7 @@ use crate::async_user_questions::InvalidAsyncQuestionReply;
 use crate::chat_types::{ChatMessage, ErrorMessage, parse_chat_message};
 
 pub const CHAT_MESSAGES_MAX_LIMIT: u64 = 200;
-pub const CHAT_MESSAGES_DEFAULT_LIMIT: u64 = 50;
+pub(crate) const CHAT_MESSAGES_DEFAULT_LIMIT: u64 = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -106,9 +103,13 @@ pub fn is_relationally_valid_bounded_transcript_page(
     page.next_before_ordinal == (continuation > 1.0).then_some(continuation)
 }
 
-pub fn is_relationally_valid_newest_transcript_page(page: TranscriptPageRelations<'_>) -> bool {
+pub(crate) fn is_relationally_valid_newest_transcript_page(
+    page: TranscriptPageRelations<'_>,
+) -> bool {
     page.page_newest_ordinal == page.last_ordinal && is_relationally_valid_transcript_page(page)
 }
+
+pub const CARRYOVER_NOT_IMPORTED: &str = "CARRYOVER_NOT_IMPORTED";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(
@@ -118,7 +119,12 @@ pub fn is_relationally_valid_newest_transcript_page(page: TranscriptPageRelation
 )]
 pub enum ChatHistoryState {
     Complete,
-    Degraded { error_code: String, retryable: bool },
+    Degraded {
+        error_code: String,
+        retryable: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -322,21 +328,25 @@ fn required_integer(value: &Value, field: &str, minimum: f64) -> Result<u64, Inv
         .ok_or_else(|| invalid(field))
 }
 
-pub fn is_unavailable_chat_history_response(response: &ChatHistoryResponse) -> bool {
-    matches!(response, ChatHistoryResponse::Unavailable(_))
-}
-
 pub fn parse_chat_history_state(value: &Value) -> Option<ChatHistoryState> {
     let raw = value.as_object()?;
     match value["kind"].as_str()? {
         "complete" if raw.len() == 1 => Some(ChatHistoryState::Complete),
-        "degraded" if raw.len() == 3 => {
+        "degraded" => {
             let code = value["errorCode"]
                 .as_str()
                 .filter(|code| valid_history_error_code(code))?;
+            let message = match raw.get("message") {
+                None => None,
+                Some(message) => Some(message.as_str()?.to_owned()),
+            };
+            if raw.len() != 3 + usize::from(message.is_some()) {
+                return None;
+            }
             Some(ChatHistoryState::Degraded {
                 error_code: code.to_owned(),
                 retryable: value["retryable"].as_bool()?,
+                message,
             })
         }
         _ => None,

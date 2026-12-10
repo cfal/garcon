@@ -6,7 +6,6 @@ export function composerInputClient(driver: PaneBenchmarkDriver) {
     driver.evaluate<Awaited<ReturnType<Probe[K]>>>(`return window.inputQA.${method}(...arguments)`, ...args);
 }
 
-// Serialized into the isolated fixture page. Text, socket frames and chat IDs never leave it.
 export function composerInputProbe(ids: string[], drafts: string[], compact: boolean, observeReplyDom = !compact) {
   const one = <T extends Element = HTMLElement>(selector: string, root: ParentNode = document) => root.querySelector<T>(selector);
   const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
@@ -75,7 +74,6 @@ export function composerInputProbe(ids: string[], drafts: string[], compact: boo
     original = ed;
   }
 
-  // Captures the real app socket on its next native inbound message, then immediately restores the getter.
   const prop = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data')!;
   if (!prop.configurable || !prop.get) throw Error('Cannot observe native socket delivery');
   let socket: WebSocket | null = null, disconnected = false;
@@ -134,7 +132,6 @@ export function composerInputProbe(ids: string[], drafts: string[], compact: boo
       requestAnimationFrame(() => { firstFrame = time(); requestAnimationFrame(() => { two = time() }); });
     }, options);
     finish = async () => {
-      // A missed edit is a result. Wait only after the native key was offered.
       const deadline = time() + 1600;
       while (!two && time() < deadline) { await frame(); timers++; }
       control.abort(); finish = null;

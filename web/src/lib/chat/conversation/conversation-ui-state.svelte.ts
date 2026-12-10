@@ -261,7 +261,6 @@ export class ConversationUiState implements ConversationUiPort {
 				const current = this.getTransientFeed(snapshot.chatId);
 				const capturedView = captured?.serverInstanceId === snapshot.serverInstanceId ? captured.transcriptViewId : undefined;
 				const currentView = current?.serverInstanceId === snapshot.serverInstanceId ? current.transcriptViewId : undefined;
-				// Same-view responses still converge through the feed's revision ordering.
 				if (currentView !== capturedView && currentView !== snapshot.transcriptViewId) return { kind: 'stale' };
 				return this.setTransientFeedFromSnapshot(snapshot);
 			},
@@ -339,7 +338,6 @@ export class ConversationUiState implements ConversationUiPort {
 	}
 
 	pruneExecutionControls(activeChatIds: ReadonlySet<string>): void {
-		// Live events can arrive before the record enters the chat list.
 		const removed = (chatId: string) => this.#observedChatIds.has(chatId) && !activeChatIds.has(chatId);
 		this.transientFeedByChatId = pruneByChatId(this.transientFeedByChatId, removed);
 		this.pendingPermissionRequestsByChatId = pruneByChatId(this.pendingPermissionRequestsByChatId, removed);

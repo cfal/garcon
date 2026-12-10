@@ -1,6 +1,6 @@
 {
   "name": "shell-command-surrogate",
-  "description": "A lone surrogate in Shell source fails start admission without creating a chat or running the command.",
+  "description": "A lone surrogate in Shell source is refused before admission without creating a chat or running the command.",
   "steps": [
     {
       "name": "refuse-start",

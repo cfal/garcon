@@ -1,6 +1,3 @@
-//! Preamble prefixes: rendering, application, and receipts, shared with
-//! `contract/preamble-prefix.ts`.
-
 use std::fmt;
 
 use garcon_js::{is_safe_integer, json::as_number, utf16};

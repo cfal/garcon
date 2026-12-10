@@ -319,7 +319,6 @@ pub async fn trace(spec: &Value) -> Value {
             .create(
                 CHAT,
                 &QueueEntryInput {
-                    raw_content: None,
                     content: "future turn".into(),
                     images: (spec["images"] == true).then(image).into_iter().collect(),
                     submission: None,
@@ -340,7 +339,6 @@ pub async fn trace(spec: &Value) -> Value {
                 } else {
                     "second guidance"
                 },
-                None,
                 &QueueCommandIdentity {
                     key: key.clone(),
                     entry_id: key,

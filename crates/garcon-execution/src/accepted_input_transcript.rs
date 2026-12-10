@@ -1,6 +1,3 @@
-//! The queued adapter validates and commits synchronously under the drainer's
-//! selection/admission lock. It must not call direct admission or async raw append.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;

@@ -229,7 +229,7 @@ async fn auth_reads_that_straddle_an_uncertain_write_preserve_the_storage_fence(
                 }
             };
             let (changed, ()) = tokio::join!(change, reads);
-            let error = changed.unwrap_err();
+            let error: Box<dyn std::error::Error> = changed.unwrap_err().into();
             assert_eq!(
                 error.downcast_ref::<DomainError>().unwrap().code,
                 ErrorCode::AUTH_STORAGE_UNAVAILABLE

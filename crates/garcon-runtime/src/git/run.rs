@@ -1,6 +1,3 @@
-//! Runs Git commands with their environment, tracing, and output limits, plus
-//! the repository, blob, and path checks that Git operations share.
-
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -151,7 +148,6 @@ async fn git_spawn_error(
     }
     let cwd = cwd.to_owned();
     let path = git_command_path(options);
-    // Bun resolves the executable before attempting to enter the working directory.
     if matches!(
         tokio::task::spawn_blocking(move || git_on_command_path(&cwd, path)).await,
         Ok(false)
@@ -384,7 +380,6 @@ async fn output_attempt(
                 }
                 Ok::<_, io::Error>(())
             };
-            // The deadline remains live while a cancelled process is still exiting.
             let settled = async {
                 tokio::select! {
                     result = &mut capture => result,
@@ -463,8 +458,6 @@ fn run_git_process(
             .options
             .timeout_ms
             .map_or(GIT_DEFAULT_TIMEOUT, budget_duration);
-    // Bun dispatches the first subprocess before yielding. In particular, a
-    // caller abandoning its reply in the same turn must still see the dispatch.
     let first = start_git_attempt(&cwd, &args, &options, deadline, input.is_some());
     async move {
         let mut next = first;
@@ -523,7 +516,6 @@ fn run_git_process(
                 make_git_process_error(&args, result, Some(timed_out), Some(aborted)).into(),
             );
         }
-        // INFALLIBLE: every iteration returns or advances until the finite retry bound.
         unreachable!()
     }
 }
@@ -680,7 +672,6 @@ pub fn read_git_blob_prefix(
             result = capture => return result,
         };
 
-        // Dropping capture closes stdout even if a descendant still holds its write end.
         let exit_code = timeout(GIT_BLOB_REAP_BUDGET, async {
             if let Some(pid) = pid {
                 let _ = terminate_git_process(pid).await;

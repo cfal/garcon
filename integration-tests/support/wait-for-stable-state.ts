@@ -1,6 +1,5 @@
 import { withTimeout } from './deferred.js';
 
-/** Polls state that remains observable after it changes. Do not use to witness a transient event. */
 export async function waitForStableState<T>(
   description: string,
   read: () => Promise<T>,

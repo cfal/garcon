@@ -1,5 +1,3 @@
-//! Requests and message roles of the direct runtimes.
-
 use std::rc::Rc;
 
 use garcon_contract::agent_execution::AgentAttachment;

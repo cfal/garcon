@@ -1,5 +1,3 @@
-//! Classifies Git command failures.
-
 use garcon_base::errors::{ErrorInput, error_message};
 use serde::Serialize;
 

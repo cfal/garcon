@@ -1,5 +1,6 @@
+use garcon_base::panic_containment::test_fault;
 use garcon_contract::chat_activity::ChatRunOutcome;
-use garcon_ledger::{contracts::RunOrigin, store::ActivityReadFault};
+use garcon_ledger::{contracts::RunOrigin, fault_points};
 
 use super::{super::physical_lifecycle::seed_writer, *};
 
@@ -45,18 +46,16 @@ async fn managed_metadata_restores_a_terminal_after_restart_but_not_on_its_succe
             let key = store.capture_chat_key(TARGET).unwrap();
             store.evict_if_idle(&key).await.unwrap();
             assert!(store.pin_installed(&key).is_err());
-            let (read, entered) = oneshot::channel();
-            let (_release, held) = oneshot::channel();
-            store.fault_next_activity_read(ActivityReadFault::HoldAfterRead {
-                read,
-                release: held,
-            });
+            let mut read_joined = test_fault::hold(
+                fault_points::ACTIVITY_READ_JOINED,
+                &store.ledger_directory_for_test(TARGET),
+            );
             let repair = tokio::task::spawn_local({
                 let metadata = metadata.clone();
                 let chat = chat.clone();
                 async move { metadata.prepare_run_outcome_repair(&chat).await }
             });
-            timeout(WAIT, entered).await.unwrap().unwrap();
+            timeout(WAIT, read_joined.entered()).await.unwrap();
             store.evict_if_idle(&key).await.unwrap();
             drop(
                 store

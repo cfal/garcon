@@ -1,12 +1,3 @@
-// Runs the real pinned OpenCode binary behind Garcon with its only enabled model pointed at
-// FakeChatCompletionsModel. OpenCode's server, SDK endpoints, global event stream, prompt
-// loop, tool execution, permission flow, SQLite persistence, fork behavior, and process
-// lifecycle stay real; the fake controls only the model. Every OpenCode read and write lives
-// below the fixture root: HOME, all XDG roots, TMPDIR, an explicit config and DB, a managed
-// config redirect, empty auth, and a PATH shim that executes the test-only supervisor, which
-// in turn runs only the pinned absolute binary. The user's real OpenCode config, auth, model
-// history, sessions, managed config, and global executable are never touched.
-
 import { Database } from 'bun:sqlite';
 import { readdirSync, readFileSync } from 'node:fs';
 import { chmod, copyFile, mkdir, writeFile } from 'node:fs/promises';
@@ -51,13 +42,9 @@ export const OPENCODE_TEST_MODEL_ID = 'fake-model';
 export const OPENCODE_TEST_MODEL = `${OPENCODE_TEST_PROVIDER}/${OPENCODE_TEST_MODEL_ID}`;
 export const OPENCODE_TEST_THINKING_MODE = 'none';
 export const OPENCODE_RIPGREP_VERSION = '15.2.0';
-// Declared with reasoning: true so the server derives low/medium/high thinking
-// variants, letting scripted tests pin variant selection end to end.
 export const OPENCODE_TEST_REASONING_MODEL_ID = 'fake-reasoning';
 export const OPENCODE_TEST_REASONING_MODEL = `${OPENCODE_TEST_PROVIDER}/${OPENCODE_TEST_REASONING_MODEL_ID}`;
 
-// OpenCode 1.18.34 makes one initial request plus five retries for retryable failures.
-// https://github.com/anomalyco/opencode/blob/2b72179c663cadcb54f54d9f19221b3fb3d11fb6/packages/opencode/src/session/retry.ts#L31-L31
 export const OPENCODE_RETRY_EXHAUSTION_REQUEST_COUNT = 6;
 
 type HttpChatCompletionsFault = Extract<ChatCompletionsFault, { kind: 'http-error' }>;
@@ -79,11 +66,6 @@ const OPENCODE_AGENT_SETTINGS: AgentSettingsEnvelope = {
   values: {},
 };
 
-// OpenCode 1.18.34 schedules an @opencode-ai/plugin install for every config directory and
-// skips reification only when node_modules exists and package.json plus package-lock.json
-// already declare the pinned plugin. Seeding these bytes keeps provider runtime offline; the
-// loopback npm registry trap turns any future attempt into an otherRequests() violation.
-// https://github.com/anomalyco/opencode/blob/49c69c5ed3ccf706b61b3febb43c8aaff7f8325e/packages/core/src/npm.ts#L131-L184
 export const OPENCODE_PLUGIN_SEED_FILES: Record<string, string> = {
   'package.json': JSON.stringify({
     dependencies: { '@opencode-ai/plugin': OPENCODE_VERSION },
@@ -92,8 +74,6 @@ export const OPENCODE_PLUGIN_SEED_FILES: Record<string, string> = {
     lockfileVersion: 3,
     packages: { '': { dependencies: { '@opencode-ai/plugin': OPENCODE_VERSION } } },
   }, null, 2),
-  // Mirrors Config.ensureGitignore exactly so the seeded directory stays byte-identical.
-  // https://github.com/anomalyco/opencode/blob/49c69c5ed3ccf706b61b3febb43c8aaff7f8325e/packages/opencode/src/config/config.ts#L295-L309
   '.gitignore': ['node_modules', 'package.json', 'package-lock.json', 'bun.lock', '.gitignore'].join('\n'),
 };
 
@@ -228,9 +208,6 @@ function openCodeConfig(
             id: modelId,
             name: 'Garcon Fake Model',
             attachment: true,
-            // The image input modality is what unsupportedParts() gates on;
-            // without it OpenCode replaces file parts with an error text part.
-            // https://github.com/anomalyco/opencode/blob/49c69c5ed3ccf706b61b3febb43c8aaff7f8325e/packages/opencode/src/provider/transform.ts#L386-L422
             modalities: { input: ['text', 'image'], output: ['text'] },
             reasoning: false,
             temperature: false,
@@ -265,8 +242,6 @@ function openCodeConfig(
   };
 }
 
-// Every mutable provider-state path must stay inside the fixture root. The only exceptions
-// are the immutable pinned executable and the system command directories in PATH.
 function assertFixtureOwnedPaths(paths: OpenCodePaths, fixtureRoot: string): void {
   const rootPrefix = fixtureRoot.endsWith(sep) ? fixtureRoot : `${fixtureRoot}${sep}`;
   for (const [name, value] of Object.entries(paths)) {
@@ -277,8 +252,6 @@ function assertFixtureOwnedPaths(paths: OpenCodePaths, fixtureRoot: string): voi
   }
 }
 
-// OpenCode 1.18.34 has no hermetic override for macOS managed-preference plist reads, so the
-// real-binary tier runs on Linux only; unit coverage remains cross-platform.
 export function assertScriptedOpenCodePlatform(platform: NodeJS.Platform = process.platform): void {
   if (platform !== 'linux') {
     throw new Error(
@@ -473,7 +446,6 @@ export function startScriptedOpenCodeTestEnvironment(options: {
       if (errors.length) throw new AggregateError(errors, 'Failed to clean up scripted OpenCode state.');
       const traceDir = process.env.GARCON_TEST_TRACE_DIR;
       if (options.captureTransport && traceDir) {
-        // Trace comparisons can expose anomalies even when the suite passed.
         const path = join(traceDir, 'diagnostics', `${basename(directories.root)}-opencode-transport.log`);
         await mkdir(dirname(path), { recursive: true });
         await writeFile(path, JSON.stringify(extraDiagnostics(directories), null, 2));
@@ -514,8 +486,6 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-// Routes every `opencode` invocation through the test-only supervisor so provider
-// processes stay identifiable and sweepable after a hard Garcon stop.
 export async function writeOpenCodeSupervisorShim(binDir: string): Promise<void> {
   const shim = join(binDir, 'opencode');
   await writeFile(shim, [
@@ -551,8 +521,6 @@ async function terminateOpenCodeSupervisors(paths: OpenCodePaths): Promise<void>
     const survivors = processIdentities(record.state).filter(identityAlive);
     if (survivors.length === 0) continue;
 
-    // Re-reading immediately before signaling prevents an old state snapshot from acting
-    // on a later wrapper generation that reused the same state-file PID.
     const latest = await readJsonFile<OpenCodeProcessState>(record.path);
     if (
       !latest
@@ -566,11 +534,8 @@ async function terminateOpenCodeSupervisors(paths: OpenCodePaths): Promise<void>
     const signalable = processIdentities(latest).filter(identityAlive);
     for (const identity of signalable) {
       try {
-        // The final identity check narrows the unavoidable /proc-to-kill interval and
-        // refuses any PID whose Linux start time no longer matches the test record.
         if (identityAlive(identity)) process.kill(identity.pid, 'SIGKILL');
       } catch {
-        // Already gone between the check and the signal.
       }
     }
     const signalDeadline = Date.now() + 1_000;
@@ -672,7 +637,6 @@ function readSupervisorStatesSync(processStateDir: string): OpenCodeProcessState
     try {
       states.push(JSON.parse(readFileSync(join(processStateDir, entry), 'utf8')));
     } catch {
-      // A state file being renamed mid-read is skipped; diagnostics are best effort.
     }
   }
   return states;
@@ -697,8 +661,6 @@ function readGlobalEventCaptures(proxyDir: string): Record<string, string> {
   return captures;
 }
 
-// Waits until every exact test-recorded provider-owned identity is gone so a crash replacement
-// cannot share the fixture DB or project processes with its predecessor.
 export async function waitForSupervisorExit(
   states: readonly OpenCodeProcessState[],
   timeoutMs = 10_000,
@@ -715,9 +677,6 @@ export async function waitForSupervisorExit(
   );
 }
 
-// Kills the exact recorded provider process after identity verification so a test exercises
-// Garcon's reaction to a genuine post-readiness server death rather than a simulated one.
-// The supervisor observes the provider exit and winds the wrapper down itself.
 export async function killScriptedOpenCodeProvider(
   state: OpenCodeProcessState,
   signal: NodeJS.Signals = 'SIGKILL',
@@ -830,8 +789,6 @@ export interface OpenCodeSessionRows {
   }>;
 }
 
-// Opens the fixture-owned native DB read-only; intentionally coupled to the pinned OpenCode
-// schema because the native contract is the behavior under test.
 export function readOpenCodeSessionRows(native: OpenCodeNativeSession): OpenCodeSessionRows {
   const database = new Database(native.databasePath, { readonly: true, strict: true });
   try {
@@ -897,7 +854,6 @@ export function readOpenCodeSessionDirectory(native: OpenCodeNativeSession): str
   }
 }
 
-// Returns the session row's stored ruleset; undefined when the column is absent or empty.
 export function readOpenCodeSessionPermission(
   native: OpenCodeNativeSession,
 ): Array<{ permission: string; pattern: string; action: string }> | undefined {

@@ -1,6 +1,3 @@
-//! Chat search queries, requests, results, and limits, and transcript search
-//! status and rebuild responses, shared with `contract/chat-search.ts`.
-
 use std::collections::{HashSet, VecDeque};
 
 use garcon_js::{
@@ -41,21 +38,12 @@ pub enum ChatSearchSort {
     Created,
 }
 
-pub const CHAT_SEARCH_SORT_VALUES: &[ChatSearchSort] = &[
-    ChatSearchSort::Relevance,
-    ChatSearchSort::Activity,
-    ChatSearchSort::Created,
-];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ChatSearchResultMode {
     Page,
     Prefix,
 }
-
-pub const CHAT_SEARCH_RESULT_MODES: &[ChatSearchResultMode] =
-    &[ChatSearchResultMode::Page, ChatSearchResultMode::Prefix];
 
 impl ChatSearchResultMode {
     pub fn as_str(self) -> &'static str {
@@ -231,8 +219,7 @@ pub fn classify_chat_search_failure_recovery(
         ChatSearchFailureStage::Adoption | ChatSearchFailureStage::Ledger
     ) || matches!(
         error_code,
-        "CARRYOVER_HISTORY_UNAVAILABLE"
-            | "HISTORY_LOAD_FAILED"
+        "HISTORY_LOAD_FAILED"
             | "LEDGER_FENCED"
             | "SOURCE_TRANSCRIPT_UNAVAILABLE"
             | "TRANSCRIPT_UNAVAILABLE"
@@ -610,7 +597,6 @@ fn parse_coerced_name<T>(
             return parse_coerced_name(item, array, parse)
                 .map(|item| item.map(|name| array([Box::new(name)])));
         }
-        // Only a singleton can stringify to a valid name, but any element can throw.
         for item in items {
             parse_coerced_name(item, array, parse)?;
         }

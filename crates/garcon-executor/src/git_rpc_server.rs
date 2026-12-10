@@ -1,5 +1,3 @@
-//! Serves Git and GitHub RPC calls on the worker.
-
 use std::rc::Rc;
 
 use garcon_contract::{
@@ -7,18 +5,14 @@ use garcon_contract::{
     git::GitMethod,
     git_error::{GitServiceError, GitServiceErrorCode},
     git_execution::{GIT_OPERATION_TIMEOUT_MS, gh_operation_timeout_ms},
-    git_request_validation::{
-        is_gh_method, is_git_method, validate_gh_request, validate_git_request,
-    },
+    git_request_validation::{validate_gh_request, validate_git_request},
 };
 use garcon_interface::{execution_runtime::ExecutionRuntimeApi, resources::ExecutorCallOptions};
 use garcon_js::{
     is_safe_integer,
     json::{self, as_number},
 };
-use garcon_link::{
-    message_session::SessionError, rpc::RpcResult, rpc_protocol::ExecutorRpcRequest,
-};
+use garcon_link::{message_session::SessionError, rpc::RpcResult};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -34,75 +28,65 @@ impl GitRpcServer {
         Self { executor }
     }
 
-    pub(crate) async fn handle(
+    pub(crate) async fn handle_gh(
         &self,
-        call: &ExecutorRpcRequest,
+        method: GhMethod,
+        request: &Value,
         signal: CancellationToken,
     ) -> RpcResult {
-        let gh = call.method.strip_prefix("gh.");
-        let gh_method = gh.and_then(|method| is_gh_method(&Value::String(method.into())));
-        let maximum = gh_method.map_or(GIT_OPERATION_TIMEOUT_MS, gh_operation_timeout_ms);
-        let (input, budget_ms) = deadline(&call.request, maximum).map_err(shared_error)?;
-        let options = Some(ExecutorCallOptions {
-            signal: Some(signal),
-            timeout_ms: Some(budget_ms),
-            ..Default::default()
-        });
-        if gh.is_some() {
-            let method =
-                gh_method.ok_or_else(|| shared_error(invalid("Unsupported GitHub operation")))?;
-            let service = self
-                .executor
-                .get_gh_service(options.clone())
-                .await
-                .map_err(Rc::from)?;
-            validate_gh_request(method, input).map_err(shared_error)?;
-            return match method {
-                GhMethod::GetStatus => reply(service.get_status(options).await),
-                GhMethod::ListPullRequests => reply(
-                    service
-                        .list_pull_requests(
-                            typed_request("GitHub", method.as_str(), input)?,
-                            options,
-                        )
-                        .await,
-                ),
-                GhMethod::GetPullRequest => reply(
-                    service
-                        .get_pull_request(typed_request("GitHub", method.as_str(), input)?, options)
-                        .await,
-                ),
-                GhMethod::GetPullRequestReviewTarget => reply(
-                    service
-                        .get_pull_request_review_target(
-                            typed_request("GitHub", method.as_str(), input)?,
-                            options,
-                        )
-                        .await,
-                ),
-                GhMethod::CreatePullRequestComment => reply(
-                    service
-                        .create_pull_request_comment(
-                            typed_request("GitHub", method.as_str(), input)?,
-                            options,
-                        )
-                        .await,
-                ),
-                GhMethod::MinimizePullRequestComment => reply(
-                    service
-                        .minimize_pull_request_comment(
-                            typed_request("GitHub", method.as_str(), input)?,
-                            options,
-                        )
-                        .await,
-                ),
-            };
+        let (input, options) = call_options(request, gh_operation_timeout_ms(method), signal)?;
+        let service = self
+            .executor
+            .get_gh_service(options.clone())
+            .await
+            .map_err(Rc::from)?;
+        validate_gh_request(method, input).map_err(shared_error)?;
+        match method {
+            GhMethod::GetStatus => reply(service.get_status(options).await),
+            GhMethod::ListPullRequests => reply(
+                service
+                    .list_pull_requests(typed_request("GitHub", method.as_str(), input)?, options)
+                    .await,
+            ),
+            GhMethod::GetPullRequest => reply(
+                service
+                    .get_pull_request(typed_request("GitHub", method.as_str(), input)?, options)
+                    .await,
+            ),
+            GhMethod::GetPullRequestReviewTarget => reply(
+                service
+                    .get_pull_request_review_target(
+                        typed_request("GitHub", method.as_str(), input)?,
+                        options,
+                    )
+                    .await,
+            ),
+            GhMethod::CreatePullRequestComment => reply(
+                service
+                    .create_pull_request_comment(
+                        typed_request("GitHub", method.as_str(), input)?,
+                        options,
+                    )
+                    .await,
+            ),
+            GhMethod::MinimizePullRequestComment => reply(
+                service
+                    .minimize_pull_request_comment(
+                        typed_request("GitHub", method.as_str(), input)?,
+                        options,
+                    )
+                    .await,
+            ),
         }
-        let method = call
-            .method
-            .strip_prefix("git.")
-            .and_then(|method| is_git_method(&Value::String(method.into())))
-            .ok_or_else(|| shared_error(invalid("Unsupported Git operation")))?;
+    }
+
+    pub(crate) async fn handle_git(
+        &self,
+        method: GitMethod,
+        request: &Value,
+        signal: CancellationToken,
+    ) -> RpcResult {
+        let (input, options) = call_options(request, GIT_OPERATION_TIMEOUT_MS, signal)?;
         validate_git_request(method, input).map_err(shared_error)?;
         let service = self
             .executor
@@ -173,6 +157,20 @@ fn invalid(message: impl Into<String>) -> GitServiceError {
     GitServiceError::new(GitServiceErrorCode::GIT_INVALID_INPUT, message)
 }
 
+fn call_options(
+    request: &Value,
+    maximum: u64,
+    signal: CancellationToken,
+) -> Result<(&Value, Option<ExecutorCallOptions>), SessionError> {
+    let (input, budget_ms) = deadline(request, maximum).map_err(shared_error)?;
+    let options = ExecutorCallOptions {
+        signal: Some(signal),
+        timeout_ms: Some(budget_ms),
+        ..Default::default()
+    };
+    Ok((input, Some(options)))
+}
+
 fn deadline(request: &Value, maximum: u64) -> Result<(&Value, f64), GitServiceError> {
     let bad = || invalid("Invalid Git operation deadline");
     let fields = request
@@ -200,7 +198,6 @@ fn typed_request<T: DeserializeOwned>(
     method: &str,
     input: &Value,
 ) -> Result<T, SessionError> {
-    // The opaque input stores JavaScript numbers as doubles; the wire form restores integers.
     json::from_str(&json::stringify(input))
         .map_err(|_| shared_error(invalid(format!("Invalid {service} {method} request"))))
 }

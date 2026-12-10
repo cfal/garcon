@@ -142,7 +142,6 @@ interface RelativeDrag {
 async function previewRelativeDrag(page: Page, input: RelativeDrag): Promise<void> {
   const source = page.locator(`[data-sidebar-virtual-row="${input.sourceId}"]`);
   const target = page.locator(`[data-sidebar-virtual-row="${input.targetId}"]`);
-  // Menu dismissal can leave the body pointer-locked after the rows update.
   await source.hover();
   const targetBox = await target.boundingBox();
   if (!targetBox) throw new Error('Missing sidebar drag geometry.');
@@ -593,7 +592,6 @@ describe('Chromium sidebar chat reorder', () => {
 
   test('survives repeated inverse drags, chat creation, and subsequent reorder actions', async () => {
     await withSidebarChromiumFixture('sidebar-chat-reorder', async (fixture) => {
-      // Drag reorder is only enabled under manual sidebar sort.
       await fixture.page.addInitScript(seedLocalSettings, {
         sidebarSortMode: 'manual',
         sidebarNestDelegatedChats: false,

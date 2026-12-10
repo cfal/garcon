@@ -2,7 +2,6 @@ import type { SidebarChatDragData } from './sidebar-pragmatic-dnd';
 
 export interface SidebarTouchPressSource {
 	chatId: string;
-	/** Present when the row belongs to a reorder scope. */
 	reorder: SidebarChatDragData | null;
 }
 
@@ -19,8 +18,6 @@ interface SidebarTouchPressOptions {
 	onCancel(source: SidebarChatDragData): void;
 }
 
-// A press is pending until the long-press timer fires. It then either lifts the
-// row for reordering or, where reordering is unavailable, selects it at once.
 type TouchPressPhase =
 	| { kind: 'pending' }
 	| { kind: 'dragging'; source: SidebarChatDragData; moved: boolean }
@@ -62,10 +59,6 @@ function guardSelection(): () => void {
 	};
 }
 
-/**
- * Owns the sidebar's touch long press. Holding a row still and releasing it
- * enters multi-select with that chat; holding and then moving reorders it.
- */
 export class SidebarTouchPressController {
 	#press: TouchPress | null = null;
 	#frame: number | null = null;
@@ -115,8 +108,6 @@ export class SidebarTouchPressController {
 	}
 
 	#start = (event: TouchEvent): void => {
-		// A previous press's synthesized click precedes any new touch, so later
-		// clicks belong to this touch and must reach the row.
 		this.#suppressClickUntil = 0;
 		if (event.touches.length !== 1) {
 			this.cancel();
@@ -161,7 +152,6 @@ export class SidebarTouchPressController {
 			this.options.onActivate(source.reorder);
 			this.options.onMove(source.reorder, press.x, press.y);
 		} else if (this.options.canSelect(source.chatId)) {
-			// Stays tracked until release so the trailing click does not toggle the row.
 			press.phase = { kind: 'selected' };
 			this.options.onSelect(source.chatId);
 		} else {
@@ -213,7 +203,6 @@ export class SidebarTouchPressController {
 			this.options.onFinish(phase.source, touch.clientX, touch.clientY);
 			return;
 		}
-		// Ends the drag first so selection is judged without this press's own drag.
 		this.options.onCancel(phase.source);
 		if (this.options.canSelect(press.source.chatId)) this.options.onSelect(press.source.chatId);
 	};
@@ -245,8 +234,6 @@ export class SidebarTouchPressController {
 		this.#frame = null;
 		const press = this.#press;
 		const viewport = this.options.viewport();
-		// A press held still near an edge may still become a selection, so the list
-		// scrolls only once the finger has actually dragged the row.
 		if (press?.phase.kind !== 'dragging' || !press.phase.moved || !viewport) return;
 		const { source } = press.phase;
 		const { top, bottom } = viewport.getBoundingClientRect();

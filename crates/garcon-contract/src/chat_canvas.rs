@@ -1,19 +1,31 @@
-//! Chat canvas documents, their requests, and their limits, shared with
-//! `contract/chat-canvas.ts`.
-
 use std::collections::HashSet;
 
-use garcon_js::{Number, date_parse::date_parse, is_safe_integer, json::as_number, trim, utf16};
-use serde::{Deserialize, Serialize};
+use garcon_js::{
+    Number,
+    date_parse::date_parse,
+    is_safe_integer,
+    json::{as_number, drop_value},
+    trim, utf16,
+};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{Error as _, Unexpected},
+};
 use serde_json::Value;
 
-use crate::chat_id::{ChatId, InvalidChatIdError, parse_chat_id_input};
+use crate::{
+    chat_id::{ChatId, InvalidChatIdError, parse_chat_id_input},
+    js_safe_u64::JsSafeU64,
+    request_json::RequestJson,
+};
 
-pub const CANVAS_MAX_NODES: usize = 1_000;
-pub const CANVAS_MAX_CONNECTIONS: usize = 2_000;
+pub(crate) const CANVAS_MAX_NODES: usize = 1_000;
+pub(crate) const CANVAS_MAX_CONNECTIONS: usize = 2_000;
 pub const CANVAS_MAX_COUNT: usize = 100;
-pub const CANVAS_TITLE_MAX_LENGTH: usize = 120;
-pub const CANVAS_LABEL_MAX_LENGTH: usize = 300;
+pub(crate) const CANVAS_TITLE_MAX_LENGTH: usize = 120;
+pub(crate) const CANVAS_LABEL_MAX_LENGTH: usize = 300;
+
+pub const CANVAS_INVALID: &str = "CANVAS_INVALID";
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct CanvasPosition {
@@ -141,25 +153,83 @@ pub struct CanvasListResponse {
     pub unavailable_ids: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct CanvasId(String);
+
+impl CanvasId {
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for CanvasId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let id = String::deserialize(deserializer)?;
+        if is_canvas_id_text(&id) {
+            Ok(Self(id))
+        } else {
+            Err(D::Error::custom(
+                "expected 1 to 80 ASCII letters, digits, '_' or '-'",
+            ))
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct CanvasRevision(JsSafeU64);
+
+impl CanvasRevision {
+    pub fn get(self) -> u64 {
+        self.0.get()
+    }
+}
+
+impl<'de> Deserialize<'de> for CanvasRevision {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let revision = JsSafeU64::deserialize(deserializer)?;
+        if revision.get() >= 1 {
+            Ok(Self(revision))
+        } else {
+            Err(D::Error::invalid_value(
+                Unexpected::Unsigned(revision.get()),
+                &"a safe integer of at least 1",
+            ))
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CreateCanvasRequest {
-    pub id: String,
+    pub id: CanvasId,
+    #[serde(deserialize_with = "validated_canvas_content")]
     pub content: CanvasContent,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateCanvasRequest {
-    pub id: String,
+    pub id: CanvasId,
+    #[serde(deserialize_with = "validated_canvas_content")]
     pub content: CanvasContent,
-    pub expected_revision: u64,
+    pub expected_revision: CanvasRevision,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeleteCanvasRequest {
-    pub id: String,
-    pub expected_revision: u64,
+    pub id: CanvasId,
+    pub expected_revision: CanvasRevision,
+}
+
+fn validated_canvas_content<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<CanvasContent, D::Error> {
+    let value = RequestJson::deserialize(deserializer)?.into_value();
+    let content = parse_canvas_content(&value).map_err(D::Error::custom);
+    drop_value(value);
+    content
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -196,13 +266,15 @@ pub fn is_canvas_id(value: &Value) -> bool {
 }
 
 fn canvas_id(value: &Value) -> Option<&str> {
-    value.as_str().filter(|text| {
-        !text.is_empty()
-            && text.len() <= 80
-            && text
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-    })
+    value.as_str().filter(|text| is_canvas_id_text(text))
+}
+
+fn is_canvas_id_text(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= 80
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
 pub fn is_canvas_revision(value: &Value) -> Option<u64> {
@@ -403,4 +475,67 @@ pub fn parse_canvas_list(value: &Value) -> Result<CanvasListResponse, CanvasVali
         canvases,
         unavailable_ids,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn request_newtypes_round_trip_and_refuse_what_they_do_not_hold() {
+        let longest = "z".repeat(80);
+        for id in ["a", "Board_2-x", longest.as_str()] {
+            let parsed: CanvasId = serde_json::from_value(json!(id)).unwrap();
+            assert_eq!(serde_json::to_value(&parsed).unwrap(), json!(id));
+            assert_eq!(
+                serde_json::from_value::<CanvasId>(serde_json::to_value(&parsed).unwrap()).unwrap(),
+                parsed
+            );
+        }
+        for value in [json!(""), json!("a b"), json!("z".repeat(81)), json!(7)] {
+            assert!(
+                serde_json::from_value::<CanvasId>(value.clone()).is_err(),
+                "{value}"
+            );
+        }
+
+        for revision in [1_u64, 2, 9_007_199_254_740_991] {
+            let parsed: CanvasRevision = serde_json::from_value(json!(revision)).unwrap();
+            assert_eq!(parsed.get(), revision);
+            assert_eq!(serde_json::to_value(parsed).unwrap(), json!(revision));
+            assert_eq!(
+                serde_json::from_value::<CanvasRevision>(serde_json::to_value(parsed).unwrap())
+                    .unwrap(),
+                parsed
+            );
+        }
+        for value in [
+            json!(0),
+            json!(-1),
+            json!(1.5),
+            json!(9_007_199_254_740_992_u64),
+            json!("1"),
+        ] {
+            assert!(
+                serde_json::from_value::<CanvasRevision>(value.clone()).is_err(),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn canvas_requests_round_trip() {
+        let content = json!({"title":"Board","nodes":[],"connections":[]});
+        let update = json!({"id":"board","content":content,"expectedRevision":3});
+        let parsed: UpdateCanvasRequest = serde_json::from_value(update.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), update);
+        let create = json!({"id":"board","content":content});
+        let parsed: CreateCanvasRequest = serde_json::from_value(create.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), create);
+        let delete = json!({"id":"board","expectedRevision":3});
+        let parsed: DeleteCanvasRequest = serde_json::from_value(delete.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), delete);
+    }
 }

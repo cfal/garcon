@@ -7,7 +7,6 @@ use tokio::process::Command;
 
 use super::{is_bare, path_candidate};
 
-// The C strings own stable allocations, and the pointer list only reads them.
 struct CList {
     _strings: Vec<CString>,
     pointers: Vec<*const libc::c_char>,

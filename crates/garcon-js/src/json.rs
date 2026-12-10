@@ -1,25 +1,3 @@
-//! Reading and writing JSON as JavaScript does (docs/rust/RULES.md, JSON).
-//!
-//! JSON text that comes from outside is read with [`from_str`] and
-//! [`from_slice`], never with `serde_json`'s: a JavaScript string can hold a
-//! lone surrogate and a Rust `String` cannot, so a lone `\\uD800`-`\\uDFFF`
-//! escape becomes U+FFFD where `serde_json` fails the whole document. JSON
-//! that came from outside and is written out again is an [`Opaque`]: it reads
-//! every number as a JavaScript double and prints it as JavaScript prints it.
-//!
-//! Differences from the original are documented in the known-differences list.
-//!
-//! - A number beyond the `f64` range. `[1e400]`: the original reads an infinity
-//!   and prints `[null]`; here it is a parse error.
-//! - Nesting beyond [`MAX_JSON_DEPTH`] is a parse error, with a bounded allowance
-//!   for transcript transport envelopes.
-//! - A lone surrogate escape. `{"a":"\\ud800"}`: the original prints
-//!   `{"a":"\\ud800"}`; here the string holds U+FFFD instead.
-//!
-//! JavaScript also lists the array-index keys of an object first, in numeric
-//! order, where a `serde_json::Map` keeps insertion order. [`parse`] and
-//! [`Opaque`] put them in the JavaScript order.
-
 use std::borrow::Cow;
 use std::io::{self, Write};
 use std::ops::Deref;
@@ -33,13 +11,8 @@ use serde_json::{Map, Number, Value};
 
 use crate::js::{Number as JsNumber, array_index, number_to_string, sort_object_keys};
 
-/// Counts open containers, including the root. The limit leaves room for
-/// recursive `Value` destruction on the smallest production thread stacks.
 pub const MAX_JSON_DEPTH: usize = 3_072;
 
-/// The deepest envelope is a reverse-CLI snapshot result: frame, dispatch
-/// reply, snapshot, transcript page, messages, and entry. The row already
-/// counts its own payload object.
 const REVERSE_CLI_SNAPSHOT_OUTER_CONTAINERS: usize = 6;
 pub const TRANSCRIPT_ENVELOPE_DEPTH_MARGIN: usize = REVERSE_CLI_SNAPSHOT_OUTER_CONTAINERS - 1;
 pub const MAX_TRANSCRIPT_ENVELOPE_DEPTH: usize = MAX_JSON_DEPTH + TRANSCRIPT_ENVELOPE_DEPTH_MARGIN;
@@ -49,7 +22,6 @@ const DEEP_JSON_STACK_BYTES: usize = 16 * 1024 * 1024;
 const JSON_STACK_RED_ZONE_BYTES: usize = 64 * 1024;
 const JSON_STACK_SEGMENT_BYTES: usize = 2 * 1024 * 1024;
 
-/// Reads JSON text that came from outside into `T`.
 pub fn from_str<T: DeserializeOwned>(text: &str) -> Result<T, serde_json::Error> {
     from_slice(text.as_bytes())
 }
@@ -64,19 +36,16 @@ fn from_str_with_surrogate_replacement<T: DeserializeOwned>(
     )
 }
 
-/// Reads JSON bytes that came from outside into `T`.
 pub fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, serde_json::Error> {
     deserialize_replacing_lone_surrogates(bytes, MAX_JSON_DEPTH)
 }
 
-/// Reads a transport or archive envelope containing a transcript row.
 pub fn from_str_in_transcript_envelope<T: DeserializeOwned>(
     text: &str,
 ) -> Result<T, serde_json::Error> {
     from_slice_in_transcript_envelope(text.as_bytes())
 }
 
-/// Reads a transport or archive envelope containing a transcript row.
 pub fn from_slice_in_transcript_envelope<T: DeserializeOwned>(
     bytes: &[u8],
 ) -> Result<T, serde_json::Error> {
@@ -93,20 +62,16 @@ fn deserialize_replacing_lone_surrogates<T: DeserializeOwned>(
     )
 }
 
-/// Reads borrowed raw tokens without replacing escapes in their source text.
 pub fn from_raw_str<'de, T: Deserialize<'de>>(text: &'de str) -> Result<T, serde_json::Error> {
     deserialize(text.as_bytes(), MAX_JSON_DEPTH)
 }
 
-/// Reads borrowed raw tokens from a transport envelope without replacing escapes.
 pub fn from_raw_str_in_transcript_envelope<'de, T: Deserialize<'de>>(
     text: &'de str,
 ) -> Result<T, serde_json::Error> {
     deserialize(text.as_bytes(), MAX_TRANSCRIPT_ENVELOPE_DEPTH)
 }
 
-/// Supplies a raw-token parser with JSON whose lone-surrogate escapes have
-/// been normalized, without changing byte offsets into the original text.
 pub fn with_raw_transcript_envelope<T>(
     text: &str,
     parse: impl FnOnce(&str) -> Result<T, serde_json::Error>,
@@ -117,8 +82,6 @@ pub fn with_raw_transcript_envelope<T>(
     parse(normalized)
 }
 
-/// Validates a raw body like the ordinary JSON parser, including numeric
-/// range, without allocating a value tree. RawValue alone skips that check.
 pub fn validate_transcript_envelope(text: &str) -> Result<(), serde_json::Error> {
     deserialize::<Discard>(text.as_bytes(), MAX_TRANSCRIPT_ENVELOPE_DEPTH).map(|_| ())
 }
@@ -188,14 +151,12 @@ fn deserialize<'de, T: Deserialize<'de>>(
         Ok(value)
     };
     if depth >= SERDE_DEFAULT_DEPTH {
-        // Partial values (on malformed input or duplicate keys) can drop inside the parser.
         stacker::grow(DEEP_JSON_STACK_BYTES, read)
     } else {
         read()
     }
 }
 
-/// Checks the stored row depth of an already serialized JSON value.
 pub fn check_depth(bytes: &[u8]) -> Result<(), serde_json::Error> {
     nesting_depth(bytes, MAX_JSON_DEPTH).map(|_| ())
 }
@@ -207,22 +168,19 @@ fn nesting_depth(bytes: &[u8], limit: usize) -> Result<usize, serde_json::Error>
     'document: while let Some(&byte) = bytes.get(index) {
         index += 1;
         match byte {
-            b'"' => {
-                loop {
-                    let Some(offset) = bytes
-                        .get(index..)
-                        .and_then(|tail| memchr2(b'"', b'\\', tail))
-                    else {
-                        // Unterminated strings are left for serde to report.
-                        break 'document;
-                    };
-                    index += offset + 1;
-                    if bytes[index - 1] == b'"' {
-                        break;
-                    }
-                    index += 1;
+            b'"' => loop {
+                let Some(offset) = bytes
+                    .get(index..)
+                    .and_then(|tail| memchr2(b'"', b'\\', tail))
+                else {
+                    break 'document;
+                };
+                index += offset + 1;
+                if bytes[index - 1] == b'"' {
+                    break;
                 }
-            }
+                index += 1;
+            },
             b'[' | b'{' => {
                 depth += 1;
                 if depth > limit {
@@ -237,7 +195,6 @@ fn nesting_depth(bytes: &[u8], limit: usize) -> Result<usize, serde_json::Error>
     Ok(max_depth)
 }
 
-/// Appends a typed JSON payload with stack space for deeply nested values.
 pub fn to_writer<T: Serialize + ?Sized>(
     bytes: &mut Vec<u8>,
     value: &T,
@@ -251,8 +208,6 @@ pub fn to_writer<T: Serialize + ?Sized>(
     if formatter.depth < SERDE_DEFAULT_DEPTH {
         return result;
     }
-    // serde can recurse through raw Value maps inside typed envelopes. Retry
-    // only the in-memory encoding, on a larger stack, before publishing bytes.
     bytes.truncate(start);
     stacker::grow(DEEP_JSON_STACK_BYTES, || {
         serde_json::to_writer(bytes, value)
@@ -297,20 +252,16 @@ impl Formatter for &mut ShallowFormatter {
     }
 }
 
-/// Encodes a typed JSON payload with stack space for deeply nested values.
 pub fn to_vec<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, serde_json::Error> {
     let mut bytes = Vec::new();
     to_writer(&mut bytes, value)?;
     Ok(bytes)
 }
 
-/// Encodes a typed JSON payload with stack space for deeply nested values.
 pub fn to_string<T: Serialize + ?Sized>(value: &T) -> Result<String, serde_json::Error> {
-    // INFALLIBLE: the serializer writes UTF-8.
     to_vec(value).map(|bytes| String::from_utf8(bytes).expect("serde_json writes UTF-8"))
 }
 
-/// Projects a typed payload to a value tree with stack space for deeply nested values.
 pub fn to_value<T: Serialize + ?Sized>(value: &T) -> Result<Value, serde_json::Error> {
     from_slice(&to_vec(value)?)
 }
@@ -352,7 +303,6 @@ fn replace_lone_surrogates(input: &[u8], replacement: SurrogateReplacement) -> C
                 copied = start + 6;
             }
             SurrogateEvent::StringEnd { end, valid } => {
-                // Do not hide malformed string syntax from serde.
                 if let Some((quote, start)) = opening_quote.take()
                     && valid
                     && !is_object_key(&input[end..])
@@ -364,11 +314,9 @@ fn replace_lone_surrogates(input: &[u8], replacement: SurrogateReplacement) -> C
                             output.extend_from_slice(if marker { b"true" } else { b"false" });
                         }
                         SurrogateReplacement::StringRange => {
-                            // INFALLIBLE: writing a range to a Vec cannot fail.
                             write!(output, "\"{start}:{end}\"").expect("writing into memory");
                         }
                         SurrogateReplacement::Escape(_) => {
-                            // INFALLIBLE: escape replacement never records an opening quote.
                             unreachable!()
                         }
                     }
@@ -381,13 +329,10 @@ fn replace_lone_surrogates(input: &[u8], replacement: SurrogateReplacement) -> C
     Cow::Owned(output)
 }
 
-/// Checks valid JSON text for unpaired surrogate escapes in string keys or values.
 pub fn contains_unpaired_surrogate_escape(raw: &[u8]) -> bool {
     unpaired_surrogate_events(raw).next().is_some()
 }
 
-/// Transforms the well-formed chunks of a validated JSON string token,
-/// retaining each lone UTF-16 code unit at the join.
 pub fn map_json_string_chunks(
     token: &str,
     mut map: impl FnMut(&str, std::ops::Range<usize>) -> Result<String, Box<dyn std::error::Error>>,
@@ -489,8 +434,6 @@ fn is_object_key(after_string: &[u8]) -> bool {
         == Some(&b':')
 }
 
-/// The code unit of the four hex digits of a `\\u` escape that starts at
-/// `start`.
 fn hex_escape(input: &[u8], start: usize) -> Option<u16> {
     let digits = input.get(start..start + 4)?;
     let mut unit = 0_u16;
@@ -500,19 +443,6 @@ fn hex_escape(input: &[u8], start: usize) -> Option<u16> {
     Some(unit)
 }
 
-/// JSON that came from outside and is written out again: tool input, provider
-/// payloads, stored rows.
-///
-/// It holds a value tree and reads every number as a JavaScript double, so an
-/// integer beyond 2^53 is rounded as `JSON.parse` rounds it. It prints numbers
-/// as JavaScript prints them: `1.0` prints as `1`, and an exponent carries its
-/// `+`. A bare `serde_json::Value` prints `1.0` and keeps such an integer.
-///
-/// It dereferences to `serde_json::Value` for inspection; read a number with
-/// [`as_number`], because no number in an `Opaque` is an integer type. It works
-/// as a field of a derived `Serialize` and `Deserialize` struct. Serialize it
-/// to text, a byte buffer, or a writer: `serde_json::to_value` reparses the
-/// numbers and loses their form.
 #[derive(Debug, Default, PartialEq)]
 pub struct Opaque(Value);
 
@@ -523,29 +453,24 @@ impl Clone for Opaque {
 }
 
 impl Opaque {
-    /// The JSON value that came from `text`.
     pub fn parse(text: &str) -> Result<Opaque, serde_json::Error> {
         from_str(text)
     }
 
-    /// The JSON value from an already parsed tree.
     pub fn from_value(value: Value) -> Opaque {
         let mut value = value;
         normalize(&mut value);
         Opaque(value)
     }
 
-    /// Copies and normalizes a value borrowed from an external JSON tree.
     pub fn from_ref(value: &Value) -> Opaque {
         Self::from_value(clone_value(value))
     }
 
-    /// The value tree.
     pub fn as_value(&self) -> &Value {
         &self.0
     }
 
-    /// The value tree.
     pub fn into_value(mut self) -> Value {
         std::mem::take(&mut self.0)
     }
@@ -589,7 +514,6 @@ impl<'de> Deserialize<'de> for Opaque {
     }
 }
 
-/// A value tree written as JavaScript writes it.
 struct AsJavaScript<'a>(&'a Value, bool);
 
 impl Serialize for AsJavaScript<'_> {
@@ -632,7 +556,6 @@ impl AsJavaScript<'_> {
                     }
                     Some(keys) => {
                         for key in keys {
-                            // INFALLIBLE: every key comes from this map.
                             let item = map.get(&key).expect("the key comes from this map");
                             object.serialize_entry(&key, &AsJavaScript(item, self.1))?;
                         }
@@ -644,26 +567,52 @@ impl AsJavaScript<'_> {
     }
 }
 
-/// The JavaScript double a `serde_json` number holds.
 fn as_number_of(number: &Number) -> f64 {
-    // INFALLIBLE: `serde_json` parses only finite numbers into a `Value`.
     number.as_f64().unwrap_or(0.0)
 }
 
-/// Parses JSON text as `JSON.parse` does, for inspection.
 pub fn parse(text: &str) -> Result<Value, serde_json::Error> {
     from_str::<Opaque>(text).map(Opaque::into_value)
 }
 
-/// Parses a transcript transport envelope for inspection.
 pub fn parse_transcript_envelope(text: &str) -> Result<Value, serde_json::Error> {
     from_str_in_transcript_envelope::<Opaque>(text).map(Opaque::into_value)
 }
 
-/// Like [`parse`], but replaces each string value containing an unpaired
-/// surrogate escape with a boolean so a string validator rejects it. Object
-/// keys keep the usual U+FFFD normalization. Duplicate keys keep their last
-/// value, as in `JSON.parse`.
+#[derive(Debug)]
+pub enum WellFormedJsonError {
+    Syntax(serde_json::Error),
+    LoneSurrogate,
+}
+
+impl std::fmt::Display for WellFormedJsonError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Syntax(error) => error.fmt(formatter),
+            Self::LoneSurrogate => formatter.write_str("JSON text holds a lone surrogate escape"),
+        }
+    }
+}
+
+impl std::error::Error for WellFormedJsonError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Syntax(error) => Some(error),
+            Self::LoneSurrogate => None,
+        }
+    }
+}
+
+pub fn parse_well_formed(text: &str) -> Result<Value, WellFormedJsonError> {
+    let bytes = replace_lone_surrogates(text.as_bytes(), SurrogateReplacement::Escape(b"\\uFFFD"));
+    let value =
+        deserialize::<Opaque>(&bytes, MAX_JSON_DEPTH).map_err(WellFormedJsonError::Syntax)?;
+    if matches!(bytes, Cow::Owned(_)) {
+        return Err(WellFormedJsonError::LoneSurrogate);
+    }
+    Ok(value.into_value())
+}
+
 pub fn parse_replacing_unpaired_surrogate_values(
     text: &str,
     replacement: bool,
@@ -675,7 +624,6 @@ pub fn parse_replacing_unpaired_surrogate_values(
     .map(Opaque::into_value)
 }
 
-/// Keeps the envelope allowance while checking string positions in a transport frame.
 pub fn parse_transcript_envelope_replacing_unpaired_surrogate_values(
     text: &str,
     replacement: bool,
@@ -689,9 +637,6 @@ pub fn parse_transcript_envelope_replacing_unpaired_surrogate_values(
     )
 }
 
-/// Parses JSON and reports which named top-level string fields held an
-/// unpaired surrogate escape before normalization. Field names must not
-/// contain U+FFFD or NUL. Duplicate keys keep their last value.
 pub fn parse_with_unpaired_surrogate_fields<const N: usize>(
     text: &str,
     fields: [&str; N],
@@ -711,7 +656,6 @@ pub fn parse_with_unpaired_surrogate_fields<const N: usize>(
     else {
         return Ok((value, [false; N]));
     };
-    // The probe changes only unpaired escapes, not genuine U+FFFD or NUL.
     let alternate: Value = from_slice(&alternate)?;
     let unpaired = std::array::from_fn(|index| {
         strings[index].is_some()
@@ -720,8 +664,6 @@ pub fn parse_with_unpaired_surrogate_fields<const N: usize>(
     Ok((value, unpaired))
 }
 
-/// Looks up ill-formed string tokens in already parsed JSON by selecting the
-/// same value in the normalized and source-marked trees.
 pub struct UnpairedSurrogateSources<'a> {
     text: &'a str,
     marked: Option<Value>,
@@ -746,16 +688,12 @@ impl<'a> UnpairedSurrogateSources<'a> {
         if !candidate.contains('\u{fffd}') {
             return None;
         }
-        // Only a source-range marker is numeric when the corresponding normal string has U+FFFD.
         let (start, end) = select(self.marked.as_ref()?)?.as_str()?.split_once(':')?;
         self.text
             .get(start.parse::<usize>().ok()?..end.parse::<usize>().ok()?)
     }
 }
 
-/// Parses JSON and retains the source token of any selected ill-formed string.
-/// The paths name object properties without U+FFFD. As in JSON.parse, the last
-/// occurrence of a duplicate property wins.
 pub fn parse_with_unpaired_surrogate_sources<'a, const N: usize>(
     text: &'a str,
     paths: [&[&str]; N],
@@ -778,26 +716,19 @@ pub fn parse_with_unpaired_surrogate_sources<'a, const N: usize>(
     Ok((value, sources))
 }
 
-/// `JSON.stringify(value)`.
 pub fn stringify(value: &Value) -> String {
-    // INFALLIBLE: writing to a `Vec` cannot fail.
     to_string(&AsJavaScript(value, false)).expect("serializing JSON into memory cannot fail")
 }
 
-/// `JSON.stringify(value, null, 2)`.
 pub fn stringify_pretty(value: &Value) -> String {
-    // INFALLIBLE: writing a value tree to memory cannot fail.
     serde_json::to_string_pretty(&AsJavaScript(value, false))
         .expect("serializing JSON into memory cannot fail")
 }
 
-/// Writes JSON with object keys sorted in UTF-16 order, after the numeric indexes.
 pub fn stable_stringify(value: &Value) -> String {
-    // INFALLIBLE: writing to a `Vec` cannot fail.
     to_string(&AsJavaScript(value, true)).expect("serializing JSON into memory cannot fail")
 }
 
-/// Copies a value tree without exhausting a worker stack on deep input.
 pub fn clone_value(value: &Value) -> Value {
     match value {
         Value::Array(items) => {
@@ -818,7 +749,6 @@ pub fn clone_value(value: &Value) -> Value {
     }
 }
 
-/// Releases a raw value without recursively dropping its children on the caller's stack.
 pub fn drop_value(mut value: Value) {
     let mut pending = Vec::new();
     loop {
@@ -843,8 +773,6 @@ pub fn drop_value(mut value: Value) {
     }
 }
 
-/// Rewrites every number of `value` as a JavaScript double and puts the keys
-/// of every object in the order JavaScript enumerates them.
 pub fn normalize(value: &mut Value) {
     let mut pending = vec![value];
     while let Some(value) = pending.pop() {
@@ -854,7 +782,6 @@ pub fn normalize(value: &mut Value) {
                 if let Some(keys) = javascript_key_order(map) {
                     let mut source = std::mem::take(map);
                     for key in keys {
-                        // INFALLIBLE: every key comes from this map.
                         if let Some(item) = source.swap_remove(&key) {
                             map.insert(key, item);
                         }
@@ -868,9 +795,6 @@ pub fn normalize(value: &mut Value) {
     }
 }
 
-/// The keys of an object in the order JavaScript enumerates them, when that
-/// is not the order they are stored in: array indexes ascending first, then
-/// every other key where it was.
 fn javascript_key_order(map: &Map<String, Value>) -> Option<Vec<String>> {
     let mut last_index: Option<u64> = None;
     let mut seen_other = false;
@@ -890,13 +814,10 @@ fn javascript_key_order(map: &Map<String, Value>) -> Option<Vec<String>> {
     None
 }
 
-/// The number a JSON value holds, as JavaScript reads a `number`.
 pub fn as_number(value: &Value) -> Option<f64> {
     value.as_number()?.as_f64()
 }
 
-/// Strict equality for JSON values. Arrays and objects compare by identity.
-/// This also serves SameValueZero comparisons because JSON cannot hold NaN.
 pub fn strictly_equal(left: &Value, right: &Value) -> bool {
     match (left, right) {
         (Value::Number(left), Value::Number(right)) => left.as_f64() == right.as_f64(),
@@ -909,16 +830,12 @@ pub fn strictly_equal(left: &Value, right: &Value) -> bool {
     }
 }
 
-/// The string form of a JSON value, as in a JavaScript template literal.
 pub fn to_js_string(value: &Value) -> Cow<'_, str> {
     match value {
         Value::Null => Cow::Borrowed("null"),
         Value::Bool(value) => Cow::Borrowed(if *value { "true" } else { "false" }),
         Value::String(value) => Cow::Borrowed(value),
-        Value::Number(_) => {
-            // INFALLIBLE: every JSON number held by Value has a double representation.
-            Cow::Owned(number_to_string(as_number(value).expect("JSON number")))
-        }
+        Value::Number(_) => Cow::Owned(number_to_string(as_number(value).expect("JSON number"))),
         Value::Object(_) => Cow::Borrowed("[object Object]"),
         Value::Array(values) => Cow::Owned(
             values
@@ -936,9 +853,6 @@ pub fn to_js_string(value: &Value) -> Cow<'_, str> {
     }
 }
 
-/// Whether a JavaScript condition treats `value` as true. Zero and `NaN` are
-/// the numbers it treats as false. No JSON value holds `NaN`: a double that is
-/// not finite never becomes a `Value::Number`.
 pub fn is_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -975,7 +889,6 @@ mod tests {
     #[test]
     fn deep_json_round_trips_and_drops_with_worker_stack_margin() {
         std::thread::Builder::new()
-            // Leaves half of the default 2 MiB worker stack for its caller.
             .stack_size(1024 * 1024)
             .spawn(|| {
                 for (opening, closing) in [("[", "]"), (r#"{"x":"#, "}")] {
@@ -1058,8 +971,6 @@ mod tests {
                 assert_eq!(nesting_depth(stored.as_bytes(), MAX_JSON_DEPTH).unwrap(), MAX_JSON_DEPTH);
                 drop(from_str::<Opaque>(&stored).unwrap());
 
-                // Only fields on the row's ancestry affect the depth. Export,
-                // handoff artifacts and search return text projections, not rows.
                 let entry = format!(r#"{{"ordinal":1,"message":{message}}}"#);
                 let page = format!(r#"{{"messages":[{entry}]}}"#);
                 let snapshot = format!(r#"{{"transcript":{page}}}"#);
@@ -1158,7 +1069,6 @@ mod tests {
         ] {
             assert_eq!(is_truthy(&parse(text).unwrap()), truthy, "{text}");
         }
-        // A double that is not finite is no JSON number.
         assert_eq!(Value::from(f64::NAN), Value::Null);
         assert_eq!(Value::from(f64::INFINITY), Value::Null);
     }
@@ -1246,27 +1156,20 @@ mod tests {
 
     #[test]
     fn a_lone_surrogate_escape_becomes_the_replacement_character() {
-        // A JSON string literal that holds the two escapes of a valid pair.
         let pair = |high: u32, low: u32| format!(r#""\u{high:04x}\u{low:04x}""#);
         let replacement = "\u{FFFD}";
         let cases: Vec<(String, &str)> = vec![
-            // A high surrogate with no low surrogate after it.
             (r#""\ud800""#.to_owned(), replacement),
-            // A low surrogate with no high surrogate before it.
             (r#""x\udc00y""#.to_owned(), "x\u{FFFD}y"),
-            // A valid pair stays, in lower and in upper case hex.
             (pair(0xd83d, 0xde00), "\u{1F600}"),
             (pair(0xd83c, 0xdf00), "\u{1F300}"),
             (pair(0x0041, 0x0042), "AB"),
-            // An escaped backslash is not the start of an escape.
             (r#""\\ud800""#.to_owned(), "\\ud800"),
-            // Two high surrogates, a gap, and an escaped backslash in between.
             (r#""\ud83d\ud800""#.to_owned(), "\u{FFFD}\u{FFFD}"),
             (r#""\ud83d \ude00""#.to_owned(), "\u{FFFD} \u{FFFD}"),
             (r#""\ud83dx""#.to_owned(), "\u{FFFD}x"),
             (r#""\ud83d\\ude00""#.to_owned(), "\u{FFFD}\\ude00"),
             (r#""\udc00\ud83d""#.to_owned(), "\u{FFFD}\u{FFFD}"),
-            // Uppercase hex digits.
             (r#""\uD83Dx""#.to_owned(), "\u{FFFD}x"),
         ];
         for (literal, expected) in &cases {
@@ -1281,18 +1184,41 @@ mod tests {
                 Some(*expected)
             );
         }
-        // A key is a string too.
         assert_eq!(
             parse(r#"{"\ud800":1}"#).unwrap(),
             json!({ "\u{FFFD}": 1.0 })
         );
-        // Outside a string nothing is replaced; the parser reports it.
         assert!(parse(r#"[\ud800]"#).is_err());
         let untouched = replace_lone_surrogates(
             br#"{"a":"b","c":"\\"}"#,
             SurrogateReplacement::Escape(b"\\uFFFD"),
         );
         assert!(matches!(untouched, Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn well_formed_parsing_refuses_any_lone_surrogate_and_reports_syntax_first() {
+        let lone = |text: &str| {
+            matches!(
+                parse_well_formed(text),
+                Err(WellFormedJsonError::LoneSurrogate)
+            )
+        };
+        assert!(lone(r#"{"a":"x\ud800y"}"#));
+        assert!(lone(r#"{"\udc00":1}"#));
+        assert!(lone(r#"{"a":"first","a":"\ud83dx"}"#));
+        assert!(lone(r#"[{"deep":["\uDFFF"]}]"#));
+        assert_eq!(
+            parse_well_formed(r#"{"a":"😀 \\ud800 �"}"#).unwrap(),
+            json!({ "a": "\u{1F600} \\ud800 \u{FFFD}" })
+        );
+        assert_eq!(parse_well_formed("[1.0]").unwrap(), json!([1.0]));
+        for text in [r#"{"a":"\ud800","#, r#"[\ud800]"#, ""] {
+            assert!(
+                matches!(parse_well_formed(text), Err(WellFormedJsonError::Syntax(_))),
+                "{text}"
+            );
+        }
     }
 
     #[test]

@@ -60,7 +60,6 @@ impl RunPermissions {
         })
     }
 
-    /// A true result detaches this run from transcript permission delivery.
     pub fn observe(self: &Rc<Self>, event: &LedgerPermissionLifecycle, deadline: i64) -> bool {
         if !self.is_live() {
             return false;
@@ -130,7 +129,6 @@ impl RunPermissions {
         if let Some(drained) = drained {
             drained.cancelled().await;
         }
-        // The retry record is also a predecessor of terminal settlement.
         drop(self.serial.lock().await);
     }
 
@@ -140,12 +138,13 @@ impl RunPermissions {
             return Ok(());
         }
         let (run, chat) = (self.run.clone(), self.chat.clone());
-        self.owner
+        Ok(self
+            .owner
             .db
             .reserve_run_lifecycle()
             .await?
             .write(move |store| store.record_permission_stop_retry(&run, &chat))?
-            .await
+            .await?)
     }
 
     fn start_driver(self: &Rc<Self>, head: Update) {
@@ -205,12 +204,12 @@ impl RunPermissions {
         let (run, chat) = (self.run.clone(), self.chat.clone());
         let permit = self.owner.db.reserve_run_lifecycle().await?;
         let now = self.owner.clock.now_ms();
-        permit
+        Ok(permit
             .write(move |store| match head {
                 Update::State { desired, .. } => store.permission_state(&run, &chat, desired),
                 Update::Overflow => store.overflow_permissions(&run, &chat, now),
             })?
-            .await
+            .await?)
     }
 }
 

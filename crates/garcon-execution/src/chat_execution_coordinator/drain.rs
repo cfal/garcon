@@ -1,5 +1,3 @@
-//! Queue state, control input delivery, idle checks, the queue drain and terminal settlement.
-
 use super::*;
 
 struct TerminalSettlement<'a> {
@@ -129,7 +127,6 @@ impl ChatExecutionCoordinator {
         }
         let control = self.read_chat_execution_control(chat_id).await?;
         if self.is_drain_suppressed(chat_id) {
-            // The Stop waiter rearms this drain when it lifts suppression.
             if self.ownership.has_drain_request(chat_id)
                 && self
                     .ownership
@@ -181,7 +178,6 @@ impl ChatExecutionCoordinator {
             .create(
                 chat_id,
                 &QueueEntryInput {
-                    raw_content: None,
                     content,
                     images: Vec::new(),
                     command,
@@ -415,7 +411,6 @@ impl ChatExecutionCoordinator {
         let chat_id = chat_id.to_owned();
         let completed = Rc::new(Cell::new(false));
         let exited = Rc::new(Cell::new(false));
-        // Armed before the task exists: a task dropped before its first poll still ends the drain.
         let exit = defer({
             let owner = owner.clone();
             let chat_id = chat_id.clone();
@@ -428,7 +423,6 @@ impl ChatExecutionCoordinator {
                 owner.ownership.end_drain(&chat_id);
                 owner.ownership.exit_manual_stop(&chat_id, false);
                 owner.ownership.notify_owners_changed();
-                // The task's own exit invalidates processing once; a dropped task cannot.
                 if !exited.get() {
                     owner.refresh_processing_after_panic(&chat_id);
                 }
@@ -485,7 +479,6 @@ impl ChatExecutionCoordinator {
         self.settle_detached("queue: processing recovery failed", refresh);
     }
 
-    /// Logs a detached cleanup's outcome without unwinding into the cleanup that follows.
     pub(super) fn settle_detached(
         &self,
         context: &str,

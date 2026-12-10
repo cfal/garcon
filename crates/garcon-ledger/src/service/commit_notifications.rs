@@ -17,7 +17,6 @@ use super::{LedgerListenerErrorHandler, TranscriptCommitEvent};
 
 pub type TranscriptCommitListener = dyn Fn(Rc<TranscriptCommitEvent>) -> TranscriptCommitWork;
 
-/// The listener's synchronous prefix runs during dispatch; pending work settles separately.
 pub enum TranscriptCommitWork {
     Complete(LedgerResult<()>),
     Pending(LocalBoxFuture<'static, LedgerResult<()>>),

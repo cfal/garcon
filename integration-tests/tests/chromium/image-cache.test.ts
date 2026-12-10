@@ -142,10 +142,8 @@ test('retains inline images across chat switches and evicts them when the cache 
     await sizeSelect.selectOption('8');
     await dialog.getByRole('button', { name: 'Close', exact: true }).click();
     await browserExpect(image).toHaveAttribute('src', originalSource!);
-    // Third is the least recently used inactive image; each decoded image is over 5 MiB.
     await switchChat(chats[2]);
     expect(requests.filter((path) => path === 'third.png')).toHaveLength(2);
-    // Returning to an older idle image must survive the outgoing chat's release.
     await page.waitForTimeout(1100);
     await switchChat(chats[0]);
     await browserExpect(image).toHaveAttribute('src', originalSource!);

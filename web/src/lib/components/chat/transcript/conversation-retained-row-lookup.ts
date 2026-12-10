@@ -19,7 +19,6 @@ export class ConversationRetainedRowLookup {
 			has(id) {
 				if (confirmed.has(id)) return true;
 				let index = previous.get(id);
-				// A roll, prepend, optimistic echo or replacement can move or remove a retained row.
 				if (index === undefined || rows[index]?.id !== id) {
 					if (!fallback) {
 						fallback = new Map();

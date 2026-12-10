@@ -1,5 +1,3 @@
-use std::error::Error;
-
 use garcon_contract::{
     gh::{GhRepositoryIdentity, PullRequestListResult, PullRequestSummary},
     gh_identity::{gh_repository_identity, same_gh_repository},
@@ -14,8 +12,9 @@ use super::{
     selection::{AutoReviewDecision, AutoReviewInput, ReviewEligibilityInput, decide_auto_review},
     store::{PullRequestReviewStore, REVIEW_HISTORY_BATCH_SIZE, StoredRepository},
 };
+use crate::error::StoreResult;
 
-type Result<T> = std::result::Result<T, Box<dyn Error>>;
+type Result<T> = StoreResult<T>;
 
 #[derive(Clone)]
 pub struct ScanCheckpoint {

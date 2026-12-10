@@ -20,8 +20,6 @@ pub enum TerminationSignal {
     Sigkill,
 }
 
-/// Launches a command whose configuration sets the child's PATH explicitly.
-/// The configuration must supply the complete child environment.
 pub fn spawn_with_child_path(
     binary: impl AsRef<OsStr>,
     path: Option<&OsStr>,
@@ -38,8 +36,6 @@ pub fn spawn_with_child_path(
     command.spawn()
 }
 
-/// Skips a discovery launch in the current directory when PATH cannot contain
-/// the bare executable. The caller still classifies the error as a spawn failure.
 pub fn probe_executable<T>(
     binary: impl AsRef<OsStr>,
     path: Option<&OsStr>,
@@ -118,21 +114,17 @@ fn is_bare(binary: &OsStr) -> bool {
 fn path_candidate(directory: PathBuf, binary: &OsStr) -> OsString {
     let mut candidate = directory.into_os_string();
     if !candidate.is_empty() {
-        // A script's interpreter sees the exec filename as $0, slashes included.
         candidate.push("/");
     }
     candidate.push(binary);
     candidate
 }
 
-/// Spawns a detached session leader on Unix.
 pub fn spawn_in_own_session(command: &mut Command) -> io::Result<Child> {
     detach_session(command);
     command.spawn()
 }
 
-/// Makes the child a session leader on Unix. Within [`spawn_with_child_path`]
-/// this must run from `configure`, before the strict exec hook that never returns.
 pub(super) fn detach_session(command: &mut Command) {
     #[cfg(unix)]
     // SAFETY: setsid is async-signal-safe and this callback runs only in the child.
@@ -143,13 +135,11 @@ pub(super) fn detach_session(command: &mut Command) {
     let _ = command;
 }
 
-/// Signals the caller's still-owned child.
 #[cfg(unix)]
 pub fn signal_process(pid: i32, signal: TerminationSignal) -> io::Result<()> {
     kill(positive_pid(pid)?, unix_signal(signal)).map_err(io::Error::from)
 }
 
-/// Signals the group of the caller's detached session leader.
 #[cfg(unix)]
 pub fn signal_group(leader: i32, signal: TerminationSignal) -> io::Result<()> {
     killpg(positive_pid(leader)?, unix_signal(signal)).map_err(io::Error::from)
@@ -171,7 +161,6 @@ fn unix_signal(signal: TerminationSignal) -> Signal {
     }
 }
 
-/// Returns the reported Unix termination signal, not the child's exit code.
 pub fn exit_signal_name(status: ExitStatus) -> Option<&'static str> {
     #[cfg(unix)]
     {
@@ -188,8 +177,6 @@ pub fn exit_signal_name(status: ExitStatus) -> Option<&'static str> {
     }
 }
 
-/// Sends TERM immediately and KILL only if the exit is not observed during
-/// the term grace. The future reports whether the exit was observed.
 pub fn terminate_gracefully<T, E, F>(
     term_grace: Duration,
     kill_grace: Duration,
@@ -227,8 +214,6 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.raw_os_error(), Some(libc::ENOENT));
 
-        // An existing candidate is the real launcher's responsibility, even if
-        // this file is not executable or has an invalid image.
         std::fs::write(directory.path().join("tool"), "not a program").unwrap();
         assert_eq!(
             probe_executable("tool", path, || "attempted").unwrap(),
@@ -479,7 +464,6 @@ wait
                 .unwrap()
         );
         signal_group(pid, TerminationSignal::Sigterm).unwrap();
-        // EOF also releases an unsignalled descendant, so the regression fails instead of hanging.
         drop(child.stdin.take().unwrap());
         assert!(child.wait().await.unwrap().success());
         assert_eq!(

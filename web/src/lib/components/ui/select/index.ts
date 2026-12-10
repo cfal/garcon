@@ -14,7 +14,6 @@ export {
 	ScrollDownButton,
 	ScrollUpButton,
 	Portal,
-	//
 	Root as Select,
 	Item as SelectItem,
 	Content as SelectContent,

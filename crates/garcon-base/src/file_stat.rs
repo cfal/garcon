@@ -1,5 +1,3 @@
-//! File identity and nanosecond timestamps from the open handle.
-
 use std::io;
 
 use tokio::fs::File;

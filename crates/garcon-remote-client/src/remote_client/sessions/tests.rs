@@ -1,5 +1,3 @@
-//! Tests that a call pinned to another worker instance is not dispatched.
-
 use garcon_interface::execution_runtime::ExecutorServices;
 use garcon_link::{
     message_session::{SessionError, SessionSocket},
@@ -61,7 +59,7 @@ async fn a_call_pinned_to_another_worker_instance_fails_as_not_dispatched_withou
     let error = sessions
         .call(
             "",
-            "projects.inspect",
+            RpcMethod::ProjectsInspect,
             Opaque::from_value(json!({"projectPath":"/synthetic"})),
             HeldCallOptions {
                 timeout_ms: Some(5_000.0),

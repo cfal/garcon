@@ -42,7 +42,6 @@ pub(super) fn notice(message: &str) -> LedgerRowDraft {
     }
 }
 
-/// Seeds the chat and returns the pin that keeps its writer installed.
 pub(super) async fn initialize(
     store: &Rc<TranscriptLedgerStore>,
     chat_id: &str,
@@ -111,8 +110,6 @@ fn view_count(root: &Path) -> i64 {
         .unwrap()
 }
 
-/// Waits while the store stays open for the background discard to delete a
-/// replaced view and all of its rows.
 async fn discarded_while_open(root: &Path, view_id: &str) {
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         while row_count(root, view_id) != 0 || view_count(root) != 1 {
@@ -146,8 +143,6 @@ async fn check_utf16_batches() {
         }
     ));
     assert!(futures::poll!(stage.as_mut()).is_pending());
-    // A pin waits for the first batch to return the writer; the unpolled
-    // stage cannot start its second batch meanwhile.
     let pin = store.pin_chat_for_test("ledger").await.unwrap();
     assert_eq!(
         row_count(root, staging.as_str()),
@@ -162,8 +157,6 @@ async fn check_utf16_batches() {
             .is_empty()
     );
     drop(pin);
-    // A second chat exceeds the cache of one, but eviction never retires a
-    // writer whose staging is still in progress.
     drop(initialize(&store, "other", "other-view", &[]).await);
     store.evict_if_idle(&key).await.unwrap();
     drop(store.pin_installed(&key).unwrap());
@@ -257,7 +250,6 @@ async fn check_staged_cutover() {
     assert_eq!(read_current(root).await, original);
 }
 
-// The Bun test names this case TLV5-L02.05-STORE-UNIT-01; the CTS catalogs it under L08.02.
 #[tokio::test]
 async fn tlv5_l08_02_store_unit_01_atomically_deletes_the_replaced_view_when_promoting_staging() {
     LocalSet::new().run_until(check_atomic_promotion()).await;

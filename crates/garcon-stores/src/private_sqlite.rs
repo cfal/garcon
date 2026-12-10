@@ -1,15 +1,11 @@
-//! Secures the controller's ticket and review databases and their sidecars.
-
-use std::error::Error;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-use garcon_base::file_stat::stat_std_handle;
+use crate::error::StoreResult;
+use garcon_base::{file_stat::stat_std_handle, private_file};
 use rusqlite::{Connection, OpenFlags};
-
-type BoxError = Box<dyn Error>;
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -18,15 +14,13 @@ enum Mode {
     Optional,
 }
 
-fn secure_file(path: &Path, mode: Mode) -> Result<Option<File>, BoxError> {
-    let mut options = OpenOptions::new();
+fn secure_file(path: &Path, mode: Mode) -> StoreResult<Option<File>> {
+    let mut options = private_file::file_options();
     options.read(true).write(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .mode(0o600);
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     #[cfg(windows)]
     {
@@ -56,15 +50,11 @@ fn secure_file(path: &Path, mode: Mode) -> Result<Option<File>, BoxError> {
     if !metadata.is_file() {
         return Err("SQLite database path is not a regular file.".into());
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    }
+    private_file::restrict_open_file(&file)?;
     Ok(Some(file))
 }
 
-pub fn secure_private_sqlite_sidecars(path: &Path) -> Result<(), BoxError> {
+pub fn secure_private_sqlite_sidecars(path: &Path) -> StoreResult<()> {
     for suffix in ["-wal", "-shm"] {
         let mut sidecar = path.as_os_str().to_owned();
         sidecar.push(suffix);
@@ -75,8 +65,8 @@ pub fn secure_private_sqlite_sidecars(path: &Path) -> Result<(), BoxError> {
 
 pub fn open_private_sqlite_database(
     path: &Path,
-    after_open: impl FnOnce() -> Result<(), BoxError>,
-) -> Result<Connection, BoxError> {
+    after_open: impl FnOnce() -> StoreResult<()>,
+) -> StoreResult<Connection> {
     let secured_file =
         secure_file(path, Mode::Create)?.ok_or("SQLite database could not be secured.")?;
     let original = stat_std_handle(&secured_file)?.identity;
@@ -89,7 +79,6 @@ pub fn open_private_sqlite_database(
     after_open()?;
     let opened =
         secure_file(path, Mode::Required)?.ok_or("SQLite database disappeared while opening.")?;
-    // SQLite does not expose its handle, so this only checks the pathname's current identity.
     let current = stat_std_handle(&opened)?.identity;
     if (current.dev, current.ino) != (original.dev, original.ino) {
         return Err("SQLite database was replaced while opening.".into());
@@ -97,7 +86,7 @@ pub fn open_private_sqlite_database(
     Ok(database)
 }
 
-pub fn configure_durable_sqlite(database: &Connection) -> Result<(), BoxError> {
+pub fn configure_durable_sqlite(database: &Connection) -> StoreResult<()> {
     database.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;")?;
     let journal =
         database.query_row("PRAGMA journal_mode=WAL", [], |row| row.get::<_, String>(0))?;

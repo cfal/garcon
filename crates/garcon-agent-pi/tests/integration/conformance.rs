@@ -2,7 +2,6 @@ use std::{cell::Cell, rc::Rc};
 
 use futures::TryStreamExt;
 use garcon_agent_pi::{PiAgentIntegration, config::create_pi_config};
-use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_interface::integration::AgentIntegrationClass;
 use garcon_interface::testing::{
     AgentIntegrationConformanceOptions, run_agent_integration_conformance,
@@ -16,6 +15,7 @@ use garcon_interface::{
     transcript::{AgentChatReference, AgentNativeSessionRef, AgentTranscriptSourceLocation},
 };
 use garcon_js::json::Opaque;
+use garcon_test_doubles::conformance_host;
 use serde_json::json;
 use tokio::task::LocalSet;
 
@@ -34,7 +34,6 @@ async fn pi_conforms_to_the_agent_integration_contract() {
             .await
             .unwrap();
             assert!(integration.native_history_import.is_some());
-            assert!(integration.legacy_history_import.is_some());
             assert!(integration.single_query.is_some());
             assert!(integration.steering.is_some());
             assert!(integration.forking.is_none());
@@ -207,16 +206,5 @@ async fn distinguishes_an_unbound_chat_from_an_unresolved_native_id_on_binding_a
     assert_eq!(
         error.downcast_ref::<AgentIntegrationError>().unwrap().code,
         AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE
-    );
-    assert!(
-        integration
-            .legacy_history_import
-            .as_ref()
-            .unwrap()
-            .load(request, None)
-            .try_concat()
-            .await
-            .unwrap()
-            .is_empty()
     );
 }

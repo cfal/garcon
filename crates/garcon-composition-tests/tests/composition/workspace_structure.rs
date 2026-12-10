@@ -1,12 +1,12 @@
-//! Architecture tests over the workspace's manifests and sources, one module
-//! per subject, and the helpers they share.
-
+mod comments;
+mod diagnostics;
 mod lifecycle;
 mod manifests;
 mod panic_sites;
 mod path_modules;
 mod providers;
 mod roles;
+mod syntax;
 mod test_seams;
 mod transcript;
 
@@ -53,10 +53,6 @@ fn rust_sources(path: &Path) -> Vec<PathBuf> {
         path.display()
     );
     files
-}
-
-fn source_at(path: &str) -> String {
-    std::fs::read_to_string(crates_root().join(path)).unwrap()
 }
 
 fn provider_source_roots() -> Vec<PathBuf> {
@@ -107,8 +103,6 @@ fn strings(value: &Value) -> Vec<&str> {
         .collect()
 }
 
-/// Whether a `cfg` attribute compiles its item only for tests: `test`,
-/// `feature = "test-support"`, an `all` with one of them, or an `any` of them.
 fn compiled_only_for_tests(attr: &syn::Attribute) -> bool {
     fn test_only(meta: &syn::Meta) -> bool {
         let nested = |list: &syn::MetaList| {
@@ -144,7 +138,6 @@ fn compiled_only_for_tests(attr: &syn::Attribute) -> bool {
             .is_ok_and(|meta| test_only(&meta))
 }
 
-/// The Rust sources of every crate, by crate directory.
 fn crate_sources() -> Vec<(String, PathBuf)> {
     let mut sources = Vec::new();
     for entry in crates_root().read_dir().unwrap() {
@@ -171,7 +164,6 @@ fn crate_sources() -> Vec<(String, PathBuf)> {
     sources
 }
 
-/// The Rust files under a crate, skipping a build directory left inside it.
 fn all_rust_files(directory: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for entry in directory.read_dir().unwrap() {

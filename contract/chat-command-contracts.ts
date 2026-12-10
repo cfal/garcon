@@ -111,7 +111,6 @@ export type CommandErrorCode = Extract<
   | 'CARRYOVER_COMPACTION_UNAVAILABLE'
   | 'CARRYOVER_COMPACTION_FAILED'
   | 'SOURCE_TRANSCRIPT_UNAVAILABLE'
-  | 'CARRYOVER_HISTORY_UNAVAILABLE'
   | 'CONTEXT_ENVELOPE_MISMATCH'
   | 'PREAMBLE_SLASH_COMMAND_BLOCKED'
   | 'PREAMBLE_SELECTION_COMPOSITION_INVALID'
@@ -185,12 +184,8 @@ export interface ForkChatCommandRequest {
   sourceChatId: string;
   chatId: string;
   upToOrdinal?: number;
-  // Consent to a handoff fork when the request cannot be forked natively. The client sets it
-  // only after asking the user, so an unconfirmed request surfaces the refusal instead.
   allowHandoffFork?: boolean;
   transcriptViewId?: string;
-  // A repeat under the same ID returns the fork it completed. Without one, an existing target
-  // chat is refused.
   clientRequestId?: string;
 }
 
@@ -226,8 +221,6 @@ export interface StartChatCommandRequest {
   images?: AgentCommandImage[];
   tags?: string[];
   userMessagePresentation?: UserMessagePresentation;
-  // Omitted means the server resolves current defaults at actual creation; an
-  // explicit list, including empty, is stored exactly as supplied.
   orderedPreambleIds?: readonly PreambleId[];
 }
 
@@ -315,8 +308,6 @@ export interface QueueEntryCreateCommandRequest {
   expectedAgentOwnershipEpoch?: string;
 }
 
-// Replacement edits text only; the entry keeps its attachments, so empty
-// content is valid for an entry that has any.
 export interface QueueEntryReplaceCommandRequest {
   clientRequestId: string;
   chatId: string;
@@ -354,10 +345,6 @@ export interface QueueEntryDeleteResponse extends CommandAcceptedResponse {
   control: ChatExecutionControlState;
 }
 
-// What a steer does when the active turn cannot take it now: `reject` answers
-// STEER_TURN_UNAVAILABLE, and `queue` holds it at the front of the queue until the turn can
-// take it, or runs it as the next turn if no turn does. `queue` keeps earlier queued steers
-// first even when the turn could take a steer now.
 export type SteerUnavailableTurnPolicy = 'reject' | 'queue';
 
 export interface SteerCommandRequest {
@@ -388,7 +375,6 @@ export interface QueuedSteerCommandResponse extends CommandAcceptedResponse {
   control: ChatExecutionControlState;
 }
 
-// Selects any queued text message; content and order revisions fence stale selections.
 export interface QueueEntrySteerCommandRequest {
   clientRequestId: string;
   chatId: string;
@@ -403,7 +389,6 @@ export interface QueueEntrySteerCommandResponse extends SteerCommandResponse {
   control?: ChatExecutionControlState;
 }
 
-// The queued message became a steer entry because the active turn could not take it yet.
 export interface QueuedQueueEntrySteerCommandResponse extends CommandAcceptedResponse {
   commandType: 'steer';
   chatId: string;
@@ -480,7 +465,6 @@ export interface AgentInterruptAndSendResponse extends CommandAcceptedResponse {
 export interface CompactCommandRequest {
   clientRequestId: string;
   chatId: string;
-  // Optional focus instructions for agents that support steering the summary.
   instructions?: string;
 }
 
@@ -832,7 +816,6 @@ export function parseSteerCommandRequest(value: unknown): SteerCommandRequest {
   ) {
     throw new CommandRequestValidationError('whenTurnUnavailable must be reject or queue');
   }
-  // Queued inputs carry no presentation, so a steer that may be queued cannot have one.
   if (body.whenTurnUnavailable === 'queue' && userMessagePresentation !== undefined) {
     throw new CommandRequestValidationError('A steer that may be queued cannot set userMessagePresentation');
   }

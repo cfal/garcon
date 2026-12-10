@@ -11,38 +11,42 @@ use std::{
 use async_trait::async_trait;
 use futures::FutureExt;
 use garcon_agent_amp::{
+    AmpAgentIntegration,
     amp_auth::get_amp_auth_status,
-    amp_cli::{AmpCliRuntime, create_thread, export_thread, run_single_query},
+    amp_cli::{AmpCliRuntime, AmpProtocol, create_thread, export_thread, run_single_query},
     config::{AmpConfig, create_amp_config},
     history_loader::load_amp_chat_messages,
-    runtime_types::{AmpExecutionRequest, AmpResumeRequest, AmpStartRequest},
 };
 use garcon_agents_common::{
-    direct::conformance_host::conformance_host,
+    cli_turn::request::{CliExecutionRequest, CliResumeRequest, CliStartRequest},
     execution::runtime_events::{
         AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, RuntimeSteerRequest,
         runtime_event_type,
     },
     lifecycle::process_exit_fence::{DEFAULT_TIMINGS, TerminationTimings},
-    test_support::{RecordingLogger, assert_cli_probe_skipped},
+    test_support::assert_cli_probe_skipped,
 };
 use garcon_base::errors::{ErrorInput, NamedError, error_metadata, has_node_error_code};
-use garcon_contract::{chat_modes::PermissionMode, chat_types::ChatMessage};
+use garcon_contract::{
+    chat_modes::{PermissionMode, ThinkingMode},
+    chat_types::ChatMessage,
+};
 use garcon_interface::{
     execution::AgentExecutionAdmission,
     host::AgentEnvironmentReader,
+    integration::AgentIntegrationClass,
     producer::AgentFinalResponse,
     resources::ExecutorResult,
     services::{AgentSteerRejectionReason, AgentSteerResult},
 };
 use garcon_js::{Clock, ManualClock};
+use garcon_test_doubles::{ProducerProbe, RecordingLogger, conformance_host};
 use serde_json::{Value, json};
 use tokio::{fs, sync::Notify, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
 
 const ID: &str = "T-00000000-0000-4000-8000-000000000001";
 const SIBLING_ID: &str = "T-00000000-0000-4000-8000-000000000002";
-// The name is nowhere on the PATH of a test machine.
 const MISSING: &str = "garcon-amp-missing-91d3c6";
 
 mod process_exit;
@@ -69,16 +73,17 @@ fn request(
     command: &str,
     events: Rc<RefCell<Vec<AgentRuntimeEvent>>>,
     terminal: Rc<Notify>,
-) -> AmpStartRequest {
-    AmpStartRequest {
+) -> CliStartRequest {
+    CliStartRequest {
         command: command.to_owned(),
+        attachments: Vec::new(),
         on_session_activated: None,
-        execution: AmpExecutionRequest {
+        execution: CliExecutionRequest {
             chat_id: "synthetic-chat".to_owned(),
             project_path: root.to_str().unwrap().to_owned(),
             model: "low".to_owned(),
             permission_mode: PermissionMode::BypassPermissions,
-            attachments: Vec::new(),
+            thinking_mode: ThinkingMode::None,
             admission: None,
             operation: AgentRuntimeOperation {
                 run_id: command.to_owned(),
@@ -102,7 +107,7 @@ async fn starts_steer_preparation_before_the_caller_can_continue() {
                 let root = tempfile::tempdir().unwrap();
                 let host = conformance_host("amp", root.path()).unwrap();
                 let runtime = AmpCliRuntime::new(
-                    config(root.path()),
+                    AmpProtocol::new(config(root.path())),
                     host.logger,
                     Rc::new(ManualClock::new(0)),
                     DEFAULT_TIMINGS,
@@ -164,7 +169,7 @@ async fn publishes_amp_web_inputs_suppresses_local_echoes_and_acknowledges_steer
             let root = tempfile::tempdir().unwrap();
             let host = conformance_host("amp", root.path()).unwrap();
             let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(946_684_800_000));
-            let runtime = AmpCliRuntime::new(config(root.path()), host.logger, clock, DEFAULT_TIMINGS);
+            let runtime = AmpCliRuntime::new(AmpProtocol::new(config(root.path())), host.logger, clock, DEFAULT_TIMINGS);
             let events = Rc::new(RefCell::new(Vec::new()));
             let terminal = Rc::new(Notify::new());
             let started = runtime.start_session(request(root.path(), "hold", events.clone(), terminal.clone())).await.unwrap();
@@ -191,7 +196,7 @@ async fn publishes_amp_web_inputs_suppresses_local_echoes_and_acknowledges_steer
             let prior_events = events.borrow().len();
             let failure_events = Rc::new(RefCell::new(Vec::new()));
             let failed = Rc::new(Notify::new());
-            runtime.run_turn(AmpResumeRequest { start: request(root.path(), "fail", failure_events.clone(), failed.clone()), agent_session_id: ID.to_owned() }).await.unwrap();
+            runtime.run_turn(CliResumeRequest { start: request(root.path(), "fail", failure_events.clone(), failed.clone()), agent_session_id: ID.to_owned() }).await.unwrap();
             failed.notified().await;
             assert_eq!(events.borrow().len(), prior_events);
             {
@@ -276,7 +281,7 @@ async fn reports_the_run_steerable_once_its_amp_process_is_registered() {
             let root = tempfile::tempdir().unwrap();
             let host = conformance_host("amp", root.path()).unwrap();
             let runtime = Rc::new(AmpCliRuntime::new(
-                config(root.path()),
+                AmpProtocol::new(config(root.path())),
                 host.logger,
                 Rc::new(ManualClock::new(0)),
                 DEFAULT_TIMINGS,
@@ -326,7 +331,6 @@ async fn names_a_thread_export_that_is_not_json_without_echoing_it() {
     assert_eq!(error.to_string(), "Amp thread export is not valid JSON");
 }
 
-/// An Amp stand-in that answers every command with `script`'s output.
 fn scripted_amp(root: &Path, script: &str) -> AmpConfig {
     let binary = root.join("scripted-amp");
     garcon_cases::fixtures::write_executable(&binary, script.as_bytes(), 0o700).unwrap();
@@ -336,8 +340,6 @@ fn scripted_amp(root: &Path, script: &str) -> AmpConfig {
 #[tokio::test]
 async fn exports_a_thread_larger_than_a_pipe_buffer_without_truncation() {
     let root = tempfile::tempdir().unwrap();
-    // A full stderr pipe before any stdout: reading one stream to its end
-    // before the other would deadlock.
     let config = scripted_amp(
         root.path(),
         "#!/bin/sh\n\
@@ -364,8 +366,6 @@ async fn exports_a_thread_larger_than_a_pipe_buffer_without_truncation() {
 #[tokio::test]
 async fn cancelling_an_export_mid_output_kills_the_child_and_returns_an_abort_error() {
     let root = tempfile::tempdir().unwrap();
-    // The marker follows 4 MiB of output, more than a pipe holds, so the export
-    // has read most of it when the child goes quiet with stdout still open.
     let config = scripted_amp(
         root.path(),
         "#!/bin/sh\n\
@@ -414,7 +414,7 @@ async fn resolves_startsession_on_thread_init_before_the_turn_finishes() {
                 let root = tempfile::tempdir().unwrap();
                 let host = conformance_host("amp", root.path()).unwrap();
                 let runtime = Rc::new(AmpCliRuntime::new(
-                    config(root.path()),
+                    AmpProtocol::new(config(root.path())),
                     host.logger,
                     Rc::new(ManualClock::new(0)),
                     DEFAULT_TIMINGS,
@@ -475,13 +475,17 @@ async fn replays_the_export_and_preserves_one_shot_exit_diagnostics() {
     let host = conformance_host("amp", root.path()).unwrap();
     let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(0));
     let runtime = AmpCliRuntime::new(
-        config.clone(),
+        AmpProtocol::new(config.clone()),
         host.logger.clone(),
         clock.clone(),
         DEFAULT_TIMINGS,
     );
     let cwd = root.path().to_str().unwrap();
-    let export = runtime.export_thread(ID, cwd, None).await.unwrap();
+    let export = runtime
+        .protocol()
+        .export_thread(ID, cwd, None)
+        .await
+        .unwrap();
     let history = load_amp_chat_messages(&export, clock.as_ref())
         .await
         .unwrap();
@@ -492,6 +496,7 @@ async fn replays_the_export_and_preserves_one_shot_exit_diagnostics() {
     assert_eq!(history.len(), 2);
     assert_eq!(
         runtime
+            .protocol()
             .export_thread("invalid", cwd, None)
             .await
             .unwrap_err()
@@ -520,7 +525,7 @@ async fn cancelling_an_in_flight_export_returns_an_abort_error() {
     let root = tempfile::tempdir().unwrap();
     let host = conformance_host("amp", root.path()).unwrap();
     let runtime = AmpCliRuntime::new(
-        config(root.path()),
+        AmpProtocol::new(config(root.path())),
         host.logger,
         Rc::new(ManualClock::new(0)),
         DEFAULT_TIMINGS,
@@ -536,7 +541,9 @@ async fn cancelling_an_in_flight_export_returns_an_abort_error() {
     };
     let (result, ()) = timeout(Duration::from_secs(5), async {
         tokio::join!(
-            runtime.export_thread("cancel-export", cwd, Some(&signal)),
+            runtime
+                .protocol()
+                .export_thread("cancel-export", cwd, Some(&signal)),
             cancel
         )
     })
@@ -549,7 +556,6 @@ async fn cancelling_an_in_flight_export_returns_an_abort_error() {
     assert_eq!(error.code, None);
 }
 
-// Answers the thread-creating CLI once and the missing binary afterwards.
 struct Vanishing {
     thread_cli: String,
     missing: String,
@@ -572,17 +578,57 @@ fn launch_failure(label: &str, result: ExecutorResult<impl std::fmt::Debug>) -> 
     json!({ "label": label, "failure": result.err().map(|error| error.to_string()) })
 }
 
-fn failed_turns(events: &[AgentRuntimeEvent]) -> Vec<Value> {
-    events
-        .iter()
-        .map(|event| match event {
-            AgentRuntimeEvent::RunEnded {
-                outcome: ProviderRunOutcome::Failed { error: Some(error) },
-                ..
-            } => json!({ "type": "run-ended", "message": error.message.clone() }),
-            _ => json!({ "type": "other" }),
+#[tokio::test]
+async fn a_failed_launch_reaches_its_producer_once_through_the_existing_settlement() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let cwd = root.path().to_str().unwrap();
+            let mut host = conformance_host("amp", root.path()).unwrap();
+            host.environment = Rc::new(Vanishing {
+                thread_cli: config(root.path()).binary().unwrap(),
+                missing: MISSING.to_owned(),
+                reads: Cell::new(0),
+            });
+            let integration = AmpAgentIntegration.create(host);
+            let failure = format!("Amp spawn failed: Executable not found in $PATH: \"{MISSING}\"");
+
+            let start = ProducerProbe::bind(&integration, "failed-start")
+                .await
+                .unwrap();
+            let error = integration
+                .execution
+                .start_with_admission(
+                    start
+                        .start_request(&integration, cwd, "fixture prompt")
+                        .unwrap(),
+                    None,
+                    None,
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), failure);
+            assert!(start.run_ends().is_empty());
+
+            let resume = ProducerProbe::bind(&integration, "failed-resume")
+                .await
+                .unwrap();
+            integration
+                .execution
+                .resume_with_admission(
+                    resume
+                        .resume_request(&integration, cwd, ID, "fixture prompt")
+                        .unwrap(),
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+            resume.run_ended().await;
+            tokio::task::yield_now().await;
+            assert_eq!(resume.run_ends(), [Some(failure)]);
         })
-        .collect()
+        .await;
 }
 
 #[tokio::test]
@@ -595,7 +641,7 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
             let cwd = root.path().to_str().unwrap();
             let new_runtime = |config: Rc<AmpConfig>| {
                 AmpCliRuntime::new(
-                    config,
+                    AmpProtocol::new(config),
                     host.logger.clone(),
                     Rc::new(ManualClock::new(0)),
                     DEFAULT_TIMINGS,
@@ -637,7 +683,6 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
             ];
             runtime.shutdown().await.unwrap();
 
-            // The thread is created by a CLI that exists; the turn is launched by the missing one.
             let vanishing = Rc::new(create_amp_config(Rc::new(Vanishing {
                 thread_cli,
                 missing: MISSING.to_owned(),
@@ -661,17 +706,17 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
             runtime.shutdown().await.unwrap();
 
             let not_found = format!("Executable not found in $PATH: \"{MISSING}\"");
-            let expected = ["single query", "export", "create thread", "start", "turn launch"]
-                .map(|label| json!({"label": label, "failure": not_found}));
+            let expected = ["single query", "export", "create thread", "start"]
+                .map(|label| json!({"label": label, "failure": not_found}))
+                .into_iter()
+                .chain([json!({"label": "turn launch", "failure": format!("Amp spawn failed: {not_found}")})])
+                .collect::<Vec<_>>();
             assert_eq!(reports, expected);
             assert_eq!(
                 json!(auth),
                 json!({"authenticated": false, "canReauth": false, "label": "Amp", "source": "none"})
             );
-            assert_eq!(
-                failed_turns(&launch_events.borrow()),
-                [json!({"type": "run-ended", "message": format!("Amp spawn failed: {not_found}")})]
-            );
+            assert!(launch_events.borrow().is_empty());
             assert!(start_events.borrow().is_empty());
             assert!(running.is_empty());
         })
@@ -686,7 +731,7 @@ async fn keeps_malformed_output_and_stderr_content_out_of_diagnostics() {
                 let root = tempfile::tempdir().unwrap();
                 let logger = Rc::new(RecordingLogger::default());
                 let runtime = AmpCliRuntime::new(
-                    config(root.path()),
+                    AmpProtocol::new(config(root.path())),
                     logger.clone(),
                     Rc::new(ManualClock::new(0)),
                     DEFAULT_TIMINGS,
@@ -743,7 +788,7 @@ async fn releases_session_sources_without_killing_a_sibling() {
                     let root = tempfile::tempdir().unwrap();
                     let logger = Rc::new(RecordingLogger::default());
                     let runtime = AmpCliRuntime::new(
-                        config(root.path()),
+                        AmpProtocol::new(config(root.path())),
                         logger.clone(),
                         Rc::new(ManualClock::new(0)),
                         DEFAULT_TIMINGS,
@@ -780,7 +825,7 @@ async fn releases_session_sources_without_killing_a_sibling() {
                         let runtime = runtime.clone();
                         async move {
                             runtime
-                                .run_turn(AmpResumeRequest {
+                                .run_turn(CliResumeRequest {
                                     start: sibling,
                                     agent_session_id: SIBLING_ID.to_owned(),
                                 })
@@ -824,7 +869,7 @@ async fn rejects_a_native_thread_collision_without_disturbing_the_original_chat(
                 let root = tempfile::tempdir().unwrap();
                 let host = conformance_host("amp", root.path()).unwrap();
                 let runtime = AmpCliRuntime::new(
-                    config(root.path()),
+                    AmpProtocol::new(config(root.path())),
                     host.logger,
                     Rc::new(ManualClock::new(0)),
                     DEFAULT_TIMINGS,
@@ -891,7 +936,7 @@ async fn marks_aborted_sessions_safely_and_allows_a_later_resume_on_the_same_thr
                 let root = tempfile::tempdir().unwrap();
                 let host = conformance_host("amp", root.path()).unwrap();
                 let runtime = AmpCliRuntime::new(
-                    config(root.path()),
+                    AmpProtocol::new(config(root.path())),
                     host.logger,
                     Rc::new(ManualClock::new(0)),
                     DEFAULT_TIMINGS,
@@ -902,7 +947,7 @@ async fn marks_aborted_sessions_safely_and_allows_a_later_resume_on_the_same_thr
                 assert!(runtime.running_sessions().is_empty());
                 let resumed = Rc::new(RefCell::new(Vec::new()));
                 runtime
-                    .run_turn(AmpResumeRequest {
+                    .run_turn(CliResumeRequest {
                         start: request(
                             root.path(),
                             "second",
@@ -932,7 +977,7 @@ async fn a_termination_that_panics_fails_every_abort_and_a_later_turn_on_the_ses
                 let root = tempfile::tempdir().unwrap();
                 let host = conformance_host("amp", root.path()).unwrap();
                 let runtime = AmpCliRuntime::new(
-                    config(root.path()),
+                    AmpProtocol::new(config(root.path())),
                     host.logger,
                     Rc::new(ManualClock::new(0)),
                     DEFAULT_TIMINGS,
@@ -963,7 +1008,7 @@ async fn a_termination_that_panics_fails_every_abort_and_a_later_turn_on_the_ses
                 assert!(runtime.running_sessions().is_empty());
                 let resumed = Rc::new(RefCell::new(Vec::new()));
                 runtime
-                    .run_turn(AmpResumeRequest {
+                    .run_turn(CliResumeRequest {
                         start: request(
                             root.path(),
                             "second",
@@ -1043,7 +1088,7 @@ async fn admission_cancellation_rejects_a_real_blocked_pipe_write_after_child_ex
                 let root = tempfile::tempdir().unwrap();
                 let logger = Rc::new(RecordingLogger::default());
                 let runtime = AmpCliRuntime::new(
-                    config(root.path()),
+                    AmpProtocol::new(config(root.path())),
                     logger.clone(),
                     Rc::new(ManualClock::new(0)),
                     TerminationTimings {
@@ -1096,12 +1141,10 @@ async fn admission_cancellation_rejects_a_real_blocked_pipe_write_after_child_ex
                     })
                     .await;
                 assert!(runtime.running_sessions().is_empty());
-                assert!(
-                    !events
-                        .borrow()
-                        .iter()
-                        .any(|event| matches!(event, AgentRuntimeEvent::Steerable))
-                );
+                assert!(!events.borrow().iter().any(|event| matches!(
+                    event,
+                    AgentRuntimeEvent::Steerable | AgentRuntimeEvent::RunEnded { .. }
+                )));
                 runtime.shutdown().await.unwrap();
             })
             .await
@@ -1128,7 +1171,7 @@ async fn a_real_child_exiting_before_reading_a_large_prompt_reports_its_exit_cod
                 .unwrap();
             let host = conformance_host("amp", root.path()).unwrap();
             let runtime = AmpCliRuntime::new(
-                config(root.path()),
+                AmpProtocol::new(config(root.path())),
                 host.logger,
                 Rc::new(ManualClock::new(0)),
                 DEFAULT_TIMINGS,
@@ -1143,7 +1186,7 @@ async fn a_real_child_exiting_before_reading_a_large_prompt_reports_its_exit_cod
             start.command = "x".repeat(4 * 1024 * 1024);
             let error = timeout(
                 Duration::from_secs(10),
-                runtime.run_turn(AmpResumeRequest {
+                runtime.run_turn(CliResumeRequest {
                     start,
                     agent_session_id: ID.to_owned(),
                 }),
@@ -1152,19 +1195,12 @@ async fn a_real_child_exiting_before_reading_a_large_prompt_reports_its_exit_cod
             .unwrap()
             .unwrap_err();
             assert!(error.to_string().contains("code 3"), "{error}");
-            assert!(events.borrow().iter().all(|event| match event {
-                AgentRuntimeEvent::RunEnded {
-                    outcome: ProviderRunOutcome::Failed { error: Some(error) },
-                    ..
-                } => {
-                    error
-                        .message
-                        .as_deref()
-                        .is_some_and(|message| message.contains("code 3"))
-                }
-                AgentRuntimeEvent::RunEnded { .. } => false,
-                _ => true,
-            }));
+            assert!(
+                !events
+                    .borrow()
+                    .iter()
+                    .any(|event| matches!(event, AgentRuntimeEvent::RunEnded { .. }))
+            );
             runtime.shutdown().await.unwrap();
         })
         .await;
@@ -1196,7 +1232,7 @@ async fn stop_pending_write(resume: bool, action: StopPath) {
     let root = tempfile::tempdir().unwrap();
     let logger = Rc::new(RecordingLogger::default());
     let runtime = AmpCliRuntime::new(
-        config(root.path()),
+        AmpProtocol::new(config(root.path())),
         logger.clone(),
         Rc::new(ManualClock::new(0)),
         TerminationTimings {
@@ -1226,7 +1262,7 @@ async fn stop_pending_write(resume: bool, action: StopPath) {
         async move {
             if resume {
                 runtime
-                    .run_turn(AmpResumeRequest {
+                    .run_turn(CliResumeRequest {
                         start,
                         agent_session_id: ID.to_owned(),
                     })
@@ -1258,7 +1294,10 @@ async fn stop_pending_write(resume: bool, action: StopPath) {
     let error = launch.await.unwrap().unwrap_err();
     match action {
         StopPath::Signal => assert_eq!(error_metadata(error.as_ref()).name, "AbortError"),
-        _ => assert_eq!(error.to_string(), "Amp session was retired before launch"),
+        _ => assert_eq!(
+            error.to_string(),
+            "Amp spawn failed: Amp session was retired before launch"
+        ),
     }
     if let Some(stopping) = stopping {
         assert!(stopping.await.unwrap().unwrap());
@@ -1286,7 +1325,7 @@ async fn release_during_admission_prevents_a_late_spawn() {
                 let root = tempfile::tempdir().unwrap();
                 let host = conformance_host("amp", root.path()).unwrap();
                 let runtime = AmpCliRuntime::new(
-                    config(root.path()),
+                    AmpProtocol::new(config(root.path())),
                     host.logger,
                     Rc::new(ManualClock::new(0)),
                     DEFAULT_TIMINGS,
@@ -1302,7 +1341,7 @@ async fn release_during_admission_prevents_a_late_spawn() {
                     let runtime = runtime.clone();
                     async move {
                         runtime
-                            .run_turn(AmpResumeRequest {
+                            .run_turn(CliResumeRequest {
                                 start,
                                 agent_session_id: ID.to_owned(),
                             })
@@ -1314,9 +1353,165 @@ async fn release_during_admission_prevents_a_late_spawn() {
                 runtime.release_session("synthetic-chat", Some(ID));
                 release.notify_one();
                 let error = running.await.unwrap().unwrap_err();
-                assert_eq!(error.to_string(), "Amp session was retired before launch");
+                assert_eq!(
+                    error.to_string(),
+                    "Amp spawn failed: Amp session was retired before launch"
+                );
                 assert!(runtime.running_sessions().is_empty());
                 runtime.shutdown().await.unwrap();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn shutdown_during_admission_refuses_the_launch_as_a_shut_down_runtime() {
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(10), async {
+                let root = tempfile::tempdir().unwrap();
+                let host = conformance_host("amp", root.path()).unwrap();
+                let runtime = AmpCliRuntime::new(
+                    AmpProtocol::new(config(root.path())),
+                    host.logger,
+                    Rc::new(ManualClock::new(0)),
+                    DEFAULT_TIMINGS,
+                );
+                let events = Rc::new(RefCell::new(Vec::new()));
+                let mut start =
+                    request(root.path(), "hold", events.clone(), Rc::new(Notify::new()));
+                let admission = Rc::new(Admission {
+                    hold: Some(Default::default()),
+                    ..Default::default()
+                });
+                start.execution.admission = Some(admission.clone());
+                let running = tokio::task::spawn_local({
+                    let runtime = runtime.clone();
+                    async move {
+                        runtime
+                            .run_turn(CliResumeRequest {
+                                start,
+                                agent_session_id: ID.to_owned(),
+                            })
+                            .await
+                    }
+                });
+                let (entered, release) = admission.hold.as_ref().unwrap();
+                entered.notified().await;
+                let shutdown = runtime.shutdown();
+                release.notify_one();
+                let error = running.await.unwrap().unwrap_err();
+                assert_eq!(
+                    error.to_string(),
+                    "Amp spawn failed: Amp runtime has shut down"
+                );
+                assert!(events.borrow().is_empty());
+                shutdown.await.unwrap();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_fence_raised_during_admission_refuses_the_launch() {
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(20), async {
+                let root = tempfile::tempdir().unwrap();
+                let host = conformance_host("amp", root.path()).unwrap();
+                let runtime = AmpCliRuntime::new(
+                    AmpProtocol::new(config(root.path())),
+                    host.logger,
+                    Rc::new(ManualClock::new(0)),
+                    TerminationTimings {
+                        term_ms: 10_000,
+                        kill_ms: 1_000,
+                    },
+                );
+                runtime
+                    .run_turn(CliResumeRequest {
+                        start: request(
+                            root.path(),
+                            "linger-then-flood",
+                            Rc::default(),
+                            Rc::new(Notify::new()),
+                        ),
+                        agent_session_id: ID.to_owned(),
+                    })
+                    .await
+                    .unwrap();
+                let events = Rc::new(RefCell::new(Vec::new()));
+                let mut next = request(root.path(), "hold", events.clone(), Rc::new(Notify::new()));
+                let admission = Rc::new(Admission {
+                    hold: Some(Default::default()),
+                    ..Default::default()
+                });
+                next.execution.admission = Some(admission.clone());
+                let running = tokio::task::spawn_local({
+                    let runtime = runtime.clone();
+                    async move {
+                        runtime
+                            .run_turn(CliResumeRequest {
+                                start: next,
+                                agent_session_id: ID.to_owned(),
+                            })
+                            .await
+                    }
+                });
+                let (entered, release) = admission.hold.as_ref().unwrap();
+                entered.notified().await;
+                fs::write(root.path().join("flood"), "").await.unwrap();
+                while runtime.exits().assert_clear(ID).is_ok() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                release.notify_one();
+                let error = running.await.unwrap().unwrap_err();
+                assert_eq!(
+                    error.to_string(),
+                    "Amp spawn failed: A previous process for this session has not exited"
+                );
+                assert!(events.borrow().is_empty());
+                fs::write(root.path().join("allow-exit"), "").await.unwrap();
+                runtime.shutdown().await.unwrap();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_start_whose_caller_leaves_during_admission_still_launches_before_shutdown() {
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(10), async {
+                let root = tempfile::tempdir().unwrap();
+                let host = conformance_host("amp", root.path()).unwrap();
+                let runtime = AmpCliRuntime::new(
+                    AmpProtocol::new(config(root.path())),
+                    host.logger,
+                    Rc::new(ManualClock::new(0)),
+                    DEFAULT_TIMINGS,
+                );
+                let mut start = request(root.path(), "release-idle", Rc::default(), Rc::new(Notify::new()));
+                let admission = Rc::new(Admission {
+                    hold: Some(Default::default()),
+                    ..Default::default()
+                });
+                start.execution.admission = Some(admission.clone());
+                let (entered, release) = admission.hold.as_ref().unwrap();
+                tokio::select! {
+                    _ = runtime.start_session(start) => panic!("the start finished while its admission was held"),
+                    () = entered.notified() => {}
+                }
+                release.notify_one();
+                wait_for_marker(root.path(), &format!("ready-{ID}")).await;
+                runtime.shutdown().await.unwrap();
+                assert!(root.path().join(format!("retired-{ID}")).exists());
             })
             .await
             .unwrap();
@@ -1342,16 +1537,15 @@ async fn fail_on_prompt_write(root: &Path, runtime: &AmpCliRuntime) {
         .err()
         .expect("closed stdin must fail");
     assert!(
-        has_node_error_code(ErrorInput::Error(error.as_ref()), "EPIPE"),
+        error.to_string().starts_with("Amp spawn failed: "),
+        "{error}"
+    );
+    assert!(
+        has_node_error_code(ErrorInput::Error(error.source().unwrap()), "EPIPE"),
         "{error}"
     );
     wait_for_marker(root, "closed-prompt-terminated").await;
-    assert!(matches!(events.borrow().as_slice(), [
-        AgentRuntimeEvent::RunEnded {
-            run_id, outcome: ProviderRunOutcome::Failed { error: Some(failure) }, ..
-        }
-    ] if run_id == "failed-prompt" && failure.code == "PROVIDER_FAILURE"
-        && failure.message.as_deref() == Some(format!("Amp spawn failed: {error}").as_str())));
+    assert!(events.borrow().is_empty());
     assert!(runtime.running_sessions().is_empty());
     fs::remove_file(root.join("close-prompt-input"))
         .await
@@ -1366,7 +1560,7 @@ async fn kills_and_rolls_back_a_process_whose_prompt_write_fails_synchronously()
                 let root = tempfile::tempdir().unwrap();
                 let host = conformance_host("amp", root.path()).unwrap();
                 let runtime = AmpCliRuntime::new(
-                    config(root.path()),
+                    AmpProtocol::new(config(root.path())),
                     host.logger,
                     Rc::new(ManualClock::new(0)),
                     DEFAULT_TIMINGS,
@@ -1389,7 +1583,7 @@ async fn tlv5_l07_07_amp_unit_01_retires_an_established_source_only_after_a_fres
                 let root = tempfile::tempdir().unwrap();
                 let logger = Rc::new(RecordingLogger::default());
                 let runtime = AmpCliRuntime::new(
-                    config(root.path()),
+                    AmpProtocol::new(config(root.path())),
                     logger.clone(),
                     Rc::new(ManualClock::new(0)),
                     DEFAULT_TIMINGS,
@@ -1468,7 +1662,7 @@ async fn overlapping_turns(close_publisher: bool) {
         let root = tempfile::tempdir().unwrap();
         let logger = Rc::new(RecordingLogger::default());
         let runtime = AmpCliRuntime::new(
-            config(root.path()),
+            AmpProtocol::new(config(root.path())),
             logger.clone(),
             Rc::new(ManualClock::new(0)),
             DEFAULT_TIMINGS,
@@ -1516,7 +1710,7 @@ async fn overlapping_turns(close_publisher: bool) {
             let runtime = runtime.clone();
             async move {
                 runtime
-                    .run_turn(AmpResumeRequest {
+                    .run_turn(CliResumeRequest {
                         start,
                         agent_session_id: ID.to_owned(),
                     })
@@ -1570,7 +1764,6 @@ async fn overlapping_turns(close_publisher: bool) {
     .unwrap();
 }
 
-/// Live processes whose command line names every marker; a zombie has exited.
 #[cfg(target_os = "linux")]
 fn live_processes_naming(markers: &[&str]) -> usize {
     std::fs::read_dir("/proc")
@@ -1600,9 +1793,8 @@ async fn a_panicking_stdout_handler_kills_the_child_fails_the_turn_and_admits_a_
                 let root = tempfile::tempdir().unwrap();
                 let marker = root.path().to_str().unwrap().to_owned();
                 let logger = Rc::new(RecordingLogger::default());
-                // The reader's failure log panics too, before the turn is settled.
                 let runtime = AmpCliRuntime::new(
-                    config(root.path()),
+                    AmpProtocol::new(config(root.path())),
                     Rc::new(PanicsOnError {
                         message: "Amp stdout reader failed.",
                         recorded: logger.clone(),
@@ -1637,11 +1829,10 @@ async fn a_panicking_stdout_handler_kills_the_child_fails_the_turn_and_admits_a_
                 }
                 assert!(runtime.running_sessions().is_empty());
 
-                // The fence admits the next turn once it observes the killed child's exit.
                 let resumed = loop {
                     let resumed = Rc::new(RefCell::new(Vec::new()));
                     match runtime
-                        .run_turn(AmpResumeRequest {
+                        .run_turn(CliResumeRequest {
                             start: request(
                                 root.path(),
                                 "second",
@@ -1669,7 +1860,6 @@ async fn a_panicking_stdout_handler_kills_the_child_fails_the_turn_and_admits_a_
         .await;
 }
 
-/// Records every call, then panics on one error message.
 #[cfg(target_os = "linux")]
 struct PanicsOnError {
     message: &'static str,
@@ -1719,7 +1909,7 @@ async fn a_reader_dropped_before_its_first_poll_still_kills_the_child_and_ends_t
     let marker = root.path().to_str().unwrap().to_owned();
     let turn_process = [marker.as_str(), "--stream-json-input"];
     let runtime = AmpCliRuntime::new(
-        config(root.path()),
+        AmpProtocol::new(config(root.path())),
         Rc::new(RecordingLogger::default()),
         Rc::new(ManualClock::new(0)),
         DEFAULT_TIMINGS,
@@ -1735,7 +1925,6 @@ async fn a_reader_dropped_before_its_first_poll_still_kills_the_child_and_ends_t
                 Rc::new(Notify::new()),
             ));
             let mut start = std::pin::pin!(start);
-            // Stops at the poll that spawns the turn process and, with it, its reader.
             timeout(Duration::from_secs(10), async {
                 while futures::poll!(&mut start).is_pending()
                     && live_processes_naming(&turn_process) == 0
@@ -1766,7 +1955,6 @@ async fn a_reader_dropped_before_its_first_poll_still_kills_the_child_and_ends_t
     .expect("the dropped reader left its child running");
 }
 
-/// Whether the process exists and has not exited; a zombie has exited.
 #[cfg(target_os = "linux")]
 fn process_running(pid: i32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
@@ -1775,8 +1963,6 @@ fn process_running(pid: i32) -> bool {
     })
 }
 
-/// Waits for a process to end within two seconds, which only the kill guard
-/// can do for a child that ignores TERM under a minute-long fence.
 #[cfg(target_os = "linux")]
 async fn assert_ends_promptly(pid: i32) {
     timeout(Duration::from_secs(2), async {
@@ -1804,8 +1990,6 @@ async fn wait_for_pid(root: &Path, name: &str) -> i32 {
     }
 }
 
-/// An Amp stand-in whose processes ignore TERM, so a fence cannot end them
-/// before its minute-long grace, and whose turn waits for `go` to report init.
 #[cfg(target_os = "linux")]
 fn guard_only_amp(root: &Path) -> Rc<AmpConfig> {
     let binary = root.join("amp");
@@ -1848,7 +2032,7 @@ async fn the_kill_guard_alone_ends_a_turn_child_when_its_reader_panics() {
             timeout(Duration::from_secs(20), async {
                 let root = tempfile::tempdir().unwrap();
                 let runtime = AmpCliRuntime::new(
-                    guard_only_amp(root.path()),
+                    AmpProtocol::new(guard_only_amp(root.path())),
                     Rc::new(RecordingLogger::default()),
                     Rc::new(ManualClock::new(0)),
                     PATIENT_FENCE,
@@ -1892,13 +2076,11 @@ async fn the_kill_guard_alone_ends_a_thread_creation_child_when_its_scope_panics
                     .await
                     .unwrap();
                 let runtime = AmpCliRuntime::new(
-                    guard_only_amp(root.path()),
+                    AmpProtocol::new(guard_only_amp(root.path())),
                     Rc::new(RecordingLogger::default()),
                     Rc::new(ManualClock::new(0)),
                     PATIENT_FENCE,
                 );
-                // The creation scope panics right after its spawn, so the child is
-                // found by its command line rather than observed beforehand.
                 let marker = [root.path().to_str().unwrap(), "threads", "new"];
                 let fault = test_fault::arm_once("amp_cli.thread_creation");
                 let unwound = contain_future(

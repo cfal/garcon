@@ -290,14 +290,12 @@ test('HEAD does not compare an encoder-dependent compressed length', async () =>
 
 test('HEAD dials an IPv6 literal without brackets', async () => {
   const reply = 'HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n';
-  // The mapped address reaches the same IPv4 loopback listener.
   expect(framingDifference(http('HEAD', 200, {}), await captureWireReply('HEAD', reply, '[::ffff:127.0.0.1]'))).toBeNull();
 });
 
 test('206 compares the exact range bytes, Content-Range and Content-Type but not a valid optional length', async () => {
   const original = '{ "x": 1 }';
   const headers = { 'content-type': 'application/json', 'content-range': 'bytes 0-9/20' };
-  // Checked-in partial responses use text; new captures keep the unparsed bytes.
   const expected = http('GET', 206, { ...headers, 'content-length': '10' }, { kind: 'text', value: original });
   const get = (body: string, range = 'bytes 0-9/20', contentType = 'application/json', length = '') => captureWireReply('GET',
     `HTTP/1.1 206 Partial Content\r\nConnection: close\r\nContent-Type: ${contentType}\r\nContent-Range: ${range}\r\n${length}\r\n${body}`);
@@ -433,7 +431,6 @@ describe('normalizeCapture of a body too large to record', () => {
       headers: {},
       body: { kind: 'text-digest', sha256: sha256(normalized), length: Buffer.byteLength(normalized) },
     });
-    // The digest is of the normalized text, not of the body as sent.
     expect(sha256(value)).not.toBe(sha256(normalized));
   });
 

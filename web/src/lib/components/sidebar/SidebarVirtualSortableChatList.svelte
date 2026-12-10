@@ -114,9 +114,6 @@
 	let separatorPixelRatio = $state(1);
 	let pendingRecenter = $state<string | null>(null);
 	let bottomPadding = $derived(isMobile ? mobileBottomPadding : desktopBottomPadding);
-	// Reorder and quick-move only apply to the manual sort order; the
-	// recent-activity sort is derived, so reordering is disabled there.
-	// Dragging a chat onto a workspace window stays available in every sort mode.
 	let dragEnabled = $derived(!isMultiSelectMode);
 	let reorderEnabled = $derived(
 		dragEnabled && displayOptions.sortMode === 'manual' && !reorder.busy,
@@ -134,7 +131,6 @@
 		}
 		return undefined;
 	});
-	// Hidden idle delegates narrow only delegated reorder scopes; top-level chats are always listed.
 	const delegatedMoveBoundaryLabels = $derived(
 		hidesIdleDelegatedChats(displayOptions) ? filteredMoveBoundaryLabels() : moveBoundaryLabels,
 	);
@@ -188,7 +184,6 @@
 		return virtualItems.flatMap((virtualItem) => {
 			const row = displayRows[virtualItem.index];
 			if (row?.key === virtualItem.key) return [{ row, virtualItem }];
-			// Regrouping can precede the geometry update; stale items still resolve by key.
 			indexesByKey ??= new Map(displayRows.map((item, index) => [item.key, index]));
 			const index = indexesByKey.get(virtualItem.key);
 			if (index === undefined) return [];
@@ -196,8 +191,6 @@
 		});
 	});
 	let totalHeight = $derived(virtualSnapshot.sizerSize + bottomPadding);
-	// Single-line rows drop the separator line entirely; no trailing slot is
-	// reserved for it.
 	let separatorItems = $derived(
 		displayOptions.chatItemLayout === 'single-line'
 			? []
@@ -256,7 +249,6 @@
 			pendingRecenter = null;
 	});
 	const desktopViewport = $derived(isMobile ? null : viewportRef);
-	// The list, including bottom padding, is the viewport's only in-flow content.
 	const autoScrollViewport = $derived(
 		viewportHeight > 0 && totalHeight > viewportHeight && rows.length > 0 ? desktopViewport : null,
 	);
@@ -298,10 +290,6 @@
 	function cancelUnmountedDragSource(chatId: string): void {
 		touchPress.sourceUnmounted(chatId);
 		if (draggingChatId !== chatId || chatRowForId(chatId)) return;
-		// Window-only drags (derived sort modes) survive a source row unmount: a
-		// real drop still reaches the list-level monitor and ends the drag there,
-		// and a cancelled drag is recovered by pragmatic's broken-drag detection.
-		// Reorder drags cancel only when the source leaves the projection.
 		if (!reorderEnabled) return;
 		if (reorder.activeList) reorder.cancel();
 		clearDragPresentation();
@@ -406,7 +394,6 @@
 		dropTargets: DropTargetRecord[],
 		input: Input,
 	): SidebarDropInstruction | null {
-		// Cancellation clears the accepted targets, even when the pointer is still over a row.
 		const accepted = dropTargets.some(
 			({ element, isActiveDueToStickiness }) => element === viewportRef && !isActiveDueToStickiness,
 		);
@@ -479,7 +466,6 @@
 
 	const touchPress = new SidebarTouchPressController({
 		canReorder: () => reorderEnabled && draggingChatId === null,
-		// Long press selection is the mobile counterpart of Ctrl/Cmd+Click.
 		canSelect: (chatId) =>
 			isMobile &&
 			!isMultiSelectMode &&
@@ -565,8 +551,6 @@
 
 	onDestroy(() => {
 		reorder.cancel();
-		// The drag monitor is torn down with the list, so a drag the list still
-		// owns (its source row may already be unmounted) would leak otherwise.
 		workspaceChatDrag.endIfOwned(draggingChatId);
 		virtual.destroy();
 	});

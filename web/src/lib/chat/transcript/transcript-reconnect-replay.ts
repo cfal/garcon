@@ -83,7 +83,6 @@ export class TranscriptReconnectReplayState {
 		return 'applied';
 	}
 
-	/** Reports whether buffered live batches were discarded. */
 	abort(token: number): boolean {
 		const replay = this.#active;
 		if (!replay || replay.token !== token) return false;

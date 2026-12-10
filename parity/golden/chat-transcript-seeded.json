@@ -886,14 +886,13 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "title must contain well-formed Unicode",
+            "error": "Request body is not well-formed Unicode.",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
           }
         },
         "headers": {
-          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -913,14 +912,13 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "content must contain well-formed Unicode",
+            "error": "Request body is not well-formed Unicode.",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
           }
         },
         "headers": {
-          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -940,14 +938,39 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "title must contain well-formed Unicode",
+            "error": "Request body is not well-formed Unicode.",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
           }
         },
         "headers": {
-          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/rows"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-surrogate-in-an-unread-field",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Request body is not well-formed Unicode.",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1140,11 +1163,6 @@
           "workspace/agent-data": "0755",
           "workspace/agent-data/shell": "0755",
           "workspace/agent-data/shell/sessions-v1": "0755",
-          "workspace/carryover-transcripts": "0700",
-          "workspace/carryover-transcripts/quarantine": "0700",
-          "workspace/carryover-transcripts/segments": "0700",
-          "workspace/carryover-transcripts/tmp": "0700",
-          "workspace/carryover-transcripts/trash": "0700",
           "workspace/shares": "0700",
           "workspace/transcript-ledgers": "0700",
           "workspace/transcript-ledgers/{{target.body.chatId}}": "0700"

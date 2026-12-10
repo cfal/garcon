@@ -1,12 +1,9 @@
-//! Replays the recorded cases of executable overrides.
-
 use garcon_agents_common::environment::executable_override::resolve_executable_override;
 use garcon_cases::{CaseError, replay, round_tripped, text};
 use serde_json::{Value, json};
 
 #[test]
 fn recorded_executable_override_matches() {
-    // The recording resolves relative commands against the root directory on Linux.
     let stats = replay(
         concat!(
             env!("CARGO_MANIFEST_DIR"),

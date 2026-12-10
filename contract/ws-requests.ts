@@ -1,13 +1,9 @@
-// Discriminated union of WebSocket request messages the client can emit.
-// Mutating chat commands use the HTTP command ledger; WS is read/resume only.
-
 export interface AgentCommandImage {
   data: string;
   name?: string;
   mimeType?: string;
 }
 
-// Narrows an unknown value to string | null for chatId fields.
 function strOrNull(v: unknown): string | null {
   return typeof v === 'string' ? v : null;
 }
@@ -95,8 +91,6 @@ export class ChatReloadRequest {
   }
 }
 
-// Cancels this socket's reload with the given request ID. Cancellation stops
-// reading native history; a reload already saving still completes.
 export class ChatReloadCancelRequest {
   readonly type = 'chat-reload-cancel' as const;
   constructor(

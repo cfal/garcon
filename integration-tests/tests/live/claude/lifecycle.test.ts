@@ -211,8 +211,6 @@ describe('live Claude lifecycle', () => {
         && event.outcome === 'interrupt-requested'
         && event.intent === 'stop');
       expect(outcomeIndex).toBeGreaterThanOrEqual(0);
-      // Stopping is sampled from stop-in-flight state, so a fast settlement can skip it.
-      // Its ordering only binds when the phase was observed.
       if (stoppingIndex >= 0) expect(outcomeIndex).toBeGreaterThan(stoppingIndex);
       expect(stopEvents).not.toContainEqual(expect.objectContaining({
         type: 'agent-run-failed',

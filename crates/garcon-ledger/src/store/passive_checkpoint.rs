@@ -7,13 +7,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use garcon_base::log::{Logger, ScopedLogger, create_logger};
+use garcon_base::{
+    log::{Logger, ScopedLogger, create_logger},
+    panic_containment::test_fault,
+};
 use rusqlite::OpenFlags;
 use serde_json::json;
 use tokio::sync::Semaphore;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-use crate::{connection_entry::ConnectionEntry, off_loop_connection};
+use crate::{connection_entry::ConnectionEntry, fault_points, off_loop_connection};
 
 use super::{LedgerKey, TranscriptLedgerStore};
 
@@ -41,8 +44,6 @@ pub(super) struct PassiveCheckpoints {
     lag: RefCell<HashMap<String, LastWarning>>,
     policy: Cell<Policy>,
     #[cfg(test)]
-    before_close: RefCell<Option<BeforeClose>>,
-    #[cfg(test)]
     events: RefCell<Vec<(&'static str, serde_json::Value)>>,
 }
 
@@ -60,8 +61,6 @@ impl Default for PassiveCheckpoints {
                 lag_frames: 4_096,
                 log_frames: 8_192,
             }),
-            #[cfg(test)]
-            before_close: RefCell::default(),
             #[cfg(test)]
             events: RefCell::default(),
         }
@@ -109,17 +108,11 @@ impl PassiveCheckpoints {
             };
             let db_path = path.clone();
             let cancel = job.cancel.clone();
-            #[cfg(test)]
-            let before_close = self.before_close.borrow_mut().take();
             let result = tokio::task::spawn_blocking(move || {
                 if cancel.is_cancelled() {
                     return None;
                 }
-                Some(checkpoint(
-                    &db_path,
-                    #[cfg(test)]
-                    before_close,
-                ))
+                Some(checkpoint(&db_path))
             })
             .await;
             drop(permit);
@@ -227,10 +220,7 @@ struct Frames {
     checkpointed_frames: i64,
 }
 
-fn checkpoint(
-    path: &Path,
-    #[cfg(test)] before_close: Option<BeforeClose>,
-) -> rusqlite::Result<Frames> {
+fn checkpoint(path: &Path) -> rusqlite::Result<Frames> {
     let db = off_loop_connection::open(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     #[cfg(feature = "test-support")]
     let db = {
@@ -240,7 +230,6 @@ fn checkpoint(
     };
     let result = (|| {
         db.busy_timeout(Duration::ZERO)?;
-        // Opens the WAL pager before asking SQLite to checkpoint this connection.
         db.query_row("PRAGMA schema_version", [], |_| Ok(()))?;
         #[cfg(feature = "test-support")]
         crate::storage_gate::sqlite_entry("backgroundPassiveCheckpoint");
@@ -252,30 +241,10 @@ fn checkpoint(
             })
         })
     })();
-    #[cfg(test)]
-    let after_close = before_close.map(BeforeClose::hold);
+    test_fault::reach_blocking(fault_points::PASSIVE_CHECKPOINT_CLOSE, path);
     db.close().map_err(|(_, error)| error)?;
-    #[cfg(test)]
-    if let Some(closed) = after_close {
-        let _ = closed.send(());
-    }
+    test_fault::reach_blocking(fault_points::PASSIVE_CHECKPOINT_CLOSED, path);
     result
-}
-
-#[cfg(test)]
-struct BeforeClose {
-    entered: tokio::sync::oneshot::Sender<()>,
-    release: tokio::sync::oneshot::Receiver<()>,
-    closed: tokio::sync::oneshot::Sender<()>,
-}
-
-#[cfg(test)]
-impl BeforeClose {
-    fn hold(self) -> tokio::sync::oneshot::Sender<()> {
-        let _ = self.entered.send(());
-        let _ = self.release.blocking_recv();
-        self.closed
-    }
 }
 
 #[must_use = "hold the retirement guard through the protected operation"]

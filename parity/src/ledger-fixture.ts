@@ -13,7 +13,6 @@ async function seedLedger(workspace: string, chatId: string, viewId: string, row
   const root = join(workspace, 'transcript-ledgers');
   const directory = join(root, parseChatId(chatId));
   const path = join(directory, 'ledger.sqlite');
-  // The disk witness compares exact sqlite_master definitions in creation order.
   const schema = await readFile(new URL('../fixtures/ledger-v3.sql', import.meta.url), 'utf8');
   await mkdir(directory, { recursive: true, mode: 0o700 });
   await writeFile(path, '', { flag: 'wx', mode: 0o600 });

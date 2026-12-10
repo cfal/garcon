@@ -1,7 +1,3 @@
-// Inline snippet trigger detection for the chat composer. Typing the configured
-// trigger prefix (default ";;") at a word boundary opens the snippet palette,
-// which replaces the trigger span with the expanded snippet at the caret.
-
 export const DEFAULT_SNIPPET_TRIGGER = ';;';
 const SNIPPET_TRIGGER_MIN_LENGTH = 2;
 export const SNIPPET_TRIGGER_MAX_LENGTH = 4;
@@ -18,10 +14,6 @@ function hasControlCharacter(value: string): boolean {
 	});
 }
 
-// Reports which rule a candidate trigger violates, if any. Format covers the
-// length bounds plus reserved characters (whitespace, slash, at-sign, control
-// chars); charset rejects prefixes made only of short-name characters, which
-// would be indistinguishable from the prose and names that follow them.
 export function snippetTriggerValidationError(value: string): SnippetTriggerValidationError {
 	if (
 		value.length < SNIPPET_TRIGGER_MIN_LENGTH ||
@@ -39,7 +31,6 @@ export function isValidSnippetTrigger(value: string): boolean {
 	return snippetTriggerValidationError(value) === null;
 }
 
-// Coerces persisted or user-entered values to a valid trigger prefix.
 export function normalizeSnippetTrigger(value: unknown): string {
 	return typeof value === 'string' && isValidSnippetTrigger(value)
 		? value
@@ -61,8 +52,6 @@ function escapeRegExp(value: string): string {
 	return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-// The trigger is the configured prefix at a word boundary followed by an
-// optionally-empty run of short-name characters up to the caret.
 export function findSnippetTrigger(
 	value: string,
 	caret: number,
@@ -83,9 +72,6 @@ export function findSnippetTrigger(
 	};
 }
 
-// Replaces the trigger span with the expanded snippet text. No trailing
-// separator is added: templates are often code, unlike file mentions which
-// append a space.
 export function applySnippetTriggerReplacement(
 	value: string,
 	trigger: { start: number; end: number },

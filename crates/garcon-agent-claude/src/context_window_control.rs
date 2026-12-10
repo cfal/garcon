@@ -12,8 +12,6 @@ pub async fn update_claude_context_window<Fut: Future<Output = ExecutorResult<Op
 ) -> ExecutorResult<()> {
     let settings = request(json!({ "subtype": "get_settings" }).into()).await?;
     let mut env = flag_settings_environment(&settings)?;
-    // Direct settings ACKs need not change the live budget; the stdin-only flag environment does.
-    // https://code.claude.com/docs/en/model-config#set-the-auto-compact-window
     env.insert(
         "CLAUDE_CODE_AUTO_COMPACT_WINDOW".to_owned(),
         Value::String(auto_compact_window.to_string()),
@@ -23,8 +21,6 @@ pub async fn update_claude_context_window<Fut: Future<Output = ExecutorResult<Op
         request(json!({ "subtype": "set_model", "model": model }).into()).await?;
     }
     let usage = request(json!({ "subtype": "get_context_usage" }).into()).await?;
-    // Claude may omit an ineffective [1m] suffix from the reported model ID.
-    // https://github.com/anthropics/claude-code/blob/80c6959d28c4c30ecd14fc1cdf172f19d9adad81/CHANGELOG.md#L295
     if !usage.is_object()
         || (usage["model"] != model
             && usage["model"] != model.strip_suffix("[1m]").unwrap_or(model))

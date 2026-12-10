@@ -1,5 +1,3 @@
-//! The native Antigravity agent integration.
-
 pub mod antigravity_account;
 pub mod antigravity_acp_event_converter;
 pub mod antigravity_acp_policy;
@@ -184,7 +182,6 @@ impl AgentIntegrationClass for AntigravityAgentIntegration {
             )),
             endpoints: None,
             single_query: Some(Rc::new(AntigravitySingleQuery(config))),
-            legacy_history_import: None,
             native_history_import: None,
             native_activity: None,
             native_sessions: Some(Rc::new(NativeSessions {

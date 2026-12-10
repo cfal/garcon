@@ -1,6 +1,3 @@
-//! Tests remote terminals under saturated RPC admission and across session
-//! replacement.
-
 #![cfg(unix)]
 
 use crate::{remote_fault_test, support::remote_faults};

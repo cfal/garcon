@@ -74,8 +74,6 @@ async fn check_publication(phase: &'static str, committed: bool) {
     assert!(held.request.to_string().contains("Synthetic active input"));
 
     let row = |id: &str| row_input(view_id, id);
-    // The gate holds the next commit to the ledger, so it is armed only once the
-    // run's session row, which arrives independently of the model request, is in.
     session_committed(&read).await;
     let listener = UnixListener::bind(&gate.socket).unwrap();
     let first = offer_post(&controller, ROWS, &row(FIRST)).await;
@@ -92,8 +90,6 @@ async fn check_publication(phase: &'static str, committed: bool) {
         committed.then_some(ordinal)
     );
 
-    // The synchronous gate blocks today's serving thread. These are transport
-    // offers, not admissions; contenders can run only after release today.
     let second = offer_post(&controller, ROWS, &row(SECOND)).await;
     held.finish(COMPLETION);
     let stop = offer_post(
@@ -117,7 +113,6 @@ async fn check_publication(phase: &'static str, committed: bool) {
             events.push(event);
         }
     }
-    // Retire the one-shot listener before releasing N so later commits do not stop at it.
     fs::remove_file(&gate.socket).await.unwrap();
     drop(listener);
     drop(blocked);
@@ -159,7 +154,6 @@ async fn check_publication(phase: &'static str, committed: bool) {
         })
         .await;
     }
-    // A row commits before it is published, so this read covers every captured event.
     let rows = read();
     let last = rows.last().map_or(0, |row| row.ordinal);
     let contender = ledger
@@ -199,8 +193,6 @@ async fn check_publication(phase: &'static str, committed: bool) {
     assert_eq!(terminals.len(), 1);
     let (terminal, outcome) = terminals[0];
     assert!(terminal > ordinal);
-    // A Stop ends the run at once, so the completion it raced can still commit,
-    // in observed order, after the sentinel. A finished run's output cannot.
     let trailing = &rows[sentinel_ordinal as usize..];
     let late_completion = |row: &LedgerRow| {
         matches!(&row.data, LedgerRowData::ProviderRow {
@@ -322,9 +314,6 @@ async fn check_publication(phase: &'static str, committed: bool) {
     controller.kill().await;
 }
 
-/// Reproduces the interleaving behind the flaky publication checks: the run's
-/// session row commits after the model has its request, so a gate armed at that
-/// point holds the session row and row N takes the ordinal after it.
 #[tokio::test]
 async fn a_session_row_can_commit_after_the_model_request_and_ahead_of_row_n() {
     timeout(
@@ -347,8 +336,6 @@ async fn a_session_row_can_commit_after_the_model_request_and_ahead_of_row_n() {
             let read = || ledger.rows_after(CHAT, &view, 0, None).unwrap();
             let kinds = || read().iter().map(|row| row.data.kind()).collect::<Vec<_>>();
 
-            // Holding the input commit blocks the controller, so the gate can be
-            // armed again before the session row can reach the ledger.
             let input_gate = UnixListener::bind(&gate.socket).unwrap();
             let run = run_input(view_id, "late-session-run", "Synthetic late session input");
             let accepted = offer_post(&controller, RUN, &run).await;
@@ -375,7 +362,6 @@ async fn a_session_row_can_commit_after_the_model_request_and_ahead_of_row_n() {
             );
             assert_eq!(kinds(), ["user-input"]);
 
-            // What the publication checks assumed about the held commit.
             let assumed = read().last().map_or(0, |row| row.ordinal) + 1;
             let first = offer_post(&controller, ROWS, &row_input(view_id, FIRST)).await;
             fs::remove_file(&gate.socket).await.unwrap();

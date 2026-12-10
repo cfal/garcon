@@ -1,5 +1,3 @@
-//! The facets of a remote agent integration, served over RPC.
-
 use std::{cell::Cell, rc::Rc};
 
 use async_trait::async_trait;
@@ -42,7 +40,7 @@ use garcon_interface::{
     versioned_settings::VersionedSettings,
 };
 use garcon_js::{is_safe_integer, json::Opaque};
-use garcon_link::rpc_protocol::method;
+use garcon_link::rpc_protocol::RpcMethod;
 use garcon_link::{
     message_session::SessionError,
     rpc::{RawProducerFrame, RpcCallOptions},
@@ -58,7 +56,7 @@ use super::{
     remote_history::{HistorySource, RemoteHistory},
     remote_producers::RemoteProducers,
     sessions::{HeldCallOptions, RemoteSessionBacking, RemoteSessions, not_dispatched},
-    wire::{decode, encode, own_rpc_error, raw_launch_request},
+    wire::{decode, encode, own_rpc_error},
 };
 
 const SINGLE_QUERY_RPC_GRACE_MS: f64 = 30_000.0;
@@ -130,10 +128,6 @@ impl RemoteAgentIntegration {
             steering: facet!("steering", AgentSteering),
             endpoints: facet!("endpoints", AgentEndpoints),
             single_query: facet!("singleQuery", AgentSingleQuery),
-            legacy_history_import: capability("legacyHistoryImport").then(|| {
-                history(HistorySource::LegacyHistoryImport)
-                    as Rc<dyn garcon_interface::native_history::AgentHistoryImport>
-            }),
             native_history_import: capability("nativeHistoryImport").then(|| {
                 history(HistorySource::NativeHistoryImport)
                     as Rc<dyn garcon_interface::native_history::AgentHistoryImport>
@@ -170,7 +164,7 @@ impl RemoteAgentIntegration {
         if initial || self.state.started.get() {
             rpc.call(
                 id,
-                method::LIFECYCLE_START,
+                RpcMethod::LifecycleStart,
                 Opaque::from_value(Value::Null),
                 RpcCallOptions::default(),
             )
@@ -227,7 +221,7 @@ impl RemoteFacetClient {
 
     async fn call_raw(
         &self,
-        method: &str,
+        method: RpcMethod,
         request: impl Serialize,
         options: HeldCallOptions,
     ) -> ExecutorResult<Option<Opaque>> {
@@ -238,7 +232,7 @@ impl RemoteFacetClient {
 
     async fn call<R: DeserializeOwned>(
         &self,
-        method: &str,
+        method: RpcMethod,
         request: impl Serialize,
         options: impl Into<HeldCallOptions>,
     ) -> ExecutorResult<R> {
@@ -248,10 +242,10 @@ impl RemoteFacetClient {
 
     async fn new_resource<T: DeserializeOwned + 'static>(
         &self,
-        method: &str,
+        method: RpcMethod,
         request: impl Serialize,
         options: HeldCallOptions,
-        cleanup_method: &'static str,
+        cleanup_method: RpcMethod,
         cleanup: impl Fn(T) -> ExecutorResult<Option<Opaque>> + 'static,
     ) -> ExecutorResult<T> {
         let held = self.sessions.acquire(RpcLane::Primary, &options).await?;
@@ -268,8 +262,6 @@ impl RemoteFacetClient {
                 if let Some(rpc) = rpc {
                     let reply = decode(reply.as_ref()).map_err(Rc::from)?;
                     if let Some(request) = cleanup(reply).map_err(Rc::from)? {
-                        // Cleanup first uses the captured session; only its
-                        // journal may reconcile it on the same worker instance.
                         rpc.call(&id, cleanup_method, request, RpcCallOptions::default())
                             .await?;
                     }
@@ -293,14 +285,12 @@ impl AgentExecutionV5 for RemoteFacetClient {
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         let payload = encode(&request)?;
-        let raw = raw_launch_request(&payload, request.raw_prompt.as_deref())?;
         self.producers
             .launch(
-                method::EXECUTION_START,
+                RpcMethod::ExecutionStart,
                 &request.context.producer_binding,
                 &request.context.run_id,
                 payload,
-                raw,
                 options,
             )
             .await
@@ -312,14 +302,12 @@ impl AgentExecutionV5 for RemoteFacetClient {
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         let payload = encode(&request)?;
-        let raw = raw_launch_request(&payload, request.raw_prompt.as_deref())?;
         self.producers
             .launch(
-                method::EXECUTION_RESUME,
+                RpcMethod::ExecutionResume,
                 &request.context.producer_binding,
                 &request.context.run_id,
                 payload,
-                raw,
                 options,
             )
             .await
@@ -330,14 +318,14 @@ impl AgentExecutionV5 for RemoteFacetClient {
         handle: AgentExecutionHandle,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<bool> {
-        self.call(method::EXECUTION_ABORT, handle, options).await
+        self.call(RpcMethod::ExecutionAbort, handle, options).await
     }
 
     async fn running_sessions(
         &self,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Vec<AgentRunningSession>> {
-        self.call(method::EXECUTION_RUNNING_SESSIONS, (), options)
+        self.call(RpcMethod::ExecutionRunningSessions, (), options)
             .await
     }
 }
@@ -351,11 +339,10 @@ impl AgentCompaction for RemoteFacetClient {
     ) -> ExecutorResult<AgentExecutionHandle> {
         self.producers
             .launch(
-                method::COMPACTION_COMPACT,
+                RpcMethod::CompactionCompact,
                 &request.context.producer_binding,
                 &request.context.run_id,
                 encode(&request)?,
-                None,
                 options,
             )
             .await
@@ -380,7 +367,7 @@ impl AgentPermissions for RemoteFacetClient {
             .into());
         }
         options.timeout_ms = Some(timeout.min(PERMISSION_RESPONSE_TIMEOUT_MS));
-        self.call(method::PERMISSIONS_RESPOND, request, Some(options))
+        self.call(RpcMethod::PermissionsRespond, request, Some(options))
             .await
     }
 }
@@ -397,7 +384,8 @@ impl AgentCatalog for RemoteFacetClient {
             timeout_ms: request.timeout_ms,
             dispatch_deadline: request.dispatch_deadline,
         });
-        self.call(method::CATALOG_SNAPSHOT, request, options).await
+        self.call(RpcMethod::CatalogSnapshot, request, options)
+            .await
     }
 }
 
@@ -413,7 +401,7 @@ impl AgentSettings for RemoteFacetClient {
         self.settings.parse(input)
     }
     async fn migrate(&self, input: AgentSettingsEnvelope) -> ExecutorResult<AgentSettingsEnvelope> {
-        self.call(method::SETTINGS_MIGRATE, input, None).await
+        self.call(RpcMethod::SettingsMigrate, input, None).await
     }
     fn apply_patch(
         &self,
@@ -428,7 +416,7 @@ impl AgentSettings for RemoteFacetClient {
 impl AgentLifecycle for RemoteFacetClient {
     async fn start(&self) -> ExecutorResult<()> {
         if !self.started.get() {
-            self.call::<()>(method::LIFECYCLE_START, (), None).await?;
+            self.call::<()>(RpcMethod::LifecycleStart, (), None).await?;
             self.started.set(true);
         }
         Ok(())
@@ -436,14 +424,14 @@ impl AgentLifecycle for RemoteFacetClient {
 
     async fn stop(&self) -> ExecutorResult<()> {
         self.started.set(false);
-        self.call(method::LIFECYCLE_STOP, (), None).await
+        self.call(RpcMethod::LifecycleStop, (), None).await
     }
 }
 
 #[async_trait(?Send)]
 impl AgentReadiness for RemoteFacetClient {
     async fn status(&self, signal: CancellationToken) -> ExecutorResult<AgentReadinessStatus> {
-        self.call(method::READINESS_STATUS, (), with_signal(signal))
+        self.call(RpcMethod::ReadinessStatus, (), with_signal(signal))
             .await
     }
 }
@@ -454,7 +442,7 @@ struct RemoteAuth(Rc<RemoteFacetClient>);
 impl AgentAuth for RemoteAuth {
     async fn status(&self, signal: CancellationToken) -> ExecutorResult<AgentAuthStatus> {
         self.0
-            .call(method::AUTH_STATUS, (), with_signal(signal))
+            .call(RpcMethod::AuthStatus, (), with_signal(signal))
             .await
     }
 
@@ -477,7 +465,7 @@ impl AgentAuth for RemoteAuth {
 #[async_trait(?Send)]
 impl AgentAuthLaunchLogin for RemoteFacetClient {
     async fn launch_login(&self) -> ExecutorResult<AgentAuthLoginLaunchResult> {
-        self.call(method::AUTH_LAUNCH_LOGIN, (), None).await
+        self.call(RpcMethod::AuthLaunchLogin, (), None).await
     }
 }
 
@@ -489,7 +477,7 @@ impl AgentAuthCompleteLogin for RemoteFacetClient {
         code: &str,
     ) -> ExecutorResult<AgentAuthLoginCompleteResult> {
         self.call(
-            method::AUTH_COMPLETE_LOGIN,
+            RpcMethod::AuthCompleteLogin,
             json!({"sessionId": session_id, "code": code}),
             None,
         )
@@ -510,7 +498,7 @@ impl AgentAuthLoginStatusReader for RemoteFacetClient {
             expected_session_id: Option<&'a str>,
         }
         self.call(
-            method::AUTH_LOGIN_STATUS,
+            RpcMethod::AuthLoginStatus,
             LoginStatus {
                 expected_session_id,
             },
@@ -528,7 +516,7 @@ impl AgentCommands for RemoteFacetClient {
         signal: CancellationToken,
     ) -> ExecutorResult<Vec<SlashCommand>> {
         self.call(
-            method::COMMANDS_DISCOVER,
+            RpcMethod::CommandsDiscover,
             json!({"projectPath": project_path}),
             with_signal(signal),
         )
@@ -549,10 +537,10 @@ impl AgentNativeFork for RemoteFacetClient {
             ..Default::default()
         };
         self.new_resource(
-            method::FORKING_FORK,
+            RpcMethod::ForkingFork,
             request,
             options,
-            method::FORKING_DISCARD,
+            RpcMethod::ForkingDiscard,
             |outcome| match outcome {
                 AgentNativeForkOutcome::Materialized { session } => encode(session).map(Some),
                 AgentNativeForkOutcome::Unmaterialized => Ok(None),
@@ -572,7 +560,7 @@ impl AgentNativeFork for RemoteFacetClient {
             instance_id: self.expected_instance(options)?,
             ..Default::default()
         };
-        self.call(method::FORKING_DISCARD, session, options).await
+        self.call(RpcMethod::ForkingDiscard, session, options).await
     }
 }
 
@@ -583,7 +571,7 @@ impl AgentSteering for RemoteFacetClient {
         request: AgentSteerTargetRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Option<AgentSteerTarget>> {
-        self.call(method::STEERING_CAPTURE_TARGET, request, options)
+        self.call(RpcMethod::SteeringCaptureTarget, request, options)
             .await
     }
 
@@ -592,7 +580,7 @@ impl AgentSteering for RemoteFacetClient {
         request: AgentSteerRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentSteerResult> {
-        self.call(method::STEERING_STEER, request, options).await
+        self.call(RpcMethod::SteeringSteer, request, options).await
     }
 }
 
@@ -603,7 +591,7 @@ impl AgentEndpoints for RemoteFacetClient {
         request: AgentEndpointSelection,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
-        self.call(method::ENDPOINTS_VALIDATE, request, options)
+        self.call(RpcMethod::EndpointsValidate, request, options)
             .await
     }
 }
@@ -620,7 +608,7 @@ impl AgentSingleQuery for RemoteFacetClient {
             timeout_ms: Some(timeout + SINGLE_QUERY_RPC_GRACE_MS),
             dispatch_deadline: None,
         });
-        self.call(method::SINGLE_QUERY_RUN, request, options).await
+        self.call(RpcMethod::SingleQueryRun, request, options).await
     }
 
     fn runs_tools_without_permission(&self) -> bool {
@@ -636,7 +624,7 @@ impl AgentNativeActivityProbe for RemoteFacetClient {
         signal: CancellationToken,
     ) -> ExecutorResult<AgentNativeActivityResult> {
         self.call(
-            method::NATIVE_ACTIVITY_LAST_ACTIVITY,
+            RpcMethod::NativeActivityLastActivity,
             native_session,
             with_signal(signal),
         )
@@ -652,7 +640,7 @@ impl AgentNativeSessionAccess for RemoteFacetClient {
     ) -> ExecutorResult<Option<AgentNativeSessionRef>> {
         let options = with_signal(request.signal.clone());
         self.call(
-            method::NATIVE_SESSIONS_RESOLVE_NATIVE_SESSION,
+            RpcMethod::NativeSessionsResolveNativeSession,
             request,
             options,
         )
@@ -664,13 +652,13 @@ impl AgentNativeSessionAccess for RemoteFacetClient {
         request: AgentHistoryImportRequest,
     ) -> ExecutorResult<Option<AgentTranscriptSourceLocation>> {
         let options = with_signal(request.signal.clone());
-        self.call(method::NATIVE_SESSIONS_DESCRIBE_SOURCE, request, options)
+        self.call(RpcMethod::NativeSessionsDescribeSource, request, options)
             .await
     }
 
     async fn release(&self, request: AgentNativeSessionReleaseRequest) -> ExecutorResult<()> {
         let options = with_signal(request.request.signal.clone());
-        self.call(method::NATIVE_SESSIONS_RELEASE, request, options)
+        self.call(RpcMethod::NativeSessionsRelease, request, options)
             .await
     }
 }
@@ -682,7 +670,7 @@ impl AgentConfigurationValidation for RemoteFacetClient {
         request: AgentSessionConfiguration,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
-        self.call(method::CONFIGURATION_VALIDATION_VALIDATE, request, options)
+        self.call(RpcMethod::ConfigurationValidationValidate, request, options)
             .await
     }
 }
@@ -705,7 +693,7 @@ impl AgentSessionConfigurationUpdates for RemoteFacetClient {
             ),
         }
         self.call(
-            method::SESSION_CONFIGURATION_APPLY,
+            RpcMethod::SessionConfigurationApply,
             Apply {
                 args: (agent_session_id, configuration, previous_configuration),
             },
@@ -723,10 +711,10 @@ impl AgentProjectPathUpdates for RemoteFacetClient {
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Option<AgentPreparedProjectPathUpdate>> {
         self.new_resource(
-            method::PROJECT_PATH_UPDATES_PREPARE,
+            RpcMethod::ProjectPathUpdatesPrepare,
             request,
             options.into(),
-            method::PROJECT_PATH_UPDATES_ROLLBACK,
+            RpcMethod::ProjectPathUpdatesRollback,
             |prepared: Option<AgentPreparedProjectPathUpdate>| {
                 prepared
                     .map(|prepared| encode(prepared.preparation))
@@ -741,7 +729,7 @@ impl AgentProjectPathUpdates for RemoteFacetClient {
         preparation: AgentProjectPathPreparation,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
-        self.call(method::PROJECT_PATH_UPDATES_COMMIT, preparation, options)
+        self.call(RpcMethod::ProjectPathUpdatesCommit, preparation, options)
             .await
     }
 
@@ -750,7 +738,7 @@ impl AgentProjectPathUpdates for RemoteFacetClient {
         preparation: AgentProjectPathPreparation,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
-        self.call(method::PROJECT_PATH_UPDATES_ROLLBACK, preparation, options)
+        self.call(RpcMethod::ProjectPathUpdatesRollback, preparation, options)
             .await
     }
 }
@@ -764,7 +752,7 @@ impl AgentUsageHistory for RemoteFacetClient {
             ..Default::default()
         });
         let reply = self
-            .call_raw(method::USAGE_HISTORY_READ, request, options.into())
+            .call_raw(RpcMethod::UsageHistoryRead, request, options.into())
             .await
             .map_err(|error| {
                 signal
@@ -788,7 +776,7 @@ impl AgentCliUpdates for RemoteFacetClient {
             ..Default::default()
         });
         let reply = self
-            .call_raw(method::CLI_UPDATES_STATUS, request, options.into())
+            .call_raw(RpcMethod::CliUpdatesStatus, request, options.into())
             .await?;
         cli_update(reply)
     }
@@ -796,7 +784,7 @@ impl AgentCliUpdates for RemoteFacetClient {
     async fn start_update(&self) -> ExecutorResult<AgentCliUpdateStatus> {
         cli_update(
             self.call_raw(
-                method::CLI_UPDATES_START_UPDATE,
+                RpcMethod::CliUpdatesStartUpdate,
                 (),
                 HeldCallOptions::default(),
             )

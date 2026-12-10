@@ -1,11 +1,9 @@
 use std::path::Path;
 
-use garcon_agents_common::{
-    direct::conformance_host::conformance_host,
-    execution::runtime_events::{AgentRuntimeOperation, PrepareDelivery},
-};
+use garcon_agents_common::execution::runtime_events::{AgentRuntimeOperation, PrepareDelivery};
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_interface::execution::AgentExecutionAdmission;
+use garcon_test_doubles::conformance_host;
 use tokio::{io::AsyncWriteExt, process::Command, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
 
@@ -319,7 +317,6 @@ async fn keeps_a_ready_steering_preparation_from_continuing_in_the_callers_stack
             let root = tempfile::tempdir().unwrap();
             let runtime = runtime(root.path());
             let session = steerable_session(&runtime);
-            // The preparation has resolved, and the turn has settled while its delivery is reserved.
             let turn = session.borrow().turn.clone().unwrap();
             let steer = runtime.steer(steer_request(
                 &runtime,

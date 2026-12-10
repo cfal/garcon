@@ -1,5 +1,3 @@
-//! Provider-neutral search service. SQLite and transcript-sized work stay on the worker threads.
-
 mod ingest;
 mod lifecycle;
 mod readers;

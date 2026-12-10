@@ -591,8 +591,6 @@ describe('queue lifecycle', () => {
       expect(fixture.fakeProviders.openAi.requests().map((request) => request.lastUserText)).toEqual([
         'already-idle-seed',
       ]);
-      // Stop responses resolve before the scheduled broadcasts flush; wait for
-      // both settlement events instead of reading the log immediately.
       await fixture.client.waitForEventCount(
         (event): event is ChatSessionStoppedMessage =>
           event.type === 'chat-session-stopped'
@@ -647,8 +645,6 @@ describe('queue lifecycle', () => {
       expect(fixture.fakeProviders.openAi.requests().map((request) => request.lastUserText))
         .toEqual(['stale-processing-seed']);
 
-      // The idle repair and stop outcome broadcasts share one ordered per-chat
-      // queue; waiting for the later stop event guarantees both are present.
       await fixture.client.waitForEvent(
         (event): event is ChatSessionStoppedMessage =>
           event.type === 'chat-session-stopped'
@@ -814,8 +810,6 @@ describe('queue lifecycle', () => {
       heldActive.releaseEcho();
       await heldB.received;
 
-      // Admission commits the drained input's user row at dispatch, so it is
-      // already durable rather than pending while the provider holds the turn.
       await waitForQueuedInputCommit(fixture.client, chatId, 'drain-stop-b');
       const duringDrain = await fixture.client.getMessages(chatId);
       expect(countUserContent(duringDrain.messages, 'drain-stop-b')).toBe(1);

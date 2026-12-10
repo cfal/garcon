@@ -1,5 +1,3 @@
-//! The completion every dispatched task and Stop reports to its waiters.
-
 use super::*;
 
 pub(super) struct TrackedTask<T: Clone> {
@@ -25,7 +23,6 @@ impl<T: Clone> TrackedTask<T> {
         self.waiters.set(self.waiters.get() + 1);
         let waiting = Waiting(&self.waiters);
         let mut receiver = self.done.subscribe();
-        // INFALLIBLE: the waiter retains the sender and waits only for a completed result.
         let result = receiver
             .wait_for(Option::is_some)
             .await
@@ -69,7 +66,6 @@ impl<T: Clone, F: FnOnce(&Rc<TrackedTask<T>>)> TrackedTaskGuard<T, F> {
 impl<T: Clone, F: FnOnce(&Rc<TrackedTask<T>>)> Drop for TrackedTaskGuard<T, F> {
     fn drop(&mut self) {
         if !self.settled {
-            // Waiters keep a sender alive even after the map entry is gone.
             self.tracked
                 .done
                 .send_replace(Some(Err(Rc::new(contained_panic_error().into()))));

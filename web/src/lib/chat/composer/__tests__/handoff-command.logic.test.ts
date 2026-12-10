@@ -21,7 +21,6 @@ describe('parseHandoffCommand', () => {
 
 	it('ignores text that only mentions the command', () => {
 		expect(parseHandoffCommand('please /handoff this')).toBeNull();
-		// A longer word starting with the command name is not the command.
 		expect(parseHandoffCommand('/handoffs are useful')).toBeNull();
 	});
 });

@@ -41,11 +41,7 @@
 			!editor.queueDraftOutcomeUnknown &&
 			!isPromptRefinementPending,
 	);
-	// One commit gate shared by the save button and the Cmd/Ctrl+Enter shortcut.
 	const canCommit = $derived(editor.canSave && !isPromptRefinementPending);
-	// Status precedence mirrors the lockouts: a steering draft reports its own
-	// state before the sibling-steering lockout, and departed drafts report their
-	// departure only when nothing is steering.
 	const statusNotice = $derived.by(() => {
 		if (editor.phase === 'steering') return m.chat_queue_steering();
 		if (editor.mutationBlocked) return m.chat_queue_other_message_steering();

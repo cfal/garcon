@@ -1,5 +1,3 @@
-//! Typed carryover and handoff token fitting jobs.
-
 use std::sync::Arc;
 
 use garcon_base::task_worker::TaskFailure;

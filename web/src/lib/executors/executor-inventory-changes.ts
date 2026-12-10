@@ -1,9 +1,5 @@
 import type { ExecutorSnapshot } from '$shared/executors';
 
-// The controller learns a remote executor's agent inventory only after it connects,
-// and chat rows derive native-history capability from that inventory. Reports when
-// an executor becomes ready or disappears so rows can be refreshed; the first
-// snapshot is the baseline for rows loaded alongside it.
 export class ExecutorInventoryChanges {
 	#ready: ReadonlySet<string> | null = null;
 	#known: ReadonlySet<string> = new Set();

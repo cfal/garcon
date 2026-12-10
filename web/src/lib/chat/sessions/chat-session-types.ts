@@ -1,5 +1,3 @@
-// Canonical chat session types used by the ChatSessionsStore.
-
 import type { PermissionMode, ThinkingMode } from '$lib/types/chat';
 import type { AgentSettingsEnvelope } from '$shared/agent-integration';
 import type { ApiProtocol } from '$shared/api-providers';

@@ -1,5 +1,3 @@
-//! Review document summaries, rendered diff rows and file bodies.
-
 use indexmap::IndexMap;
 
 use super::*;
@@ -51,16 +49,6 @@ pub enum GitReviewBodyState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum GitDiffLimitReason {
-    PatchTooLarge,
-    TooManyRows,
-    LineTooLong,
-    Binary,
-    UnsupportedFileKind,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
 pub enum GitReviewLimitReason {
     CollectionTooManyFiles,
     CollectionTooManyRows,
@@ -78,8 +66,8 @@ pub enum GitReviewLimitReason {
 pub struct GitReviewCollectionLimit {
     pub reason: GitReviewLimitReason,
     pub message: String,
-    pub visible_files: Number,
-    pub total_files_known: Number,
+    pub visible_files: JsSafeU64,
+    pub total_files_known: JsSafeU64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -95,7 +83,7 @@ pub struct GitReviewFileSummary {
     pub deletions: JsSafeU64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stats_known: Option<bool>,
-    pub estimated_rows: Number,
+    pub estimated_rows: JsSafeU64,
     pub body_state: GitReviewBodyState,
     pub body_fingerprint: String,
     pub is_generated: bool,
@@ -129,8 +117,8 @@ pub struct GitReviewFilePatchBody {
     pub category: GitFileReviewCategory,
     pub is_binary: bool,
     pub is_too_large: bool,
-    pub rendered_row_count: Number,
-    pub patch_bytes: Number,
+    pub rendered_row_count: JsSafeU64,
+    pub patch_bytes: JsSafeU64,
     pub patch: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit_reason: Option<GitReviewLimitReason>,
@@ -140,41 +128,6 @@ pub struct GitReviewFilePatchBody {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub patch_digest: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum GitRenderedDiffRowKind {
-    Hunk,
-    Context,
-    Add,
-    Del,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GitRenderedDiffRow {
-    pub key: String,
-    pub kind: GitRenderedDiffRowKind,
-    pub hunk_index: Number,
-    pub hunk_id: String,
-    pub before_line: Option<Number>,
-    pub after_line: Option<Number>,
-    pub text: String,
-    pub diff_line_index: Number,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GitRenderedHunk {
-    pub id: String,
-    pub header: String,
-    pub old_start: Number,
-    pub old_lines: Number,
-    pub new_start: Number,
-    pub new_lines: Number,
-    pub row_start_index: Number,
-    pub row_end_index: Number,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

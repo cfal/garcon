@@ -73,7 +73,9 @@ async fn held_ticket_commit_leaves_other_requests_live_and_publishes_after_disco
                                 active.store(false, Ordering::Release);
                             });
                             let _ = entered.send(());
-                            released.recv_timeout(WAIT)?;
+                            released
+                                .recv_timeout(WAIT)
+                                .map_err(Box::<dyn std::error::Error>::from)?;
                         }
                         Ok(())
                     }
@@ -177,7 +179,7 @@ async fn shutdown_keeps_the_workspace_lease_under_an_admitted_private_cli_ticket
                     let lock = lock.clone();
                     move || {
                         entered.take().unwrap().send(()).unwrap();
-                        released.recv_timeout(WAIT)?;
+                        released.recv_timeout(WAIT).map_err(Box::<dyn std::error::Error>::from)?;
                         assert!(lock.is_dir(), "workspace lease released before SQLite committed");
                         Ok(())
                     }
@@ -577,7 +579,9 @@ async fn holds_the_source_chat_key_through_ticket_commit_and_publication() {
             let mut f = Tickets::open_with_store(TicketStoreOptions {
                 before_commit: Some(Box::new(move || {
                     entered.take().unwrap().send(()).unwrap();
-                    released.recv_timeout(WAIT)?;
+                    released
+                        .recv_timeout(WAIT)
+                        .map_err(Box::<dyn std::error::Error>::from)?;
                     Ok(())
                 })),
                 ..Default::default()

@@ -806,7 +806,6 @@ fn worktree_wire(value: impl Serialize) -> Value {
     let value = serialized(value);
     #[cfg(windows)]
     let value = {
-        // Git for Windows can return slash-separated paths instead of native separators.
         let mut value = value;
         normalize_paths(&mut value);
         value

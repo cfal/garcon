@@ -1,5 +1,3 @@
-//! Rotates pending terminal output by attachment while respecting both limits.
-
 use std::collections::VecDeque;
 
 use bytes::Bytes;

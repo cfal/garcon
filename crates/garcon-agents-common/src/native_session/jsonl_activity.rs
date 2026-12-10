@@ -1,11 +1,7 @@
-//! Probes native session activity from the timestamps of JSONL transcript
-//! entries.
-
 use std::io::{self, SeekFrom};
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::errors::NamedError;
 use garcon_interface::native_history::{
     AgentNativeActivity, AgentNativeActivityProbe, AgentNativeActivityResult,
 };
@@ -23,7 +19,6 @@ use crate::execution::admission::check_signal;
 
 const DEFAULT_TAIL_BYTES: u64 = 256 * 1024;
 
-/// A timestamp a provider's transcript entry carries: a value, `null`, or none.
 pub type JsonlActivityTimestamp = OptionalNullable<String>;
 pub type ActivityTimestampReader = dyn Fn(&Opaque) -> ExecutorResult<JsonlActivityTimestamp>;
 
@@ -39,16 +34,16 @@ pub struct JsonlNativeActivityProbe {
     max_tail_bytes: u64,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("Native activity tail size must be a positive integer")]
+pub struct InvalidNativeActivityTail;
+
 pub fn create_jsonl_native_activity_probe(
     options: JsonlNativeActivityProbeOptions,
-) -> Result<JsonlNativeActivityProbe, NamedError> {
+) -> Result<JsonlNativeActivityProbe, InvalidNativeActivityTail> {
     let max_tail_bytes = options.max_tail_bytes.unwrap_or(DEFAULT_TAIL_BYTES);
     if !(1..=9_007_199_254_740_991).contains(&max_tail_bytes) {
-        return Err(NamedError {
-            name: "TypeError".to_owned(),
-            message: "Native activity tail size must be a positive integer".to_owned(),
-            code: None,
-        });
+        return Err(InvalidNativeActivityTail);
     }
     Ok(JsonlNativeActivityProbe {
         native_sessions: options.native_sessions,
@@ -89,7 +84,6 @@ impl AgentNativeActivityProbe for JsonlNativeActivityProbe {
     }
 }
 
-// The file closes when the read ends, however it ends.
 async fn read_jsonl_activity(
     path: &str,
     max_tail_bytes: u64,
@@ -107,13 +101,11 @@ async fn read_jsonl_activity(
     let mut buffer = vec![0u8; capacity];
     if length > 0 {
         file.seek(SeekFrom::Start(start)).await?;
-        // An intervening truncation leaves unread bytes as zeroes, as in Bun.
         let _bytes_read = file.read(&mut buffer).await?;
     }
     check_signal(Some(signal))?;
     let decoded = String::from_utf8_lossy(&buffer);
     let text = if start > 0 {
-        // The tail begins inside the first entry it holds, which is cut off.
         let Some(first_newline) = decoded.find('\n') else {
             return Ok(Unavailable);
         };
@@ -134,7 +126,6 @@ async fn read_jsonl_activity(
         if timestamp.is_absent() {
             continue;
         }
-        // A relevant entry whose timestamp is `null` says nothing about activity.
         let Some(timestamp) = timestamp.as_option() else {
             return Ok(Unavailable);
         };
@@ -160,6 +151,7 @@ async fn read_jsonl_activity(
 
 #[cfg(test)]
 mod tests {
+    use garcon_base::errors::NamedError;
     use serde_json::Value;
 
     use super::*;
@@ -195,7 +187,6 @@ mod tests {
             .unwrap()
     }
 
-    // Writes the entries as a session file, one JSON line each.
     async fn fixture(entries: &[String]) -> (tempfile::TempDir, String) {
         let directory = tempfile::tempdir().unwrap();
         let native_path = directory.path().join("session.jsonl");
@@ -265,7 +256,6 @@ mod tests {
         let result = last_activity(&probe(Some(tail)), &native_path).await;
 
         assert_eq!(result, ready(Some("2026-08-12T00:00:05.000Z")));
-        // With only the cut-off entry, nothing proves where the file ends.
         let cut = 10;
         assert_eq!(
             last_activity(&probe(Some(cut)), &native_path).await,
@@ -382,9 +372,8 @@ mod tests {
         }) else {
             panic!("invalid tail size was accepted");
         };
-        assert_eq!(error.name, "TypeError");
         assert_eq!(
-            error.message,
+            error.to_string(),
             "Native activity tail size must be a positive integer"
         );
     }

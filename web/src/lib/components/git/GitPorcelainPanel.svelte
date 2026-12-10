@@ -103,9 +103,6 @@
 	let recoveringRender = $state(false);
 	let mountedRenderReset: (() => void) | null = null;
 
-	// Reloads before resetting, since unchanged data would fail again. Each failure's reset works
-	// only once and is replaced when rendering fails again, so recovery is single-flight and
-	// resets whichever fallback is still mounted when the reload settles.
 	async function recoverRender(): Promise<void> {
 		if (recoveringRender) return;
 		recoveringRender = true;

@@ -1,7 +1,6 @@
 use std::rc::Rc;
 
 use garcon_agent_codex::CodexAgentIntegration;
-use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_contract::{agent_integration::AgentSettingsEnvelope, chat_modes::ThinkingMode};
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
@@ -11,6 +10,7 @@ use garcon_interface::{
     services::{AgentCatalogRequest, AgentSingleQueryRequest},
     testing::{AgentIntegrationConformanceOptions, run_agent_integration_conformance},
 };
+use garcon_test_doubles::conformance_host;
 use serde_json::json;
 use tokio::task::LocalSet;
 use tokio_util::sync::CancellationToken;
@@ -29,7 +29,6 @@ async fn codex_conforms_to_the_agent_integration_contract() {
             })
             .await
             .unwrap();
-            assert!(integration.legacy_history_import.is_some());
             assert!(integration.native_history_import.is_some());
             assert!(integration.native_activity.is_some());
             assert!(integration.native_sessions.is_some());
@@ -210,7 +209,6 @@ fn cancelled_single_query_does_not_create_a_working_directory() {
         return;
     };
 
-    // Observes creation even if the cancelled operation has already cleaned up.
     // SAFETY: inotify_init1 takes only flags.
     let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
     assert!(fd >= 0, "{}", io::Error::last_os_error());
@@ -276,7 +274,6 @@ async fn reports_a_stalled_authentication_probe_as_a_retryable_single_query_time
             0o755,
         )
         .unwrap();
-        // The child gets its own CLI override without mutating this process's environment.
         let output = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",

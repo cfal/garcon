@@ -101,11 +101,7 @@
           "kind": "json",
           "value": {
             "agentSessionId": "{{uuid1}}",
-            "carryOver": {
-              "archivedMessageCount": 0,
-              "revision": "carry-v1:0",
-              "segments": []
-            },
+            "carryOver": null,
             "chatId": "1000000000000001",
             "createdAt": "{{timestamp}}",
             "firstMessage": "Synthetic source input.",
@@ -545,11 +541,7 @@
           "kind": "json",
           "value": {
             "agentSessionId": null,
-            "carryOver": {
-              "archivedMessageCount": 0,
-              "revision": "carry-v1:0",
-              "segments": []
-            },
+            "carryOver": null,
             "chatId": "1000000000000001",
             "createdAt": "{{timestamp}}",
             "firstMessage": "Synthetic source input.",
@@ -701,11 +693,6 @@
           "workspace/agent-data/direct-openai-compatible/direct-sessions-v1": "0755",
           "workspace/agent-data/shell": "0755",
           "workspace/agent-data/shell/sessions-v1": "0755",
-          "workspace/carryover-transcripts": "0700",
-          "workspace/carryover-transcripts/quarantine": "0700",
-          "workspace/carryover-transcripts/segments": "0700",
-          "workspace/carryover-transcripts/tmp": "0700",
-          "workspace/carryover-transcripts/trash": "0700",
           "workspace/shares": "0700",
           "workspace/transcript-ledgers": "0700",
           "workspace/transcript-ledgers/{{source-view.body.chatId}}": "0700"
@@ -1545,11 +1532,7 @@
           "kind": "json",
           "value": {
             "agentSessionId": null,
-            "carryOver": {
-              "archivedMessageCount": 0,
-              "revision": "carry-v1:0",
-              "segments": []
-            },
+            "carryOver": null,
             "chatId": "1000000000000001",
             "createdAt": "{{timestamp}}",
             "firstMessage": "Synthetic source input.",
@@ -1877,11 +1860,7 @@
           "kind": "json",
           "value": {
             "agentSessionId": null,
-            "carryOver": {
-              "archivedMessageCount": 0,
-              "revision": "carry-v1:0",
-              "segments": []
-            },
+            "carryOver": null,
             "chatId": "1000000000000002",
             "createdAt": "{{timestamp}}",
             "firstMessage": "Synthetic source input.",
@@ -2025,11 +2004,7 @@
           "kind": "json",
           "value": {
             "agentSessionId": "{{uuid1}}",
-            "carryOver": {
-              "archivedMessageCount": 0,
-              "revision": "carry-v1:0",
-              "segments": []
-            },
+            "carryOver": null,
             "chatId": "1000000000000001",
             "createdAt": "{{timestamp}}",
             "firstMessage": "Synthetic source input.",
@@ -2167,11 +2142,7 @@
           "kind": "json",
           "value": {
             "agentSessionId": "{{uuid1}}",
-            "carryOver": {
-              "archivedMessageCount": 0,
-              "revision": "carry-v1:0",
-              "segments": []
-            },
+            "carryOver": null,
             "chatId": "1000000000000003",
             "createdAt": "{{timestamp}}",
             "firstMessage": "Synthetic default-selection input.",
@@ -2357,11 +2328,7 @@
           "kind": "json",
           "value": {
             "agentSessionId": "{{uuid1}}",
-            "carryOver": {
-              "archivedMessageCount": 0,
-              "revision": "carry-v1:0",
-              "segments": []
-            },
+            "carryOver": null,
             "chatId": "1000000000000004",
             "createdAt": "{{timestamp}}",
             "firstMessage": "Synthetic empty-selection input.",
@@ -2537,11 +2504,7 @@
           "kind": "json",
           "value": {
             "agentSessionId": "{{uuid1}}",
-            "carryOver": {
-              "archivedMessageCount": 0,
-              "revision": "carry-v1:0",
-              "segments": []
-            },
+            "carryOver": null,
             "chatId": "1000000000000005",
             "createdAt": "{{timestamp}}",
             "firstMessage": "Synthetic source input.",
@@ -2626,11 +2589,6 @@
           "workspace/agent-data/direct-openai-compatible/direct-sessions-v1": "0755",
           "workspace/agent-data/shell": "0755",
           "workspace/agent-data/shell/sessions-v1": "0755",
-          "workspace/carryover-transcripts": "0700",
-          "workspace/carryover-transcripts/quarantine": "0700",
-          "workspace/carryover-transcripts/segments": "0700",
-          "workspace/carryover-transcripts/tmp": "0700",
-          "workspace/carryover-transcripts/trash": "0700",
           "workspace/shares": "0700",
           "workspace/transcript-ledgers": "0700",
           "workspace/transcript-ledgers/{{continue-from-source.body.chat.id}}": "0700",

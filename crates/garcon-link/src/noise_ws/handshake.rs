@@ -1,5 +1,4 @@
 use hkdf::Hkdf;
-use rand_core::OsRng;
 use sha2::{Digest, Sha256};
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
@@ -12,7 +11,6 @@ use super::options::{MAX_FRAME_BYTES, NOISE_PROTOCOL};
 const KEY_BYTES: usize = 32;
 const HANDSHAKE_BYTES: usize = KEY_BYTES + 16;
 
-/// Key material the original zeroes as soon as it is replaced or dropped.
 #[derive(Zeroize, ZeroizeOnDrop)]
 struct Secret([u8; KEY_BYTES]);
 
@@ -22,8 +20,6 @@ impl Secret {
     }
 }
 
-/// The keys of a finished handshake: what this side sends with, what it
-/// receives with, and the handshake hash.
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct SplitKeys {
     pub tx: [u8; KEY_BYTES],
@@ -50,15 +46,12 @@ fn hash(parts: &[&[u8]]) -> Secret {
 }
 
 fn derive<const OUTPUTS: usize>(chaining_key: &[u8], input: &[u8]) -> [Secret; OUTPUTS] {
-    // Noise HKDF uses the chaining key as salt and empty info (Noise section 4.3).
     let hkdf = Hkdf::<Sha256>::new(Some(chaining_key), input);
     let mut material = Zeroizing::new([0_u8; 3 * KEY_BYTES]);
-    // INFALLIBLE: at most three keys are far below HKDF's output limit.
     hkdf.expand(&[], &mut material[..OUTPUTS * KEY_BYTES])
         .expect("three keys fit in 255 blocks");
     std::array::from_fn(|index| {
         let start = index * KEY_BYTES;
-        // INFALLIBLE: the material holds exactly `OUTPUTS` keys.
         Secret(
             material[start..start + KEY_BYTES]
                 .try_into()
@@ -67,7 +60,6 @@ fn derive<const OUTPUTS: usize>(chaining_key: &[u8], input: &[u8]) -> [Secret; O
     })
 }
 
-/// Fixed NNpsk0 only: -> psk,e; <- e,ee. No pattern interpreter or negotiation.
 pub struct NoiseHandshake {
     phase: Phase,
     initiator: bool,
@@ -79,17 +71,10 @@ pub struct NoiseHandshake {
 }
 
 impl NoiseHandshake {
-    /// Generates a fresh ephemeral X25519 key.
     pub fn new(initiator: bool, psk: &[u8], prologue: &[u8]) -> Result<Self, TypeError> {
-        Self::build(
-            initiator,
-            psk,
-            prologue,
-            StaticSecret::random_from_rng(OsRng),
-        )
+        Self::build(initiator, psk, prologue, StaticSecret::random())
     }
 
-    /// Deterministic ephemeral input is internal to vector tests, never a socket option.
     #[cfg(test)]
     pub fn with_ephemeral(
         initiator: bool,
@@ -109,8 +94,6 @@ impl NoiseHandshake {
         if psk.len() != KEY_BYTES {
             return Err(TypeError::new("Noise PSK must be exactly 32 bytes"));
         }
-        // This fixed protocol name is exactly HASHLEN bytes; Noise does not hash it.
-        // INFALLIBLE: `NOISE_PROTOCOL` is 32 bytes.
         let name: [u8; KEY_BYTES] = NOISE_PROTOCOL
             .as_bytes()
             .try_into()
@@ -140,8 +123,6 @@ impl NoiseHandshake {
         self.phase == Phase::Complete
     }
 
-    /// Writes one handshake message: the ephemeral public key, then the
-    /// encrypted payload. A failure destroys the handshake.
     pub fn write(&mut self, payload: &[u8]) -> Result<Vec<u8>, NoiseError> {
         let written = self.write_inner(payload);
         if written.is_err() {
@@ -158,21 +139,13 @@ impl NoiseHandshake {
             return Err(NoiseErrorCode::MessageTooLarge.into());
         }
         let first = self.phase == Phase::WriteFirst;
-        let ephemeral = PublicKey::from(
-            self.ephemeral
-                .as_ref()
-                // INFALLIBLE: the ephemeral key lives until the handshake is destroyed, and
-                // a destroyed handshake is refused above.
-                .expect("the ephemeral key lives"),
-        )
-        .to_bytes();
+        let ephemeral =
+            PublicKey::from(self.ephemeral.as_ref().expect("the ephemeral key lives")).to_bytes();
         self.mix_hash(&ephemeral);
-        // The e token also mixes a key in every PSK pattern.
         self.mix_key(&ephemeral);
         if !first {
             self.mix_dh()?;
         }
-        // INFALLIBLE: the constructor installs the cipher, and only `destroy` removes it.
         let cipher = self.cipher.as_mut().expect("the handshake cipher lives");
         let encrypted = cipher.encrypt(payload, &self.hash.0)?;
         self.mix_hash(&encrypted);
@@ -187,8 +160,6 @@ impl NoiseHandshake {
         Ok(message)
     }
 
-    /// Reads one handshake message and returns its payload. A failure destroys
-    /// the handshake.
     pub fn read(&mut self, message: &[u8]) -> Result<Vec<u8>, NoiseError> {
         let read = self.read_inner(message);
         if read.is_err() {
@@ -205,7 +176,6 @@ impl NoiseHandshake {
             return Err(NoiseErrorCode::ProtocolError.into());
         }
         let first = self.phase == Phase::ReadFirst;
-        // INFALLIBLE: the length was checked against the key size.
         let remote: [u8; KEY_BYTES] = message[..KEY_BYTES].try_into().expect("the key fits");
         self.remote = Some(remote);
         self.mix_hash(&remote);
@@ -214,7 +184,6 @@ impl NoiseHandshake {
             self.mix_dh()?;
         }
         let ciphertext = &message[KEY_BYTES..];
-        // INFALLIBLE: the constructor installs the cipher, and only `destroy` removes it.
         let cipher = self.cipher.as_mut().expect("the handshake cipher lives");
         let payload = cipher.decrypt(ciphertext, &self.hash.0)?;
         self.mix_hash(ciphertext);
@@ -272,13 +241,10 @@ impl NoiseHandshake {
         if let Some(cipher) = self.cipher.as_mut() {
             cipher.destroy();
         }
-        // INFALLIBLE: the key is 32 bytes and the limit is the default, a valid configuration.
         self.cipher = Some(NoiseCipher::new(&key.0).expect("a derived key configures a cipher"));
     }
 
     fn mix_dh(&mut self) -> Result<(), NoiseError> {
-        // INFALLIBLE: both keys live until the handshake is destroyed, and a destroyed
-        // handshake is refused by the caller.
         let ephemeral = self.ephemeral.as_ref().expect("the ephemeral key lives");
         let remote = self.remote.expect("the remote key was read first");
         let shared = ephemeral.diffie_hellman(&PublicKey::from(remote));

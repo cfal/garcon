@@ -1,14 +1,8 @@
-//! Coordinates durable tag changes without depending on a concrete board or
-//! archive service.
-
 use std::{collections::HashSet, error::Error, future::Future, rc::Rc};
 
 use async_trait::async_trait;
 pub use garcon_base::chat_board_error::ChatBoardDomainError;
-use garcon_base::{
-    event_loop::{microtask_hop, spawn_started},
-    keyed_lock::KeyedLock,
-};
+use garcon_base::{event_loop::spawn_started, keyed_lock::KeyedLock};
 use garcon_contract::{
     chat_boards::{
         ChatBoardCatalog, ChatBoardColumn, ChatBoardMatchMode, calculate_chat_tag_transition,
@@ -37,7 +31,6 @@ type BoxError = Box<dyn Error>;
 const BOARD_REVISION_CONFLICT: &str = "CHAT_BOARD_REVISION_CONFLICT";
 const TAG_REVISION_CONFLICT: &str = "CHAT_TAG_REVISION_CONFLICT";
 
-/// Holds the catalog revision stable until the tag write settles.
 pub trait TagCatalogLease {
     fn catalog(&self) -> &ChatBoardCatalog;
 }
@@ -130,7 +123,6 @@ impl ChatTagMutationService {
         .await
     }
 
-    /// The command caller owns the chat lock until this operation settles.
     pub async fn apply_delta_while_chat_locked(
         &self,
         input: ApplyChatTagDeltaRequest,
@@ -200,15 +192,10 @@ impl ChatTagMutationService {
         work: impl Future<Output = Result<T, BoxError>> + 'static,
     ) -> Result<T, BoxError> {
         let lock = self.mutation_lock.clone();
-        // Dropping a reply must not release the chat and catalog locks during an admitted write.
-        spawn_started(self.writes.track_future(async move {
-            lock.run_exclusive_many(&[&key], || async {
-                let result = work.await;
-                microtask_hop().await;
-                result
-            })
-            .await
-        }))
+        spawn_started(
+            self.writes
+                .track_future(async move { lock.run_exclusive_many(&[&key], || work).await }),
+        )
         .await?
     }
 

@@ -1,17 +1,13 @@
-//! Reads auth request bodies under a size limit, a deadline, and a cap on
-//! concurrent readers.
-
 use std::cell::Cell;
 use std::error::Error;
 use std::time::Duration;
 
 use bytes::Bytes;
 use garcon_base::domain_error::DomainError;
-use garcon_base::event_loop::microtask_hop;
-use garcon_base::http_body::fetch_header_value;
+use garcon_base::http_body::{MalformedJsonError, fetch_header_value, parse_request_json};
 use garcon_contract::auth::AuthValidationError;
 use garcon_contract::error_codes::ErrorCode;
-use garcon_js::{json, trim};
+use garcon_js::trim;
 use http::Request;
 use http::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use http_body_util::BodyExt;
@@ -56,31 +52,6 @@ impl AuthBodyReaders {
         B: Body<Data = Bytes> + Unpin,
         B::Error: Into<Box<dyn Error + Send + Sync>>,
     {
-        self.read_with(request, signal, json::parse).await
-    }
-
-    pub(crate) async fn read_username_write<B>(
-        &self,
-        request: Request<B>,
-        signal: &CancellationToken,
-    ) -> Result<Value, Box<dyn Error>>
-    where
-        B: Body<Data = Bytes> + Unpin,
-        B::Error: Into<Box<dyn Error + Send + Sync>>,
-    {
-        self.read_with(request, signal, parse_username_write).await
-    }
-
-    async fn read_with<B>(
-        &self,
-        request: Request<B>,
-        signal: &CancellationToken,
-        parse: fn(&str) -> serde_json::Result<Value>,
-    ) -> Result<Value, Box<dyn Error>>
-    where
-        B: Body<Data = Bytes> + Unpin,
-        B::Error: Into<Box<dyn Error + Send + Sync>>,
-    {
         if fetch_header_value(request.headers(), &CONTENT_LENGTH)
             .and_then(|length| trim(&length).parse::<f64>().ok())
             .is_some_and(|length| length > MAX_BODY_BYTES as f64)
@@ -115,30 +86,22 @@ impl AuthBodyReaders {
         tokio::select! {
             biased;
             _ = signal.cancelled() => Err(invalid_body().into()),
-            result = tokio::time::timeout(DEADLINE, read_json(request.into_body(), parse)) => {
+            result = tokio::time::timeout(DEADLINE, read_json(request.into_body())) => {
                 result.unwrap_or_else(|_| Err(invalid_body().into()))
             }
         }
     }
 }
 
-async fn read_json<B>(
-    mut body: B,
-    parse: fn(&str) -> serde_json::Result<Value>,
-) -> Result<Value, Box<dyn Error>>
+async fn read_json<B>(mut body: B) -> Result<Value, Box<dyn Error>>
 where
     B: Body<Data = Bytes> + Unpin,
     B::Error: Into<Box<dyn Error + Send + Sync>>,
 {
     let mut bytes = Vec::new();
     let mut valid_utf8 = 0;
-    let mut first = true;
     loop {
         let frame = body.frame().await;
-        if std::mem::take(&mut first) {
-            // A buffered frame must still suspend the reader before releasing its slot.
-            microtask_hop().await;
-        }
         let Some(frame) = frame else { break };
         let frame = frame.map_err(|error| -> Box<dyn Error> {
             let error: Box<dyn Error + Send + Sync> = error.into();
@@ -158,16 +121,10 @@ where
     }
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
     let text = std::str::from_utf8(bytes).map_err(|_| invalid_body())?;
-    parse(text).map_err(|_| invalid_body().into())
-}
-
-fn parse_username_write(text: &str) -> serde_json::Result<Value> {
-    let (mut value, [unpaired]) = json::parse_with_unpaired_surrogate_fields(text, ["username"])?;
-    if unpaired && let Some(username) = value.get_mut("username") {
-        // The validator rejects this control marker in its normal check order.
-        *username = Value::String("\0".into());
-    }
-    Ok(value)
+    parse_request_json(text).map_err(|error| match error {
+        MalformedJsonError::Syntax => invalid_body().into(),
+        MalformedJsonError::LoneSurrogate => MalformedJsonError::lone_surrogate_refusal().into(),
+    })
 }
 
 #[cfg(test)]
@@ -221,7 +178,6 @@ mod tests {
         }
     }
 
-    // A body the test feeds while a read is waiting on it.
     #[derive(Default)]
     struct Source {
         chunks: RefCell<VecDeque<Result<Bytes, io::Error>>>,
@@ -451,23 +407,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn durable_username_writes_reject_the_original_surrogate_without_rejecting_replacement_text()
-     {
-        use garcon_contract::auth::{parse_change_username_request, parse_register_request};
+    async fn refuses_a_lone_surrogate_in_any_field_and_keeps_replacement_text() {
+        use garcon_contract::auth::parse_register_request;
 
         let readers = AuthBodyReaders::default();
         let signal = CancellationToken::new();
         for (raw, expected) in [
             (
                 r#"{"username":"\uFFFDarity","password":"fixture-password"}"#,
-                "\u{fffd}arity",
-            ),
-            (
-                r#"{"username":"\uD800arity","username":"\uFFFDarity","password":"fixture-password"}"#,
-                "\u{fffd}arity",
-            ),
-            (
-                r#"{"username":"\uFFFDarity","password":"fixture-\uD800"}"#,
                 "\u{fffd}arity",
             ),
             (
@@ -478,35 +425,30 @@ mod tests {
                 r#"{"username":"\\ud800arity","password":"fixture-password"}"#,
                 r"\ud800arity",
             ),
-            (
-                r#"{"username":"parity","password":"fixture-\ud800"}"#,
-                "parity",
-            ),
         ] {
             let input = request(Full::new(Bytes::from_static(raw.as_bytes())));
-            let body = readers.read_username_write(input, &signal).await.unwrap();
+            let body = readers.read(input, &signal).await.unwrap();
             assert_eq!(parse_register_request(&body).unwrap().username, expected);
         }
-        let raw = request(Full::new(Bytes::from_static(
-            br#"{"username":"\uD800arity","password":"fixture-password"}"#,
-        )));
-        let body = readers.read_username_write(raw, &signal).await.unwrap();
-        let error = parse_register_request(&body).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "Username must contain 1-64 characters on one line without controls."
-        );
-
-        let raw = request(Full::new(Bytes::from_static(
-            br#"{"currentPassword":null,"username":"\uD800arity"}"#,
-        )));
-        let body = readers.read_username_write(raw, &signal).await.unwrap();
-        assert_eq!(
-            parse_change_username_request(&body)
-                .unwrap_err()
-                .to_string(),
-            "Password is required."
-        );
+        for raw in [
+            r#"{"username":"\uD800arity","password":"fixture-password"}"#,
+            r#"{"username":"\uD800arity","username":"\uFFFDarity","password":"fixture-password"}"#,
+            r#"{"username":"parity","password":"fixture-\ud800"}"#,
+            r#"{"currentPassword":null,"username":"\uDC00arity"}"#,
+        ] {
+            let input = request(Full::new(Bytes::from_static(raw.as_bytes())));
+            let error = readers.read(input, &signal).await.unwrap_err();
+            let error = garcon_base::domain_error::as_domain_error(error.as_ref()).unwrap();
+            assert_eq!(
+                (error.code, error.status, error.message.as_str()),
+                (
+                    ErrorCode::VALIDATION_FAILED,
+                    400,
+                    "Request body is not well-formed Unicode."
+                ),
+                "{raw}"
+            );
+        }
     }
 
     async fn held_read(
@@ -575,25 +517,6 @@ mod tests {
                 assert_eq!(readers.0.get(), 0);
             })
             .await;
-    }
-
-    #[tokio::test]
-    async fn a_buffered_first_frame_still_holds_its_reader_slot_across_the_await() {
-        let readers = AuthBodyReaders::default();
-        let signal = CancellationToken::new();
-        let buffered = || request(Full::new(Bytes::from_static(b"{}")));
-        let mut first = std::pin::pin!(readers.read(buffered(), &signal));
-        let mut second = std::pin::pin!(readers.read(buffered(), &signal));
-        assert!(futures::poll!(&mut first).is_pending());
-        assert!(futures::poll!(&mut second).is_pending());
-        let error = readers.read(buffered(), &signal).await.unwrap_err();
-        assert_eq!(
-            error.downcast_ref::<DomainError>().unwrap().code,
-            ErrorCode::AUTH_BUSY
-        );
-        assert_eq!(first.await.unwrap(), json!({}));
-        assert_eq!(second.await.unwrap(), json!({}));
-        assert_eq!(readers.0.get(), 0);
     }
 
     #[tokio::test(start_paused = true)]

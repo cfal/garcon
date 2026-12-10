@@ -185,7 +185,6 @@ impl Local {
                 .get()
                 .then(|| provider.clone() as Rc<dyn AgentEndpoints>),
             single_query: None,
-            legacy_history_import: Some(provider.clone()),
             native_history_import: (!provider.native_history_disabled.get())
                 .then(|| provider.clone() as Rc<dyn AgentHistoryImport>),
             native_activity: Some(provider.clone()),
@@ -397,7 +396,6 @@ pub(in crate::server::tests) struct Provider {
     pub(super) history: RefCell<Vec<AgentImportedTranscriptRow>>,
     pub(super) native_history_disabled: Cell<bool>,
     pub(super) import_failure: Cell<Option<&'static str>>,
-    pub(super) import_trailing_failure: Cell<Option<&'static str>>,
     pub(super) import_barrier: Cell<Option<Barrier>>,
     pub(super) before_resume: Cell<Option<ResumeObserver>>,
     pub(super) before_configuration: Cell<Option<ConfigurationObserver>>,
@@ -486,7 +484,6 @@ impl HeldRun {
         )
     }
 
-    /// Publishes provider output on the run's binding, also after its terminal.
     pub(super) fn rows(&self, content: &str) -> ExecutorResult<()> {
         publish(
             &self.listeners,
@@ -897,7 +894,6 @@ impl AgentHistoryImport for Provider {
     ) -> AgentHistoryStream<'_> {
         let barrier = self.import_barrier.take();
         let failure = self.import_failure.take();
-        let trailing_failure = self.import_trailing_failure.take();
         let rows = self.history.borrow().clone();
         stream::once(async move {
             if let Some((entered, release)) = barrier {
@@ -909,9 +905,6 @@ impl AgentHistoryImport for Provider {
             }
             Ok(rows)
         })
-        .chain(stream::iter(
-            trailing_failure.map(|error| Err(error.into())),
-        ))
         .boxed_local()
     }
 }

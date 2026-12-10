@@ -1,7 +1,7 @@
-use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_interface::testing::{
     AgentIntegrationConformanceOptions, run_agent_integration_conformance,
 };
+use garcon_test_doubles::conformance_host;
 use tokio::task::LocalSet;
 
 use super::*;
@@ -25,7 +25,6 @@ async fn chat_completions_conforms_to_the_agent_integration_contract() {
                 [ApiProtocol::OpenAiCompatible]
             );
             assert!(integration.native_history_import.is_some());
-            assert!(integration.legacy_history_import.is_none());
             assert!(integration.native_sessions.is_some());
             assert!(integration.forking.is_none());
         })

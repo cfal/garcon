@@ -1,5 +1,3 @@
-// Tests sessions, models and project paths in the CLI runtime.
-
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
@@ -44,7 +42,6 @@ async fn refusal(runtime: &ClaudeCli, chat_id: &str) -> (AgentIntegrationErrorCo
     (error.code, error.message.clone())
 }
 
-/// Moves a paused clock through both retirement graces.
 async fn advance_retirement() {
     for grace in [PROCESS_EXIT_GRACE, PROCESS_EXIT_TERM] {
         tokio::time::advance(grace).await;
@@ -60,7 +57,6 @@ fn prepare(runtime: &Rc<ClaudeCli>) -> JoinHandle<ExecutorResult<()>> {
     )
 }
 
-/// A process that stays alive until SIGKILL.
 fn stubborn() -> Rc<FakeClaude> {
     FakeClaude::new()
         .holding_exit()
@@ -329,7 +325,6 @@ async fn rejects_concurrent_cap_changes_without_retiring_the_winning_resume_proc
             match request["subtype"].as_str() {
                 Some("get_settings") => {
                     settings_requests.set(settings_requests.get() + 1);
-                    // A competing control is held until the first resume has sent its prompt.
                     if settings_requests.get() == 2 {
                         return None;
                     }
@@ -961,7 +956,6 @@ async fn shutdown_refuses_new_and_waiting_replacement_activations() {
             &current
         ));
 
-        // Keep another session in the runtime so a stale-session check alone cannot pass.
         previous.exit(0);
         let error = replacement.await.unwrap_err();
         assert_eq!(activations.get(), 0);

@@ -5,7 +5,7 @@ use garcon_base::{domain_error::DomainError, event_loop::EventLoopSteps};
 use garcon_contract::{
     error_codes::ErrorCode, transcript_notice_details::is_preamble_application_notice_detail,
 };
-use garcon_js::{is_safe_integer, json::as_number};
+use garcon_js::json::as_number;
 use serde_json::json;
 
 use crate::{
@@ -31,7 +31,7 @@ impl TranscriptClearService {
     ) -> LedgerResult<ClearReplacement> {
         let store = self.0.ledger.store();
         let watermark = store.high_watermark(chat_id)?;
-        if ordinal == 0 || !is_safe_integer(ordinal as f64) || ordinal > watermark.ordinal {
+        if ordinal == 0 || ordinal > watermark.ordinal {
             return Err(invalid_target().into());
         }
         let target_rows = store

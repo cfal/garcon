@@ -8,8 +8,6 @@ use garcon_js::json::{Opaque, from_str};
 fn reconnect_producer_preserves_the_existing_queue_entry_wire_order() {
     let original = include_str!("../fixtures/reconnect-state.json");
 
-    // The parser's queue-entry DTO has a different key order from the
-    // controller's already-serialized projection.
     let control = Opaque::parse(
         r#"{
         "serverInstanceId":"fixture-instance",

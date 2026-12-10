@@ -282,8 +282,6 @@ impl Fixture {
         let ledger = commands.transcript_service.clone();
         let key = store.register_chat_key(CHAT).unwrap();
         let registry = surface.registry();
-        // Startup metadata repair would otherwise race the seeded chat; a held
-        // repair gate keeps it pending on purpose.
         if !has_repair_gate {
             timeout(WAIT, async {
                 while !surface.startup_tasks().is_empty() {
@@ -354,8 +352,6 @@ impl Fixture {
     }
 
     fn assert_no_view(&self, chat: &str) {
-        // An unregistered target cannot be probed through the managed store.
-        // Read disk directly so a missing slot cannot hide an orphaned view.
         let path = self
             ._root
             .path()
@@ -399,7 +395,6 @@ impl Fixture {
     }
 
     fn checkpoint_fixture_prefix(&self) {
-        // Establish the reader's old WAL prefix without changing controller producer custody.
         let db = rusqlite::Connection::open(&self.db).unwrap();
         let (busy, log, checkpointed): (i64, i64, i64) = db
             .query_row("PRAGMA wal_checkpoint(FULL)", [], |row| {
@@ -438,10 +433,7 @@ impl Fixture {
         producer.close().unwrap();
     }
 
-    fn reload(
-        &self,
-    ) -> Rc<TranscriptReloadService<Vec<garcon_chats::registry_contracts::CarryOverSegmentRef>>>
-    {
+    fn reload(&self) -> Rc<TranscriptReloadService> {
         let surface = self.controller.chats();
         let execution = &surface.execution;
         let runtime = &execution.runtime;
@@ -456,7 +448,6 @@ impl Fixture {
                     runtime.coordinator.clone(),
                 )),
                 reopen_producer: Rc::new(move |chat| registry.reopen_transcript_producer(chat)),
-                carryover_revision: Rc::new(|_, _| "synthetic-carry".into()),
                 chat_mutation_lock: execution
                     .session_commands
                     .support
@@ -633,7 +624,6 @@ async fn preserves_committed_failure(interrupt: bool) {
         .map(|detail| detail["phase"].as_str().unwrap().to_owned())
         .collect();
     assert_eq!(phases, ["preparing-context", "starting-agent", "failed"]);
-    // The synchronous terminal-commit fence in the native coordinator refuses to interrupt a settled run.
     assert!(!child.signal.is_cancelled());
     release.send(()).unwrap();
     fixture.execution().wait_for_dispatches().await.unwrap();
@@ -873,7 +863,6 @@ async fn reload_preserves_original_request_addresses_and_trailing_result_evidenc
             }
             *fixture.provider.history.borrow_mut() = history;
             let replaced = timeout(WAIT, reload.reload(CHAT, TranscriptReloadOptions::default())).await.unwrap().unwrap();
-            // The replaced view's rows are deleted in staging batches that an idle writer admits.
             let rows = {
                 let _pin = probe_fixture_writer(&fixture.store, CHAT).await;
                 fixture.rows(CHAT).unwrap()
@@ -902,8 +891,6 @@ async fn reload_preserves_original_request_addresses_and_trailing_result_evidenc
                 fixture.notice(&replaced.view_id, "2030-01-01T00:03:00.000Z", Some(&detail));
             }
             fixture.provider.native_at.set(Some("2030-01-01T00:02:00.000Z"));
-            // A started probe releases its attempt and publishes its notice after its
-            // microtask boundary, where the original's finally block runs.
             tokio::task::yield_now().await;
             activity.request_activation_check(CHAT);
             timeout(WAIT, fixture.provider.probed.notified()).await.unwrap();

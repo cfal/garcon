@@ -1,5 +1,3 @@
-//! The bounded tail of command output and the messages it produces.
-
 use std::collections::VecDeque;
 
 use garcon_contract::chat_types::{
@@ -23,7 +21,6 @@ impl CommandOutputTail {
         while self.bytes > COMMAND_OUTPUT_BYTES {
             self.truncated = true;
             let excess = self.bytes - COMMAND_OUTPUT_BYTES;
-            // INFALLIBLE: a nonempty tail has a first chunk.
             let first = self
                 .chunks
                 .front_mut()

@@ -549,13 +549,11 @@ async fn releasing_the_last_pin_on_the_loop_leaves_idle_eviction_off_the_loop() 
         let serving_pin = store.ensure_open_pinned(&serving).await.unwrap();
         let mut hold = store.hold_next_physical_close_for_test("idle").unwrap();
 
-        // A second idle writer puts the cache of one over its size.
         drop(idle_pin);
         tokio::time::timeout(std::time::Duration::from_secs(5), hold.entered())
             .await
             .expect("releasing the pin must evict the idle writer")
             .unwrap();
-        // The eviction's close is held in SQLite while the loop keeps committing.
         let view = store
             .initialize_current_view(
                 "serving",
@@ -597,4 +595,73 @@ async fn releasing_the_last_pin_on_the_loop_leaves_idle_eviction_off_the_loop() 
         drop(serving_pin);
     })
     .await;
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn dropping_the_last_pins_and_the_shut_down_store_on_the_loop_touches_no_sqlite() {
+    let recorder = crate::storage_gate::Recorder::shared();
+    let root = tempfile::tempdir().unwrap();
+    LocalSet::new()
+        .run_until(async {
+            let store = Rc::new(
+                TranscriptLedgerStore::new_managed(
+                    root.path().to_str().unwrap(),
+                    TranscriptLedgerStoreOptions {
+                        connection_cache_size: Some(1),
+                        ..Default::default()
+                    },
+                )
+                .unwrap(),
+            );
+            let _controller_loop = recorder.mark_controller_loop();
+            let before = recorder.loop_io();
+            let (start, started) = tokio::sync::oneshot::channel::<()>();
+            let retirement = tokio::task::spawn_local({
+                let store = store.clone();
+                async move {
+                    tokio::select! {
+                        biased;
+                        _ = started => {}
+                        () = store.trim_idle_writers() => {}
+                    }
+                    store.close_managed_for_shutdown().await
+                }
+            });
+            let mut pins = Vec::new();
+            for chat in ["first", "second", "third"] {
+                let key = store.register_chat_key(chat).unwrap();
+                pins.push(store.ensure_open_pinned(&key).await.unwrap());
+                let view = store
+                    .initialize_current_view(
+                        chat,
+                        InitializeViewInput {
+                            view_id: None,
+                            content_start_ordinal: 1,
+                            rows: &[],
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(
+                    store.last_run_outcome(chat, &view.view_id).await.unwrap(),
+                    None
+                );
+            }
+
+            drop(pins);
+            tokio::task::yield_now().await;
+            start.send(()).unwrap();
+            retirement.await.unwrap().unwrap();
+            drop(Rc::into_inner(store).expect("shutdown leaves no other store handle"));
+
+            let after = recorder.loop_io();
+            assert_eq!(after.opens_on_loop, before.opens_on_loop);
+            assert_eq!(after.closes_on_loop, before.closes_on_loop);
+            assert_eq!(
+                after.lifecycle_sqlite_on_loop,
+                before.lifecycle_sqlite_on_loop
+            );
+            assert_eq!(after.handle_drops_on_loop, before.handle_drops_on_loop);
+        })
+        .await;
 }

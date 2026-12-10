@@ -2,7 +2,6 @@ import type { JSONContent } from '@tiptap/core';
 import type { Node } from '@tiptap/pm/model';
 import { MarkdownPrivateUseCharacters } from './composer-markdown-text.js';
 
-/** Caches fully restored Markdown, never per-serialization protection sentinels. */
 export class ComposerMarkdownCache {
 	#blockMarkdown = new WeakMap<Node, string>();
 	#rowLines = new WeakMap<Node, string[]>();
@@ -11,7 +10,6 @@ export class ComposerMarkdownCache {
 	constructor(private readonly serialize: (document: JSONContent) => string) {}
 
 	run(nodes: readonly Node[]): string {
-		// Text and attributes share one protection-sentinel space for the whole run.
 		const characters = new MarkdownPrivateUseCharacters();
 		if (nodes.some((node) => this.#containsPrivateUse(node, characters))) {
 			return this.serialize({ type: 'doc', content: nodes.map((node) => node.toJSON()) });
@@ -20,7 +18,6 @@ export class ComposerMarkdownCache {
 			(node, index) => !this.#isEmptyParagraph(node) || !this.#isEmptyParagraph(nodes[index - 1]),
 		);
 		const rendered = blocks.map((node) => this.#block(node));
-		// The codec discards whitespace-only output only when it is the entire document.
 		if (rendered.some((source, index) => source === '' && !this.#isEmptyParagraph(blocks[index]))) {
 			return this.serialize({ type: 'doc', content: nodes.map((node) => node.toJSON()) });
 		}
@@ -59,7 +56,6 @@ export class ComposerMarkdownCache {
 		table.forEach((row, _offset, index) => {
 			let rendered = this.#rowLines.get(row);
 			if (!rendered) {
-				// A one-row table uses the same cell normalization and renderer as a full table.
 				rendered = this.serialize({
 					type: 'doc',
 					content: [{ type: 'table', content: [row.toJSON()] }],

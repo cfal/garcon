@@ -1,6 +1,3 @@
-//! Attachment helpers: data URL parsing, media type classification, and inline
-//! text and document content.
-
 use std::borrow::Cow;
 
 use base64::Engine;
@@ -200,7 +197,6 @@ pub fn append_text_attachment_context<'a>(
 }
 
 pub(crate) fn buffer_base64(input: &str) -> Vec<u8> {
-    // Node's Buffer accepts either alphabet, ignores other characters, and stops at padding.
     let mut filtered: Vec<_> = input
         .bytes()
         .take_while(|byte| *byte != b'=')

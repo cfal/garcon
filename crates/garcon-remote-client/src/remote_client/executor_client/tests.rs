@@ -1,0 +1,142 @@
+use std::{cell::Cell, rc::Rc, time::Duration};
+
+use garcon_interface::{
+    abort_signal::AbortSignal,
+    diagnostics::{SharedDiagnosticError, abort_error_with_message},
+    execution_runtime::{
+        ExecutionProjectInspectRequest, ExecutionProjectService, ResolveFileMentionsRequest,
+        TicketProjectDefaultRequest,
+    },
+    resources::ExecutorCallOptions,
+};
+use garcon_link::rpc_lane::RpcLane;
+use serde_json::json;
+use tokio::{task::LocalSet, time};
+
+use super::RemoteProjects;
+use crate::remote_client::remote_client_worker_fixture::{Worker, hold, reply};
+
+fn projects(worker: &Worker) -> RemoteProjects {
+    RemoteProjects(worker.sessions.clone())
+}
+
+fn aborting(signal: &AbortSignal) -> Option<ExecutorCallOptions<AbortSignal>> {
+    Some(ExecutorCallOptions {
+        signal: Some(signal.clone()),
+        ..Default::default()
+    })
+}
+
+#[tokio::test]
+async fn project_calls_go_to_the_primary_lane_with_their_requests() {
+    LocalSet::new()
+        .run_until(async {
+            let worker = Worker::new(reply(json!("/fixture/notes.txt")));
+            let resolved = projects(&worker)
+                .resolve_file_mentions(
+                    ResolveFileMentionsRequest {
+                        project_path: "/fixture".into(),
+                        command: "@notes".into(),
+                    },
+                    None,
+                )
+                .await
+                .unwrap();
+            assert_eq!(resolved, "/fixture/notes.txt");
+            assert!(
+                projects(&worker)
+                    .inspect(
+                        ExecutionProjectInspectRequest {
+                            project_path: "/fixture".into(),
+                            include_git_repository: Some(true),
+                        },
+                        None,
+                    )
+                    .await
+                    .is_err()
+            );
+            assert!(
+                projects(&worker)
+                    .ticket_project_default(
+                        TicketProjectDefaultRequest {
+                            project_path: "/fixture".into(),
+                        },
+                        None,
+                    )
+                    .await
+                    .is_err()
+            );
+            assert_eq!(
+                worker.methods(),
+                [
+                    (RpcLane::Primary, "projects.resolveFileMentions".to_owned()),
+                    (RpcLane::Primary, "projects.inspect".to_owned()),
+                    (RpcLane::Primary, "projects.ticketProjectDefault".to_owned()),
+                ]
+            );
+            let calls = worker.calls.borrow();
+            assert_eq!(
+                calls[0].request,
+                json!({"projectPath": "/fixture", "command": "@notes"})
+            );
+            assert_eq!(
+                calls[1].request,
+                json!({"projectPath": "/fixture", "includeGitRepository": true})
+            );
+            assert!(calls.iter().all(|call| call.integration_id.is_empty()));
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_aborted_ticket_default_lookup_reports_the_abort_reason() {
+    LocalSet::new()
+        .run_until(async {
+            let request = || TicketProjectDefaultRequest {
+                project_path: "/fixture".into(),
+            };
+            let reason = || {
+                SharedDiagnosticError::from_diagnostic(abort_error_with_message(
+                    "The ticket panel closed",
+                ))
+            };
+
+            let worker = Worker::new(reply(json!(null)));
+            let signal = AbortSignal::new();
+            signal.abort(reason());
+            let error = projects(&worker)
+                .ticket_project_default(request(), aborting(&signal))
+                .await
+                .err()
+                .unwrap();
+            assert!(
+                error.to_string().contains("The ticket panel closed"),
+                "{error}"
+            );
+            assert!(worker.calls.borrow().is_empty());
+
+            let cancelled = Rc::new(Cell::new(false));
+            let worker = Worker::new(hold(cancelled.clone()));
+            let signal = AbortSignal::new();
+            let stop = signal.clone();
+            let calls = worker.calls.clone();
+            tokio::task::spawn_local(async move {
+                while calls.borrow().is_empty() {
+                    time::sleep(Duration::from_millis(1)).await;
+                }
+                stop.abort(reason());
+            });
+            let error = projects(&worker)
+                .ticket_project_default(request(), aborting(&signal))
+                .await
+                .err()
+                .unwrap();
+            assert!(
+                error.to_string().contains("The ticket panel closed"),
+                "{error}"
+            );
+            time::sleep(Duration::from_millis(10)).await;
+            assert!(cancelled.get(), "the worker call is cancelled");
+        })
+        .await;
+}

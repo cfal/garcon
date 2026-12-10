@@ -1,6 +1,3 @@
-//! Tests executor readiness: the worker learns the controller identity and the
-//! remote waits for its lifecycle.
-
 use crate::{
     remote_fault_test,
     support::remote_faults::{AGENT, in_both_directions_from_dial},

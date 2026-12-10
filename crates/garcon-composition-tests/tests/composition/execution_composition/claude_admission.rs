@@ -52,7 +52,6 @@ async fn cancelled_receipt(cause: &str, undelivered_read: bool) -> Value {
     let executor_config = ExecutorConfigStore::open(path).await.unwrap();
     let (link, url, secret) = bind_link().await;
     let mut startup = options(executor_config, link, root.path()).await;
-    // The managed worker asks the controller for the credential over its link.
     startup.resolve_credential = Rc::new({
         let entered = entered.clone();
         move |executor, _, request| {
@@ -167,8 +166,6 @@ async fn cancelled_receipt(cause: &str, undelivered_read: bool) -> Value {
             submission: None,
         },
         prompt: "synthetic prompt".into(),
-        prompt_had_unpaired_surrogate: false,
-        raw_prompt: None,
         attachments: vec![],
         carried_context: None,
     };
@@ -253,8 +250,6 @@ async fn cancelled_receipt(cause: &str, undelivered_read: bool) -> Value {
 
 #[tokio::test]
 async fn claude_credential_wait_cancellation_receipts_match_bun_for_stop_shutdown_and_deletion() {
-    // The worker's cancelled credential wait settles with the ordinary
-    // cancelled-start receipts: the coordinator keeps the recorded cause.
     let expected: [Value; 3] = garcon_js::json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../garcon-execution/tests/fixtures/cancelled-start-receipts.json"

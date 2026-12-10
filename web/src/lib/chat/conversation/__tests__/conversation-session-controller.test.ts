@@ -2814,8 +2814,6 @@ describe('ConversationSessionController', () => {
 		});
 		await expect(submit).resolves.toBe('accepted');
 
-		// The row survives until the ledger echo; the accepted request only settles its
-		// delivery state.
 		expect(deps.chatState.optimisticUserInputs).toEqual([{ ...optimistic, delivery: 'delivered' }]);
 		expect(deps.lifecycle.beginTurn).toHaveBeenCalledWith('chat-1');
 	});
@@ -3270,7 +3268,6 @@ describe('ConversationSessionController', () => {
 				otherSubmission = controller.submitForChat('other-chat', 'Unrelated submission');
 			}
 			controller.handleChatSwitch('draft-1');
-			// Invalidates between activation and the queued automatic submission.
 			deps.canSubmitToExecutor.mockImplementation((id) => id !== executorId);
 			if (scenario === 'background') {
 				const other = createRunningChat({ id: 'other-chat' });

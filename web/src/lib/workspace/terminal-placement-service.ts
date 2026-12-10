@@ -362,7 +362,6 @@ export class TerminalPlacementService {
 				if (!latest.surfaces[surfaceId]) return [];
 				const mutations: WorkspaceLayoutMutation[] = [{ type: 'forget-terminal', terminalId }];
 				if (this.deps.isMobile() && latest.mobileActiveSurfaceId === surfaceId) {
-					// Uses post-removal availability while retaining the source-window topology.
 					const fallback = this.deps.resolveMobileReturn(
 						surfaceId,
 						reduceWorkspaceLayout(latest, mutations),
@@ -522,7 +521,6 @@ export class TerminalPlacementService {
 				}
 			}
 			if (this.deps.isMobile() && removedSurfaceIds.has(latest.mobileActiveSurfaceId)) {
-				// Uses post-removal availability while retaining the source-window topology.
 				const fallback = this.deps.resolveMobileReturn(
 					removedSurfaceIds,
 					reduceWorkspaceLayout(latest, mutations),

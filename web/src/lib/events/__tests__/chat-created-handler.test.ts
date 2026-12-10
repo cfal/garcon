@@ -74,7 +74,6 @@ describe('handleChatCreated', () => {
 		handleChatCreated(makeMsg('chat-2'), ctx);
 
 		expect(ctx.refreshChats).toHaveBeenCalledTimes(1);
-		// Local pending should still be alive for chat-1.
 		expect(coordinator.matchesPendingStartup('chat-1')).toBe(true);
 	});
 
@@ -141,9 +140,6 @@ describe('handleChatCreated', () => {
 	});
 
 	it('completes only matching startup bookkeeping regardless of current chat', () => {
-		// Previously the handler would skip when currentChatId was set.
-		// With the coordinator pattern, local startup is only matched when
-		// the coordinator has a pending entry, so currentChatId is irrelevant.
 		coordinator.beginLocalStartup('chat-1');
 		const ctx = makeCtx({
 			startupCoordinator: coordinator,

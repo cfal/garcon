@@ -1,12 +1,9 @@
-//! Agent integration errors and the codes they carry.
-
 use std::fmt;
 use std::ops::Deref;
 
 use garcon_contract::json::{JsonObject, JsonValue};
 use garcon_js::json::Opaque;
 
-/// Every code an `AgentIntegrationError` can carry.
 pub const AGENT_INTEGRATION_ERROR_CODES: &[AgentIntegrationErrorCode] = &[
     AgentIntegrationErrorCode::AUTH_REQUIRED,
     AgentIntegrationErrorCode::AUTH_LOGIN_SESSION_MISMATCH,
@@ -36,7 +33,6 @@ pub const AGENT_INTEGRATION_ERROR_CODES: &[AgentIntegrationErrorCode] = &[
     AgentIntegrationErrorCode::PROVIDER_FAILURE,
 ];
 
-/// One of `AGENT_INTEGRATION_ERROR_CODES`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AgentIntegrationErrorCode(&'static str);
 
@@ -80,7 +76,6 @@ impl fmt::Display for AgentIntegrationErrorCode {
     }
 }
 
-/// Whether `value` is one of `AGENT_INTEGRATION_ERROR_CODES`.
 pub fn is_agent_integration_error_code(value: &JsonValue) -> Option<AgentIntegrationErrorCode> {
     let text = value.as_str()?;
     AGENT_INTEGRATION_ERROR_CODES
@@ -89,7 +84,6 @@ pub fn is_agent_integration_error_code(value: &JsonValue) -> Option<AgentIntegra
         .find(|code| code.as_str() == text)
 }
 
-/// An error an integration reports with a structured code.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentIntegrationError {
     pub code: AgentIntegrationErrorCode,
@@ -122,14 +116,10 @@ impl fmt::Display for AgentIntegrationError {
 
 impl std::error::Error for AgentIntegrationError {}
 
-/// Whether a call reached the integration, and whether its answer can be known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AgentDeliveryOutcome {
-    /// The call was not sent, or was lost with the connection before it was.
     NotDispatched,
-    /// The integration refused the call.
     Rejected,
-    /// The call may have run; its answer was lost.
     Unknown,
 }
 
@@ -149,11 +139,6 @@ impl fmt::Display for AgentDeliveryOutcome {
     }
 }
 
-/// An `AgentIntegrationError` for a call, which also says whether the call
-/// was delivered. It is not retryable and carries no details. Where the
-/// original takes an `AgentIntegrationError`, this converts through
-/// `Deref`; `is_unsupported_single_query_thinking_mode` and every function
-/// that takes `&AgentIntegrationError` accept it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentCallError {
     pub outcome: AgentDeliveryOutcome,
@@ -161,8 +146,6 @@ pub struct AgentCallError {
 }
 
 impl AgentCallError {
-    /// Creates the error with the code the outcome implies: `OUTCOME_UNKNOWN`
-    /// for an unknown outcome, `UNAVAILABLE` otherwise.
     pub fn new(outcome: AgentDeliveryOutcome, message: impl Into<String>) -> AgentCallError {
         let code = if outcome == AgentDeliveryOutcome::Unknown {
             AgentIntegrationErrorCode::OUTCOME_UNKNOWN
@@ -206,8 +189,6 @@ impl fmt::Display for AgentCallError {
 
 impl std::error::Error for AgentCallError {}
 
-/// The details of the `OPERATION_UNSUPPORTED` error that refuses to run a
-/// one-shot in a thinking mode.
 pub fn agent_unsupported_single_query_thinking_mode() -> JsonObject {
     let mut details = JsonObject::new();
     details.insert(
@@ -221,7 +202,6 @@ pub fn agent_unsupported_single_query_thinking_mode() -> JsonObject {
     details
 }
 
-/// Whether `error` refuses a single query in a thinking mode.
 pub fn is_unsupported_single_query_thinking_mode(error: &AgentIntegrationError) -> bool {
     error.code == AgentIntegrationErrorCode::OPERATION_UNSUPPORTED
         && error
@@ -264,7 +244,6 @@ mod tests {
         ] {
             assert_eq!(is_agent_integration_error_code(&value), None, "{value}");
         }
-        // Every registered code reads back.
         for code in AGENT_INTEGRATION_ERROR_CODES {
             assert_eq!(
                 is_agent_integration_error_code(&json!(code.as_str())),
@@ -332,7 +311,6 @@ mod tests {
         assert_eq!(busy.code, AgentIntegrationErrorCode::EXECUTOR_BUSY);
         assert!(!busy.retryable);
 
-        // It reads as an `AgentIntegrationError` wherever one is taken.
         let integration: &AgentIntegrationError = &busy;
         assert_eq!(integration.code, AgentIntegrationErrorCode::EXECUTOR_BUSY);
         let owned: AgentIntegrationError = busy.clone().into();
@@ -381,7 +359,6 @@ mod tests {
                 ),
                 true,
             ),
-            // Another code with the same details is another error.
             (
                 AgentIntegrationError::new(
                     AgentIntegrationErrorCode::INVALID_SETTINGS,
@@ -391,7 +368,6 @@ mod tests {
                 ),
                 false,
             ),
-            // No details, other details, or a non-text detail do not match.
             (
                 AgentIntegrationError::new(
                     AgentIntegrationErrorCode::OPERATION_UNSUPPORTED,
@@ -426,7 +402,6 @@ mod tests {
                 "{error:?}"
             );
         }
-        // A call error passes as the integration error it extends.
         let call = AgentCallError::with_code(
             AgentDeliveryOutcome::Rejected,
             "Unsupported",

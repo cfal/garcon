@@ -93,7 +93,6 @@ export class PromptComposerFocusDelivery {
 			}
 			frameId = requestAnimationFrame(attempt);
 		};
-		// The delivery effect runs after DOM commit. Waiting a frame here can lose the first key.
 		if (drawer) untrack(attempt);
 		else frameId = requestAnimationFrame(attempt);
 		return () => cancelAnimationFrame(frameId);

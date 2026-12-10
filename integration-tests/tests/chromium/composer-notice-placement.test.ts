@@ -14,8 +14,6 @@ async function expectNoticeAboveCap(notice: Locator, cap: Locator, composer: Loc
   await browserExpect(notice).toBeVisible();
   await browserExpect(cap).toBeVisible();
   await browserExpect.poll(async () => {
-    // Layout changes remount the notice, so a box can be briefly absent; a thrown error would end
-    // the poll where a missing measurement retries it.
     const noticeBox = await notice.boundingBox();
     const capBox = await cap.boundingBox();
     const composerBox = await composer.boundingBox();

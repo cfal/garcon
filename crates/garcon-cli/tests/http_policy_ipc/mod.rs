@@ -94,7 +94,6 @@ pub async fn serve(
         if !cfg!(windows) {
             return Err(io::Error::other("only Windows has a single waiting pipe instance").into());
         }
-        // The Windows connector opens and verifies the handle before its first await for the preface.
         tokio::select! {
             biased;
             _ = hold => return Err(io::Error::other("the setup client did not occupy the pipe").into()),
@@ -199,8 +198,6 @@ fn bytes_headers(headers: &HeaderMap) -> BytesHeaders {
 }
 
 fn emit(event: Event<'_>) -> io::Result<()> {
-    // Stdio carries opaque header and body bytes, not re-encoded application JSON.
-    // The oracle compares application traffic separately from transport setup.
     let mut stdout = io::stdout().lock();
     serde_json::to_writer(&mut stdout, &event)?;
     stdout.write_all(b"\n")?;
@@ -224,7 +221,6 @@ impl Body for FixtureBody {
         if let Some(bytes) = self.bytes.take() {
             Poll::Ready(Some(Ok(Frame::data(bytes))))
         } else if self.truncated && !std::mem::replace(&mut self.yielded, true) {
-            // Gives Hyper a poll to flush the partial body before the stream error.
             cx.waker().wake_by_ref();
             Poll::Pending
         } else if std::mem::take(&mut self.truncated) {

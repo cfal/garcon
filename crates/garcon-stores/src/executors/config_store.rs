@@ -1,5 +1,3 @@
-//! Owns the private, controller-side executor configuration file.
-
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::error::Error;
@@ -31,9 +29,10 @@ use serde::{Serialize, Serializer, ser::SerializeStruct};
 use serde_json::Value;
 
 use super::public_url::executor_public_url;
+use crate::error::{StoreError, StoreResult};
 
 type BoxError = Box<dyn Error>;
-type Result<T> = std::result::Result<T, BoxError>;
+type Result<T> = StoreResult<T>;
 pub type AssertExecutorUpdate =
     Box<dyn FnOnce(&RemoteExecutorConfig, &RemoteExecutorConfig) -> Result<()>>;
 const WRITE_LOCK: &str = "executor-config";
@@ -78,7 +77,6 @@ pub struct RemoteExecutorConfig {
     pub connection: RemoteExecutorConnection,
     pub no_tls: bool,
     pub allow_unverified_tls: bool,
-    // The original's create and file-read constructors insert the keys in different orders.
     created_here: bool,
 }
 
@@ -116,10 +114,10 @@ struct StoredConfig<'a> {
 
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
-struct ExecutorConfigUpgradeError {
-    message: String,
+pub struct ExecutorConfigUpgradeError {
+    pub(crate) message: String,
     #[source]
-    cause: Option<BoxError>,
+    pub(crate) cause: Option<BoxError>,
 }
 
 #[derive(Default)]
@@ -163,7 +161,9 @@ impl ExecutorConfigStore {
         let path = native::join(&[workspace, "executors.json"]);
         assert_private_file(&path).await?;
         let executors = JsonFileStore::default()
-            .read_json_state_file(&path, Vec::new, |value| normalize_snapshot(&value))
+            .read_json_state_file(&path, Vec::new, |value| {
+                normalize_snapshot(&value).map_err(Into::into)
+            })
             .await
             .map_err(|error| describe_open_error(&path, error))?;
         Ok(Rc::new(Self {
@@ -310,7 +310,6 @@ impl ExecutorConfigStore {
                 executor.connection = match change.direction {
                     ExecutorDirection::ExecutorConnects => RemoteExecutorConnection::ExecutorConnects { advertised_url: address },
                     ExecutorDirection::ControllerConnects => RemoteExecutorConnection::ControllerConnects {
-                        // A change to this direction requires a URL, and an existing target always has one.
                         target_url: address.ok_or_else(|| DomainError::new_validation("Changing connection direction requires a connection URL"))?,
                     },
                 };
@@ -347,7 +346,6 @@ impl ExecutorConfigStore {
         Fut: Future<Output = Result<T>> + 'static,
     {
         let store = self.clone();
-        // A disconnected caller must not release the write lock before a rename settles.
         self.writes
             .run(async move {
                 store
@@ -395,7 +393,7 @@ impl ExecutorConfigStore {
                     uncertain_executor_id: Some(id.into()),
                 });
             }
-            return Err(failure.cause);
+            return Err(failure.cause.into());
         }
         self.state.borrow_mut().executors = candidate;
         Ok(())
@@ -462,7 +460,7 @@ fn normalize_snapshot(value: &Value) -> Result<Vec<RemoteExecutorConfig>> {
 
 fn parse_stored_executor(value: &Value) -> Result<RemoteExecutorConfig> {
     if value.get("allowInsecureDevelopment").is_some() {
-        return Err(Box::new(ExecutorConfigUpgradeError { message: "Executor configuration uses retired allowInsecureDevelopment; rename it to noTls, preserving its boolean value.".into(), cause: None }));
+        return Err(ExecutorConfigUpgradeError { message: "Executor configuration uses retired allowInsecureDevelopment; rename it to noTls, preserving its boolean value.".into(), cause: None }.into());
     }
     let invalid = "Invalid executor configuration";
     let id = value["id"]
@@ -488,7 +486,8 @@ fn parse_stored_executor(value: &Value) -> Result<RemoteExecutorConfig> {
     let allow_executor_management = boolean("allowExecutorManagement")?;
     let allow_unverified_tls = boolean("allowUnverifiedTls")?;
     let stored = value["connection"].as_object().ok_or(invalid)?;
-    let invalid_connection = || -> BoxError { "Invalid executor connection configuration".into() };
+    let invalid_connection =
+        || -> StoreError { "Invalid executor connection configuration".into() };
     let connection = match stored.get("kind").and_then(Value::as_str) {
         Some("executor-connects") => {
             let address = match stored.get("advertisedUrl") {
@@ -545,7 +544,7 @@ fn assert_unique_executors(executors: &[RemoteExecutorConfig]) -> Result<()> {
     Ok(())
 }
 
-fn describe_open_error(path: &str, error: ReadJsonStateError) -> BoxError {
+fn describe_open_error(path: &str, error: ReadJsonStateError) -> StoreError {
     if let ReadJsonStateError::Corrupt(corrupt) = &error
         && let Some(upgrade) = corrupt
             .source()
@@ -556,13 +555,13 @@ fn describe_open_error(path: &str, error: ReadJsonStateError) -> BoxError {
             "{upgrade} Update a copy of {quarantine} and restore it to {path} before restarting; keep the original backup."
         );
         let ReadJsonStateError::Corrupt(corrupt) = error else {
-            // INFALLIBLE: this is the error borrowed by the enclosing branch.
             unreachable!();
         };
-        return Box::new(ExecutorConfigUpgradeError {
+        return ExecutorConfigUpgradeError {
             message,
             cause: Some(Box::new(corrupt)),
-        });
+        }
+        .into();
     }
     error.into()
 }
@@ -622,11 +621,12 @@ mod tests {
                 )
                 .await
                 .unwrap();
-                let error = store
+                let error: Box<dyn std::error::Error> = store
                     .create(create("Candidate"), Some("https://synthetic.test".into()))
                     .await
                     .err()
-                    .expect("credential generation should fail");
+                    .expect("credential generation should fail")
+                    .into();
                 assert_eq!(
                     error.downcast_ref::<io::Error>().unwrap().to_string(),
                     "synthetic entropy failure"
@@ -667,7 +667,7 @@ mod tests {
                 assert!(result.is_err());
                 let fenced = if operation == "create" { store.list().last().unwrap().id.clone() } else { affected.id };
                 assert!(!store.is_durable(&fenced));
-                let error = store.connection(&fenced, Some("https://synthetic.test")).unwrap_err();
+                let error: Box<dyn std::error::Error> = store.connection(&fenced, Some("https://synthetic.test")).unwrap_err().into();
                 assert_eq!(as_domain_error(error.as_ref()).unwrap().code, ErrorCode::EXECUTOR_UNAVAILABLE);
                 assert_eq!(store.require(&healthy.id).unwrap().label, "Healthy");
                 let persisted = tokio::fs::read(&path).await.unwrap();
@@ -675,7 +675,7 @@ mod tests {
                     store.update(healthy.id.clone(), json!({"label":"Changed"}), None).await.err().unwrap(),
                     store.create(create("New"), None).await.err().unwrap(),
                     store.remove(healthy.id.clone()).await.err().unwrap(),
-                ] { assert_eq!(as_domain_error(error.as_ref()).unwrap().code, ErrorCode::EXECUTOR_UNAVAILABLE); }
+                ].map(Box::<dyn std::error::Error>::from) { assert_eq!(as_domain_error(error.as_ref()).unwrap().code, ErrorCode::EXECUTOR_UNAVAILABLE); }
                 assert_eq!(tokio::fs::read(&path).await.unwrap(), persisted);
                 let reopened = ExecutorConfigStore::open(workspace).await.unwrap();
                 assert!(reopened.is_durable(&fenced));

@@ -333,7 +333,6 @@ describe('PreamblesStore', () => {
 		const store = new PreamblesStore({ get, reorder });
 		store.applySnapshot(snapshot(3, ['a', 'b']));
 
-		// Case 1: GET settles on the synchronous turn of move() before reorder settles.
 		const refreshing1 = store.refresh();
 		const moving1 = store.move('b', 'up');
 		get1.resolve(snapshot(4, ['a', 'b', 'c']));
@@ -343,7 +342,6 @@ describe('PreamblesStore', () => {
 		await expect(moving1).rejects.toBe(networkError);
 		expect(store.snapshot).toEqual(snapshot(4, ['a', 'b', 'c']));
 
-		// Case 2: GET settles while reorder is already in flight before reorder fails.
 		const moving2 = store.move('b', 'up');
 		await vi.waitFor(() => expect(reorder).toHaveBeenCalledTimes(2));
 		const refreshing2 = store.refresh();

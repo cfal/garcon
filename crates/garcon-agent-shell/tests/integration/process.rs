@@ -1,5 +1,3 @@
-//! Tests for shell command execution.
-
 #![cfg(unix)]
 
 use std::{
@@ -26,15 +24,12 @@ use indexmap::IndexMap;
 use tokio::{fs, time::timeout};
 use tokio_util::sync::CancellationToken;
 
-/// A captured run of one shell family.
 struct Captured {
     result: ShellProcessResult,
     stdout: String,
     stderr: String,
 }
 
-/// The original's directory, named with a quote and a newline, with a
-/// subdirectory of the same kind.
 async fn directory() -> (tempfile::TempDir, PathBuf) {
     let directory = tempfile::Builder::new()
         .prefix("garcon-shell-'test-")
@@ -47,8 +42,6 @@ async fn directory() -> (tempfile::TempDir, PathBuf) {
     (directory, root)
 }
 
-/// The original's environment: this process's, with every startup file the
-/// shells read placed under the test directory.
 fn environment(root: &Path) -> IndexMap<String, String> {
     let mut environment: IndexMap<String, String> = std::env::vars_os()
         .map(|(key, value)| {
@@ -125,12 +118,8 @@ async fn run(
     })
 }
 
-/// Set where every shell family must run, as in CI and the integration gate.
 const REQUIRE_ALL_SHELLS: &str = "GARCON_TEST_REQUIRE_ALL_SHELLS";
 
-/// The families whose shell is on this machine's PATH, each with its
-/// executable. `sh` is always required, so the suite cannot pass by running
-/// nothing, and every family is required when `REQUIRE_ALL_SHELLS` is set.
 fn available() -> Vec<(ShellFamily, PathBuf)> {
     let require_all = std::env::var_os(REQUIRE_ALL_SHELLS).is_some_and(|value| !value.is_empty());
     SHELL_FAMILIES
@@ -152,8 +141,6 @@ fn available() -> Vec<(ShellFamily, PathBuf)> {
         .collect()
 }
 
-/// Names an optional shell the current test could not run, on stderr that
-/// the test harness does not capture.
 fn report_skipped(family: ShellFamily) {
     let test = std::thread::current()
         .name()
@@ -195,33 +182,23 @@ macro_rules! each_family {
 fn parses_only_executor_owned_markdown_prefixes_without_trimming_source() {
     fn parse(
         source: &str,
-        unpaired: bool,
     ) -> Result<(&str, CommandOutputFormat), garcon_interface::errors::AgentIntegrationError> {
-        parse_submission(source, unpaired).map(|submission| (submission.source, submission.format))
+        parse_submission(source).map(|submission| (submission.source, submission.format))
     }
     assert_eq!(
-        parse("/md\n  echo text\n", false).unwrap(),
+        parse("/md\n  echo text\n").unwrap(),
         ("  echo text\n", CommandOutputFormat::Markdown)
     );
     assert_eq!(
-        parse("/markdown echo text ", false).unwrap(),
+        parse("/markdown echo text ").unwrap(),
         ("echo text ", CommandOutputFormat::Markdown)
     );
     for source in ["/mdtool", "/usr/bin/true", "command /md", "  echo text\n"] {
-        assert_eq!(
-            parse(source, false).unwrap(),
-            (source, CommandOutputFormat::Plain)
-        );
+        assert_eq!(parse(source).unwrap(), (source, CommandOutputFormat::Plain));
     }
-    assert!(parse("/md", false).is_err());
-    // The strings `JSON.parse` builds from '"echo \\ud800"' and '"/md echo \\udfff"'
-    // reach the port with each lone surrogate replaced and reported.
-    for source in ["echo \u{fffd}", "/md echo \u{fffd}"] {
-        let error = parse(source, true).expect_err("a lone surrogate is refused");
-        assert!(error.to_string().contains("well-formed Unicode"));
-    }
+    assert!(parse("/md").is_err());
     assert_eq!(
-        parse("printf \"\u{1f600}\"", false).unwrap().0,
+        parse("printf \"\u{1f600}\"").unwrap().0,
         "printf \"\u{1f600}\""
     );
 }
@@ -346,7 +323,6 @@ async fn stops_a_command_blocked_on_ordinary_stdin() {
 
 #[tokio::test]
 async fn stops_a_blocked_command_with_a_term_it_can_handle_before_escalating() {
-    // POSIX trap syntax; fish declares signal handlers differently.
     each_family!(
         &[ShellFamily::Sh, ShellFamily::Bash, ShellFamily::Zsh],
         |family, executable, root| async {
@@ -362,7 +338,6 @@ async fn stops_a_blocked_command_with_a_term_it_can_handle_before_escalating() {
             );
             cancellation.cancel();
             assert!(command.await.unwrap().result.interrupted, "{family:?}");
-            // Only the graceful signal runs the trap; the escalation's SIGKILL cannot.
             assert_eq!(
                 fs::read_to_string(root.join("term-seen"))
                     .await
@@ -602,7 +577,6 @@ async fn loads_the_bash_profile_once_for_a_worker_started_over_ssh() {
         )
         .await
         .unwrap();
-        // Distribution bash sources ~/.bashrc itself for `bash -c` under SSH at shell level 1.
         let mut variables = environment(&root);
         variables.insert("SSH_CLIENT".into(), "192.0.2.1 50000 22".into());
         variables.shift_remove("SHLVL");
@@ -741,7 +715,6 @@ async fn disables_profile_job_control_so_stop_reaches_foreground_children() {
     );
 }
 
-/// `JSON.stringify` of a path: a double-quoted string.
 fn json_string(path: &Path) -> String {
     let mut quoted = String::from("\"");
     for character in path.to_string_lossy().chars() {
@@ -868,7 +841,6 @@ async fn a_shell_that_cannot_be_started_is_reported_as_bun_reports_it() {
     );
 }
 
-/// Whether the process exists and has not exited; a zombie has exited.
 #[cfg(target_os = "linux")]
 fn process_running(pid: i32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
@@ -893,7 +865,6 @@ async fn kills_the_command_session_only_when_its_run_unwinds() {
                 .unwrap()
         };
 
-        // A settled run leaves a detached descendant alone.
         run(
             family,
             &executable,
@@ -922,7 +893,6 @@ async fn kills_the_command_session_only_when_its_run_unwinds() {
                 &signal,
                 &mut |_, text| {
                     if text.contains("ready") {
-                        // The descendant is alive until this unwind.
                         let orphan = std::fs::read_to_string(root.join("descendant"))
                             .unwrap()
                             .trim()

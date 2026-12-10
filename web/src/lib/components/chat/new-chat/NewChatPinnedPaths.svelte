@@ -26,7 +26,6 @@
 	let content = $state<HTMLElement | null>(null);
 	const focusTrigger = () => trigger?.focus({ preventScroll: true });
 	let focusOnClose: () => void = focusTrigger;
-	// Keeps the focus return target mounted after selection or live pin removal.
 	let pickerVisited = $state(false);
 	const groups = $derived(pins.groups);
 	const current = $derived(groups.find((group) => group.executorId === form.executorId));
@@ -60,7 +59,6 @@
 						'button, input, textarea, select, a[href], [tabindex], [contenteditable="true"]',
 					)
 				: null;
-		// An outside click can leave focus trapped in the closing content until it detaches.
 		focusOnClose = () => requestAnimationFrame(() => {
 			if (!open && target?.isConnected && document.activeElement === document.body) {
 				target.focus({ preventScroll: true });

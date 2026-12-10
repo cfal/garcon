@@ -1,5 +1,3 @@
-//! Drives the serving ticket service from the synchronous store fixtures.
-
 use std::{error::Error, path::Path};
 
 use garcon_contract::{
@@ -58,11 +56,13 @@ impl TestTicketService {
         caller: TicketCaller,
         signal: &CancellationToken,
     ) -> Result<TicketWriteResult> {
-        self.local.block_on(
-            &self.runtime,
-            self.service
-                .execute_http(request, caller, signal, || Ok(())),
-        )
+        self.local
+            .block_on(
+                &self.runtime,
+                self.service
+                    .execute_http(request, caller, signal, || Ok(())),
+            )
+            .map_err(Into::into)
     }
 
     pub fn execute(
@@ -70,15 +70,17 @@ impl TestTicketService {
         payload: TicketMutationPayload,
         context: TicketMutationContext,
     ) -> Result<TicketWriteResult> {
-        self.local.block_on(
-            &self.runtime,
-            self.service.write_or_replay(
-                || Ok(payload),
-                context,
-                &CancellationToken::new(),
-                || Ok(()),
-            ),
-        )
+        self.local
+            .block_on(
+                &self.runtime,
+                self.service.write_or_replay(
+                    || Ok(payload),
+                    context,
+                    &CancellationToken::new(),
+                    || Ok(()),
+                ),
+            )
+            .map_err(Into::into)
     }
 
     #[cfg_attr(
@@ -89,43 +91,51 @@ impl TestTicketService {
         )
     )]
     pub fn bootstrap(&self, authority: &TicketAuthority) -> Result<TicketBootstrap> {
-        self.local.block_on(&self.runtime, async {
-            self.service
-                .reader(&CancellationToken::new(), || Ok(()))
-                .await?
-                .bootstrap(authority)
-                .await
-        })
+        self.local
+            .block_on(&self.runtime, async {
+                self.service
+                    .reader(&CancellationToken::new(), || Ok(()))
+                    .await?
+                    .bootstrap(authority)
+                    .await
+            })
+            .map_err(Into::into)
     }
 
     pub fn list(&self, value: &Value) -> Result<TicketPage> {
-        self.local.block_on(&self.runtime, async {
-            self.service
-                .reader(&CancellationToken::new(), || Ok(()))
-                .await?
-                .list(value)
-                .await
-        })
+        self.local
+            .block_on(&self.runtime, async {
+                self.service
+                    .reader(&CancellationToken::new(), || Ok(()))
+                    .await?
+                    .list(value)
+                    .await
+            })
+            .map_err(Into::into)
     }
 
     pub fn counts(&self, value: &Value) -> Result<TicketCounts> {
-        self.local.block_on(&self.runtime, async {
-            self.service
-                .reader(&CancellationToken::new(), || Ok(()))
-                .await?
-                .counts(value)
-                .await
-        })
+        self.local
+            .block_on(&self.runtime, async {
+                self.service
+                    .reader(&CancellationToken::new(), || Ok(()))
+                    .await?
+                    .counts(value)
+                    .await
+            })
+            .map_err(Into::into)
     }
 
     pub fn read(&self, value: &Value, authority: &TicketAuthority) -> Result<TicketDetail> {
-        self.local.block_on(&self.runtime, async {
-            self.service
-                .reader(&CancellationToken::new(), || Ok(()))
-                .await?
-                .read(value, authority)
-                .await
-        })
+        self.local
+            .block_on(&self.runtime, async {
+                self.service
+                    .reader(&CancellationToken::new(), || Ok(()))
+                    .await?
+                    .read(value, authority)
+                    .await
+            })
+            .map_err(Into::into)
     }
 
     pub fn comments(
@@ -133,33 +143,39 @@ impl TestTicketService {
         value: &Value,
         authority: &TicketAuthority,
     ) -> Result<TicketSequencePage<TicketCommentView>> {
-        self.local.block_on(&self.runtime, async {
-            self.service
-                .reader(&CancellationToken::new(), || Ok(()))
-                .await?
-                .comments(value, authority)
-                .await
-        })
+        self.local
+            .block_on(&self.runtime, async {
+                self.service
+                    .reader(&CancellationToken::new(), || Ok(()))
+                    .await?
+                    .comments(value, authority)
+                    .await
+            })
+            .map_err(Into::into)
     }
 
     pub fn history(&self, value: &Value) -> Result<TicketSequencePage<TicketActivity>> {
-        self.local.block_on(&self.runtime, async {
-            self.service
-                .reader(&CancellationToken::new(), || Ok(()))
-                .await?
-                .history(value)
-                .await
-        })
+        self.local
+            .block_on(&self.runtime, async {
+                self.service
+                    .reader(&CancellationToken::new(), || Ok(()))
+                    .await?
+                    .history(value)
+                    .await
+            })
+            .map_err(Into::into)
     }
 
     pub fn facets(&self, field: Facet, prefix: &str) -> Result<TicketFacets> {
-        self.local.block_on(&self.runtime, async {
-            self.service
-                .reader(&CancellationToken::new(), || Ok(()))
-                .await?
-                .facets(field, prefix)
-                .await
-        })
+        self.local
+            .block_on(&self.runtime, async {
+                self.service
+                    .reader(&CancellationToken::new(), || Ok(()))
+                    .await?
+                    .facets(field, prefix)
+                    .await
+            })
+            .map_err(Into::into)
     }
 
     pub fn read_command(
@@ -168,12 +184,14 @@ impl TestTicketService {
         authority: &TicketAuthority,
         identity: Value,
     ) -> Result<TicketResultData> {
-        self.local.block_on(&self.runtime, async {
-            self.service
-                .reader(&CancellationToken::new(), || Ok(()))
-                .await?
-                .read_command(payload, authority.clone(), identity)
-                .await
-        })
+        self.local
+            .block_on(&self.runtime, async {
+                self.service
+                    .reader(&CancellationToken::new(), || Ok(()))
+                    .await?
+                    .read_command(payload, authority.clone(), identity)
+                    .await
+            })
+            .map_err(Into::into)
     }
 }

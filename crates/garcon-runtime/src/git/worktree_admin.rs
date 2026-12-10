@@ -1,5 +1,3 @@
-//! Reads worktree records from the repository's administrative files.
-
 use std::fs::Metadata;
 use std::io::{self, ErrorKind};
 use std::sync::LazyLock;
@@ -8,7 +6,7 @@ use garcon_base::concurrency::map_with_concurrency_result;
 use garcon_base::path_boundary::realpath;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{path::native, trim};
-use regress::{Flags, Regex};
+use regex::Regex;
 use tokio::fs;
 
 use super::worktree_layout::WorktreeLayout;
@@ -18,17 +16,22 @@ const WORKTREE_ADMIN_READ_CONCURRENCY: f64 = 32.0;
 const MAX_SYMREF_DEPTH: usize = 8;
 const ASCII_SPACE: &[char] = &[' ', '\t', '\n', '\u{000B}', '\u{000C}', '\r'];
 
-fn compile(pattern: &str, flags: Flags) -> Regex {
-    // INFALLIBLE: the static expressions are valid ECMAScript patterns.
-    Regex::with_flags(pattern, flags).expect("valid worktree metadata expression")
+fn compile(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("valid worktree metadata expression")
 }
 
-static CONFIG_COMMENT: LazyLock<Regex> = LazyLock::new(|| compile(r"\s*[#;].*$", Flags::default()));
+static CONFIG_COMMENT: LazyLock<Regex> =
+    LazyLock::new(|| compile(r"[\s\x{FEFF}--\x{85}]*[#;][^\n\r\x{2028}\x{2029}]*$"));
 static CONFIG_SECTION: LazyLock<Regex> =
-    LazyLock::new(|| compile(r"^\s*\[\s*([a-z0-9.-]+)", Flags::from("i")));
-static BARE_SETTING: LazyLock<Regex> =
-    LazyLock::new(|| compile(r"^\s*bare(?:\s*=\s*(.*?))?\s*$", Flags::from("i")));
-static QUOTED_BOOLEAN: LazyLock<Regex> = LazyLock::new(|| compile(r#"^"(.*)"$"#, Flags::default()));
+    LazyLock::new(|| compile(r"^[\s\x{FEFF}--\x{85}]*\[[\s\x{FEFF}--\x{85}]*([A-Za-z0-9.-]+)"));
+static BARE_SETTING: LazyLock<Regex> = LazyLock::new(|| {
+    compile(concat!(
+        r"^[\s\x{FEFF}--\x{85}]*(?i-u:bare)(?:[\s\x{FEFF}--\x{85}]*=[\s\x{FEFF}--\x{85}]*",
+        r"([^\n\r\x{2028}\x{2029}]*?))?[\s\x{FEFF}--\x{85}]*$",
+    ))
+});
+static QUOTED_BOOLEAN: LazyLock<Regex> =
+    LazyLock::new(|| compile(r#"^"([^\n\r\x{2028}\x{2029}]*)"$"#));
 
 struct HeadFields {
     branch: String,
@@ -119,10 +122,10 @@ fn fields_for_ref(reference: &str) -> HeadFields {
 
 fn git_boolean_is_enabled(raw: Option<&str>) -> bool {
     let value = trim(raw.unwrap_or("true"));
-    let range = QUOTED_BOOLEAN
-        .find(value)
-        .and_then(|matched| matched.group(1));
-    let value = range.map_or(value, |range| &value[range]);
+    let value = QUOTED_BOOLEAN
+        .captures(value)
+        .and_then(|captures| captures.get(1))
+        .map_or(value, |quoted| quoted.as_str());
     !matches!(
         value.to_lowercase().as_str(),
         "false" | "no" | "off" | "0" | ""
@@ -138,11 +141,11 @@ fn config_requires_git_fallback(content: Option<&str>) -> bool {
         let mut line = CONFIG_COMMENT
             .find(raw_line)
             .map_or(raw_line, |matched| &raw_line[..matched.start()]);
-        if let Some(range) = CONFIG_SECTION
-            .find(line)
-            .and_then(|matched| matched.group(1))
+        if let Some(name) = CONFIG_SECTION
+            .captures(line)
+            .and_then(|captures| captures.get(1))
         {
-            section = line[range].to_lowercase();
+            section = name.as_str().to_lowercase();
             if matches!(section.as_str(), "include" | "includeif") {
                 return true;
             }
@@ -152,8 +155,8 @@ fn config_requires_git_fallback(content: Option<&str>) -> bool {
             line = rest;
         }
         if section == "core"
-            && let Some(matched) = BARE_SETTING.find(line)
-            && git_boolean_is_enabled(matched.group(1).map(|range| &line[range]))
+            && let Some(captures) = BARE_SETTING.captures(line)
+            && git_boolean_is_enabled(captures.get(1).map(|value| value.as_str()))
         {
             return true;
         }
@@ -313,6 +316,23 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::*;
+
+    #[test]
+    fn reads_bare_settings_with_ecmascript_white_space_and_ascii_case() {
+        assert!(config_requires_git_fallback(Some(
+            "[CORE]\n\u{FEFF}Bare = true"
+        )));
+        assert!(config_requires_git_fallback(Some(
+            "[core] ; c\n\tbare = \"yes\" # c"
+        )));
+        assert!(!config_requires_git_fallback(Some(
+            "[core]\n\u{85}bare = true"
+        )));
+        assert!(!config_requires_git_fallback(Some(
+            "[core]\nbare = \"off\""
+        )));
+        assert!(!config_requires_git_fallback(Some("[\u{212A}ore]\nbare")));
+    }
 
     struct AdminFixture {
         _root: tempfile::TempDir,

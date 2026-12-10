@@ -1,7 +1,3 @@
-// Extracts API orchestration from Sidebar.svelte so the component
-// remains a thin rendering shell. All server-side mutations and
-// refresh coordination live here.
-
 import { togglePinned, deleteChat } from '$lib/api/chats.js';
 import { resolveArchiveReplacementChatId } from '$lib/chat/actions/archive-navigation';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';

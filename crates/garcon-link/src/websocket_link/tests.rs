@@ -32,6 +32,7 @@ use crate::rpc_lane::{BulkConnectionControl, BulkControlType};
 
 use super::handshake::hex;
 use super::*;
+use crate::rpc_protocol::RpcMethod;
 
 const EXECUTOR_ID: &str = "22222222-2222-4222-8222-222222222222";
 
@@ -1302,7 +1303,7 @@ async fn describe(transport: &Rc<SessionTransport>) -> crate::rpc::RpcResult {
     ExecutorRpc::new(transport.clone(), Default::default())
         .call(
             "",
-            "executor.describe",
+            RpcMethod::ExecutorDescribe,
             Opaque::from_value(Value::Null),
             RpcCallOptions::default(),
         )
@@ -1329,12 +1330,11 @@ async fn run_reply_write_failure_worker(address: &str) {
                 let first_requests = first_requests.clone();
                 let undelivered = undelivered.clone();
                 endpoint.handle(Rc::new(move |request, _, _, observe| {
-                    assert_eq!(request.method, "executor.describe");
+                    assert_eq!(request.method, RpcMethod::ExecutorDescribe);
                     let value = if first {
                         first_requests.set(first_requests.get() + 1);
                         let undelivered = undelivered.clone();
                         observe(Rc::new(move || undelivered.set(undelivered.get() + 1)));
-                        // Exceeds twelve Noise records, but fits below the socket write watermark.
                         json!("x".repeat(448 * 1024))
                     } else {
                         json!({
@@ -1466,8 +1466,6 @@ async fn slow_bulk_stays_live_and_silent_bulk_retires_without_primary_loss_in_ei
                     Ok(())
                 }));
                 const FRAGMENT: usize = 32 * 1024;
-                // A peer with no heartbeat task proves that fragments alone keep
-                // the receiver live. Its outbound records must stay in sequence.
                 let peer = left
                     .state
                     .borrow()
@@ -1623,7 +1621,7 @@ async fn a_silent_half_open_primary_retires_once_and_does_not_replay_on_a_fresh_
                 let pending = ExecutorRpc::new(sending.clone(), Default::default());
                 let answer = pending.call(
                     "test",
-                    "execution.runningSessions",
+                    RpcMethod::ExecutionRunningSessions,
                     Opaque::from_value(Value::Null),
                     RpcCallOptions::default(),
                 );
@@ -1664,7 +1662,7 @@ async fn a_silent_half_open_primary_retires_once_and_does_not_replay_on_a_fresh_
                 assert_eq!(
                     within(caller.call(
                         "test",
-                        "execution.runningSessions",
+                        RpcMethod::ExecutionRunningSessions,
                         Opaque::from_value(Value::Null),
                         RpcCallOptions::default()
                     ))
@@ -2049,8 +2047,6 @@ async fn aborted_handshakes_release_their_pending_admission_so_later_executors_c
                 handshake_timeout_ms: Some(50),
                 ..NoiseLimits::default()
             });
-            // At the real limit of 64, a few dozen leaked handshakes would refuse
-            // every executor until a restart.
             config.socket_admission = Some(Rc::new(ExecutorSocketAdmission::new(4, 2)));
             let link = WebSocketLink::new(config).unwrap();
             let worker = WebSocketLink::new(options(LinkRole::Worker)).unwrap();
@@ -2799,7 +2795,7 @@ impl PairedRpc {
                 move |endpoint| {
                     let executions = executions.clone();
                     endpoint.handle(Rc::new(move |call, _, _, _| {
-                        if call.method == "files.list" {
+                        if call.method == RpcMethod::FilesList {
                             executions.set(executions.get() + 1);
                             Box::pin(async {
                                 Ok(Some(Opaque::from_value(json!(["synthetic-file"]))))
@@ -2903,7 +2899,7 @@ struct BulkPath {
 fn files_list(rpc: &Rc<ExecutorRpc>) -> impl Future<Output = crate::rpc::RpcResult> + use<> {
     rpc.call(
         "",
-        "files.list",
+        RpcMethod::FilesList,
         Opaque::from_value(json!({"projectPath":"/synthetic"})),
         RpcCallOptions::default(),
     )
@@ -2957,11 +2953,9 @@ async fn a_late_silent_link_tick_does_not_expire_bulk_before_primary() {
                     Instant::now() - Duration::from_micros(500);
                 pair.controller.start_heartbeat(&bulk);
                 tokio::time::advance(bulk_offset).await;
-                // Primary had setup traffic after bulk authenticated.
                 primary.state.borrow_mut().last_received_at = Instant::now();
 
                 for tick in [5, 10, 15] {
-                    // A late millisecond-wheel wake must not move expiry up a whole interval.
                     let at =
                         start + Duration::from_secs(tick) + bulk_offset + Duration::from_millis(2);
                     tokio::time::advance(at - Instant::now()).await;
@@ -3002,7 +2996,7 @@ async fn primary_serves_requests_before_bulk_and_survives_three_replacements() {
                 assert!(pair.caller.bulk.current().is_none());
                 let result = within(primary.call(
                     "",
-                    "projects.inspect",
+                    RpcMethod::ProjectsInspect,
                     Opaque::from_value(json!({"projectPath":"/synthetic"})),
                     RpcCallOptions::default(),
                 ))
@@ -3103,7 +3097,6 @@ async fn cutting_only_the_worker_bulk_leg_reports_loss_over_the_live_primary() {
                 let controller = &pair.caller.primary.transport;
                 let worker = &pair.service.primary.transport;
 
-                // Suppresses both the encrypted close record and the underlying socket close.
                 path.worker_gate.set(Fault::IsolatedClose);
                 worker_bulk.transport.close(None);
                 let failure = within(failures.recv()).await.unwrap().failure;
@@ -3142,7 +3135,7 @@ async fn bulk_recovers_a_lost_reply_without_cancelling_pending_primary_work() {
                 }));
                 let primary = pair.caller.primary.call(
                     "test",
-                    "execution.runningSessions",
+                    RpcMethod::ExecutionRunningSessions,
                     Opaque::from_value(Value::Null),
                     RpcCallOptions::default(),
                 );
@@ -3190,7 +3183,7 @@ async fn bulk_replacement_discards_the_unacknowledged_reply_to_a_consumed_save()
                             }
                             let saves = saves.clone();
                             peer.handle(Rc::new(move |call, _, _, _| {
-                                assert_eq!(call.method, "files.save");
+                                assert_eq!(call.method, RpcMethod::FilesSave);
                                 saves.borrow_mut().push(call.id.clone());
                                 Box::pin(async {
                                     Ok(Some(Opaque::from_value(json!({
@@ -3218,7 +3211,7 @@ async fn bulk_replacement_discards_the_unacknowledged_reply_to_a_consumed_save()
                 path.worker_gate.set(Fault::FullBuffer);
                 let answer = old.call(
                     "",
-                    "files.save",
+                    RpcMethod::FilesSave,
                     Opaque::from_value(json!({
                         "projectPath":"/synthetic","filePath":"file.txt","data":"eA==",
                         "expectedRevision":"original-revision","conflictResolution":"reject",
@@ -3341,7 +3334,7 @@ async fn both_directions_stay_recovery_only_until_bulk_reconciliation_activates(
                 let pair = PairedRpc::new(role).await;
                 let primary = pair.caller.primary.call(
                     "",
-                    "projects.inspect",
+                    RpcMethod::ProjectsInspect,
                     Opaque::from_value(json!({"projectPath":"/synthetic"})),
                     RpcCallOptions::default(),
                 );
@@ -3368,7 +3361,7 @@ async fn both_directions_stay_recovery_only_until_bulk_reconciliation_activates(
                     worker
                         .call(
                             "",
-                            "controllerCli.request",
+                            RpcMethod::ControllerCliRequest,
                             request,
                             RpcCallOptions::default(),
                         )
@@ -3403,7 +3396,7 @@ async fn bulk_recovery_resends_nonreceipt_and_reuses_a_lost_reply_without_repeat
                     }
                     let call = bulk.call(
                         "",
-                        "files.list",
+                        RpcMethod::FilesList,
                         Opaque::from_value(json!({"projectPath":"/synthetic"})),
                         RpcCallOptions::default(),
                     );

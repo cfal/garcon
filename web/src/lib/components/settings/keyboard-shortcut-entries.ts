@@ -1,7 +1,3 @@
-// Display catalog for the Shortcuts settings tab. Entries mirror the handlers
-// in workspace/workspace-shortcuts.ts and the composer slash commands. Changes
-// to shortcuts or built-in commands also update this catalog.
-
 import * as m from '$lib/paraglide/messages.js';
 import type { GlobalShortcutId } from '$lib/workspace/global-shortcuts.js';
 

@@ -3,9 +3,6 @@ use super::cipher::NoiseCipher;
 use super::errors::{NoiseError, NoiseErrorCode};
 use super::handshake::NoiseHandshake;
 
-/// The Noise state of one connection: the handshake, then one cipher per
-/// direction. Any cipher error destroys that cipher; a socket crypto error
-/// destroys both directions.
 pub struct NoiseCrypto {
     handshake: Option<NoiseHandshake>,
     send_cipher: Option<NoiseCipher>,
@@ -48,7 +45,6 @@ impl NoiseCrypto {
         sent
     }
 
-    /// Reads the peer's handshake message, which carries no payload.
     pub fn receive_handshake(&mut self, frame: &[u8]) -> Result<(), NoiseError> {
         let received = (|| {
             let handshake = self
@@ -113,13 +109,10 @@ impl NoiseCrypto {
         }
         let keys = handshake.finish()?;
         self.handshake = None;
-        // INFALLIBLE: the handshake keys are 32 bytes, and the record limit is validated by
-        // `resolve_limits` before a connection builds its engine.
         self.send_cipher = Some(
             NoiseCipher::with_limit(&keys.tx, self.record_limit)
                 .expect("the handshake keys and the record limit configure a cipher"),
         );
-        // INFALLIBLE: same as the sending cipher.
         self.receive_cipher = Some(
             NoiseCipher::with_limit(&keys.rx, self.record_limit)
                 .expect("the handshake keys and the record limit configure a cipher"),

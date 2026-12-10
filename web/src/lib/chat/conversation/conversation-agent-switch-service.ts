@@ -95,8 +95,6 @@ export class ConversationAgentSwitchService {
 		let modelValue = next.modelValue;
 		let projectPath = durable.projectPath;
 		let model: ResolvedModelSelection;
-		// Agents that cannot update their project path have no other in-place recovery
-		// from an unavailable folder, so a switch away from one also chooses a folder.
 		const chooseFolder = !this.deps.sessions.isDraft(chatId) && this.deps.projectUnavailable(chatId);
 		if (executorId !== effectiveExecutorId(this.deps.agentState.executorId) || chooseFolder) {
 			if (executorId === effectiveExecutorId(durable.executorId)) projectPath = durable.projectPath;

@@ -113,7 +113,6 @@ describe('GitWorkbenchPanel', () => {
 			await tick();
 			controller.repository.remoteStatus!.branch = 'main';
 		} else if (change.startsWith('external checkout')) {
-			// History publishes the branch without starting a checkout in this panel.
 			controller.target.branches.currentBranch = 'next';
 			if (change === 'external checkout and return') {
 				await tick();
@@ -188,7 +187,6 @@ describe('GitWorkbenchPanel', () => {
 			const dialog = await openPush();
 			await fireEvent.click(screen.getByRole('radio', { name: /backup/ }));
 			controller.target.branchChangePending = checkout;
-			// Dispatch before Svelte removes the prompt; a detached dialog cannot receive user input.
 			dialog.dispatchEvent(
 				new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }),
 			);

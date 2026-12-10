@@ -1,5 +1,3 @@
-//! The state of a Pi RPC session and its active turn.
-
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 

@@ -20,7 +20,6 @@ test('a repeated fork request ID returns the fork it created instead of a second
 
     expect(repeated.chat.id).toBe(chatId);
     expect(repeated.chat.lineage).toEqual(first.chat.lineage);
-    // Without a request identity the target is simply taken.
     expect(await rejectionOf(fixture.client.forkChat({ sourceChatId, chatId }))).toMatchObject({
       status: 409, body: { errorCode: 'CHAT_ID_COLLISION' },
     });

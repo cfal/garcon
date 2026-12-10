@@ -1,5 +1,3 @@
-//! Scans saved repositories for pull requests that need a review.
-
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -29,6 +27,7 @@ use garcon_contract::{
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
 
 use garcon_js::{Clock, Number, clock::to_iso_string};
+use garcon_stores::error::StoreResult;
 use garcon_stores::pull_request_reviews::{
     database::NormalPayload,
     scan_commands::{EvaluatePull, PullEvaluation, ScanCheckpoint, ScanOutcome},
@@ -415,13 +414,14 @@ impl PullRequestReviewScanner {
             .result;
         let now = self.deps.clock.now_ms();
         let payload = NormalPayload::Large(pull_bytes(&list.pulls));
-        self.deps
+        Ok(self
+            .deps
             .store
             .db()
             .reserve_public(payload, &CancellationToken::new())
             .await?
             .write_scan(move |store| store.apply_scan(checkpoint, expected, list, now))?
-            .await
+            .await?)
     }
 
     async fn record_failed(
@@ -545,7 +545,6 @@ impl PullRequestReviewScanner {
             else {
                 break false;
             };
-            // A later publication can be unrelated. Recheck SQLite without reissuing the GH read.
             if self.deps.store.scan_validation_is_current(revision) {
                 break true;
             }
@@ -609,7 +608,6 @@ impl PullRequestReviewScanner {
         });
     }
 
-    /// Releases a repository claim when its task finishes, unwinds or is dropped.
     fn release_claim(
         self: &Rc<Self>,
         claims: fn(&mut State) -> &mut HashSet<String>,
@@ -697,7 +695,6 @@ impl PullRequestReviewScanner {
         if !self.running() || self.deps.store.db().is_sealed() {
             return Ok(());
         }
-        // The archive succeeded even if the pull reopened while it was in flight.
         self.write(move |store| {
             store.update_run(
                 &run,
@@ -719,28 +716,30 @@ impl PullRequestReviewScanner {
     }
     async fn read<T: Send + 'static>(
         &self,
-        read: impl FnOnce(&PullRequestReviewStore) -> ExecutorResult<T> + Send + 'static,
+        read: impl FnOnce(&PullRequestReviewStore) -> StoreResult<T> + Send + 'static,
     ) -> ExecutorResult<T> {
-        self.deps
+        Ok(self
+            .deps
             .store
             .db()
             .reserve_public(NormalPayload::Small, &CancellationToken::new())
             .await?
             .read(read)?
-            .await
+            .await?)
     }
 
     async fn write<T: Send + 'static>(
         &self,
-        write: impl FnOnce(&PullRequestReviewStore) -> ExecutorResult<T> + Send + 'static,
+        write: impl FnOnce(&PullRequestReviewStore) -> StoreResult<T> + Send + 'static,
     ) -> ExecutorResult<T> {
-        self.deps
+        Ok(self
+            .deps
             .store
             .db()
             .reserve_public(NormalPayload::Small, &CancellationToken::new())
             .await?
             .write(write)?
-            .await
+            .await?)
     }
 }
 

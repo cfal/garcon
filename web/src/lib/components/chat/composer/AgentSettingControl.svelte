@@ -51,7 +51,6 @@
 	let input = $state<HTMLInputElement>();
 
 	function changeValue(next: JsonValue): void {
-		// Disabling a focused native input can fire change as it blurs.
 		onChange?.(descriptor, next);
 	}
 

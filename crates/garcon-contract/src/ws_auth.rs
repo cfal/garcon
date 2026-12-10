@@ -1,9 +1,7 @@
-//! WebSocket auth protocols, shared with `contract/ws-auth.ts`.
-
 use garcon_js::trim;
 
 pub const GARCON_WS_PROTOCOL: &str = "garcon-v1";
-pub const GARCON_WS_AUTH_PROTOCOL_PREFIX: &str = "garcon-auth.";
+pub(crate) const GARCON_WS_AUTH_PROTOCOL_PREFIX: &str = "garcon-auth.";
 
 pub fn web_socket_protocols_for_auth(token: Option<&str>) -> Vec<String> {
     let mut protocols = vec![GARCON_WS_PROTOCOL.to_owned()];

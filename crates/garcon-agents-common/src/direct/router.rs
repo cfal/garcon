@@ -1,15 +1,11 @@
-//! Routes direct requests to a runtime per endpoint, keyed by its fingerprint,
-//! and creates the direct runtime families.
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_contract::api_providers::ApiProtocol;
 use garcon_interface::execution::AgentRunningSession;
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::{collation::Collation, json};
+use garcon_js::json;
 use garcon_outbound::provider_http::ProviderHttpEndpoint;
 use indexmap::IndexMap;
 use serde_json::json;
@@ -33,7 +29,10 @@ use super::runtime_types::{
 use super::session_store::DirectSessionStore;
 use super::single_query_options::DirectSingleQueryOptions;
 
-#[async_trait(?Send)]
+#[expect(
+    async_fn_in_trait,
+    reason = "dispatch is static and the runtime is single-threaded, so callers need no Send bound"
+)]
 pub trait DirectCompatibleRuntime {
     async fn start_session(
         &self,
@@ -48,7 +47,6 @@ pub trait DirectCompatibleRuntime {
     async fn shutdown(&self);
 }
 
-#[async_trait(?Send)]
 impl<P: DirectChatProtocol + 'static> DirectCompatibleRuntime for DirectChatRuntimeBase<P> {
     async fn start_session(
         &self,
@@ -352,7 +350,7 @@ pub fn direct_endpoint_fingerprint(endpoint: &DirectEndpointRuntime) -> String {
         .iter()
         .map(|(name, value)| (name.to_lowercase(), value))
         .collect::<Vec<_>>();
-    headers.sort_by(|(left, _), (right, _)| Collation::english().compare(left, right));
+    headers.sort_by(|(left, _), (right, _)| left.cmp(right));
     let route = json!({
         "endpointId": selection.endpoint_id,
         "protocol": selection.protocol,

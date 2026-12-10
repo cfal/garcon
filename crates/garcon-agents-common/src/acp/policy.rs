@@ -1,6 +1,3 @@
-//! The per-agent ACP policy: command, prompts, child environment, steering,
-//! and native paths.
-
 use std::collections::BTreeMap;
 use std::rc::Rc;
 

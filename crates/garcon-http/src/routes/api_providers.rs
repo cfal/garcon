@@ -1,5 +1,3 @@
-//! Provider profile and assignment management, independent of executor readiness.
-
 use std::{error::Error, rc::Rc};
 
 use garcon_base::{
@@ -168,16 +166,19 @@ fn delete_profile(
                     clear_catalog();
                     Ok(json_response(StatusCode::OK, &Deleted { success: true })?)
                 }
-                Err(error) => provider_storage_error(error.as_ref()),
+                Err(error) => provider_storage_error(Box::<dyn Error>::from(error).as_ref()),
             }
         }
     }).workspace_mutation()
 }
 
-fn respond(result: Result<impl Serialize, Box<dyn Error>>, status: StatusCode) -> RouteResult {
+fn respond(
+    result: Result<impl Serialize, impl Into<Box<dyn Error>>>,
+    status: StatusCode,
+) -> RouteResult {
     match result {
         Ok(body) => Ok(json_response(status, &body)?),
-        Err(error) => provider_storage_error(error.as_ref()),
+        Err(error) => provider_storage_error(error.into().as_ref()),
     }
 }
 

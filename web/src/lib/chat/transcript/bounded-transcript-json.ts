@@ -1,4 +1,3 @@
-// Bounds traversal before allocating JSON, then checks the exact escaped size.
 export function serializeTranscriptWithinBudget(
 	value: unknown,
 	limits: { characters: number; values: number; depth: number },

@@ -4,7 +4,6 @@ use std::{
     time::Duration,
 };
 
-use async_trait::async_trait;
 use garcon_contract::{
     api_providers::ApiProtocol,
     chat_modes::{PermissionMode, ThinkingMode},
@@ -103,7 +102,6 @@ impl Runtime {
     }
 }
 
-#[async_trait(?Send)]
 impl DirectCompatibleRuntime for Runtime {
     async fn start_session(
         &self,

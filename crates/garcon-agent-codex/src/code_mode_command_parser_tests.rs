@@ -5,7 +5,6 @@ use super::*;
 const MIB: usize = 1024 * 1024;
 const EXEC: &str = r#"const r=await tools.exec_command({cmd:"x"});"#;
 type Shape = Box<dyn Fn(usize) -> String + Send + Sync>;
-// The frames between a test's own stack query and the projection's.
 const CALL_ALLOWANCE: usize = 64 * 1024;
 
 fn nested(
@@ -31,8 +30,6 @@ fn nested(
     }
 }
 
-/// The deepest source of a shape whose inline need, from the projection's own
-/// sizing, still fits this thread's remaining stack, if its prefix fits at all.
 fn deepest_inline(shape: &impl Fn(usize) -> String) -> Option<String> {
     let remaining = stacker::remaining_stack().unwrap() - CALL_ALLOWANCE;
     let fits = |depth| stack_bytes(&shape(depth), INLINE_STACK_FACTOR) <= remaining;

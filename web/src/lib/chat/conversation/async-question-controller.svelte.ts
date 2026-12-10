@@ -34,7 +34,6 @@ export class AsyncQuestionController {
 	}
 
 	#oldestEvictableKey(): string | undefined {
-		// Pending entries retain the duplicate-submit fence until delivery settles.
 		for (const [key, entry] of this.#drafts) {
 			if (entry.status !== 'sending') return key;
 		}
@@ -47,7 +46,6 @@ export class AsyncQuestionController {
 			if (evictableKey === undefined) return false;
 			this.#drafts.delete(evictableKey);
 		}
-		// Re-insertion refreshes recency without mutating an in-flight entry.
 		this.#drafts.delete(key);
 		this.#drafts.set(key, entry);
 		return true;

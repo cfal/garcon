@@ -1,10 +1,7 @@
-//! Chat tag replacement, delta, and transition requests, and their responses
-//! and conflicts, shared with `contract/chat-tag-mutations.ts`.
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::chat_boards::{ChatBoardCatalog, ChatBoardColumnId, ChatBoardId};
+use crate::chat_boards::{ChatBoardColumnId, ChatBoardId};
 use crate::tags::normalize_tags;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -164,23 +161,6 @@ pub fn normalize_chat_tag_conflict_response(value: &Value) -> Option<ChatTagConf
         retryable: true,
         current_tags,
     })
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum ChatBoardTransitionConflictCode {
-    ChatTagRevisionConflict,
-    ChatBoardRevisionConflict,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatBoardTransitionConflictResponse {
-    pub success: bool,
-    pub error_code: ChatBoardTransitionConflictCode,
-    pub retryable: bool,
-    pub current_tags: Vec<String>,
-    pub catalog: ChatBoardCatalog,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

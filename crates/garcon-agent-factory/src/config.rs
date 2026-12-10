@@ -1,5 +1,3 @@
-//! Factory configuration: the binary, the API key, and the home override.
-
 use std::rc::Rc;
 
 use garcon_agents_common::environment::read_environment::read_environment;

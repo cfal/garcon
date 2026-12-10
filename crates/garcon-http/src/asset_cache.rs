@@ -1,15 +1,3 @@
-//! In-memory cache of web build files and their compressed encodings.
-//!
-//! The original reads every asset from disk and compresses it again on every
-//! request; for the largest application chunk that costs tens of milliseconds
-//! of CPU per request. Built assets are content-addressed and change only when
-//! the build changes, so the controller keeps each file and each encoding it
-//! has produced, keyed by path, size, and modification time. A rebuilt file has
-//! a new version and replaces its entry. Memory is bounded by `budget`: the
-//! least recently used entries make room for new ones, so files of an earlier
-//! build that are no longer requested do not hold the budget, and files larger
-//! than the whole budget are served uncached.
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::{self, Read};
@@ -21,7 +9,6 @@ use bytes::Bytes;
 
 use crate::compression::Encoding;
 
-/// Identifies one version of a file on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileVersion {
     pub path: PathBuf,
@@ -68,7 +55,6 @@ impl Entry {
 struct Entries {
     by_path: HashMap<PathBuf, Entry>,
     used: usize,
-    /// Advances on every hit and insertion to order entries by recency.
     clock: u64,
 }
 
@@ -78,7 +64,6 @@ impl Entries {
         self.clock
     }
 
-    /// Returns the current version's entry, marking it used.
     fn current(&mut self, version: &FileVersion) -> Option<&mut Entry> {
         let now = self.tick();
         let entry = self
@@ -89,8 +74,6 @@ impl Entries {
         Some(entry)
     }
 
-    /// Evicts least recently used entries other than `keep` until `needed`
-    /// more bytes fit in `budget`. Returns whether they fit.
     fn make_room(&mut self, needed: usize, budget: usize, keep: &PathBuf) -> bool {
         while self.used + needed > budget {
             let Some(oldest) = self
@@ -115,8 +98,6 @@ pub struct AssetCache {
     budget: usize,
 }
 
-/// Memory for cached web build files and their encodings. A production build is
-/// about 30 MB uncompressed; files beyond the budget are served uncached.
 pub const ASSET_CACHE_BUDGET: usize = 128 * 1024 * 1024;
 
 pub struct CachedAsset {
@@ -165,7 +146,6 @@ impl AssetCache {
         );
     }
 
-    /// A large or concurrently resized asset is streamed instead of buffered.
     pub(crate) async fn read_contents(&self, version: &FileVersion) -> io::Result<Option<Bytes>> {
         if version.len > self.budget as u64 {
             return Ok(None);
@@ -190,8 +170,6 @@ impl AssetCache {
         Ok(Some(contents))
     }
 
-    /// Returns `body` in `encoding`, compressing it only the first time a
-    /// cached file version is requested in that encoding.
     pub async fn encode(
         &self,
         version: &FileVersion,

@@ -1,5 +1,3 @@
-//! Shared transcript message contracts.
-
 mod messages;
 mod tool_use;
 
@@ -23,12 +21,6 @@ pub enum ChatProcessingPhase {
     Stopping,
     Reconnecting,
 }
-
-pub const CHAT_PROCESSING_PHASES: &[ChatProcessingPhase] = &[
-    ChatProcessingPhase::Running,
-    ChatProcessingPhase::Stopping,
-    ChatProcessingPhase::Reconnecting,
-];
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]

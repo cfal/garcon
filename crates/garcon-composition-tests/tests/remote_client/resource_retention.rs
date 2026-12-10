@@ -1,6 +1,3 @@
-//! Tests that closed startups keep their errors and completed chats release
-//! execution capacity.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::rc::Rc;

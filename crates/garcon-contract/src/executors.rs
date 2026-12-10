@@ -1,6 +1,3 @@
-//! Executor IDs, execution targets, snapshots, connections, and executor create
-//! and update requests, shared with `contract/executors.ts`.
-
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -13,7 +10,6 @@ pub const LOCAL_EXECUTOR_ID: &str = "local";
 pub const LOCAL_EXECUTOR_LABEL: &str = "Local";
 pub type ExecutorId = String;
 
-/// How a remote executor and the controller meet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ExecutorDirection {
@@ -28,45 +24,35 @@ pub struct AgentExecutionTarget {
     pub agent_id: String,
 }
 
-/// The ID of the executor a value names, or of the Local executor when it
-/// names none.
 pub fn effective_executor_id(value: Option<&str>) -> ExecutorId {
     value.unwrap_or(LOCAL_EXECUTOR_ID).to_owned()
 }
 
 static REMOTE_EXECUTOR_ID_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: this fixed UUID pattern is valid.
     Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
         .expect("the remote executor ID pattern compiles")
 });
-// A canonical 32-byte base64url value ends with two zero padding bits.
 static EXECUTOR_SECRET_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: this fixed base64url pattern is valid.
     Regex::new(r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")
         .expect("the executor secret pattern compiles")
 });
 
-/// Whether `value` names a remote executor: a version 4 UUID in lower case.
 pub fn is_remote_executor_id(value: &Value) -> bool {
     value
         .as_str()
         .is_some_and(|text| REMOTE_EXECUTOR_ID_PATTERN.is_match(text))
 }
 
-/// Whether `value` is an executor secret in canonical base64url form.
 pub fn is_executor_secret(value: &Value) -> bool {
     value
         .as_str()
         .is_some_and(|text| EXECUTOR_SECRET_PATTERN.is_match(text))
 }
 
-/// Whether `value` names an executor: the Local executor or a remote one.
 pub fn is_executor_id(value: &Value) -> bool {
     value.as_str() == Some(LOCAL_EXECUTOR_ID) || is_remote_executor_id(value)
 }
 
-/// Reads an executor ID. An absent or `null` value names the Local executor;
-/// any other value that names no executor reads as `None`.
 pub fn parse_executor_id(value: &Value) -> Option<ExecutorId> {
     if value.is_null() {
         return Some(LOCAL_EXECUTOR_ID.to_owned());
@@ -85,7 +71,6 @@ pub enum ExecutorSnapshotAvailability {
     Offline,
 }
 
-/// A failure an executor reports, with its code and message.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExecutorError {
@@ -116,7 +101,6 @@ pub enum ExecutorKind {
     Remote,
 }
 
-/// Which services an executor provides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExecutorServices {
@@ -124,11 +108,9 @@ pub struct ExecutorServices {
     pub git: bool,
     pub gh: bool,
     pub terminals: bool,
-    /// Whether the executor's file service can create directories.
     pub directory_creation: bool,
 }
 
-/// What the clients see of an executor. It holds no credential.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExecutorSnapshot {
@@ -147,7 +129,6 @@ pub struct ExecutorSnapshot {
     pub executor_services: ExecutorServices,
 }
 
-/// How a new executor is reached.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "direction", rename_all = "kebab-case")]
 pub enum ExecutorConnectionTarget {
@@ -165,7 +146,6 @@ pub enum ExecutorConnectionTarget {
     },
 }
 
-/// A request to create an executor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateExecutorRequest {
@@ -182,8 +162,6 @@ pub struct CreateExecutorRequest {
     pub target: ExecutorConnectionTarget,
 }
 
-/// A request to change an executor. Every field is optional and an absent
-/// field is left as it is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateExecutorRequest {
@@ -199,7 +177,6 @@ pub struct UpdateExecutorRequest {
     pub connection: Option<ExecutorConnectionUpdate>,
 }
 
-/// The new connection settings of an executor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExecutorConnectionUpdate {
@@ -211,7 +188,6 @@ pub struct ExecutorConnectionUpdate {
     pub allow_unverified_tls: Option<bool>,
 }
 
-/// The stored connection settings of an executor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExecutorConnection {
@@ -238,7 +214,6 @@ fn is_connection_url(value: &Value) -> bool {
         .is_some_and(|text| !text.is_empty() && utf16::len(text) <= 4096)
 }
 
-/// Whether a property is absent or a boolean.
 fn absent_or_boolean(value: Option<&Value>) -> bool {
     matches!(value, None | Some(Value::Bool(_)))
 }
@@ -251,8 +226,6 @@ fn optional_text(object: &Map<String, Value>, key: &str) -> Option<String> {
     object.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
-/// Whether `value` is the error an executor reports: `null`, or an object of
-/// a code and a message and nothing else.
 fn parse_executor_error(value: &Value) -> Option<Option<ExecutorError>> {
     if value.is_null() {
         return Some(None);
@@ -267,8 +240,6 @@ fn parse_executor_error(value: &Value) -> Option<Option<ExecutorError>> {
     }))
 }
 
-/// Reads a request to create an executor. It rejects a request that is
-/// incomplete or holds a field the request has no place for.
 pub fn parse_create_executor_request(value: &Value) -> Option<CreateExecutorRequest> {
     let object = value.as_object()?;
     let label = object
@@ -322,7 +293,6 @@ pub fn parse_create_executor_request(value: &Value) -> Option<CreateExecutorRequ
             ],
         )
     {
-        // INFALLIBLE: `is_connection_url` accepted the property, a string.
         let connection_url = object
             .get("connectionUrl")?
             .as_str()
@@ -343,8 +313,6 @@ pub fn parse_create_executor_request(value: &Value) -> Option<CreateExecutorRequ
     })
 }
 
-/// Reads a request to change an executor. An empty request, or one with an
-/// unknown field, is rejected.
 pub fn parse_update_executor_request(value: &Value) -> Option<UpdateExecutorRequest> {
     let object = value.as_object()?;
     if object.is_empty()
@@ -386,8 +354,6 @@ fn parse_executor_connection_update(value: &Value) -> Option<ExecutorConnectionU
         "controller-connects" => ExecutorDirection::ControllerConnects,
         _ => return None,
     };
-    // Certificate verification cannot be switched off for an executor that
-    // listens; only the dialing controller may skip it.
     if !has_only_keys(
         object,
         &["direction", "connectionUrl", "noTls", "allowUnverifiedTls"],
@@ -406,7 +372,6 @@ fn parse_executor_connection_update(value: &Value) -> Option<ExecutorConnectionU
     })
 }
 
-/// Reads what the clients see of an executor.
 pub fn parse_executor_snapshot(value: &Value) -> Option<ExecutorSnapshot> {
     let object = value.as_object()?;
     if !has_only_keys(
@@ -434,7 +399,6 @@ pub fn parse_executor_snapshot(value: &Value) -> Option<ExecutorSnapshot> {
     if !is_executor_id(object.get("id")?) {
         return None;
     }
-    // INFALLIBLE: `is_executor_id` accepted the property, a string.
     let id = object
         .get("id")?
         .as_str()
@@ -541,7 +505,6 @@ pub fn parse_executor_snapshot(value: &Value) -> Option<ExecutorSnapshot> {
     })
 }
 
-/// Reads a list of executors. Two entries with the same ID reject the list.
 pub fn parse_executors(value: &Value) -> Option<Vec<ExecutorSnapshot>> {
     let candidates = value.as_array()?;
     let mut executors: Vec<ExecutorSnapshot> = Vec::with_capacity(candidates.len());
@@ -557,14 +520,12 @@ pub fn parse_executors(value: &Value) -> Option<Vec<ExecutorSnapshot>> {
     Some(executors)
 }
 
-/// Reads the stored connection settings of an executor.
 pub fn parse_executor_connection(value: &Value) -> Option<ExecutorConnection> {
     let object = value.as_object()?;
     if !object.get("connectionUrl").is_some_and(is_connection_url) {
         return None;
     }
     Some(ExecutorConnection {
-        // INFALLIBLE: `is_connection_url` accepted the property, a string.
         connection_url: object
             .get("connectionUrl")?
             .as_str()
@@ -591,7 +552,6 @@ mod tests {
             let first = u32::from(group[0]);
             let second = u32::from(*group.get(1).unwrap_or(&0));
             let third = u32::from(*group.get(2).unwrap_or(&0));
-            // INFALLIBLE: a 6-bit index is within the 64-character alphabet.
             text.push(alphabet[(first >> 2) as usize] as char);
             text.push(alphabet[((first & 3) << 4 | second >> 4) as usize] as char);
             if group.len() > 1 {
@@ -618,8 +578,6 @@ mod tests {
     fn executor_secrets_match_canonical_32_byte_base64url_encoding_in_browser_and_worker() {
         for suffix in BASE64URL_ALPHABET.chars() {
             let secret = format!("{}{suffix}", "A".repeat(42));
-            // Decoding gives 32 bytes; encoding them again gives the same text
-            // when the last character carries two zero padding bits.
             let canonical = BASE64URL_ALPHABET.find(suffix).unwrap() % 4 == 0;
             assert_eq!(is_executor_secret(&json!(secret)), canonical, "{secret}");
         }
@@ -668,8 +626,6 @@ mod tests {
         ] {
             assert_eq!(parse_executor_id(&value), None, "{value}");
         }
-        // A UUID in upper case, of another version, or with another variant is
-        // not an executor ID.
         assert!(is_remote_executor_id(&json!(
             "22222222-2222-4222-8222-22222222222a"
         )));

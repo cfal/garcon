@@ -1,4 +1,3 @@
-// Runs in the disposable browser. Content and actual row identities stay in this fixture's session storage.
 export async function installTranscriptScrollProbe() {
   const shell = () => (window as Window & { __rowShell?: {
     capture(): unknown; arm(): unknown; info(): { hits: number; misses: number; eligible: number; captured: number };
@@ -65,8 +64,6 @@ export async function installTranscriptScrollProbe() {
     }
   }
   async function prepare() {
-    // Initial chat activation can still be settling its end pin after rows first appear.
-    // An earlier-reading intent detaches that pin before this untimed geometry walk.
     for (let i = 0; i < 12; i++) {
       view.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -120 }));
       view.scrollTop = 0;
@@ -91,7 +88,6 @@ export async function installTranscriptScrollProbe() {
       const info = control.info();
       if (info.captured !== 98 || info.eligible !== info.captured) throw Error('Incomplete real-row clone table');
     }
-    // A fresh fixture has new row keys; compare its ordered content, controls and geometry, not UUIDs.
     const portable = Array.from({ length: model }, (_, i) => JSON.parse(reference[i]!.signature).slice(1));
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(portable)));
     const contentDigest = Array.from(new Uint8Array(digest), v => v.toString(16).padStart(2, '0')).join('');

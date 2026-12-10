@@ -38,7 +38,6 @@ export class TerminalClientIdentity {
 		try {
 			this.#receive(JSON.parse(event.newValue), 'storage');
 		} catch {
-			// Malformed coordination records are ignored.
 		}
 	};
 
@@ -76,7 +75,6 @@ export class TerminalClientIdentity {
 	#beginClaim(): void {
 		if (this.#claimTimer) clearTimeout(this.#claimTimer);
 		this.established = false;
-		// A copied session ID may already belong to a tab using only storage.
 		if (!this.#channel || this.#candidateId === this.#savedId) this.#post('probe', 'storage');
 		if (this.#channel) this.#post('probe', 'channel');
 		this.#claimTimer = setTimeout(() => {
@@ -137,7 +135,6 @@ export class TerminalClientIdentity {
 			}, CLAIM_WINDOW_MS);
 			this.#fallbackCleanupTimers.set(key, timer);
 		} catch {
-			// Session-local identity remains usable when storage is unavailable.
 		}
 	}
 
@@ -162,7 +159,6 @@ export class TerminalClientIdentity {
 				}
 			}
 		} catch {
-			// Storage scanning is optional coordination.
 		}
 	}
 
@@ -170,7 +166,6 @@ export class TerminalClientIdentity {
 		try {
 			localStorage.removeItem(key);
 		} catch {
-			// Storage cleanup is best effort.
 		}
 	}
 }

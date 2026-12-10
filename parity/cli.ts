@@ -86,7 +86,6 @@ if (command === 'record' && (values.report || values['reload-jsonl'])) {
   throw new Error('--report and --reload-jsonl require replay');
 }
 
-// Scenario paths are normalized in bodies and snapshots, but HEAD lengths describe the wire bytes.
 const recordedTempRoot = '/tmp';
 const tempRoot = await realpath(tmpdir());
 const recordedBytes = Buffer.byteLength(recordedTempRoot);

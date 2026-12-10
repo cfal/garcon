@@ -39,7 +39,6 @@ export class TicketCreateState {
 		const intent = { draft, version: draft.current.version, open };
 		this.#chatIntent = intent;
 		await submitTicketForm(draft);
-		// An uncertain create retains the continuation only for an explicit retry of this request.
 		if (this.#chatIntent === intent && !draft.current.frozen) this.#chatIntent = null;
 	}
 

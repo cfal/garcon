@@ -20,7 +20,7 @@ use garcon_chats::{
         AgentOwnershipJournalFileV5, HandoffPhase, HandoffSource, ResolvedAgentHandoffTarget,
         TranscriptWatermark,
     },
-    registry_contracts::ChatRegistrySnapshot,
+    registry_contracts::{CarryOverMigrationQuarantine, CarryOverSegmentRef, ChatRegistrySnapshot},
     store::{
         ChatRegistry, ChatRegistryOptions, ChatRegistryPatch, NewChatRegistryEntry,
         RegistryWriteFailure, RegistryWriter,
@@ -380,6 +380,56 @@ async fn preserves_the_chat_preamble_selection_and_revision_across_the_roll_forw
             assert_eq!(reopened.preamble_selection, selection);
             assert_eq!(reopened.pending_preamble_boundary, boundary);
             assert_eq!(read(root).await, EMPTY);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn keeps_carryover_references_across_an_ownership_transfer() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = workspace();
+            let root = directory.path();
+            let registry = ChatRegistry::open(root).await.unwrap();
+            add(&registry, A, None, "source-epoch");
+            let segments = vec![CarryOverSegmentRef {
+                id: "44444444-4444-4444-8444-444444444444".into(),
+                agent_id: "claude".into(),
+                model: "synthetic-model".into(),
+                captured_at: "2026-01-01T00:00:00.000Z".into(),
+                stored_message_count: 1,
+                visible_message_count: 1,
+                trailing_handoff: None,
+            }];
+            let quarantine = CarryOverMigrationQuarantine {
+                artifact_id: "synthetic-artifact".into(),
+                error_code: "CARRYOVER_PARSE_FAILED".into(),
+            };
+            registry
+                .update_chat_flushed(
+                    A,
+                    ChatRegistryPatch {
+                        carry_over_segments: Some(segments.clone()),
+                        carry_over_migration_quarantine: Some(Some(quarantine.clone())),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            let journal = open_offline_journal(root, registry).await;
+            journal.decide_handoff(decision(A)).await.unwrap();
+            let installed = journal.apply_handoff_decision(HANDOFF).await.unwrap();
+            assert_eq!(installed.entry.agent_ownership_epoch, "target-epoch");
+            assert_eq!(installed.entry.carry_over_segments, segments);
+            assert_eq!(
+                installed.entry.carry_over_migration_quarantine,
+                Some(quarantine.clone())
+            );
+            journal.complete_handoff(HANDOFF).await.unwrap();
+            let reopened = ChatRegistry::open(root).await.unwrap().get_chat(A).unwrap();
+            assert_eq!(reopened.carry_over_segments, segments);
+            assert_eq!(reopened.carry_over_migration_quarantine, Some(quarantine));
         })
         .await;
 }

@@ -83,7 +83,6 @@ impl TranscriptLedgerService {
         self.append_internal_notice(chat_id, view_id, normalize_notice(input)?)
     }
 
-    /// Returns the first identical notice in the current binding, without notifying again.
     pub async fn append_carryover_notice(
         &self,
         chat_id: &str,
@@ -110,7 +109,6 @@ impl TranscriptLedgerService {
         let mut first = 0;
         let mut after = 0;
         let mut found = None;
-        // Bun scans synchronously; batches here recheck the binding and tail after yielding.
         while let Some(current) = self
             .store
             .current_view(chat_id)?
@@ -123,7 +121,6 @@ impl TranscriptLedgerService {
             }
             let last = self.store.high_watermark(chat_id)?.ordinal;
             if after == last {
-                // No yield between the last comparison and a possible append.
                 if let Some(row) = found {
                     return Ok(row);
                 }
@@ -180,7 +177,6 @@ impl TranscriptLedgerService {
                 },
             }],
         )?;
-        // INFALLIBLE: the append received exactly one draft.
         let row = rows.pop().expect("materialized notice");
         self.notifications.notify(TranscriptCommitEvent::Rows {
             chat_id: chat_id.into(),
@@ -230,6 +226,36 @@ mod tests {
             detail: Some(&TranscriptNoticeDetail::HandoffSummary),
             at: None,
         }
+    }
+
+    #[test]
+    fn keeps_a_notice_at_or_after_a_provider_floor_written_in_any_date_parse_form() {
+        for floor in [
+            "2026-01-02T00:00:00",
+            "2026-01-02",
+            "Fri, 02 Jan 2026 00:00:00 GMT",
+        ] {
+            assert_eq!(
+                timestamp_at_or_after("2026-01-01T00:00:00.000Z", Some(floor)),
+                floor,
+                "{floor}"
+            );
+            assert_eq!(
+                timestamp_at_or_after("2026-01-03T00:00:00.000Z", Some(floor)),
+                "2026-01-03T00:00:00.000Z",
+                "{floor}"
+            );
+        }
+        let floor = Some("2026-01-02T00:00:00.000Z");
+        assert_eq!(
+            timestamp_at_or_after("Sat, 03 Jan 2026 00:00:00 GMT", floor),
+            "Sat, 03 Jan 2026 00:00:00 GMT"
+        );
+        assert_eq!(
+            timestamp_at_or_after("not a time", floor),
+            "2026-01-02T00:00:00.000Z"
+        );
+        assert_eq!(timestamp_at_or_after("not a time", None), "not a time");
     }
 
     #[tokio::test]

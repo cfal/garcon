@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
-	// LCS-based line diff viewer with color-coded additions/removals.
 
 	import Copy from '@lucide/svelte/icons/copy';
 	import Check from '@lucide/svelte/icons/check';
@@ -46,7 +45,6 @@
 
 <div class="border border-border rounded overflow-hidden">
 	{#if showHeader}
-		<!-- Header -->
 		<div class="flex items-center justify-between px-2.5 py-1 bg-muted/40 border-b border-border">
 			<div class="flex items-center gap-1.5 min-w-0">
 				{#if onFileClick}
@@ -84,7 +82,6 @@
 		</div>
 	{/if}
 
-	<!-- Diff lines -->
 	<div class="typography-code-diff typography-inline-diff text-[11px] font-mono leading-[18px]">
 		{#if diff.kind === 'too-large'}
 			<div class="px-2.5 py-2 text-muted-foreground">

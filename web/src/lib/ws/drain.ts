@@ -1,8 +1,3 @@
-// Framework-agnostic drain cursor for consuming WebSocket messages.
-// Each consumer maintains its own read position into the shared
-// message log, enabling multiple independent subscribers to process
-// every message exactly once.
-
 import type { WsConnection, DrainCursor, WsMessage } from './connection.svelte';
 
 export type WsMessageLog = Pick<
@@ -11,9 +6,7 @@ export type WsMessageLog = Pick<
 >;
 
 export interface DrainHandle {
-	/** Returns all messages received since the last drain call. */
 	drain: () => WsMessage[];
-	/** Unregisters the cursor from cooperative trimming. */
 	cleanup: () => void;
 }
 

@@ -1,5 +1,3 @@
-//! Workspace-local assignment authority. Profile credentials never enter this file.
-
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashSet;
 use std::io;
@@ -12,19 +10,21 @@ use garcon_base::{
     json_file_store::{AtomicJsonWriter, JsonFileStore, sync_directory},
     keyed_lock::KeyedLock,
     listener_set::ListenerSet,
+    private_file,
     reference_retention::RetainReferences,
     subscription::Subscription,
 };
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_contract::{
     api_providers::{ApiProviderAssignments, is_api_provider_id},
     error_codes::ErrorCode,
     executors::is_executor_id,
 };
-use garcon_js::{is_safe_integer, json, path::native};
+use garcon_js::{json, path::native};
 use indexmap::IndexMap;
 use serde::Serialize;
 use serde_json::Value;
-use tokio::{fs, io::AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 
 use super::{Listener, Result, publish, revision};
 
@@ -119,12 +119,11 @@ impl ApiProviderAssignmentStore {
     }
 
     pub async fn initialize_fresh_workspace(workspace: &Path) -> io::Result<()> {
-        // An interrupted first write leaves a fail-closed file instead of an absent legacy policy.
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        options.mode(0o600);
-        let mut file = options.open(workspace.join(ASSIGNMENT_FILE)).await?;
+        let mut file = private_file::async_file_options()
+            .write(true)
+            .create_new(true)
+            .open(workspace.join(ASSIGNMENT_FILE))
+            .await?;
         file.write_all(FRESH_ASSIGNMENT_SEED).await?;
         file.flush().await?;
         file.sync_all().await?;
@@ -132,7 +131,6 @@ impl ApiProviderAssignmentStore {
         sync_directory(workspace).await
     }
 
-    /// Called only by the one-time legacy workspace migration.
     pub async fn migrate(
         workspace: &str,
         executors: &[String],
@@ -141,7 +139,7 @@ impl ApiProviderAssignmentStore {
         let path = native::join(&[workspace, ASSIGNMENT_FILE]);
         let disk = JsonFileStore::default();
         let prior = disk
-            .read_json_state_file(&path, || None, |raw| parse_assignments(&raw).map(Some))
+            .read_json_state_file(&path, || None, |raw| Ok(parse_assignments(&raw).map(Some)?))
             .await?;
         let state = if let Some(prior) = prior {
             prior
@@ -156,7 +154,7 @@ impl ApiProviderAssignmentStore {
         };
         disk.write_json(&path, &state)
             .await
-            .map_err(|error| error.cause)
+            .map_err(|error| error.cause.into())
     }
 
     pub async fn open(workspace: &str) -> Result<Rc<Self>> {
@@ -169,7 +167,7 @@ impl ApiProviderAssignmentStore {
     ) -> Result<Rc<Self>> {
         let path = native::join(&[workspace, ASSIGNMENT_FILE]);
         let state = JsonFileStore::default()
-            .read_json_state_file(&path, || None, |raw| parse_assignments(&raw).map(Some))
+            .read_json_state_file(&path, || None, |raw| Ok(parse_assignments(&raw).map(Some)?))
             .await?
             .ok_or("Provider assignments are missing. Restore api-provider-assignments.json.")?;
         Ok(Rc::new(Self {
@@ -347,7 +345,7 @@ impl ApiProviderAssignmentStore {
 
     async fn save(&self, candidate: AssignmentFile) -> Result<()> {
         let assignments = &candidate.state.assignments;
-        if !is_safe_integer(candidate.state.revision as f64)
+        if JsSafeU64::new(candidate.state.revision.unsigned_abs()).is_none()
             || assignments.len() > MAX_ASSIGNMENT_EXECUTORS
         {
             return Err("Invalid provider assignments".into());
@@ -367,7 +365,7 @@ impl ApiProviderAssignmentStore {
                 self.state.replace(None);
                 publish(&self.listeners)?;
             }
-            return Err(error.cause);
+            return Err(error.cause.into());
         }
         self.state.replace(Some(candidate));
         publish(&self.listeners)

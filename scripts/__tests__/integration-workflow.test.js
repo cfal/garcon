@@ -336,8 +336,6 @@ test('Lightpanda install verifies the pinned SHA-256 on the release, image-fallb
   try {
     const stubs = join(directory, 'bin');
     mkdirSync(stubs);
-    // curl writes the release bytes, or leaves a partial file and fails as an HTTP error does;
-    // docker hands out the image bytes from create and cp.
     writeFileSync(join(stubs, 'curl'), [
       '#!/bin/sh',
       'printf "curl %s\\n" "$*" >> "$STUB_LOG"',

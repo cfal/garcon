@@ -123,7 +123,6 @@ fn transcript_seed_projection_cases_match() {
 fn legacy_seed_fixture(index: usize) -> String {
     use sha2::{Digest, Sha256};
 
-    // Captured from the unmodified original assertions against b68c2cac's renderer bytes.
     let fixture: Value = garcon_js::json::from_str(
         include_str!("../inputs/common/legacy-transcript-seed-fixtures.jsonl")
             .lines()
@@ -137,8 +136,6 @@ fn legacy_seed_fixture(index: usize) -> String {
         .iter()
         .map(|input| {
             let mut input = input.clone();
-            // The JS fixture constructs this class without its required plan.
-            // Neither legacy renderer reads the plan, and both parsers require it.
             if input["type"] == "exit-plan-mode-tool-use" && input.get("plan").is_none() {
                 input["plan"] = Value::String(String::new());
             }

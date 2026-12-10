@@ -45,7 +45,7 @@ async function fixture(root: string, role: Role, options: {
     const index = incomingBytes.push(0) - 1;
     sockets.add(socket);
     socket.on('close', () => sockets.delete(socket));
-    socket.on('error', () => {}); // The client may cancel or refuse this stream.
+    socket.on('error', () => {});
     const id = options.preface ? options.preface(index) : generation;
     let head = Buffer.alloc(0);
     socket.on('data', chunk => {
@@ -301,7 +301,6 @@ async function realEndpointDiagnostics() {
   try {
     await mkdir(project);
     const credentials = await prepareFixtureAuth(root, 'synthetic-owner');
-    // This scoped launch keeps the fixture on loopback until the shared launcher stops binding wildcard.
     direct = await launch(controllerBinary, [...runtime, '--workspace-dir', join(root, 'workspace'), '--bind-address', '127.0.0.1', '--port', '0'],
       join(root, 'controller-home'), { GARCON_HTTP_IDLE_TIMEOUT_SECONDS: '30' }, line => /Started at (http:\/\/\S+)/.exec(line)?.[1]);
     const base = direct.value;
@@ -330,7 +329,6 @@ async function realEndpointDiagnostics() {
     const autoDenial = /both controller and executor endpoints are present.*--runtime controller or --runtime executor/;
     fails(await runCli(root, 'auto', createTicket), autoDenial);
 
-    // The controller stops accepting at 32 open streams. Receiving all 32 real prefaces is the barrier.
     const prefaces = await withTimeout(Promise.all(Array.from({ length: 32 }, () =>
       holdVerifiedStream(locator(root, 'controller'), held))), 8000, () => 'Controller did not admit 32 idle CLI streams');
     assert(prefaces.every(value => /^4741524950430001[0-9a-f]{32}$/.test(value) && value === prefaces[0]));

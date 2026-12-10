@@ -83,7 +83,6 @@
 	}
 
 	function rejectRemovedEdit(targetId: string, name: string, cause: ApiError): never {
-		// Fence the flag to the same target so a form retargeted mid-save stays editable.
 		if (form.kind === 'edit' && form.snippet.id === targetId) editRemoved = true;
 		throw new Error(m.snippets_already_removed({ name }), { cause });
 	}
@@ -109,7 +108,6 @@
 				if (error instanceof ApiError && error.errorCode === SNIPPET_ERROR_CODES.notFound) {
 					rejectRemovedEdit(targetId, targetShortName, error);
 				}
-				// Advance the target revision in place on 409 so an explicit retry uses the refreshed catalog without resetting the draft.
 				if (
 					form.kind === 'edit' &&
 					form.snippet.id === targetId &&

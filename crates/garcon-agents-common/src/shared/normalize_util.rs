@@ -1,12 +1,8 @@
-//! Normalizes provider payloads into the canonical chat contract.
-
 use garcon_contract::chat_plan::{TodoItem, coerce_todo_items};
 use garcon_js::json::Opaque;
 use garcon_js::trim;
 use serde_json::{Map, Value};
 
-// Normalizes a provider-specific todo/plan list into canonical TodoItem[],
-// the coercion `contract/chat-plan.ts` owns.
 pub fn normalize_todo_items(raw: &Value) -> Option<Vec<TodoItem>> {
     coerce_todo_items(raw)
 }
@@ -50,7 +46,6 @@ pub fn normalize_tool_result_content(value: Option<&Opaque>) -> Opaque {
     }
 }
 
-// `JSON.parse`: a value the text holds, read as JavaScript reads it.
 fn parse(text: &str) -> Result<Opaque, serde_json::Error> {
     garcon_js::json::from_str(text)
 }

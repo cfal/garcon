@@ -630,8 +630,6 @@ describe('Claude turn correlation', () => {
         (line) => JSON.parse(line).content,
       )).toEqual(['trigger background continuation']);
 
-      // Claude tolerates a live fork, so the background continuation does not block one; the
-      // source keeps its queue and its own turn.
       const liveForkChatId = fixture.newChatId();
       await fixture.client.forkChat({ sourceChatId: chatId, chatId: liveForkChatId });
       expect((await fixture.client.getExecutionControl(chatId)).queue.entries

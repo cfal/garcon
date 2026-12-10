@@ -1,10 +1,7 @@
-//! Tests the session identity plugin configuration and the autocompaction
-//! architecture.
-
-use garcon_agent_opencode::agents::opencode::server_instance::{
+use garcon_agent_opencode::server_instance::{
     ServerEnvironment, build_open_code_server_env, merge_open_code_config_content,
 };
-use garcon_agent_opencode::agents::opencode::session_identity_plugin::{
+use garcon_agent_opencode::session_identity_plugin::{
     GARCON_SESSION_IDENTITY_PLUGIN, path_to_file_url,
 };
 use garcon_js::OptionalNullable;
@@ -270,14 +267,12 @@ fn does_not_force_autocompaction_off_and_preserves_operator_overrides() {
 
 #[test]
 fn keeps_compaction_enabled_without_the_retired_operation_identity_plugin() {
-    let server_instance =
-        std::fs::read_to_string(format!("{CRATE}/src/agents/opencode/server_instance.rs"))
-            .expect("the port's server module");
+    let server_instance = std::fs::read_to_string(format!("{CRATE}/src/server_instance.rs"))
+        .expect("the port's server module");
 
     assert!(!server_instance.contains("OPENCODE_DISABLE_AUTOCOMPACT"));
     assert!(!server_instance.contains("operation-identity-plugin"));
     assert!(!server_instance.contains("operation_identity_plugin"));
     assert!(!server_instance.contains("\"--pure\""));
-    // The plugin the compiled original extracts at startup is embedded instead.
     assert!(GARCON_SESSION_IDENTITY_PLUGIN.contains("'shell.env'"));
 }

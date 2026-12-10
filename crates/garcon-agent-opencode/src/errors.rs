@@ -5,7 +5,6 @@ use garcon_base::{
     panic_containment::PanicReport,
 };
 
-/// Creates a named diagnostic error.
 pub fn error(name: &str, message: impl Into<String>) -> Box<dyn Error> {
     NamedError {
         name: name.to_owned(),
@@ -15,7 +14,6 @@ pub fn error(name: &str, message: impl Into<String>) -> Box<dyn Error> {
     .into()
 }
 
-/// Shares a named diagnostic error among its waiters.
 pub fn shared_error(name: &str, message: impl Into<String>) -> SharedDiagnosticError {
     SharedDiagnosticError::from_diagnostic(NamedError {
         name: name.to_owned(),
@@ -24,7 +22,6 @@ pub fn shared_error(name: &str, message: impl Into<String>) -> SharedDiagnosticE
     })
 }
 
-/// Downcasts a raw or shared diagnostic error.
 pub fn error_of<'a, T: Error + 'static>(error: &'a (dyn Error + 'static)) -> Option<&'a T> {
     match error.downcast_ref::<SharedDiagnosticError>() {
         Some(shared) => shared.source()?.downcast_ref::<T>(),
@@ -32,8 +29,6 @@ pub fn error_of<'a, T: Error + 'static>(error: &'a (dyn Error + 'static)) -> Opt
     }
 }
 
-/// A contained panic carried as a failure, so the owner that handles the
-/// failure can log where the panic happened.
 #[derive(Debug, thiserror::Error)]
 #[error("{}", .0.summary())]
 pub struct ContainedPanic(pub PanicReport);

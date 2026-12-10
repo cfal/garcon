@@ -65,7 +65,6 @@ pub(super) fn encode_draft_for_staging(
     draft: &LedgerRowDraft,
 ) -> Result<(EncodedLedgerDraft, Option<Value>), LedgerCodecError> {
     let (encoded, mut payload) = encode_draft_payload(draft)?;
-    // Retain the typed input only where re-reading it would scan attachment data.
     let user_input = if draft.provider_meta.is_none()
         && let LedgerRowData::UserInput { detail } = &draft.data
         && (!detail.attachments.is_empty()
@@ -107,7 +106,6 @@ fn encode_draft_payload(
         _ => None,
     };
     let value = match &draft.data {
-        // This bounded type has no opaque JSON or JS raw number tokens.
         UserInput { detail } => Ok(serde_json::to_value(detail)?),
         ProviderRow { message } => serialized_value(message),
         Notice { message, detail } => {
@@ -192,7 +190,6 @@ fn decode_row(payload_json: &str, fields: RowFields<'_>) -> Result<LedgerRow, Le
         Some(Value::Object(_)) => Ok(payload.shift_remove("providerMeta").map(Opaque::from_value)),
         _ => Err(type_error("provider metadata must be an object")),
     };
-    // The stored parser already normalized the tree; typed decoding only borrows its value.
     let decoded = provider_meta
         .and_then(|metadata| decode_row_parts(metadata, field(&payload, "value"), fields));
     json::drop_value(Value::Object(payload));

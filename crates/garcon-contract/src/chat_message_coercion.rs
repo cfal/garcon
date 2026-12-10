@@ -41,7 +41,6 @@ pub struct ChatMessageMetadata {
 
 impl ChatMessageMetadata {
     pub fn stamp_client_message_id(&mut self, id: String) {
-        // The original spread appends a new key and overwrites an existing key in place.
         self.stamped_id_last |= self.client_message_id.is_none();
         self.client_message_id = Some(id);
     }

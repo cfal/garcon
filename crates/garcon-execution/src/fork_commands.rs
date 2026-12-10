@@ -1,5 +1,3 @@
-//! Fork command identity and preparation. Turn admission stays in SessionCommands.
-
 use std::{cell::RefCell, rc::Rc};
 
 use async_trait::async_trait;
@@ -30,8 +28,7 @@ use crate::{
         PRE_SCHEDULE_FAILURE_ERROR_CODE, command_ledger_key,
     },
     command_support::{
-        accepted_record, assert_content, include_raw_command_identity, require_message_id,
-        require_request_id, validation,
+        accepted_record, assert_content, require_message_id, require_request_id, validation,
     },
     fork_chat::{
         ForkChatInput, ForkChatService, ForkCleanupErrors, ForkCreationCleanupError, ForkedChat,
@@ -154,7 +151,6 @@ impl ForkCommands {
     pub async fn submit_fork_run(
         self: &Rc<Self>,
         input: ForkRunCommandRequest,
-        raw_command: Option<String>,
     ) -> ExecutionOperationResult<ForkRunCommandResponse> {
         assert_content(&input.command, input.images.as_deref())?;
         let keys = [input.source_chat_id.clone(), input.chat_id.clone()];
@@ -162,8 +158,7 @@ impl ForkCommands {
         self.session
             .support
             .with_chat_mutation_locks(&keys, move |deadline| async move {
-                this.submit_fork_run_locked(input, raw_command, deadline)
-                    .await
+                this.submit_fork_run_locked(input, deadline).await
             })
             .await
     }
@@ -171,7 +166,6 @@ impl ForkCommands {
     async fn submit_fork_run_locked(
         &self,
         input: ForkRunCommandRequest,
-        raw_command: Option<String>,
         deadline: f64,
     ) -> ExecutionOperationResult<ForkRunCommandResponse> {
         let session = &self.session;
@@ -183,7 +177,7 @@ impl ForkCommands {
             command_type: "fork-run".into(),
             chat_id: input.chat_id.to_string(),
             client_request_id: request.into(),
-            payload: fork_run_payload(&input, message, raw_command.as_deref())?,
+            payload: fork_run_payload(&input, message)?,
             turn_id: Some((session.new_id)()),
             entry_id: None,
         };
@@ -264,7 +258,6 @@ impl ForkCommands {
             api_provider_id: input.routing.api_provider_id,
             model_endpoint_id: input.routing.model_endpoint_id,
             model_protocol: input.routing.model_protocol,
-            raw_command,
             command_type: Some(TurnCommandType::ForkRun),
             ..Default::default()
         };
@@ -443,7 +436,6 @@ fn fork_chat_payload(input: &ForkChatCommandRequest) -> Opaque {
 fn fork_run_payload(
     input: &ForkRunCommandRequest,
     message: &str,
-    raw_command: Option<&str>,
 ) -> ExecutionOperationResult<Opaque> {
     let mut payload = json!({
         "sourceChatId": input.source_chat_id, "chatId": input.chat_id, "clientMessageId": message,
@@ -452,7 +444,6 @@ fn fork_run_payload(
     if let (Some(payload), Value::Object(fields)) =
         (payload.as_object_mut(), serde_json::to_value(input)?)
     {
-        // Consent retries the same logical command after a pre-schedule refusal.
         payload.extend(fields.into_iter().filter(|(key, _)| {
             !matches!(
                 key.as_str(),
@@ -465,7 +456,6 @@ fn fork_run_payload(
             )
         }));
     }
-    include_raw_command_identity(&mut payload, raw_command)?;
     Ok(payload.into())
 }
 

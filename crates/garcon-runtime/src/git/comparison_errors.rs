@@ -1,6 +1,3 @@
-//! Recognizes expected Git comparison failures, such as missing paths and
-//! unresolved revisions.
-
 use std::error::Error;
 
 use garcon_js::trim;

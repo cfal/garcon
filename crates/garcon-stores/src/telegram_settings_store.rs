@@ -1,10 +1,9 @@
-//! Owns the controller's private `notifications.json` file.
-
 use std::cell::RefCell;
 use std::error::Error;
 use std::io;
 use std::rc::Rc;
 
+use crate::error::{StoreError, StoreResult};
 use garcon_base::errors::NamedError;
 use garcon_base::json_file_store::{AtomicJsonWriter, JsonFileStore};
 use garcon_base::keyed_lock::KeyedLock;
@@ -83,7 +82,7 @@ impl TelegramSettingsStore {
         self.persistence.clone()
     }
 
-    pub async fn open(config_dir: &str, clock: Rc<dyn Clock>) -> Result<Self, BoxError> {
+    pub async fn open(config_dir: &str, clock: Rc<dyn Clock>) -> StoreResult<Self> {
         Self::open_with(
             config_dir,
             clock,
@@ -98,7 +97,7 @@ impl TelegramSettingsStore {
         clock: Rc<dyn Clock>,
         link_code: fn() -> io::Result<String>,
         writer: Rc<dyn AtomicJsonWriter<NotificationSecretsSnapshot>>,
-    ) -> Result<Self, BoxError> {
+    ) -> StoreResult<Self> {
         tokio::fs::create_dir_all(config_dir).await?;
         let file_path = native::join(&[config_dir, "notifications.json"]);
         let snapshot = read(&file_path).await?;
@@ -165,7 +164,7 @@ impl TelegramSettingsStore {
         &self,
         raw_token: &str,
         identity: TelegramBotIdentity,
-    ) -> Result<(), BoxError> {
+    ) -> StoreResult<()> {
         let token = trim(raw_token);
         if token.is_empty() {
             return Err("botToken is required".into());
@@ -183,7 +182,7 @@ impl TelegramSettingsStore {
         .await
     }
 
-    pub async fn clear_bot_token(&self) -> Result<(), BoxError> {
+    pub async fn clear_bot_token(&self) -> StoreResult<()> {
         self.mutate(|telegram| {
             *telegram = TelegramSecrets::default();
             Ok(((), true))
@@ -191,7 +190,7 @@ impl TelegramSettingsStore {
         .await
     }
 
-    pub async fn begin_recipient_link(&self) -> Result<String, BoxError> {
+    pub async fn begin_recipient_link(&self) -> StoreResult<String> {
         self.mutate(|telegram| {
             if telegram.bot_token.is_empty() || telegram.bot_username.is_empty() {
                 return Err("Telegram bot token is not configured".into());
@@ -207,7 +206,7 @@ impl TelegramSettingsStore {
         &self,
         expected: &TelegramPendingRecipientLink,
         result: TelegramLinkResolution,
-    ) -> Result<bool, BoxError> {
+    ) -> StoreResult<bool> {
         self.mutate(|telegram| {
             if !self.has_active_pending_link(telegram)
                 || telegram.pending_link_code != expected.link_code
@@ -244,7 +243,7 @@ impl TelegramSettingsStore {
         .await
     }
 
-    pub async fn clear_recipient(&self) -> Result<(), BoxError> {
+    pub async fn clear_recipient(&self) -> StoreResult<()> {
         self.mutate(|telegram| {
             telegram.recipient_username.clear();
             telegram.recipient_display_name.clear();
@@ -265,8 +264,8 @@ impl TelegramSettingsStore {
 
     async fn mutate<T>(
         &self,
-        update: impl FnOnce(&mut TelegramSecrets) -> Result<(T, bool), BoxError>,
-    ) -> Result<T, BoxError> {
+        update: impl FnOnce(&mut TelegramSecrets) -> StoreResult<(T, bool)>,
+    ) -> StoreResult<T> {
         let (result, changed) = self
             .persistence
             .run_exclusive(&self.write_lock, WRITE_LOCK, || async {
@@ -279,7 +278,7 @@ impl TelegramSettingsStore {
                         .map_err(|error| error.cause)?;
                     self.snapshot.replace(snapshot.telegram);
                 }
-                Ok::<_, BoxError>((result, changed))
+                Ok::<_, StoreError>((result, changed))
             })
             .await??;
         if changed {
@@ -320,13 +319,14 @@ fn normalize_username(value: &str) -> String {
     trim(value).trim_start_matches('@').to_lowercase()
 }
 
-fn normalize_snapshot(value: &Value) -> Result<NotificationSecretsSnapshot, BoxError> {
-    let invalid = |message: &str| -> BoxError {
-        Box::new(NamedError {
+fn normalize_snapshot(value: &Value) -> StoreResult<NotificationSecretsSnapshot> {
+    let invalid = |message: &str| -> StoreError {
+        NamedError {
             name: "TypeError".into(),
             message: message.into(),
             code: None,
-        })
+        }
+        .into()
     };
     if !value.is_object() {
         return Err(invalid("Notification state must be a JSON object"));
@@ -358,7 +358,7 @@ fn normalize_snapshot(value: &Value) -> Result<NotificationSecretsSnapshot, BoxE
     })
 }
 
-async fn read(path: &str) -> Result<NotificationSecretsSnapshot, BoxError> {
+async fn read(path: &str) -> StoreResult<NotificationSecretsSnapshot> {
     Ok(JsonFileStore::default()
         .read_json_state_file(
             path,
@@ -366,12 +366,11 @@ async fn read(path: &str) -> Result<NotificationSecretsSnapshot, BoxError> {
                 version: 1,
                 telegram: TelegramSecrets::default(),
             },
-            |value| normalize_snapshot(&value),
+            |value| Ok(normalize_snapshot(&value)?),
         )
         .await?)
 }
 
-// Lets a test hold a store's write in flight before anything reaches the file.
 #[cfg(feature = "test-support")]
 pub mod testing {
     use std::{cell::RefCell, rc::Rc};
@@ -382,16 +381,16 @@ pub mod testing {
     use garcon_base::json_file_store::AtomicWriteFailure;
 
     use super::{
-        AtomicJsonWriter, BoxError, JsonFileStore, NotificationSecretsSnapshot,
-        TelegramSettingsStore, random_link_code,
+        AtomicJsonWriter, JsonFileStore, NotificationSecretsSnapshot, TelegramSettingsStore,
+        random_link_code,
     };
+    use crate::error::StoreResult;
 
-    /// Opens a store as `open` does, writing through `gate`.
     pub async fn open_gated(
         config_dir: &str,
         clock: Rc<dyn Clock>,
         gate: Rc<WriteGate>,
-    ) -> Result<TelegramSettingsStore, BoxError> {
+    ) -> StoreResult<TelegramSettingsStore> {
         TelegramSettingsStore::open_with(config_dir, clock, random_link_code, gate).await
     }
 
@@ -410,7 +409,6 @@ pub mod testing {
     }
 
     impl WriteGate {
-        /// Holds the next write once it arrives, until the hold is released.
         pub fn hold_next_write(&self) -> WriteHold {
             let (arrived, reached) = oneshot::channel();
             let (release, released) = oneshot::channel();
@@ -423,7 +421,6 @@ pub mod testing {
     }
 
     pub struct WriteHold {
-        /// Resolves once the held write has arrived.
         pub reached: oneshot::Receiver<()>,
         release: Option<oneshot::Sender<()>>,
     }

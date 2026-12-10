@@ -231,7 +231,6 @@ export class SurfaceFrameBridge {
 		try {
 			provider.detach();
 		} catch {
-			// The owning activation has already been cancelled or replaced.
 		}
 	}
 

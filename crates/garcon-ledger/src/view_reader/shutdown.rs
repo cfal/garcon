@@ -24,7 +24,6 @@ struct ReadAbort {
 
 impl ReadAbort {
     fn shutdown(&self) {
-        // A cancelled child already carries the caller's reason.
         if !self.token.is_cancelled() {
             self.shutdown_first.set(true);
             self.token.cancel();

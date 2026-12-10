@@ -122,8 +122,6 @@ impl CodexSkillDiscovery {
                 let path = project_path.to_owned();
                 let client = (self.0.create_client)()?;
                 state.active_clients.insert(probe, client.clone());
-                // Armed before the spawn: however the probe ends, its slot is
-                // released. A probe client left registered is shut down by clear().
                 let forget = defer({
                     let discovery = Rc::downgrade(&self.0);
                     let path = path.clone();
@@ -165,7 +163,6 @@ impl CodexSkillDiscovery {
                                 "Codex skills discovery panicked",
                                 &[],
                             );
-                            // A probe that panicked may have left its app-server running.
                             if let Some(owner) = owner.upgrade() {
                                 owner.state.borrow_mut().active_clients.shift_remove(&probe);
                             }

@@ -83,7 +83,7 @@ struct Target {
 
 impl Target {
     fn integration(literal: bool, bypass_only: bool) -> Rc<AgentIntegration> {
-        let mut target = Rc::into_inner(fixture_integration(None, None, None)).unwrap();
+        let mut target = Rc::into_inner(fixture_integration(None, None)).unwrap();
         target.catalog = Rc::new(Catalog);
         target.descriptor.supported_permission_modes = vec![if bypass_only {
             PermissionMode::ManualBypass
@@ -922,7 +922,6 @@ async fn closes_checkpoints_decides_and_rolls_ownership_forward_in_order() {
                     .unwrap_err()
                     .is::<TranscriptSinkClosedError>()
             );
-            // Admission is rechecked before and after pinning the source and after its checkpoint.
             assert_eq!(*events.borrow(), ["check-admission", "check-admission", "check-admission", "plan", "before-decision", "check-admission", "decided", "registry"]);
             assert_eq!(*f.runtime.effects.borrow(), ["reopen", "commit"]);
         })
@@ -1025,7 +1024,6 @@ async fn tlv5_handoff_01_a_blocked_checkpoint_cannot_reach_the_decision_and_retr
             let retry_producer = f.ledger.open_producer(CHAT, "test").unwrap();
             let retry_start = admission_checks.get();
             f.prepare_with_guard(REMOTE, "checkpoint", Some("continue"), Some(guard), &|| {
-                // The source producer closes after the two checks that precede the checkpoint.
                 assert_eq!(
                     retry_producer.closed(),
                     admission_checks.get() - retry_start >= 2

@@ -1,10 +1,3 @@
-//! The ACP protocol messages.
-//!
-//! The agent's answers are untrusted JSON, so the types for them stay JSON: an
-//! object is a `Map<String, Value>`, and a result that need not be an object is
-//! a `Value`. A `Value` the agent sent holds every number as a JavaScript
-//! double, as `garcon_js::json::Opaque` reads it.
-
 use std::fmt;
 use std::ops::Deref;
 
@@ -15,37 +8,26 @@ use serde_json::{Map, Value};
 
 use super::json_values::member;
 
-/// The capabilities Garcon announces to the agent.
 pub type AcpClientCapabilities = Map<String, Value>;
 
-/// One option of the agent's `configOptions` list.
 pub type AcpSessionConfigOption = Map<String, Value>;
 
-/// The answer of `session/set_config_option`.
 pub type AcpSessionConfigOptionsResult = Map<String, Value>;
 
-/// The agent's model selector, as `session/new` and `session/load` report it.
 pub type AcpSessionModelState = Map<String, Value>;
 
-/// The answer of `session/new`.
 pub type AcpSessionNewResult = Value;
 
-/// The answer of `session/prompt`.
 pub type AcpSessionPromptResult = Value;
 
-/// The answer of `session/load`.
 pub type AcpSessionLoadResult = Value;
 
-/// The answer of `initialize`.
 pub type AcpInitializeResult = Value;
 
-/// The `params` of `session/request_permission`.
 pub type AcpSessionRequestPermission = Map<String, Value>;
 
-/// The `params` of `session/update`.
 pub type AcpSessionUpdateNotification = Map<String, Value>;
 
-/// A JSON-RPC request id: a number or a string.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AcpJsonRpcId {
     Number(f64),
@@ -53,7 +35,6 @@ pub enum AcpJsonRpcId {
 }
 
 impl AcpJsonRpcId {
-    /// The id when `value` is one, as [`is_json_rpc_id`] accepts it.
     pub fn of(value: &Value) -> Option<Self> {
         match value {
             Value::Number(_) => garcon_js::json::as_number(value).map(Self::Number),
@@ -72,12 +53,10 @@ impl fmt::Display for AcpJsonRpcId {
     }
 }
 
-/// Whether `value` is a number or a string.
 pub fn is_json_rpc_id(value: &Value) -> bool {
     AcpJsonRpcId::of(value).is_some()
 }
 
-/// The parameters of `initialize`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpInitializeParams {
@@ -95,8 +74,6 @@ pub struct AcpClientInfo {
     pub version: String,
 }
 
-/// The handshake every Garcon ACP client sends: chat sessions, one-shot
-/// queries, and auth probes negotiate identically.
 pub fn garcon_initialize_params(options: Option<&Value>) -> ExecutorResult<AcpInitializeParams> {
     let absent = Value::Object(Map::new());
     let options = options.unwrap_or(&absent);
@@ -118,7 +95,6 @@ pub fn garcon_initialize_params(options: Option<&Value>) -> ExecutorResult<AcpIn
     })
 }
 
-/// One JSON-RPC message as the agent sent it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AcpJsonRpcMessage(Opaque);
 
@@ -131,33 +107,26 @@ impl Deref for AcpJsonRpcMessage {
 }
 
 impl AcpJsonRpcMessage {
-    /// Wraps JSON the agent sent.
     pub fn new(json: Opaque) -> Self {
         Self(json)
     }
 
-    /// `message.id`, as the transport reads it first: on `null` the original
-    /// throws.
     pub fn read_id(&self) -> ExecutorResult<Option<AcpJsonRpcId>> {
         Ok(member(&self.0, "id", "message.id")?.and_then(AcpJsonRpcId::of))
     }
 
-    /// `message.id` for a listener, which never receives `null`.
     pub fn id(&self) -> Option<AcpJsonRpcId> {
         self.get("id").and_then(AcpJsonRpcId::of)
     }
 
-    /// `message.method` when it is a string.
     pub fn method(&self) -> Option<&str> {
         self.get("method").and_then(Value::as_str)
     }
 
-    /// `message.params`; absent reads as `null`.
     pub fn params(&self) -> &Value {
         self.get("params").unwrap_or(&Value::Null)
     }
 
-    /// `'key' in message`: whether an object owns the member.
     pub fn has(&self, key: &str) -> bool {
         self.as_object()
             .is_some_and(|entries| entries.contains_key(key))
@@ -177,8 +146,6 @@ mod tests {
         for value in [Value::Null, json!(true), json!([]), json!({})] {
             assert!(!is_json_rpc_id(&value));
         }
-        // Request ids match as JavaScript map keys: by value, and a number
-        // never equals its text.
         assert_eq!(AcpJsonRpcId::Number(1.0), AcpJsonRpcId::Number(1.0));
         assert_eq!(AcpJsonRpcId::Number(-0.0), AcpJsonRpcId::Number(0.0));
         assert_ne!(
@@ -194,7 +161,7 @@ mod tests {
     fn a_null_message_has_no_member_to_read() {
         let message = AcpJsonRpcMessage::new(Opaque::from_value(Value::Null));
         let error = message.read_id().unwrap_err();
-        assert_eq!(error_metadata(error.as_ref()).name, "TypeError");
+        assert_eq!(error_metadata(error.as_ref()).name, "Error");
         assert_eq!(
             error.to_string(),
             "null is not an object (evaluating 'message.id')"
@@ -218,7 +185,6 @@ mod tests {
         assert!(!request.has("result"));
         assert!(!request.has("error"));
 
-        // `'result' in message` is true for a reply that carries `null`.
         let reply = AcpJsonRpcMessage::new(Opaque::parse(r#"{"id":1,"result":null}"#).unwrap());
         assert_eq!(reply.read_id().unwrap(), Some(AcpJsonRpcId::Number(1.0)));
         assert!(reply.has("result"));
@@ -226,7 +192,6 @@ mod tests {
         assert_eq!(reply.params(), &Value::Null);
         assert_eq!(reply.id(), reply.read_id().unwrap());
 
-        // Any other JSON value has no members, and reading them throws nothing.
         let other = AcpJsonRpcMessage::new(Opaque::from_value(json!(42)));
         assert_eq!(other.read_id().unwrap(), None);
         assert_eq!(other.id(), None);

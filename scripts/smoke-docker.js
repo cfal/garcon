@@ -114,8 +114,6 @@ async function verifyControllerStartup() {
     curl -fsS -o /dev/null "http://127.0.0.1:8080$asset"
     test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/v1/preambles)" = 401
   `]);
-  // The default command (under --init) is the controller without Bun, with its managed
-  // Local worker as its child, and the image carries no TypeScript server.
   await docker(['exec', controller, 'sh', '-euc', String.raw`
     if command -v bun || command -v bunx; then exit 1; fi
     for path in /app/node_modules /app/server /app/server-agents /app/cli /usr/local/bin/bun; do test ! -e "$path"; done

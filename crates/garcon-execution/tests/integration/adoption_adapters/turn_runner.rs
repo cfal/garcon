@@ -205,13 +205,6 @@ impl AgentExecutionV5 for Peer {
         let binding = request.context.producer_binding.clone();
         let first_literal =
             self.scenario == "seed-literal-direct" && request.context.run_id == "synthetic-turn";
-        if self.scenario == "seed-literal-direct" {
-            self.effects.borrow_mut().push(json!([
-                "literal-source",
-                request.prompt_had_unpaired_surrogate,
-                request.raw_prompt,
-            ]));
-        }
         let result = self.launch("start", request.context, &request.prompt, None, options);
         if self.scenario == "seed-notice-retry"
             && self
@@ -1015,7 +1008,7 @@ async fn trace(scenario: &str) -> Value {
         chats: chats.clone(),
         admission_signal: admission_signal.clone(),
     });
-    let mut integration = fixture_integration(None, None, None);
+    let mut integration = fixture_integration(None, None);
     {
         let integration = Rc::get_mut(&mut integration).unwrap();
         integration.producers = peer.clone();
@@ -1056,7 +1049,7 @@ async fn trace(scenario: &str) -> Value {
     let routing = other_peers.as_ref().map(|peers| {
         let mut integrations = BTreeMap::from([(REMOTE, integration.clone())]);
         for (_, peer) in peers {
-            let mut other = Rc::into_inner(fixture_integration(None, None, None)).unwrap();
+            let mut other = Rc::into_inner(fixture_integration(None, None)).unwrap();
             other.execution = peer.clone();
             other.producers = peer.clone();
             other.single_query = Some(peer.clone());
@@ -1247,7 +1240,6 @@ async fn trace(scenario: &str) -> Value {
                 "synthetic prompt"
             },
             StartSessionOptions {
-                raw_command: literal_surrogate.then(|| r#""synthetic prompt \ud800""#.into()),
                 on_context_preparation: Some(Rc::new({
                     let effects = effects.clone();
                     move |phase| {
@@ -1283,11 +1275,6 @@ async fn trace(scenario: &str) -> Value {
                 peer.release_launch.notify_one();
             });
             result
-        } else if scenario == "settled-adoption-direct" {
-            let mut starting = std::pin::pin!(starting);
-            assert!(futures::poll!(starting.as_mut()).is_pending());
-            assert_eq!(*effects.borrow(), [json!(["adopt", CHAT])]);
-            starting.await
         } else {
             starting.await
         }
@@ -1385,11 +1372,6 @@ async fn trace(scenario: &str) -> Value {
             .collect();
         assert_eq!(aborts, [&json!(["abort", "handle", REMOTE])]);
         result
-    } else if scenario == "resume-settled-adoption" {
-        let mut resuming = std::pin::pin!(launch());
-        assert!(futures::poll!(resuming.as_mut()).is_pending());
-        assert_eq!(*effects.borrow(), [json!(["adopt", CHAT])]);
-        resuming.await
     } else {
         launch().await
     };
@@ -1577,7 +1559,6 @@ async fn trace(scenario: &str) -> Value {
                 },
             ))
         };
-        // Each notification returns to the link callback normally.
         announce();
         announce();
         for _ in 0..3 {
@@ -2015,18 +1996,6 @@ async fn tracks_only_live_core_owned_execution_handles() {
 }
 
 #[tokio::test]
-async fn yields_after_settled_adoption_before_eager_start_or_resume_prepares_the_prompt() {
-    LocalSet::new()
-        .run_until(async {
-            for scenario in ["resume-settled-adoption", "settled-adoption-direct"] {
-                let result = trace(scenario).await;
-                assert!(result["error"].is_null(), "{scenario}: {result}");
-            }
-        })
-        .await;
-}
-
-#[tokio::test]
 async fn aborts_the_eventual_handle_when_interruption_wins_during_launch() {
     let result = LocalSet::new()
         .run_until(async {
@@ -2111,20 +2080,6 @@ async fn keeps_a_lazy_literal_startup_override_turn_local_while_later_input_uses
         .map(|row| row[2].as_str().unwrap())
         .collect::<Vec<_>>();
     assert_eq!(modes, ["shell-mode", "saved"]);
-    let literal_sources = result["effects"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|row| row[0] == "literal-source")
-        .cloned()
-        .collect::<Vec<_>>();
-    assert_eq!(
-        literal_sources,
-        [
-            json!(["literal-source", true, r#""synthetic prompt \ud800""#]),
-            json!(["literal-source", false, null]),
-        ]
-    );
     assert!(
         !operations(&result)
             .iter()
@@ -2373,7 +2328,6 @@ async fn does_not_begin_or_track_a_run_after_stop_during_preparatory_adoption() 
         .run_until(trace("seed-stop-during-adoption"))
         .await;
     assert_eq!(result["error"]["message"], "Synthetic stop");
-    // Launch checks admission as soon as the adopted writer is pinned.
     assert_eq!(operations(&result), ["adopt"]);
     assert_eq!(result["rows"], json!([]));
     assert_eq!(result["tracked"], false);

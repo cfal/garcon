@@ -1,10 +1,3 @@
-// Scripted stand-in for the model behind the real Claude Code CLI. The CLI speaks the Anthropic
-// Messages API to ANTHROPIC_BASE_URL, so pointing that here keeps CLI behavior real -- process
-// lifecycle, local tool execution, JSONL transcript persistence -- while the model's choices
-// become deterministic test script. Parsing is deliberately lenient: the CLI's request shape is
-// its own business, and the scripted turn queue is the correctness mechanism. This is distinct
-// from FakeAnthropicServer, whose strict protocol checks belong to the direct Anthropic agent.
-
 export type ClaudeScriptedBlock =
   | { readonly kind: 'text'; readonly text: string }
   | {
@@ -214,7 +207,6 @@ function sseResponse(events: SseEvent[], { holdEndUntil, holdBlock }: ClaudeStre
         if (holdBlock && event.event === 'content_block_start' && event.data.index === holdBlock.index) {
           await holdBlock.until;
         }
-        // Claude publishes closed content blocks before the final usage and stop events.
         if (holdEndUntil && event.event === 'message_delta') await holdEndUntil;
         if (cancelled) return;
         controller.enqueue(encoder.encode(
@@ -274,8 +266,6 @@ export class FakeClaudeModel {
     this.#turns.push({ kind: 'turn', turn, inputTokens, ...holds });
   }
 
-  // Holds the response before its first SSE event. The CLI enforces request timeouts, so
-  // callers release the turn promptly.
   scriptHeldTurn(turn: ClaudeScriptedTurn): HeldClaudeTurn {
     let resolveRequested!: (request: RecordedClaudeModelRequest) => void;
     const requested = new Promise<RecordedClaudeModelRequest>((resolve) => {
@@ -317,8 +307,6 @@ export class FakeClaudeModel {
     return this.#requests.slice(index);
   }
 
-  // Non-messages traffic the CLI generated, kept for inspection rather than failure: telemetry
-  // and auxiliary endpoints are the CLI's business, not the conversation contract.
   otherRequests(): readonly string[] {
     return this.#otherRequests.slice();
   }
@@ -354,7 +342,6 @@ export class FakeClaudeModel {
 
   async #handleRequest(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    // get_context_usage performs token-count probes outside the scripted generation queue.
     if (request.method === 'POST' && url.pathname === '/v1/messages/count_tokens') {
       this.#otherRequests.push(`${request.method} ${url.pathname}`);
       return Response.json({ input_tokens: 100 });
@@ -376,7 +363,6 @@ export class FakeClaudeModel {
       this.#issues.push('Messages request body was not an object');
       return sseResponse(errorEvents('invalid request body'));
     }
-    // Custom model IDs can use a non-streaming, one-token completion to measure input usage.
     if (body.max_tokens === 1 && body.stream !== true) {
       this.#otherRequests.push('POST /v1/messages (token count)');
       return Response.json({

@@ -1,7 +1,7 @@
 use std::{ffi::OsStr, io, process::Stdio, sync::LazyLock, time::Duration};
 
 use garcon_js::js::trim;
-use regress::Regex;
+use regex::Regex;
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
@@ -16,14 +16,16 @@ use crate::spawn_failure::spawn_failure_in_async;
 const KILL_GRACE: Duration = Duration::from_secs(1);
 const MAX_PARTIAL_LINE_CHARS: usize = 4_096;
 
-static REDRAW: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: The fixed redraw expression is valid.
-    Regex::new(r"\x1b\[(?:0*1?G|999D)").expect("redraw pattern")
-});
+static REDRAW: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\x1b\[(?:0*1?G|999D)").expect("redraw pattern"));
 
 static VT_CONTROL: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: The fixed Node stripVTControlCharacters expression is valid.
-    Regex::new(r"[\u001B\u009B][[\]()#;?]*(?:(?:(?:(?:;[-a-zA-Z\d\/#&.:=?%@~_]+)*|[a-zA-Z\d]+(?:;[-a-zA-Z\d\/#&.:=?%@~_]*)*)?(?:\u0007|\u001B\\))|(?:(?:\d{1,4}(?:;\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]))").expect("VT control pattern")
+    Regex::new(concat!(
+        r"[\x1B\x{9B}][\[\]()#;?]*(?:(?:(?:(?:;[-a-zA-Z0-9/#&.:=?%@~_]+)*",
+        r"|[a-zA-Z0-9]+(?:;[-a-zA-Z0-9/#&.:=?%@~_]*)*)?(?:\x07|\x1B\\))",
+        r"|(?:(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-PR-TZcf-nq-uy=><~]))",
+    ))
+    .expect("VT control pattern")
 });
 
 pub struct BoundedCommandOptions<'a> {
@@ -170,7 +172,6 @@ async fn collect(
     let mut buffer = [0; 8192];
     loop {
         let count = stream.read(&mut buffer).await;
-        // Yield between ready chunks even during an unconstrained first poll.
         garcon_base::event_loop::microtask_hop().await;
         let count = count?;
         if count == 0 {
@@ -285,6 +286,13 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
+
+    #[test]
+    fn strips_control_sequences_with_ascii_digit_parameters_only() {
+        assert_eq!(output_lines("a\x1b[31mb\x1b[0m c\x1b]0;t\x07"), ["ab c"]);
+        assert_eq!(output_lines("\x1b[\u{663}m"), ["\x1b[\u{663}m"]);
+        assert_eq!(output_lines("x\x1b[1Gy"), ["x", "y"]);
+    }
 
     #[tokio::test]
     async fn buffered_output_does_not_drain_in_one_poll() {

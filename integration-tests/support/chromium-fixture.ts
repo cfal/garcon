@@ -28,7 +28,6 @@ export interface ChromiumFixture {
   context: BrowserContext;
   page: Page;
   browserErrors: string[];
-  // Chromium reports a failed resource load without its URL, so failures are listed with it.
   readonly failedResponses: readonly string[];
   assertNoBrowserErrors(): void;
   watchBrowserErrors(context: BrowserContext): void;
@@ -38,11 +37,7 @@ export interface ChromiumFixture {
 
 export interface ChromiumFixtureOptions extends IntegrationFixtureOptions {
   classicScrollbars?: boolean;
-  // Existing workflows use Source; null exercises the application's default.
   composerInputMode?: 'source' | 'formatted' | null;
-  // Playwright request interception can miss requests from pages the app's service worker
-  // controls, and the worker claims open pages at an arbitrary point after load, so only
-  // tests that exercise the worker allow it.
   serviceWorkers?: 'allow' | 'block';
 }
 

@@ -112,7 +112,6 @@ describe.skipIf(process.platform !== 'linux' || !native)('scripted OpenCode pend
               content: { raw: expect.stringContaining(denied ? 'The user dismissed this question' : `"${prompt}"="Continue"`) },
             });
           }
-          // OpenCode stops sampling after a rejected question, but still settles the other tools.
           expect(environment.model.requests()).toHaveLength(1);
           environment.model.scriptTurn([chatCompletionsText(reply)]);
           const nextCursor = client.markEvents();

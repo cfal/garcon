@@ -20,7 +20,6 @@ export interface ConversationFeedRenderModelReconciliation {
 }
 
 function canAppendWithoutRevision(row: ChatDisplayRow): boolean {
-	// Commands can revise earlier output; local notices depend on the final durable row.
 	return row.kind === 'message'
 		&& row.message.type !== 'command-output'
 		&& row.message.type !== 'command-result'

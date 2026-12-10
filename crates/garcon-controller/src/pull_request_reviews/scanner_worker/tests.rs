@@ -1,6 +1,3 @@
-//! Tests for repository scans: deferred reads, scan slots, coalescing, and
-//! panics.
-
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -17,7 +14,6 @@ use garcon_contract::{
         PullRequestReviewTrigger,
     },
 };
-use garcon_interface::resources::ExecutorResult;
 use garcon_js::{
     Clock, Number,
     clock::{ManualClock, to_iso_string},
@@ -191,7 +187,9 @@ impl Fixture {
 
     async fn read<T: Send + 'static>(
         &self,
-        job: impl FnOnce(&PullRequestReviewStore) -> ExecutorResult<T> + Send + 'static,
+        job: impl FnOnce(&PullRequestReviewStore) -> garcon_stores::error::StoreResult<T>
+        + Send
+        + 'static,
     ) -> T {
         self.store
             .db()
@@ -206,7 +204,9 @@ impl Fixture {
 
     async fn write<T: Send + 'static>(
         &self,
-        job: impl FnOnce(&PullRequestReviewStore) -> ExecutorResult<T> + Send + 'static,
+        job: impl FnOnce(&PullRequestReviewStore) -> garcon_stores::error::StoreResult<T>
+        + Send
+        + 'static,
     ) -> T {
         self.store
             .db()
@@ -652,7 +652,6 @@ fn scanner_with_clock(
 
 #[tokio::test]
 async fn a_clock_panic_while_dispatching_does_not_claim_a_scan_slot() {
-    /// Panics on the given call, counting from one.
     struct CountdownClock(Rc<ManualClock>, Cell<u32>);
     impl Clock for CountdownClock {
         fn now_ms(&self) -> i64 {
@@ -678,7 +677,6 @@ async fn a_clock_panic_while_dispatching_does_not_claim_a_scan_slot() {
                 Box::pin(async { scoped(list(vec![scan_pull(HEAD)])) })
             })
         };
-        // The first read is the pass's time and the second the repository's attempt time.
         let clock = Rc::new(CountdownClock(fixture.clock.clone(), Cell::new(2)));
         let invoked = clock.clone();
         let scanning = scanner_with_clock(&fixture, read, clock);
@@ -757,7 +755,7 @@ async fn a_panicked_tick_keeps_the_timer_dispatching_due_scans() {
         let clock = Rc::new(FaultClock(fixture.clock.clone(), Cell::new(0)));
         let scanning = scanner_with_clock(&fixture, read, clock.clone());
         scanning.start();
-        until(|| reads.get() == 1 && scanning.state.borrow().scanning.is_empty()).await;
+        until(|| reads.get() == 1 && scanning.is_idle_for_test()).await;
         assert_eq!(reads.get(), 1);
 
         fixture.clock.advance(SCAN_INTERVAL_MS);
@@ -765,7 +763,7 @@ async fn a_panicked_tick_keeps_the_timer_dispatching_due_scans() {
             let calls = clock.1.get();
             let _fault = test_fault::arm_once(FAULT);
             advance_time(TICK).await;
-            until(|| clock.1.get() > calls && !scanning.dispatching.get()).await;
+            until(|| clock.1.get() > calls && scanning.is_idle_for_test()).await;
         }
         assert_eq!(reads.get(), 1);
         advance_time(TICK).await;

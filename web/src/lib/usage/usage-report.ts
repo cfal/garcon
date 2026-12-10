@@ -41,7 +41,6 @@ export interface UsageModelTotals extends UsageTotals {
 	readonly model: string;
 	readonly costShare: number;
 	readonly tokenShare: number;
-	// Aligned with UsageReport.days.
 	readonly daily: readonly UsageDayPoint[];
 }
 
@@ -61,9 +60,7 @@ export interface UsageIssue {
 export interface UsageReport {
 	readonly days: readonly string[];
 	readonly totals: UsageTotals & { readonly sessions: number };
-	// Agents with usage in the window, by cost and then tokens.
 	readonly agents: readonly UsageAgentTotals[];
-	// By cost and then tokens.
 	readonly models: readonly UsageModelTotals[];
 	readonly daily: readonly UsageDayTotals[];
 	readonly issues: readonly UsageIssue[];
@@ -140,7 +137,6 @@ function byCostThenTokens<T extends UsageTotals>(left: T, right: T): number {
 	return right.costUsd - left.costUsd || right.totalTokens - left.totalTokens;
 }
 
-/** Merges per-agent day-by-model buckets into the totals the Usage surface renders. */
 export function buildUsageReport(summary: UsageSummary): UsageReport {
 	const days = enumerateUsageDays(summary.sinceDay, summary.untilDay);
 	const dayIndex = new Map(days.map((day, index) => [day, index]));
@@ -247,18 +243,15 @@ export function sortModels(
 	);
 }
 
-/** Cost is unknown, not zero, when no record had a known price. */
 export function isCostUnknown(totals: Pick<UsageTotals, 'records' | 'unpricedRecords'>): boolean {
 	return totals.records > 0 && totals.unpricedRecords >= totals.records;
 }
 
-/** Cache writes count as misses: the prompt was fully processed before it was cached. */
 export function cacheHitRate(tokens: UsageTokenTotals): number | null {
 	const input = tokens.uncachedInputTokens + tokens.cachedInputTokens + tokens.cacheWriteTokens;
 	return input === 0 ? null : tokens.cachedInputTokens / input;
 }
 
-/** Effective USD per million priced tokens, or null when none were priced. */
 export function costPerMillionTokens(totals: UsageTotals): number | null {
 	const pricedTokens = totals.totalTokens - totals.unpricedTokens;
 	return pricedTokens <= 0 || isCostUnknown(totals)

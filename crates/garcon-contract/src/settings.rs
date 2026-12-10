@@ -1,6 +1,3 @@
-//! App settings: UI, generation, notification, path, and feature settings,
-//! their effective values, and patches, shared with `contract/settings.ts`.
-
 use garcon_js::{OptionalNullable, trim, utf16};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -91,7 +88,7 @@ pub struct CommitMessageUiSettings {
     pub use_common_dir_prefix: Option<bool>,
 }
 
-pub type PromptRefinementUiSettings = PromptGenerationUiSettings;
+pub(crate) type PromptRefinementUiSettings = PromptGenerationUiSettings;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -266,7 +263,6 @@ pub struct EffectiveGenerationSettingsResponse<P = RemoteUiEffectiveSettings> {
     pub effective: P,
 }
 
-// The wire projection retains the selector's provenance and extensions.
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EffectiveGenerationProjection {
@@ -309,19 +305,6 @@ pub struct ExecutorProjectPreferencesPatch {
     pub default_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pinned_paths: Option<Vec<String>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RemotePathSettingsPatch {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pinned_project_paths: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub browse_start_path: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub recent_project_paths: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub by_executor: Option<IndexMap<ExecutorId, ExecutorProjectPreferencesPatch>>,
 }
 
 pub fn parse_executor_project_preferences_patch(
@@ -390,18 +373,6 @@ pub const AGENT_COMMAND_SETTING_KEYS: [&str; 7] = [
     "schedule",
     "tickets",
 ];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum AgentCommandSettingKey {
-    Enabled,
-    ChatIdDiscovery,
-    SendMessage,
-    StartAgent,
-    ResumeAgent,
-    Schedule,
-    Tickets,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -488,31 +459,6 @@ pub struct RemoteSettingsSnapshot {
     pub telegram: RemoteTelegramStatus,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RemoteFeatureSettingsPatch {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub transcript_search: Option<TranscriptSearchFeatureSettingsPatch>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub agent_commands: Option<IndexMap<AgentCommandSettingKey, bool>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct TranscriptSearchFeatureSettingsPatch {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub enabled: Option<bool>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct UpdateRemoteSettingsInput {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub features: Option<RemoteFeatureSettingsPatch>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ui: Option<RemoteUiSettings>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub paths: Option<RemotePathSettingsPatch>,
-}
-
 fn field<'a>(object: &'a Map<String, Value>, key: &str) -> &'a Value {
     object.get(key).unwrap_or(&Value::Null)
 }
@@ -582,7 +528,6 @@ pub fn generation_selection_executor_error(value: &Value) -> Option<&'static str
 fn normalize_generation_selection(raw: &Map<String, Value>) -> GenerationSelectionUiSettings {
     GenerationSelectionUiSettings {
         executor_id: optional_nullable(raw.get("executorId"), |value| {
-            // An invalid explicit target stays unavailable instead of becoming Local.
             (!value.is_null()).then(|| value.as_str().unwrap_or("").to_owned())
         }),
         agent_id: agent_id(field(raw, "agentId")),
@@ -1038,7 +983,6 @@ pub fn normalize_remote_settings_snapshot(
     let version = non_negative_int(field(raw, "version"));
     let features = normalize_remote_feature_settings(field(raw, "features"));
     let ui = normalize_remote_ui_settings(field(raw, "ui"));
-    // Invalid effective targets throw even if another field makes the snapshot incomplete.
     let ui_effective = normalize_remote_ui_effective_settings(field(raw, "uiEffective"))?;
     let paths = normalize_remote_path_settings(field(raw, "paths"));
     let pinned_chat_ids = string_array(field(raw, "pinnedChatIds"));

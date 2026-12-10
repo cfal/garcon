@@ -24,12 +24,14 @@ use super::records::{
     StoredCommentRow, collection_revision, decode_comment, decode_ticket,
     require_collection_revision, require_ticket, status_name,
 };
+use crate::error::StoreError;
 
-fn oversized() -> Box<dyn std::error::Error> {
+fn oversized() -> StoreError {
     ticket_error(
         ErrorCode::TICKET_RESULT_TOO_LARGE,
         "Ticket content exceeds the response limit. Request less content or use another transport.",
     )
+    .into()
 }
 
 #[derive(Clone, Copy)]

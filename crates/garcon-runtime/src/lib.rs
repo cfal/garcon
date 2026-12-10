@@ -1,5 +1,3 @@
-//! Executor-local runtime services shared by Local and remote workers.
-
 use std::ffi::OsString;
 use std::rc::Rc;
 

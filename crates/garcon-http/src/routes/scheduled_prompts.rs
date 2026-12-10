@@ -1,11 +1,6 @@
-//! Scheduled prompt routes.
-
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{
-    http_body::MalformedJsonError,
-    http_error::{json_error, status_code},
-};
+use garcon_base::http_error::{json_error, status_code};
 use garcon_contract::{
     scheduled_prompt_render::{
         RenderScheduledPromptResponse, parse_render_scheduled_prompt_request,
@@ -22,7 +17,7 @@ use garcon_execution::scheduled_prompts::scheduler::{
 };
 use garcon_js::{
     Clock, is_safe_integer,
-    json::{as_number, is_truthy, parse_with_unpaired_surrogate_sources},
+    json::{as_number, is_truthy},
     trim,
 };
 use garcon_stores::scheduled_prompts::store::ScheduledPromptDomainError;
@@ -33,7 +28,7 @@ use crate::{
     compose_routes::RouteMap,
     http_route::route_error,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body, read_json_body_with, unknown_error_response},
+    json_route::{json_response, read_json_body, unknown_error_response},
 };
 
 const VALIDATION_FAILED: &str = "SCHEDULED_PROMPT_VALIDATION_FAILED";
@@ -121,37 +116,6 @@ enum ScheduledPromptRoute {
     ScheduleIn,
 }
 
-fn parse_schedule_edit_body(text: &str) -> Result<(Value, Option<String>), MalformedJsonError> {
-    if text.is_empty() {
-        return Ok((Value::Object(Default::default()), None));
-    }
-    let (mut body, [name, title, prompt]) = parse_with_unpaired_surrogate_sources(
-        text,
-        [
-            &["scheduledPrompt", "name"],
-            &["scheduledPrompt", "target", "chatTitleTemplate"],
-            &["scheduledPrompt", "prompt"],
-        ],
-    )
-    .map_err(|_| MalformedJsonError)?;
-    if name.is_some() {
-        body["scheduledPrompt"]["name"] = Value::Bool(false);
-    }
-    if title.is_some() {
-        body["scheduledPrompt"]["target"]["chatTitleTemplate"] = Value::Bool(false);
-    }
-    Ok((body, prompt.map(str::to_owned)))
-}
-
-fn parse_schedule_in_body(text: &str) -> Result<(Value, Option<String>), MalformedJsonError> {
-    if text.is_empty() {
-        return Ok((Value::Object(Default::default()), None));
-    }
-    let (body, [prompt]) = parse_with_unpaired_surrogate_sources(text, [&["prompt"]])
-        .map_err(|_| MalformedJsonError)?;
-    Ok((body, prompt.map(str::to_owned)))
-}
-
 pub fn create_scheduled_prompt_routes(
     scheduled_prompts: &Rc<ScheduledPromptScheduler>,
 ) -> RouteMap<Route> {
@@ -199,20 +163,11 @@ pub fn create_scheduled_prompt_routes(
         let route = Route::new(Default::default(), move |request, _, _| {
             let scheduler = Rc::clone(&scheduler);
             async move {
-                let (body, raw_prompt) = match action {
-                    ScheduledPromptRoute::Create | ScheduledPromptRoute::Update => {
-                        read_json_body_with(request, parse_schedule_edit_body).await?
-                    }
-                    ScheduledPromptRoute::ScheduleIn => {
-                        read_json_body_with(request, parse_schedule_in_body).await?
-                    }
-                    _ => (read_json_body(request).await?, None),
-                };
-                // The original lets an admitted write settle after a client disconnects.
+                let body = read_json_body(request).await?;
                 let writing = Rc::clone(&scheduler);
                 scheduler
                     .spawn_tracked(async move {
-                        mutate(&writing, action, &body, raw_prompt)
+                        mutate(&writing, action, &body)
                             .await
                             .or_else(|error| scheduled_prompt_error(error.as_ref()))
                     })
@@ -229,7 +184,6 @@ async fn mutate(
     scheduler: &Rc<ScheduledPromptScheduler>,
     action: ScheduledPromptRoute,
     body: &Value,
-    raw_prompt: Option<String>,
 ) -> RouteResult {
     let revision = expected_revision(&body["expectedRevision"]);
     let id = body["id"].as_str().map(trim).filter(|id| !id.is_empty());
@@ -239,30 +193,20 @@ async fn mutate(
             let Some(revision) = revision.filter(|_| is_truthy(definition)) else {
                 return validation_failed("expectedRevision and scheduledPrompt are required");
             };
-            return created(
-                scheduler
-                    .create_with_raw_prompt(revision, definition, raw_prompt)
-                    .await?,
-            );
+            return created(scheduler.create(revision, definition).await?);
         }
         ScheduledPromptRoute::ScheduleIn => {
             if !body.is_object() && !body.is_array() {
                 return validation_failed("chatId, duration, and prompt are required");
             }
-            return created(
-                scheduler
-                    .schedule_in_with_raw_prompt(body, None, raw_prompt)
-                    .await?,
-            );
+            return created(scheduler.schedule_in(body, None).await?);
         }
         ScheduledPromptRoute::Update => {
             let (Some(revision), Some(id)) = (revision.filter(|_| is_truthy(definition)), id)
             else {
                 return validation_failed("expectedRevision, id, and scheduledPrompt are required");
             };
-            scheduler
-                .update_with_raw_prompt(id, revision, definition, raw_prompt)
-                .await?
+            scheduler.update(id, revision, definition).await?
         }
         ScheduledPromptRoute::Enable => {
             let (Some(expected_revision), Some(id), Some(enabled)) =
@@ -341,7 +285,6 @@ mod tests {
         project_resolution::{ProjectResolution, ProjectUnavailableReason},
         scheduled_prompts::{
             NewChatScheduledPromptTarget, ScheduledPrompt, ScheduledPromptExecutionSelection,
-            ScheduledPromptTarget,
         },
     };
     use garcon_execution::scheduled_prompts::{
@@ -384,7 +327,6 @@ mod tests {
             ManualClock::new(date_parse("2030-01-02T01:00:00.000Z").unwrap()),
             Cell::new(0),
         );
-        // The render routes take a clock and no scheduler, so no schedule can run here.
         let response = render_prompt(
             &json!({
                 "chatId":"1000000000000001",
@@ -581,73 +523,6 @@ mod tests {
         })
     }
 
-    #[test]
-    fn schedule_edit_rejects_only_the_ill_formed_name_or_title() {
-        use garcon_contract::scheduled_prompts::normalize_scheduled_prompt_definition_input;
-
-        let edit = |name: &str, title: &str| {
-            let text = format!(
-                r#"{{"scheduledPrompt":{{
-                    "schedule":{{"type":"once","runAtUtc":"{FIRST}"}},
-                    "name":{name},
-                    "target":{{"type":"new-chat","agentId":"synthetic","projectPath":"/synthetic",
-                        "model":"synthetic","apiProviderId":null,"modelEndpointId":null,"modelProtocol":null,
-                        "permissionMode":"default","thinkingMode":"none","agentSettingsById":{{}},
-                        "preambleChoice":{{"mode":"defaults"}},"chatTitleTemplate":{title}}},
-                    "prompt":"Continue the work"
-                }},"unrelated":"\ud800"}}"#,
-            );
-            let (body, raw_prompt) = parse_schedule_edit_body(&text).unwrap();
-            assert!(raw_prompt.is_none());
-            normalize_scheduled_prompt_definition_input(&body["scheduledPrompt"])
-        };
-        for (name, title) in [
-            (r#""Invalid name \ud800""#, r#""Title""#),
-            (r#""Name""#, r#""Invalid title \udc00""#),
-        ] {
-            assert!(edit(name, title).is_none());
-        }
-        let accepted = edit(
-            r#""overwritten \ud800","name":"Replacement \ufffd""#,
-            r#""Title \ufffd""#,
-        )
-        .unwrap();
-        assert_eq!(accepted.name.as_deref(), Some("Replacement \u{fffd}"));
-        let ScheduledPromptTarget::NewChat(target) = accepted.target else {
-            panic!("expected a new-chat target");
-        };
-        assert_eq!(
-            target.chat_title_template.as_deref(),
-            Some("Title \u{fffd}")
-        );
-    }
-
-    #[test]
-    fn scheduled_surrogate_source_is_retained_only_for_the_effective_prompt() {
-        let (body, raw) = parse_schedule_edit_body(
-            r#"{"scheduledPrompt":{"prompt":"before","pr\u006fmpt":"after \ud800"}}"#,
-        )
-        .unwrap();
-        assert_eq!(body["scheduledPrompt"]["prompt"], "after \u{fffd}");
-        assert_eq!(raw.as_deref(), Some(r#""after \ud800""#));
-        assert_eq!(
-            parse_schedule_in_body(r#"{"prompt":"after \ud800"}"#)
-                .unwrap()
-                .1
-                .as_deref(),
-            raw.as_deref()
-        );
-        assert!(
-            parse_schedule_edit_body(
-                r#"{"scheduledPrompt":{"prompt":"\ufffd"},"ignored":"\ud800"}"#
-            )
-            .unwrap()
-            .1
-            .is_none()
-        );
-    }
-
-    // Sends a request the way the listener hands one to a route.
     async fn call(
         routes: &RouteMap<Route>,
         method: Method,
@@ -927,7 +802,6 @@ mod tests {
         }
     }
 
-    // Builds a request the way the listener hands one to the route.
     fn create_request(
         routes: &RouteMap<Route>,
         body: &Value,
@@ -986,7 +860,6 @@ mod tests {
                         });
                     scheduler.start(clock.now_ms()).await.unwrap();
                     let routes = create_scheduled_prompt_routes(&scheduler);
-                    // The create is admitted, then parks inside its project inspection.
                     let writing = tokio::task::spawn_local(create_request(
                         &routes,
                         &json!({

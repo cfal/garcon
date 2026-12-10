@@ -198,7 +198,6 @@ export class LightpandaProcess {
           if (typeof version.webSocketDebuggerUrl === 'string') return version.webSocketDebuggerUrl;
         }
       } catch {
-        // Retries until the already-bounded startup deadline expires.
       }
       await new Promise<void>((resolve) => setTimeout(resolve, 20));
     }

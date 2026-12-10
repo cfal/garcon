@@ -1,7 +1,3 @@
-// Discriminated union of all chat message types. Shared between server
-// and frontend -- the server converts provider-specific formats into
-// these shapes, and the frontend renders them directly.
-
 import { isRecord } from './json.js';
 import { ToolResultMessage } from './tool-result-message.js';
 import { parseToolScheduleRequest, type ToolScheduleRequest } from './tool-schedule.js';
@@ -47,7 +43,6 @@ export type { CursorPlanPhase, CursorPlanTodo, CursorPlanTodoStatus, PlanStep, T
 
 export { CHAT_STOP_OUTCOMES, isAbortAcknowledged, isStopSatisfied } from './chat-stop.js';
 export type { ChatStopIntent, ChatStopOutcome } from './chat-stop.js';
-// `reconnecting` is a running turn whose remote executor link dropped and may resume.
 export const CHAT_PROCESSING_PHASES = ['running', 'stopping', 'reconnecting'] as const;
 export type ChatProcessingPhase = typeof CHAT_PROCESSING_PHASES[number];
 
@@ -80,7 +75,6 @@ export class CommandOutputMessage {
     public channel: 'stdout' | 'stderr',
     public format: 'plain' | 'markdown',
     public content: string,
-    // Null in public share snapshots, which do not disclose where the command ran.
     public context: CommandOutputContext | null,
     public offset = 0,
   ) {}
@@ -435,7 +429,6 @@ export class EnterPlanModeToolUseMessage {
   ) {}
 }
 
-// Antigravity reports its own planning activity; these calls do not request a Garcon mode change.
 export class AntigravityEnterPlanModeToolUseMessage {
   readonly type = 'antigravity-enter-plan-mode-tool-use' as const;
   constructor(public timestamp: string, public toolId: string, public reason: string) {}
@@ -705,7 +698,6 @@ export class PermissionRequestMessage {
     public timestamp: string,
     public permissionOccurrenceId: string,
     public requestedTool: ToolUseChatMessage,
-    // The provider's own explanation of why the tool call needs approval.
     public reason?: string,
   ) {}
 }
@@ -737,13 +729,8 @@ export class PermissionExpiredMessage {
   ) {}
 }
 
-// What initiated a context compaction: an explicit `/compact` command or an
-// automatic compaction triggered when the context window filled up.
 export type CompactionTrigger = 'manual' | 'auto';
 
-// Marks a context-compaction boundary in the conversation. The agent replaced
-// the earlier history with `summary` to free up context. Token counts, when the
-// provider reports them, describe the window before and after compaction.
 export class CompactionMessage {
   readonly type = 'compaction' as const;
   constructor(
@@ -755,11 +742,6 @@ export class CompactionMessage {
   ) {}
 }
 
-// Marks a cross-agent continuation boundary in the conversation. Messages
-// before this point were produced by `fromAgentId`; the chat continues under
-// `toAgentId` with a fresh seeded session. Earlier context is carried as
-// history rather than a live native session. Generic across agents: identifies
-// both sides by agent id and model.
 export class AgentSwitchMessage {
   readonly type = 'agent-switch' as const;
   constructor(
@@ -773,7 +755,6 @@ export class AgentSwitchMessage {
   ) {}
 }
 
-// Union of all explicit tool-use message classes.
 export type ToolUseChatMessage =
   | PiToolSearchToolUseMessage
   | ClaudeToolSearchToolUseMessage
@@ -1169,15 +1150,12 @@ const TOOL_USE_MESSAGE_TYPES = new Set<ToolUseMessageType>(
 );
 
 function parseToolUseMessage(data: Record<string, unknown>): ToolUseChatMessage | null {
-  // Stored Cursor questions predate the shared question contract.
   const type = data.type === 'cursor-ask-question-tool-use' ? 'ask-user-question-tool-use' : data.type;
   if (typeof type !== 'string' || !TOOL_USE_MESSAGE_TYPES.has(type as ToolUseMessageType)) return null;
   const parser = TOOL_USE_MESSAGE_PARSERS[type as ToolUseMessageType];
   return parser(data);
 }
 
-// Runtime guard for tool-use messages. The parser table is the source of
-// truth so parser support and guard behavior cannot drift.
 export function isToolUseMessage(message: ChatMessage): message is ToolUseChatMessage {
   return TOOL_USE_MESSAGE_TYPES.has(message.type as ToolUseMessageType);
 }
@@ -1193,8 +1171,6 @@ function parseDurableCliRow(data: Record<string, unknown>): CliRowMessage {
   );
 }
 
-// Constructs a typed ChatMessage class instance from raw data.
-// Returns null for unrecognized message types.
 export function parseChatMessage(data: unknown): ChatMessage | null {
   if (!isRecord(data)) return null;
   const toolUseMessage = parseToolUseMessage(data);
@@ -1309,8 +1285,6 @@ export function parseChatMessage(data: unknown): ChatMessage | null {
   }
 }
 
-// Parses an array of raw message objects into typed ChatMessage instances.
-// Silently drops entries with unrecognized types.
 export function parseChatMessages(data: unknown): ChatMessage[] {
   if (!Array.isArray(data)) return [];
   const result: ChatMessage[] = [];

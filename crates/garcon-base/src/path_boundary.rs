@@ -1,6 +1,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::errors::{DiagnosticError, ErrorMetadata, io_error_metadata};
 use garcon_js::path::native;
 use tokio::fs;
 
@@ -231,5 +232,20 @@ mod tests {
                 .unwrap(),
             format!(r"{root}/missing\file")
         );
+    }
+}
+
+impl DiagnosticError for ProjectBoundaryError {
+    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+        ErrorMetadata::named("ProjectBoundaryError")
+    }
+}
+
+impl DiagnosticError for ProjectPathError {
+    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+        match self {
+            Self::Io(error) => io_error_metadata(error),
+            Self::Boundary(error) => error.diagnostic_metadata(),
+        }
     }
 }

@@ -1,6 +1,3 @@
-//! Tests transcript entry categories, mirroring
-//! `contract/__tests__/transcript-entry-categories.test.js`.
-
 use garcon_contract::chat_types::parse_chat_message;
 use garcon_contract::transcript_entry_categories::{
     TranscriptEntryCategory::{Conversation, Optional},
@@ -28,6 +25,12 @@ fn classifies_the_conversation_spine_and_every_optional_category() {
             json!({"type": "transcript-notice", "content": "quarantined", "detail": {
                 "type": "carryover-migration-quarantine", "artifactId": "artifact-1",
                 "errorCode": "INVALID_ARTIFACT",
+            }}),
+            Conversation,
+        ),
+        (
+            json!({"type": "transcript-notice", "content": "not imported", "detail": {
+                "type": "history-not-imported",
             }}),
             Conversation,
         ),

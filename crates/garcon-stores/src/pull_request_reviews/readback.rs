@@ -10,8 +10,9 @@ use super::{
     errors::review_not_found,
     store::{PullRequestReviewStore, StoredRun},
 };
+use crate::error::StoreResult;
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+type Result<T> = StoreResult<T>;
 
 pub struct SnapshotRows {
     pub revision: u64,

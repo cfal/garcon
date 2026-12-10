@@ -35,7 +35,6 @@ export function githubClient(token) {
       if (optional && response.status === 404) return null;
       return reply(response, `${method} ${path}`);
     },
-    // Uploads by release id: `gh release upload <tag>` may pick the published release while a draft shares its tag.
     async upload(release, name, path) {
       const url = `https://uploads.github.com/repos/${repository}/releases/${release.id}/assets?name=${encodeURIComponent(name)}`;
       return reply(await fetch(url, {
@@ -87,7 +86,6 @@ async function inspectCanary(github, commit) {
     if (canaryArchives(previous)[0] === canaryArchives(commit)[0]) {
       refusal = 'Canary short hash collides with the current tag';
     } else {
-      // Only a descendant may replace the canary, so a late rerun of an older build cannot move it backwards.
       const { status } = await github.request(`compare/${previous}...${commit}`);
       if (status !== 'ahead') refusal = `Refusing to move the canary from ${previous} to ${commit}: ${status}`;
     }
@@ -157,9 +155,7 @@ export async function publishCanary(github, { directory, commit, runId, now = ()
   } });
   for (const name of expected) await github.upload(draft, name, join(directory, name));
   await verifyUploads(github, draft, directory, expected);
-  // The window without a published canary runs from this deletion to the publication below.
   if (published) await github.request(`releases/${published.id}`, { method: 'DELETE' });
-  // The tag moves before publication because publishing ignores target_commitish once the tag exists.
   if (!previous) {
     await github.request('git/refs', { method: 'POST', body: { ref: `refs/tags/${tag}`, sha: commit } });
   } else if (previous !== commit) {

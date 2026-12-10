@@ -1,6 +1,6 @@
 {
   "name": "shell-handoff-surrogate",
-  "description": "An idle Shell chat cannot continue with an unpaired surrogate, but a genuine replacement character runs and reaches the project unchanged.",
+  "description": "A continuation whose command holds a lone surrogate is refused before admission, but a genuine replacement character runs and reaches the project unchanged.",
   "server": {
     "files": {
       "workspace/workspace-version.json": "{\"version\":10}",
@@ -13,7 +13,6 @@
     {"name":"release-source","http":{"method":"POST","path":"/api/v1/files/directories?path={{projectDir}}","json":{"name":"release-shell-seed"}}},
     {"name":"source-settled","http":{"method":"GET","path":"/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{seed-source.body.turnId}}","waitForTurnReceipt":true}},
     {"name":"refuse-handoff","http":{"method":"POST","path":"/api/v1/chats/handoff-run","headers":{"Content-Type":"application/json"},"body":"{\"sourceChatId\":\"1000000000000001\",\"chatId\":\"1000000000000002\",\"clientRequestId\":\"shell-refuse-handoff\",\"clientMessageId\":\"shell-refuse-input\",\"command\":\": > handoff-must-not-run; # \\ud800\"}"}},
-    {"name":"refused-settled","http":{"method":"GET","path":"/api/v1/chats/turn-receipt?chatId=1000000000000002&turnId={{refuse-handoff.body.turnId}}","waitForTurnReceipt":true}},
     {"name":"no-refused-effect","http":{"method":"GET","path":"/api/v1/files/revision?projectPath={{projectDir}}&path=handoff-must-not-run"}},
     {"name":"refused-details","http":{"method":"GET","path":"/api/v1/chats/details?chatId=1000000000000002"}},
     {"name":"run-replacement","http":{"method":"POST","path":"/api/v1/chats/handoff-run","json":{"sourceChatId":"1000000000000001","chatId":"1000000000000003","clientRequestId":"shell-replacement-handoff","clientMessageId":"shell-replacement-input","command":"printf '%s' '\ufffd' > handoff-replacement"}}},

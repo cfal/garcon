@@ -46,7 +46,6 @@
 	const projectPath = $derived(file?.projectPath);
 	const filePath = $derived(file?.filePath);
 	let retryVersion = $state(0);
-	// Scalar dependencies keep equivalent resolver results on the same loading attempt.
 	const attempt = $derived({
 		externalSource,
 		executorId,
@@ -62,7 +61,6 @@
 	let element = $state<HTMLSpanElement>();
 	let retryButton = $state<HTMLButtonElement | null>(null);
 	const retryFocusTarget = $derived(element?.closest('a') ?? element);
-	// Authored image links retain their destination instead of nesting another control.
 	const canOpen = $derived(Boolean(file && onOpen && element && !element.closest('a, button')));
 	const imageName = $derived(text || title || filePath || '');
 	const openLabel = $derived(m.image_open({ name: imageName }));
@@ -144,7 +142,6 @@
 			load();
 		}
 		if (typeof IntersectionObserver !== 'undefined') {
-			// Scroll areas enable overflow in sibling mount effects.
 			void tick().then(() => {
 				if (!active) return;
 				stopObserving = observeMarkdownImage(target, (intersecting) => {
@@ -190,7 +187,6 @@
 
 		const focusTarget = target;
 		const current = attempt;
-		// Only explicit retries need a focus stop; ordinary image clicks must not expand messages.
 		const needsTabIndex = !focusTarget.matches('a[href], [tabindex]');
 		if (needsTabIndex) focusTarget.setAttribute('tabindex', '-1');
 		function releaseFocus(): void {
@@ -351,7 +347,6 @@
 		margin: 0;
 	}
 
-	/* Uses the decoded cache dimensions before a remounted blob image has intrinsic size. */
 	img[width][height] {
 		contain: size;
 	}

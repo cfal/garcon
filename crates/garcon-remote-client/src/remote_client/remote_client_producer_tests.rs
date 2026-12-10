@@ -28,6 +28,7 @@ use super::{
     remote_producers::{RemoteProducers, fixture::FixtureConsumer},
     sessions::{RemoteSessionBacking, RemoteSessions},
 };
+use garcon_link::rpc_protocol::RpcMethod;
 
 fn scope(producers: &RemoteProducers, id: &str) -> AgentProducerBinding {
     AgentProducerBinding {
@@ -271,7 +272,7 @@ async fn a_resumed_launch_is_resent_once_only_after_the_reported_replay_position
             let (saw_launch, launched) = oneshot::channel();
             let launch_admitted = RefCell::new(Some(saw_launch));
             old_worker.handle(Rc::new(move |call, signal, _, _| {
-                let launch = (call.method == "execution.start").then(|| launch_admitted.take().unwrap());
+                let launch = (call.method == RpcMethod::ExecutionStart).then(|| launch_admitted.take().unwrap());
                 Box::pin(async move {
                     if let Some(launch) = launch {
                         launch.send(()).unwrap();
@@ -283,7 +284,7 @@ async fn a_resumed_launch_is_resent_once_only_after_the_reported_replay_position
             producers.bind(AgentProducerBindRequest { binding: binding.clone(), chat_id: "1783725900000000".into() }, None).await.unwrap();
             let input = Opaque::from_value(json!({"runId":"run","producerBinding": binding}));
             let mut launch =
-                Box::pin(producers.launch("execution.start", &binding, "run", input, None, None));
+                Box::pin(producers.launch(RpcMethod::ExecutionStart, &binding, "run", input, None));
             assert!(poll!(&mut launch).is_pending());
             tokio::time::timeout(Duration::from_secs(2), launched).await.unwrap().unwrap();
             old.transport.close(None);

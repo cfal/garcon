@@ -1,5 +1,3 @@
-//! Snippet routes.
-
 use std::rc::Rc;
 
 use garcon_base::{
@@ -120,7 +118,6 @@ async fn mutate(snippets: &Rc<SnippetService>, action: Mutation, body: &Value) -
                 Mutation::Create => "expectedRevision and snippet are required",
                 Mutation::Update => "expectedRevision, id, and snippet are required",
                 Mutation::Remove => "expectedRevision and id are required",
-                // INFALLIBLE: expansion returns before reading the revision and ID.
                 Mutation::Expand => unreachable!("expansion does not use revisions"),
             };
             return Ok(route_error(

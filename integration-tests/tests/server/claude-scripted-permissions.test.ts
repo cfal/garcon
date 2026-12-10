@@ -89,7 +89,6 @@ describe('scripted Claude permissions', () => {
         chatId,
         projectPath: fixture.executionDirs.project,
         command: prompt,
-        // AskUserQuestion remains interactive while every other tool bypasses approval.
         permissionMode: 'bypassPermissions',
       }));
       const permission = await fixture.client.waitForTransientPermission(
@@ -432,7 +431,6 @@ describe('scripted Claude permissions', () => {
     const guardedRoot = '.claude-scripted-guarded-removal';
     const ordinary = `printf %s ${output} > ${outputName}`;
     const guarded = `GUARDED_ROOT=${guardedRoot}; mkdir -p "$GUARDED_ROOT/child" && rmdir "\${GUARDED_ROOT:?}"/*`;
-    // Both variables are unset, so even an approved run is `rmdir /`, which always fails.
     const unguarded = 'rmdir $GARCON_SCRIPTED_UNSET_ROOT/$GARCON_SCRIPTED_UNSET_CHILD';
     testEnvironment.model.scriptTurn([claudeText(firstReply)]);
     testEnvironment.model.scriptTurn([claudeToolUse('toolu_bypass_ordinary', 'Bash', { command: ordinary })]);

@@ -49,7 +49,6 @@ impl LiteralPattern {
         Regex::with_flags(&source, "iu").map(Self)
     }
 
-    /// The first match, in UTF-8 byte offsets into `body`.
     pub fn first_span(&self, body: &str) -> Option<Range<usize>> {
         self.0.find(body).map(|matched| matched.range())
     }

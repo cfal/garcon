@@ -146,7 +146,6 @@ pub enum ServerControlDisposition {
     Queued,
 }
 
-// The execution crate depends on chats. Composition adapts its public coordinator here.
 #[async_trait(?Send)]
 pub trait AgentCommandControl {
     async fn deliver_server_control_input(

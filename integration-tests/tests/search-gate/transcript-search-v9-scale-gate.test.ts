@@ -68,8 +68,6 @@ async function loadSidebarSearchStore(): Promise<{
     server: { middlewareMode: true },
   });
   try {
-    // SSR compilation exercises the production deadline and commit control flow.
-    // Browser rune scheduling remains covered by the web Vitest suite.
     const loaded = await server.ssrLoadModule(
       '/src/lib/sidebar/search/sidebar-search-store.svelte.ts',
     ) as Record<string, unknown>;
@@ -155,7 +153,6 @@ test('[TLV5-SEARCH.10-GATE-01] production-shape cold start remains available and
     const buildCpuStart = await cpuSecondsOf(pid);
     const buildStarted = performance.now();
 
-    // First searchable coverage persists through convergence. Held indexer tests exercise partial builds.
     const initial = await fixture.client.waitForSearchStatus(
       ({ chats }) => chats.indexed >= 1,
       'indexed chat coverage',
@@ -167,7 +164,6 @@ test('[TLV5-SEARCH.10-GATE-01] production-shape cold start remains available and
     const first = await fixture.client.timedSearchChats({ query: corpus.markerTerm, limit: 50 });
     expect(first.status).toBe(200);
     expect(first.elapsedMs).toBeLessThan(FIRST_SEARCH_BUDGET_MS);
-    // The first indexed chat can be sparse and have no match for this marker.
     const coverage = first.body.index;
     expect(coverage.indexedChatCount).toBeGreaterThanOrEqual(1);
     expect(coverage.failedChatCount).toBe(0);

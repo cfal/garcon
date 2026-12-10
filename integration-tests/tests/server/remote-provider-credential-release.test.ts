@@ -10,7 +10,6 @@ import { withIntegrationFixture, type IntegrationFixture } from '../../support/i
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 
-// The controller serves without Local here (ADR-030).
 const withoutLocal = { GARCON_LOCAL_EXECUTOR: 'false' };
 for (const executionBackend of remoteBackendsForTrace()) {
   test(`releases an assigned Direct Chat Completions credential without a Local integration (${executionBackend})`, async () => {
@@ -43,7 +42,6 @@ for (const executionBackend of remoteBackendsForTrace()) {
       const titleRequest = fakeProviders.openAi.holdNext({});
       const started = await start(content);
       try {
-        // The server records a request only after checking its configured synthetic Bearer key.
         const [chatRequest, generatedRequest] = await Promise.all([turn.received, titleRequest.received]);
         expect(chatRequest.body.messages).toEqual([{ role: 'user', content }]);
         expect(generatedRequest.body.model).toBe(model);
@@ -170,7 +168,6 @@ async function verifyHandoffContinuation(fixture: IntegrationFixture) {
     expect(continued.turnId).not.toBe(source.turnId);
     const terminal = client.waitForTurnTerminal(chatId, continued.turnId, { afterIndex: cursor });
     try {
-      // Only a request that passed the fake server's synthetic Bearer check can enter this hold.
       const received = await withTimeout(Promise.race([
         held.received,
         terminal.then((event) => {

@@ -1,8 +1,8 @@
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_cli::{
-    catalog_output::format_catalog_query_result,
-    catalog_query::{ListCliCommand, catalog_listing},
-    connection_options::CliConnectionOptions,
+    args::connection_options::CliConnectionOptions,
+    commands::catalog_query::{ListCliCommand, catalog_listing},
+    output::catalog::format_catalog_query_result,
 };
 use garcon_contract::{cli_runtime_paths::RuntimeSelection, start_selection::StartSelectionError};
 use serde_json::{Value, json};

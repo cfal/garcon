@@ -2,7 +2,7 @@ use std::{error::Error, sync::LazyLock, time::Duration};
 
 use garcon_base::errors::error_metadata;
 use indexmap::IndexMap;
-use regress::Regex;
+use regex::Regex;
 use serde_json::{Value, json};
 
 use crate::user_input::CODEX_USER_INPUT_METHOD;
@@ -65,38 +65,37 @@ pub fn humanize_codex_app_server_error(error: &(dyn Error + 'static)) -> String 
     static CLASSIFICATIONS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
         [
             (
-                r"executable not found|spawn.*ENOENT|ENOENT.*(?:spawn|codex)",
+                r"executable not found|spawn(?u:[^\n\r\x{2028}\x{2029}])*enoent|enoent(?u:[^\n\r\x{2028}\x{2029}])*(?:spawn|codex)",
                 CODEX_CLI_NOT_FOUND,
             ),
             (
-                r"authentication|unauthorized|401|api.?key",
+                r"authentication|unauthorized|401|api(?u:[^\n\r\x{2028}\x{2029}])?key",
                 "Codex authentication failed. Run \"codex\" in your terminal to sign in.",
             ),
             (
-                r"rate.?limit|429",
+                r"rate(?u:[^\n\r\x{2028}\x{2029}])?limit|429",
                 "Codex rate limit exceeded. Please wait a moment and try again.",
             ),
             (
-                r"model.*not.?found|invalid.*model|does not exist",
+                r"model(?u:[^\n\r\x{2028}\x{2029}])*not(?u:[^\n\r\x{2028}\x{2029}])?found|invalid(?u:[^\n\r\x{2028}\x{2029}])*model|does not exist",
                 "Codex model not available. Check your model selection or Codex configuration.",
             ),
             (
-                r"ECONNREFUSED|ENOTFOUND|network|timeout|ETIMEDOUT",
+                r"econnrefused|enotfound|network|timeout|etimedout",
                 "Codex could not connect to the API. Check your network connection.",
             ),
         ]
         .into_iter()
-        // INFALLIBLE: The fixed ECMAScript expressions are valid.
         .map(|(pattern, description)| {
             (
-                Regex::with_flags(pattern, "i").expect("Codex error pattern"),
+                Regex::new(&format!("(?i-u:{pattern})")).expect("Codex error pattern"),
                 description,
             )
         })
         .collect()
     });
     for (pattern, description) in CLASSIFICATIONS.iter() {
-        if pattern.find(&raw).is_some() {
+        if pattern.is_match(&raw) {
             return (*description).into();
         }
     }
@@ -104,26 +103,23 @@ pub fn humanize_codex_app_server_error(error: &(dyn Error + 'static)) -> String 
 }
 
 pub fn is_utility_overload(error: &(dyn Error + 'static)) -> bool {
-    static OVERLOADED: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
-        Regex::with_flags("overloaded", "i").expect("Codex overload pattern")
-    });
     error
         .downcast_ref::<CodexAppServerRpcError>()
         .is_some_and(|rpc| rpc.code.0 == -32001.0)
-        || OVERLOADED.find(&error.to_string()).is_some()
+        || error
+            .to_string()
+            .to_ascii_lowercase()
+            .contains("overloaded")
 }
 
 pub fn is_capacity_error(error: Option<&Value>) -> bool {
-    static AT_CAPACITY: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
-        Regex::with_flags("selected model is at capacity", "i").expect("Codex capacity pattern")
-    });
     error.is_some_and(|error| {
         error["codexErrorInfo"] == "serverOverloaded"
-            || error["message"]
-                .as_str()
-                .is_some_and(|message| AT_CAPACITY.find(message).is_some())
+            || error["message"].as_str().is_some_and(|message| {
+                message
+                    .to_ascii_lowercase()
+                    .contains("selected model is at capacity")
+            })
     })
 }
 
@@ -161,4 +157,36 @@ pub fn is_active_session_status(status: RunningStatus) -> bool {
         status,
         RunningStatus::Running | RunningStatus::Interrupting | RunningStatus::Completing
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn classifies_errors_with_ascii_case_folding_on_one_line() {
+        let humanize =
+            |message: &str| humanize_codex_app_server_error(&io::Error::other(message.to_owned()));
+        assert_eq!(humanize("spawn codex ENOENT"), CODEX_CLI_NOT_FOUND);
+        assert!(humanize("Invalid API-KEY").starts_with("Codex authentication failed"));
+        assert_eq!(
+            humanize("spawn\u{2028}enoent"),
+            "Codex error: spawn\u{2028}enoent"
+        );
+        assert_eq!(
+            humanize("unauthor\u{131}zed"),
+            "Codex error: unauthor\u{131}zed"
+        );
+        assert!(is_utility_overload(&io::Error::other("Server OVERLOADED")));
+        assert!(is_capacity_error(Some(
+            &json!({"message": "Selected Model is at capacity"})
+        )));
+        assert!(!is_capacity_error(Some(
+            &json!({"message": "\u{17F}elected model is at capacity"})
+        )));
+    }
 }

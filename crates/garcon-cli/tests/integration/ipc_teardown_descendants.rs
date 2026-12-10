@@ -97,7 +97,6 @@ fn rejects_children_of_a_replacement_parent_even_if_it_has_already_exited() {
         row(parent.pid, 1, 140, "replacement.exe"),
         row(21, parent.pid, 150, "replacement-child.exe"),
     ]);
-    // The replacement's identity, not just the lifetime cutoff, rejects this edge.
     assert!(
         descendants(
             [Parent {

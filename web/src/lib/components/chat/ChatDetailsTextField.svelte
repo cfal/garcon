@@ -38,7 +38,6 @@
 			{/if}
 		</button>
 	</div>
-	<!-- Uses a selectable pre surface instead of a textarea so iOS does not zoom on focus. -->
 	<pre
 		role="region"
 		aria-label={label}

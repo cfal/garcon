@@ -1,7 +1,3 @@
-//! The managed Local worker as a real `garcon-executor` process, with test
-//! timings and the reap seam. The workspace test run builds the worker beside
-//! this test binary's directory; `GARCON_TEST_RUST_EXECUTOR_BINARY` overrides it.
-
 #![cfg(unix)]
 
 use std::{
@@ -19,7 +15,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-use super::{EXECUTOR_FILE_NAME, LocalExecutorTestHooks, SUPERVISION, SupervisionTimings};
+use super::{EXECUTOR_FILE_NAME, SUPERVISION, SupervisionTimings};
 use crate::{
     config::ServerConfig,
     server::{Controller, ControllerTestHooks, TEST_SHUTDOWN_TIMEOUT, tests::config},
@@ -73,11 +69,9 @@ impl Spawned {
     fn hooks(timings: Option<SupervisionTimings>, hold_reap: bool) -> (Self, ControllerTestHooks) {
         let (sender, receiver) = unbounded_channel();
         let hooks = ControllerTestHooks {
-            local_executor: LocalExecutorTestHooks {
-                timings,
-                hold_reap,
-                spawned: Some(sender),
-            },
+            local_hold_reap: hold_reap,
+            local_timings: timings,
+            local_spawned: Some(sender),
             shutdown_timeout: Some(TEST_SHUTDOWN_TIMEOUT),
             ..Default::default()
         };
@@ -112,7 +106,6 @@ async fn until(mut reached: impl FnMut() -> bool) {
     .expect("the expected state was not reached");
 }
 
-/// The directories a controller leases.
 struct Leased {
     config: PathBuf,
     workspace: PathBuf,
@@ -157,7 +150,6 @@ async fn shutdown_reaps_the_worker_before_it_releases_the_workspace_lease() {
             assert_eq!(local.availability, ExecutorSnapshotAvailability::Ready);
             assert_eq!(local.bulk, None);
             assert_eq!(local.project_base_path, Some(project));
-            // Automatic generation reads Local's catalog defaults through the link.
             let amp = controller
                 .chats()
                 .execution
@@ -175,7 +167,6 @@ async fn shutdown_reaps_the_worker_before_it_releases_the_workspace_lease() {
             );
             assert!(process_exists(pid));
             controller.shutdown().await.unwrap();
-            // The controller is the parent: an unreaped child would still exist.
             assert!(!process_exists(pid));
             let position = |name| {
                 closed
@@ -186,6 +177,33 @@ async fn shutdown_reaps_the_worker_before_it_releases_the_workspace_lease() {
             };
             assert!(position("chats") < position("local executor"));
             assert!(position("local executor") < position("listener"));
+            assert_eq!(
+                *closed.borrow(),
+                [
+                    "provider observers",
+                    "model_catalog_subscriptions",
+                    "scheduled",
+                    "browser sockets",
+                    "executors",
+                    "executor_changes",
+                    "chats",
+                    "local executor",
+                    "executor_sockets",
+                    "listener",
+                    "cli listener drain",
+                    "cli listener",
+                    "transcript rendering",
+                    "auth_routes",
+                    "chat settings",
+                    "providers",
+                    "catalogs",
+                    "boards",
+                    "canvases",
+                    "workspace writes drain",
+                    "features",
+                    "tickets",
+                ]
+            );
             assert!(leased.workspace.join("agent-data").is_dir());
             leased.assert_free().await;
         })
@@ -276,7 +294,6 @@ async fn startup_fails_and_reaps_a_worker_that_exits_or_never_connects() {
                     "exec sleep 30",
                     "The Local executor was not ready within 500 ms",
                 ),
-                // SIGTERM stays ignored across exec, so SIGKILL follows the grace.
                 (
                     "trap '' TERM\nexec sleep 30",
                     "The Local executor was not ready within 500 ms",
@@ -398,7 +415,6 @@ async fn a_zero_delay_respawn_after_a_healthy_exit_keeps_the_replacement() {
                 .await;
                 let instance = manager.instance_id(LOCAL_EXECUTOR_ID).unwrap();
                 let settled = transitions.borrow().len();
-                // A late report for the dead worker would close this session.
                 sleep(Duration::from_secs(1)).await;
                 assert_eq!(transitions.borrow().len(), settled);
                 assert_eq!(
@@ -437,7 +453,6 @@ async fn an_exit_settles_local_before_a_replacement_and_shutdown_ends_the_backof
                 .unwrap();
             let manager = controller.chats().execution.runtime.manager.clone();
             kill(spawned.next().await);
-            // Without the exit report Local would wait in reconnecting for the replacement.
             until(|| {
                 let local = manager.list().remove(0);
                 local.availability == ExecutorSnapshotAvailability::Offline
@@ -538,7 +553,6 @@ async fn the_link_secret_reaches_the_worker_only_through_stdin() {
                     "{file}"
                 );
             }
-            // The worker runs in a process group of its own, away from terminal signals.
             let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
             let group: u32 = stat
                 .rsplit_once(") ")

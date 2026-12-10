@@ -28,7 +28,6 @@ import type { ResolvedModelSelection } from '$shared/start-selection';
 export type GenerationSettingsKey =
 	'chatTitle' | 'agentSwitchCompaction' | 'commitMessage' | 'promptRefinement';
 
-// Keys whose card owns an on/off switch above the model selector.
 const TOGGLEABLE_KEYS = new Set<GenerationSettingsKey>(['chatTitle', 'agentSwitchCompaction']);
 
 export interface RemoteGenerationSettingsStore {

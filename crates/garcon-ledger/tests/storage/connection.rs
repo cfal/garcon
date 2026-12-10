@@ -188,8 +188,6 @@ fn reopen_cascades_abandoned_staging_and_keeps_owned_staging() {
     assert_eq!(snapshot(&opened), expected);
 }
 
-// An exclusive hold, such as a closing last connection takes to checkpoint and
-// remove the log, blocks setup's journal-mode pragma; WAL readers and writers do not.
 #[test]
 fn an_open_waits_for_a_connection_that_holds_the_database_exclusively() {
     const HELD: Duration = Duration::from_millis(500);

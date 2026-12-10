@@ -181,7 +181,6 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 				try {
 					await deps.chatSessions.quietRefreshChats();
 				} catch {
-					// Resolution feedback remains authoritative when metadata refresh fails.
 				}
 			})();
 			bindingRefreshes.set(target.chatId, refresh);
@@ -302,7 +301,6 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 	const gitMutations = new GitMutationCoordinator({
 		onChanged: async (executorId, _effectiveProjectKey, projectPath) => {
 			gitProjectInvalidations.markChanged(executorId);
-			// Checkout, discard, stash and pull rewrite files outside the editor.
 			singletonSurfaces.filesIfPresent()?.refreshForExecutorChange(executorId);
 			files.checkExecutorFreshness(executorId);
 			await gitQuickSummary.refreshFor({ executorId, projectPath }, 'invalidation');

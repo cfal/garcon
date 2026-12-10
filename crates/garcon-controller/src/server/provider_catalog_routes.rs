@@ -16,10 +16,8 @@ use garcon_js::Clock;
 use garcon_remote_client::executor_manager::ExecutorManager;
 use garcon_stores::api_providers::{access::ApiProviderAccess, service::ApiProviderService};
 
-use crate::execution::ExecutionHandles;
+use crate::chat_surface::StartedChatSurface;
 
-/// Builds the model catalog response cache. Executor changes clear it here;
-/// provider changes clear it in `ProviderConfiguration::routes`.
 pub(super) fn create_model_catalog_cache(
     manager: &Rc<ExecutorManager>,
     clock: Rc<dyn Clock>,
@@ -52,17 +50,17 @@ pub(super) fn create_model_catalog_cache(
 }
 
 pub(super) fn create_provider_catalog_routes(
-    execution: &ExecutionHandles,
+    chats: &StartedChatSurface,
     provider_access: Rc<ApiProviderAccess>,
     response_cache: Rc<ModelCatalogResponseCache>,
     clock: Rc<dyn Clock>,
 ) -> Result<RouteMap<Route>, Box<dyn Error>> {
     let catalog = Rc::new(AgentCatalogRoutes {
         agents: Rc::new(AgentGenerationSource {
-            directory: execution.runtime.directory.clone(),
-            catalog: execution.runtime.catalog.clone(),
+            directory: chats.agent_directory().clone(),
+            catalog: chats.agent_catalog().clone(),
         }),
-        executors: execution.runtime.manager.clone(),
+        executors: chats.executors().clone(),
         providers: ApiProviderService::new(provider_access),
         response_cache,
     });

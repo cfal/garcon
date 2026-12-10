@@ -5,14 +5,16 @@ use std::{
 
 use garcon_cli::{
     abortable_delay::Cancelled,
-    chat_wait::{WaitCliCommand, run_chat_wait},
-    connection_options::CliConnectionOptions,
-    errors::{CliError, CliErrorPhase, CliExitCode},
-    garcon_client::{GarconClientError, GarconHttpError, GarconTransportError},
-    output::CliOutput,
-    receipt_poller::{
-        ReceiptClient, ReceiptPollerDependencies, poll_existing_turn_receipt, poll_turn_receipt,
+    args::connection_options::CliConnectionOptions,
+    client::{GarconClientError, GarconHttpError, GarconTransportError},
+    commands::{
+        chat_wait::{WaitCliCommand, run_chat_wait},
+        receipt_poller::{
+            ReceiptClient, ReceiptPollerDependencies, poll_existing_turn_receipt, poll_turn_receipt,
+        },
     },
+    errors::{CliError, CliErrorPhase, CliExitCode},
+    output::CliOutput,
 };
 use garcon_contract::{
     agent_turn_receipt::{

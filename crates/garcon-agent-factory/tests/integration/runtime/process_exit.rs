@@ -28,7 +28,7 @@ impl Runtime {
             config.clone(),
             clock.clone(),
         ));
-        let factory = FactoryCliRuntime::new(
+        let factory = factory_cli_runtime(
             config,
             host.logger,
             models,
@@ -49,8 +49,8 @@ impl Runtime {
         }
     }
 
-    fn request(&self, prompt: &str) -> FactoryResumeRequest {
-        FactoryResumeRequest {
+    fn request(&self, prompt: &str) -> CliResumeRequest {
+        CliResumeRequest {
             start: request(
                 self.root.path(),
                 prompt,
@@ -81,7 +81,7 @@ impl Runtime {
             .count()
     }
 
-    fn begin(&self, request: FactoryResumeRequest) -> tokio::task::JoinHandle<ExecutorResult<()>> {
+    fn begin(&self, request: CliResumeRequest) -> tokio::task::JoinHandle<ExecutorResult<()>> {
         let factory = self.factory.clone();
         tokio::task::spawn_local(async move { factory.run_turn(request).await })
     }
@@ -150,7 +150,7 @@ async fn public_lifecycle_purges_idle_sources_and_shuts_down_the_live_peer() {
                 let runtime = runtime.clone();
                 let peer = tokio::task::spawn_local(async move {
                     runtime
-                        .run_turn(FactoryResumeRequest {
+                        .run_turn(CliResumeRequest {
                             agent_session_id: "peer".into(),
                             start: peer,
                         })
@@ -162,7 +162,7 @@ async fn public_lifecycle_purges_idle_sources_and_shuts_down_the_live_peer() {
             })
             .await
             .unwrap();
-            let reuse = |chat| FactoryResumeRequest {
+            let reuse = |chat| CliResumeRequest {
                 agent_session_id: id.clone(),
                 start: request(root.path(), "fence-next", chat, Rc::default()),
             };
@@ -347,7 +347,7 @@ async fn cancels_a_resume_waiting_for_termination_without_spawning() {
             ..Default::default()
         });
         let mut next = runtime.request("fence-next");
-        next.start.execution.execution_admission = Some(admission.clone());
+        next.start.execution.admission = Some(admission.clone());
         let mut next = pin!(runtime.factory.run_turn(next));
         assert!(futures::poll!(next.as_mut()).is_pending());
         admission.signal.cancel();
@@ -373,8 +373,8 @@ async fn claims_one_session_when_two_resumes_finish_preparation_together() {
         let mut second = runtime.request("hold-exit");
         first.start.execution.model = HOSTED_MODEL.to_owned();
         second.start.execution.model = HOSTED_MODEL.to_owned();
-        first.start.execution.execution_admission = Some(first_admission.clone());
-        second.start.execution.execution_admission = Some(second_admission.clone());
+        first.start.execution.admission = Some(first_admission.clone());
+        second.start.execution.admission = Some(second_admission.clone());
         let mut first = pin!(runtime.factory.run_turn(first));
         let mut second = pin!(runtime.factory.run_turn(second));
         assert!(futures::poll!(first.as_mut()).is_pending());
@@ -420,7 +420,11 @@ async fn a_rejected_stdin_write_fails_launch_and_fences_the_child_until_exit() {
             .await
             .unwrap_err();
         assert!(
-            has_node_error_code(ErrorInput::Error(error.as_ref()), "EPIPE"),
+            error.to_string().starts_with("Factory spawn failed: "),
+            "{error}"
+        );
+        assert!(
+            has_node_error_code(ErrorInput::Error(error.source().unwrap()), "EPIPE"),
             "{error}"
         );
         runtime.seen("term-seen").await;
@@ -449,26 +453,19 @@ async fn an_exited_child_retains_its_exit_diagnostic_when_the_launch_write_rejec
             .unwrap_err();
         assert_eq!(
             error.to_string(),
-            "Factory process exited while receiving its prompt (code 3)"
+            "Factory spawn failed: Factory process exited while receiving its prompt (code 3)"
         );
         assert!(has_node_error_code(
-            ErrorInput::Error(error.source().unwrap()),
+            ErrorInput::Error(error.source().unwrap().source().unwrap()),
             "EPIPE"
         ));
-        for event in runtime.events.borrow().iter() {
-            if let AgentRuntimeEvent::RunEnded {
-                outcome: ProviderRunOutcome::Failed { error: Some(error) },
-                ..
-            } = event
-            {
-                assert!(
-                    error
-                        .message
-                        .as_deref()
-                        .is_some_and(|message| message.contains("code 3"))
-                );
-            }
-        }
+        assert!(
+            !runtime
+                .events
+                .borrow()
+                .iter()
+                .any(|event| matches!(event, AgentRuntimeEvent::RunEnded { .. }))
+        );
     })
     .await;
 }
@@ -483,7 +480,7 @@ async fn admission_cancellation_terminates_a_child_with_a_pending_launch_write()
             ..Default::default()
         });
         let mut start = runtime.request(&"x".repeat(4 * 1024 * 1024));
-        start.start.execution.execution_admission = Some(admission.clone());
+        start.start.execution.admission = Some(admission.clone());
         let launch = runtime.begin(start);
         runtime.seen("input-blocked").await;
         assert!(!launch.is_finished());
@@ -498,6 +495,55 @@ async fn admission_cancellation_terminates_a_child_with_a_pending_launch_write()
             launch.await.unwrap().unwrap_err().to_string(),
             "cancelled pending write"
         );
+        while !runtime.factory.running_sessions().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        assert!(runtime.events.borrow().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_session_retired_during_the_prompt_write_fails_the_launch() {
+    scenario(async {
+        let runtime = Runtime::new();
+        runtime.mark("block-input").await;
+        let launch = runtime.begin(runtime.request(&"x".repeat(4 * 1024 * 1024)));
+        runtime.seen("input-blocked").await;
+        runtime
+            .factory
+            .release_session("synthetic-chat", Some("synthetic"));
+        runtime.seen("term-seen").await;
+        runtime.mark("allow-read").await;
+        assert_eq!(
+            launch.await.unwrap().unwrap_err().to_string(),
+            "Factory spawn failed: Factory session was retired before launch"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn admission_cancellation_during_a_start_write_publishes_no_failure() {
+    scenario(async {
+        let runtime = Runtime::new();
+        runtime.mark("block-input").await;
+        let admission = Rc::new(Admission {
+            reason: Some("cancelled pending write"),
+            ..Default::default()
+        });
+        let mut start = runtime.request(&"x".repeat(4 * 1024 * 1024)).start;
+        start.execution.admission = Some(admission.clone());
+        let factory = runtime.factory.clone();
+        let starting = tokio::task::spawn_local(async move { factory.start_session(start).await });
+        runtime.seen("input-blocked").await;
+        admission.signal.cancel();
+        runtime.seen("term-seen").await;
+        runtime.mark("allow-read").await;
+        let Err(error) = starting.await.unwrap() else {
+            panic!("a cancelled start succeeded");
+        };
+        assert_eq!(error.to_string(), "cancelled pending write");
         while !runtime.factory.running_sessions().is_empty() {
             tokio::task::yield_now().await;
         }

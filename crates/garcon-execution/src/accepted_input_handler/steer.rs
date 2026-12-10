@@ -1,5 +1,3 @@
-//! Steering an active turn and steering, recovering and releasing queued entries.
-
 use super::*;
 
 impl AcceptedInputHandler {
@@ -41,7 +39,6 @@ impl AcceptedInputHandler {
                 .create_steer(
                     &command.chat_id,
                     &input.content,
-                    input.raw_content.as_deref(),
                     &queue_identity(&input.command),
                     &StoredQueueSubmissionIdentity {
                         client_message_id: input.client_message_id,
@@ -486,6 +483,5 @@ fn queue_steer_domain_error_code(code: ErrorCode) -> CommandErrorCode {
         | ErrorCode::SERVER_SHUTTING_DOWN => code,
         _ => ErrorCode::INTERNAL_ERROR,
     };
-    // INFALLIBLE: each arm maps to a registered CommandErrorCode.
     CommandErrorCode::try_from(code).expect("queue steer command error code")
 }

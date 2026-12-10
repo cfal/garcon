@@ -1,7 +1,3 @@
-//! Composes controller execution on the startup LocalSet. The binary supplies
-//! the Local runtime; only the shell calls this module. Required runtime
-//! bindings are not substituted by fallbacks while their owners are ported.
-
 mod commands;
 mod title;
 
@@ -20,7 +16,6 @@ use garcon_base::{
 };
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
-    registry_contracts::CarryOverSegmentRef,
     store::{ChatRegistry, ChatRegistryPatch},
 };
 use garcon_contract::{agents::AgentExecutionPolicy, executors::effective_executor_id};
@@ -79,25 +74,19 @@ use garcon_stores::{
     settings::SettingsStore,
 };
 
-/// What backs the Local executor.
 pub enum LocalExecutor {
-    /// A controller-managed worker that dials this loopback link (ADR-037).
     Managed(Rc<WebSocketLink>),
-    /// A runtime double for controller tests; production builds do not contain it.
     #[cfg(any(test, feature = "test-support"))]
     TestDouble(Rc<dyn ExecutionRuntimeApi>),
 }
 
 pub struct ExecutionStartup {
-    /// The shell opens this once for provider authority and the connection route.
     pub executor_config: Rc<ExecutorConfigStore>,
     pub provider_access: Rc<ApiProviderAccess>,
     pub local: Option<LocalExecutor>,
     pub resolve_credential: ResolveExecutorCredential,
 }
 
-/// Allows the other stores to open with the manager's real executor reference
-/// guard, before constructing the registry and coordinator that need those stores.
 pub struct ExecutionFoundation {
     pub manager: Rc<ExecutorManager>,
     pub directory: Rc<AgentDirectory>,
@@ -106,7 +95,7 @@ pub struct ExecutionFoundation {
     pub retain_executor_references: RetainReferences,
 }
 
-pub type ExecutionAdoption = TranscriptAdoptionService<Vec<CarryOverSegmentRef>>;
+pub type ExecutionAdoption = TranscriptAdoptionService;
 
 pub struct ExecutionStores {
     pub chats: Rc<ChatRegistry>,
@@ -316,7 +305,6 @@ impl ExecutionFoundation {
             adoption: stores.adoption.clone(),
             endpoints: self.endpoints.clone(),
             context: runtime.launch_context.clone(),
-            // The router still compares the limit as a JavaScript number.
             max_sessions: runtime.max_sessions as f64,
             logger: Rc::new(create_logger("agents:runtime-router")),
             new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
@@ -569,7 +557,6 @@ fn queue_drain_options(
         agent_settings_by_id: Some(chat.agent_settings_by_id.clone()),
     });
     let entry = require_chat_execution_config(chat_id, config.as_ref())?;
-    // INFALLIBLE: requiring the projected config succeeded only for an existing chat.
     let chat = chat.expect("required config belongs to a chat");
     Ok(RunAgentTurnOptions {
         permission_mode: Some(entry.permission_mode),

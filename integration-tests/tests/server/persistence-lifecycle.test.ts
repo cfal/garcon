@@ -456,8 +456,6 @@ describe('persistence lifecycle', () => {
       expect(boundedRequest?.body.messages.map((message) => message.content)).toEqual([
         boundedInput,
       ]);
-      // Forking leaves the source conversation alone. It does rebuild the source view from that
-      // chat's own transcript, so persisted timestamps replace the ones assigned while streaming.
       const sourceAfter = await fixture.client.getMessages(sourceChatId);
       expect(conversationOf(sourceAfter.messages)).toEqual(conversationOf(sourceBefore.messages));
 

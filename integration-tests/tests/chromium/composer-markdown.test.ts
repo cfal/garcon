@@ -38,9 +38,7 @@ test('message format defaults to Formatted and is controlled only by persisted B
     await mkdir(artifacts, { recursive: true });
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
-      // The shell enters its mobile layout asynchronously, so the baseline waits for the layout this width selects.
       await browserExpect(page.locator('.mobile-shell')).toHaveCount(width <= 768 ? 1 : 0);
-      // No selector or spacer sits above the original input surface.
       const geometry = await composer.evaluate(element => {
         const input = element.querySelector('[data-composer-markdown-editor]')!;
         return { frameTop: element.getBoundingClientRect().top, inputTop: input.getBoundingClientRect().top };
@@ -118,7 +116,6 @@ test('deleting the last formatted text resets typing and paste marks', async () 
     const original = await editor.elementHandle();
 
     async function deleteCharacters(key: 'Backspace' | 'Delete', length: number) {
-      // Native deletion must settle before the next key reaches ProseMirror.
       for (let remaining = length; remaining > 0; remaining--) {
         await editor.press(key);
         await browserExpect.poll(() => editor.textContent()).toHaveLength(remaining - 1);
@@ -140,7 +137,6 @@ test('deleting the last formatted text resets typing and paste marks', async () 
           const rich = (element as RichEditorElement).editor;
           return { text: rich.state.doc.textContent, caret: rich.state.selection.from };
         })).toEqual({ text, caret: text.length + 1 });
-        // Separates the typing and deletion history groups for real keyboard Undo/Redo.
         if (tag === 'code' && deletion === 'Backspace') await page.waitForTimeout(550);
         if (deletion === 'Backspace' || deletion === 'Delete') {
           if (deletion === 'Delete') {
@@ -262,7 +258,6 @@ test('interleaved edits and pastes retain content at every Undo and Redo step', 
     await browserExpect(editor).toHaveAttribute('contenteditable', 'true');
     await editor.locator(':scope > p').nth(1).click();
     await page.keyboard.press('End');
-    // The corrected typo rebuilds a fragment without changing the displayed document.
     await page.keyboard.type('x');
     await page.keyboard.press('Backspace');
     await browserExpect(textarea).toHaveValue(firstPaste);
@@ -307,7 +302,6 @@ test('pending raw paste keeps keyboard focus and respects outside scrolling', as
       await editor.focus();
       await page.keyboard.press('Control+End');
       const clipboard = scenario === 'unmapped' ? '\n\n- item\n\n' : ' **pasted**';
-      // Holds this parse, not the script download: formatting may already have warmed the worker.
       await page.evaluate(fragment => {
         Worker.prototype.postMessage = new Proxy(Worker.prototype.postMessage, {
           apply(post, worker, args) {
@@ -389,7 +383,6 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
             view: { posAtDOM(node: Node, offset: number): number };
             commands: { setTextSelection(position: number): void; unsetBold(): void };
           } }).editor;
-          // End targets a visual line in wrapped cells, not the paragraph boundary.
           rich.commands.setTextSelection(rich.view.posAtDOM(paragraph, paragraph.childNodes.length));
           rich.commands.unsetBold();
         });
@@ -485,7 +478,6 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
         page.getByRole("button", { name: "Edit Markdown source" }),
       ).toHaveCount(0);
       await screenshot("composer-markdown-prose-1440.png");
-      // Entering Formatted establishes a new undo checkpoint, never a hidden mode switch.
       await page.keyboard.press("Control+Z");
       await browserExpect(editor).toBeFocused();
       await browserExpect(textarea).toHaveValue(prose);
@@ -512,7 +504,6 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
       await browserExpect(textarea).toHaveValue(
         prose.replace("1. first", "1. first step @mention-target.md done"),
       );
-      // Slash commands explicitly hand off to the source-owned palette.
       await page.keyboard.press("Control+A");
       await page.keyboard.type("/");
       await browserExpect(editor).toHaveCount(0);
@@ -568,7 +559,6 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
       await browserExpect(textarea).toHaveValue(
         /Prefix[\s\S]*Code.*a  b.*at end/,
       );
-      // Input in the same task as focus must land at the caret, not the document start.
       await editor.evaluate((element: HTMLElement) => {
         element.blur();
         getSelection()?.removeAllRanges();
@@ -591,7 +581,6 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
       await browserExpect(textarea).toHaveValue(
         beforeSnippet + " appended snippet",
       );
-      // A trigger typed after formatted content opens the palette, which replaces it in source.
       await clear();
       await textarea.focus();
       await page.keyboard.type("**context**");
@@ -611,7 +600,6 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
       await browserExpect(textarea).toHaveValue(
         "**context**  appended snippet",
       );
-      // Source stays literal, even when completed Markdown syntax settles.
       await clear();
       await textarea.focus();
       await page.keyboard.type("**Note*");
@@ -622,7 +610,6 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
       await format();
       await browserExpect(editor.locator("strong")).toHaveText("Note");
       await browserExpect(textarea).toHaveValue("**Note**");
-      // Written delimiters and references survive an edit of their paragraph.
       await clear();
       await textarea.focus();
       await page.keyboard.type("edit __init__.py and &lt; in _private_");
@@ -717,7 +704,6 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
           .click();
         await page.waitForURL(`**/chat/${id}`);
       };
-      // A table draft returns formatted, so the switch is measured between restored states.
       await selectChat(ids[1]);
       await browserExpect(editor).toHaveCount(1);
       await selectChat(ids[0]);
@@ -945,7 +931,6 @@ test("literal Shell input is formatted only in a mode that declares Markdown inp
       await textarea.focus();
       const command = "printf '%s\\n' _target_";
       await page.keyboard.type(command);
-      // Literal targets never offer formatted editing, even after typing settles.
       await page.waitForTimeout(600);
       await browserExpect(editor).toHaveCount(0);
       await page.keyboard.type(" __init__.py");
@@ -953,7 +938,6 @@ test("literal Shell input is formatted only in a mode that declares Markdown inp
       await browserExpect(editor).toHaveCount(0);
       await browserExpect(textarea).toHaveValue(`${command} __init__.py`);
 
-      // A restored draft follows the mode of the chat it belongs to.
       await selectChat(notesChat);
       await browserExpect(textarea).toHaveValue("");
       await browserExpect(textarea).toBeFocused();

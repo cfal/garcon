@@ -12,8 +12,9 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use garcon_base::{
     KeyedLock,
     domain_error::DomainError,
-    json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError},
+    json_file_store::{FileAccess, JsonFileStore, JsonWriteOptions, WriteFileError},
     log::{Logger, ScopedLogger, create_logger},
+    private_file::{self, OwnerOnly},
     stored_json::parse_stored_json,
     task_worker::TaskWorkerResult,
 };
@@ -32,7 +33,7 @@ use super::*;
 
 const VERSION: u64 = 2;
 const PRIVATE_JSON: JsonWriteOptions = JsonWriteOptions {
-    mode: Some(0o600),
+    access: FileAccess::OwnerOnly,
     trailing_newline: None,
 };
 
@@ -184,17 +185,16 @@ impl ShareStore {
             return Ok(());
         }
         let directory = self.root.join("shares");
-        let mut builder = fs::DirBuilder::new();
-        builder.recursive(true);
-        #[cfg(unix)]
-        builder.mode(0o700);
-        builder.create(&directory).await?;
-        self.repair_permissions(&directory, 0o700, "shares directory")
+        private_file::async_directory_builder()
+            .recursive(true)
+            .create(&directory)
+            .await?;
+        self.repair_permissions(&directory, OwnerOnly::Directory, "shares directory")
             .await;
         let path = self.index_path();
         let parsed = match fs::read(&path).await {
             Ok(raw) => {
-                self.repair_permissions(&path, 0o600, "shared-chats.json")
+                self.repair_permissions(&path, OwnerOnly::File, "shared-chats.json")
                     .await;
                 parse_stored_json(&String::from_utf8_lossy(&raw), "shared-chats.json")
                     .inspect_err(|error| {
@@ -236,7 +236,6 @@ impl ShareStore {
                     let Some(snapshot) = decode_legacy_share_snapshot(token, raw) else {
                         continue;
                     };
-                    // INFALLIBLE: decoding succeeded using the same index normalizer.
                     let entry = normalize_share_index_entry(token, raw)
                         .expect("legacy snapshot checked its entry");
                     self.files
@@ -261,23 +260,15 @@ impl ShareStore {
         Ok(())
     }
 
-    async fn repair_permissions(&self, path: &Path, mode: u32, description: &str) {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let Ok(_write) = self.persistence.enter() else {
-                return;
-            };
-            if let Err(error) =
-                fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).await
-            {
-                self.logger.warn(&format!(
-                    "share-store: failed to repair {description} permissions: {error}"
-                ));
-            }
+    async fn repair_permissions(&self, path: &Path, access: OwnerOnly, description: &str) {
+        let Ok(_write) = self.persistence.enter() else {
+            return;
+        };
+        if let Err(error) = access.restrict_async(path).await {
+            self.logger.warn(&format!(
+                "share-store: failed to repair {description} permissions: {error}"
+            ));
         }
-        #[cfg(not(unix))]
-        let _ = (path, mode, description);
     }
 
     async fn write_index(&self, shares: &ShareIndex) -> Result<(), WriteFileError> {
@@ -463,7 +454,7 @@ impl ShareStore {
                         else {
                             return Ok(None);
                         };
-                        self.repair_permissions(&path, 0o600, "share snapshot")
+                        self.repair_permissions(&path, OwnerOnly::File, "share snapshot")
                             .await;
                         self.state.borrow().available()?;
                         return Ok(page.map(Arc::new));
@@ -471,7 +462,7 @@ impl ShareStore {
                     let Some(raw) = missing(fs::read(&path).await)? else {
                         return Ok(None);
                     };
-                    self.repair_permissions(&path, 0o600, "share snapshot")
+                    self.repair_permissions(&path, OwnerOnly::File, "share snapshot")
                         .await;
                     let file_token = token.to_owned();
                     let loaded = tokio::task::spawn_blocking(move || {
@@ -609,14 +600,14 @@ impl ShareStore {
             .write_file_atomic(
                 path_str(&self.artifact(token, "txt"))?,
                 &rendered.text,
-                Some(0o600),
+                FileAccess::OwnerOnly,
             )
             .await?;
         self.files
             .write_file_atomic(
                 path_str(&self.artifact(token, "ndjson"))?,
                 &rendered.snapshot,
-                Some(0o600),
+                FileAccess::OwnerOnly,
             )
             .await?;
         missing(fs::remove_file(self.artifact(token, "json")).await)?;

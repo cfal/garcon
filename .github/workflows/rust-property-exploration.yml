@@ -1,0 +1,60 @@
+name: Rust Property Exploration
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  explore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@1.99.1
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build the library tests
+        run: cargo test --locked --profile ci-test --workspace --lib --no-run
+
+      - name: Require property tests in every crate that depends on proptest
+        run: |
+          set -euo pipefail
+          manifests=$(grep -l '^proptest' crates/*/Cargo.toml)
+          test -n "$manifests"
+          for manifest in $manifests; do
+            crate=$(basename "$(dirname "$manifest")")
+            count=$(cargo test --locked --profile ci-test -p "$crate" --lib properties:: -- --list | grep -c ': test$' || true)
+            echo "$crate: $count property tests"
+            if [ "$count" -eq 0 ]; then
+              echo "$crate depends on proptest but has no library test in a properties module" >&2
+              exit 1
+            fi
+          done
+
+      - name: Run the property tests with fresh random seeds
+        run: |
+          set -euo pipefail
+          for round in $(seq 1 20); do
+            echo "Round $round"
+            cargo test --locked --profile ci-test --workspace --lib properties::
+          done
+
+      - name: Retain the counterexamples
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proptest-regressions-${{ github.run_id }}-${{ github.run_attempt }}
+          path: crates/*/proptest-regressions
+          if-no-files-found: warn

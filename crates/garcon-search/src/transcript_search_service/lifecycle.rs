@@ -1,6 +1,9 @@
 use std::{future::Future, io::ErrorKind, pin::Pin, rc::Rc, time::Duration};
 
-use garcon_base::panic_containment::{contain_future, contain_sync};
+use garcon_base::{
+    panic_containment::{contain_future, contain_sync},
+    private_file,
+};
 use garcon_contract::chat_search::TranscriptSearchPhase;
 use serde_json::json;
 use tokio::time::{Instant, sleep};
@@ -55,11 +58,10 @@ impl TranscriptSearchService {
         }
         cancelled(signal)?;
         let started = Instant::now();
-        let mut directory = tokio::fs::DirBuilder::new();
-        directory.recursive(true);
-        #[cfg(unix)]
-        directory.mode(0o700);
-        directory.create(&self.search_directory).await?;
+        private_file::async_directory_builder()
+            .recursive(true)
+            .create(&self.search_directory)
+            .await?;
 
         self.phase_override
             .set(Some(TranscriptSearchPhase::Opening));

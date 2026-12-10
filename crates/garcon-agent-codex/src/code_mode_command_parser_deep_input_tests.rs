@@ -1,11 +1,5 @@
-// Deep-input regression tests from the independent robustness check at fce0b96f3.
-// Each case runs on a thread with an explicit stack size, so a stack overflow aborts only that
-// test's process and names the case.
 use super::*;
 
-// Model-supplied Code Mode source of at most MAX_SOURCE_BYTES. At fce0b96f3 the deep cases aborted
-// the process with a stack overflow; the original's acorn parse throws a catchable RangeError and
-// the projection returns null. Every case below is not a command, so the projection must return None.
 fn project_on(stack: usize, source: String) {
     assert!(source.len() <= MAX_SOURCE_BYTES);
     std::thread::Builder::new()
@@ -34,8 +28,6 @@ macro_rules! deep_source_cases {
             use super::*;
             $(#[test] fn $name() { project_on(2 << 20, $source); })*
         }
-        // The Windows MSVC main thread, which runs the controller and worker
-        // runtimes, reserves 1 MiB.
         mod on_a_1_mib_stack {
             use super::*;
             $(#[test] fn $name() { project_on(1 << 20, $source); })*

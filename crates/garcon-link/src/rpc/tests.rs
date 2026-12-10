@@ -5,7 +5,7 @@ use futures::channel::oneshot;
 use garcon_base::domain_error::DomainError;
 use garcon_contract::terminal_error::TerminalError;
 use garcon_interface::errors::{AgentCallError, AgentIntegrationErrorCode};
-use garcon_js::json::{contains_unpaired_surrogate_escape, parse};
+use garcon_js::json::parse;
 use serde_json::json;
 
 use crate::failure_reason::MALFORMED_DATA;
@@ -266,7 +266,7 @@ async fn a_live_rpc_acknowledges_and_releases_a_delivered_journal_reply() {
             let received = controller
                 .call(
                     "fixture",
-                    "execution.runningSessions",
+                    RpcMethod::ExecutionRunningSessions,
                     Opaque::default(),
                     Default::default(),
                 )
@@ -325,7 +325,10 @@ async fn rpc_handler_panic_sends_error_reply_completes_journal_and_releases_admi
                 })
             }));
             let mut seq = 0;
-            for method in ["terminals.list", "execution.runningSessions"] {
+            for method in [
+                RpcMethod::TerminalsList,
+                RpcMethod::ExecutionRunningSessions,
+            ] {
                 let _fault = test_fault::arm_times(SITE, LIMIT + 2);
                 for index in 0..LIMIT + 2 {
                     seq += 1;
@@ -355,7 +358,7 @@ async fn rpc_handler_panic_sends_error_reply_completes_journal_and_releases_admi
                     assert_eq!(journal.running(), 0);
                     assert_eq!(
                         journal.has(&seq.to_string()),
-                        method == "execution.runningSessions"
+                        method == RpcMethod::ExecutionRunningSessions
                     );
                 }
                 let result = controller
@@ -404,7 +407,10 @@ async fn rpc_panic_after_the_handler_still_settles_the_call_journal_and_admissio
                 Box::pin(async { Ok(Some(Opaque::from_value(json!("healthy")))) })
             }));
             let mut seq = 0;
-            for method in ["terminals.list", "execution.runningSessions"] {
+            for method in [
+                RpcMethod::TerminalsList,
+                RpcMethod::ExecutionRunningSessions,
+            ] {
                 let _fault = test_fault::arm_times("rpc.settle", LIMIT + 2);
                 for _ in 0..LIMIT + 2 {
                     seq += 1;
@@ -423,7 +429,7 @@ async fn rpc_panic_after_the_handler_still_settles_the_call_journal_and_admissio
                     assert_eq!(journal.running(), 0);
                     assert_eq!(
                         journal.has(&seq.to_string()),
-                        method == "execution.runningSessions"
+                        method == RpcMethod::ExecutionRunningSessions
                     );
                 }
                 let result = controller
@@ -479,14 +485,13 @@ async fn handler_tasks_dropped_before_their_first_poll_release_admission_and_set
                 },
             );
             worker.handle(Rc::new(|_, _, _, _| Box::pin(async { Ok(None) })));
-            for (seq, method) in [(1, "terminals.list"), (2, "execution.runningSessions")] {
+            for (seq, method) in [(1, RpcMethod::TerminalsList), (2, RpcMethod::ExecutionRunningSessions)] {
                 worker
                     .receive(&format!(
                         r#"{{"type":"request","id":"call-{seq}","seq":{seq},"integrationId":"","method":"{method}","request":{{}}}}"#
                     ))
                     .unwrap();
             }
-            // Both handler tasks are spawned but not yet polled.
             assert_eq!(worker.incoming_admission.size(), 2);
             assert_eq!(worker.state.borrow().incoming.len(), 1);
             assert_eq!(journal.running(), 1);
@@ -499,7 +504,6 @@ async fn handler_tasks_dropped_before_their_first_poll_release_admission_and_set
     assert!(worker.state.borrow().incoming.is_empty());
     assert_eq!(journal.running(), 0);
     assert!(journal.has("call-2"));
-    // The session call was answered as unknown rather than left without a reply.
     assert!(
         sent.0
             .borrow()
@@ -532,7 +536,7 @@ async fn installation_bypasses_normal_admission_only_on_primary_up_to_its_limit(
                             } else {
                                 Direction::Outgoing
                             },
-                            "lifecycle.start",
+                            RpcMethod::LifecycleStart,
                             id,
                         )
                     };
@@ -573,15 +577,64 @@ fn producer_acknowledgements_require_a_nonnegative_safe_integer() {
     }
 }
 
-#[test]
-fn invalid_rpc_methods_never_enter_activity_labels() {
-    assert_eq!(
-        rpc_activity("execution.runningSessions"),
-        "rpc execution.runningSessions"
-    );
-    for method in ["", "9start", "has-a-dash", "line\nbreak", &"a".repeat(65)] {
-        assert_eq!(rpc_activity(method), "rpc unknown");
+#[tokio::test]
+async fn undeclared_methods_are_refused_after_their_sequence_is_recorded() {
+    #[derive(Default)]
+    struct Capture(RefCell<Vec<String>>);
+
+    impl SessionSocket for Capture {
+        fn send(&self, payload: String) -> Result<(), SessionError> {
+            self.0.borrow_mut().push(payload);
+            Ok(())
+        }
+
+        fn close(&self) {}
     }
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let sent = Rc::new(Capture::default());
+            let transport = SessionTransport::new(
+                "undeclared".to_owned(),
+                "peer".to_owned(),
+                Rc::new(|_| {}),
+                SessionTransportOptions::default(),
+            )
+            .unwrap();
+            let _attached = transport.attach(sent.clone()).unwrap();
+            let worker = ExecutorRpc::new(transport, ExecutorRpcContinuity::default());
+            let handled = Rc::new(Cell::new(false));
+            worker.handle(Rc::new({
+                let handled = Rc::clone(&handled);
+                move |_, _, _, _| {
+                    handled.set(true);
+                    Box::pin(async { Ok(None) })
+                }
+            }));
+            let methods = ["files.unknown", "git.unknown", "gh.unknown", "constructor"];
+            for (seq, method) in (1..).zip(methods) {
+                worker
+                    .receive(&format!(
+                        r#"{{"type":"request","id":"call-{seq}","seq":{seq},"integrationId":"","method":"{method}","request":{{}}}}"#
+                    ))
+                    .unwrap();
+            }
+            assert!(!handled.get());
+            assert_eq!(worker.state.borrow().received, 4);
+            assert!(worker.state.borrow().incoming.is_empty());
+            let sent = sent.0.borrow();
+            assert_eq!(sent.len(), methods.len());
+            for (seq, frame) in (1..).zip(sent.iter()) {
+                let frame = parse(frame).unwrap();
+                assert_eq!(frame["type"], "error");
+                assert_eq!(frame["id"], format!("call-{seq}"));
+                let error = decode_failure(&frame["error"]).unwrap();
+                let error = error.downcast_ref::<AgentCallError>().unwrap();
+                assert_eq!(error.message, "Unknown executor RPC method");
+                assert_eq!(error.outcome, AgentDeliveryOutcome::Rejected);
+            }
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -607,7 +660,7 @@ async fn setting_a_session_handler_releases_the_replaced_handler() {
 }
 
 #[tokio::test]
-async fn launch_prompt_surrogate_metadata_comes_only_from_the_raw_prompt() {
+async fn incoming_frames_decode_a_lone_surrogate_escape_as_the_replacement_character() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let (_controller, worker) = pair(
@@ -621,18 +674,17 @@ async fn launch_prompt_surrogate_metadata_comes_only_from_the_raw_prompt() {
                 send.send(request).unwrap();
                 Box::pin(async { Ok(None) })
             }));
-            for (index, (method, prompt, other, expected)) in [
-                ("execution.start", r#""\ud800""#, r#""plain""#, true),
-                ("execution.resume", r#""\udfff""#, r#""plain""#, true),
-                ("execution.start", r#""\ufffd""#, r#""plain""#, false),
-                ("execution.resume", r#""\ufffd""#, r#""\ud800""#, false),
+            for (index, (method, prompt)) in [
+                (RpcMethod::ExecutionStart, r#""\ud800""#),
+                (RpcMethod::ExecutionResume, r#""\udfff""#),
+                (RpcMethod::ExecutionStart, r#""\ufffd""#),
             ]
             .into_iter()
             .enumerate()
             {
                 let seq = index + 1;
                 let raw = format!(
-                    r#"{{"type":"request","id":"call-{seq}","seq":{seq},"integrationId":"shell","method":"{method}","request":{{"prompt":{prompt},"other":{other}}}}}"#
+                    r#"{{"type":"request","id":"call-{seq}","seq":{seq},"integrationId":"shell","method":"{method}","request":{{"prompt":{prompt}}}}}"#
                 );
                 worker.receive(&raw).unwrap();
                 let request = tokio::time::timeout(Duration::from_secs(2), requests.recv())
@@ -640,65 +692,6 @@ async fn launch_prompt_surrogate_metadata_comes_only_from_the_raw_prompt() {
                     .unwrap()
                     .unwrap();
                 assert_eq!(request.request["prompt"], "\u{fffd}");
-                assert_eq!(request.prompt_had_unpaired_surrogate, expected);
-                assert!(!serialize(request.as_ref()).unwrap().contains("promptHadUnpairedSurrogate"));
-            }
-        })
-        .await;
-}
-
-#[tokio::test]
-async fn reverse_cli_retains_only_the_body_token_with_an_unpaired_surrogate() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            let (_worker, controller) = pair(
-                "cli-body-scope",
-                RpcLane::Bulk,
-                ExecutorRpcContinuity::default(),
-                ExecutorRpcContinuity::default(),
-            );
-            let (send, mut requests) = tokio::sync::mpsc::unbounded_channel();
-            controller.handle(Rc::new(move |request, _, _, _| {
-                send.send(request).unwrap();
-                Box::pin(async { Ok(None) })
-            }));
-            for (index, (route, body, prior, retained)) in [
-                (
-                    "tickets/mutate",
-                    r#"{ "payload": {"title":"ticket\uD800"} }"#,
-                    "",
-                    true,
-                ),
-                (
-                    "chats/rows",
-                    r#"{"rows":[{"text":"row\udfff"}]}"#,
-                    "",
-                    true,
-                ),
-                ("chats/rows", r#"{"rows":[{"text":"\ufffd"}]}"#, "", false),
-                (
-                    "tickets/mutate",
-                    r#"{"payload":{"title":"clean"}}"#,
-                    r#""body":{"payload":{"title":"discarded\ud800"}},"#,
-                    false,
-                ),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let seq = index + 1;
-                let raw = format!(
-                    r#"{{"type":"request","id":"cli-{seq}","seq":{seq},"integrationId":"","method":"controllerCli.request","request":{{"expectedServerInstanceId":"controller","http":{{"operation":"POST /api/v1/{route}","query":[],{prior}"body":{body}}}}}}}"#
-                );
-                controller.receive(&raw).unwrap();
-                let request = tokio::time::timeout(Duration::from_secs(2), requests.recv())
-                    .await
-                    .unwrap()
-                    .unwrap();
-                assert_eq!(request.controller_cli_raw_body.as_deref(), retained.then_some(body));
-                let wire = serialize(request.as_ref()).unwrap();
-                assert!(!contains_unpaired_surrogate_escape(wire.as_bytes()));
-                assert!(!wire.contains("controllerCliRawBody"));
             }
         })
         .await;
@@ -736,7 +729,7 @@ async fn journaled_call_reconciles_on_a_replacement_session_without_running_twic
             let request = Opaque::from_value(json!({ "value": "synthetic" }));
             let reply = first.call(
                 "",
-                "projects.inspect",
+                RpcMethod::ProjectsInspect,
                 request.clone(),
                 RpcCallOptions::default(),
             );
@@ -797,7 +790,7 @@ async fn parked_calls_stop_waiting_at_the_dispatch_deadline() {
             );
             let reply = controller.call(
                 "",
-                "projects.inspect",
+                RpcMethod::ProjectsInspect,
                 Opaque::from_value(Value::Null),
                 RpcCallOptions {
                     dispatch_deadline: Some(Instant::now() + Duration::from_millis(50)),

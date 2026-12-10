@@ -1,6 +1,3 @@
-//! Git execution scopes, targets, review document references, request and
-//! result maps, mutations, and timeouts, shared with
-//! `contract/git-execution.ts`.
 use serde::{Deserialize, Serialize};
 
 use crate::gh::{GhMethod, GhResults};
@@ -10,7 +7,6 @@ use crate::git::{
 };
 use crate::git_diagnostics::GitOperationDiagnostics;
 
-/// The executor and the instance that ran a Git call.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitExecutorScope {
@@ -18,15 +14,6 @@ pub struct GitExecutorScope {
     pub instance_id: String,
 }
 
-/// The executor and the project a Git call runs on.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GitProjectTarget {
-    pub executor_id: String,
-    pub project_path: String,
-}
-
-/// A review document an executor holds.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitReviewDocumentRef {
@@ -35,8 +22,6 @@ pub struct GitReviewDocumentRef {
     pub document_id: String,
 }
 
-/// What a staged selection must repeat: the document the selection was made
-/// on, and the fingerprints of the file body and the patch it was shown in.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitSelectionProof {
@@ -105,7 +90,6 @@ pub struct ExecutionGhResult<R> {
 pub type ExecutionGitResults = ExecutionGitResult<GitResults>;
 pub type ExecutionGhResults = ExecutionGhResult<GhResults>;
 
-/// The Git calls that change the repository.
 pub const GIT_MUTATIONS: &[GitMethod] = &[
     GitMethod::InitialCommit,
     GitMethod::Commit,
@@ -138,7 +122,6 @@ pub fn is_git_mutation(method: GitMethod) -> bool {
 pub const GIT_OPERATION_TIMEOUT_MS: u64 = 30_000;
 pub const GH_DETAIL_TIMEOUT_MS: u64 = 60_000;
 
-/// How long a GitHub call may take.
 pub fn gh_operation_timeout_ms(method: GhMethod) -> u64 {
     match method {
         GhMethod::GetPullRequest

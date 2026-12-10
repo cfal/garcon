@@ -6,7 +6,6 @@ export async function prepareWorkflows(isolation) {
   const browserLog = resolve(isolation, 'browser.jsonl');
   const applications = resolve(isolation, 'applications');
   await mkdir(applications, { recursive: true });
-  // GTK titlebar icons need system image types, not the user's application associations.
   for (const directory of ['mime', 'icons']) {
     await symlink(`/usr/share/${directory}`, resolve(isolation, directory));
   }
@@ -59,7 +58,6 @@ export async function checkWorkflows({ evaluate, webdriver, until, workflows, re
   `);
   await evaluate(`document.querySelector('#external-link').click(); window.open('https://external.example.test/automatic-popup', '_blank');`);
   await click('#script-popup');
-  // A trusted link activation is the barrier after the untrusted/scripted requests.
   await evaluate('document.querySelector("#external-link").href = arguments[0]', [target]);
   await click('#external-link');
   await until(async () => (await launches()).length > before, 'native user-activated external link');
@@ -67,7 +65,6 @@ export async function checkWorkflows({ evaluate, webdriver, until, workflows, re
   assert.equal(await evaluate('return location.href'), remoteUrl);
   assert.equal((await webdriver('/window/handles')).length, windowCount, 'external links must not create a native popup');
 
-  // Gives policy-denial checks an open rate gate so they cannot pass due to throttling.
   await evaluate('return new Promise(resolve => setTimeout(resolve, 1100))');
   for (const denied of [
     'https://user:password@external.example.test/',

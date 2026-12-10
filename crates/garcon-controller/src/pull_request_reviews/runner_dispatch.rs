@@ -1,6 +1,6 @@
 use std::{cell::Cell, sync::Arc};
 
-use garcon_base::{errors::abort_error, event_loop::microtask_hop};
+use garcon_base::errors::abort_error;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::Clock;
 use garcon_stores::pull_request_reviews::{
@@ -32,7 +32,6 @@ impl RunDispatch {
         }
     }
 
-    /// Returns true only for the caller responsible for scheduling a pass.
     pub fn request(&self) -> bool {
         !self.pending.replace(true)
     }
@@ -75,12 +74,10 @@ impl RunDispatch {
                 break;
             };
             let id = candidate.id;
-            // Retry outside the current pass. A failed allocation owns no DB state.
             let chat = match allocate() {
                 Ok(chat) => chat,
                 Err(error) => {
                     self.pending.set(true);
-                    microtask_hop().await;
                     return Err(error);
                 }
             };

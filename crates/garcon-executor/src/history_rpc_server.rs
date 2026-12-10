@@ -1,5 +1,3 @@
-//! Serves native history RPC calls on the worker.
-
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::pin::pin;
@@ -24,7 +22,7 @@ use garcon_link::history_pages::history_pages;
 use garcon_link::message_session::SessionError;
 use garcon_link::rpc::RpcResult;
 use garcon_link::rpc_protocol::ExecutorRpcRequest;
-use garcon_link::rpc_protocol::method;
+use garcon_link::rpc_protocol::RpcMethod;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -41,7 +39,6 @@ const READER_IDLE: Duration = Duration::from_secs(120);
 pub(crate) struct HistoryIntegration<'a> {
     producers: &'a dyn AgentProducers,
     execution: &'a dyn AgentExecutionV5,
-    legacy: Option<Rc<dyn AgentHistoryImport>>,
     native: Option<Rc<dyn AgentHistoryImport>>,
 }
 
@@ -50,7 +47,6 @@ impl<'a> From<&'a AgentIntegration> for HistoryIntegration<'a> {
         Self {
             producers: integration.producers.as_ref(),
             execution: integration.execution.as_ref(),
-            legacy: integration.legacy_history_import.clone(),
             native: integration.native_history_import.clone(),
         }
     }
@@ -98,18 +94,18 @@ impl HistoryRpcServer {
     ) -> RpcResult {
         self.assert_open(&signal)?;
         let table = self.table(&call.integration_id, integration.producers)?;
-        match call.method.as_str() {
-            method::HISTORY_OPEN => {
+        match call.method {
+            RpcMethod::HistoryOpen => {
                 let reference = self
                     .open(table, integration, &call.request, &signal)
                     .await?;
                 reply(Ok(reference))
             }
-            method::HISTORY_NEXT => {
+            RpcMethod::HistoryNext => {
                 let row = self.next(&table, &call.request, &signal).await?;
                 reply(Ok(row))
             }
-            method::HISTORY_CLOSE => {
+            RpcMethod::HistoryClose => {
                 let reader = table.get(&call.request)?;
                 table.retire(call.request["id"].as_str().unwrap_or_default());
                 reader.finished.cancelled().await;
@@ -144,40 +140,31 @@ impl HistoryRpcServer {
         input: &Opaque,
         signal: &CancellationToken,
     ) -> Result<AgentResourceRef<&'static str>, SessionError> {
-        let native = match input["source"].as_str() {
-            Some("nativeHistoryImport") => true,
-            Some("legacyHistoryImport") => false,
-            _ => return Err(rejected("Unknown history source")),
-        };
+        if input["source"].as_str() != Some("nativeHistoryImport") {
+            return Err(rejected("Unknown history source"));
+        }
         let Open { request } =
             decode_opaque(input).map_err(|_| rejected("Invalid history open request"))?;
-        if native {
-            let running = integration
-                .execution
-                .running_sessions(Some(ExecutorCallOptions {
-                    signal: Some(signal.clone()),
-                    ..Default::default()
-                }))
-                .await;
-            microtask_hop().await;
-            let running = running.map_err(SessionError::from)?;
-            self.assert_open(signal)?;
-            if running.iter().any(|session| {
-                Some(&session.agent_session_id) == request.chat.agent_session_id.as_ref()
-            }) {
-                return Err(shared_error(AgentCallError::with_code(
-                    AgentDeliveryOutcome::Rejected,
-                    "The turn is still running on the executor. Reload from native history after it finishes.",
-                    AgentIntegrationErrorCode::SESSION_BUSY,
-                )));
-            }
+        let running = integration
+            .execution
+            .running_sessions(Some(ExecutorCallOptions {
+                signal: Some(signal.clone()),
+                ..Default::default()
+            }))
+            .await;
+        microtask_hop().await;
+        let running = running.map_err(SessionError::from)?;
+        self.assert_open(signal)?;
+        if running.iter().any(|session| {
+            Some(&session.agent_session_id) == request.chat.agent_session_id.as_ref()
+        }) {
+            return Err(shared_error(AgentCallError::with_code(
+                AgentDeliveryOutcome::Rejected,
+                "The turn is still running on the executor. Reload from native history after it finishes.",
+                AgentIntegrationErrorCode::SESSION_BUSY,
+            )));
         }
-        let source = if native {
-            integration.native
-        } else {
-            integration.legacy
-        }
-        .ok_or_else(|| {
+        let source = integration.native.ok_or_else(|| {
             shared_error(AgentCallError::with_code(
                 AgentDeliveryOutcome::Rejected,
                 "History capability unavailable",
@@ -310,11 +297,9 @@ impl Reader {
             let finished = finished.clone().drop_guard();
             async move {
                 let _finished = finished;
-                // The task owns the provider so a stream may borrow it across page requests.
                 let source = history.load(request, None).then(|result| {
                     let stop = stop.clone();
                     async move {
-                        // A page can consume multiple immediately ready provider batches.
                         tokio::task::yield_now().await;
                         if stop.is_cancelled() {
                             return Err(stale());
@@ -330,7 +315,6 @@ impl Reader {
                         reply = pages_requested.recv() => reply,
                     };
                     let Some(reply) = reply else { break };
-                    // A close aborts the source but waits for an already submitted read to settle.
                     let page = pages.next().await;
                     let result = if stop.is_cancelled() {
                         Err(stale())

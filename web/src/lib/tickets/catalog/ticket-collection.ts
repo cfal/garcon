@@ -68,7 +68,6 @@ export function ticketWindowQuery(
 	};
 }
 
-// Previous windows belong to the same query and layout; their owner clears them when either changes.
 export async function loadTicketCollection(
 	api: Pick<TicketsApi, 'counts' | 'list'>,
 	query: TicketListQuery,
@@ -109,7 +108,6 @@ export async function loadTicketCollection(
 				starts: sameRevision && prior ? prior.starts : [beforeNumber],
 				pageIndex: sameRevision && prior ? prior.pageIndex : 0,
 			};
-			// Initial byte-packed pages stay incremental; refresh retains the already loaded bounded window.
 			while (prior && window.items.length < size && window.nextBeforeNumber !== null) {
 				const next = await api.list(
 					ticketWindowQuery(

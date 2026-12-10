@@ -1,11 +1,9 @@
-//! The chat details route.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;
 use garcon_base::domain_error::DomainError;
 use garcon_chats::{
-    carryover::segments::carry_over_revision,
+    carryover::segments::{archived_logical_count, carry_over_revision},
     metadata_store::{ChatMetadata, MetadataIndex},
     registry_contracts::{CarryOverSegmentRef, ChatRegistryEntry},
     store::ChatRegistry,
@@ -37,11 +35,16 @@ pub trait DescribeTranscriptSource {
     ) -> ExecutorResult<Option<AgentTranscriptSourceLocation>>;
 }
 
+#[async_trait(?Send)]
+pub trait TranscriptViewPresence {
+    async fn has_current_view(&self, chat_id: &str) -> ExecutorResult<bool>;
+}
+
 pub struct ChatDetailsRoutes {
     pub registry: Rc<ChatRegistry>,
     pub metadata: Rc<MetadataIndex>,
     pub sources: Rc<dyn DescribeTranscriptSource>,
-    pub archived_logical_count: fn(&[CarryOverSegmentRef]) -> u64,
+    pub views: Rc<dyn TranscriptViewPresence>,
 }
 
 pub fn create_chat_details_routes(deps: &Rc<ChatDetailsRoutes>) -> RouteMap<Route> {
@@ -54,7 +57,8 @@ pub fn create_chat_details_routes(deps: &Rc<ChatDetailsRoutes>) -> RouteMap<Rout
                 Err(error) => unknown_error_response(error.as_ref()),
             }
         }
-    });
+    })
+    .workspace_mutation();
     RouteMap::from([("/api/v1/chats/details".into(), [(Method::GET, get)].into())])
 }
 
@@ -75,9 +79,26 @@ impl ChatDetailsRoutes {
             .sources
             .describe_transcript_source(&session, &chat_id)
             .await?;
-        let count = (self.archived_logical_count)(&session.carry_over_segments);
-        let response = project_details(chat_id.as_str(), &session, metadata, source, count);
+        let carry_over = if self.awaits_carry_over_import(&session, &chat_id).await? {
+            Some(carry_over_details(&session))
+        } else {
+            None
+        };
+        let response = project_details(chat_id.as_str(), &session, metadata, source, carry_over);
         Ok(json_response(StatusCode::OK, &response)?)
+    }
+
+    async fn awaits_carry_over_import(
+        &self,
+        session: &ChatRegistryEntry,
+        chat_id: &str,
+    ) -> ExecutorResult<bool> {
+        if session.carry_over_segments.is_empty()
+            && session.carry_over_migration_quarantine.is_none()
+        {
+            return Ok(false);
+        }
+        Ok(!self.views.has_current_view(chat_id).await?)
     }
 }
 
@@ -93,7 +114,7 @@ fn project_details(
     session: &ChatRegistryEntry,
     metadata: Option<ChatMetadata>,
     source: Option<AgentTranscriptSourceLocation>,
-    archived_message_count: u64,
+    carry_over: Option<ChatCarryOverDetailsDto>,
 ) -> ChatDetailsResponse {
     let (first_message, created_at, last_activity_at) = metadata
         .map(|meta| (meta.first_message, meta.created_at, meta.last_activity))
@@ -113,18 +134,22 @@ fn project_details(
         last_activity_at: last_activity_at.filter(|at| !at.is_empty()),
         agent_session_id: session.agent_session_id.clone().filter(|id| !id.is_empty()),
         transcript_source,
-        carry_over: ChatCarryOverDetailsDto {
-            revision: carry_over_revision(
-                &session.carry_over_segments,
-                session.carry_over_migration_quarantine.as_ref(),
-            ),
-            archived_message_count,
-            segments: session
-                .carry_over_segments
-                .iter()
-                .map(segment_details)
-                .collect(),
-        },
+        carry_over,
+    }
+}
+
+fn carry_over_details(session: &ChatRegistryEntry) -> ChatCarryOverDetailsDto {
+    ChatCarryOverDetailsDto {
+        revision: carry_over_revision(
+            &session.carry_over_segments,
+            session.carry_over_migration_quarantine.as_ref(),
+        ),
+        archived_message_count: archived_logical_count(&session.carry_over_segments),
+        segments: session
+            .carry_over_segments
+            .iter()
+            .map(segment_details)
+            .collect(),
     }
 }
 
@@ -182,13 +207,13 @@ mod tests {
             "carryOverMigrationQuarantine":null,"parentChatId":null,"lineage":null,
         });
         let mut session = normalize_chat_registry_entry(raw.as_object().unwrap(), CHAT).unwrap();
-        let no_history = project_details(CHAT, &session, None, None, 0);
+        let no_history = project_details(CHAT, &session, None, None, None);
         assert_eq!(
             serde_json::to_value(no_history).unwrap(),
             json!({
                 "chatId":CHAT,"firstMessage":"","createdAt":null,"lastActivityAt":null,
                 "agentSessionId":null,"transcriptSource":null,
-                "carryOver":{"revision":"carry-v1:0","archivedMessageCount":0,"segments":[]},
+                "carryOver":null,
             })
         );
         let metadata = ChatMetadata {
@@ -221,7 +246,7 @@ mod tests {
             Some(AgentTranscriptSourceLocation::ProviderReference {
                 value: "synthetic-source".into(),
             }),
-            6,
+            Some(carry_over_details(&session)),
         );
         assert_eq!(details.first_message, "Synthetic first prompt");
         assert_eq!(details.created_at, None);
@@ -233,13 +258,14 @@ mod tests {
                 value: "synthetic-source".into(),
             })
         );
-        assert!(details.carry_over.revision.starts_with("carry-v5:"));
-        assert_eq!(details.carry_over.archived_message_count, 6);
-        assert_eq!(details.carry_over.segments[0].stored_message_count, 8);
-        assert_eq!(details.carry_over.segments[0].visible_message_count, 5);
-        assert!(details.carry_over.segments[0].truncated);
+        let carry_over = details.carry_over.unwrap();
+        assert!(carry_over.revision.starts_with("carry-v5:"));
+        assert_eq!(carry_over.archived_message_count, 6);
+        assert_eq!(carry_over.segments[0].stored_message_count, 8);
+        assert_eq!(carry_over.segments[0].visible_message_count, 5);
+        assert!(carry_over.segments[0].truncated);
         assert_eq!(
-            details.carry_over.segments[0]
+            carry_over.segments[0]
                 .trailing_handoff
                 .as_ref()
                 .unwrap()

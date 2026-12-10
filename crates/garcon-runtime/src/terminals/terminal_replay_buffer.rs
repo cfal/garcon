@@ -1,5 +1,3 @@
-//! The bounded replay buffer of a terminal's output.
-
 use std::collections::VecDeque;
 
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};

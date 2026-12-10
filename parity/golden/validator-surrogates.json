@@ -7,8 +7,8 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Scheduled prompt is invalid",
-            "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
+            "error": "Request body is not well-formed Unicode.",
+            "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
           }
@@ -58,8 +58,8 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Scheduled prompt is invalid",
-            "errorCode": "SCHEDULED_PROMPT_VALIDATION_FAILED",
+            "error": "Request body is not well-formed Unicode.",
+            "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
           }
@@ -84,8 +84,8 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A non-empty draft within the supported size limit is required.",
-            "errorCode": "PROMPT_REFINEMENT_INVALID_REQUEST",
+            "error": "Request body is not well-formed Unicode.",
+            "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
           }
@@ -110,8 +110,8 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "A non-empty draft within the supported size limit is required.",
-            "errorCode": "PROMPT_REFINEMENT_INVALID_REQUEST",
+            "error": "Request body is not well-formed Unicode.",
+            "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
           }
@@ -278,11 +278,6 @@
           "workspace/agent-data": "0755",
           "workspace/agent-data/shell": "0755",
           "workspace/agent-data/shell/sessions-v1": "0755",
-          "workspace/carryover-transcripts": "0700",
-          "workspace/carryover-transcripts/quarantine": "0700",
-          "workspace/carryover-transcripts/segments": "0700",
-          "workspace/carryover-transcripts/tmp": "0700",
-          "workspace/carryover-transcripts/trash": "0700",
           "workspace/shares": "0700",
           "workspace/transcript-ledgers": "0700"
         },

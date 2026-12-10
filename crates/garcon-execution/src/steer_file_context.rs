@@ -1,5 +1,3 @@
-//! The bounded file context lookup used by direct and queued steering.
-
 use std::{cell::RefCell, collections::HashSet, rc::Rc, time::Duration};
 
 use garcon_base::log::Logger;
@@ -76,7 +74,6 @@ impl SteerFileContext {
         let content = input.content.to_owned();
         let path = path.to_owned();
         let executor = input.executor_id.map(str::to_owned);
-        // Timeout stops the waiter, not accounting for the still-unsettled read.
         tokio::task::spawn_local(async move {
             let signal = CancellationToken::new();
             let read = file_mentions.resolve(

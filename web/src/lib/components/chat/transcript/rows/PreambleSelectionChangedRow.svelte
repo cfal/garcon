@@ -1,6 +1,4 @@
 <script lang="ts">
-	// Configuration-change notice: distinct from application, may list zero
-	// entries, and renders `None applicable` for an empty projection.
 	import type { PreambleSelectionChangedNoticeDetail } from '$shared/transcript-notice-details';
 	import * as m from '$lib/paraglide/messages.js';
 	import ChatEventCard from './ChatEventCard.svelte';

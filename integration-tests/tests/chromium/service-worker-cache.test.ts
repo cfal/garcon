@@ -124,7 +124,6 @@ test("service worker caches late navigation and isolates cache-write failures", 
     expect(
       await page.evaluate(async () => (await fetch("/asset-one")).text()),
     ).toBe("asset bytes");
-    // A second fetch event lets rejection handling from the first event finish.
     expect(
       await page.evaluate(async () => (await fetch("/asset-two")).text()),
     ).toBe("asset bytes");

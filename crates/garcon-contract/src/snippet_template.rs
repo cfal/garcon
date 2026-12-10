@@ -1,5 +1,3 @@
-//! Snippet template expansion, shared with `contract/snippet-template.ts`.
-
 use std::fmt;
 
 use garcon_js::utf16;

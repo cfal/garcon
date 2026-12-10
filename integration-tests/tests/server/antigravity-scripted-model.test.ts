@@ -103,7 +103,6 @@ test('keeps healthy models available if agy disappears after credentials are con
   });
 }, TURN_TIMEOUT_MS);
 
-// The fixture depends on Linux rejecting exec with ETXTBSY while the executable is open for writing.
 test.skipIf(process.platform !== 'linux')('retries post-login discovery after temporary spawn pressure on the executor', async () => {
   let busyExecutable: FileHandle | undefined;
   const releaseExecutable = async () => {
@@ -186,8 +185,6 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
         );
         expect(local.antigravity).toMatchObject({ authenticated: false, source: 'none' });
       }
-      // agy honors only AGY_CLI_DISABLE_AUTO_UPDATE=true; any other value lets
-      // `agy models` start the updater, which replaced the pinned binary.
       expect(await antigravityUpdaterSpawns(fixture.executionDirs)).toBe(0);
       requireEnvironment().model.assertSettled();
     }, {
@@ -203,7 +200,6 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
     const { model, serverEnvironment } = requireEnvironment();
     const reply = marker('DEFAULT_REPLY');
     model.scriptTurn([geminiText(reply)]);
-    // No modelProvider setting: the CLI can run a turn even though `agy models` lists no IDs.
     await withIntegrationFixture('antigravity-scripted-default', async (fixture) => {
       const catalog = await fixture.client.listAgentCatalog();
       const agent = catalog.agents.find((entry) => entry.id === 'antigravity');
@@ -228,7 +224,6 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
     const { model } = requireEnvironment();
     const hash = marker('HASH');
     const half = Math.floor(hash.length / 2);
-    // Leading indentation and Markdown spanning chunk boundaries must both survive.
     const held = model.scriptHeldTurn([
       geminiThought('Checking the merge.'),
       geminiText('    deploy --dry-run\n\n- **Merged:** at `'),
@@ -252,7 +247,6 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
       const output = messages.map(({ message }) => message)
         .filter((message) => message.type === 'thinking' || message.type === 'assistant-message');
       expect(output.at(-1)?.type).toBe('assistant-message');
-      // agy may batch thoughts differently, but their text and order are unchanged.
       expect(messagesOfType(messages, 'thinking').map((message) => message.content).join(''))
         .toBe('Checking the merge. Then the deploy. Then the status. Done.');
       model.assertSettled();
@@ -426,7 +420,6 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
       expect(userContents(transcript)).toEqual(prompts);
       expect(assistantContents(transcript)).toEqual(replies);
       const requests = testEnvironment.model.requests();
-      // agy 1.5.13 sends the same Gemini model with different thinking budgets for Low and High.
       const thinkingBudgets = native ? [1024, 1024, -1, 1024] : [1024, 1024, -1];
       expect(requests).toMatchObject(thinkingBudgets.map((thinkingBudget) => ({
         model: 'gemini-3.1-pro-preview', body: { generationConfig: { thinkingConfig: { thinkingBudget } } },
@@ -689,7 +682,6 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
       await withTimeout(successor.requested, LIVE_TURN_TIMEOUT_MS, () => 'agy did not dispatch the successor turn');
       await withTimeout(aborted, LIVE_TURN_TIMEOUT_MS, () => 'agy did not abort the stopped model request');
       expect(await readFile(launches, 'utf8')).toBe(firstLaunch);
-      // Offers the stopped reply while the successor is still active.
       held.release();
       successor.release();
       await waitForVisibleResponse({ fixture, chatId, turnId: next.turnId, marker: reply, afterIndex: nextCursor });
@@ -704,7 +696,6 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
       resolveServerEnvironment: (dirs) => ({ GARCON_ANTIGRAVITY_BINARY: join(dirs.home, 'record-agy') }),
       async prepareWorkspace(dirs) {
         await testEnvironment.prepareWorkspace(dirs);
-        // Records launches without interposing on real ACP traffic.
         await writeFile(join(dirs.home, 'record-agy'), [
           '#!/bin/sh',
           'if [ "$1" = acp ]; then echo "$$" >> "$HOME/acp-launches"; fi',
@@ -786,8 +777,6 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
     }, { ...withScriptedAntigravity(), executorReadiness: 'primary-and-bulk' });
   }, TURN_TIMEOUT_MS);
 
-  // agy ignores the cwd passed to session/resume and keeps the directory
-  // recorded with the conversation, so Garcon refuses to move the chat.
   test('refuses a project path update, which agy would not apply', async () => {
     const testEnvironment = requireEnvironment();
     const reply = marker('PATH_REPLY');
@@ -820,7 +809,6 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
 
     try {
       await withIntegrationFixture('antigravity-scripted-title', async (fixture) => {
-        // In the remote lanes the chat stays Local and only its title runs on the worker.
         const chatModel = fixture.client.executorId === 'local' ? generationModel : localModel;
         const held = chatModel.scriptHeldTurn([geminiText(reply)]);
         const deniedPath = join(fixture.executionDirs.project, 'unexpected-title-command');
@@ -868,8 +856,6 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
   }, TURN_TIMEOUT_MS);
 });
 
-// The edit test passes the execution project path through the prompt, since the
-// fake model only sees what agy sends it.
 function projectPathFrom(text: string): string {
   const match = text.match(/PROJECT=(.+?)=PROJECT/);
   if (!match) throw new Error('The prompt did not carry the project path.');

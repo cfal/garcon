@@ -19,8 +19,6 @@ export interface PreambleApplicationNoticeDetail {
   readonly preambles: readonly AppliedPreambleReference[];
 }
 
-// Configuration-change fact, distinct from application: it may list zero entries
-// and is never fed into native sanitation evidence.
 export interface PreambleSelectionChangedNoticeDetail {
   readonly type: 'preamble-selection-changed';
   readonly preambles: readonly AppliedPreambleReference[];
@@ -30,6 +28,10 @@ export interface CarryoverMigrationQuarantineNoticeDetail {
   readonly type: 'carryover-migration-quarantine';
   readonly artifactId: string;
   readonly errorCode: string;
+}
+
+export interface HistoryNotImportedNoticeDetail {
+  readonly type: 'history-not-imported';
 }
 
 export interface HandoffSummaryNoticeDetail {
@@ -98,6 +100,7 @@ export type TranscriptNoticeDetail =
   | PreambleApplicationNoticeDetail
   | PreambleSelectionChangedNoticeDetail
   | CarryoverMigrationQuarantineNoticeDetail
+  | HistoryNotImportedNoticeDetail
   | HandoffSummaryNoticeDetail
   | PublicationGapNoticeDetail
   | ChatIdDisclosureNoticeDetail
@@ -132,8 +135,6 @@ function appliedPreambleReferences(
     const raw = entry as Record<string, unknown>;
     if (typeof raw.id !== 'string' || !isPreambleId(raw.id) || ids.has(raw.id)) return null;
     const title = normalizePreambleTitle(raw.title);
-    // Canonical equality: the stored title must already be its normalized
-    // form, so edge whitespace never survives validation.
     if (title === null || title !== raw.title) return null;
     if (!Object.keys(raw).every((key) => key === 'id' || key === 'title')) return null;
     ids.add(raw.id);
@@ -158,6 +159,12 @@ export function isPreambleSelectionChangedNoticeDetail(
   const detail = value as Record<string, unknown>;
   if (Object.keys(detail).some((key) => key !== 'type' && key !== 'preambles')) return false;
   return appliedPreambleReferences(detail, 0) !== null;
+}
+
+export function isHistoryNotImportedNoticeDetail(
+  value: unknown,
+): value is HistoryNotImportedNoticeDetail {
+  return hasType(value, 'history-not-imported');
 }
 
 export function isHandoffSummaryNoticeDetail(
@@ -266,6 +273,7 @@ export function parseTranscriptNoticeDetail(value: unknown): TranscriptNoticeDet
       errorCode: value.errorCode,
     };
   }
+  if (isHistoryNotImportedNoticeDetail(value)) return { type: value.type };
   if (isHandoffSummaryNoticeDetail(value)) return { type: value.type };
   if (isChatIdDisclosureNoticeDetail(value)) return { type: value.type };
   if (isChatIdDiscoveryFailureNoticeDetail(value)) {

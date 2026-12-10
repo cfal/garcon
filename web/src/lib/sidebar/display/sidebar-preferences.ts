@@ -26,7 +26,6 @@ export function normalizeSidebarGroupingFields(value: unknown): SidebarGroupingS
 	return result;
 }
 
-/** Converts stored presets once; runtime grouping has no preset-specific branches. */
 export function migrateSidebarGrouping(value: unknown): SidebarGroupingSelection[] {
 	const presets: Record<string, SidebarGroupingField[]> = {
 		project: ['executor', 'project'],

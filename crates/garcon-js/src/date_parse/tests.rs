@@ -54,7 +54,6 @@ fn dates_and_time_zones_match_frozen_cases_in_separate_processes() {
             .env("GARCON_DATE_CASE_TZ", zone)
             .output()
             .unwrap();
-        // A selector that matches no test also exits successfully.
         let stdout = String::from_utf8_lossy(&output.stdout);
         let summary = stdout
             .lines()
@@ -73,7 +72,6 @@ fn dates_and_time_zones_match_frozen_cases_in_separate_processes() {
 
 #[test]
 fn check_current_zone() {
-    // This entry point runs once per TZ in a fresh process, not through set_var.
     let Ok(zone) = std::env::var("GARCON_DATE_CASE_TZ") else {
         return;
     };

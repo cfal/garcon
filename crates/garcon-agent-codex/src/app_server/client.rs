@@ -63,7 +63,6 @@ use super::{
 mod process_tests;
 
 pub const CODEX_STEER_ACKNOWLEDGEMENT_TIMEOUT: Duration = Duration::from_secs(15);
-// The client has no provider logger; contained panics log here.
 const LOG_SCOPE: &str = "codex-app-server";
 const STDOUT_READER_SITE: &str = "codex.app_server.stdout_reader";
 const STDOUT_LINE_SITE: &str = "codex.app_server.stdout_line";
@@ -471,7 +470,6 @@ struct ClientState {
     initialized: bool,
     shutdown: Option<SharedTask<()>>,
     shutdown_requested: bool,
-    // Registrations the client keeps for its lifetime, as the original's listeners live on its emitter.
     owned: Vec<Subscription>,
 }
 
@@ -513,7 +511,6 @@ impl CodexAppServerClient {
         self.0.listeners.subscribe(listener)
     }
 
-    /// Keeps the registration until the client shuts down.
     pub(crate) fn on_event_with_client(
         &self,
         listener: impl Fn(&Self, &CodexAppServerEvent) -> ExecutorResult<()> + 'static,
@@ -541,8 +538,6 @@ impl CodexAppServerClient {
                 ready.clone()
             } else {
                 let client = self.clone();
-                // Armed before the spawn: a failed or panicking start, or one
-                // dropped before it settles, leaves no cached startup behind.
                 let forget = defer({
                     let client = Rc::downgrade(&self.0);
                     move || {
@@ -671,9 +666,6 @@ impl CodexAppServerClient {
                 state.ready = None;
                 if let Some(proc) = state.process.take() {
                     let client = self.clone();
-                    // Releases the wiring even if the caller drops its shutdown
-                    // wait, and from a guard armed before the spawn, so a panic
-                    // or an unsettled drop releases it too.
                     let release = defer({
                         let client = Rc::downgrade(&self.0);
                         move || {
@@ -688,7 +680,6 @@ impl CodexAppServerClient {
                     let task = contain_future(SHUTDOWN_SITE, async move {
                         let result = client.shutdown_process(&proc).await.map_err(Rc::from);
                         test_fault::maybe_panic(SHUTDOWN_SITE);
-                        // The process watcher emits Exit before shutdown resolves.
                         drop(release);
                         result
                     })
@@ -733,7 +724,6 @@ impl CodexAppServerClient {
         }
         let previous = self.0.state.borrow().process.clone();
         if let Some(previous) = previous {
-            // Waits for a rejected startup peer instead of leaving its writer running as the original can.
             self.shutdown_process(&previous).await?;
             if self.0.state.borrow().shutdown_requested {
                 return Err(message("Codex app-server client is shut down"));
@@ -915,8 +905,6 @@ impl CodexAppServerClient {
         Ok(())
     }
 
-    /// Contains each Exit listener, so one that panics cannot keep a later
-    /// one from retiring its state; a listener's error still ends the emission.
     fn emit_exit(&self, code: i32) {
         let event = CodexAppServerEvent::Exit(code);
         for listener in self.0.listeners.snapshot() {
@@ -1030,10 +1018,6 @@ impl CodexAppServerClient {
                 client.read_stdout(stdout, generation, max_bytes),
             )
             .await;
-            // Armed only once the reader has returned, so a task dropped while it
-            // reads, as at runtime teardown, leaves the process to end as it does
-            // without containment. A dead reader leaves every pending call and
-            // the utility queue waiting, so its process is killed and reaped.
             let abandon = defer(move || {
                 let _ = reader_process.signal(TerminationSignal::Sigkill);
             });
@@ -1063,9 +1047,6 @@ impl CodexAppServerClient {
             #[cfg(windows)]
             let status = wait_child(&mut child, signal_commands).await;
             let code = status.map_or(1, exit_code);
-            // signal() checks this publication to avoid a reaped and possibly reused
-            // pid, so it must happen in the poll that reaped the child, with no await
-            // before it. Nothing run from watch_exit may signal a held process handle.
             let _exited = defer(move || {
                 let _ = exit.send(Some(code));
             });
@@ -1289,7 +1270,6 @@ impl CodexAppServerClient {
         let (pending, stdout_failure) = {
             let mut state = self.0.state.borrow_mut();
             state.process = None;
-            // Keeps startup single-flight until its initialize request has settled.
             if std::mem::take(&mut state.initialized) {
                 state.ready = None;
             }
@@ -1342,8 +1322,6 @@ fn reject_pending(pending: PendingRequest, error: Box<dyn Error>) {
     let _ = pending.resolve.send(Err(error));
 }
 
-// The error a contained panic settles a shared startup or shutdown with, after
-// logging it once.
 fn contained_failure(report: &PanicReport) -> Rc<dyn Error> {
     report.log(&create_logger(LOG_SCOPE), "Codex app-server");
     Rc::new(NamedError {

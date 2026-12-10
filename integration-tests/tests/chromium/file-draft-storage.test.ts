@@ -139,7 +139,6 @@ describe('File draft storage', () => {
         const retained = await repository.getDrafts(user, deployment);
         await repository.putDraft(draft);
 
-        // Deleting the previous backup and writing its replacement share a transaction.
         IDBObjectStore.prototype.put = function (...args) {
           if (this.name === 'drafts') throw new Error('write failed');
           return originalPut.apply(this, args);

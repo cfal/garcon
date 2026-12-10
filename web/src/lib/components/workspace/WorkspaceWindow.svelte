@@ -352,7 +352,6 @@
 			>
 				{#if chatIsActive && activeChat && activePanel && (isVisible || retainedInThisWindow)}
 					{#key activePanel}
-						<!-- Keeps the admitted chat stable while panel registration publication catches up. -->
 						{const panel = activePanel}
 						{const surfaceId = chatSurface.id}
 						{const initialChat = activeChat}

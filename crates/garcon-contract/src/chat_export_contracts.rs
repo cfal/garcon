@@ -1,6 +1,3 @@
-//! Transcript export formats and categories, shared with
-//! `contract/chat-export-contracts.ts`.
-
 use garcon_js::{
     clock::{parse_iso_timestamp, to_iso_string},
     is_safe_integer,
@@ -10,10 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::chat_id::{ChatId, parse_chat_id};
-pub use crate::transcript_entry_categories::{
-    TRANSCRIPT_ENTRY_CATEGORY_ALIASES as TRANSCRIPT_EXPORT_CATEGORY_ALIASES,
-    TRANSCRIPT_ENTRY_OPTIONAL_CATEGORIES as TRANSCRIPT_EXPORT_CATEGORIES,
-};
+pub use crate::transcript_entry_categories::TRANSCRIPT_ENTRY_CATEGORY_ALIASES as TRANSCRIPT_EXPORT_CATEGORY_ALIASES;
+pub use crate::transcript_entry_categories::TRANSCRIPT_ENTRY_OPTIONAL_CATEGORIES as TRANSCRIPT_EXPORT_CATEGORIES;
 use crate::transcript_entry_categories::{
     TranscriptEntryOptionalCategory, canonical_transcript_entry_optional_categories,
     is_transcript_entry_optional_category,

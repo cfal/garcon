@@ -1,7 +1,3 @@
-// Typed contracts for the tool display system. Defines the shape
-// of display rules that control how each tool's input and result
-// are rendered in the chat UI.
-
 export type ToolPayload = Record<string, unknown>;
 
 export type ToolDisplayMode = 'inline' | 'collapsible' | 'hidden';

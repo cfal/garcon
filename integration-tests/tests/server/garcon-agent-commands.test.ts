@@ -354,7 +354,6 @@ describe('assistant start and schedule commands', () => {
         ? waitForOutcome(fixture, source, 'agent-start-outcome', cursor, (detail, viewId) =>
           detail.type === 'agent-start-outcome' && detail.status === 'accepted' && detail.ref === 'task'
           && detail.requestOrdinal === 3 && detail.requestViewId === viewId).then((outcome) => {
-          // The independent schedule echo can otherwise commit before the accepted notice.
           scheduleAcknowledgment.releaseEcho();
           return outcome;
         })
@@ -389,7 +388,6 @@ describe('assistant start and schedule commands', () => {
       if (firstAcknowledgment) {
         const firstRequest = await firstAcknowledgment.received;
         expect([expectedStartResult, expectedScheduleResult]).toContain(firstRequest.lastUserText);
-        // The original turn's historical idle event is not an acknowledgment-delivery barrier.
         await fixture.client.waitForProcessing(source, false, { afterIndex: cursor });
         expect(fixture.fakeProviders.openAi.requests().filter((request) =>
           request.lastUserText === expectedStartResult || request.lastUserText === expectedScheduleResult,

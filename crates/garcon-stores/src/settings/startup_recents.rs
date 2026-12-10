@@ -61,23 +61,15 @@ pub(super) fn normalize_path_settings(paths: &Value) -> Result<Value, &'static s
 
 pub(super) fn sanitize_path_settings(raw: &Value) -> (Value, bool) {
     let raw_paths = &raw["paths"];
-    let legacy = raw.get("lastProjectPath").and_then(optional_path);
     let pinned = sorted_pinned_project_paths(&raw_paths["pinnedProjectPaths"]);
     let current = dedupe_paths(
         values(&raw_paths["recentProjectPaths"]),
         RECENT_PROJECT_PATHS_LIMIT,
     );
-    let mut recent = current;
-    if let Some(legacy) = legacy
-        && !recent.iter().any(|path| path == legacy)
-        && recent.len() < RECENT_PROJECT_PATHS_LIMIT
-    {
-        recent.push(legacy.into());
-    }
+    let recent = current;
     let pinned = json!(pinned);
     let has_pinned = raw_paths["pinnedProjectPaths"].is_array();
-    let migrated = legacy.is_some()
-        || (has_pinned && raw_paths["pinnedProjectPaths"] != pinned)
+    let migrated = (has_pinned && raw_paths["pinnedProjectPaths"] != pinned)
         || raw_paths["recentProjectPaths"]
             .as_array()
             .is_none_or(|previous| previous.len() != recent.len());
@@ -111,16 +103,6 @@ pub(super) fn sanitize_recent_agent_setting(raw: &Value) -> Option<RecentAgentSe
         model_endpoint_id: optional_string(&raw["modelEndpointId"]).map(str::to_owned),
         model_protocol: protocol(&raw["modelProtocol"]),
     })
-}
-
-pub(super) fn legacy_recent_agent_setting(raw: &Value) -> Option<RecentAgentSetting> {
-    sanitize_recent_agent_setting(&json!({
-        "agentId": raw["lastAgentId"],
-        "model": raw["lastModel"],
-        "apiProviderId": raw["lastApiProviderId"],
-        "modelEndpointId": raw["lastModelEndpointId"],
-        "modelProtocol": raw["lastModelProtocol"],
-    }))
 }
 
 pub(super) fn dedupe_recent_agent_settings(
@@ -187,13 +169,6 @@ fn sanitize_execution_defaults_patch(raw: &Value) -> ExecutionDefaultsPatch {
     }
 }
 
-pub(super) fn legacy_execution_defaults(raw: &Value) -> ExecutionDefaults {
-    sanitize_execution_defaults(&json!({
-        "permissionMode": raw["lastPermissionMode"],
-        "thinkingMode": raw["lastThinkingMode"],
-    }))
-}
-
 pub(super) fn full_execution_defaults_patch(
     defaults: &ExecutionDefaults,
 ) -> ExecutionDefaultsPatch {
@@ -235,7 +210,6 @@ pub(super) fn sanitize_execution_defaults_settings(raw: &Value) -> (RemoteExecut
                 json!(patch.permission_mode),
                 json!(patch.thinking_mode),
             );
-            // Assignment to this accessor on a plain JavaScript record doesn't create a key.
             if normalized != "__proto__" {
                 defaults.by_agent.insert(normalized.into(), patch);
             }
@@ -256,9 +230,11 @@ pub(super) fn order_execution_defaults_keys(defaults: &mut RemoteExecutionDefaul
 }
 
 fn execution_fields_changed(raw: &Value, permission_mode: Value, thinking_mode: Value) -> bool {
-    raw.get("permissionMode").is_some_and(|old| old != &permission_mode)
-        || raw.get("thinkingMode").is_some_and(|old| old != &thinking_mode)
-        // The original compares against the newly parsed object by identity.
+    raw.get("permissionMode")
+        .is_some_and(|old| old != &permission_mode)
+        || raw
+            .get("thinkingMode")
+            .is_some_and(|old| old != &thinking_mode)
         || raw.get("agentSettingsById").is_some()
 }
 

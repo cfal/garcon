@@ -88,8 +88,6 @@ impl Drop for LedgerPin {
     }
 }
 
-// The slot holds identity, flight and residency metadata. The same cache maps
-// hold the actual handles before and after the serving switch.
 pub(super) struct Residency {
     opener: Rc<LedgerOpener>,
     slots: IndexMap<Box<str>, Slot>,
@@ -329,8 +327,6 @@ impl ConnectionCache {
             .slots
             .get(chat_id)
             .ok_or(Admission::UnknownChat)?;
-        // Pins admitted before a maintenance or deletion reservation can still
-        // use the installed writer until they drain. New pins cannot join.
         if !slot.pinned() {
             return Err(Admission::NotInstalled.into());
         }
@@ -359,14 +355,10 @@ enum Acquire {
     RetiringOpen(OpenFlight),
 }
 
-/// What a test probe finds for a chat without registering, pinning or opening it.
 #[cfg(any(test, feature = "test-support"))]
 pub(super) enum ResidentView {
-    /// The installed writer's current view.
     Installed(Option<TranscriptView>),
-    /// No writer serves the chat, so its database file holds the answer.
     OnDisk,
-    /// A release, checkout, open or reset is settling.
     Settling(Rc<Notify>),
 }
 
@@ -395,7 +387,6 @@ impl TranscriptLedgerStore {
                 .open_failure(chat_id)
                 .unwrap_or_else(|| Admission::Retired.into()));
         }
-        // A failed delete keeps its tombstone while the files may remain.
         slot.require_live()?;
         if let Some(failure) = state
             .fences
@@ -454,8 +445,6 @@ impl TranscriptLedgerStore {
         let mut pending = None;
         loop {
             let step = self.acquire_step(key, mode)?;
-            // Keep a ready installation off the idle LRU until we have
-            // atomically taken our own pin, or seen it retire.
             drop(pending.take());
             match step {
                 Acquire::Ready(pin) => return Ok(pin),
@@ -635,8 +624,6 @@ impl OpenInstaller for TranscriptLedgerStore {
             return stale_open(outcome);
         }
         if cache.entries.contains_key(key.chat_id.as_ref()) {
-            // There is already a serving writer. Keep only the physical-close
-            // join, not an opening that could strand future acquires.
             slot.rejected_open = slot
                 .opening
                 .take()

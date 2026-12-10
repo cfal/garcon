@@ -26,7 +26,6 @@ function open(options: Parameters<typeof openDirectoryBrowser>[0]): Harness {
 	return harness;
 }
 
-// Lets settled requests and the effects they trigger run to quiescence.
 async function settle(): Promise<void> {
 	for (let turn = 0; turn < 4; turn += 1) {
 		await Promise.resolve();
@@ -171,7 +170,6 @@ describe('DirectoryBrowserState confirming a selection', () => {
 		await settle();
 		expect(sheet.browser.directory).toBe('/repo/alpha');
 		expect(names(sheet)).toEqual(['alpine', 'nested']);
-		// A directory reached from a listing exists, so it is selectable while it loads.
 		sheet.browser.navigate('/repo/alpha/nested');
 		expect(sheet.browser.listing.status).toBe('loading');
 		expect(names(sheet)).toEqual([]);
@@ -400,7 +398,6 @@ describe('DirectoryBrowserState creating a directory', () => {
 		expect(sheet.browser.listing.status).toBe('ready');
 		expect(names(sheet)).toEqual(['alpha', 'alpha-two', 'beta', 'gamma']);
 
-		// A definite refusal cannot have changed the directory, so it is not read again.
 		const listings = browsedPaths().length;
 		vi.mocked(createDirectory).mockRejectedValueOnce(
 			new ApiError(403, 'Permission denied', 'FILE_PERMISSION_DENIED'),

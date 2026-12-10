@@ -1,22 +1,16 @@
 import { isRecord } from './json.js';
 
-// Usage windows are calendar days in the viewer's zone, inclusive at both ends.
 export const USAGE_WINDOW_DAYS = [7, 30, 90] as const;
 export type UsageWindowDays = typeof USAGE_WINDOW_DAYS[number];
 export const MAX_USAGE_WINDOW_DAYS = 90;
-// Executors keep parsed usage for this long; older usage cannot be reported.
 export const USAGE_RETENTION_DAYS = 92;
-// Bounds one agent's report: a day-by-model bucket per used model per day.
 export const MAX_USAGE_BUCKETS = 10_000;
 export const MAX_USAGE_MODEL_NAME_LENGTH = 200;
-// A cold read parses every transcript in the window; warm reads only stat files. Stays
-// under the executor link's default RPC deadline so a timeout reports as a usage failure.
 export const USAGE_READ_TIMEOUT_MS = 110_000;
 
 const USAGE_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
 const DAY_MS = 86_400_000;
 
-/** Input totals sum uncached input, cache reads, and cache writes; reasoning is already inside output. */
 export interface UsageTokenTotals {
   readonly uncachedInputTokens: number;
   readonly cachedInputTokens: number;
@@ -32,7 +26,6 @@ export interface UsageCategoryCost {
   readonly output: number;
 }
 
-/** One agent's usage of one model on one calendar day. Cost covers priced records only. */
 export interface UsageBucket {
   readonly day: string;
   readonly model: string;
@@ -46,8 +39,6 @@ export interface UsageBucket {
   readonly sessions: number;
 }
 
-// `missing`: the agent keeps no transcripts on this executor. `partial`: some
-// transcripts or records could not be read. `failed`: the read itself failed.
 export type UsageSourceStatus = 'ok' | 'missing' | 'partial' | 'failed';
 
 export interface UsageReadRequest {
@@ -56,16 +47,13 @@ export interface UsageReadRequest {
   readonly timeZone: string;
 }
 
-/** What one agent integration reports for a window on its executor. */
 export interface AgentUsageReport {
   readonly status: Exclude<UsageSourceStatus, 'failed'>;
   readonly buckets: readonly UsageBucket[];
   readonly scannedFiles: number;
   readonly unreadableFiles: number;
   readonly malformedRecords: number;
-  // Distinct across the window; bucket counts repeat sessions spanning days or models.
   readonly distinctSessions: number;
-  // Date of the built-in price table that priced the buckets.
   readonly pricingAsOf: string;
 }
 
@@ -126,11 +114,6 @@ export function isUsageTimeZone(value: unknown): value is string {
   }
 }
 
-/**
- * Formats instants as `YYYY-MM-DD` calendar days in a zone. Builds the day from
- * date parts so it does not depend on any locale's date order. Throws a
- * RangeError for an unknown zone.
- */
 export function usageDayFormatter(timeZone: string): (time: number | Date) => string {
   const format = new Intl.DateTimeFormat('en-US', {
     timeZone, numberingSystem: 'latn', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -148,20 +131,12 @@ export function usageDayFormatter(timeZone: string): (time: number | Date) => st
   };
 }
 
-/**
- * Whether a window starts recently enough for executors to still hold its usage and
- * ends no later than today. Compares UTC days with a day of slack at each end, so
- * every zone's "today" window passes.
- */
 export function isUsageWindowInRange(request: UsageReadRequest, nowMs: number): boolean {
-  // A day starts up to 14 hours before its UTC date (UTC+14), so its first hours stay retained.
   const oldest = new Date(nowMs - (USAGE_RETENTION_DAYS - 2) * DAY_MS).toISOString().slice(0, 10);
-  // Today in the earliest time zone (UTC+14) is at most tomorrow in UTC.
   const latest = new Date(nowMs + DAY_MS).toISOString().slice(0, 10);
   return request.sinceDay >= oldest && request.untilDay <= latest;
 }
 
-/** Number of calendar days in an inclusive window. */
 export function usageWindowLength(sinceDay: string, untilDay: string): number {
   return Math.round((Date.parse(`${untilDay}T00:00:00Z`) - Date.parse(`${sinceDay}T00:00:00Z`)) / DAY_MS) + 1;
 }

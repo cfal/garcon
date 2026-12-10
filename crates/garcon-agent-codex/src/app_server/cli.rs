@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 use garcon_agents_common::environment::executable_override::resolve_executable_override;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{path::native as path, trim};
-use regress::Regex;
+use regex::Regex;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedCodexCli {
@@ -45,19 +45,37 @@ pub struct IncompatibleCodex;
 
 pub fn assert_compatible_codex(user_agent: &str) -> Result<(), IncompatibleCodex> {
     static VERSION: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
-        Regex::new(r"^[^\s/]+/(\d+)\.(\d+)\.\d+(?:[-+\s]|$)").expect("Codex version pattern")
+        Regex::new(concat!(
+            r"^[^[\s\x{FEFF}--\x{85}]/]+/([0-9]+)\.([0-9]+)\.[0-9]+",
+            r"(?:[-+]|[\s\x{FEFF}--\x{85}]|$)",
+        ))
+        .expect("Codex version pattern")
     });
-    let version = VERSION.find(user_agent).ok_or(IncompatibleCodex)?;
-    let major = user_agent[version.group(1).ok_or(IncompatibleCodex)?]
-        .parse::<f64>()
-        .unwrap_or(f64::INFINITY);
-    let minor = user_agent[version.group(2).ok_or(IncompatibleCodex)?]
-        .parse::<f64>()
-        .unwrap_or(f64::INFINITY);
+    let version = VERSION.captures(user_agent).ok_or(IncompatibleCodex)?;
+    let part = |index| {
+        version
+            .get(index)
+            .map(|part| part.as_str().parse::<f64>().unwrap_or(f64::INFINITY))
+            .ok_or(IncompatibleCodex)
+    };
+    let (major, minor) = (part(1)?, part(2)?);
     if major == 0.0 && minor < 171.0 {
         Err(IncompatibleCodex)
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_user_agent_version_with_ecmascript_white_space() {
+        assert!(assert_compatible_codex("codex_cli_rs/0.171.0 (Linux)").is_ok());
+        assert!(assert_compatible_codex("codex_cli_rs/0.171.0\u{FEFF}").is_ok());
+        assert!(assert_compatible_codex("codex_cli_rs/0.170.9 (Linux)").is_err());
+        assert!(assert_compatible_codex("codex_cli_rs/0.171.0\u{85}").is_err());
+        assert!(assert_compatible_codex("codex\u{FEFF}cli/0.171.0").is_err());
     }
 }

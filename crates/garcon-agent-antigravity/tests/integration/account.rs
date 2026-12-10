@@ -8,7 +8,6 @@ use garcon_agent_antigravity::{
     },
     config::{AntigravityConfig, child_environment},
 };
-use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_base::errors::error_metadata;
 use garcon_contract::{agent_auth::AgentAuthLoginStatus, agent_execution::AgentAuthSource};
 use garcon_interface::{
@@ -16,6 +15,7 @@ use garcon_interface::{
     host::AgentLogger,
     services::{AgentCatalogRequest, RequireNativeDiscovery},
 };
+use garcon_test_doubles::conformance_host;
 use serde_json::{Value, json};
 #[cfg(target_os = "linux")]
 use tokio::io::AsyncReadExt;
@@ -199,7 +199,6 @@ async fn keeps_default_on_listing_failure_but_does_not_claim_native_discovery_su
     }).await;
 }
 
-// The descendant leaves the process group before agy exits, so the exit sweep spares it.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn model_listing_timeout_includes_child_pipe_drain() {

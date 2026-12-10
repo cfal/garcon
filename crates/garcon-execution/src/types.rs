@@ -1,8 +1,3 @@
-//! State-facing and operation-facing contracts of chat execution.
-//!
-//! The coordinator module owns its options and event subscriptions. The
-//! composition root supplies the concrete owners and runs native-fork cleanup.
-
 pub(crate) use garcon_base::operation_result::contained_panic_error;
 pub use garcon_base::operation_result::{ExecutionOperationResult, contained_result};
 use garcon_base::{
@@ -465,7 +460,6 @@ pub struct AcceptedDirectOperation {
 pub struct AcceptedQueueCreate {
     pub command: AcceptedExecutionCommand<String>,
     pub content: String,
-    pub raw_content: Option<String>,
     pub images: Vec<AgentCommandImage>,
     pub client_message_id: String,
     pub transcript_view_id: String,
@@ -477,7 +471,6 @@ pub struct AcceptedQueueCreate {
 pub struct AcceptedQueueReplace {
     pub command: AcceptedExecutionCommand<String>,
     pub content: String,
-    pub raw_content: Option<String>,
     pub expected_revision: u64,
     pub settlement: Rc<dyn CommandSettlementPort>,
 }
@@ -568,7 +561,6 @@ pub struct AcceptedQueueEntrySteerOutcome {
 pub struct AcceptedQueueSteerCreate {
     pub command: AcceptedExecutionCommand<String>,
     pub content: String,
-    pub raw_content: Option<String>,
     pub client_message_id: String,
     pub transcript_view_id: String,
     pub settlement: Rc<dyn CommandSettlementPort>,
@@ -650,7 +642,6 @@ impl PartialEq for TranscriptSnapshotReservation {
 
 impl Eq for TranscriptSnapshotReservation {}
 
-/// Releases a snapshot its last holder drops without releasing it.
 pub(crate) type SnapshotReleaseGuard = ScopeGuard<Box<dyn FnOnce()>>;
 
 #[async_trait(?Send)]

@@ -1,5 +1,3 @@
-//! Fresh-chat admission for browser, CLI, scheduled, and delegated starts.
-
 mod delegated;
 #[cfg(test)]
 mod tests;
@@ -9,10 +7,7 @@ use std::{cell::Cell, rc::Rc};
 
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
-use garcon_base::{
-    domain_error::DomainError, event_loop::microtask_hop, interactive_deadline::read_before,
-    log::Logger,
-};
+use garcon_base::{domain_error::DomainError, interactive_deadline::read_before, log::Logger};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     chat_list_projector::ProjectedChatListEntry,
@@ -95,7 +90,6 @@ pub struct ChatStartInput {
     pub thinking_mode: ThinkingMode,
     pub agent_settings: Option<AgentSettingsEnvelope>,
     pub command: String,
-    pub raw_command: Option<String>,
     pub images: Option<Vec<AgentCommandImage>>,
     pub tags: Vec<String>,
     pub user_message_presentation: Option<UserMessagePresentation>,
@@ -123,7 +117,6 @@ impl From<StartChatCommandRequest> for ChatStartInput {
             thinking_mode: request.thinking_mode,
             agent_settings: Some(request.agent_settings),
             command: request.command,
-            raw_command: None,
             images: request.images,
             tags: request.tags,
             user_message_presentation: request.user_message_presentation,
@@ -230,8 +223,6 @@ impl StartCommands {
                 &input.client_request_id,
             ))
             .await;
-        // The ledger read is ready, but Bun suspends here under the chat lock.
-        microtask_hop().await;
         let Some(existing) = existing else {
             return Ok(None);
         };
@@ -491,7 +482,6 @@ impl StartCommands {
         let delegated_start = delegated.is_some();
         let mut start_options = StartSessionOptions {
             on_context_preparation: None,
-            raw_command: input.raw_command.clone(),
             images: images.clone(),
             model: None,
             permission_mode: None,
@@ -639,7 +629,6 @@ impl StartCommands {
         let signal = self.title_shutdown.clone();
         let chat = chat_id.clone();
         let prompt = prompt.to_owned();
-        // Shutdown joins admitted settings writes, not this optional discovery or query.
         tokio::task::spawn_local(async move {
             generator
                 .maybe_generate_chat_title(&chat, &prompt, Some(&signal))
@@ -867,7 +856,6 @@ impl DirectInputPreparation for StartPreparation {
                 self.transcript_store.delete_chat(self.target.key()).await?;
             }
             StartLedgerCustody::Promoted => {
-                // A failed launch can leave its producer holding the writer after registry removal.
                 self.transcript_service
                     .delete_managed_chat(self.target.key())
                     .await?;
@@ -976,7 +964,6 @@ fn start_payload(
         "userMessagePresentation": input.user_message_presentation,
     });
     if input.agent_settings.is_none() {
-        // INFALLIBLE: the command fingerprint is an object literal.
         payload
             .as_object_mut()
             .expect("start payload object")

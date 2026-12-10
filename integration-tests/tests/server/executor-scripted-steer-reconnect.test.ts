@@ -45,7 +45,6 @@ for (const executionBackend of remoteBackendsForTrace()) {
           whenTurnUnavailable: 'queue',
         })).toMatchObject({ delivery: 'queued' });
 
-        // The turn becomes steerable while the link is down, so only the worker sees it happen.
         const outage = client.markEvents();
         proxy!.refuseConnections();
         proxy!.disconnect();

@@ -1,5 +1,3 @@
-//! The models route and its response projection.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;
@@ -61,7 +59,7 @@ impl ModelCatalog for AgentCatalogRoutes {
         &self,
         executor_id: &str,
     ) -> ExecutionOperationResult<Vec<ApiProviderCatalogEntry>> {
-        self.providers.get_catalog(executor_id)
+        Ok(self.providers.get_catalog(executor_id)?)
     }
 }
 

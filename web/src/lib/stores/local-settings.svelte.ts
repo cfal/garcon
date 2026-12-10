@@ -1,6 +1,3 @@
-// Reactive local settings store using Svelte 5 runes. Persists
-// browser-only preferences to persisted storage.
-
 import { untrack } from 'svelte';
 import type { ComposerInputMode } from '$lib/chat/composer/markdown-input.js';
 import {
@@ -100,7 +97,6 @@ export const FILE_OPEN_PLACEMENT_VALUES = [
 	'new-window',
 	'dialog',
 ] as const satisfies readonly FileOpenPlacementPreference[];
-// Auto keeps the source visible in whatever split fits; mobile always replaces the source.
 export const FORK_OPEN_PLACEMENT_VALUES = [
 	'split-auto',
 	'split-right',
@@ -232,7 +228,6 @@ export interface LocalSettingsSnapshot extends TypographyPreferences, ComposerSt
 type BooleanPreferenceKey = {
 	[K in keyof LocalSettingsSnapshot]: LocalSettingsSnapshot[K] extends boolean ? K : never;
 }[keyof LocalSettingsSnapshot];
-// Browser notifications require permission before enabling.
 type BooleanLocalSettingKey = Exclude<BooleanPreferenceKey, 'browserNotifications'>;
 
 const DEFAULTS: LocalSettingsSnapshot = {
@@ -495,7 +490,6 @@ function parseFromRaw(parsed: Record<string, unknown>): LocalSettingsSnapshot {
 	return collectSettings((key) => parseSetting(key, parsed[key]));
 }
 
-// Stored compound preferences are JSON values; object key order is not a setting.
 function sameSetting(left: unknown, right: unknown): boolean {
 	if (Object.is(left, right)) return true;
 	if (Array.isArray(left) && Array.isArray(right)) {

@@ -138,7 +138,6 @@ async fn tlv5_remote_02_overflow_commits_one_gap_before_retained_rows_and_preser
         assert_eq!(io_after.handle_drops_on_loop, io_before.handle_drops_on_loop);
         hold.release();
         let _pressure = opener.await.unwrap();
-        // The session lease outlives its run without pinning the idle writer.
         store.evict_if_idle(&source).await.unwrap();
         assert_eq!(
             store.pin_installed(&source).err().unwrap().downcast_ref(),

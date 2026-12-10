@@ -4,7 +4,6 @@ use std::{path::PathBuf, rc::Rc};
 
 use futures::TryStreamExt;
 use garcon_agent_amp::AmpAgentIntegration;
-use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_interface::{
     host::AgentEnvironmentReader,
     integration::{AgentIntegration, AgentIntegrationClass},
@@ -13,6 +12,7 @@ use garcon_interface::{
     transcript::{AgentChatReference, AgentNativeSessionRef},
 };
 use garcon_js::json::Opaque;
+use garcon_test_doubles::conformance_host;
 use serde_json::{Value, json};
 use tokio::{fs, task::LocalSet};
 
@@ -135,57 +135,6 @@ async fn verify_repair(
         }))
         .await;
     assert!(rows(importer, chat).await.unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn tlv5_adopt_07_amp_read_failure_unit_01_retries_the_same_source_after_a_provider_read_failure()
- {
-    LocalSet::new()
-        .run_until(async {
-            let fixture = Fixture::new();
-            let importer = fixture
-                .integration
-                .legacy_history_import
-                .as_deref()
-                .unwrap();
-            assert!(
-                rows(importer, &fixture.chat(None))
-                    .await
-                    .unwrap()
-                    .is_empty()
-            );
-            let selected = fixture.chat(Some("repairable-thread"));
-            assert!(rows(importer, &selected).await.is_err());
-
-            fixture.put_executable();
-            fixture.set_export(json!({"messages":[]})).await;
-            assert!(rows(importer, &selected).await.unwrap().is_empty());
-            fixture.integration.lifecycle.stop().await.unwrap();
-        })
-        .await;
-}
-
-#[tokio::test]
-async fn tlv5_adopt_07_amp_unit_01_retries_the_same_source_after_invalid_content_parts() {
-    LocalSet::new()
-        .run_until(async {
-            let fixture = Fixture::new();
-            fixture.put_executable();
-            let importer = fixture
-                .integration
-                .legacy_history_import
-                .as_deref()
-                .unwrap();
-            assert!(
-                rows(importer, &fixture.chat(None))
-                    .await
-                    .unwrap()
-                    .is_empty()
-            );
-            verify_repair(&fixture, importer, &fixture.chat(Some("repairable-thread"))).await;
-            fixture.integration.lifecycle.stop().await.unwrap();
-        })
-        .await;
 }
 
 #[tokio::test]

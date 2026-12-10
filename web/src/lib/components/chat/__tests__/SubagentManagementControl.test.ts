@@ -48,7 +48,6 @@ describe('SubagentManagementControl', () => {
 		expect(within(trigger).getByText('1')).toBeTruthy();
 		expect(trigger.classList).toContain('border-transparent');
 		expect(container.querySelector('.border-b')).toBeNull();
-		// Entries stay hidden until the popover is opened.
 		expect(screen.queryByText('Main chat')).toBeNull();
 	});
 

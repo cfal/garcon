@@ -1,6 +1,3 @@
-//! The remote executor client: a managed remote executor that exposes a
-//! worker's integrations and services over RPC.
-
 use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use std::{
     cell::{Cell, RefCell},
@@ -32,7 +29,7 @@ use garcon_interface::{
     terminals::ExecutionTerminalService,
 };
 use garcon_js::json::Opaque;
-use garcon_link::rpc_protocol::method;
+use garcon_link::rpc_protocol::RpcMethod;
 use garcon_link::{
     bulk_connection::{BulkConnectionStatus, BulkPhase},
     failure_reason::{Failure, failure_reason},
@@ -273,8 +270,6 @@ impl RemoteExecutorClient {
             connection.retain_subscription(subscription);
         }
         let client = self.clone();
-        // Each installing candidate owns its work; a superseded candidate may
-        // close only its own transport and cannot publish availability.
         tokio::task::spawn_local(async move {
             let stage = Cell::new("describe");
             if let Err(error) = client.install(&connection, &stage).await {
@@ -308,7 +303,7 @@ impl RemoteExecutorClient {
         let reply = rpc
             .call(
                 "",
-                method::EXECUTOR_DESCRIBE,
+                RpcMethod::ExecutorDescribe,
                 Opaque::from_value(Value::Null),
                 RpcCallOptions::default(),
             )
@@ -368,7 +363,6 @@ impl RemoteExecutorClient {
             Ok(())
         }));
         stage.set("resume-bindings");
-        // Reconciliation is sent first; producer replay can fill the queue.
         let (reconciled, ()) = tokio::try_join!(biased;
             async { Ok::<_, SessionError>(rpc.reconcile_parked().await) },
             async {
@@ -676,18 +670,12 @@ impl ManagedRemoteExecutor for RemoteExecutorClient {
         {
             return false;
         }
-        // A later report for the same process finds no installed instance and
-        // leaves a replacement's installation alone.
         self.instance_id.take();
-        // Dropping the candidate fences an installation still in flight and
-        // keeps the closing session from entering the reconnect grace.
         let connection = self.connection.take();
         self.terminals.disconnect();
         self.sessions.set_backing(RpcLane::Primary, None);
         self.sessions.set_backing(RpcLane::Bulk, None);
         if let Some(connection) = connection {
-            // The link fences bulk with its primary; journaled calls on both
-            // lanes park as the sessions close and are rejected below.
             connection
                 .primary
                 .transport
@@ -749,7 +737,7 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
             .sessions
             .call(
                 "",
-                method::API_PROVIDERS_DISCOVER_MODELS,
+                RpcMethod::ApiProvidersDiscoverModels,
                 encode(request)?,
                 Some(options).into(),
             )
@@ -863,7 +851,7 @@ struct RemoteProjects(Rc<RemoteSessions>);
 impl RemoteProjects {
     async fn call(
         &self,
-        method: &str,
+        method: RpcMethod,
         request: impl Serialize,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Option<Opaque>> {
@@ -886,7 +874,7 @@ impl ExecutionProjectService for RemoteProjects {
         }
         let reply = self
             .call(
-                method::PROJECTS_TICKET_PROJECT_DEFAULT,
+                RpcMethod::ProjectsTicketProjectDefault,
                 request,
                 options.as_ref().map(ExecutorCallOptions::token_options),
             )
@@ -907,7 +895,7 @@ impl ExecutionProjectService for RemoteProjects {
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<ExecutionProjectInspectResponse> {
         let reply = self
-            .call(method::PROJECTS_INSPECT, request, options)
+            .call(RpcMethod::ProjectsInspect, request, options)
             .await?;
         decode(reply.as_ref())
     }
@@ -918,8 +906,11 @@ impl ExecutionProjectService for RemoteProjects {
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<String> {
         let reply = self
-            .call(method::PROJECTS_RESOLVE_FILE_MENTIONS, request, options)
+            .call(RpcMethod::ProjectsResolveFileMentions, request, options)
             .await?;
         decode(reply.as_ref())
     }
 }
+
+#[cfg(test)]
+mod tests;

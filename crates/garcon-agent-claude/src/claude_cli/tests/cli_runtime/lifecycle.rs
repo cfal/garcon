@@ -1,5 +1,3 @@
-// Tests provider run boundaries and permissions in the CLI runtime.
-
 use futures::FutureExt;
 use garcon_agents_common::execution::runtime_events::runtime_operation;
 use garcon_contract::chat_command_contracts::PermissionDecisionPayload;

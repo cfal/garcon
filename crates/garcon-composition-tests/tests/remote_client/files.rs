@@ -1,6 +1,3 @@
-//! Tests remote Files reads, saves, and directory creation, including lost
-//! replies.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::time::Duration;

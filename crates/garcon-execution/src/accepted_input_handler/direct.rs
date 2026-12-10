@@ -1,5 +1,3 @@
-//! Direct input: scheduling, the initial run, direct operations and their failure settlement.
-
 use super::*;
 
 impl AcceptedInputHandler {
@@ -80,8 +78,6 @@ impl AcceptedInputHandler {
             }
         };
         let chat = &input.command.chat_id;
-        // Until the failure path releases the reservation or run_direct takes it, a panic or a
-        // dropped task releases it.
         let abandon = defer({
             let coordinator = self.coordinator.clone();
             let reservation = reservation.clone();
@@ -174,15 +170,12 @@ impl AcceptedInputHandler {
                 return Err(error);
             }
         };
-        // Until the reservation reaches the caller or the failure path releases it, a panic or a
-        // dropped task discards the prepared input and releases the reservation.
         let abandon = defer({
             let coordinator = self.coordinator.clone();
             let reservation = reservation.clone();
             let message = input.options.client_message_id.clone();
             move || abandon_prepared_direct(coordinator, reservation, message)
         });
-        // A preparation panic takes the failure path, which releases the reservation and input.
         let result = contain_future("execution.direct.prepare", async {
             self.coordinator.checkpoint(&reservation)?;
             let admission = UserInputAdmissionOptions::from_run_options(
@@ -193,9 +186,6 @@ impl AcceptedInputHandler {
                 .coordinator
                 .has_matching_input(chat, &input.content, &admission)
                 .await?;
-            // The coordinator first-polls admission inline, but the matching
-            // check's settled promise resumes after the caller's prefix.
-            microtask_hop().await;
             self.coordinator.checkpoint(&reservation)?;
             if duplicate {
                 input
@@ -219,9 +209,6 @@ impl AcceptedInputHandler {
                     }),
                 )
                 .await?;
-            } else {
-                microtask_hop().await;
-                self.coordinator.checkpoint(&reservation)?;
             }
             let prepared = (self.performance_now)();
             let deadline = match (input.preparation.is_some(), input.admission_deadline) {
@@ -372,9 +359,6 @@ fn abandon_direct_reservation(
 ) {
     let _ = contain_sync("execution.direct.abandon", || {
         let logger = create_logger("accepted-input");
-        // The release starts inline; the LocalSet owns whatever it awaits. If the LocalSet is
-        // dropped first, the process is exiting and the reservation, which is in-memory
-        // ownership, ends with it.
         spawn_started_contained(
             "execution.direct.release",
             Rc::new(logger.clone()),

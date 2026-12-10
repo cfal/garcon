@@ -1,17 +1,15 @@
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import type { AgentRunFailedMessage, AgentRunFinishedMessage } from '../../../contract/ws-events.js';
 import { tcpLinkProxy } from '../../support/tcp-link-proxy.js';
 import { withTimeout } from '../../support/deferred.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
 import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
-
-const invalidSource = 'A non-empty, well-formed Unicode shell command without NUL bytes is required.';
+import { rejectionOf } from '../../support/promise-assertions.js';
 
 for (const executionBackend of remoteBackendsForTrace()) {
-  test(`refuses an ill-formed Shell steer queued before executor discovery (${executionBackend})`, async () => {
+  test(`refuses an ill-formed Shell steer before executor discovery without queueing it (${executionBackend})`, async () => {
     let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
     try {
       await withIntegrationFixture('shell-cold-steer', async fixture => {
@@ -45,24 +43,24 @@ for (const executionBackend of remoteBackendsForTrace()) {
               authToken, executorId: client.executorId,
             });
             cursor = observer.markEvents();
-            const queued = await observer.steer({
+            expect(await rejectionOf(observer.steer({
               chatId, transcriptViewId, clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
               whenTurnUnavailable: 'queue', content: ': > cold-steer-must-not-run; # \ud800',
+            }))).toMatchObject({
+              status: 400,
+              body: { error: 'Request body is not well-formed Unicode.', errorCode: 'VALIDATION_FAILED', retryable: false },
             });
-            expect(queued).toMatchObject({ delivery: 'queued' });
-            expect((await observer.getExecutionControl(chatId)).queue.entries.map(entry => entry.kind))
-              .toEqual(['steer']);
+            expect((await observer.getExecutionControl(chatId)).queue.entries).toEqual([]);
           } finally {
             link.restore();
             link.disconnect();
             await restart;
           }
-          const terminal = await observer.waitForEvent(
-            (event): event is AgentRunFailedMessage | AgentRunFinishedMessage =>
-              (event.type === 'agent-run-failed' || event.type === 'agent-run-finished') && event.chatId === chatId,
-            'cold queued Shell steer to settle', { afterIndex: cursor, timeoutMs: 20_000 },
-          );
-          expect(terminal).toMatchObject({ type: 'agent-run-failed', error: invalidSource });
+          await observer.ping();
+          expect(observer.eventsSince(cursor).filter(event => 'chatId' in event && event.chatId === chatId
+            && (event.type === 'chat-messages' || event.type === 'agent-run-failed' || event.type === 'agent-run-finished')))
+            .toEqual([]);
+          expect((await observer.getExecutionControl(chatId)).queue.entries).toEqual([]);
           expect(existsSync(join(executionDirs.project, 'cold-steer-must-not-run'))).toBe(false);
         } finally {
           await observer?.close();

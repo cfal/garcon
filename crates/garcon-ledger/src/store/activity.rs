@@ -10,6 +10,7 @@ use std::{
 use garcon_base::{
     domain_error::DomainError,
     errors::{DiagnosticError, NamedError},
+    panic_containment::test_fault::{self, Reached},
 };
 use garcon_contract::{chat_activity::ChatRunOutcome, error_codes::ErrorCode};
 use garcon_js::json::from_str;
@@ -21,13 +22,13 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     contracts::TranscriptViewId,
     errors::{LedgerError, UNDECODABLE_LEDGER_ROW},
-    off_loop_connection,
+    fault_points, off_loop_connection,
     sqlite_operations::{LedgerResult, SqliteError, bind_ordinal},
 };
 
 use super::{TranscriptLedgerStore, assert_current};
 
-const MAX_ACTIVITY_READS: usize = 9; // One running, eight queued.
+const MAX_ACTIVITY_READS: usize = 9;
 const ACTIVITY_PAGE_ROWS: u32 = 256;
 
 pub(super) struct ActivityReads {
@@ -35,8 +36,6 @@ pub(super) struct ActivityReads {
     retiring: RefCell<Vec<Rc<str>>>,
     sealed: Cell<bool>,
     worker: Arc<Semaphore>,
-    #[cfg(feature = "test-support")]
-    fault: RefCell<Option<ActivityReadFault>>,
 }
 
 impl Default for ActivityReads {
@@ -46,8 +45,6 @@ impl Default for ActivityReads {
             retiring: RefCell::default(),
             sealed: Cell::default(),
             worker: Arc::new(Semaphore::new(1)),
-            #[cfg(feature = "test-support")]
-            fault: RefCell::default(),
         }
     }
 }
@@ -153,8 +150,6 @@ impl Drop for ActivityRetirement<'_> {
 }
 
 impl TranscriptLedgerStore {
-    /// Cancels and joins this chat's readers. Hold the guard through the
-    /// protected checkpoint, close, or delete so no new reader can enter.
     #[must_use = "hold the retirement guard through the protected operation"]
     pub async fn retire_activity_readers<'a>(&'a self, chat_id: &str) -> impl Drop + use<'a> {
         let reads = &self.activity_reads;
@@ -166,16 +161,10 @@ impl TranscriptLedgerStore {
         guard
     }
 
-    /// Permanently stops activity admission and joins all readers before shutdown.
     pub async fn seal_activity_readers(&self) {
         self.activity_reads.sealed.set(true);
         self.activity_reads.close();
         self.activity_reads.drain(None).await;
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn fault_next_activity_read(&self, fault: ActivityReadFault) {
-        assert!(self.activity_reads.fault.replace(Some(fault)).is_none());
     }
 
     pub async fn last_run_outcome(
@@ -219,57 +208,38 @@ impl TranscriptLedgerStore {
         };
         let view_name = view_id.as_str().to_owned();
         let token = admission.0.cancel.clone();
-        #[cfg(feature = "test-support")]
-        let fault = self.activity_reads.fault.borrow_mut().take();
-        #[cfg(feature = "test-support")]
-        let (busy, hold, between_pages) = match fault {
-            Some(ActivityReadFault::Busy { attempted }) => (Some(attempted), None, None),
-            Some(ActivityReadFault::HoldAfterRead { read, release }) => {
-                (None, Some((read, release)), None)
-            }
-            Some(ActivityReadFault::HoldBetweenPages { entered, release }) => {
-                (None, None, Some((entered, release)))
-            }
-            None => (None, None, None),
-        };
         let joined = CancellationToken::new();
         admission.0.joined.replace(Some(joined.clone()));
         #[cfg(feature = "test-support")]
         let (send_io, receive_io) = std::sync::mpsc::channel();
         let worker = tokio::task::spawn_blocking(move || {
-            if token.is_cancelled() {
-                return Err(ReadOutcomeError::Replaced);
-            }
-            #[cfg(feature = "test-support")]
-            if let Some(attempted) = busy {
-                let _ = attempted.send(());
-                return Err(rusqlite::Error::SqliteFailure(
+            let outcome = if token.is_cancelled() {
+                Err(ReadOutcomeError::Replaced)
+            } else if test_fault::reach_blocking(fault_points::ACTIVITY_READ, &path)
+                == Reached::Fail
+            {
+                Err(rusqlite::Error::SqliteFailure(
                     rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
                     Some("Injected activity reader contention".into()),
                 )
-                .into());
-            }
-            #[cfg(feature = "test-support")]
-            let mut between_pages = between_pages;
-            read_ledger_run_outcome(
-                &path,
-                &view_name,
-                before_ordinal,
-                &token,
-                #[cfg(feature = "test-support")]
-                |db| {
-                    use crate::storage_gate::{IoKind, enter_io};
-                    if let Some(operation) = enter_io(IoKind::ActivityBetweenPages, db) {
-                        let _ = send_io.send(operation);
-                    }
-                    if let Some((entered, release)) = between_pages.take() {
-                        let _ = entered.send(());
-                        let _ = release.blocking_recv();
-                    }
-                },
-            )
+                .into())
+            } else {
+                read_ledger_run_outcome(
+                    &path,
+                    &view_name,
+                    before_ordinal,
+                    &token,
+                    #[cfg(feature = "test-support")]
+                    |db| {
+                        use crate::storage_gate::{IoKind, enter_io};
+                        if let Some(operation) = enter_io(IoKind::ActivityBetweenPages, db) {
+                            let _ = send_io.send(operation);
+                        }
+                    },
+                )
+            };
+            (outcome, path)
         });
-        // The join belongs to the store's drain, not to the request polling it.
         let (send, receive) = oneshot::channel();
         tokio::spawn(async move {
             let result = worker.await;
@@ -285,15 +255,16 @@ impl TranscriptLedgerStore {
         if admission.0.cancel.is_cancelled() {
             return Err(retired());
         }
-        let result = result?;
-        #[cfg(feature = "test-support")]
-        if let Some((read, release)) = hold {
-            let _ = read.send(());
-            tokio::select! {
-                biased;
-                () = admission.0.cancel.cancelled() => return Err(retired()),
-                result = release => result?,
-            }
+        let (result, path) = result?;
+        if test_fault::reach_cancellable(
+            fault_points::ACTIVITY_READ_JOINED,
+            &path,
+            &admission.0.cancel,
+        )
+        .await
+        .is_none()
+        {
+            return Err(retired());
         }
         if epoch != self.anchor_read_epoch.get() {
             return Err(LedgerError::BulkOperationAbandoned {
@@ -322,21 +293,6 @@ impl TranscriptLedgerStore {
     }
 }
 
-#[cfg(feature = "test-support")]
-pub enum ActivityReadFault {
-    Busy {
-        attempted: tokio::sync::oneshot::Sender<()>,
-    },
-    HoldAfterRead {
-        read: tokio::sync::oneshot::Sender<()>,
-        release: tokio::sync::oneshot::Receiver<()>,
-    },
-    HoldBetweenPages {
-        entered: oneshot::Sender<()>,
-        release: oneshot::Receiver<()>,
-    },
-}
-
 #[derive(Debug, thiserror::Error)]
 enum ReadOutcomeError {
     #[error(transparent)]
@@ -349,7 +305,6 @@ enum ReadOutcomeError {
 
 impl ReadOutcomeError {
     fn into_worker_error(self) -> NamedError {
-        // TaskWorker transfers only the message and code, not the error class.
         let (message, code) = match self {
             Self::Sqlite(error) => {
                 let error = SqliteError::new(error);
@@ -384,19 +339,20 @@ fn read_ledger_run_outcome(
     db.progress_handler(1000, Some(move || cancel.is_cancelled()))?;
     let outcome = scan_run_outcome(
         &db,
+        path,
         view_id,
         before_ordinal,
         token,
         #[cfg(feature = "test-support")]
         between_pages,
     );
-    // The worker retires its handle before it returns, so a joined reader owns no connection.
     db.close().map_err(|(_, error)| error)?;
     outcome
 }
 
 fn scan_run_outcome(
     db: &Connection,
+    path: &std::path::Path,
     view_id: &str,
     before_ordinal: u64,
     token: &CancellationToken,
@@ -423,6 +379,7 @@ fn scan_run_outcome(
         }
         #[cfg(feature = "test-support")]
         between_pages(db);
+        test_fault::reach_blocking(fault_points::ACTIVITY_BETWEEN_PAGES, path);
     }
 }
 
@@ -496,7 +453,6 @@ fn read_outcome_page(
 }
 
 fn read_deep_activity_field(raw: &str, field: &str) -> Result<Option<String>, ReadOutcomeError> {
-    // RawValue validates nested JSON iteratively without building a recursive Value.
     type Object = std::collections::HashMap<String, Box<RawValue>>;
     let root: Box<RawValue> = from_str(raw).map_err(|_| ReadOutcomeError::Undecodable)?;
     if !root.get().starts_with('{') {
@@ -664,7 +620,6 @@ mod tests {
         assert_eq!(replacement.await.unwrap(), None);
     }
 
-    #[cfg(feature = "test-support")]
     async fn paged_activity_fixture() -> (
         tempfile::TempDir,
         Rc<TranscriptLedgerStore>,
@@ -697,33 +652,27 @@ mod tests {
         (root, store, view, pin)
     }
 
-    #[cfg(feature = "test-support")]
-    fn hold_activity_between_pages(
-        store: &TranscriptLedgerStore,
-    ) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
-        let (entered, held) = oneshot::channel();
-        let (resume, release) = oneshot::channel();
-        store.fault_next_activity_read(ActivityReadFault::HoldBetweenPages { entered, release });
-        (held, resume)
+    fn hold_activity_between_pages(store: &TranscriptLedgerStore) -> test_fault::Gate {
+        test_fault::hold(
+            fault_points::ACTIVITY_BETWEEN_PAGES,
+            &store.ledger_directory_for_test("chat"),
+        )
     }
 
-    #[cfg(feature = "test-support")]
     const ACTIVITY_TEST_TIMEOUT: Duration = Duration::from_secs(10);
 
-    #[cfg(feature = "test-support")]
     async fn wait_until_activity_holds(
-        held: oneshot::Receiver<()>,
+        gate: &mut test_fault::Gate,
         mut read: std::pin::Pin<&mut impl Future>,
     ) {
         tokio::select! {
-            result = tokio::time::timeout(ACTIVITY_TEST_TIMEOUT, held) => {
-                result.expect("activity reader did not reach its page boundary").unwrap();
+            result = tokio::time::timeout(ACTIVITY_TEST_TIMEOUT, gate.entered()) => {
+                result.expect("activity reader did not reach its page boundary");
             }
             _ = &mut read => panic!("activity reader settled before its held page boundary"),
         }
     }
 
-    #[cfg(feature = "test-support")]
     fn finished_draft() -> LedgerRowDraft {
         LedgerRowDraft {
             at: "2026-01-01T00:00:00.000Z".into(),
@@ -736,7 +685,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "test-support")]
     #[tokio::test]
     async fn activity_scan_releases_its_snapshot_between_pages() {
         tokio::task::LocalSet::new()
@@ -744,12 +692,11 @@ mod tests {
             .await;
     }
 
-    #[cfg(feature = "test-support")]
     async fn check_scan_releases_snapshot() {
         let (_root, store, view, pin) = paged_activity_fixture().await;
-        let (held, resume) = hold_activity_between_pages(&store);
+        let mut gate = hold_activity_between_pages(&store);
         let mut read = std::pin::pin!(store.last_run_outcome("chat", &view));
-        wait_until_activity_holds(held, read.as_mut()).await;
+        wait_until_activity_holds(&mut gate, read.as_mut()).await;
         store.append("chat", &view, &[finished_draft()]).unwrap();
         let busy: i64 = store
             .read("chat", |entry| {
@@ -763,7 +710,7 @@ mod tests {
             store.high_watermark("chat").unwrap().ordinal,
             u64::from(ACTIVITY_PAGE_ROWS) + 2
         );
-        resume.send(()).unwrap();
+        gate.release();
         assert_eq!(busy, 0, "an activity page must not pin the WAL snapshot");
         assert_eq!(
             tokio::time::timeout(ACTIVITY_TEST_TIMEOUT, read)
@@ -780,7 +727,6 @@ mod tests {
         drop(pin);
     }
 
-    #[cfg(feature = "test-support")]
     #[tokio::test]
     async fn retiring_activity_waits_for_handle_close_before_delete_and_recreate() {
         tokio::task::LocalSet::new()
@@ -788,12 +734,11 @@ mod tests {
             .await;
     }
 
-    #[cfg(feature = "test-support")]
     async fn check_retirement_before_delete() {
         let (root, store, view, pin) = paged_activity_fixture().await;
-        let (held, resume) = hold_activity_between_pages(&store);
+        let mut gate = hold_activity_between_pages(&store);
         let mut read = Box::pin(store.last_run_outcome("chat", &view));
-        wait_until_activity_holds(held, read.as_mut()).await;
+        wait_until_activity_holds(&mut gate, read.as_mut()).await;
         let mut retire = Box::pin(store.retire_activity_readers("chat"));
         assert!(
             futures::poll!(&mut retire).is_pending(),
@@ -835,7 +780,7 @@ mod tests {
             .unwrap();
         assert_eq!(store.high_watermark("other").unwrap().ordinal, 1);
 
-        resume.send(()).unwrap();
+        gate.release();
         let guard = tokio::time::timeout(ACTIVITY_TEST_TIMEOUT, retire)
             .await
             .expect("retirement did not finish after releasing its reader");
@@ -887,7 +832,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "test-support")]
     #[tokio::test]
     async fn sealing_activity_joins_dropped_reads_even_after_a_dropped_seal_waiter() {
         tokio::task::LocalSet::new()
@@ -895,12 +839,11 @@ mod tests {
             .await;
     }
 
-    #[cfg(feature = "test-support")]
     async fn check_seal_joins_dropped_reads() {
         let (root, store, view, pin) = paged_activity_fixture().await;
-        let (held, resume) = hold_activity_between_pages(&store);
+        let mut gate = hold_activity_between_pages(&store);
         let mut read = Box::pin(store.last_run_outcome("chat", &view));
-        wait_until_activity_holds(held, read.as_mut()).await;
+        wait_until_activity_holds(&mut gate, read.as_mut()).await;
         drop(read);
 
         let mut seal = Box::pin(store.seal_activity_readers());
@@ -922,7 +865,7 @@ mod tests {
                 .to_string(),
             "Ledger activity is closed"
         );
-        resume.send(()).unwrap();
+        gate.release();
         tokio::time::timeout(ACTIVITY_TEST_TIMEOUT, seal)
             .await
             .expect("seal did not finish after releasing its reader");
@@ -931,7 +874,7 @@ mod tests {
         assert!(!root.path().join("chat/ledger.sqlite-wal").exists());
     }
 
-    #[cfg(all(feature = "test-support", target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     fn open_ledger_descriptors(directory: &std::path::Path) -> usize {
         std::fs::read_dir("/proc/self/fd")
             .unwrap()
@@ -941,7 +884,7 @@ mod tests {
             .count()
     }
 
-    #[cfg(all(feature = "test-support", target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn sealing_joins_dropped_readers_only_after_their_connections_close() {
         tokio::task::LocalSet::new()
@@ -949,16 +892,15 @@ mod tests {
             .await;
     }
 
-    #[cfg(all(feature = "test-support", target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     async fn check_seal_waits_for_connections() {
         let (root, store, view, pin) = paged_activity_fixture().await;
         let ledger = std::fs::canonicalize(root.path().join("chat")).unwrap();
         let writer = open_ledger_descriptors(&ledger);
-        let (held, resume) = hold_activity_between_pages(&store);
+        let mut gate = hold_activity_between_pages(&store);
         let mut active = Box::pin(store.last_run_outcome("chat", &view));
-        wait_until_activity_holds(held, active.as_mut()).await;
+        wait_until_activity_holds(&mut gate, active.as_mut()).await;
         assert!(open_ledger_descriptors(&ledger) > writer);
-        // Neither requester survives: one owns a worker, the other still waits for a permit.
         let mut queued = Box::pin(store.last_run_outcome("chat", &view));
         assert!(futures::poll!(queued.as_mut()).is_pending());
         drop(queued);
@@ -969,14 +911,12 @@ mod tests {
             futures::poll!(&mut seal).is_pending(),
             "seal returned while the reader still owned a connection"
         );
-        resume.send(()).unwrap();
+        gate.release();
         tokio::time::timeout(ACTIVITY_TEST_TIMEOUT, seal)
             .await
             .expect("seal did not finish after releasing its reader");
         let after_seal = open_ledger_descriptors(&ledger);
         if after_seal != writer {
-            // SQLite's Unix VFS can park the closed reader's database descriptor
-            // while the writer holds POSIX locks. A live reader's fd is not reusable.
             assert_eq!(after_seal, writer + 1, "unexpected ledger descriptors");
             let _reopened = Connection::open_with_flags(
                 ledger.join("ledger.sqlite"),

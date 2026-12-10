@@ -1,5 +1,3 @@
-//! The commands route.
-
 use std::rc::Rc;
 
 use garcon_chats::store::ChatRegistry;

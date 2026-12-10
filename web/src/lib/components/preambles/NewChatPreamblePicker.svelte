@@ -73,8 +73,6 @@
 		return [...currentDefaults];
 	}
 
-	// Automatic drafts follow catalog updates until the user changes them.
-	// Explicit drafts retain their exact membership and order.
 	$effect(() => {
 		if (!open) {
 			if (wasOpen) automaticPreviewVersion += 1;

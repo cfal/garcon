@@ -1,6 +1,3 @@
-//! Scheduled prompts: schedules, targets, run logs, mutation requests, and
-//! limits, shared with `contract/scheduled-prompts.ts`.
-
 use std::sync::LazyLock;
 
 use garcon_js::{
@@ -30,13 +27,13 @@ use crate::{
     },
 };
 
-pub const SCHEDULED_PROMPT_INTERVAL_MINUTES_MIN: u64 = 1;
-pub const SCHEDULED_PROMPT_INTERVAL_MINUTES_MAX: u64 = 3650 * 24 * 60;
+pub(crate) const SCHEDULED_PROMPT_INTERVAL_MINUTES_MIN: u64 = 1;
+pub(crate) const SCHEDULED_PROMPT_INTERVAL_MINUTES_MAX: u64 = 3650 * 24 * 60;
 pub const SCHEDULED_PROMPT_MAX_LENGTH: usize = 32_000;
 pub const SCHEDULED_PROMPT_RUN_LOG_LIMIT: usize = 200;
 pub const SCHEDULED_PROMPT_LABEL_MAX_LENGTH: usize = 200;
 pub const SCHEDULED_PROMPT_MAX_COUNT: usize = 500;
-pub const SCHEDULED_PROMPT_NAME_MAX_CODE_POINTS: usize = 120;
+pub(crate) const SCHEDULED_PROMPT_NAME_MAX_CODE_POINTS: usize = 120;
 pub const SCHEDULED_PROMPT_CHAT_ID_TOKEN: &str = CHAT_ID_TEMPLATE_TOKEN;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -105,7 +102,6 @@ pub struct NewChatScheduledPromptTarget {
     pub model_protocol: Option<ApiProtocol>,
     pub permission_mode: PermissionMode,
     pub thinking_mode: ThinkingMode,
-    // The original validates the settings map, then returns the supplied JSON unchanged.
     pub agent_settings_by_id: Opaque,
     pub tags: Vec<String>,
     pub preamble_choice: PreambleSelectionChoice,
@@ -144,12 +140,8 @@ pub struct ScheduledPrompt {
     pub schedule: ScheduledPromptSchedule,
     pub target: ScheduledPromptTarget,
     pub prompt: String,
-    #[serde(skip)]
-    pub raw_prompt: Option<String>,
     pub created_at: String,
     pub updated_at: String,
-    // The original builds a definition's prompt with its name after the
-    // target, and the store keeps that key order until it loads the file again.
     #[serde(skip)]
     pub from_definition: bool,
 }
@@ -162,7 +154,6 @@ impl PartialEq for ScheduledPrompt {
             && self.schedule == other.schedule
             && self.target == other.target
             && self.prompt == other.prompt
-            && self.raw_prompt == other.raw_prompt
             && self.created_at == other.created_at
             && self.updated_at == other.updated_at
     }
@@ -185,27 +176,12 @@ impl Serialize for ScheduledPrompt {
         {
             map.serialize_entry("name", name)?;
         }
-        if let Some(raw_prompt) = &self.raw_prompt {
-            let raw = serde_json::value::RawValue::from_string(raw_prompt.clone())
-                .map_err(serde::ser::Error::custom)?;
-            map.serialize_entry("prompt", &raw)?;
-        } else {
-            map.serialize_entry("prompt", &self.prompt)?;
-        }
+        map.serialize_entry("prompt", &self.prompt)?;
         map.serialize_entry("createdAt", &self.created_at)?;
         map.serialize_entry("updatedAt", &self.updated_at)?;
         map.end()
     }
 }
-
-pub const SCHEDULED_PROMPT_RUN_OUTCOMES: &[&str] = &[
-    "created-chat",
-    "sent",
-    "queued",
-    "skipped-busy",
-    "missed",
-    "failed",
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -263,24 +239,8 @@ pub struct ScheduledPromptDefinitionInput {
     pub schedule: ScheduledPromptScheduleInput,
     pub target: ScheduledPromptTarget,
     pub prompt: String,
-    #[serde(skip)]
-    pub raw_prompt: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreateScheduledPromptRequest {
-    pub expected_revision: u64,
-    pub scheduled_prompt: ScheduledPromptDefinitionInput,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct UpdateScheduledPromptRequest {
-    #[serde(flatten)]
-    pub request: CreateScheduledPromptRequest,
-    pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -319,19 +279,7 @@ pub struct CreateScheduledPromptResponse {
     pub snapshot: ScheduledPromptsSnapshot,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ScheduleInPromptRequest {
-    pub chat_id: String,
-    pub duration: String,
-    pub prompt: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub expected_selection: Option<ScheduledPromptExecutionSelection>,
-}
-
-pub type ScheduleInPromptResponse = CreateScheduledPromptResponse;
-
-pub const SCHEDULED_PROMPTS_INVALIDATION_REASONS: &[&str] = &[
+pub(crate) const SCHEDULED_PROMPTS_INVALIDATION_REASONS: &[&str] = &[
     "created",
     "updated",
     "removed",
@@ -391,10 +339,8 @@ pub fn scheduled_prompt_fits_rendered_limit(
     }
 }
 
-static SINGLE_LINE_CONTROL: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the regex contains supported Unicode general categories.
-    Regex::new(r"[\p{Cc}\p{Zl}\p{Zp}]").expect("single-line control pattern")
-});
+static SINGLE_LINE_CONTROL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[\p{Cc}\p{Zl}\p{Zp}]").expect("single-line control pattern"));
 
 pub fn normalize_scheduled_prompt_name(value: Option<&Value>) -> OptionalNullable<String> {
     let Some(value) = value else {
@@ -623,7 +569,6 @@ fn nullable_end(value: &Value, start: &str) -> Option<Option<String>> {
         return Some(None);
     }
     let end = minute_aligned_iso(value)?;
-    // Canonical ISO dates are ASCII and the original compares their literal order.
     (end >= start).then(|| Some(end.to_owned()))
 }
 
@@ -680,7 +625,6 @@ pub fn normalize_scheduled_prompt(value: &Value) -> Option<ScheduledPrompt> {
         schedule,
         target,
         prompt: prompt.to_owned(),
-        raw_prompt: None,
         created_at,
         updated_at,
         from_definition: false,
@@ -724,7 +668,6 @@ pub fn normalize_scheduled_prompt_definition_input(
         schedule,
         target,
         prompt: prompt.to_owned(),
-        raw_prompt: None,
         name: name.as_option().cloned(),
     })
 }

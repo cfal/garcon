@@ -1,6 +1,3 @@
-//! Start selection resolution and errors, shared with
-//! `contract/start-selection.ts`.
-
 use garcon_js::{OptionalNullable, json::Opaque};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

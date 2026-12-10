@@ -20,17 +20,24 @@ use garcon_contract::{
     tags::{normalize_tag_slug, normalize_tags},
     user_message_presentation::UserMessagePresentation,
 };
-use garcon_js::{OptionalNullable, json as js_json, path::native, trim};
+use garcon_js::{
+    OptionalNullable,
+    json::{self as js_json, WellFormedJsonError},
+    path::native,
+    trim,
+};
 use serde_json::{Value, json};
 
 use crate::{
-    catalog_selection::{RequestedModelSelection, RequestedStartSelection},
-    chat_metadata::ChatMetadataCommand,
-    chat_permission::{PermissionControl, PermissionDecision},
-    chat_row::AddRowCliCommand,
-    consultation::{ConsultationOptions, ResumeInvocation, StartInvocation},
+    args::parse_options::ParsedOptions,
+    commands::{
+        catalog_selection::{RequestedModelSelection, RequestedStartSelection},
+        chat_metadata::ChatMetadataCommand,
+        chat_permission::{PermissionControl, PermissionDecision},
+        chat_row::AddRowCliCommand,
+        consultation::{ConsultationOptions, ResumeInvocation, StartInvocation},
+    },
     errors::{CliError, argument_error},
-    parse_options::ParsedOptions,
 };
 
 use super::{CliInput, Command, control_chat_id, nonempty, one_chat, reject_except, require};
@@ -452,8 +459,14 @@ fn parse_permission(
         let input = parsed.text("answers").ok_or_else(|| {
             argument_error("permission-answer requires --answers with a JSON array")
         })?;
-        let answers = js_json::parse_replacing_unpaired_surrogate_values(input, false)
-            .map_err(|error| argument_error("--answers must be valid JSON").with_cause(error))?;
+        let answers = js_json::parse_well_formed(input).map_err(|error| match error {
+            WellFormedJsonError::Syntax(error) => {
+                argument_error("--answers must be valid JSON").with_cause(error)
+            }
+            WellFormedJsonError::LoneSurrogate => {
+                argument_error("--answers must be well-formed Unicode")
+            }
+        })?;
         let response = normalize_ask_user_question_decision_response(&json!({
             "type": "ask-user-question-response", "outcome": "answered", "answers": answers,
         }));

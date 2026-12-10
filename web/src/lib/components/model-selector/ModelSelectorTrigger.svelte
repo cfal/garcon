@@ -97,7 +97,6 @@
 		: 'contents'}
 	bind:contentRect={available}
 >
-	<!-- Intrinsic button widths stay measurable even when the real trigger is folded. -->
 	<div
 		aria-hidden="true"
 		inert

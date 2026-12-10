@@ -1,5 +1,3 @@
-//! Reads an executor's usage summary across its agents.
-
 use std::{error::Error, future::pending, rc::Rc, time::Duration};
 
 use futures::future::try_join_all;

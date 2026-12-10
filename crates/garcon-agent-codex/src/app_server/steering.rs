@@ -6,7 +6,7 @@ use garcon_interface::{
     resources::ExecutorResult,
     services::{AgentSteerFailureOutcome, AgentSteerRejectionReason, AgentSteerResult},
 };
-use regress::Regex;
+use regex::Regex;
 use serde::Serialize;
 
 use crate::async_questions::codex_question_reply_input;
@@ -94,18 +94,17 @@ pub fn classify_codex_steer_rejection(error: &CodexAppServerRpcError) -> AgentSt
         return rejected_codex_steer(Reason::NoActiveTurn, "No active Codex turn");
     }
     static INVALID_INPUT: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
-        Regex::with_flags(
-            r"empty input|input.*(?:too large|limit|exceeds.*maximum length)|invalid input",
-            "i",
-        )
+        Regex::new(concat!(
+            r"(?i-u:empty input|input(?u:[^\n\r\x{2028}\x{2029}])*",
+            r"(?:too large|limit|exceeds(?u:[^\n\r\x{2028}\x{2029}])*maximum length)|invalid input)",
+        ))
         .expect("Codex invalid steering input pattern")
     });
     let invalid = error
         .data
         .as_ref()
         .is_some_and(|data| data["input_error_code"] == "input_too_large")
-        || INVALID_INPUT.find(&error.message).is_some();
+        || INVALID_INPUT.is_match(&error.message);
     rejected_codex_steer(
         if invalid {
             Reason::InvalidInput
@@ -118,11 +117,13 @@ pub fn classify_codex_steer_rejection(error: &CodexAppServerRpcError) -> AgentSt
 
 pub fn is_no_active_turn_error(error: &(dyn Error + 'static)) -> bool {
     static NO_ACTIVE: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
-        Regex::with_flags(r"no active turn|expected turn.*(?:not active|mismatch|active turn)|active turn.*not found", "i")
-            .expect("Codex inactive turn pattern")
+        Regex::new(concat!(
+            r"(?i-u:no active turn|expected turn(?u:[^\n\r\x{2028}\x{2029}])*",
+            r"(?:not active|mismatch|active turn)|active turn(?u:[^\n\r\x{2028}\x{2029}])*not found)",
+        ))
+        .expect("Codex inactive turn pattern")
     });
-    NO_ACTIVE.find(&error.to_string()).is_some()
+    NO_ACTIVE.is_match(&error.to_string())
 }
 
 pub fn is_active_turn_not_steerable_error(error: &(dyn Error + 'static)) -> bool {
@@ -138,19 +139,45 @@ pub fn is_active_turn_not_steerable_error(error: &(dyn Error + 'static)) -> bool
         return true;
     }
     static NOT_STEERABLE: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
-        Regex::with_flags(r"cannot steer (?:a )?(?:review|compact) turn", "i")
+        Regex::new(r"(?i-u)cannot steer (?:a )?(?:review|compact) turn")
             .expect("Codex nonsteerable turn pattern")
     });
-    NOT_STEERABLE.find(&error.to_string()).is_some()
+    NOT_STEERABLE.is_match(&error.to_string())
 }
 
 pub fn actual_turn_id_from_steer_mismatch(error: &(dyn Error + 'static)) -> Option<String> {
     static MISMATCH: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
         Regex::new(r"^expected active turn id `[^`]+` but found `([^`]+)`$")
             .expect("Codex turn ID mismatch pattern")
     });
     let message = error.to_string();
-    Some(message[MISMATCH.find(&message)?.group(1)?].to_owned())
+    Some(MISMATCH.captures(&message)?.get(1)?.as_str().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use super::*;
+
+    #[test]
+    fn matches_turn_errors_with_ascii_case_folding_on_one_line() {
+        let error = |message: &str| io::Error::other(message.to_owned());
+        assert!(is_no_active_turn_error(&error(
+            "Expected turn a but ACTIVE TURN b"
+        )));
+        assert!(!is_no_active_turn_error(&error(
+            "expected turn a\u{2028}mismatch"
+        )));
+        assert!(is_active_turn_not_steerable_error(&error(
+            "Cannot steer a COMPACT turn"
+        )));
+        assert!(!is_active_turn_not_steerable_error(&error(
+            "cannot \u{17F}teer a review turn"
+        )));
+        assert_eq!(
+            actual_turn_id_from_steer_mismatch(&error("expected active turn id `a` but found `b`")),
+            Some("b".into())
+        );
+    }
 }

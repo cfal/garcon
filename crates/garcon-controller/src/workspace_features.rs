@@ -1,7 +1,3 @@
-//! Composes pull request reviews and Telegram attention beside the chat
-//! surface: what the two features add to the command service and the browser
-//! event wiring.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;
@@ -57,15 +53,12 @@ pub struct WorkspaceFeaturesOptions<'a> {
     pub settings: Rc<SettingsStore>,
     pub metadata: Rc<MetadataIndex>,
     pub sockets: Rc<BrowserSockets>,
-    /// The Telegram settings file. The shell opens it once, before readiness,
-    /// and the features own it for the controller's lifetime.
     pub telegram: Rc<TelegramSettingsStore>,
     pub providers: Rc<ApiProviderStore>,
     pub clock: Rc<dyn Clock>,
     pub project_base_path: String,
     pub search_settings: Rc<TranscriptSearchSettingsCoordinator>,
-    #[cfg(test)]
-    pub telegram_transport: Option<crate::telegram::ScriptedTransport>,
+    pub telegram_transport: Option<crate::telegram::TelegramTransport>,
 }
 
 pub struct WorkspaceFeatures {
@@ -99,7 +92,6 @@ pub fn compose_workspace_features(
         clock,
         project_base_path,
         search_settings,
-        #[cfg(test)]
         telegram_transport,
     } = options;
     let reviews = Rc::new(PullRequestReviewsRuntime::bind(
@@ -133,7 +125,6 @@ pub fn compose_workspace_features(
             clock,
         },
     ));
-    // Reviews are unavailable while their storage is, so a failed read is not a failed commit.
     let off_transcript = execution
         .runtime
         .registry
@@ -146,13 +137,8 @@ pub fn compose_workspace_features(
                 ListenerWork::Synchronous(Ok(()))
             }
         }));
-    #[cfg(not(test))]
-    let notifier = TelegramNotifier::new(telegram.bot_token());
-    #[cfg(test)]
     let notifier = match telegram_transport {
-        Some(transport) => {
-            TelegramNotifier::with_scripted_transport(telegram.bot_token(), transport)
-        }
+        Some(transport) => TelegramNotifier::with_transport(telegram.bot_token(), transport),
         None => TelegramNotifier::new(telegram.bot_token()),
     };
     let notifier = Rc::new(notifier);
@@ -235,9 +221,6 @@ pub fn compose_workspace_features(
     })
 }
 
-// `archiveChat`: under the chat's own mutation lock, and only for a chat that
-// is not archived yet. The store refuses a chat the registry no longer holds
-// without failing, so the archival still counts as done.
 struct WorkspaceReviewArchive {
     settings: Rc<SettingsStore>,
     registry: Rc<ChatRegistry>,
@@ -266,7 +249,6 @@ impl ArchiveReviewChat for WorkspaceReviewArchive {
     }
 }
 
-// The review service coalesces these into one message per turn of the event loop.
 fn invalidated(sockets: &Rc<BrowserSockets>) -> Rc<dyn Fn(u64) -> ExecutorResult<()>> {
     let sockets = Rc::downgrade(sockets);
     Rc::new(move |revision| {
@@ -279,7 +261,6 @@ fn invalidated(sockets: &Rc<BrowserSockets>) -> Rc<dyn Fn(u64) -> ExecutorResult
 }
 
 impl WorkspaceFeatures {
-    // Review chats start only after the controller's terminal consumers are installed.
     pub fn start(&self) -> ExecutorResult<()> {
         self.reviews.start()
     }
@@ -291,8 +272,6 @@ impl WorkspaceFeatures {
         self.reviews.stop();
     }
 
-    // Ends the requests still reading Telegram, then drains the writes they
-    // admitted. A cancelled request is never polled again, so it admits none.
     pub(crate) async fn drain_telegram_routes(&self) {
         self.telegram_requests.close();
         self.telegram_requests.cancel();

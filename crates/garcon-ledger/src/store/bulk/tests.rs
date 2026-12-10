@@ -410,8 +410,6 @@ async fn managed_stage_sql_failure_keeps_its_typed_cause_and_the_old_view() {
 async fn staging_and_seed_commit_failures_preserve_visibility_with_or_without_a_rollback() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            // Commits 1 to 3 are the staging batches of 500, 500 and 200 rows,
-            // and commit 4 is the seed's promotion on the warm writer.
             for (seed, fail_at) in [(false, 2), (true, 2), (true, 4)] {
                 for fail_rollback in [false, true] {
                     let case =
@@ -451,8 +449,6 @@ async fn staging_and_seed_commit_failures_preserve_visibility_with_or_without_a_
                                         Authorization::Deny
                                     }
                                     TransactionOperation::Rollback => Authorization::Allow,
-                                    // The TRANSACTION action has only BEGIN, ROLLBACK, and COMMIT;
-                                    // rusqlite does not expose COMMIT as a named operation.
                                     _ => {
                                         commits += 1;
                                         if commits == fail_at {
@@ -520,8 +516,6 @@ async fn staging_and_seed_commit_failures_preserve_visibility_with_or_without_a_
                     );
                     drop(db);
                     if fail_rollback {
-                        // The writer may still hold the failed transaction, so
-                        // reads fence on the same cause as writes.
                         let fenced = store
                             .probe_existing_pinned(&key)
                             .await

@@ -1,5 +1,3 @@
-//! Projects Pi session entries into history.
-
 #[cfg(test)]
 mod tests;
 
@@ -51,8 +49,6 @@ impl<'a> From<Option<&'a Value>> for EntryKey<'a> {
     }
 }
 
-// Mirrors the pinned SDK's entry semantics in bounded passes.
-// https://github.com/earendil-works/pi/blob/b4afdddf44e059c67ccf5097e5317d913521b470/packages/coding-agent/src/core/session-manager.ts#L468-L584
 pub async fn project_pi_history<'a>(
     entries: &'a [Value],
     steps: &mut EventLoopSteps,
@@ -115,7 +111,6 @@ async fn active_context_entries<'a>(
     let mut path = Vec::with_capacity(reverse_path.len());
     let mut compaction_index = None;
     for entry in reverse_path.into_iter().rev() {
-        // The SDK inspects message containers before compaction discards entries.
         if entry["type"] == "message" && entry["message"].is_null() {
             return Err("Pi transcript message entry has no message".into());
         }

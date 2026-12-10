@@ -22,7 +22,6 @@ if (tool === 'amp' && args[0] === 'usage') {
 } else if (tool === 'claude' && args[0] === 'auth') {
   console.log(JSON.stringify({ loggedIn: true }));
 } else if (tool === 'claude' && args.includes('--version')) {
-  // Stops the query at the compatibility probe so only the version child runs.
   console.log('2.1.237');
 } else if (tool === 'cursor-agent' && args[0] === 'status') {
   console.log(JSON.stringify({ authenticated: true }));

@@ -1,5 +1,3 @@
-//! Streams a source ledger into a continuation chat.
-
 use super::*;
 
 pub(crate) struct ContinuationLedgers {

@@ -1,5 +1,3 @@
-//! Process signals that start orderly server or executor shutdown.
-
 use std::io;
 
 #[cfg(unix)]
@@ -37,8 +35,6 @@ impl ShutdownSignal {
         }
     }
 
-    /// On Unix, Tokio keeps the installed handlers after these receivers are dropped,
-    /// so a subsequent signal does not interrupt or restart shutdown.
     pub async fn wait(mut self) {
         #[cfg(unix)]
         tokio::select! {

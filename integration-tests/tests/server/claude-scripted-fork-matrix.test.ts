@@ -232,8 +232,6 @@ describe('scripted Claude fork lifecycle matrix', () => {
       await reloadUntilNativeContains(fixture, sourceChatId, reply);
 
       const forkChatId = fixture.newChatId();
-      // The ledger commit can precede the provider JSONL flush, so the fork
-      // retries its typed not-yet-persisted refusal until the file exists.
       await forkAfterSourceSettles(fixture, sourceChatId, forkChatId);
       const fork = await fixture.client.getMessages(forkChatId);
       expect(userContents(fork.messages)).toEqual([prompt]);
@@ -329,8 +327,6 @@ describe('scripted Claude fork lifecycle matrix', () => {
         afterIndex: cursor,
       });
       await reloadUntilNativeContains(fixture, sourceChatId, reply);
-      // The ledger commit can precede the provider JSONL flush; the appended
-      // microcompaction needs the actual native file.
       await waitForNativeFileContains(fixture.dirs.workspace, sourceChatId, reply);
       const persisted = await readClaudeChat(fixture.dirs.workspace, sourceChatId);
       await appendMicrocompaction(persisted);
@@ -372,8 +368,6 @@ describe('scripted Claude fork lifecycle matrix', () => {
         afterIndex: sourceCursor,
       });
       await reloadUntilNativeContains(fixture, sourceChatId, sourceReply);
-      // The injected out-of-order hook rows need the actual native file, which
-      // can flush after the ledger commit.
       await waitForNativeFileContains(fixture.dirs.workspace, sourceChatId, sourceReply);
       const source = await readClaudeChat(fixture.dirs.workspace, sourceChatId);
       const hookUuids = await injectOutOfOrderHookAttachments(source);
@@ -696,7 +690,6 @@ async function waitForNativeFileContains(
       const chat = await readClaudeChat(workspace, chatId);
       if ((await readFile(chat.nativeSession.value.path, 'utf8')).includes(marker)) return;
     } catch {
-      // The provider can create the transcript after the chat registry entry.
     }
     await Bun.sleep(25);
   }

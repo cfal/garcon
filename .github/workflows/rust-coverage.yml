@@ -15,6 +15,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  PROPTEST_RNG_SEED: "20261210"
+
 jobs:
   rust-coverage:
     runs-on: ubuntu-latest

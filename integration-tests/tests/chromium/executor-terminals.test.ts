@@ -31,7 +31,6 @@ test('a terminal created during the initial tab claim attaches once the identity
           return Reflect.construct(target, args);
         },
       });
-      // Holds only the initial identity timer, leaving the real terminal and UI running.
       window.setTimeout = new Proxy(window.setTimeout, {
         apply(schedule, receiver, args) {
           if (!claiming || args[1] !== 200) return Reflect.apply(schedule, receiver, args);
@@ -299,7 +298,7 @@ test('remote terminals keep their renderer and job through host reconnect and re
     await client.waitForTurnTerminal(chatId, started.turnId);
     const events: Array<{ type: string; data?: string; terminal?: { terminalId: string } }> = [];
     page.on('websocket', socket => socket.on('framereceived', frame => {
-      try { events.push(JSON.parse(String(frame.payload))); } catch { /* Ignores non-JSON browser frames. */ }
+      try { events.push(JSON.parse(String(frame.payload))); } catch { }
     }));
     await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
     await browserExpect(page.locator('[data-composer]').getByRole('button', { name: 'Executor: Integration worker', exact: true })).toBeVisible();

@@ -1,6 +1,3 @@
-//! The Garcon command envelope and the scanning of command spans in message
-//! text, shared with `contract/garcon-command-envelope.ts`.
-
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -11,7 +8,7 @@ use serde::Serialize;
 use crate::garcon_command_text::normalize_garcon_command_body;
 use crate::ticket_commands::TICKET_ACTIONS;
 
-pub const GARCON_COMMAND_ENVELOPE_MAX_BYTES: usize = 64 * 1024;
+pub(crate) const GARCON_COMMAND_ENVELOPE_MAX_BYTES: usize = 64 * 1024;
 pub const GARCON_ELEMENT_PREFIX: &str = "<garcon-";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -292,7 +289,6 @@ fn scan_boundary(content: &[u16], start: f64, end: f64) -> Option<Boundary> {
         if !literal_prompt && ascii_starts_at(content, next, "<!") {
             break;
         }
-        // INFALLIBLE: the scan starts with one command and stops when a pop empties the stack.
         if let Some(close_end) =
             closing_end(content, next, *nesting.last().expect("nonempty nesting"))
             && close_end <= end_floor
@@ -313,7 +309,6 @@ fn scan_boundary(content: &[u16], start: f64, end: f64) -> Option<Boundary> {
             if literal_prompt {
                 break;
             }
-            // Native bodies keep their boundaries without shielding a later prompt closer.
             complete_framing = false;
         }
         let nested = command_at(content, next as f64);

@@ -1,4 +1,4 @@
-use std::{path::Path, time::Duration};
+use std::{error::Error, path::Path, time::Duration};
 
 use garcon_cases::{CaseError, child_test::run_child_test, replay, unknown};
 use garcon_js::clock::ManualClock;
@@ -121,7 +121,7 @@ async fn run_store_script(input: &Value) -> Result<Value> {
             match result {
                 Ok(value) => steps.push(json!({"value": value, "snapshot": next})),
                 Err(error) => {
-                    let Some(domain) = error.downcast_ref::<ScheduledPromptDomainError>() else {
+                    let StoreError::ScheduledPrompt(domain) = &error else {
                         return Err(error);
                     };
                     steps.push(json!({"error": {
@@ -171,6 +171,7 @@ fn matches_the_original_store_scripts() {
                     .unwrap()
             })
             .map_err(|error| {
+                let error: Box<dyn std::error::Error> = error.into();
                 let metadata = garcon_base::errors::error_metadata(error.as_ref());
                 CaseError::new(metadata.name, error.to_string())
             })
@@ -206,40 +207,56 @@ fn scheduled_prompt(id: &str, schedule: Value) -> ScheduledPrompt {
 }
 
 #[tokio::test]
-async fn scheduled_surrogate_token_survives_store_write_reload_and_claim() {
+async fn a_stored_lone_surrogate_escape_loads_and_saves_as_the_replacement_character() {
     let workspace = tempfile::tempdir().unwrap();
     let writer = store(&workspace);
     writer.init().await.unwrap();
-    let mut entry = prompt("surrogate", FIRST);
-    entry.prompt = "Shell source \u{fffd}".into();
-    entry.raw_prompt = Some(r#""Shell source \ud800""#.into());
-    writer.create(entry, 0).await.unwrap();
+    writer.create(prompt("healthy", SECOND), 0).await.unwrap();
+    let healthy = writer.get("healthy").unwrap();
+    let mut entry = recurring("surrogate", FIRST, 60);
+    entry.prompt = "Shell source".into();
+    writer.create(entry, 1).await.unwrap();
     let file = fs::read_to_string(&writer.file_path).await.unwrap();
-    assert!(
-        file.contains(r#""prompt": "Shell source \ud800""#),
-        "{file}"
+    let legacy = file.replacen(
+        r#""prompt": "Shell source""#,
+        r#""prompt": "Shell source \ud800""#,
+        1,
     );
-    fs::write(
-        &writer.file_path,
-        file.replacen('{', r#"{"ignored\udc01":true,"#, 1),
-    )
-    .await
-    .unwrap();
+    assert_ne!(legacy, file);
+    fs::write(&writer.file_path, &legacy).await.unwrap();
 
     let reopened = store(&workspace);
     reopened.init().await.unwrap();
-    let saved = reopened.get("surrogate").unwrap();
-    assert_eq!(saved.prompt, "Shell source \u{fffd}");
     assert_eq!(
-        saved.raw_prompt.as_deref(),
-        Some(r#""Shell source \ud800""#)
+        fs::read_to_string(&reopened.file_path).await.unwrap(),
+        legacy
     );
+    assert_eq!(
+        reopened.get("surrogate").unwrap().prompt,
+        "Shell source \u{fffd}"
+    );
+    assert_eq!(reopened.get("healthy").unwrap(), healthy);
     let claim = reopened
         .claim_occurrence("surrogate", FIRST)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claim.scheduled_prompt.raw_prompt, saved.raw_prompt);
+    assert_eq!(claim.scheduled_prompt.prompt, "Shell source \u{fffd}");
+    assert!(claim.next_scheduled_prompt.is_some());
+
+    let saved = fs::read_to_string(&reopened.file_path).await.unwrap();
+    assert!(
+        saved.contains("\"prompt\": \"Shell source \u{fffd}\""),
+        "{saved}"
+    );
+    assert!(!saved.contains(r"\ud800"), "{saved}");
+    let reloaded = store(&workspace);
+    reloaded.init().await.unwrap();
+    assert_eq!(
+        reloaded.get("surrogate").unwrap().prompt,
+        "Shell source \u{fffd}"
+    );
+    assert_eq!(reloaded.get("healthy").unwrap(), healthy);
 }
 
 #[tokio::test]
@@ -359,7 +376,9 @@ async fn failed_backup_write_leaves_the_original_and_no_partial_backup() {
             Default::default(),
             Rc::new(ManualClock::new(CLAIM_TIME)),
         );
-        let result = backup_file(&store.file_path, SOURCE, 3, CLAIM_TIME, Uuid::nil()).await;
+        let result = backup_file(&store.file_path, SOURCE, 3, CLAIM_TIME, Uuid::nil())
+            .await
+            .map_err(Box::<dyn std::error::Error>::from);
         assert!(
             matches!(&result, Err(error) if error.downcast_ref::<io::Error>().is_some_and(|error| error.kind() == io::ErrorKind::FileTooLarge)),
             "expected the backup write error, got {result:?}"
@@ -403,6 +422,7 @@ async fn failed_migration_leaves_its_original_and_reuses_the_private_backup() {
         !store
             .init()
             .await
+            .map_err(Box::<dyn std::error::Error>::from)
             .unwrap_err()
             .downcast_ref::<ScheduledPromptWriteError>()
             .unwrap()
@@ -431,7 +451,7 @@ async fn exclusive_backup_collision_does_not_delete_an_existing_file() {
     let store = store(&workspace);
     let backup = format!("{}.v1-backup-20300101T120000000Z-00000000", store.file_path);
     fs::write(&backup, b"Existing backup").await.unwrap();
-    let error = backup_file(
+    let error: Box<dyn std::error::Error> = backup_file(
         &store.file_path,
         b"Synthetic source",
         1,
@@ -439,7 +459,8 @@ async fn exclusive_backup_collision_does_not_delete_an_existing_file() {
         Uuid::nil(),
     )
     .await
-    .unwrap_err();
+    .unwrap_err()
+    .into();
     assert_eq!(
         error.downcast_ref::<io::Error>().unwrap().kind(),
         io::ErrorKind::AlreadyExists
@@ -492,6 +513,7 @@ async fn uncertain_write_fences_all_mutations_and_retains_both_provider_referenc
         };
         assert!(
             outcome
+                .map_err(Box::<dyn std::error::Error>::from)
                 .unwrap_err()
                 .downcast_ref::<ScheduledPromptWriteError>()
                 .unwrap()
@@ -518,7 +540,10 @@ async fn uncertain_write_fences_all_mutations_and_retains_both_provider_referenc
                 .await
                 .map(|_| ()),
         ];
-        for error in failures.into_iter().map(|result| result.unwrap_err()) {
+        for error in failures
+            .into_iter()
+            .map(|result| Box::<dyn std::error::Error>::from(result.unwrap_err()))
+        {
             let domain = error.downcast_ref::<ScheduledPromptDomainError>().unwrap();
             assert_eq!(
                 (domain.code.as_str(), domain.status),
@@ -564,9 +589,8 @@ async fn mode(path: &str) -> u32 {
 async fn an_unreadable_prompts_file_fails_to_load_instead_of_starting_empty() {
     let workspace = tempfile::tempdir().unwrap();
     let store = store(&workspace);
-    // A directory is unreadable as a file for every user, whatever the mode.
     fs::create_dir(&store.file_path).await.unwrap();
-    let error = store.init().await.unwrap_err();
+    let error: Box<dyn std::error::Error> = store.init().await.unwrap_err().into();
     assert_eq!(
         error.downcast_ref::<io::Error>().unwrap().kind(),
         io::ErrorKind::IsADirectory
@@ -593,7 +617,7 @@ async fn persists_ordered_mutations_with_revision_conflicts_and_private_permissi
 
     assert_eq!(store.revision(), 3);
     assert_eq!(ids(&store), ["b", "a"]);
-    let error = store.remove("a", 2).await.unwrap_err();
+    let error: Box<dyn std::error::Error> = store.remove("a", 2).await.unwrap_err().into();
     let conflict = domain(error.as_ref());
     assert_eq!(
         (conflict.code.as_str(), conflict.status),
@@ -720,7 +744,8 @@ async fn rejects_a_reorder_that_would_drop_a_prompt() {
         }
 
         let ordered: Vec<String> = ordered.into_iter().map(String::from).collect();
-        let error = store.reorder(&ordered, 3).await.unwrap_err();
+        let error: Box<dyn std::error::Error> =
+            store.reorder(&ordered, 3).await.unwrap_err().into();
         let invalid = domain(error.as_ref());
         assert_eq!(
             (invalid.code.as_str(), invalid.status),

@@ -270,7 +270,6 @@ async fn append_note(controller: &Controller, view: &Value, id: &str) -> u64 {
 }
 
 fn assert_same_earlier_page(expected: &Value, actual: &Value) {
-    // Appends move the head watermark, not the older page or its addresses.
     for field in [
         "transcriptViewId",
         "messages",
@@ -317,7 +316,6 @@ async fn seed_replay_prefix(workspace: &Workspace) {
     .unwrap();
 }
 
-// Extends the worker-crash case from executor-restart.test.ts with a live replay continuation.
 #[tokio::test]
 async fn tlv5_replay_02_continues_the_captured_view_across_a_release_worker_restart() {
     for controller_dials in [true, false] {
@@ -466,7 +464,6 @@ async fn tlv5_replay_02_continues_the_captured_view_across_a_release_worker_rest
     }
 }
 
-// Original: executor-restart.test.ts, controller restart keeps native work alive ... (both dial directions).
 #[tokio::test]
 async fn controller_crash_leaves_remote_turn_alive_but_fences_its_old_controller_in_both_directions()
  {
@@ -631,7 +628,6 @@ async fn controller_crash_leaves_remote_turn_alive_but_fences_its_old_controller
                 if result["type"] == "chat-reloaded" {
                     break result;
                 }
-                // A complete native record can be visible before finalization clears busy.
                 assert_native_turn_still_running(&result);
             };
             assert_ne!(&reloaded["transcriptViewId"], view);

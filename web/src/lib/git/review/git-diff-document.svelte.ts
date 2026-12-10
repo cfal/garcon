@@ -60,9 +60,6 @@ export interface GitDiffDocumentOpenOptions {
 	onBodyLoadSuccess?: () => void;
 	onStale?: (message: string) => void;
 	onExpired?: (message: string) => void;
-	// Every review document is commentable; the source describes the comparison
-	// for the generated chat comment. Read-only diff rendering belongs to the
-	// PR surface's own row source, not to this controller.
 	commentSource: GitReviewCommentSource;
 }
 

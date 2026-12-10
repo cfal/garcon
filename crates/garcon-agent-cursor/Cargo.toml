@@ -18,7 +18,7 @@ garcon-interface.workspace = true
 garcon-js.workspace = true
 indexmap.workspace = true
 md-5 = "0.10"
-regress.workspace = true
+regex.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -31,4 +31,5 @@ garcon-interface = { workspace = true, features = ["test-support"] }
 futures.workspace = true
 garcon-agents-common = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
+garcon-test-doubles.workspace = true
 tempfile.workspace = true

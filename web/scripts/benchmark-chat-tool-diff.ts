@@ -6,7 +6,6 @@ import {
 	type ChatToolDiff,
 } from '../src/lib/components/chat/tools/content/chat-tool-diff.js';
 
-// Takes an unmodified stock chat-tool-diff.ts and runs both implementations on the same inputs.
 const stockPath = process.argv[2];
 if (!stockPath)
 	throw new Error('Usage: bun web/scripts/benchmark-chat-tool-diff.ts <stock-module-path>');
@@ -15,7 +14,6 @@ const { buildChatToolDiff: stock }: { buildChatToolDiff: typeof buildChatToolDif
 );
 
 function inspect(run: () => ChatToolDiff) {
-	// Both implementations initialize each matrix row with fill(0). Timing runs without this hook.
 	const fill = Array.prototype.fill;
 	let cells = 0;
 	try {

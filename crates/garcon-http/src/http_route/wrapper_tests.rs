@@ -131,7 +131,7 @@ async fn rechecks_shutdown_after_deferred_authentication_before_invoking_a_route
 #[tokio::test]
 async fn returns_400_for_typed_malformed_json_errors() {
     let router = post_router(Route::new(RouteMetadata::default(), |_, _, _| async {
-        Err(MalformedJsonError.into())
+        Err(MalformedJsonError::Syntax.into())
     }));
     let (status, body) = json_reply(&router, buffered_post("/tools/post", b"{}")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -182,6 +182,34 @@ async fn returns_400_for_typed_malformed_json_in_body_handlers() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"], "Malformed JSON");
     assert_eq!(runs.get(), 0);
+}
+
+#[tokio::test]
+async fn refuses_a_lone_surrogate_in_any_body_field_before_the_handler_runs() {
+    let runs = Rc::new(Cell::new(0));
+    let router = post_router(body_route(runs.clone()));
+    for raw in [
+        br#"{"name":"Ada \ud800"}"#.as_slice(),
+        br#"{"name":"Ada","ignored":"\udc00"}"#,
+        br#"{"name":"\ud800","name":"Ada"}"#,
+    ] {
+        let (status, body) = json_reply(&router, buffered_post("/tools/post", raw)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            body,
+            json!({"success":false,"error":"Request body is not well-formed Unicode.",
+                "errorCode":"VALIDATION_FAILED","retryable":false})
+        );
+    }
+    assert_eq!(runs.get(), 0);
+    let (status, body) = json_reply(
+        &router,
+        buffered_post("/tools/post", br#"{"name":"Ada \ufffd \ud83d\ude03"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"name":"Ada \u{fffd} \u{1f603}"}));
+    assert_eq!(runs.get(), 1);
 }
 
 async fn noauth_by_name(_: HttpRequest, _: url::Url, context: HttpRouteContext) -> RouteResult {

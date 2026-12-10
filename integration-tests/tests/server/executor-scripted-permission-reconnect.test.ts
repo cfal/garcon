@@ -51,7 +51,6 @@ for (const executionBackend of remoteBackendsForTrace()) {
         proxy!.disconnect();
         const reconnecting = await processingPhase('reconnecting');
 
-        // An answer during the gap waits for the executor instead of failing.
         const answering = fixture.client.sendPermissionDecision(decision);
         await Bun.sleep(300);
         expect((await fixture.client.getChatSnapshot(chatId, 0)).transientFeed.rows.map(row => row.message.type))
@@ -63,7 +62,6 @@ for (const executionBackend of remoteBackendsForTrace()) {
         expect(await answering).toMatchObject({ commandType: 'permission-decision', chatId, status: 'accepted' });
         const resumed = await processingPhase('running');
 
-        // The turn survives the blip; nothing was denied, and the answer counts once.
         expect(fixture.client.events().indexOf(reconnecting)).toBeLessThan(fixture.client.events().indexOf(resumed));
         expect(fixture.client.eventsSince(cursor).some(event => event.type === 'executors-changed'
           && event.executors.some(executor => executor.availability === 'reconnecting'))).toBe(true);

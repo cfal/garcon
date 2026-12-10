@@ -1,9 +1,7 @@
-//! Tests for OpenCode question requests and decisions.
-
 use std::sync::LazyLock;
 
 use crate::support::event;
-use garcon_agent_opencode::agents::opencode::questions::{
+use garcon_agent_opencode::questions::{
     OpenCodeQuestionDecision, extract_open_code_question_request, map_open_code_question_decision,
 };
 use garcon_contract::chat_command_contracts::{

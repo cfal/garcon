@@ -165,11 +165,7 @@
           "kind": "json",
           "value": {
             "agentSessionId": "{{uuid1}}",
-            "carryOver": {
-              "archivedMessageCount": 0,
-              "revision": "carry-v1:0",
-              "segments": []
-            },
+            "carryOver": null,
             "chatId": "1000000000000001",
             "createdAt": "{{timestamp}}",
             "firstMessage": "while [ ! -d release-shell-predecessor ]; do /bin/sleep 0.05; done; printf 'Synthetic predecessor output\\n'",
@@ -360,11 +356,7 @@
           "kind": "json",
           "value": {
             "agentSessionId": "{{uuid1}}",
-            "carryOver": {
-              "archivedMessageCount": 0,
-              "revision": "carry-v1:0",
-              "segments": []
-            },
+            "carryOver": null,
             "chatId": "1000000000000001",
             "createdAt": "{{timestamp}}",
             "firstMessage": "while [ ! -d release-shell-predecessor ]; do /bin/sleep 0.05; done; printf 'Synthetic predecessor output\\n'",
@@ -704,11 +696,6 @@
           "workspace/agent-data": "0755",
           "workspace/agent-data/shell": "0755",
           "workspace/agent-data/shell/sessions-v1": "0755",
-          "workspace/carryover-transcripts": "0700",
-          "workspace/carryover-transcripts/quarantine": "0700",
-          "workspace/carryover-transcripts/segments": "0700",
-          "workspace/carryover-transcripts/tmp": "0700",
-          "workspace/carryover-transcripts/trash": "0700",
           "workspace/shares": "0700",
           "workspace/transcript-ledgers": "0700",
           "workspace/transcript-ledgers/{{predecessor-run.body.chat.id}}": "0700"
@@ -1718,11 +1705,6 @@
           "workspace/agent-data": "0755",
           "workspace/agent-data/shell": "0755",
           "workspace/agent-data/shell/sessions-v1": "0755",
-          "workspace/carryover-transcripts": "0700",
-          "workspace/carryover-transcripts/quarantine": "0700",
-          "workspace/carryover-transcripts/segments": "0700",
-          "workspace/carryover-transcripts/tmp": "0700",
-          "workspace/carryover-transcripts/trash": "0700",
           "workspace/shares": "0700",
           "workspace/transcript-ledgers": "0700",
           "workspace/transcript-ledgers/{{predecessor-run.body.chat.id}}": "0700"

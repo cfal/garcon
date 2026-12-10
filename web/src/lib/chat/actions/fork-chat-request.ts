@@ -9,13 +9,6 @@ import {
 	submitReplayedCommand,
 } from '$lib/chat/conversation/idempotent-command.js';
 
-/**
- * Requests a fork into the caller's target chat ID under one request ID, so a lost reply is
- * retried and answered with the fork the server already completed. The server refuses a fork
- * point it cannot branch natively, so the user decides whether to take a handoff fork instead,
- * which repeats the same request with consent; declining resolves null, which is an answer
- * rather than a failure.
- */
 export async function requestChatFork(
 	request: Omit<ForkChatParams, 'clientRequestId'>,
 	confirmHandoffFork: (() => Promise<boolean>) | undefined,

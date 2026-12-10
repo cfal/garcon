@@ -1,5 +1,3 @@
-//! Tests the Git parsers and ref checks on output from real repositories.
-
 use serde_json::{Value, json, to_value};
 use tokio::task::LocalSet;
 

@@ -85,9 +85,8 @@ async fn clear_and_reload_update_only_the_pending_boundary_and_flush_it() {
 #[test]
 fn reload_uses_only_the_selected_executors_native_importer() {
     let native: Rc<dyn AgentHistoryImport> = Rc::new(History);
-    let legacy: Rc<dyn AgentHistoryImport> = Rc::new(History);
     for expected in [None, Some(native)] {
-        let integration = fixture_integration(Some(legacy.clone()), expected.clone(), None);
+        let integration = fixture_integration(expected.clone(), None);
         let settings = integration.settings.clone();
         let directory = Rc::new(AgentDirectory::new(Rc::new(DirectoryFixture(integration))));
         let adapter = ReloadIntegrations::new(directory);

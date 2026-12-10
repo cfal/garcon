@@ -103,12 +103,15 @@ export function isRelationallyValidNewestTranscriptPage(
     && isRelationallyValidTranscriptPage(page);
 }
 
+export const CARRYOVER_NOT_IMPORTED = 'CARRYOVER_NOT_IMPORTED';
+
 export type ChatHistoryState =
   | { readonly kind: 'complete' }
   | {
       readonly kind: 'degraded';
       readonly errorCode: string;
       readonly retryable: boolean;
+      readonly message?: string;
     };
 
 export interface CompleteChatHistoryResponse extends TranscriptPage {
@@ -275,17 +278,20 @@ export function parseChatHistoryState(value: unknown): ChatHistoryState | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
   if (raw.kind === 'complete' && Object.keys(raw).length === 1) return { kind: 'complete' };
+  const hasMessage = 'message' in raw;
   if (
     raw.kind === 'degraded'
     && typeof raw.errorCode === 'string'
     && HISTORY_ERROR_CODE_PATTERN.test(raw.errorCode)
     && typeof raw.retryable === 'boolean'
-    && Object.keys(raw).length === 3
+    && (!hasMessage || typeof raw.message === 'string')
+    && Object.keys(raw).length === (hasMessage ? 4 : 3)
   ) {
     return {
       kind: 'degraded',
       errorCode: raw.errorCode,
       retryable: raw.retryable,
+      ...(typeof raw.message === 'string' ? { message: raw.message } : {}),
     };
   }
   return null;
@@ -338,8 +344,6 @@ export function parseTranscriptMessage(data: unknown): TranscriptMessage | null 
   return { ordinal: raw.ordinal, message };
 }
 
-// Rejects the whole batch if any envelope is malformed so callers never
-// advance a cursor past an invalid row.
 export function parseTranscriptMessages(data: unknown): TranscriptMessage[] | null {
   if (!Array.isArray(data)) return null;
   const messages: TranscriptMessage[] = [];

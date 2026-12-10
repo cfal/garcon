@@ -7,7 +7,6 @@ import { SpaDriver } from '../../support/spa-driver.js';
 describe('Lightpanda multi-chat isolation', () => {
   test('keeps concurrent direct chats isolated while switching in the sidebar', async () => {
     await withE2eFixture('multi-chat', async (fixture) => {
-      // Sidebar previews are asserted, so pin the detailed chat-item layout.
       await fixture.page.evaluateOnNewDocument(seedLocalSettings, {
         sidebarChatItemLayout: 'detailed',
       });

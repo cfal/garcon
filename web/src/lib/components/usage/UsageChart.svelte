@@ -19,7 +19,6 @@
 		format: (value: number) => string;
 		axis: UsageChartAxis;
 		ariaLabel: string;
-		// Shown in place of a value the series marks unknown.
 		unknownLabel?: string;
 		dimmed?: boolean;
 	}
@@ -37,7 +36,6 @@
 	const TOOLTIP_GAP_PX = 12;
 
 	let pointerIndex = $state<number | null>(null);
-	// A hover from a longer window must not outlive the days it pointed at.
 	const hoverIndex = $derived(
 		pointerIndex !== null && pointerIndex < days.length ? pointerIndex : null,
 	);
@@ -48,14 +46,12 @@
 	let tooltipHeight = $state(0);
 	let plot = $state<HTMLDivElement | null>(null);
 
-	// Series overlap rather than stack, so the scale fits the tallest single value.
 	const scale = $derived(
 		niceScale(
 			series.reduce((peak, entry) => Math.max(peak, ...entry.values), 0),
 			axis.minStep,
 		),
 	);
-	// The largest series draws first so smaller ones stay visible on top.
 	const paths = $derived(
 		series
 			.map((entry) => ({
@@ -91,7 +87,6 @@
 			? 0
 			: series.reduce((sum, entry) => sum + (entry.values[hoverIndex!] ?? 0), 0),
 	);
-	// A total over only unknown values is itself unknown.
 	const hoverTotalUnknown = $derived(
 		hoverIndex !== null && series.every((entry) => entry.unknown?.[hoverIndex!] === true),
 	);

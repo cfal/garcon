@@ -1,5 +1,3 @@
-//! Serves terminal RPC calls on the worker.
-
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
@@ -24,7 +22,7 @@ use garcon_js::{
 };
 use garcon_link::message_session::SessionError;
 use garcon_link::rpc::{ExecutorRpc, RpcResult};
-use garcon_link::rpc_protocol::method;
+use garcon_link::rpc_protocol::RpcMethod;
 use garcon_link::terminal_protocol::{TerminalNotification, validate_terminal_rpc};
 use indexmap::{IndexMap, IndexSet};
 use serde_json::Value;
@@ -32,7 +30,6 @@ use tokio::task::JoinHandle;
 
 use crate::executor_rpc_server::{reply, shared_error};
 
-// The pressure fixtures drive a POSIX shell and a FIFO through the PTY.
 #[cfg(all(test, unix))]
 #[path = "terminal_rpc_server/terminal_pressure.rs"]
 mod terminal_pressure;
@@ -119,8 +116,8 @@ impl TerminalRpcServer {
         })
     }
 
-    pub(crate) async fn handle(self: &Rc<Self>, method: &str, request: &Value) -> RpcResult {
-        validate_terminal_rpc(method, request).map_err(shared_error)?;
+    pub(crate) async fn handle(self: &Rc<Self>, method: RpcMethod, request: &Value) -> RpcResult {
+        validate_terminal_rpc(method.as_str(), request).map_err(shared_error)?;
         let authority = &request["authority"];
         let authority = TerminalAuthority {
             key: authority["key"]
@@ -130,12 +127,12 @@ impl TerminalRpcServer {
             expires_at_ms: as_number(&authority["expiresAtMs"]).map(|value| value as u64),
         };
         match method {
-            method::TERMINALS_LIST => reply(self.service.list(authority, None).await),
-            method::TERMINALS_CREATE => {
+            RpcMethod::TerminalsList => reply(self.service.list(authority, None).await),
+            RpcMethod::TerminalsCreate => {
                 let request = parse_terminal_create_request(request).ok_or_else(invalid_request)?;
                 reply(self.service.create(authority, request, None).await)
             }
-            method::TERMINALS_RENAME => {
+            RpcMethod::TerminalsRename => {
                 let request = parse_terminal_rename_request(request).ok_or_else(invalid_request)?;
                 reply(
                     self.service
@@ -143,7 +140,7 @@ impl TerminalRpcServer {
                         .await,
                 )
             }
-            method::TERMINALS_TERMINATE => {
+            RpcMethod::TerminalsTerminate => {
                 let request =
                     parse_terminal_terminate_request(request).ok_or_else(invalid_request)?;
                 reply(
@@ -236,8 +233,6 @@ impl TerminalRpcServer {
             attachments.insert(id.clone(), Rc::clone(&peer));
             peer
         };
-        // An attach dropped before it completes, by a panic or by its caller, retires the
-        // attachment; a successor under the same id is kept.
         let rollback = defer(|| {
             let failed = contain_sync("terminals.attach_cleanup", || {
                 let current = self

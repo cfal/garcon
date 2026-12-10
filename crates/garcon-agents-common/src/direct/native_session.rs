@@ -1,5 +1,3 @@
-//! Native session access and history import for direct integrations.
-
 use std::error::Error;
 use std::future::Future;
 

@@ -99,7 +99,6 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       } });
       const persisted = await invoke<ScheduleResult>(['show', id]);
       expect(persisted.scheduledPrompt).toEqual(edited.scheduledPrompt);
-      // Fresh endpoint credentials isolate the controller-generation fence from transport and authentication failures.
       const deletion = { id, expectedRevision: persisted.revision };
       const stale = await invokeCliProbe<{ status: number; body: unknown }>(configDir, runtime, 'stale-schedule-delete', {
         instance: previousInstance, body: JSON.stringify(deletion),

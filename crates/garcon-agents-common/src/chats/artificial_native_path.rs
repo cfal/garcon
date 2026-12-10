@@ -1,6 +1,3 @@
-//! Artificial native paths, which identify a native session by agent and
-//! session ID instead of a file.
-
 use serde::Serialize;
 use serde_json::Value;
 

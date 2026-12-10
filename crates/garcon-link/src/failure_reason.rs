@@ -1,5 +1,3 @@
-//! Bounds the reason an executor link records when it closes on a failure.
-
 use std::error::Error;
 
 use garcon_js::utf16;

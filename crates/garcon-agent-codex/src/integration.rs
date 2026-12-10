@@ -16,7 +16,7 @@ use garcon_agents_common::{
     logging::scoped_agent_logger::create_scoped_agent_logger,
     native_session::{
         evidence_source::AgentNativeEvidenceSource,
-        native_history_import::{create_history_import, create_native_history_import},
+        native_history_import::create_native_history_import,
         path_native_session::{PathNativeSessionCodec, PathNativeSessionValue},
     },
     shared::single_query_control::{
@@ -211,15 +211,10 @@ fn create_integration(
         host.scope.clone(),
         new_id.clone(),
     );
-    let legacy_history_import = create_history_import({
-        let evidence = evidence.clone();
-        async move |request| evidence.load_legacy(request).await
-    });
     let native_history_import = create_native_history_import({
         let evidence = evidence.clone();
         async move |request| evidence.load(request).await
     });
-    // INFALLIBLE: The shared activity probe's default tail size is valid.
     let native_activity = create_codex_native_activity_probe(native_sessions.clone())
         .expect("Codex default activity tail");
     let usage_history = create_transcript_usage_history(TranscriptUsageScannerOptions {
@@ -346,7 +341,6 @@ fn create_integration(
         steering: Some(create_agent_steering(producer, runtime, new_id)),
         endpoints: Some(Rc::new(CodexEndpoints)),
         single_query: Some(Rc::new(CodexSingleQuery(execution.clone()))),
-        legacy_history_import: Some(Rc::new(legacy_history_import)),
         native_history_import: Some(Rc::new(native_history_import)),
         native_activity: Some(Rc::new(native_activity)),
         native_sessions: Some(evidence),
@@ -578,7 +572,6 @@ impl AgentSingleQuery for CodexSingleQuery {
                 let configuration = execution
                     .endpoint_configuration(request.endpoint.as_ref(), signal.token())
                     .await?;
-                // Keeps directory cleanup alive when the caller's wait is cancelled.
                 tokio::task::spawn_local(async move {
                     with_single_query_directory(&signal, |directory| async {
                         let env = build_codex_host_environment(&execution.config)?;
@@ -740,9 +733,9 @@ mod tests {
 
     use garcon_agents_common::{
         auth::cli_login_controller::{CliLoginPty, CliLoginPtyEvent},
-        direct::conformance_host::conformance_host,
         lifecycle::process_exit_fence::UnconfirmedProcessExit,
     };
+    use garcon_test_doubles::conformance_host;
     use tokio::{
         sync::{mpsc, oneshot},
         task::LocalSet,

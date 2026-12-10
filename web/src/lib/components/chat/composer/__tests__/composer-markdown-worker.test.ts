@@ -40,7 +40,6 @@ describe('composer Markdown worker', () => {
 	it('gives up on a parse that exceeds its deadline once the Worker has loaded', async () => {
 		const result = parseComposerMarkdownInWorker({ source: 'draft' }, new AbortController().signal);
 		const worker = FakeWorker.instances[0];
-		// A cold cache can take longer than the deadline to deliver the script.
 		await vi.advanceTimersByTimeAsync(60_000);
 		expect(worker.terminate).not.toHaveBeenCalled();
 		worker.ready();

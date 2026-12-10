@@ -6,7 +6,7 @@ use garcon_contract::chat_types::{
 };
 use garcon_js::{json::parse, trim};
 use indexmap::IndexMap;
-use regress::Regex;
+use regex::Regex;
 use serde_json::Value;
 
 const AGENT_ERROR_PREFIX: &str = "Agent errored: ";
@@ -74,13 +74,15 @@ pub fn convert_codex_subagent_lifecycle_text(
         ));
     }
     static NOTIFICATION: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
-        Regex::new(r"^<subagent_notification>\s*([\s\S]*?)\s*</subagent_notification>$")
-            .expect("subagent notification pattern")
+        Regex::new(concat!(
+            r"^<subagent_notification>[\s\x{FEFF}--\x{85}]*((?s:.)*?)",
+            r"[\s\x{FEFF}--\x{85}]*</subagent_notification>$",
+        ))
+        .expect("subagent notification pattern")
     });
     let trimmed = trim(text);
-    let notification = NOTIFICATION.find(trimmed)?;
-    let payload = parse(&trimmed[notification.group(1)?]).ok()?;
+    let notification = NOTIFICATION.captures(trimmed)?;
+    let payload = parse(notification.get(1)?.as_str()).ok()?;
     let target = nonempty_string(&payload["agent_path"])
         .or_else(|| nonempty_string(&payload["agent_id"]))?;
     let state = normalize_legacy_agent_status(&payload["status"])?;
@@ -102,16 +104,18 @@ struct FinalAnswer<'a> {
 
 fn parse_final_answer(text: &str) -> Option<FinalAnswer<'_>> {
     static FINAL_ANSWER: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
-        Regex::new(r"^Message Type: FINAL_ANSWER\r?\nTask name: ([^\r\n]+)\r?\nSender: ([^\r\n]+)\r?\nPayload:(?:\r?\n([\s\S]*))?$")
-            .expect("subagent final answer pattern")
+        Regex::new(concat!(
+            r"^Message Type: FINAL_ANSWER\r?\nTask name: ([^\r\n]+)\r?\nSender: ([^\r\n]+)\r?\n",
+            r"Payload:(?:\r?\n((?s:.)*))?$",
+        ))
+        .expect("subagent final answer pattern")
     });
     let text = trim(text);
-    let answer = FINAL_ANSWER.find(text)?;
+    let answer = FINAL_ANSWER.captures(text)?;
     Some(FinalAnswer {
-        task_name: trim(&text[answer.group(1)?]),
-        sender: trim(&text[answer.group(2)?]),
-        payload: answer.group(3).map_or("", |range| &text[range]),
+        task_name: trim(answer.get(1)?.as_str()),
+        sender: trim(answer.get(2)?.as_str()),
+        payload: answer.get(3).map_or("", |payload| payload.as_str()),
     })
 }
 
@@ -231,4 +235,21 @@ fn normalize_status_name(value: &str) -> Option<CodexSubagentStatus> {
 
 fn nonempty_string(value: &Value) -> Option<&str> {
     value.as_str().map(trim).filter(|value| !value.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_a_final_answer_payload_across_every_line_terminator() {
+        let answer = parse_final_answer(
+            "Message Type: FINAL_ANSWER\r\nTask name: t\nSender: s\nPayload:\none\u{2028}two",
+        )
+        .unwrap();
+        assert_eq!(
+            (answer.task_name, answer.sender, answer.payload),
+            ("t", "s", "one\u{2028}two")
+        );
+    }
 }

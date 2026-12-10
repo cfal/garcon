@@ -426,7 +426,6 @@ export class FileTreeVirtualController {
 
 	async #captureCommittedScrollBaseline(scrollElement: HTMLElement): Promise<number> {
 		await tick();
-		// Forces committed geometry to clamp scrollTop before the next input task.
 		void scrollElement.scrollHeight;
 		const offset = scrollElement.scrollTop;
 		this.physicalScrollOffset = offset;

@@ -1,6 +1,3 @@
-//! Durable cross-provider ownership and deletion decisions. The journal does
-//! not persist execution or recover process-only input queues.
-
 use garcon_base::reference_retention::RetainReferences;
 use std::{
     cell::RefCell,
@@ -275,10 +272,6 @@ impl AgentOwnershipJournal {
             })
     }
 
-    pub fn roots(&self) -> HashSet<String> {
-        HashSet::new()
-    }
-
     pub fn pending_handoffs(&self) -> Vec<AgentHandoffIntent> {
         self.current
             .borrow()
@@ -426,8 +419,6 @@ impl AgentOwnershipJournal {
             agent_session_id: Some(None),
             native_session: Some(None),
             native_seed_receipt: Some(None),
-            carry_over_segments: Some(Vec::new()),
-            carry_over_migration_quarantine: Some(None),
             agent_ownership_epoch: Some(binding.agent_ownership_epoch),
             pending_preamble_boundary: Some(Some(binding.pending_preamble_boundary)),
             ..Default::default()
@@ -604,7 +595,6 @@ impl AgentOwnershipJournal {
         intent: &DeleteIntent,
         cleanup_failure: &'static str,
     ) -> Result<(), BoxError> {
-        // The controller ledger is retired before delete settles; only provider release is detached.
         self.ledger.delete_chat(&intent.chat_id).await?;
         self.completed_ledger_deletes
             .borrow_mut()
@@ -859,7 +849,6 @@ impl AgentOwnershipJournal {
                     if !ambiguous {
                         return Err(Box::new(error));
                     }
-                    // Neither rollback nor ownership publication is safe until this exact candidate is durable.
                     self.unconfirmed_executors
                         .borrow_mut()
                         .extend(executors.iter().cloned());

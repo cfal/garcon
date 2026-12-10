@@ -1,5 +1,3 @@
-//! The Pi integration.
-
 pub mod config;
 mod execution;
 pub mod history_loader;
@@ -29,7 +27,6 @@ use garcon_agents_common::{
         ARTIFICIAL_NATIVE_PATH_PREFIX, create_artificial_native_path,
         get_artificial_agent_session_id,
     },
-    errors::has_node_error_code,
     execution::{
         admission::check_signal, control_adapters::create_agent_steering,
         producer_adapter::create_agent_producer_adapter,
@@ -39,14 +36,13 @@ use garcon_agents_common::{
     logging::scoped_agent_logger::create_scoped_agent_logger,
     native_session::{
         evidence_source::{AgentNativeEvidenceSnapshot, AgentNativeEvidenceSource},
-        native_history_import::{create_history_import, create_native_history_import},
+        native_history_import::create_native_history_import,
         path_native_session::{PathNativeSessionCodec, PathNativeSessionValue},
     },
     shared::single_query_control::{
         CliSingleQueryDirectory, run_isolated_single_query, single_query_cli_options,
     },
 };
-use garcon_base::errors::ErrorInput;
 use garcon_contract::{
     agent_execution::AgentAuthStatus,
     agent_integration::{
@@ -150,10 +146,6 @@ impl AgentIntegrationClass for PiAgentIntegration {
             sessions: native_sessions.clone(),
             runtime: runtime.clone(),
         });
-        let legacy_history = create_history_import({
-            let evidence = evidence.clone();
-            async move |request| evidence.load_legacy(request).await
-        });
         let native_history = create_native_history_import({
             let evidence = evidence.clone();
             async move |request| evidence.load(request).await
@@ -200,7 +192,6 @@ impl AgentIntegrationClass for PiAgentIntegration {
             })),
         });
         let steering = create_agent_steering(producer.clone(), execution, new_id);
-        // INFALLIBLE: Pi uses the fixed positive default tail size.
         let native_activity = create_pi_native_activity_probe(native_sessions)
             .expect("default Pi native activity probe");
         AgentIntegration {
@@ -221,7 +212,6 @@ impl AgentIntegrationClass for PiAgentIntegration {
             steering: Some(steering),
             endpoints: None,
             single_query: Some(Rc::new(PiSingleQuery { config })),
-            legacy_history_import: Some(Rc::new(legacy_history)),
             native_history_import: Some(Rc::new(native_history)),
             native_activity: Some(Rc::new(native_activity)),
             native_sessions: Some(evidence),
@@ -234,8 +224,6 @@ impl AgentIntegrationClass for PiAgentIntegration {
     }
 }
 
-// Cleanup of the catalog and of the sessions is awaited together, and the
-// session result is the one reported.
 async fn stop_services(
     catalog: impl Future<Output = ()>,
     sessions: impl Future<Output = ExecutorResult<()>>,
@@ -357,30 +345,6 @@ impl PiNativeEvidence {
             return Ok(None);
         };
         find_pi_session_file_by_session_id(id, reference.project_path, &self.config).await
-    }
-
-    async fn load_legacy(
-        &self,
-        request: AgentHistoryImportRequest,
-    ) -> ExecutorResult<AgentNativeEvidenceSnapshot> {
-        check_signal(Some(&request.signal))?;
-        let loaded = async {
-            let path = self
-                .resolve_history_path(&self.reference(&request.chat)?)
-                .await?;
-            let messages = match path {
-                Some(path) => load_pi_chat_messages(&path).await?,
-                None => Vec::new(),
-            };
-            Ok::<_, Box<dyn std::error::Error>>(AgentNativeEvidenceSnapshot { messages })
-        }
-        .await;
-        match loaded {
-            Err(error) if has_node_error_code(ErrorInput::Error(error.as_ref()), "ENOENT") => {
-                Ok(AgentNativeEvidenceSnapshot::default())
-            }
-            loaded => loaded,
-        }
     }
 }
 

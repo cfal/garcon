@@ -94,7 +94,6 @@ fn worker() -> Worker {
             }),
             Request::Panic => panic!("synthetic worker failure"),
             Request::ArmJobFault => {
-                // Stays armed on this worker thread for the next job it takes.
                 std::mem::forget(test_fault::arm_once("task_worker.job"));
                 Ok((thread::current().id(), items))
             }
@@ -126,7 +125,6 @@ fn held_worker() -> HeldWorker {
                     .unwrap()
                     .send((thread::current().id(), token.clone()))
                     .unwrap();
-                // Deliberately ignores cancellation to exercise the retirement fence.
                 resume.lock().unwrap().recv_timeout(LIMIT).unwrap();
                 return Ok((thread::current().id(), vec!["retired result".into()]));
             }
@@ -412,8 +410,6 @@ async fn dropping_the_worker_on_the_loop_does_not_wait_for_a_busy_handler() {
         .run_until(async move { drop(worker) })
         .await;
 
-    // The handler holds the receiver until it returns, so a drop that joined
-    // the thread would have left nothing to receive the release.
     assert!(
         release.send(()).is_ok(),
         "dropping the worker waited for its busy handler"

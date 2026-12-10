@@ -1,5 +1,3 @@
-//! Settles turns on completion, transport failure, end of output and process exit.
-
 use super::*;
 
 impl ClaudeCli {

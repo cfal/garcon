@@ -228,7 +228,6 @@ impl CliUpdateService {
             )));
         };
         test_fault::maybe_panic(BEGIN_SITE);
-        // INFALLIBLE: The resolver supplies paths for every update action.
         let paths = installation
             .paths
             .as_ref()
@@ -252,11 +251,6 @@ impl CliUpdateService {
             };
             state.run_generation
         };
-        // Armed once the run is Running and handed to its task. Whenever the
-        // start or the task ends, by a panic, an error that left the run
-        // unsettled, or a dropped task, it fails this run if it is still
-        // Running, so the next update can start; a settled run is left as it
-        // is.
         let unsettled = defer({
             let service = self.clone();
             move || service.fail_stopped_run(generation)
@@ -282,8 +276,6 @@ impl CliUpdateService {
         let resolved = paths.resolved.clone();
         spawn_started(async move {
             let _unsettled = unsettled;
-            // A contained panic fails the run as a thrown error does, unless
-            // the run already settled and only its log line panicked.
             let result = contain_future(
                 EXECUTE_SITE,
                 service.execute(&resolved, action, env, snapshot),
@@ -612,17 +604,12 @@ impl CliUpdateService {
         Ok(())
     }
 
-    /// Whether the run `generation` started is still Running.
     fn run_is_open(&self, generation: u64) -> bool {
         self.0.state.try_borrow().is_ok_and(|state| {
             state.run.state == State::Running && state.run_generation == generation
         })
     }
 
-    /// Fails the run `generation` started if it is still Running. Runs from a
-    /// guard, so it logs nothing, and neither a panicking or invalid clock nor
-    /// a failed timestamp leaves the run Running; a task dropped at runtime
-    /// teardown changes nothing anyone reads.
     fn fail_stopped_run(&self, generation: u64) {
         if !self.run_is_open(generation) {
             return;
@@ -648,8 +635,6 @@ impl CliUpdateService {
         state.run_generation += 1;
     }
 
-    /// Logs a contained panic once and returns it as the error a thrown
-    /// exception would have been.
     fn contained_failure(&self, report: &PanicReport, message: &str) -> Box<dyn Error> {
         report.log_agent(self.0.options.logger.as_ref(), message, &[]);
         report.summary().into()

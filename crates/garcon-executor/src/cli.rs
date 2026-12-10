@@ -1,5 +1,3 @@
-//! Executor startup: parses arguments and environment and runs the worker.
-
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::net::Ipv6Addr;
@@ -55,7 +53,6 @@ Workspace selectors apply only to controllers.
 
 const INVALID_ARGUMENTS: &str = "Invalid executor arguments; use executor --help";
 
-/// Internal flag for the Local executor a controller spawns (ADR-037); not in HELP.
 const MANAGED_LOCAL: &str = "managed-local";
 
 const WORKER_CLEARED_ENVIRONMENT: [&str; 4] = [
@@ -169,6 +166,41 @@ fn home_unavailable() -> &'static str {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FlagScope {
+    Startup,
+    Shared,
+    Internal,
+}
+
+#[derive(Clone, Copy)]
+struct WorkerFlag {
+    name: &'static str,
+    takes_value: bool,
+    scope: FlagScope,
+}
+
+const fn worker_flag(name: &'static str, takes_value: bool, scope: FlagScope) -> WorkerFlag {
+    WorkerFlag {
+        name,
+        takes_value,
+        scope,
+    }
+}
+
+const WORKER_FLAGS: [WorkerFlag; 10] = [
+    worker_flag("config-dir", true, FlagScope::Shared),
+    worker_flag("advertise-url", true, FlagScope::Shared),
+    worker_flag("no-tls", false, FlagScope::Shared),
+    worker_flag("allow-unverified-tls", false, FlagScope::Startup),
+    worker_flag("listen", true, FlagScope::Startup),
+    worker_flag("project-base-dir", true, FlagScope::Startup),
+    worker_flag("bind-address", true, FlagScope::Startup),
+    worker_flag("tls-cert", true, FlagScope::Startup),
+    worker_flag("tls-private-key", true, FlagScope::Startup),
+    worker_flag(MANAGED_LOCAL, false, FlagScope::Internal),
+];
+
 type Flags<'a> = HashMap<&'a str, Option<&'a str>>;
 
 fn parse_flags(args: &[String], reveal: bool) -> Option<Flags<'_>> {
@@ -182,26 +214,21 @@ fn parse_flags(args: &[String], reveal: bool) -> Option<Flags<'_>> {
         let (name, inline) = raw
             .split_once('=')
             .map_or((raw, None), |(name, value)| (name, Some(value)));
-        let value = match name {
-            "no-tls" => {
-                if inline.is_some() {
-                    return None;
-                }
-                None
-            }
-            "allow-unverified-tls" if !reveal => {
-                if inline.is_some() {
-                    return None;
-                }
-                None
-            }
-            "config-dir" | "advertise-url" => Some(string_flag(inline, &mut input)?),
-            "listen" | "project-base-dir" | "bind-address" | "tls-cert" | "tls-private-key"
-                if !reveal =>
-            {
-                Some(string_flag(inline, &mut input)?)
-            }
-            _ => return None,
+        let spec = WORKER_FLAGS.iter().find(|spec| spec.name == name)?;
+        let accepted = match spec.scope {
+            FlagScope::Shared => true,
+            FlagScope::Startup => !reveal,
+            FlagScope::Internal => false,
+        };
+        if !accepted {
+            return None;
+        }
+        let value = if spec.takes_value {
+            Some(string_flag(inline, &mut input)?)
+        } else if inline.is_some() {
+            return None;
+        } else {
+            None
         };
         flags.insert(name, value);
     }
@@ -346,8 +373,6 @@ fn is_managed_local_flag(argument: &str) -> bool {
         .is_some_and(|flag| flag.split_once('=').map_or(flag, |(name, _)| name) == MANAGED_LOCAL)
 }
 
-/// Reads the controller's arguments for its Local executor. The controller
-/// supplies every path, and the link credential arrives on stdin, not argv.
 fn read_managed_local_options(
     args: &[String],
     environment: &Environment,
@@ -485,12 +510,9 @@ enum WorkerCommand {
 }
 
 impl WorkerCommand {
-    /// The CLI discovery context its provider children and PTYs inherit:
-    /// the config root and the runtime whose endpoint `garcon-cli` selects.
     fn child_discovery(&self) -> Option<(&str, &'static str)> {
         match self {
             Self::Serve(options, _) => Some((&options.config_dir, "executor")),
-            // Local children keep the controller's direct CLI authority.
             Self::ManagedLocal(options) => Some((&options.config_dir, "controller")),
             Self::Help | Self::ConnectionUrl(..) => None,
         }
@@ -516,12 +538,8 @@ fn prepare(arguments: Vec<String>, mut environment: Environment) -> ExecutorResu
     Ok(WorkerCommand::Serve(options, environment))
 }
 
-/// Parsed worker startup, with CLI discovery installed for inherited children.
 pub struct WorkerStartup(Result<WorkerCommand, String>);
 
-/// Installs the process panic hook, prepares the worker command and sets the
-/// discovery context inherited directly by providers.
-///
 /// # Safety
 /// Call once from main, before starting a runtime or any other threads.
 pub unsafe fn install_runtime_environment(arguments: Vec<String>) -> WorkerStartup {
@@ -606,6 +624,141 @@ mod tests {
                 .map(|(key, value)| ((*key).into(), (*value).into()))
                 .collect(),
         )
+    }
+
+    #[test]
+    fn parse_flags_accepts_each_flag_only_where_it_applies() {
+        let parsed = |arguments: &[&str], reveal: bool| {
+            parse_flags(&args(arguments), reveal).map(|flags| {
+                let mut flags = flags
+                    .into_iter()
+                    .map(|(name, value)| (name.to_owned(), value.map(str::to_owned)))
+                    .collect::<Vec<_>>();
+                flags.sort();
+                flags
+            })
+        };
+        let value = |name: &str, value: &str| Some(vec![(name.to_owned(), Some(value.to_owned()))]);
+        let switch = |name: &str| Some(vec![(name.to_owned(), None)]);
+        for name in [
+            "listen",
+            "project-base-dir",
+            "bind-address",
+            "tls-cert",
+            "tls-private-key",
+        ] {
+            let option = format!("--{name}");
+            assert_eq!(parsed(&[&option, "v"], false), value(name, "v"));
+            assert_eq!(parsed(&[&format!("{option}=v")], false), value(name, "v"));
+            assert_eq!(parsed(&[&option, "v"], true), None, "{name}");
+        }
+        for name in ["config-dir", "advertise-url"] {
+            let option = format!("--{name}");
+            for reveal in [false, true] {
+                assert_eq!(parsed(&[&option, "v"], reveal), value(name, "v"));
+                assert_eq!(parsed(&[&option, "-"], reveal), value(name, "-"));
+                assert_eq!(parsed(&[&option, "--no-tls"], reveal), None);
+            }
+        }
+        assert_eq!(parsed(&["--no-tls", "--"], true), switch("no-tls"));
+        assert_eq!(
+            parsed(&["--allow-unverified-tls"], false),
+            switch("allow-unverified-tls")
+        );
+        assert_eq!(parsed(&["--allow-unverified-tls"], true), None);
+        for refused in [
+            "--no-tls=true",
+            "--allow-unverified-tls=true",
+            "--managed-local",
+            "--help",
+            "--workspace-dir",
+            "--unknown",
+            "listen",
+        ] {
+            assert_eq!(parsed(&[refused], false), None, "{refused}");
+        }
+    }
+
+    fn mentions(help: &str, option: &str) -> bool {
+        let word = |character: char| character.is_ascii_alphanumeric() || character == '-';
+        help.match_indices(option).any(|(start, _)| {
+            !help[..start].ends_with(word) && !help[start + option.len()..].starts_with(word)
+        })
+    }
+
+    fn block<'a>(help: &'a str, title: &'a str) -> impl Iterator<Item = &'a str> {
+        help.lines()
+            .skip_while(move |line| *line != title)
+            .skip(1)
+            .take_while(|line| !line.is_empty())
+    }
+
+    fn usage_synopses(help: &str) -> impl Iterator<Item = &str> {
+        block(help, "Usage:").map(|line| line.trim_start().split("  ").next().unwrap_or_default())
+    }
+
+    fn long_flags(text: &str) -> impl Iterator<Item = &str> {
+        text.split(|character: char| !character.is_ascii_alphanumeric() && character != '-')
+            .filter(|token| {
+                token
+                    .strip_prefix("--")
+                    .is_some_and(|name| name.starts_with(|c: char| c.is_ascii_alphabetic()))
+            })
+    }
+
+    fn declared_flags(help: &str) -> Vec<&str> {
+        let option_rows = block(help, "Options:").filter_map(|line| {
+            let row = line.strip_prefix("  ")?;
+            row.starts_with('-')
+                .then(|| row.split("  ").next().unwrap_or_default())
+        });
+        usage_synopses(help)
+            .chain(option_rows)
+            .flat_map(long_flags)
+            .collect()
+    }
+
+    #[test]
+    fn help_declares_every_flag_and_never_names_the_internal_one() {
+        let declared = declared_flags(HELP);
+        for spec in WORKER_FLAGS {
+            let option = format!("--{}", spec.name);
+            if spec.scope == FlagScope::Internal {
+                assert!(!mentions(HELP, &option), "{option}");
+            } else {
+                assert!(declared.contains(&option.as_str()), "{option}");
+            }
+        }
+        let connection_url = usage_synopses(HELP)
+            .find(|synopsis| synopsis.contains(" connection-url "))
+            .unwrap();
+        for spec in WORKER_FLAGS
+            .iter()
+            .filter(|spec| spec.scope == FlagScope::Shared)
+        {
+            let option = format!("--{}", spec.name);
+            assert!(
+                long_flags(connection_url).any(|flag| flag == option),
+                "{option}"
+            );
+        }
+    }
+
+    #[test]
+    fn descriptions_and_prose_declare_no_flag() {
+        let help = "\
+Usage:
+  garcon-executor --listen <port> [options]   Listens; see --usage-description
+
+Options:
+  --tls-cert <path>            Listener certificate; requires --tls-private-key.
+                               Wrapped text naming --wrapped.
+
+Footer prose names --no-tls.
+";
+        let mut declared = declared_flags(help);
+        declared.sort();
+        assert_eq!(declared, ["--listen", "--tls-cert"]);
     }
 
     #[test]

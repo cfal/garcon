@@ -1,5 +1,3 @@
-//! Usage windows, buckets, and reports, shared with `contract/usage.ts`.
-
 use std::sync::LazyLock;
 
 use garcon_js::{
@@ -14,19 +12,16 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-pub const USAGE_WINDOW_DAYS: &[u64] = &[7, 30, 90];
-pub type UsageWindowDays = u64;
-pub const MAX_USAGE_WINDOW_DAYS: u64 = 90;
+pub(crate) const USAGE_WINDOW_DAYS: &[u64] = &[7, 30, 90];
+pub(crate) const MAX_USAGE_WINDOW_DAYS: u64 = 90;
 pub const USAGE_RETENTION_DAYS: u64 = 92;
 pub const MAX_USAGE_BUCKETS: usize = 10_000;
 pub const MAX_USAGE_MODEL_NAME_LENGTH: usize = 200;
 pub const USAGE_READ_TIMEOUT_MS: u64 = 110_000;
 const DAY_MS: i64 = 86_400_000;
 
-static USAGE_DAY_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the ISO calendar day shape is a valid regular expression.
-    Regex::new(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$").expect("usage day pattern")
-});
+static USAGE_DAY_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$").expect("usage day pattern"));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -127,14 +122,6 @@ pub struct UsageSummary {
     pub pricing_as_of: Option<String>,
     pub agents: Vec<UsageAgentSummary>,
 }
-
-pub const EMPTY_USAGE_TOTALS: UsageTokenTotals = UsageTokenTotals {
-    uncached_input_tokens: 0,
-    cached_input_tokens: 0,
-    cache_write_tokens: 0,
-    output_tokens: 0,
-    reasoning_tokens: 0,
-};
 
 pub const EMPTY_USAGE_CATEGORY_COST: UsageCategoryCost = UsageCategoryCost {
     input: Number(0.0),

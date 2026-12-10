@@ -1,5 +1,3 @@
-//! Extraction of messages and diagnostic codes from typed or structural errors.
-
 use std::borrow::Cow;
 use std::error::Error;
 use std::io;
@@ -15,15 +13,16 @@ pub use garcon_interface::diagnostics::{
     abort_error_with_message,
 };
 use garcon_interface::{
-    errors::AgentIntegrationError, model_discovery_error::ModelDiscoveryUnavailableError,
+    errors::{AgentCallError, AgentIntegrationError},
+    model_discovery_error::ModelDiscoveryUnavailableError,
 };
 use garcon_js::{InvalidTimeValue, json::to_js_string};
 use serde_json::Value;
 
 use crate::{
-    chat_board_error::as_chat_board_error,
-    domain_error::as_domain_error,
-    executor_disconnect::as_agent_call_error,
+    chat_board_error::ChatBoardDomainError,
+    domain_error::{DomainError, TranscriptHistoryUnavailableError},
+    executor_disconnect::ExecutorSessionLostError,
     http_body::MalformedJsonError,
     json_file_store::{
         AtomicJsonWriteError, CorruptStateFileError, ReadJsonStateError, WriteFileError,
@@ -31,6 +30,7 @@ use crate::{
     keyed_lock::LockAborted,
     path_boundary::{ProjectBoundaryError, ProjectPathError},
     stored_json::MalformedStoredJsonError,
+    ticket_error::TicketDomainError,
     workspace_lease::{
         AcquireWorkspaceLeaseError, LockHeldError, WorkspaceInUseError, WorkspaceLeaseCompromised,
     },
@@ -58,7 +58,6 @@ impl<'a> ErrorInput<'a> {
     }
 }
 
-/// The `TimeoutError` an operation reports when its own deadline passes.
 pub fn timeout_error() -> Box<dyn Error> {
     Box::new(NamedError {
         name: TIMEOUT_ERROR_NAME.to_owned(),
@@ -67,7 +66,6 @@ pub fn timeout_error() -> Box<dyn Error> {
     })
 }
 
-/// Captures backend error metadata before sharing the original error.
 pub fn share_error(error: Box<dyn Error>) -> SharedDiagnosticError {
     match error.downcast::<SharedDiagnosticError>() {
         Ok(shared) => *shared,
@@ -97,12 +95,10 @@ pub fn has_node_error_code(error: ErrorInput<'_>, code: &str) -> bool {
     structured_error_code(error) == Some(code)
 }
 
-/// Matches the outer error's diagnostic name, not its code, message, or sources.
 pub fn is_abort_error(error: &(dyn Error + 'static)) -> bool {
     error_metadata(error).name == "AbortError"
 }
 
-/// Matches the outer error's diagnostic name, not its code, message, or sources.
 pub fn is_timeout_error(error: &(dyn Error + 'static)) -> bool {
     error_metadata(error).name == TIMEOUT_ERROR_NAME
 }
@@ -128,33 +124,40 @@ fn structured_error_code(error: ErrorInput<'_>) -> Option<&str> {
     }
 }
 
-/// Reads a shared error's original class name and code independently.
 pub fn error_metadata<'a>(error: &'a (dyn Error + 'static)) -> ErrorMetadata<'a> {
-    if let Some(error) = error.downcast_ref::<SharedDiagnosticError>() {
-        return error.diagnostic_metadata();
-    }
-    if let Some(error) = error.downcast_ref::<io::Error>() {
-        return ErrorMetadata {
-            name: "Error",
-            code: node_io_codes::node_io_code(error),
+    macro_rules! diagnostic {
+        ($($ty:ty),* $(,)?) => {
+            $(if let Some(error) = error.downcast_ref::<$ty>() {
+                return error.diagnostic_metadata();
+            })*
         };
     }
-    if let Some(error) = error.downcast_ref::<NamedError>() {
-        return error.diagnostic_metadata();
+    diagnostic!(
+        DomainError,
+        TicketDomainError,
+        TranscriptHistoryUnavailableError,
+        ChatBoardDomainError,
+        ExecutorSessionLostError,
+        LockHeldError,
+        WorkspaceInUseError,
+        WorkspaceLeaseCompromised,
+        AcquireWorkspaceLeaseError,
+        ProjectPathError,
+        ProjectBoundaryError,
+        ReadJsonStateError,
+        WriteFileError,
+        AtomicJsonWriteError,
+        CorruptStateFileError,
+        MalformedJsonError,
+        MalformedStoredJsonError,
+        LockAborted,
+        SharedDiagnosticError,
+        NamedError,
+    );
+    if let Some(error) = error.downcast_ref::<io::Error>() {
+        return io_error_metadata(error);
     }
-    if let Some(error) = as_chat_board_error(error) {
-        return error.diagnostic_metadata();
-    }
-    if let Some(error) = error.downcast_ref::<crate::ticket_error::TicketDomainError>() {
-        return ErrorMetadata::coded(
-            crate::ticket_error::TicketDomainError::NAME,
-            garcon_contract::error_codes::ErrorCode::from(error.code).as_str(),
-        );
-    }
-    if let Some(error) = as_domain_error(error) {
-        return ErrorMetadata::coded(error.kind.name(), error.code.as_str());
-    }
-    if let Some(error) = as_agent_call_error(error) {
+    if let Some(error) = error.downcast_ref::<AgentCallError>() {
         return ErrorMetadata::coded("AgentCallError", error.code.as_str());
     }
     if let Some(error) = error.downcast_ref::<AgentIntegrationError>() {
@@ -174,65 +177,29 @@ pub fn error_metadata<'a>(error: &'a (dyn Error + 'static)) -> ErrorMetadata<'a>
     if let Some(error) = error.downcast_ref::<TerminalError>() {
         return ErrorMetadata::coded("TerminalError", error.code.as_str());
     }
-    if error.is::<LockHeldError>() {
-        return ErrorMetadata::coded("Error", LockHeldError::CODE);
-    }
-    if error.is::<WorkspaceInUseError>() {
-        return ErrorMetadata::coded("WorkspaceInUseError", WorkspaceInUseError::CODE);
-    }
-    if error.is::<WorkspaceLeaseCompromised>() {
-        return ErrorMetadata::coded("Error", WorkspaceLeaseCompromised::CODE);
-    }
-
-    // These Rust enums transparently hold the error that the original throws.
-    if let Some(error) = error.downcast_ref::<ProjectPathError>() {
-        return match error {
-            ProjectPathError::Io(error) => error_metadata(error),
-            ProjectPathError::Boundary(error) => error_metadata(error),
-        };
-    }
-    if let Some(error) = error.downcast_ref::<AcquireWorkspaceLeaseError>() {
-        return match error {
-            AcquireWorkspaceLeaseError::Io(error) => error_metadata(error),
-            AcquireWorkspaceLeaseError::InUse(error) => error_metadata(error),
-        };
-    }
-    if let Some(error) = error.downcast_ref::<ReadJsonStateError>() {
-        return match error {
-            ReadJsonStateError::Io(error) => error_metadata(error),
-            ReadJsonStateError::Corrupt(error) => error_metadata(error),
-            ReadJsonStateError::Clock(error) => error_metadata(error),
-        };
-    }
-    if let Some(error) = error.downcast_ref::<WriteFileError>() {
-        return match error {
-            WriteFileError::Io(error) => error_metadata(error),
-            WriteFileError::Atomic(error) => error_metadata(error),
-            WriteFileError::Json(_) => ErrorMetadata::named("TypeError"),
-        };
-    }
-
     macro_rules! named {
         ($($ty:ty => $name:expr),* $(,)?) => {
             $(if error.is::<$ty>() { return ErrorMetadata::named($name); })*
         };
     }
     named!(
-        MalformedJsonError => "MalformedJsonError",
-        MalformedStoredJsonError => "MalformedStoredJsonError",
         ServerRuntimeContractError => "ServerRuntimeContractError",
         InvalidChatIdError => "InvalidChatIdError",
         TicketValidationError => "TicketValidationError",
-        LockAborted => LockAborted::NAME,
-        ProjectBoundaryError => "ProjectBoundaryError",
-        AtomicJsonWriteError => "AtomicJsonWriteError",
-        CorruptStateFileError => "CorruptStateFileError",
-        InvalidTimeValue => "RangeError",
+        InvalidTimeValue => INVALID_TIME_VALUE_NAME,
     );
     ErrorMetadata::named("Error")
 }
 
-/// Formats a diagnostic value, using JavaScript's string form for JSON.
+pub(crate) const INVALID_TIME_VALUE_NAME: &str = "RangeError";
+
+pub(crate) fn io_error_metadata(error: &io::Error) -> ErrorMetadata<'static> {
+    ErrorMetadata {
+        name: "Error",
+        code: node_io_codes::node_io_code(error),
+    }
+}
+
 pub fn js_string(error: ErrorInput<'_>) -> Cow<'_, str> {
     match error {
         ErrorInput::Error(error) => Cow::Owned(error.to_string()),

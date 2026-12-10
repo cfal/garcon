@@ -1,8 +1,3 @@
-//! The controller-managed Local worker (ADR-037) as a real process: a loopback
-//! link handed over on stdin, Local storage and CLI authority, and shutdown when
-//! the controller's end of stdin closes. The end-of-input case runs on every
-//! platform; the Shell, signal and refusal cases need a Unix shell.
-
 use std::{
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
@@ -30,7 +25,7 @@ use garcon_link::{
     link_handshake::LinkRole,
     rpc::{ExecutorRpc, RpcResult},
     rpc_connection::ExecutorRpcConnection,
-    rpc_protocol::{ExecutorDescription, method},
+    rpc_protocol::{ExecutorDescription, RpcMethod},
     websocket_link::{WebSocketLink, WebSocketLinkOptions},
 };
 use serde_json::{Value, json};
@@ -58,7 +53,6 @@ struct Paths {
 impl Paths {
     fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
-        // Windows canonical paths are verbatim (`\\?\`), which a project base does not take.
         let root = if cfg!(windows) {
             temp.path().to_owned()
         } else {
@@ -79,7 +73,6 @@ impl Paths {
     }
 }
 
-/// The controller's side of the loopback link, as the Local supervisor binds it.
 struct Controller {
     link: Rc<WebSocketLink>,
     sessions: mpsc::UnboundedReceiver<Rc<ExecutorRpcConnection>>,
@@ -140,7 +133,6 @@ impl Controller {
 
 fn managed_worker(paths: &Paths) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_garcon-executor"));
-    // Windows sockets need the inherited system environment.
     #[cfg(unix)]
     command
         .env_clear()
@@ -210,13 +202,13 @@ async fn exited(mut child: Child, budget: Duration) -> Exited {
     }
 }
 
-async fn call(rpc: &Rc<ExecutorRpc>, id: &str, method: &str, request: Value) -> RpcResult {
+async fn call(rpc: &Rc<ExecutorRpc>, id: &str, method: RpcMethod, request: Value) -> RpcResult {
     rpc.call(id, method, Opaque::from_value(request), Default::default())
         .await
 }
 
 async fn describe(rpc: &Rc<ExecutorRpc>) -> (Value, ExecutorDescription) {
-    let raw = call(rpc, "", method::EXECUTOR_DESCRIBE, json!({}))
+    let raw = call(rpc, "", RpcMethod::ExecutorDescribe, json!({}))
         .await
         .unwrap()
         .unwrap();
@@ -227,7 +219,6 @@ async fn describe(rpc: &Rc<ExecutorRpc>) -> (Value, ExecutorDescription) {
     )
 }
 
-/// Starts a Shell turn and returns the receiver of its producer event types.
 #[cfg(unix)]
 async fn start_shell_turn(
     connection: &ExecutorRpcConnection,
@@ -244,7 +235,7 @@ async fn start_shell_turn(
         }
         Ok(())
     }));
-    call(rpc, "shell", method::LIFECYCLE_START, Value::Null)
+    call(rpc, "shell", RpcMethod::LifecycleStart, Value::Null)
         .await
         .unwrap();
     let manifest = description
@@ -265,7 +256,7 @@ async fn start_shell_turn(
     call(
         rpc,
         "shell",
-        method::PRODUCERS_BIND,
+        RpcMethod::ProducersBind,
         serde_json::to_value(bind).unwrap(),
     )
     .await
@@ -284,15 +275,13 @@ async fn start_shell_turn(
             submission: None,
         },
         prompt: command.into(),
-        prompt_had_unpaired_surrogate: false,
-        raw_prompt: None,
         attachments: Vec::new(),
         carried_context: None,
     };
     call(
         rpc,
         "shell",
-        method::EXECUTION_START,
+        RpcMethod::ExecutionStart,
         serde_json::to_value(start).unwrap(),
     )
     .await
@@ -482,7 +471,6 @@ async fn closing_the_parent_pipe_stops_the_worker_and_reaps_shell_process_groups
             let sleeper = sleeper.trim();
             assert!(alive(sleeper).await);
 
-            // The controller dying, even by SIGKILL, closes its end of the pipe.
             drop(stdin);
             let exited = exited(child, PARENT_EXIT_BUDGET).await;
             assert!(exited.status.success(), "{}", exited.stderr);
@@ -559,7 +547,6 @@ async fn refuses_a_missing_oversized_or_invalid_bootstrap_line_before_startup() 
     ] {
         let mut child = managed_worker(&paths).spawn().unwrap();
         let mut stdin = child.stdin.take().unwrap();
-        // A refused line may close the pipe before the whole input is written.
         let _ = stdin.write_all(input.as_bytes()).await;
         drop(stdin);
         let exited = exited(child, DEADLINE).await;

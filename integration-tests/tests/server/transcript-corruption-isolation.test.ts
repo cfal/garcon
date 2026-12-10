@@ -48,7 +48,6 @@ describe('transcript corruption isolation', () => {
       await fixture.restartGarcon({
         observeStartupEvents: true,
         beforeConnect: process.env.GARCON_TEST_TRACE_DIR ? async (client) => {
-          // Wait for the restarted catalog to finish, not the initial degraded phase.
           await client.waitForSearchPhase(['degraded'], {
             timeoutMs: 10_000,
             trace: 'omit',
@@ -118,7 +117,6 @@ describe('transcript corruption isolation', () => {
       let replyCursor: number;
       try {
         await reply.received;
-        // The reply needs its own search phase edge even if the input indexes slowly.
         await waitForIndexedAppend(fixture.client, inputCursor, 'healthy input append');
         replyCursor = fixture.client.markEvents();
       } finally {

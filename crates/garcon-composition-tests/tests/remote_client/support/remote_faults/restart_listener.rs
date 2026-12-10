@@ -7,7 +7,6 @@ use tokio::{
 };
 use url::Url;
 
-/// Keeps the dial address reserved while the real Noise listener is replaced.
 pub(super) struct RestartListener {
     target: Rc<Cell<Option<SocketAddr>>>,
     task: JoinHandle<()>,

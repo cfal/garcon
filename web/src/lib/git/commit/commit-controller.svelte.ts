@@ -444,7 +444,6 @@ export class CommitController implements PortableSingletonController {
 				try {
 					await this.refreshAfterMutation();
 				} catch {
-					// The mutation failure remains authoritative if reconciliation also fails.
 				}
 				if (this.isCurrentTarget(targetIdentity, generation)) {
 					this.lastError = m.commit_surface_commit_failed_detail({

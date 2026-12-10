@@ -1,6 +1,3 @@
-//! Native session lookup requests and responses, shared with
-//! `contract/native-session-lookup.ts`.
-
 use garcon_js::trim;
 use serde::Serialize;
 use serde_json::Value;
@@ -9,7 +6,7 @@ use crate::agents::{AgentId, is_agent_id};
 use crate::chat_id::{ChatId, InvalidChatIdError, parse_chat_id_input};
 use crate::executors::{ExecutorId, parse_executor_id};
 
-pub const NATIVE_SESSION_ID_MAX_BYTES: usize = 256;
+pub(crate) const NATIVE_SESSION_ID_MAX_BYTES: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

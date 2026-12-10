@@ -88,12 +88,10 @@ export async function openPaneBenchmarkDriver(
     },
     click: (x, y) => post('/actions', { actions: [pointer(x, y)] }),
     key: value => post('/actions', { actions: [key(value)] }),
-    // Consecutive W3C ticks put the key after pointerUp without inspecting or waiting for readiness.
     clickThenKey(x, y, value) {
       const click = pointer(x, y);
       return post('/actions', { actions: [click, key(value, click.actions.length)] });
     },
-    // WebKitGTK 2.50.6 delivers only the first notch when the same input source is reused.
     wheel: (x, y, deltaY) => post('/actions', { actions: [{
       type: 'wheel', id: 'wheel-' + ++wheelSequence,
       actions: [{ type: 'scroll', x, y, deltaX: 0, deltaY, duration: 0 }],

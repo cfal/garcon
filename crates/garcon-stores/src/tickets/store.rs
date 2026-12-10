@@ -1,10 +1,8 @@
-//! The ticket worker's private SQLite connection and transaction boundary.
-
 use std::cell::RefCell;
+use std::error::Error;
 use std::path::Path;
 
 use garcon_base::{
-    domain_error::is_domain_error,
     errors::{ErrorInput, diagnostic_error_code},
     log::{Logger, create_logger},
 };
@@ -45,11 +43,12 @@ impl TicketStore {
                 before_commit,
             }),
             Err(error) => {
+                let error: Box<dyn Error> = error.into();
                 create_logger("ticket-store").warn(&format!(
                     "Ticket storage open failed. {{ errorCode: {} }}",
                     diagnostic_error_code(ErrorInput::Error(error.as_ref()))
                 ));
-                Err(ticket_storage_unavailable())
+                Err(ticket_storage_unavailable().into())
             }
         }
     }
@@ -62,18 +61,19 @@ impl TicketStore {
         let result = {
             let database = self.database.borrow();
             let Some(database) = database.as_ref() else {
-                return Err(ticket_storage_unavailable());
+                return Err(ticket_storage_unavailable().into());
             };
             operation(database)
         };
         match result {
-            Err(error) if !is_domain_error(error.as_ref()) => {
+            Err(error) if error.domain_error().is_none() => {
+                let error: Box<dyn Error> = error.into();
                 create_logger("ticket-store").warn(&format!(
                     "Ticket storage fenced. {{ errorCode: {} }}",
                     diagnostic_error_code(ErrorInput::Error(error.as_ref()))
                 ));
                 self.close();
-                Err(ticket_storage_unavailable())
+                Err(ticket_storage_unavailable().into())
             }
             result => result,
         }
@@ -117,7 +117,7 @@ fn open(
                 |row| row.get(0),
             )?;
             if count != 0 {
-                return Err(ticket_storage_unavailable());
+                return Err(ticket_storage_unavailable().into());
             }
         }
         1 => {
@@ -125,7 +125,7 @@ fn open(
             read_store_id(&database)?;
             require_consistent_labels(&database)?;
         }
-        _ => return Err(ticket_storage_unavailable()),
+        _ => return Err(ticket_storage_unavailable().into()),
     }
     configure_durable_sqlite(&database)?;
     if version == 0 {

@@ -1,10 +1,10 @@
-//! The executor RPC protocol: its revision, method policies, and the payloads
-//! that cross the link.
-
 use garcon_contract::agent_integration::{
     AgentDescriptor, AgentSettingDescriptor, AgentSettingsEnvelope,
 };
+use garcon_contract::gh::{GH_METHODS, GhMethod};
+use garcon_contract::git::{GIT_METHODS, GitMethod};
 use garcon_interface::{
+    errors::{AgentCallError, AgentDeliveryOutcome},
     execution_runtime::ExecutorInfo,
     integration::AgentIntegration,
     resources::{AgentResourceScope, ExecutorResult},
@@ -14,10 +14,9 @@ use garcon_js::json::Opaque;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use crate::git_protocol::is_git_rpc_method;
 use crate::rpc_lane::RpcLane;
 
-pub const EXECUTOR_PROTOCOL_REVISION: u32 = 77;
+pub const EXECUTOR_PROTOCOL_REVISION: u32 = 80;
 
 pub const NULLABLE_AGENT_FACETS: &[&str] = &[
     "readiness",
@@ -28,7 +27,6 @@ pub const NULLABLE_AGENT_FACETS: &[&str] = &[
     "steering",
     "endpoints",
     "singleQuery",
-    "legacyHistoryImport",
     "nativeHistoryImport",
     "nativeActivity",
     "nativeSessions",
@@ -56,8 +54,6 @@ pub struct IntegrationManifest {
     pub literal_execution: Option<AgentLiteralExecution>,
     pub auth_methods: IntegrationManifestAuthMethods,
     pub single_query_runs_tools_without_permission: bool,
-    /// The catalog's generation defaults. The controller reads them for its
-    /// managed Local worker, which chooses automatic generation (ADR-037).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generation: Option<AgentGenerationModel>,
 }
@@ -92,7 +88,6 @@ impl IntegrationManifest {
             integration.steering.is_some(),
             integration.endpoints.is_some(),
             integration.single_query.is_some(),
-            integration.legacy_history_import.is_some(),
             integration.native_history_import.is_some(),
             integration.native_activity.is_some(),
             integration.native_sessions.is_some(),
@@ -149,114 +144,153 @@ pub(crate) enum RpcLanePolicy {
 
 macro_rules! declare_rpc_methods {
     ($($name:ident = $wire:literal, $continuity:ident, $lane:expr;)*) => {
-        pub mod method {
-            $(pub const $name: &str = $wire;)*
+        #[derive(Debug, Clone, Copy, Eq, Hash, PartialEq)]
+        pub enum RpcMethod {
+            $($name,)*
+            Git(GitMethod),
+            Gh(GhMethod),
         }
 
-        /// Declared wire names except the methods already listed by GitMethod and GhMethod.
-        pub const RPC_METHODS: &[&str] = &[$(method::$name),*];
+        impl RpcMethod {
+            pub const DECLARED: &[Self] = &[$(Self::$name),*];
 
-        pub(crate) fn rpc_method_policy(method: &str) -> Option<(RpcContinuity, RpcLanePolicy)> {
-            use RpcLane::{Bulk, Primary};
-            use RpcLanePolicy::{CallingLane, CliOperation, Fixed};
-            match method {
-                $(method::$name => Some((RpcContinuity::$continuity, $lane)),)*
-                _ => None,
+            pub fn parse(wire: &str) -> Option<Self> {
+                match wire {
+                    $($wire => Some(Self::$name),)*
+                    _ => GIT_METHODS
+                        .iter()
+                        .find(|method| method.rpc_method() == wire)
+                        .map(|method| Self::Git(*method))
+                        .or_else(|| {
+                            GH_METHODS
+                                .iter()
+                                .find(|method| method.rpc_method() == wire)
+                                .map(|method| Self::Gh(*method))
+                        }),
+                }
+            }
+
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$name => $wire,)*
+                    Self::Git(method) => method.rpc_method(),
+                    Self::Gh(method) => method.rpc_method(),
+                }
+            }
+
+            pub(crate) const fn policy(self) -> (RpcContinuity, RpcLanePolicy) {
+                use RpcLane::{Bulk, Primary};
+                use RpcLanePolicy::{CallingLane, CliOperation, Fixed};
+                match self {
+                    $(Self::$name => (RpcContinuity::$continuity, $lane),)*
+                    Self::Git(GitMethod::GetQuickSummary) => (RpcContinuity::Journaled, Fixed(Primary)),
+                    Self::Git(_) | Self::Gh(_) => (RpcContinuity::Journaled, Fixed(Bulk)),
+                }
             }
         }
     };
 }
 
-// Git and GitHub use their existing typed method lists. Every other method
-// declares its wire name, continuity and routing policy here.
 declare_rpc_methods! {
-    EXECUTOR_DESCRIBE = "executor.describe", Session, Fixed(Primary);
-    API_PROVIDERS_DISCOVER_MODELS = "apiProviders.discoverModels", Journaled, Fixed(Primary);
-    PROJECTS_INSPECT = "projects.inspect", Journaled, Fixed(Primary);
-    PROJECTS_TICKET_PROJECT_DEFAULT = "projects.ticketProjectDefault", Journaled, Fixed(Primary);
-    PROJECTS_RESOLVE_FILE_MENTIONS = "projects.resolveFileMentions", Journaled, Fixed(Primary);
-    PRODUCERS_BIND = "producers.bind", Session, Fixed(Primary);
-    PRODUCERS_CLOSE = "producers.close", Journaled, Fixed(Primary);
-    PRODUCERS_CANCEL_LAUNCH = "producers.cancelLaunch", Journaled, Fixed(Primary);
-    PRODUCERS_RESUME = "producers.resume", Session, Fixed(Primary);
-    PERMISSIONS_RESPOND = "permissions.respond", Journaled, Fixed(Primary);
-    EXECUTION_START = "execution.start", Launch, Fixed(Primary);
-    EXECUTION_RESUME = "execution.resume", Launch, Fixed(Primary);
-    EXECUTION_ABORT = "execution.abort", Journaled, Fixed(Primary);
-    EXECUTION_RUNNING_SESSIONS = "execution.runningSessions", Journaled, Fixed(Primary);
-    CATALOG_SNAPSHOT = "catalog.snapshot", Journaled, Fixed(Primary);
-    SETTINGS_MIGRATE = "settings.migrate", Journaled, Fixed(Primary);
-    LIFECYCLE_START = "lifecycle.start", Session, Fixed(Primary);
-    LIFECYCLE_STOP = "lifecycle.stop", Session, Fixed(Primary);
-    AUTH_STATUS = "auth.status", Journaled, Fixed(Primary);
-    READINESS_STATUS = "readiness.status", Journaled, Fixed(Primary);
-    AUTH_LAUNCH_LOGIN = "auth.launchLogin", Journaled, Fixed(Primary);
-    AUTH_COMPLETE_LOGIN = "auth.completeLogin", Journaled, Fixed(Primary);
-    AUTH_LOGIN_STATUS = "auth.loginStatus", Journaled, Fixed(Primary);
-    COMMANDS_DISCOVER = "commands.discover", Journaled, Fixed(Primary);
-    COMPACTION_COMPACT = "compaction.compact", Launch, Fixed(Primary);
-    FORKING_FORK = "forking.fork", Session, Fixed(Primary);
-    FORKING_DISCARD = "forking.discard", Journaled, Fixed(Primary);
-    STEERING_CAPTURE_TARGET = "steering.captureTarget", Journaled, Fixed(Primary);
-    STEERING_STEER = "steering.steer", Journaled, Fixed(Primary);
-    ENDPOINTS_VALIDATE = "endpoints.validate", Journaled, Fixed(Primary);
-    SINGLE_QUERY_RUN = "singleQuery.run", Journaled, Fixed(Primary);
-    HISTORY_OPEN = "history.open", Session, Fixed(Bulk);
-    HISTORY_NEXT = "history.next", Session, Fixed(Bulk);
-    HISTORY_CLOSE = "history.close", Session, Fixed(Bulk);
-    NATIVE_ACTIVITY_LAST_ACTIVITY = "nativeActivity.lastActivity", Journaled, Fixed(Primary);
-    NATIVE_SESSIONS_RESOLVE_NATIVE_SESSION = "nativeSessions.resolveNativeSession", Journaled, Fixed(Primary);
-    NATIVE_SESSIONS_DESCRIBE_SOURCE = "nativeSessions.describeSource", Journaled, Fixed(Primary);
-    NATIVE_SESSIONS_RELEASE = "nativeSessions.release", Journaled, Fixed(Primary);
-    CONFIGURATION_VALIDATION_VALIDATE = "configurationValidation.validate", Journaled, Fixed(Primary);
-    SESSION_CONFIGURATION_APPLY = "sessionConfiguration.apply", Journaled, Fixed(Primary);
-    PROJECT_PATH_UPDATES_PREPARE = "projectPathUpdates.prepare", Session, Fixed(Primary);
-    PROJECT_PATH_UPDATES_COMMIT = "projectPathUpdates.commit", Journaled, Fixed(Primary);
-    PROJECT_PATH_UPDATES_ROLLBACK = "projectPathUpdates.rollback", Journaled, Fixed(Primary);
-    USAGE_HISTORY_READ = "usageHistory.read", Journaled, Fixed(Bulk);
-    CLI_UPDATES_STATUS = "cliUpdates.status", Journaled, Fixed(Primary);
-    CLI_UPDATES_START_UPDATE = "cliUpdates.startUpdate", Journaled, Fixed(Primary);
-    CREDENTIALS_RESOLVE = "credentials.resolve", Session, Fixed(Primary);
-    CALLS_RECONCILE = "calls.reconcile", Session, CallingLane;
-    TERMINALS_LIST = "terminals.list", Session, Fixed(Primary);
-    TERMINALS_CREATE = "terminals.create", Session, Fixed(Primary);
-    TERMINALS_RENAME = "terminals.rename", Session, Fixed(Primary);
-    TERMINALS_TERMINATE = "terminals.terminate", Session, Fixed(Primary);
-    TERMINALS_ATTACH = "terminals.attach", Session, Fixed(Primary);
-    TERMINALS_INPUT = "terminals.input", Session, Fixed(Primary);
-    TERMINALS_RESIZE = "terminals.resize", Session, Fixed(Primary);
-    TERMINALS_DETACH = "terminals.detach", Session, Fixed(Primary);
-    CONTROLLER_CLI_DESCRIBE = "controllerCli.describe", Session, Fixed(Primary);
-    CONTROLLER_CLI_REQUEST = "controllerCli.request", Session, CliOperation;
-    FILES_IDENTITY = "files.identity", Journaled, Fixed(Primary);
-    FILES_REVISION = "files.revision", Journaled, Fixed(Primary);
-    FILES_TREE = "files.tree", Journaled, Fixed(Bulk);
-    FILES_BROWSE = "files.browse", Journaled, Fixed(Bulk);
-    FILES_LIST = "files.list", Journaled, Fixed(Bulk);
-    FILES_READ = "files.read", Journaled, Fixed(Bulk);
-    FILES_SAVE = "files.save", Journaled, Fixed(Bulk);
-    FILES_CREATE_DIRECTORY = "files.createDirectory", Journaled, Fixed(Bulk);
+    ExecutorDescribe = "executor.describe", Session, Fixed(Primary);
+    ApiProvidersDiscoverModels = "apiProviders.discoverModels", Journaled, Fixed(Primary);
+    ProjectsInspect = "projects.inspect", Journaled, Fixed(Primary);
+    ProjectsTicketProjectDefault = "projects.ticketProjectDefault", Journaled, Fixed(Primary);
+    ProjectsResolveFileMentions = "projects.resolveFileMentions", Journaled, Fixed(Primary);
+    ProducersBind = "producers.bind", Session, Fixed(Primary);
+    ProducersClose = "producers.close", Journaled, Fixed(Primary);
+    ProducersCancelLaunch = "producers.cancelLaunch", Journaled, Fixed(Primary);
+    ProducersResume = "producers.resume", Session, Fixed(Primary);
+    PermissionsRespond = "permissions.respond", Journaled, Fixed(Primary);
+    ExecutionStart = "execution.start", Launch, Fixed(Primary);
+    ExecutionResume = "execution.resume", Launch, Fixed(Primary);
+    ExecutionAbort = "execution.abort", Journaled, Fixed(Primary);
+    ExecutionRunningSessions = "execution.runningSessions", Journaled, Fixed(Primary);
+    CatalogSnapshot = "catalog.snapshot", Journaled, Fixed(Primary);
+    SettingsMigrate = "settings.migrate", Journaled, Fixed(Primary);
+    LifecycleStart = "lifecycle.start", Session, Fixed(Primary);
+    LifecycleStop = "lifecycle.stop", Session, Fixed(Primary);
+    AuthStatus = "auth.status", Journaled, Fixed(Primary);
+    ReadinessStatus = "readiness.status", Journaled, Fixed(Primary);
+    AuthLaunchLogin = "auth.launchLogin", Journaled, Fixed(Primary);
+    AuthCompleteLogin = "auth.completeLogin", Journaled, Fixed(Primary);
+    AuthLoginStatus = "auth.loginStatus", Journaled, Fixed(Primary);
+    CommandsDiscover = "commands.discover", Journaled, Fixed(Primary);
+    CompactionCompact = "compaction.compact", Launch, Fixed(Primary);
+    ForkingFork = "forking.fork", Session, Fixed(Primary);
+    ForkingDiscard = "forking.discard", Journaled, Fixed(Primary);
+    SteeringCaptureTarget = "steering.captureTarget", Journaled, Fixed(Primary);
+    SteeringSteer = "steering.steer", Journaled, Fixed(Primary);
+    EndpointsValidate = "endpoints.validate", Journaled, Fixed(Primary);
+    SingleQueryRun = "singleQuery.run", Journaled, Fixed(Primary);
+    HistoryOpen = "history.open", Session, Fixed(Bulk);
+    HistoryNext = "history.next", Session, Fixed(Bulk);
+    HistoryClose = "history.close", Session, Fixed(Bulk);
+    NativeActivityLastActivity = "nativeActivity.lastActivity", Journaled, Fixed(Primary);
+    NativeSessionsResolveNativeSession = "nativeSessions.resolveNativeSession", Journaled, Fixed(Primary);
+    NativeSessionsDescribeSource = "nativeSessions.describeSource", Journaled, Fixed(Primary);
+    NativeSessionsRelease = "nativeSessions.release", Journaled, Fixed(Primary);
+    ConfigurationValidationValidate = "configurationValidation.validate", Journaled, Fixed(Primary);
+    SessionConfigurationApply = "sessionConfiguration.apply", Journaled, Fixed(Primary);
+    ProjectPathUpdatesPrepare = "projectPathUpdates.prepare", Session, Fixed(Primary);
+    ProjectPathUpdatesCommit = "projectPathUpdates.commit", Journaled, Fixed(Primary);
+    ProjectPathUpdatesRollback = "projectPathUpdates.rollback", Journaled, Fixed(Primary);
+    UsageHistoryRead = "usageHistory.read", Journaled, Fixed(Bulk);
+    CliUpdatesStatus = "cliUpdates.status", Journaled, Fixed(Primary);
+    CliUpdatesStartUpdate = "cliUpdates.startUpdate", Journaled, Fixed(Primary);
+    CredentialsResolve = "credentials.resolve", Session, Fixed(Primary);
+    CallsReconcile = "calls.reconcile", Session, CallingLane;
+    TerminalsList = "terminals.list", Session, Fixed(Primary);
+    TerminalsCreate = "terminals.create", Session, Fixed(Primary);
+    TerminalsRename = "terminals.rename", Session, Fixed(Primary);
+    TerminalsTerminate = "terminals.terminate", Session, Fixed(Primary);
+    TerminalsAttach = "terminals.attach", Session, Fixed(Primary);
+    TerminalsInput = "terminals.input", Session, Fixed(Primary);
+    TerminalsResize = "terminals.resize", Session, Fixed(Primary);
+    TerminalsDetach = "terminals.detach", Session, Fixed(Primary);
+    ControllerCliDescribe = "controllerCli.describe", Session, Fixed(Primary);
+    ControllerCliRequest = "controllerCli.request", Session, CliOperation;
+    FilesIdentity = "files.identity", Journaled, Fixed(Primary);
+    FilesRevision = "files.revision", Journaled, Fixed(Primary);
+    FilesTree = "files.tree", Journaled, Fixed(Bulk);
+    FilesBrowse = "files.browse", Journaled, Fixed(Bulk);
+    FilesList = "files.list", Journaled, Fixed(Bulk);
+    FilesRead = "files.read", Journaled, Fixed(Bulk);
+    FilesSave = "files.save", Journaled, Fixed(Bulk);
+    FilesCreateDirectory = "files.createDirectory", Journaled, Fixed(Bulk);
 }
 
-pub const SESSION_INSTALLATION_METHODS: &[&str] = &[
-    method::EXECUTOR_DESCRIBE,
-    method::LIFECYCLE_START,
-    method::PRODUCERS_RESUME,
-    method::CALLS_RECONCILE,
-];
+impl RpcMethod {
+    pub const fn continuity(self) -> RpcContinuity {
+        self.policy().0
+    }
+}
 
-pub fn rpc_continuity(method: &str) -> RpcContinuity {
-    rpc_method_policy(method).map_or_else(
-        || {
-            if method.starts_with("files.") || is_git_rpc_method(method) {
-                RpcContinuity::Journaled
-            } else {
-                RpcContinuity::Session
-            }
-        },
-        |(continuity, _)| continuity,
+pub fn unknown_rpc_method() -> AgentCallError {
+    AgentCallError::new(
+        AgentDeliveryOutcome::Rejected,
+        "Unknown executor RPC method",
     )
 }
+
+impl std::fmt::Display for RpcMethod {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl Serialize for RpcMethod {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+pub const SESSION_INSTALLATION_METHODS: &[RpcMethod] = &[
+    RpcMethod::ExecutorDescribe,
+    RpcMethod::LifecycleStart,
+    RpcMethod::ProducersResume,
+    RpcMethod::CallsReconcile,
+];
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename = "request", rename_all = "camelCase", tag = "type")]
@@ -264,14 +298,8 @@ pub struct ExecutorRpcRequest {
     pub id: String,
     pub seq: u64,
     pub integration_id: String,
-    pub method: String,
+    pub method: RpcMethod,
     pub request: Opaque,
-    /// Inbound metadata from the original JSON text; not a wire field.
-    #[serde(skip)]
-    pub prompt_had_unpaired_surrogate: bool,
-    /// Original CLI body token when normalization would replace an unpaired surrogate.
-    #[serde(skip)]
-    pub controller_cli_raw_body: Option<Box<str>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

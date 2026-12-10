@@ -70,7 +70,6 @@ describe('placeholders of a step', () => {
     expect(expandPlaceholders(step.http!.path!, resolved.values))
       .toBe(`/api/v1/executors/${executorId}?endpoint=ep-1`);
     expect(resolved.values['boot.body.storeId']).toBe(storeId);
-    // A field whose whole value is the placeholder takes the value with its type.
     expect(expandJson(step.http!.json!, resolved)).toEqual({
       executorId,
       expectedCollectionRevision: 7,
@@ -97,7 +96,6 @@ describe('placeholders of a step', () => {
     expect(expandPlaceholders(step.http!.path!, resolved.values)).toBe(`/api/v1/tickets/${ticket}?revision=3`);
     expect(expandJson(step.http!.json!, resolved)).toEqual({ expectedRevision: 3, note: 'rev 3' });
     expect(resolved.carried).toEqual([[ticket, '{{create-first.body.ticket.id}}']]);
-    // Text that only looks like a placeholder is still sent as written.
     expect(expandPlaceholders('{{not-a-placeholder}}', resolved.values)).toBe('{{not-a-placeholder}}');
   });
 
@@ -263,7 +261,6 @@ describe('normalizeCapture', () => {
       headers: {},
       body: { kind: 'json', value: { id: '{{create.body.id}}', other: '{{uuid1}}', url: '{{origin}}/api/v1/executors/{{create.body.id}}' } },
     });
-    // Without the reference the same value is numbered like any other UUID of the case.
     expect(normalizeCapture(capture, server)).toMatchObject({
       request: { path: '/api/v1/executors/{{uuid1}}' },
       body: { value: { id: '{{uuid1}}', other: '{{uuid2}}', url: '{{origin}}/api/v1/executors/{{uuid1}}' } },
@@ -279,7 +276,6 @@ describe('normalizeCapture', () => {
     expect(normalizeCapture(capture, server, { days: [['2026-11-27', '{{today}}'], ['2026-11-21', '{{todayMinus6}}']] })).toMatchObject({
       body: { value: { today: '{{today}}', fixed: '2026-01-01', since: '{{todayMinus6}}', prompt: 'Today is {{today}} (UTC).', at: '{{timestamp}}' } },
     });
-    // A fixed date equal to none of them stays, and so does one that is not named.
     expect(normalizeCapture(exchange('GET', '/x', { kind: 'json', value: { a: '2026-11-28', b: '2026-11-21' } }), server, { days: [['2026-11-27', '{{today}}']] }))
       .toMatchObject({ body: { value: { a: '2026-11-28', b: '2026-11-21' } } });
   });
@@ -304,7 +300,6 @@ describe('diskNormalizer', () => {
       requestId: '00000000-0000-4000-8000-000000000001', commentId: '{{uuid1}}',
       path: '{{projectDir}}',
     });
-    // A response's placeholder names a made identifier, and the name a request gave it comes first.
     const named = diskNormalizer(server, {
       carried: [['f4e1d2c3-b5a6-4789-9abc-def012345678', '{{show.body.comment.id}}'], ['f4e1d2c3-b5a6-4789-9abc-def012345678', '{{make.body.id}}']],
     });
@@ -315,7 +310,6 @@ describe('diskNormalizer', () => {
     const normalize = diskNormalizer(server, { clock: new Date('2026-11-27T23:30:00.000Z'), fixed: [1762243200000] });
     expect(normalize({ expiresAtMs: 1798414200000, seededAtMs: 1762243200000, outside: 10000000000000, revision: 42 }, anyUuid))
       .toEqual({ expiresAtMs: '{{todayPlus30}}', seededAtMs: 1762243200000, outside: 10000000000000, revision: 42 });
-    // Without a clock a number compares as it is.
     expect(diskNormalizer(server)({ expiresAtMs: 1798414200000 }, anyUuid)).toEqual({ expiresAtMs: 1798414200000 });
   });
 
@@ -335,7 +329,6 @@ describe('responseIdentifiers', () => {
     const sorted = { chatId, nested: [{ id: storeId }, { id: executorId }], token: 'session-token', turnId: executorId };
     const otherOrder = { turnId: executorId, token: 'session-token', nested: [{ id: storeId }, { id: executorId }], chatId };
     expect(responseIdentifiers('start', sorted)).toEqual(names);
-    // Two builds may answer with the same fields in another order.
     expect(responseIdentifiers('start', otherOrder)).toEqual(names);
   });
 });

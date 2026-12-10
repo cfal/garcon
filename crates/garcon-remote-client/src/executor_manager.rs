@@ -1,9 +1,3 @@
-//! Owns executor configuration, installed inventories, and reverse-call authority.
-//! Composition injects the link of the controller-managed Local worker, or
-//! starts without Local, then installs the configuration guards and CLI
-//! dispatcher. Chat processing uses `is_reconnecting`; durable writers use
-//! `retain_references` through publication.
-
 mod local;
 mod remote;
 mod snapshot_wire;
@@ -170,7 +164,6 @@ pub struct ExecutorManager {
 }
 
 impl ExecutorManager {
-    /// Starts with Local unavailable (ADR-030).
     pub async fn start_without_local(
         options: ExecutorManagerOptions,
     ) -> ExecutionOperationResult<Rc<Self>> {
@@ -179,8 +172,6 @@ impl ExecutorManager {
             .await
     }
 
-    /// Starts with a runtime double as Local. This is the only Local that
-    /// bypasses the managed worker, and production builds do not contain it.
     #[cfg(any(test, feature = "test-support"))]
     pub async fn start_with_test_local(
         options: ExecutorManagerOptions,
@@ -517,7 +508,7 @@ impl ExecutorManager {
         assert_current: Option<AssertExecutorAuthority>,
     ) -> impl Future<Output = ExecutionOperationResult<RemoteExecutorConfig>> + use<> {
         self.mutate(assert_current, move |manager, _| async move {
-            manager.config.create(request, public_base).await
+            Ok(manager.config.create(request, public_base).await?)
         })
     }
 
@@ -529,7 +520,7 @@ impl ExecutorManager {
     ) -> impl Future<Output = ExecutionOperationResult<RemoteExecutorConfig>> + use<> {
         self.mutate(assert_current, move |manager, changing| async move {
             let owner = manager.clone();
-            manager
+            Ok(manager
                 .config
                 .update(
                     id,
@@ -541,7 +532,7 @@ impl ExecutorManager {
                         Ok(())
                     })),
                 )
-                .await
+                .await?)
         })
     }
 
@@ -555,7 +546,7 @@ impl ExecutorManager {
             manager.reference_writes.assert_no_writes(&id)?;
             let assert_removable = manager.guards.borrow().assert_removable.clone();
             assert_removable(&id)?;
-            manager.config.remove(id).await
+            Ok(manager.config.remove(id).await?)
         })
     }
 
@@ -577,7 +568,6 @@ impl ExecutorManager {
             .shared(),
         ));
         let manager = self.clone();
-        // The process owns the mutation through reconciliation even if its HTTP/RPC waiter drops.
         let task = self.mutation_tasks.spawn_local(async move {
             let _finished = finished;
             let body = async {
@@ -603,7 +593,6 @@ impl ExecutorManager {
                     if let Some(id) = &id {
                         manager.changing.borrow_mut().remove(id);
                     }
-                    // An abnormal exit still announces what reconciliation may have applied.
                     if !exited.get() {
                         let notified = contain_sync("execution.executor_mutation.notify", || {
                             manager.notify_mutation(id.as_deref());
@@ -678,7 +667,6 @@ impl ExecutorManager {
         self.dispose_inner(true).await
     }
 
-    /// Disposes runtimes after the controller's bounded mutation drain has finished.
     pub async fn dispose_after_mutation_drain(self: &Rc<Self>) -> ExecutorResult<()> {
         self.dispose_inner(false).await
     }
@@ -687,7 +675,6 @@ impl ExecutorManager {
         if self.disposed.replace(true) {
             return Ok(());
         }
-        // Controller route handlers can hold this manager.
         self.cli_dispatcher.borrow_mut().take();
         for entry in self.remotes.borrow().values() {
             entry.cli_lease.borrow().cancel();
@@ -716,8 +703,6 @@ impl ExecutorManager {
         .await?
     }
 
-    /// Awaits admitted writes through reconciliation and change notification.
-    /// The controller calls this after quiescing the manager.
     pub async fn drain_mutations(&self) {
         self.mutation_tasks.close();
         self.mutation_tasks.wait().await;
@@ -763,7 +748,6 @@ impl ExecutorManager {
         self.remotes.borrow().get(id).cloned()
     }
 
-    /// Returns no verdict until an inventory has been received for the target.
     pub fn known_agent_support(&self, agent_id: &str, executor_id: Option<&str>) -> Option<bool> {
         self.known_integrations(executor_id.unwrap_or(LOCAL_EXECUTOR_ID))
             .map(|integrations| integrations.contains_key(agent_id))
@@ -850,7 +834,6 @@ impl ExecutionIntegrationDirectory for ExecutorManager {
     }
 }
 
-/// Reads runtime information and, unless already installed, the integration registry.
 async fn describe_runtime(
     executor: &dyn ExecutionRuntimeApi,
     installed: Option<Integrations>,

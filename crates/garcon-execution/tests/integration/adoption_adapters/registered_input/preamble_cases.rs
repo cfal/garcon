@@ -46,7 +46,7 @@ impl InputPreambleSelection for Catalog {
         chat: &str,
         eligible: &[Preamble],
     ) -> ExecutionOperationResult<()> {
-        assert_preamble_selection_composition(chat, eligible)
+        Ok(assert_preamble_selection_composition(chat, eligible)?)
     }
 }
 
@@ -533,7 +533,7 @@ async fn individual_and_catalog_auth_share_the_no_auth_status_and_preserve_readi
                 Rc::new(|_, _| vec![]),
             ));
             let directory = Rc::new(AgentDirectory::new(Rc::new(AuthDirectory(
-                fixture_integration(None, None, None),
+                fixture_integration(None, None),
             ))));
             let service = AgentGenerationSource {
                 directory: directory.clone(),

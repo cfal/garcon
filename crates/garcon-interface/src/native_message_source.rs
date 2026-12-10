@@ -1,6 +1,3 @@
-//! The location in native history that a message came from, carried beside the
-//! message rather than in its JSON.
-
 use garcon_js::{Number, is_integer, is_safe_integer, trim};
 use serde::{Deserialize, Serialize};
 
@@ -25,7 +22,6 @@ pub struct NativeMessageSourceInput<'a> {
     pub within_source_ordinal: Option<f64>,
 }
 
-/// Carries the original's non-enumerable symbol separately from the message JSON.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct NativeSourced<T> {

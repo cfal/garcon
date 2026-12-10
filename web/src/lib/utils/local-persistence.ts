@@ -69,7 +69,6 @@ export function setLocalStorageItem(key: LocalStorageKey, value: string): void {
 		const storage = getBrowserStorage('local');
 		if (storage) setLocalStorageWithCacheRecovery(storage, key, value);
 	} catch {
-		/* localStorage unavailable */
 	}
 }
 
@@ -78,7 +77,6 @@ export function removeLocalStorageItem(key: LocalStorageKey): void {
 	try {
 		getBrowserStorage('local')?.removeItem(key);
 	} catch {
-		/* localStorage unavailable */
 	}
 }
 
@@ -95,7 +93,6 @@ export function setSessionStorageItem(key: SessionStorageKey, value: string): vo
 	try {
 		getBrowserStorage('session')?.setItem(key, value);
 	} catch {
-		/* sessionStorage unavailable */
 	}
 }
 
@@ -104,6 +101,5 @@ export function removeSessionStorageItem(key: SessionStorageKey): void {
 	try {
 		getBrowserStorage('session')?.removeItem(key);
 	} catch {
-		/* sessionStorage unavailable */
 	}
 }

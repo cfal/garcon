@@ -169,7 +169,6 @@ test.each(['approval', 'cancellation'] as const)(
         const terminalPermission = (message: ChatMessage) => (
           message.type === 'permission-resolved' || message.type === 'permission-cancelled' || message.type === 'permission-expired'
         ) && message.permissionOccurrenceId === permissionOccurrenceId;
-        // Stop can settle the core run before the CLI publishes the cancellation.
         const publication = await client.waitForEvent(
           (event): event is ChatMessagesMessage => event.type === 'chat-messages'
             && event.chatId === chatId && event.transcriptViewId === permission.transcript.transcriptViewId

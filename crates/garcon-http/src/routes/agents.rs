@@ -1,5 +1,3 @@
-//! Agent catalog, readiness, and auth login routes.
-
 use std::{error::Error, future::Future, rc::Rc};
 
 use garcon_base::{

@@ -1,8 +1,5 @@
-//! The OpenAI-compatible Responses protocol for direct integrations.
-
 use std::time::Duration;
 
-use async_trait::async_trait;
 use garcon_contract::agent_execution::AgentAttachment;
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_interface::resources::ExecutorResult;
@@ -216,7 +213,6 @@ pub async fn run_open_ai_responses_single_query(
     )
 }
 
-#[async_trait(?Send)]
 impl DirectChatProtocol for OpenAiCompatibleResponsesProtocol {
     type Message = ResponsesInputMessage;
 

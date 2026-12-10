@@ -1,5 +1,3 @@
-//! The worker's provider roster.
-
 use garcon_agent_claude::ClaudeAgentIntegration;
 use garcon_agent_direct_anthropic_compatible::DirectAnthropicCompatibleIntegration;
 use garcon_agent_direct_openai_compatible::DirectOpenAiCompatibleIntegration;
@@ -8,28 +6,18 @@ use garcon_agent_opencode::OpenCodeAgentIntegration;
 use garcon_interface::integration::AgentIntegrationClass;
 
 pub(crate) fn default_agent_integrations() -> Vec<&'static dyn AgentIntegrationClass> {
-    // Original order: Claude, Codex, Direct Responses, Direct Chat, Direct Anthropic,
-    // OpenCode, Amp, Cursor, Antigravity, Factory, Pi, Shell (Linux and macOS only).
     vec![
-        // Claude
         &ClaudeAgentIntegration,
-        // Codex
         &garcon_agent_codex::CodexAgentIntegration,
         &DirectOpenAiResponsesCompatibleIntegration,
         &DirectOpenAiCompatibleIntegration,
         &DirectAnthropicCompatibleIntegration,
         &OpenCodeAgentIntegration,
-        // Amp
         &garcon_agent_amp::AmpAgentIntegration,
-        // Cursor
         &garcon_agent_cursor::CursorAgentIntegration,
-        // Antigravity
         &garcon_agent_antigravity::AntigravityAgentIntegration,
-        // Factory
         &garcon_agent_factory::FactoryAgentIntegration,
-        // Pi
         &garcon_agent_pi::PiAgentIntegration,
-        // Shell (Linux and macOS only)
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         &garcon_agent_shell::ShellIntegration,
     ]
@@ -258,16 +246,19 @@ mod tests {
                         "direct-openai-responses-compatible"
                         | "direct-openai-compatible"
                         | "direct-anthropic-compatible"
-                        | "shell" => (false, true, true),
-                        "antigravity" => (false, false, true),
-                        "claude" | "codex" | "opencode" | "amp" | "cursor" | "factory" | "pi" => {
-                            (true, true, true)
-                        }
+                        | "shell"
+                        | "claude"
+                        | "codex"
+                        | "opencode"
+                        | "amp"
+                        | "cursor"
+                        | "factory"
+                        | "pi" => (true, true),
+                        "antigravity" => (false, true),
                         id => panic!("Unclassified history facets for {id}"),
                     };
                     assert_eq!(
                         (
-                            integration.legacy_history_import.is_some(),
                             integration.native_history_import.is_some(),
                             integration.native_sessions.is_some(),
                         ),
@@ -309,7 +300,6 @@ mod tests {
                     let id = class.integration_id();
                     let integration = registry.require(id).unwrap();
                     let manifest = IntegrationManifest::from_integration(&integration).unwrap();
-                    // Encodes as the RPC server replies and decodes as the remote client reads.
                     let encoded = crate::executor_rpc_server::reply(Ok(manifest))
                         .ok()
                         .flatten()
@@ -345,10 +335,6 @@ mod tests {
                         ("steering", integration.steering.is_some()),
                         ("endpoints", integration.endpoints.is_some()),
                         ("singleQuery", integration.single_query.is_some()),
-                        (
-                            "legacyHistoryImport",
-                            integration.legacy_history_import.is_some(),
-                        ),
                         (
                             "nativeHistoryImport",
                             integration.native_history_import.is_some(),

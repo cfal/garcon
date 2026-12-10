@@ -1,6 +1,3 @@
-//! Tests calls and producer closes held while the executor reconnects, and their
-//! dispatch deadlines.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::{
@@ -34,6 +31,7 @@ use garcon_interface::{
 };
 use garcon_js::performance_now_ms;
 use garcon_link::rpc::RpcTimeout;
+use garcon_link::rpc_protocol::RpcMethod;
 use garcon_remote_client::executor_manager_ports::BindReverseRequests;
 use remote_faults::{
     Fixture, FrozenTime, NativeProvider, assert_unknown, assistant_row, cancelled, context,
@@ -46,8 +44,6 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-// Allows real redial before the barrier, and stays below link liveness
-// when the remaining time is advanced on the fresh replacement session.
 const LOST_CALL_DEADLINE: Duration = Duration::from_secs(12);
 
 fn inspect(fixture: &Fixture) -> ExecutionProjectInspectRequest {
@@ -57,7 +53,7 @@ fn inspect(fixture: &Fixture) -> ExecutionProjectInspectRequest {
     }
 }
 
-fn observe_timeouts(method: &'static str) -> (BindReverseRequests, Rc<RefCell<Vec<RpcTimeout>>>) {
+fn observe_timeouts(method: RpcMethod) -> (BindReverseRequests, Rc<RefCell<Vec<RpcTimeout>>>) {
     let timeouts = Rc::new(RefCell::new(Vec::new()));
     let bind = Rc::new({
         let timeouts = timeouts.clone();
@@ -73,7 +69,7 @@ fn observe_timeouts(method: &'static str) -> (BindReverseRequests, Rc<RefCell<Ve
     (bind, timeouts)
 }
 
-fn disconnect_before_call(method: &'static str) -> BindReverseRequests {
+fn disconnect_before_call(method: RpcMethod) -> BindReverseRequests {
     let retired = Rc::new(RefCell::new(HashSet::new()));
     Rc::new(move |rpc| {
         let rpc_weak = Rc::downgrade(&rpc);
@@ -166,7 +162,7 @@ async fn calls_made_while_the_executor_reconnects_complete_on_the_replacement_se
 
 remote_fault_test! {
 async fn a_binding_closed_while_the_executor_reconnects_closes_on_the_replacement_session_and_stops_its_turn() {
-    let (bind, timeouts) = observe_timeouts("producers.close");
+    let (bind, timeouts) = observe_timeouts(RpcMethod::ProducersClose);
     in_both_directions_with_ports(bind, NativeProvider::install, async |fixture, native| {
         let integration = fixture.integration().await;
         let ctx = context(&integration, &fixture.project, "held-close").await;
@@ -211,7 +207,7 @@ async fn a_close_whose_reply_is_lost_resolves_after_the_reconnect_without_closin
 }
 
 async fn lost_close(lose_reply: bool) {
-    let (bind, timeouts) = observe_timeouts("producers.close");
+    let (bind, timeouts) = observe_timeouts(RpcMethod::ProducersClose);
     in_both_directions_with_ports(bind, NativeProvider::install, async |fixture, native| {
         let integration = fixture.integration().await;
         let ctx = context(&integration, &fixture.project, "lost-close").await;
@@ -639,7 +635,7 @@ async fn a_stop_whose_cancel_is_lost_with_the_session_cancels_the_launchs_admiss
 
 remote_fault_test! {
 async fn a_stop_for_a_launch_whose_call_was_lost_waits_for_the_reconnect_and_cancels_its_admission() {
-    let (bind, timeouts) = observe_timeouts("producers.cancelLaunch");
+    let (bind, timeouts) = observe_timeouts(RpcMethod::ProducersCancelLaunch);
     in_both_directions_with_reverse_requests(bind, async |fixture| {
         let integration = fixture.integration().await;
         let ctx = context(&integration, &fixture.project, "launch-held-before-stop").await;
@@ -670,7 +666,7 @@ async fn a_stop_for_a_launch_whose_call_was_lost_waits_for_the_reconnect_and_can
 remote_fault_test! {
 async fn a_call_whose_session_retires_before_it_is_sent_is_not_sent_again_past_its_dispatch_deadline() {
     in_both_directions_with_reverse_requests(
-        disconnect_before_call("projects.inspect"),
+        disconnect_before_call(RpcMethod::ProjectsInspect),
         async |fixture| {
             let old = fixture.controller.current().unwrap().id.clone();
             let projects = fixture.client.get_project_service(None).await.unwrap();
@@ -701,7 +697,7 @@ async fn a_call_whose_session_retires_before_it_is_sent_is_not_sent_again_past_i
 remote_fault_test! {
 async fn a_call_whose_session_retires_before_it_is_sent_is_sent_once_on_the_replacement_session() {
     in_both_directions_with_reverse_requests(
-        disconnect_before_call("projects.inspect"),
+        disconnect_before_call(RpcMethod::ProjectsInspect),
         async |fixture| {
             let old = fixture.controller.current().unwrap().id.clone();
             let projects = fixture.client.get_project_service(None).await.unwrap();
@@ -724,7 +720,7 @@ async fn a_call_whose_session_retires_before_it_is_sent_is_sent_once_on_the_repl
 
 remote_fault_test! {
 async fn a_launch_whose_session_retires_before_it_is_sent_starts_once_on_the_replacement_session() {
-    in_both_directions_with_ports(disconnect_before_call("execution.start"), NativeProvider::install, async |fixture, native| {
+    in_both_directions_with_ports(disconnect_before_call(RpcMethod::ExecutionStart), NativeProvider::install, async |fixture, native| {
         let old = fixture.controller.current().unwrap().id.clone();
         let integration = fixture.integration().await;
         let run = "start-on-replacement";

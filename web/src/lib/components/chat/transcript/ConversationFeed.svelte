@@ -537,7 +537,6 @@
 			</div>
 		</div>
 	{:else if showEarlierLoadingStatus}
-		<!-- Keeps automatic loading outside virtual geometry so prepends cannot move the reading anchor. -->
 		<div
 			class="pointer-events-none absolute left-1/2 top-2 z-10 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-none"
 			role={announcementsEnabled ? 'status' : undefined}
@@ -615,7 +614,6 @@
 		}
 	}
 
-	/* Forced mounting keeps drag capture intact, but an empty track must not intercept input. */
 	:global(
 		[data-chat-scrollbar-auto-hide='true']
 			[data-chat-feed-scrollbar]:not(:has([data-scroll-area-thumb]))

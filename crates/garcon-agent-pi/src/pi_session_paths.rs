@@ -1,5 +1,3 @@
-//! Locates Pi session files.
-
 use std::{error::Error, io, sync::LazyLock};
 
 use futures::{TryStreamExt, pin_mut};
@@ -20,7 +18,6 @@ use url::Url;
 use crate::config::PiConfig;
 
 static NATIVE_NAME: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the pattern is static.
     Regex::new(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9-]+Z_([^\r\n\x{2028}\x{2029}]+)\.jsonl$")
         .expect("native Pi session filename")
 });
@@ -131,8 +128,6 @@ pub async fn canonical_existing_pi_session_path(value: &str) -> ExecutorResult<O
     }
 }
 
-// Pi selects the session directory before resolving trust or loading extensions.
-// https://github.com/earendil-works/pi/blob/b4afdddf44e059c67ccf5097e5317d913521b470/packages/coding-agent/src/main.ts#L735-L744
 pub async fn find_pi_session_file_by_session_id(
     session_id: &str,
     project_path: &str,
@@ -253,7 +248,6 @@ async fn directory_entries(directory: &str) -> io::Result<Option<fs::ReadDir>> {
 
 async fn read_session_header(file: &str) -> ExecutorResult<Value> {
     let mut parse_error = None;
-    // Only the first parsed, nonempty entry establishes a file's identity.
     let entries = read_jsonl_line_entries(
         file,
         JsonlLineReadOptions {

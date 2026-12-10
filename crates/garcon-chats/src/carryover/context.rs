@@ -6,12 +6,12 @@ use tokio_util::sync::CancellationToken;
 use crate::token_fitting::carryover::CompactionDestination;
 
 use super::{
+    check_signal,
     compaction::{
         CarryOverCompaction, CarryOverCompactionInput, CarryOverCompactionOperation,
         CompactionStartedObserver,
     },
     outcome::CarryOverOutcome,
-    page_codec::check_signal,
     prepared_store::{PreparedCarryoverStore, TakePreparedCarryover},
 };
 

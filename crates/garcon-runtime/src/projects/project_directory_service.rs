@@ -1,5 +1,3 @@
-//! Inspects and accesses project directories.
-
 use std::future::Future;
 use std::io;
 
@@ -76,7 +74,6 @@ pub(crate) async fn access_directory(path: &str) -> io::Result<()> {
 
 #[cfg(windows)]
 pub(crate) async fn access_directory(path: &str) -> io::Result<()> {
-    // Windows has no executable permission bit for a directory.
     fs::read_dir(path).await.map(|_| ())
 }
 

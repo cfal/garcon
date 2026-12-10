@@ -1,5 +1,3 @@
-//! Normalizes Cursor tool results.
-
 use std::sync::LazyLock;
 
 use garcon_agents_common::{
@@ -7,7 +5,7 @@ use garcon_agents_common::{
 };
 use garcon_js::{Number, json::Opaque, trim};
 use indexmap::IndexSet;
-use regress::Regex;
+use regex::Regex;
 use serde_json::{Map, Value, json};
 
 use crate::json_values::{canonicalize, first_value, number};
@@ -133,8 +131,11 @@ fn line_match(raw: &Value) -> Option<Value> {
 
 fn search_text(raw: &str) -> Option<Value> {
     static TOTAL: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: constant pattern from the original.
-        Regex::with_flags(r"\btotal\s+(\d+)\s+files?\b", "i").expect("valid search total pattern")
+        Regex::new(concat!(
+            r"(?-u:\b)(?i-u:total)[\s\x{FEFF}--\x{85}]+([0-9]+)",
+            r"[\s\x{FEFF}--\x{85}]+(?i-u:files?)(?-u:\b)",
+        ))
+        .expect("valid search total pattern")
     });
     let filenames: Vec<_> = raw
         .split('\n')
@@ -144,9 +145,9 @@ fn search_text(raw: &str) -> Option<Value> {
         .filter(|name| !name.is_empty())
         .collect();
     let count = TOTAL
-        .find(raw)
-        .and_then(|matched| matched.group(1))
-        .map(|range| garcon_js::string_to_number(&raw[range]));
+        .captures(raw)
+        .and_then(|matched| matched.get(1))
+        .map(|count| garcon_js::string_to_number(count.as_str()));
     if filenames.is_empty() && count.is_none() {
         return None;
     }
@@ -198,4 +199,18 @@ pub fn normalize_cursor_tool_result_content(
         .into();
     }
     normalize_tool_result_content(raw)
+}
+
+#[cfg(test)]
+mod search_total_tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_search_total_with_ascii_word_boundaries() {
+        let total = |raw: &str| search_text(raw).map(|value| value["numFiles"].clone());
+        assert_eq!(total("Found TOTAL 3 Files"), Some(serde_json::json!(3)));
+        assert_eq!(total("total 3 files\u{e9}"), Some(serde_json::json!(3)));
+        assert_eq!(total("xtotal 3 files"), None);
+        assert_eq!(total("total \u{663} files"), None);
+    }
 }

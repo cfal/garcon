@@ -1,5 +1,3 @@
-//! Builds the integration-facing reference from one captured registry entry.
-
 use garcon_chats::registry_contracts::ChatRegistryEntry;
 use garcon_interface::{services::AgentSettings, transcript::AgentChatReference};
 

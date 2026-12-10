@@ -1,6 +1,3 @@
-//! Adapts a runtime to the execution, producer, permission, and admission
-//! facets, publishing its events for each operation.
-
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -12,7 +9,6 @@ use std::{
 use async_trait::async_trait;
 use futures::FutureExt;
 use garcon_base::{
-    errors::NamedError,
     listener_set::ListenerSet,
     panic_containment::{contain_sync, defer, test_fault},
 };
@@ -88,7 +84,6 @@ pub(super) struct Operation {
 
 impl Operation {
     fn cancel(&self) {
-        // A parent cancellation that already reached this child keeps its reason.
         if !self.signal.is_cancelled() {
             self.cancelled_locally.set(true);
             self.signal.cancel();
@@ -147,7 +142,6 @@ pub fn create_agent_producer_adapter(
             runtime,
             logger,
             new_id,
-            // Bindings follow transcript lifetime, not the concurrent-operation budget.
             bindings: AgentResourceTable::new(
                 scope.clone(),
                 AgentProducerBindingKind::Producer,
@@ -192,7 +186,6 @@ impl AgentExecutionAdmission for Admission {
             .owner
             .upgrade()
             .ok_or_else(|| stale("Execution has retired"))?;
-        // A panicking listener rejects the start, as a throwing one rejects the original's promise.
         contain_sync("producer_adapter.mark_started", || {
             owner.emit(
                 &self.operation.binding,
@@ -329,7 +322,7 @@ impl AgentProducers for AgentProducerAdapter {
     ) -> ExecutorResult<()> {
         check_options(options.as_ref())?;
         if request.chat_id.is_empty() {
-            return Err(type_error("Producer chat ID is required"));
+            return Err(invalid("Producer chat ID is required"));
         }
         self.state.bindings.bind(
             &request.binding,
@@ -527,7 +520,6 @@ impl AgentExecutionV5 for AgentProducerAdapter {
                 });
             }
         }));
-        // Like the original async call, enter native admission before returning the handle.
         if futures::poll!(&mut work).is_pending() {
             spawn_local(work);
         }
@@ -747,7 +739,6 @@ impl State {
                     () = operation.retired.cancelled() => return,
                     response = async { capability.respond(decision).await } => response,
                 };
-                // The provider can publish RunEnded from inside respond.
                 if operation.retired.is_cancelled() {
                     return;
                 }
@@ -758,7 +749,6 @@ impl State {
                             .borrow_mut()
                             .remove(&occurrence);
                     }
-                    // A failed reply can leave the provider occurrence pending until teardown.
                     Err(error) => warn(
                         &*logger,
                         "Failed to deny permission at the pending limit",
@@ -803,7 +793,6 @@ impl State {
         {
             return None;
         }
-        // A late close must not abort a replacement that owns the same native session.
         if self
             .active
             .borrow()
@@ -866,9 +855,7 @@ impl State {
             return;
         }
         let ends_operation = matches!(&event, AgentRuntimeEvent::RunEnded { run_id, .. } if &operation.run_id == run_id);
-        // Retires as the original's finally does, even if what follows panics.
         let _retire = ends_operation.then(|| defer(|| self.retire(operation)));
-        // A panicking sink is dropped like a failing one.
         match contain_sync("producer_adapter.publish", || {
             self.publish_event(operation, event)
         }) {
@@ -920,7 +907,6 @@ impl State {
                 {
                     let owner = self.clone();
                     let chat_id = binding.chat_id.clone();
-                    // Claim and enter abort before a replacement can take the session.
                     let mut abort = Box::pin(binding.pending.track_future(async move {
                         owner.abort_closed_session(&chat_id, &session).await;
                     }));
@@ -953,7 +939,7 @@ impl State {
                                 decision.permission_occurrence_id() == permission_occurrence_id
                             })
                             .ok_or_else(|| {
-                                type_error("Permission response does not match its occurrence")
+                                invalid("Permission response does not match its occurrence")
                             })?;
                         if binding.detached.get() {
                             self.deny_detached_permission(capability);
@@ -1096,13 +1082,8 @@ fn warn<const N: usize>(logger: &dyn AgentLogger, message: &str, fields: [(&str,
     logger.warn(message, Some(&fields));
 }
 
-fn type_error(message: &str) -> Box<dyn Error> {
-    NamedError {
-        name: "TypeError".to_owned(),
-        message: message.to_owned(),
-        code: None,
-    }
-    .into()
+fn invalid(message: &str) -> Box<dyn Error> {
+    message.into()
 }
 
 fn binding_closed() -> Box<dyn Error> {

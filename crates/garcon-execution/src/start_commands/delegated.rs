@@ -149,7 +149,6 @@ impl StartCommands {
             thinking_mode: selection.thinking_mode,
             agent_settings: Some(selection.agent_settings),
             command: input.command.into(),
-            raw_command: None,
             images: None,
             tags: vec![],
             user_message_presentation: None,
@@ -377,7 +376,6 @@ async fn settle_launch(
 ) -> ExecutionOperationResult<()> {
     let result = launch.await;
     if let Err(error) = &result {
-        // The original queues the already-committed terminal's listeners before startSession rejects.
         ledger.capture_after_commit_dispatch(chat, || ()).await;
         progress.fail(error.as_ref());
     }

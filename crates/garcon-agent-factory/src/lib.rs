@@ -1,7 +1,4 @@
-//! The Factory integration.
-
 pub mod config;
-mod execution;
 pub mod factory_auth;
 pub mod factory_cli;
 pub mod factory_env;
@@ -12,7 +9,6 @@ pub mod factory_text;
 pub mod factory_transcript_source;
 pub mod history_loader;
 pub mod native_activity;
-pub mod runtime_types;
 pub mod tool_use_converter;
 
 use std::rc::Rc;
@@ -21,13 +17,14 @@ use async_trait::async_trait;
 use futures::FutureExt;
 use garcon_agents_common::{
     catalog::model_catalog::{ModelCatalog, static_model_options},
+    cli_turn::execution::CliTurnExecution,
     execution::admission::check_signal,
     execution::producer_adapter::create_agent_producer_adapter,
     lifecycle::integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
     logging::scoped_agent_logger::create_scoped_agent_logger,
     native_session::{
         evidence_source::{AgentNativeEvidenceSnapshot, AgentNativeEvidenceSource},
-        native_history_import::{create_history_import, create_native_history_import},
+        native_history_import::create_native_history_import,
         path_native_session::{PathNativeSessionCodec, PathNativeSessionValue},
     },
     shared::single_query_control::{
@@ -64,9 +61,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     config::{FactoryConfig, create_factory_config},
-    execution::FactoryExecution,
     factory_auth::is_factory_authenticated,
-    factory_cli::{FactoryCliRuntime, run_single_query},
+    factory_cli::{FactoryCliRuntime, factory_cli_runtime, run_single_query},
     factory_models::FactoryModelCatalogService,
     factory_transcript_source::{FactoryTranscriptReader, FactoryTranscriptReference},
     native_activity::create_factory_native_activity_probe,
@@ -93,13 +89,13 @@ impl AgentIntegrationClass for FactoryAgentIntegration {
             config.clone(),
             clock.clone(),
         ));
-        let runtime = Rc::new(FactoryCliRuntime::new(
+        let runtime = factory_cli_runtime(
             config.clone(),
             scoped_logger.clone(),
             models.clone(),
             clock,
             Default::default(),
-        ));
+        );
         let sessions = Rc::new(PathNativeSessionCodec::new(ID));
         let settings = Rc::new(VersionedSettings::new(
             AgentSettingsEnvelope {
@@ -110,10 +106,7 @@ impl AgentIntegrationClass for FactoryAgentIntegration {
             Vec::new(),
             None,
         ));
-        let execution = Rc::new(FactoryExecution {
-            runtime: runtime.clone(),
-            native_sessions: sessions.clone(),
-        });
+        let execution = Rc::new(CliTurnExecution::new(runtime.clone(), sessions.clone()));
         let producer = create_agent_producer_adapter(
             execution,
             host.logger.clone(),
@@ -124,10 +117,6 @@ impl AgentIntegrationClass for FactoryAgentIntegration {
             sessions: sessions.clone(),
             runtime: runtime.clone(),
             reader: FactoryTranscriptReader::new(config.clone(), scoped_logger),
-        });
-        let legacy_history = create_history_import({
-            let evidence = evidence.clone();
-            async move |request| evidence.load_history(request, false).await
         });
         let native_history = create_native_history_import({
             let evidence = evidence.clone();
@@ -167,7 +156,6 @@ impl AgentIntegrationClass for FactoryAgentIntegration {
                 .boxed_local()
             })),
         });
-        // INFALLIBLE: Factory uses the fixed positive default tail size.
         let activity = create_factory_native_activity_probe(sessions)
             .expect("default Factory native activity probe");
         AgentIntegration {
@@ -188,7 +176,6 @@ impl AgentIntegrationClass for FactoryAgentIntegration {
             steering: None,
             endpoints: None,
             single_query: Some(Rc::new(FactorySingleQuery { config, models })),
-            legacy_history_import: Some(Rc::new(legacy_history)),
             native_history_import: Some(Rc::new(native_history)),
             native_activity: Some(Rc::new(activity)),
             native_sessions: Some(evidence),
@@ -288,7 +275,7 @@ impl AgentSingleQuery for FactorySingleQuery {
 struct FactoryNativeEvidence {
     sessions: Rc<PathNativeSessionCodec>,
     reader: FactoryTranscriptReader,
-    runtime: Rc<FactoryCliRuntime>,
+    runtime: FactoryCliRuntime,
 }
 
 impl FactoryNativeEvidence {
@@ -302,7 +289,6 @@ impl FactoryNativeEvidence {
     async fn load_history(
         &self,
         request: AgentHistoryImportRequest,
-        require_path: bool,
     ) -> ExecutorResult<AgentNativeEvidenceSnapshot> {
         check_signal(Some(&request.signal))?;
         let mut reference = self.reference(&request.chat)?;
@@ -315,7 +301,7 @@ impl FactoryNativeEvidence {
             reference.native_path = self.reader.resolve_native_path(&reference).await?;
         }
         check_signal(Some(&request.signal))?;
-        if require_path && reference.native_path.as_deref().is_none_or(str::is_empty) {
+        if reference.native_path.as_deref().is_none_or(str::is_empty) {
             return Err(AgentIntegrationError::new(
                 AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE,
                 "Factory native transcript source is unavailable",
@@ -336,7 +322,7 @@ impl AgentNativeEvidenceSource for FactoryNativeEvidence {
         &self,
         request: AgentHistoryImportRequest,
     ) -> ExecutorResult<AgentNativeEvidenceSnapshot> {
-        self.load_history(request, true).await
+        self.load_history(request).await
     }
 }
 

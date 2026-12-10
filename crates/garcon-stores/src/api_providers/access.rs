@@ -1,8 +1,7 @@
-//! Authorizes provider access for the executor established by the caller.
-
+use garcon_contract::js_safe_u64::JsSafeU64;
 use std::rc::Rc;
 
-use garcon_base::domain_error::{DomainError, as_domain_error};
+use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     agent_execution::AgentCredentialReference,
     api_providers::{ApiProtocol, is_api_provider_id},
@@ -13,7 +12,6 @@ use garcon_interface::{
     errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode},
     host::AgentResolvedCredential,
 };
-use garcon_js::is_safe_integer;
 use serde_json::Value;
 
 use super::Result;
@@ -21,6 +19,7 @@ use super::assignments::{ApiProviderAssignmentStore, AssertAssignmentCurrent};
 use super::store::{
     ApiProviderStore, StoredApiProvider, StoredApiProviderEndpoint, configuration_changed,
 };
+use crate::error::StoreError;
 
 pub struct ApiProviderAccess {
     pub store: Rc<ApiProviderStore>,
@@ -122,7 +121,7 @@ impl ApiProviderAccess {
         if !is_valid_id(&reference.api_provider_id)
             || !is_valid_id(&reference.endpoint_id)
             || reference.revision < 1
-            || !is_safe_integer(reference.revision as f64)
+            || JsSafeU64::new(reference.revision.unsigned_abs()).is_none()
         {
             return Err(AgentCallError::with_code(
                 AgentDeliveryOutcome::Rejected,
@@ -232,8 +231,8 @@ fn is_valid_id(id: &str) -> bool {
     is_api_provider_id(&Value::String(id.into()))
 }
 
-fn credential_error(error: super::BoxError) -> super::BoxError {
-    let Some(domain) = as_domain_error(error.as_ref()) else {
+fn credential_error(error: StoreError) -> StoreError {
+    let Some(domain) = error.domain_error() else {
         return error;
     };
     let code = match domain.code {

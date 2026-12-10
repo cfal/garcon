@@ -1,5 +1,3 @@
-//! The remote Files service over RPC.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;
@@ -23,7 +21,7 @@ use garcon_interface::{
 };
 use garcon_js::json::Opaque;
 use garcon_link::file_protocol::{decode_file_data, invalid_file_data};
-use garcon_link::rpc_protocol::method;
+use garcon_link::rpc_protocol::RpcMethod;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -39,7 +37,7 @@ pub(super) struct RemoteFilesService(pub Rc<RemoteSessions>);
 impl RemoteFilesService {
     async fn call<T: DeserializeOwned>(
         &self,
-        method: &str,
+        method: RpcMethod,
         request: impl Serialize,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<T> {
@@ -58,7 +56,7 @@ impl ExecutionFilesService for RemoteFilesService {
         request: ExecutionDirectoryRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<FileTreeResponse> {
-        self.call(method::FILES_TREE, request, options).await
+        self.call(RpcMethod::FilesTree, request, options).await
     }
 
     async fn browse(
@@ -66,7 +64,7 @@ impl ExecutionFilesService for RemoteFilesService {
         request: ExecutionDirectoryRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Vec<ExecutionFileEntry>> {
-        self.call(method::FILES_BROWSE, request, options).await
+        self.call(RpcMethod::FilesBrowse, request, options).await
     }
 
     async fn list(
@@ -74,7 +72,7 @@ impl ExecutionFilesService for RemoteFilesService {
         request: ExecutionFileListRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<ExecutionFileList> {
-        self.call(method::FILES_LIST, request, options).await
+        self.call(RpcMethod::FilesList, request, options).await
     }
 
     async fn identity(
@@ -82,7 +80,7 @@ impl ExecutionFilesService for RemoteFilesService {
         request: ExecutionFileTarget,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<CanonicalFileIdentity> {
-        self.call(method::FILES_IDENTITY, request, options).await
+        self.call(RpcMethod::FilesIdentity, request, options).await
     }
 
     async fn revision(
@@ -90,7 +88,7 @@ impl ExecutionFilesService for RemoteFilesService {
         request: ExecutionFileTarget,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<FileRevisionResponse> {
-        self.call(method::FILES_REVISION, request, options).await
+        self.call(RpcMethod::FilesRevision, request, options).await
     }
 
     async fn read(
@@ -102,7 +100,7 @@ impl ExecutionFilesService for RemoteFilesService {
             .0
             .call(
                 "",
-                method::FILES_READ,
+                RpcMethod::FilesRead,
                 encode(request)?,
                 transfer_options(options),
             )
@@ -119,7 +117,7 @@ impl ExecutionFilesService for RemoteFilesService {
             .0
             .call(
                 "",
-                method::FILES_SAVE,
+                RpcMethod::FilesSave,
                 save_request(request)?,
                 transfer_options(options),
             )
@@ -137,7 +135,7 @@ impl ExecutionFilesService for RemoteFilesService {
             .0
             .call(
                 "",
-                method::FILES_CREATE_DIRECTORY,
+                RpcMethod::FilesCreateDirectory,
                 encode(request)?,
                 transfer_options(options),
             )

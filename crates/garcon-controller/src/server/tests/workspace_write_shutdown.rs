@@ -28,8 +28,6 @@ async fn every_workspace_route_has_an_admission_disposition() {
     LocalSet::new()
         .run_until(async {
             let (root, _, mut controller) = start_with_http_chats(&[]).await;
-            // Both listeners use the inventoried application routes. The private listener's
-            // own read-only context is not a workspace route and refuses requests at quiesce.
             let inventory = std::mem::take(&mut controller.resources.test.workspace_route_inventory);
             let observed: std::collections::BTreeSet<_> = inventory
                 .iter()
@@ -96,8 +94,7 @@ pub(super) async fn start_with_http_chats(
     let root = tempfile::tempdir().unwrap();
     let mut config = config(root.path());
     config.auth_disabled = true;
-    let controller = Controller::start_without_local(config).await.unwrap();
-    // Store paths come from the lease's real path, not the configured spelling.
+    let controller = Controller::start_for_test(config).await.unwrap();
     let workspace = controller.lease.workspace_dir().to_owned();
     for chat in chats {
         add_controller_chat(&controller, chat);
@@ -162,13 +159,11 @@ async fn assert_late_body_at_listener(
         )
         .await
         .unwrap();
-    // Hyper sends Continue only after the admitted handler polls the body.
     let mut header = String::new();
     client.read_line(&mut header).await.unwrap();
     client.read_line(&mut header).await.unwrap();
     assert_eq!(header, "HTTP/1.1 100 Continue\r\n\r\n");
 
-    // Keep the listener running for a request admitted before quiesce.
     let registry = controller.chats().registry();
     registry.flush().await.unwrap();
     controller.shutting_down.set(true);
@@ -257,7 +252,7 @@ async fn assert_parked_write_keeps_lease(
                 .unwrap();
             wait_for_held_rename(&mut client, &mut rename).await;
             let lock = workspace.join(WORKSPACE_LOCK_NAME);
-            let closed = controller.resources.test.closed.clone();
+            let closed = controller.closed();
             let controller = controller.with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
             let mut shutdown = Box::pin(controller.shutdown());
             tokio::time::pause();
@@ -403,7 +398,7 @@ async fn shutdown_keeps_the_sealed_listener_answering_while_a_held_write_delays_
         .run_until(async {
             let (_root, workspace, controller) = start_with_http_chats(&[CHAT, PARENT]).await;
             let lock = workspace.join(WORKSPACE_LOCK_NAME);
-            let closed = controller.resources.test.closed.clone();
+            let closed = controller.closed();
             let http_stop = controller.listener.stop.clone();
             let mut rename = hold_rename(&workspace.join("chats.json"), 0);
             let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
@@ -424,8 +419,6 @@ async fn shutdown_keeps_the_sealed_listener_answering_while_a_held_write_delays_
             wait_for_held_rename(&mut admitted, &mut rename).await;
 
             let shutdown = tokio::task::spawn_local(controller.shutdown());
-            // Executor change cleanup is the last phase before chat disposal, which
-            // the held rename now blocks.
             timeout(TEST_SHUTDOWN_TIMEOUT, async {
                 while !closed.borrow().contains(&"executor_changes") {
                     tokio::task::yield_now().await;
@@ -505,10 +498,8 @@ async fn shutdown_joins_transcript_rendering_after_the_listener_drains() {
         .run_until(async {
             let (_root, workspace, mut controller) = start_with_http_chats(&[]).await;
             let lock = workspace.join(WORKSPACE_LOCK_NAME);
-            let closed = controller.resources.test.closed.clone();
+            let closed = controller.closed();
             let rendering = controller.chats().transcript_rendering_for_test();
-            // Hold the real web listener open past chat disposal, as connections it
-            // admitted would while they finish.
             let http_stop = std::mem::take(&mut controller.listener.stop);
             let shutdown = tokio::task::spawn_local(controller.shutdown());
             timeout(TEST_SHUTDOWN_TIMEOUT, async {

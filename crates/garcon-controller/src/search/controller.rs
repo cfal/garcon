@@ -1,6 +1,3 @@
-//! The transcript search controller: initializes the index and keeps it in sync
-//! with chats.
-
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -77,7 +74,7 @@ pub trait TranscriptSearchAdoption {
 }
 
 #[async_trait(?Send)]
-impl<C> TranscriptSearchAdoption for TranscriptAdoptionService<C> {
+impl TranscriptSearchAdoption for TranscriptAdoptionService {
     async fn ensure(
         &self,
         key: &LedgerKey,

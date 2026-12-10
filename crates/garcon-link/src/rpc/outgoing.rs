@@ -9,7 +9,7 @@ use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegr
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
 use serde::Serialize;
-use serde_json::{Value, json, value::RawValue};
+use serde_json::{Value, json};
 use tokio::task::{JoinHandle, spawn_local};
 use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
@@ -18,7 +18,7 @@ use crate::failure_reason::{Failure as ReportFailure, failure_reason};
 use crate::message_session::SessionError;
 use crate::rpc_admission::{RpcAdmission, RpcAdmissionLease};
 use crate::rpc_protocol::{
-    OutstandingCall, OutstandingCallStatus, ReplyAckFrame, RpcContinuity, rpc_continuity,
+    OutstandingCall, OutstandingCallStatus, ReplyAckFrame, RpcContinuity, RpcMethod,
 };
 use crate::rpc_routing::{assert_rpc_lane, assert_rpc_reply_size, assert_rpc_request_size};
 
@@ -36,9 +36,8 @@ const CANCELLED_AFTER_SEND: &str = "The request was cancelled after it was sent 
 pub(super) struct OutgoingCall {
     id: String,
     integration_id: String,
-    method: String,
+    method: RpcMethod,
     request: Opaque,
-    raw_request: Option<Box<RawValue>>,
     pub(super) journaled: bool,
     options: RpcCallOptions,
     parked: Weak<ParkedRpcCalls>,
@@ -51,20 +50,13 @@ pub(super) struct OutgoingCall {
 }
 
 #[derive(Serialize)]
-#[serde(untagged)]
-enum OutgoingRequestBody<'a> {
-    Parsed(&'a Opaque),
-    Raw(&'a RawValue),
-}
-
-#[derive(Serialize)]
 #[serde(rename = "request", rename_all = "camelCase", tag = "type")]
 struct OutgoingRequestFrame<'a> {
     id: &'a str,
     seq: u64,
     integration_id: &'a str,
-    method: &'a str,
-    request: OutgoingRequestBody<'a>,
+    method: RpcMethod,
+    request: &'a Opaque,
 }
 
 async fn await_reply(started: Result<oneshot::Receiver<RpcResult>, SessionError>) -> RpcResult {
@@ -272,58 +264,18 @@ impl ExecutorRpc {
     pub fn call(
         self: &Rc<Self>,
         integration_id: &str,
-        method: &str,
+        method: RpcMethod,
         request: Opaque,
         options: RpcCallOptions,
     ) -> impl Future<Output = RpcResult> + use<> {
-        await_reply(self.start_call(integration_id, method, request, None, options))
-    }
-
-    /// Sends a launch without normalizing escapes in its prompt.
-    pub fn call_launch(
-        self: &Rc<Self>,
-        integration_id: &str,
-        method: &str,
-        request: Opaque,
-        raw: Option<Box<RawValue>>,
-        options: RpcCallOptions,
-    ) -> impl Future<Output = RpcResult> + use<> {
-        let started = if raw.is_some() && !matches!(method, "execution.start" | "execution.resume")
-        {
-            Err(protocol_error(
-                "Only execution start and resume preserve raw prompts",
-            ))
-        } else {
-            self.start_call(integration_id, method, request, raw, options)
-        };
-        await_reply(started)
-    }
-
-    /// Sends a reverse CLI request without normalizing away its body escapes.
-    pub fn call_controller_cli_raw(
-        self: &Rc<Self>,
-        raw_request: Box<RawValue>,
-        options: RpcCallOptions,
-    ) -> impl Future<Output = RpcResult> + use<> {
-        let request = garcon_js::json::from_str_in_transcript_envelope(raw_request.get())
-            .map_err(|_| Rc::new(crate::cli_protocol::invalid()) as SessionError);
-        await_reply(request.and_then(|request| {
-            self.start_call(
-                "",
-                "controllerCli.request",
-                request,
-                Some(raw_request),
-                options,
-            )
-        }))
+        await_reply(self.start_call(integration_id, method, request, options))
     }
 
     fn start_call(
         self: &Rc<Self>,
         integration_id: &str,
-        method: &str,
+        method: RpcMethod,
         request: Opaque,
-        raw_request: Option<Box<RawValue>>,
         options: RpcCallOptions,
     ) -> Result<oneshot::Receiver<RpcResult>, SessionError> {
         use AgentDeliveryOutcome::NotDispatched;
@@ -357,13 +309,13 @@ impl ExecutorRpc {
         assert_rpc_lane(method, &request, self.transport.lane).map_err(SessionError::from)?;
         {
             let mut state = self.state.borrow_mut();
-            if !state.outgoing_open && method != "calls.reconcile" {
+            if !state.outgoing_open && method != RpcMethod::CallsReconcile {
                 return Err(call_error(
                     NotDispatched,
                     "Executor bulk connection is recovering",
                 ));
             }
-            if method == "calls.reconcile" {
+            if method == RpcMethod::CallsReconcile {
                 if state.sent_reconcile {
                     return Err(call_error(
                         NotDispatched,
@@ -378,10 +330,9 @@ impl ExecutorRpc {
         let call = Rc::new(OutgoingCall {
             id: (self.new_id)(),
             integration_id: integration_id.to_owned(),
-            method: method.to_owned(),
+            method,
             request,
-            raw_request,
-            journaled: self.parked.is_some() && rpc_continuity(method) == RpcContinuity::Journaled,
+            journaled: self.parked.is_some() && method.continuity() == RpcContinuity::Journaled,
             options,
             parked: self.parked.as_ref().map_or_else(Weak::new, Rc::downgrade),
             rpc: RefCell::default(),
@@ -420,7 +371,7 @@ impl ExecutorRpc {
             .collect();
         let reconciling = self.call(
             "",
-            "calls.reconcile",
+            RpcMethod::CallsReconcile,
             Opaque::from_value(json!({ "calls": outstanding })),
             RpcCallOptions::default(),
         );
@@ -500,13 +451,10 @@ impl ExecutorRpc {
             id: &call.id,
             seq,
             integration_id: &call.integration_id,
-            method: &call.method,
-            request: call.raw_request.as_deref().map_or(
-                OutgoingRequestBody::Parsed(&call.request),
-                OutgoingRequestBody::Raw,
-            ),
+            method: call.method,
+            request: &call.request,
         })?;
-        assert_rpc_request_size(&call.method, self.transport.lane, payload.len())
+        assert_rpc_request_size(call.method, self.transport.lane, payload.len())
             .map_err(SessionError::from)?;
         if !self.transport.channel.fits_frame(&payload) {
             return Err(call_error(
@@ -541,8 +489,6 @@ impl ExecutorRpc {
         bytes: usize,
     ) -> Result<(), SessionError> {
         let call = self.state.borrow().pending.get(id).cloned();
-        // The original's abort listener settles a call as its signal aborts, so a reply that was
-        // already waiting on the socket never wins over a cancellation that came first.
         let call = match call {
             Some(call)
                 if call
@@ -565,14 +511,13 @@ impl ExecutorRpc {
         } else {
             None
         };
-        let failure =
-            assert_rpc_reply_size(&call.method, &call.request, self.transport.lane, bytes)
-                .err()
-                .map(SessionError::from)
-                .or(failure);
+        let failure = assert_rpc_reply_size(call.method, &call.request, self.transport.lane, bytes)
+            .err()
+            .map(SessionError::from)
+            .or(failure);
         self.remove_pending(&call);
         call.cleanup();
-        if rpc_continuity(&call.method) == RpcContinuity::Journaled {
+        if call.method.continuity() == RpcContinuity::Journaled {
             self.acknowledge_reply(id.to_owned());
         }
         match failure {
@@ -582,7 +527,6 @@ impl ExecutorRpc {
         Ok(())
     }
 
-    /// Hands a reply that no longer has a waiting call to its retained late-result handler.
     fn receive_late_reply(self: &Rc<Self>, id: &str, kind: &str, frame: &Value) {
         let late = self.state.borrow_mut().late_results.shift_remove(id);
         if let Some(late) = late {

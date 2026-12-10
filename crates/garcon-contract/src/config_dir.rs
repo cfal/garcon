@@ -1,5 +1,3 @@
-//! Config root selection shared by the controller, executor, and CLI.
-
 use std::env;
 use std::io;
 

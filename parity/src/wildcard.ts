@@ -1,15 +1,5 @@
-// Recorded values use the rust-anything wildcard convention: `[..]` inside a
-// string matches any run of characters, and a value that is exactly `[..]`
-// matches any JSON value. Values that differ between two recording runs
-// become wildcards, so they never fail a replay. When both runs show the same
-// length and alphabet, the wildcard keeps that shape: `[..hex:44]` matches
-// exactly 44 lowercase hexadecimal characters, so replay cannot pass it with
-// another length or alphabet.
-
 export const WILDCARD = '[..]';
 
-// The alphabets a shaped wildcard can name, narrowest first and each
-// contained in the one after it.
 const SHAPES = {
   digits: /^[0-9]+$/,
   hex: /^[0-9a-f]+$/,
@@ -26,12 +16,10 @@ const SHAPE_SETS: Record<Shape, string> = {
   base64url: '[A-Za-z0-9_-]',
 };
 
-// The names must stay those of SHAPES.
 const TOKEN_SOURCE = '\\[\\.\\.(?:(digits|hex|HEX|base64url):(\\d+))?\\]';
 const TOKEN = new RegExp(TOKEN_SOURCE, 'g');
 const TOKEN_ANYWHERE = new RegExp(TOKEN_SOURCE);
 
-// The narrowest alphabet that holds both values, or none.
 function sharedShape(left: string, right: string): Shape | null {
   return (Object.keys(SHAPES) as Shape[]).find((shape) => SHAPES[shape].test(left) && SHAPES[shape].test(right)) ?? null;
 }
@@ -70,9 +58,6 @@ function commonPrefixLength(left: string, right: string): number {
 
 const WORD_CHARACTER = /[\p{L}\p{N}_]/u;
 
-// Moves a split point back to the start of the word it falls inside, so a
-// recording never keeps the first characters of a random or clock-derived
-// token that happened to match in both runs.
 function wordBoundary(text: string, index: number): number {
   let boundary = index;
   while (boundary > 0 && boundary < text.length && WORD_CHARACTER.test(text[boundary - 1]) && WORD_CHARACTER.test(text[boundary])) {
@@ -81,13 +66,9 @@ function wordBoundary(text: string, index: number): number {
   return boundary;
 }
 
-// Keeps the shared prefix and suffix of two differing strings, so an id inside
-// a sentence stays checked everywhere except the word that varied. Where both
-// runs vary the same way, in length and alphabet, that much is kept too.
 export function mergeStrings(left: string, right: string): string {
   if (left === right) return left;
   const prefix = wordBoundary(left, commonPrefixLength(left, right));
-  // The shared suffix, after the prefix, shrunk forward to a word boundary.
   const limit = Math.min(left.length, right.length) - prefix;
   let suffix = 0;
   while (suffix < limit && left[left.length - 1 - suffix] === right[right.length - 1 - suffix]) suffix += 1;
@@ -96,8 +77,6 @@ export function mergeStrings(left: string, right: string): string {
     && WORD_CHARACTER.test(left[suffixStart - 1]) && WORD_CHARACTER.test(left[suffixStart])) {
     suffixStart += 1;
   }
-  // Moving the boundary gave characters back to the variable part, in the
-  // other run as well.
   const kept = left.length - suffixStart;
   const leftVariable = left.slice(prefix, suffixStart);
   const rightVariable = right.slice(prefix, right.length - kept);
@@ -106,8 +85,6 @@ export function mergeStrings(left: string, right: string): string {
   return `${left.slice(0, prefix)}${wildcard}${left.slice(suffixStart)}`;
 }
 
-// Merges two recordings of the same case into one expectation, turning every
-// position where they disagree into a wildcard.
 export function mergeRecordings(left: Json | undefined, right: Json | undefined, keyOrder: 'sorted' | 'recorded' = 'sorted'): Json {
   if (left === undefined || right === undefined) return WILDCARD;
   if (typeof left === 'string' && typeof right === 'string') return mergeStrings(left, right);
@@ -137,7 +114,6 @@ export function stringMatches(pattern: string, actual: string): boolean {
   let copied = 0;
   for (const token of pattern.matchAll(TOKEN)) {
     source += escapeRegExp(pattern.slice(copied, token.index));
-    // A shaped wildcard takes exactly its length of its alphabet; the rest take any run.
     source += token[1] === undefined ? '[\\s\\S]*?' : `${SHAPE_SETS[token[1] as Shape]}{${token[2]}}`;
     copied = token.index + token[0].length;
   }
@@ -150,10 +126,6 @@ function describe(value: Json | undefined): string {
   return text.length > 120 ? `${text.slice(0, 117)}...` : text;
 }
 
-// Locates where a long string first departs from its expectation and how the
-// lengths differ, which is where a body mismatch is visible (the fingerprint
-// Anthropic describes for its Rust migration). Wildcard patterns have no fixed
-// offsets, so they are not fingerprinted.
 function stringFingerprint(expected: string, actual: string): string {
   if (hasWildcard(expected) || (expected.length < 120 && actual.length < 120)) return '';
   const offset = commonPrefixLength(expected, actual);
@@ -166,8 +138,6 @@ export function childPath(path: string, key: string | number): string {
   return /^[A-Za-z_$][\w$]*$/.test(key) ? `${path}.${key}` : `${path}[${JSON.stringify(key)}]`;
 }
 
-// Returns the first position where `actual` departs from `expected`, walking
-// object keys in sorted order so reports are stable across runs.
 export function firstDifference(
   expected: Json | undefined,
   actual: Json | undefined,
@@ -219,8 +189,6 @@ export function firstDifference(
     : { path, kind: 'value', expected: describe(expected), actual: describe(actual) };
 }
 
-// Collects every wildcard position in an expectation, which the recorder
-// reports as noise so a reviewer can decide whether it is really incidental.
 export function wildcardPaths(value: Json, path = '$'): string[] {
   if (value === WILDCARD) return [path];
   if (typeof value === 'string') return hasWildcard(value) ? [path] : [];

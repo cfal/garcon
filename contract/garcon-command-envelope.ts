@@ -2,8 +2,6 @@ import { normalizeGarconCommandBody } from './garcon-command-text.js';
 import { TICKET_ACTIONS, type TicketAction } from './ticket-commands.js';
 
 export const GARCON_COMMAND_ENVELOPE_MAX_BYTES = 64 * 1024;
-// Every Garcon element a message can carry, whether a command, result,
-// rejection, message, or chat-ID disclosure, opens with this prefix.
 export const GARCON_ELEMENT_PREFIX = '<garcon-';
 const encoder = new TextEncoder();
 const INVALID_TEXT_CONTROLS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u;
@@ -113,7 +111,6 @@ function scanGarconEnvelopeSpanAt(content: string, start: number, end: number): 
     if (content.startsWith('</garcon-', next)
       && GARCON_ENVELOPE_COMMANDS.some((name) => content.startsWith(`</garcon-${name}>`, next))) {
       if (literalPrompt) break;
-      // Standalone native bodies keep their boundaries but cannot shield a prompt's suffix.
       completeFraming = false;
     }
     const nestedCommand = garconEnvelopeCommandAt(content, next);
@@ -144,7 +141,6 @@ function hasUnmatchedPromptCloser(
     return unmatched;
   };
 
-  // Only a complete sibling envelope or opaque markup can shelter a later closer.
   let cursor = start;
   let closerAt = start - 1;
   let next = start - 1;
@@ -260,7 +256,6 @@ function scanGarconEnvelopeSpans(
         spans.push(span);
         if (span.end === null) return { spans, openFence: false };
         if (!isRemovedEnvelope(span)) {
-          // Retained text contributes Markdown fences, but nested commands stay opaque.
           opaqueThrough = span.end;
           cursor = lineEnd + 1;
           continue;
@@ -300,7 +295,6 @@ function scanGarconEnvelopeOpener(content: string, start: number, end: number): 
   let quote: string | null = null;
   for (let index = start + 1; index < end; index += 1) {
     if (content[index] === '<') {
-      // A raw tag inside an attribute cannot provide a trustworthy recovery boundary.
       return quote ? null : { end: index, complete: false, selfClosing: false };
     }
     if (content[index] === quote) quote = null;
@@ -355,8 +349,6 @@ function parseGarconEnvelopeFrame(
   allowedAttributes: readonly string[],
 ): GarconCommandEnvelope | null {
   const prefix = `<${name}`;
-  // The prefix check runs first because it is constant-time and rules out
-  // almost every message; the size check encodes the whole content.
   if (!content.startsWith(prefix)) return null;
   if (!content.isWellFormed() || encoder.encode(content).byteLength > GARCON_COMMAND_ENVELOPE_MAX_BYTES) return null;
   const openerEnd = garconEnvelopeOpenerEnd(content);

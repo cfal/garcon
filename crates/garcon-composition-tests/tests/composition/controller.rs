@@ -1,5 +1,3 @@
-//! Controller routes served with the managed Local worker.
-
 mod api_provider_service;
 #[cfg(unix)]
 mod files_identity;
@@ -56,6 +54,16 @@ async fn the_managed_local_worker_serves_the_direct_roster_until_shutdown() {
             let root = tempfile::tempdir().unwrap();
             let mut config = config(root.path());
             config.auth_disabled = true;
+            #[cfg(unix)]
+            {
+                let environment = [
+                    ("PATH".into(), std::ffi::OsString::from("/usr/bin:/bin")),
+                    ("HOME".into(), root.path().as_os_str().into()),
+                ];
+                let executor =
+                    super::managed_local::executor_with_environment(root.path(), &environment);
+                config.executor_binary = Some(executor.to_str().unwrap().into());
+            }
             let controller = start_controller(config).await;
             let address = ([127, 0, 0, 1], controller.address.port()).into();
             let (status, executors) =

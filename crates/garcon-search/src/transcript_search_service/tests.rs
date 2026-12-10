@@ -35,32 +35,11 @@ use crate::{
 };
 
 use super::*;
+use garcon_test_doubles::RecordingLogger;
 
 const CHAT: &str = "0000000000000001";
 const OTHER: &str = "0000000000000002";
 const VIEW: &str = "synthetic-view";
-
-#[derive(Default)]
-pub(super) struct Logs(
-    RefCell<Vec<String>>,
-    RefCell<Vec<(String, IndexMap<String, Opaque>)>>,
-);
-
-impl AgentLogger for Logs {
-    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        if let Some(fields) = fields
-            && let Some(code) = fields.get("code").and_then(|code| code.as_str())
-        {
-            self.0.borrow_mut().push(code.into());
-            if code == "SEARCH_TIMEOUT" {
-                self.1.borrow_mut().push((message.into(), fields.clone()));
-            }
-        }
-    }
-}
 
 pub(super) fn directory() -> tempfile::TempDir {
     tempfile::Builder::new()
@@ -154,7 +133,7 @@ async fn streams_bounded_frames_and_publishes_durable_resync_and_disabled_status
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let service = service(dir.path(), Rc::new(Logs::default()));
+            let service = service(dir.path(), Rc::new(RecordingLogger::default()));
             let signal = CancellationToken::new();
             assert_eq!(service.status().updated_at, "1970-01-01T00:00:00.000Z");
             let phases = Rc::new(RefCell::new(Vec::new()));
@@ -230,7 +209,7 @@ async fn resync_scope_prevents_false_ready_status() {
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let service = service(dir.path(), Rc::new(Logs::default()));
+            let service = service(dir.path(), Rc::new(RecordingLogger::default()));
             let signal = CancellationToken::new();
             service.enable(&signal).await.unwrap();
             let observed = Rc::new(RefCell::new(Vec::new()));
@@ -334,7 +313,7 @@ async fn status_readback_matches_a_held_mid_build_frontier() {
             let service = TranscriptSearchService::with_clock(
                 TranscriptSearchServiceOptions {
                     workspace_directory: dir.path().to_owned(),
-                    logger: Rc::new(Logs::default()),
+                    logger: Rc::new(RecordingLogger::default()),
                     reader_request_timeout: None,
                 },
                 clock.clone(),
@@ -442,7 +421,7 @@ async fn finalizes_only_after_the_target_frontier_is_acknowledged() {
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let service = service(dir.path(), Rc::new(Logs::default()));
+            let service = service(dir.path(), Rc::new(RecordingLogger::default()));
             service.enable(&CancellationToken::new()).await.unwrap();
             let mut sync = sync_request(CHAT, 600, vec![]);
             let path = service.db_path.clone();
@@ -486,7 +465,7 @@ async fn stale_replacement_rows_are_cleaned_before_new_frames() {
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let logs = Rc::new(Logs::default());
+            let logs = Rc::new(RecordingLogger::default());
             let service = service(dir.path(), logs.clone());
             service.enable(&CancellationToken::new()).await.unwrap();
             service
@@ -525,7 +504,7 @@ async fn stale_replacement_rows_are_cleaned_before_new_frames() {
             assert_eq!(states.len(), 1);
             assert_eq!(states[0].status, SearchChatStatus::Indexed);
             assert_eq!(states[0].transcript_view_id, replacement_view);
-            assert!(!logs.0.borrow().iter().any(|code| code.contains("TIMEOUT")));
+            assert!(!logs.codes().iter().any(|code| code.contains("TIMEOUT")));
             service.close().await;
         })
         .await;
@@ -536,7 +515,7 @@ async fn short_sources_resume_at_the_durable_frontier_and_append_gaps_do_not_mar
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let service = service(dir.path(), Rc::new(Logs::default()));
+            let service = service(dir.path(), Rc::new(RecordingLogger::default()));
             let signal = CancellationToken::new();
             service.enable(&signal).await.unwrap();
             let short = sync_request(
@@ -608,7 +587,7 @@ async fn duplicate_jobs_fail_and_a_source_failure_does_not_stop_later_jobs() {
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let service = service(dir.path(), Rc::new(Logs::default()));
+            let service = service(dir.path(), Rc::new(RecordingLogger::default()));
             service.enable(&CancellationToken::new()).await.unwrap();
 
             let (entered, entry) = oneshot::channel();
@@ -669,7 +648,7 @@ async fn restart_plans_a_covered_chat_without_requesting_its_source() {
         .run_until(async {
             let dir = directory();
             let signal = CancellationToken::new();
-            let first = service(dir.path(), Rc::new(Logs::default()));
+            let first = service(dir.path(), Rc::new(RecordingLogger::default()));
             first.enable(&signal).await.unwrap();
             first
                 .sync_chat(sync_request(
@@ -685,7 +664,7 @@ async fn restart_plans_a_covered_chat_without_requesting_its_source() {
             let before = first.chat_states().await.unwrap();
             first.close().await;
 
-            let restarted = service(dir.path(), Rc::new(Logs::default()));
+            let restarted = service(dir.path(), Rc::new(RecordingLogger::default()));
             restarted.enable(&signal).await.unwrap();
             let mut covered = sync_request(CHAT, 1, vec![]);
             covered.source = Rc::new(|_| panic!("restart requested the covered source"));
@@ -727,7 +706,7 @@ async fn deletion_overtakes_queued_builds_without_stealing_the_active_chat() {
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let service = service(dir.path(), Rc::new(Logs::default()));
+            let service = service(dir.path(), Rc::new(RecordingLogger::default()));
             let signal = CancellationToken::new();
             service.enable(&signal).await.unwrap();
             service
@@ -920,7 +899,7 @@ async fn tlv5_search_08_svc_01_admitted_caller_cancellation_preserves_its_reader
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let logs = Rc::new(Logs::default());
+            let logs = Rc::new(RecordingLogger::default());
             let mut service = service(dir.path(), logs.clone());
             let (started, mut searches) = mpsc::unbounded_channel();
             let (release, release_first) = oneshot::channel();
@@ -962,8 +941,7 @@ async fn tlv5_search_08_svc_01_admitted_caller_cancellation_preserves_its_reader
             assert_eq!(service.query_stats().timed_out, 0);
             assert!(
                 !logs
-                    .0
-                    .borrow()
+                    .codes()
                     .iter()
                     .any(|code| code == "SEARCH_READER_RESTARTED")
             );
@@ -1029,7 +1007,7 @@ async fn tlv5_search_08_svc_05_one_reader_continues_while_its_peer_is_replaced()
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let logs = Rc::new(Logs::default());
+            let logs = Rc::new(RecordingLogger::default());
             let mut service = service(dir.path(), logs.clone());
             Rc::get_mut(&mut service).unwrap().readers.slots[0].worker =
                 reader_slot_with(interrupted_reader::<true>);
@@ -1058,8 +1036,7 @@ async fn tlv5_search_08_svc_05_one_reader_continues_while_its_peer_is_replaced()
             );
 
             eventually(|| {
-                logs.0
-                    .borrow()
+                logs.codes()
                     .iter()
                     .any(|code| code == "SEARCH_READER_RESTARTED")
             })
@@ -1085,7 +1062,7 @@ async fn tlv5_search_08_svc_07_grace_exhaustion_quarantines_only_its_reader() {
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let logs = Rc::new(Logs::default());
+            let logs = Rc::new(RecordingLogger::default());
             let mut service = service(dir.path(), logs.clone());
             let service_ref = Rc::get_mut(&mut service).unwrap();
             let deadline = Duration::from_secs(4);
@@ -1114,7 +1091,7 @@ async fn tlv5_search_08_svc_07_grace_exhaustion_quarantines_only_its_reader() {
             tokio::time::resume();
             assert_eq!(service.query_stats().timed_out, 1);
             {
-                let warnings = logs.1.borrow();
+                let warnings = logs.timeouts();
                 let [(message, fields)] = warnings.as_slice() else {
                     panic!("expected one timeout diagnostic, got {warnings:?}");
                 };
@@ -1132,9 +1109,9 @@ async fn tlv5_search_08_svc_07_grace_exhaustion_quarantines_only_its_reader() {
                 assert_eq!(
                     serde_json::to_value(fields).unwrap(),
                     json!({
-                        "code":"SEARCH_TIMEOUT", "allowedChatCount":1, "clauseCount":2,
-                        "phraseClauseCount":1, "literalClauseCount":1,
-                        "order":"relevance", "offset":0, "limit":20,
+                        "code":"SEARCH_TIMEOUT", "allowedChatCount":1.0, "clauseCount":2.0,
+                        "phraseClauseCount":1.0, "literalClauseCount":1.0,
+                        "order":"relevance", "offset":0.0, "limit":20.0,
                     })
                 );
             }
@@ -1151,8 +1128,7 @@ async fn tlv5_search_08_svc_07_grace_exhaustion_quarantines_only_its_reader() {
                 CHAT
             );
             eventually(|| {
-                logs.0
-                    .borrow()
+                logs.codes()
                     .iter()
                     .any(|code| code == "SEARCH_READER_RESTARTED")
             })
@@ -1226,7 +1202,7 @@ async fn tlv5_search_07_svc_05_deletion_sequences_bounded_maintenance_after_chec
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let logs = Rc::new(Logs::default());
+            let logs = Rc::new(RecordingLogger::default());
             let mut service = service(dir.path(), logs.clone());
             Rc::get_mut(&mut service).unwrap().indexer = WorkerSlot::new(
                 recording_deletion_indexer,
@@ -1247,8 +1223,7 @@ async fn tlv5_search_07_svc_05_deletion_sequences_bounded_maintenance_after_chec
             );
             assert!(
                 !logs
-                    .0
-                    .borrow()
+                    .codes()
                     .iter()
                     .any(|code| code.contains("TIMEOUT") || code.contains("RESTARTED"))
             );
@@ -1262,7 +1237,7 @@ async fn tlv5_search_07_svc_06_fragmented_churn_keeps_ingest_slices_bounded() {
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let logs = Rc::new(Logs::default());
+            let logs = Rc::new(RecordingLogger::default());
             let service = service(dir.path(), logs.clone());
             let signal = CancellationToken::new();
             service.enable(&signal).await.unwrap();
@@ -1302,8 +1277,7 @@ async fn tlv5_search_07_svc_06_fragmented_churn_keeps_ingest_slices_bounded() {
             }
             assert!(
                 !logs
-                    .0
-                    .borrow()
+                    .codes()
                     .iter()
                     .any(|code| code.contains("TIMEOUT") || code.contains("RESTARTED"))
             );
@@ -1317,7 +1291,7 @@ async fn execution_timeout_and_failed_readmission_leave_the_peer_available() {
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let logs = Rc::new(Logs::default());
+            let logs = Rc::new(RecordingLogger::default());
             let mut service = service(dir.path(), logs.clone());
             Rc::get_mut(&mut service).unwrap().readers.slots[0].worker = controlled_slot();
             let live = CancellationToken::new();
@@ -1329,7 +1303,6 @@ async fn execution_timeout_and_failed_readmission_leave_the_peer_available() {
             frame.admission_signal = Some(&admission);
             let request = service.search(frame);
             let expire = async {
-                // The peer is independent while the first reader is held.
                 tokio::task::yield_now().await;
                 admission.cancel();
                 assert_eq!(
@@ -1348,8 +1321,7 @@ async fn execution_timeout_and_failed_readmission_leave_the_peer_available() {
             assert!(matches!(failure, Err(SearchServiceError::Timeout)));
             assert!(!original.available());
             eventually(|| {
-                logs.0
-                    .borrow()
+                logs.codes()
                     .iter()
                     .any(|code| code == "SEARCH_READER_RESTART_FAILED")
             })
@@ -1382,8 +1354,7 @@ async fn execution_timeout_and_failed_readmission_leave_the_peer_available() {
             );
             assert_eq!(service.query_stats().timed_out, 1);
             assert!(
-                logs.0
-                    .borrow()
+                logs.codes()
                     .iter()
                     .any(|code| code == "SEARCH_READER_RESTARTED")
             );
@@ -1417,7 +1388,7 @@ async fn disable_waits_for_a_readmission_in_flight_before_deleting_the_index() {
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let mut service = service(dir.path(), Rc::new(Logs::default()));
+            let mut service = service(dir.path(), Rc::new(RecordingLogger::default()));
             Rc::get_mut(&mut service).unwrap().readers.slots[0].worker = WorkerSlot::new(
                 held_readmission,
                 ReaderRequest::Open,
@@ -1451,7 +1422,7 @@ async fn a_recreated_index_replaces_both_old_reader_connections() {
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let service = service(dir.path(), Rc::new(Logs::default()));
+            let service = service(dir.path(), Rc::new(RecordingLogger::default()));
             let signal = CancellationToken::new();
             service.enable(&signal).await.unwrap();
             let initial = service.begin_resync(1).unwrap();
@@ -1550,7 +1521,7 @@ async fn publishes_the_first_status_even_when_it_equals_the_one_it_starts_with()
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let service = service(dir.path(), Rc::new(Logs::default()));
+            let service = service(dir.path(), Rc::new(RecordingLogger::default()));
             let signal = CancellationToken::new();
             let published = Rc::new(RefCell::new(Vec::new()));
             let listener = published.clone();
@@ -1558,7 +1529,6 @@ async fn publishes_the_first_status_even_when_it_equals_the_one_it_starts_with()
                 listener.borrow_mut().push(status.clone())
             }));
 
-            // A workspace with the feature off takes this path at startup.
             service.disable_and_delete(&signal).await.unwrap();
             assert!(
                 published.borrow().is_empty(),
@@ -1572,7 +1542,6 @@ async fn publishes_the_first_status_even_when_it_equals_the_one_it_starts_with()
                 assert_ne!(statuses[0].updated_at, "1970-01-01T00:00:00.000Z");
             }
 
-            // An unchanged status is not published again.
             service.disable_and_delete(&signal).await.unwrap();
             sleep(Duration::from_millis(400)).await;
             assert_eq!(published.borrow().len(), 1);
@@ -1588,7 +1557,7 @@ async fn a_resync_panic_keeps_supervising_the_restarted_indexer() {
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let logs = Rc::new(Logs::default());
+            let logs = Rc::new(RecordingLogger::default());
             let service = service(dir.path(), logs.clone());
             let signal = CancellationToken::new();
             service.enable(&signal).await.unwrap();
@@ -1605,8 +1574,7 @@ async fn a_resync_panic_keeps_supervising_the_restarted_indexer() {
                 eventually(|| resyncs.get() == 1).await;
             }
             let failures = || {
-                logs.0
-                    .borrow()
+                logs.codes()
                     .iter()
                     .filter(|code| *code == "SEARCH_INDEXER_RESTART_FAILED")
                     .count()
@@ -1636,7 +1604,6 @@ async fn a_resync_panic_keeps_supervising_the_restarted_indexer() {
         .await;
 }
 
-/// Yields its first frame, then panics on the next poll.
 struct PanicsAfterFirstFrame(Option<TranscriptSearchSyncFrame>);
 
 #[async_trait(?Send)]
@@ -1654,7 +1621,7 @@ async fn a_panicked_ingest_job_fails_alone_and_the_queue_drains() {
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let service = service(dir.path(), Rc::new(Logs::default()));
+            let service = service(dir.path(), Rc::new(RecordingLogger::default()));
             let signal = CancellationToken::new();
             service.enable(&signal).await.unwrap();
             let mut panicking = sync_request(CHAT, 2, Vec::new());
@@ -1711,7 +1678,6 @@ async fn a_panicked_ingest_job_fails_alone_and_the_queue_drains() {
         .await;
 }
 
-/// Signals when the job reaches its source, then holds it there.
 struct HeldSource {
     entered: Option<oneshot::Sender<()>>,
     release: Option<oneshot::Receiver<()>>,
@@ -1733,7 +1699,7 @@ impl SearchFrameSource for HeldSource {
 #[tokio::test]
 async fn a_dropped_ingest_drain_releases_its_claims() {
     let dir = directory();
-    let service = service(dir.path(), Rc::new(Logs::default()));
+    let service = service(dir.path(), Rc::new(RecordingLogger::default()));
     let signal = CancellationToken::new();
     let first = LocalSet::new();
     let _release = first
@@ -1779,4 +1745,26 @@ async fn a_dropped_ingest_drain_releases_its_claims() {
             service.close().await;
         })
         .await;
+}
+
+pub(super) trait SearchLogs {
+    fn codes(&self) -> Vec<String>;
+    fn timeouts(&self) -> Vec<(String, serde_json::Map<String, Value>)>;
+}
+
+impl SearchLogs for RecordingLogger {
+    fn codes(&self) -> Vec<String> {
+        self.warnings()
+            .into_iter()
+            .filter_map(|(_, fields)| fields["code"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    fn timeouts(&self) -> Vec<(String, serde_json::Map<String, Value>)> {
+        self.warnings()
+            .into_iter()
+            .filter(|(_, fields)| fields["code"] == "SEARCH_TIMEOUT")
+            .map(|(message, fields)| (message, fields.as_object().cloned().unwrap_or_default()))
+            .collect()
+    }
 }

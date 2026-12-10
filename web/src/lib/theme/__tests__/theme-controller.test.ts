@@ -209,7 +209,6 @@ describe('ThemeController', () => {
 			'neko-light': '/nested/_app/neko-light.css',
 		});
 		document.head.append(manifest);
-		// Happy DOM rejects external sheets automatically; the test drives their load events.
 		const insert = vi.spyOn(manifest, 'after').mockImplementation(() => {});
 		onTestFinished(() => insert.mockRestore());
 		function lastStylesheet() {

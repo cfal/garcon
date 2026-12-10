@@ -262,8 +262,6 @@
 		};
 	});
 
-	// A mobile drawer remount must reopen on the chat list, not on the
-	// search dialog cluster that outlived the previous drawer instance.
 	$effect(() => {
 		if (isMobile && !appShell.sidebarOpen) sidebarSearch.resetDialogs();
 	});
@@ -292,8 +290,6 @@
 	});
 
 	onMount(() => {
-		// Starts the first chat-list refresh early so the sidebar populates even
-		// before the WS connection opens.
 		void sessions.refreshChats();
 	});
 
@@ -323,7 +319,6 @@
 		const version = searchSelectionVersion;
 		const port = searchResultNavigation;
 		if (isMobile) mobileDrawer.close();
-		// Completes dialog and drawer focus restoration before navigation owns focus.
 		await tick();
 		if (version !== searchSelectionVersion || port !== searchResultNavigation) return;
 		if (!port) {
@@ -358,8 +353,6 @@
 		appShell.openNewChatDialog(seed);
 	}
 
-	// Navigates to the chat above or below the currently selected one.
-	// No-op when no chat is selected or at the list boundary.
 	function navigateChatAdjacent(offset: -1 | 1) {
 		const targetId = resolveAdjacentChatId({
 			selectedChatId: sessions.selectedChatId,
@@ -372,7 +365,6 @@
 		void chatNavigation.showChatInCurrentWindow(targetId, { navigate: true });
 	}
 
-	// Updates navigation immediately; only a confirmed deletion retires the saved branch choice.
 	function locallyDeleteChat(chatId: string) {
 		if (!sessions.hasChat(chatId)) return;
 		const wasSelected = sessions.selectedChatId === chatId;
@@ -428,7 +420,6 @@
 
 	async function handleShowUsage(): Promise<void> {
 		if (isMobile) mobileDrawer.close();
-		// Completes drawer focus restoration before the surface owns focus.
 		await tick();
 		try {
 			await workspace.openSingleton('usage');

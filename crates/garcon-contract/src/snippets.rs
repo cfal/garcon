@@ -1,6 +1,3 @@
-//! Snippets, their template tokens, and their limits, shared with
-//! `contract/snippets.ts`.
-
 use std::{cmp::Ordering, collections::HashSet, fmt, sync::LazyLock};
 
 use garcon_js::{
@@ -18,24 +15,19 @@ use serde_json::Value;
 use crate::chat_id::{ChatId, parse_chat_id};
 use crate::executors::{ExecutorId, LOCAL_EXECUTOR_ID, parse_executor_id};
 use crate::template_tokens::{
-    CHAT_ID_TEMPLATE_TOKEN, RUNTIME_TEMPLATE_VARIABLES, TemplateTokenMatch, match_template_tokens,
+    RUNTIME_TEMPLATE_VARIABLES, TemplateTokenMatch, match_template_tokens,
 };
 
 pub const SNIPPET_MAX_COUNT: usize = 100;
-pub const SNIPPET_SHORT_NAME_MAX_LENGTH: usize = 64;
 pub const SNIPPET_TEMPLATE_MAX_LENGTH: usize = 32_000;
 pub const SNIPPET_ARGUMENTS_MAX_LENGTH: usize = 32_000;
 pub const SNIPPET_EXPANDED_MAX_LENGTH: usize = 64_000;
-pub const SNIPPET_ARGUMENTS_TOKEN: &str = "{{arguments}}";
-pub const SNIPPET_PROJECT_PATH_TOKEN: &str = "{{project_path}}";
-pub const SNIPPET_CHAT_ID_TOKEN: &str = CHAT_ID_TEMPLATE_TOKEN;
 
-pub static SNIPPET_SHORT_NAME_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: this constant is a valid regex.
+pub(crate) static SNIPPET_SHORT_NAME_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[a-z0-9][a-z0-9_-]{0,63}$").expect("snippet short name pattern")
 });
 
-pub const SNIPPET_TEMPLATE_VARIABLES: &[&str] = &[
+pub(crate) const SNIPPET_TEMPLATE_VARIABLES: &[&str] = &[
     "arguments",
     "project_path",
     RUNTIME_TEMPLATE_VARIABLES[0],
@@ -43,7 +35,7 @@ pub const SNIPPET_TEMPLATE_VARIABLES: &[&str] = &[
     RUNTIME_TEMPLATE_VARIABLES[2],
 ];
 
-pub type SnippetTemplateTokenMatch<'a> = TemplateTokenMatch<'a>;
+pub(crate) type SnippetTemplateTokenMatch<'a> = TemplateTokenMatch<'a>;
 
 pub fn match_snippet_template_tokens(
     template: &str,
@@ -143,27 +135,6 @@ pub struct SnippetsSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreateSnippetRequest {
-    pub expected_revision: u64,
-    pub snippet: SnippetDefinitionInput,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UpdateSnippetRequest {
-    #[serde(flatten)]
-    pub request: CreateSnippetRequest,
-    pub id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RemoveSnippetRequest {
-    pub expected_revision: u64,
-    pub id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnippetsMutationResponse {
     pub success: bool,
     pub snapshot: SnippetsSnapshot,
@@ -250,7 +221,7 @@ pub enum SnippetsInvalidationReason {
     Removed,
 }
 
-pub const SNIPPETS_INVALIDATION_REASONS: &[&str] = &["created", "updated", "removed"];
+pub(crate) const SNIPPETS_INVALIDATION_REASONS: &[&str] = &["created", "updated", "removed"];
 
 fn required_string(value: &Value) -> Option<&str> {
     value.as_str().map(trim).filter(|text| !text.is_empty())

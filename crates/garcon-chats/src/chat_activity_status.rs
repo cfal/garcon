@@ -1,5 +1,3 @@
-//! User-facing status derived from already-projected processing and activity.
-
 use garcon_contract::{
     chat_activity::{ChatActivityStatus, ChatRunOutcome},
     chat_types::ChatProcessingPhase,

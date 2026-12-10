@@ -1,6 +1,3 @@
-//! Primary WebSocket client and server messages, shared with
-//! `contract/ws-protocol.ts`.
-
 use serde::Serialize;
 use serde_json::Value;
 
@@ -33,13 +30,6 @@ pub enum TerminalStreamClientMessageType {
     TerminalResize,
     TerminalDetach,
 }
-
-pub const TERMINAL_STREAM_CLIENT_MESSAGE_TYPES: &[TerminalStreamClientMessageType] = &[
-    TerminalStreamClientMessageType::TerminalAttach,
-    TerminalStreamClientMessageType::TerminalInput,
-    TerminalStreamClientMessageType::TerminalResize,
-    TerminalStreamClientMessageType::TerminalDetach,
-];
 
 pub fn is_terminal_stream_client_message_type(value: &Value) -> bool {
     matches!(

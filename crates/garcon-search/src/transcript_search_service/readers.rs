@@ -173,7 +173,6 @@ impl TranscriptSearchService {
             let Some(lease) = self.try_reader() else {
                 return;
             };
-            // INFALLIBLE: no other task can remove the checked waiter before this pop.
             let waiter = self
                 .readers
                 .waiters

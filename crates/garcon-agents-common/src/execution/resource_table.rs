@@ -1,5 +1,3 @@
-//! A bounded table of agent resources and pending permissions.
-
 use std::cell::RefCell;
 
 use garcon_interface::{
@@ -36,7 +34,6 @@ impl<K: Clone + Eq, T> AgentResourceTable<K, T> {
         self.try_add(value, new_id)?.ok_or_else(budget_exhausted)
     }
 
-    /// Returns no reference when the budget is exhausted. Other refusals stay errors.
     pub(super) fn try_add(
         &self,
         value: T,

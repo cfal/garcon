@@ -1,5 +1,3 @@
-//! Summarizes untracked files within a budget.
-
 use garcon_contract::git::GIT_REVIEW_DOCUMENT_LIMITS;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::path::native;

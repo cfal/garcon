@@ -1,14 +1,11 @@
-//! Garcon agent requests, shared with `contract/garcon-agent-request.ts`.
-
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
 
-pub const GARCON_AGENT_PROMPT_MAX_BYTES: usize = 48 * 1024;
-pub static GARCON_AGENT_REF: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: this pattern uses only ASCII character classes and anchors.
+pub(crate) const GARCON_AGENT_PROMPT_MAX_BYTES: usize = 48 * 1024;
+pub(crate) static GARCON_AGENT_REF: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$").expect("valid agent reference pattern")
 });
 

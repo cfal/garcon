@@ -15,7 +15,6 @@
       return;
     }
     const mark = `garcon:${popup}:input`;
-    // A listener installed from Inspector can run after the app has handled this input.
     const now = performance.now();
     const startTime = event.timeStamp > 0 && event.timeStamp <= now ? event.timeStamp : now;
     performance.mark(mark, { startTime });

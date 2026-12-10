@@ -1,5 +1,3 @@
-//! GitHub CLI child process supervision.
-
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::future::{Future, pending};
@@ -319,7 +317,6 @@ fn start_gh(
         let timeout = scoped.options.timeout_ms.unwrap_or(GH_DEFAULT_TIMEOUT_MS);
         let deadline = Instant::now() + Duration::from_millis(timeout as u64);
         let environment = environment(&scoped.options);
-        // Mutations still dispatch before yielding.
         let mut command = Command::new("gh");
         command
             .args(&args)
@@ -359,20 +356,30 @@ pub fn run_gh(
     track_git_process(async move { command.await?.await })
 }
 
-static HTTP_REJECTION: LazyLock<regress::Regex> = LazyLock::new(|| {
-    // INFALLIBLE: this is the original's fixed stderr line pattern.
-    regress::Regex::with_flags(r"^gh: [^\r\n]*\(HTTP (4\d{2})\)\s*$", "m")
-        .expect("valid HTTP rejection pattern")
+static HTTP_REJECTION: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(concat!(
+        r"\Agh: [^\r\n]*\(HTTP (4[0-9]{2})\)[\s\x{FEFF}--\x{85}]*",
+        r"(?:\z|[\n\r\x{2028}\x{2029}])",
+    ))
+    .expect("valid HTTP rejection pattern")
 });
+
+fn http_rejection_status(stderr: &str) -> Option<&str> {
+    let line_starts = stderr
+        .char_indices()
+        .filter(|(_, character)| matches!(character, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
+        .map(|(index, character)| index + character.len_utf8());
+    std::iter::once(0).chain(line_starts).find_map(|start| {
+        let captures = HTTP_REJECTION.captures(&stderr[start..])?;
+        captures.get(1).map(|status| status.as_str())
+    })
+}
 
 fn is_definite_http_rejection(error: &(dyn std::error::Error + 'static)) -> bool {
     error.downcast_ref::<GhProcessError>().is_some_and(|error| {
         !error.timed_out
             && !error.aborted
-            && HTTP_REJECTION
-                .find(&error.stderr)
-                .and_then(|matched| matched.group(1))
-                .is_some_and(|range| &error.stderr[range] != "408")
+            && http_rejection_status(&error.stderr).is_some_and(|status| status != "408")
     })
 }
 
@@ -418,4 +425,23 @@ pub async fn assert_accessible_directory(project: &str) -> ExecutorResult<()> {
         .await
         .map_err(|_| format!("Unable to access project directory: {project}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_http_rejection_from_any_ecmascript_line() {
+        assert_eq!(
+            http_rejection_status("warning\u{2028}gh: failed (HTTP 404)\u{FEFF}\r\nmore"),
+            Some("404")
+        );
+        assert_eq!(
+            http_rejection_status("gh: a (HTTP 409) b (HTTP 422)  "),
+            Some("422")
+        );
+        assert_eq!(http_rejection_status("gh: failed (HTTP 404)\u{85}"), None);
+        assert_eq!(http_rejection_status("x gh: failed (HTTP 404)"), None);
+    }
 }

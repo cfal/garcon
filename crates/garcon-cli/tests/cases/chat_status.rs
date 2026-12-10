@@ -1,5 +1,7 @@
 use garcon_cases::{CaseError, replay, unknown};
-use garcon_cli::{chat_status::format_chat_status, connection_options::CliConnectionOptions};
+use garcon_cli::{
+    args::connection_options::CliConnectionOptions, commands::chat_status::format_chat_status,
+};
 use garcon_contract::chat_snapshot::parse_chat_snapshot_response;
 use serde_json::json;
 

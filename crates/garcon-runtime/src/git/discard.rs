@@ -1,5 +1,3 @@
-//! Discards working tree changes.
-
 use std::io::ErrorKind;
 
 use garcon_base::path_boundary::resolve_real_within_base;
@@ -96,7 +94,6 @@ pub async fn discard(request: &FileOptions) -> ExecutorResult<GitMutationResult>
     let rename_source = entries.iter().find(|entry| {
         entry.original_path.as_deref() == Some(&canonical_file) && entry.work_tree_status == 'R'
     });
-    // A staged-only entry can shadow the source of an unstaged rename.
     let entry = exact
         .filter(|entry| entry.work_tree_status != ' ')
         .or(rename_source)
@@ -125,7 +122,6 @@ pub async fn discard(request: &FileOptions) -> ExecutorResult<GitMutationResult>
             fs::remove_file(&path).await?;
         }
     } else if matches!(entry.work_tree_status, 'R' | 'C') {
-        // Reset the intent-to-add destination without replacing its worktree content.
         if entry.work_tree_status == 'R'
             && let Some(original) = entry
                 .original_path

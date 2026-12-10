@@ -20,7 +20,6 @@ export default defineConfig({
 		paraglideVitePlugin({
 			project: './project.inlang',
 			outdir: './src/lib/paraglide',
-			// A single locale keeps production output compact while avoiding one module per message in dev.
 			outputStructure: 'locale-modules',
 		}),
 	],
@@ -29,7 +28,6 @@ export default defineConfig({
 			$lib: path.resolve(import.meta.dirname, 'src/lib'),
 			$shared: path.resolve(import.meta.dirname, '../contract'),
 		},
-		// CodeMirror extensions rely on instanceof checks from @codemirror/state.
 		dedupe: [...CODEMIRROR_PACKAGES],
 	},
 	optimizeDeps: {
@@ -40,7 +38,6 @@ export default defineConfig({
 		serviceWorker: { build: { sourcemap: false } },
 	},
 	build: {
-		// Vite's CSS URL transform reads the global flag even when Kit enables maps only for SSR.
 		sourcemap: true,
 		rollupOptions: {
 			output: {
@@ -49,13 +46,11 @@ export default defineConfig({
 						{
 							name: 'vite-runtime',
 							test: (id) => id.includes('vite/preload-helper') || id.includes('vite/modulepreload-polyfill'),
-							// Shared import helpers must not pull optional vendor runtimes into bootstrap.
 							priority: 30,
 						},
 						{
 							name: 'vendor-svelte',
 							test: (id) => id.includes('/node_modules/svelte/'),
-							// Reserves the shared runtime before lazy vendors collect their dependencies.
 							priority: 20,
 						},
 						{
@@ -81,7 +76,6 @@ export default defineConfig({
 								id.includes('@lezer/highlight/') ||
 								id.includes('@lezer/common/') ||
 								id.includes('@lezer/lr/'),
-							// Metadata needs the shared runtime, not the language packs that import it.
 							priority: 15,
 						},
 						{

@@ -18,8 +18,6 @@ use serde_json::{Value, json};
 
 const SOURCE_LIMIT: usize = 64 * 1024;
 const MIB: usize = 1024 * 1024;
-// Linux callers run on the 8 MiB main thread, tokio's blocking pool uses
-// 2 MiB, and the Windows MSVC main thread reserves 1 MiB.
 const CALLER_STACKS: [usize; 3] = [8 * MIB, 2 * MIB, MIB];
 const EXEC: &str = "const r=await tools.exec_command({cmd:\"x\"});";
 const TIMESTAMP: &str = "2026-01-01T00:00:00.000Z";
@@ -198,9 +196,6 @@ fn hostile_inputs_in_sequence_release_each_grown_stack() {
     garcon_cases::child_test::assert_one_passing_test(&output);
 }
 
-// Runs alone in a child process so that other tests cannot move its resident
-// set. Each call touches about 30 MiB of thread stack in release and 327 MiB in
-// debug; a stack kept past its call would add that to the resident set.
 #[cfg(target_os = "linux")]
 #[test]
 fn hostile_input_stream_child() {

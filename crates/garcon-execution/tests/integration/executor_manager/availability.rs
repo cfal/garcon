@@ -104,7 +104,6 @@ impl ExecutorAvailabilityQueue for Effects {
             });
         } else if self.scenario != "empty" {
             control.entries.push(StoredQueueEntry {
-                raw_content: None,
                 id: "queue-1".into(),
                 content: "synthetic".into(),
                 kind: QueueEntryKind::Turn,

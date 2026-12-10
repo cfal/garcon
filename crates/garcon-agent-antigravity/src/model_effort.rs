@@ -1,10 +1,3 @@
-//! Maps Garcon thinking modes onto agy model families and `thought_level` values.
-//!
-//! agy lists each model once per thinking level (`gemini-4-neon-high`), while its
-//! ACP `model` option names the family (`gemini-4-neon`) and a separate
-//! `thought_level` option carries the level. Garcon exposes families as catalog
-//! models and the level as the agent's thinking mode, like Codex and Claude.
-
 use garcon_contract::chat_modes::{THINKING_MODE_VALUES, ThinkingMode};
 
 pub const ANTIGRAVITY_THINKING_MODES: &[ThinkingMode] = &[
@@ -15,10 +8,8 @@ pub const ANTIGRAVITY_THINKING_MODES: &[ThinkingMode] = &[
     ThinkingMode::Xhigh,
 ];
 
-/// The level agy applies when a family is selected without one (verified on 1.5.25).
 pub const AGY_DEFAULT_EFFORT: ThinkingMode = ThinkingMode::High;
 
-/// The thinking level agy encodes as `value` in model IDs and `thought_level`.
 pub fn native_level(value: &str) -> Option<ThinkingMode> {
     ANTIGRAVITY_THINKING_MODES
         .iter()
@@ -27,7 +18,6 @@ pub fn native_level(value: &str) -> Option<ThinkingMode> {
         .find(|mode| mode.as_str() == value)
 }
 
-/// Splits a native model ID into its family and the thinking level it encodes.
 pub fn split_model_effort(model: &str) -> (&str, Option<ThinkingMode>) {
     model
         .rsplit_once('-')
@@ -36,7 +26,6 @@ pub fn split_model_effort(model: &str) -> (&str, Option<ThinkingMode>) {
         .unwrap_or((model, None))
 }
 
-/// Removes a trailing thinking-level label such as ` (High)` from a model label.
 pub fn family_label(label: &str) -> &str {
     label
         .strip_suffix(')')
@@ -53,8 +42,6 @@ pub struct ModelTarget<'a> {
     pub effort: Option<ThinkingMode>,
 }
 
-/// An explicit thinking mode wins over a level encoded in a saved model ID. Without
-/// either, the effort is left unset and agy's default level applies.
 pub fn model_target(model: &str, thinking_mode: ThinkingMode) -> ModelTarget<'_> {
     let (family, encoded) = split_model_effort(model);
     let effort = match thinking_mode {
@@ -69,7 +56,6 @@ impl ModelTarget<'_> {
         self.effort.unwrap_or(AGY_DEFAULT_EFFORT)
     }
 
-    /// The native ID: `<family>-<level>`, or the bare family without a level.
     pub fn native_model_id(&self) -> String {
         match self.effort {
             Some(effort) => format!("{}-{}", self.family, effort.as_str()),
@@ -77,8 +63,6 @@ impl ModelTarget<'_> {
         }
     }
 
-    /// Picks the `session/set_model` ID from the native IDs a session lists. A family
-    /// without listed levels is sent bare, which agy accepts with its default level.
     pub fn listed_model_id(&self, available: &[&str]) -> String {
         let offered = available
             .iter()
@@ -101,8 +85,6 @@ fn effort_rank(mode: ThinkingMode) -> usize {
         .unwrap_or_default()
 }
 
-/// Picks the highest offered level that does not exceed the request, or the lowest
-/// offered level when every offered level is higher.
 pub fn closest_offered_effort(
     requested: ThinkingMode,
     offered: impl IntoIterator<Item = ThinkingMode>,

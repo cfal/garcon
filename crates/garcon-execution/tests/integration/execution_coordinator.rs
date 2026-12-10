@@ -724,7 +724,6 @@ async fn trace(scenario: &str) -> ExecutionOperationResult<Value> {
     let first = identity("first");
     match scenario {
         "provider" => {
-            // Exercise both trait facets with provider-only ownership.
             values.push(json!(ChatExecutionCommands::owns_execution(
                 execution.as_ref(),
                 CHAT
@@ -958,7 +957,6 @@ async fn trace(scenario: &str) -> ExecutionOperationResult<Value> {
             values.push(json!(execution.abort_for_shutdown(CHAT).await?));
         }
         "deletion" => {
-            // Queue deletion, not the token's drop, ends this snapshot.
             let _snapshot = execution.reserve_transcript_snapshot(CHAT)?;
             execution
                 .create_chat_queue_entry(CHAT, "queued".into(), None)
@@ -1806,7 +1804,6 @@ async fn queued_pre_run_failure_cannot_follow_stop_or_a_committed_terminal() {
                                         .any(|event| event[0] == "stopped" && event[3] == run)
                                 );
                             } else {
-                                // The ledger marks the terminal before lifecycle retires the attempt.
                                 execution.mark_run_terminal_committed(CHAT, &run);
                             }
                             ports.commit_dispatch_released.notify_one();
@@ -1866,7 +1863,6 @@ async fn queue_fixture_steer(execution: &ChatExecutionCoordinator) {
                 entry_id: "steer-1".into(),
             },
             content: "early guidance".into(),
-            raw_content: None,
             client_message_id: "message-steer".into(),
             transcript_view_id: VIEW.into(),
             settlement: Rc::new(ChatCommandSettlement::new(receipts)),
@@ -3223,7 +3219,6 @@ async fn an_explicitly_released_snapshot_resumes_a_pending_drain_once() {
                 .await
                 .unwrap();
             execution.trigger_drain(CHAT).await.unwrap();
-            // A holder's ordinary error path still releases explicitly, as the original's finally does.
             let (released, settled) = within(async {
                 tokio::join!(
                     commands.release_transcript_snapshot(&snapshot),
@@ -3377,4 +3372,81 @@ async fn an_unpolled_control_run_release_still_releases_the_reservation() {
         !execution.owns_execution(CHAT),
         "the backstop releases the reservation when its task never runs"
     );
+}
+
+#[tokio::test]
+async fn an_idle_listener_may_query_and_reserve_the_chat_it_was_told_about() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, _ports) = fixture("reentrant-idle");
+            let weak = Rc::downgrade(&execution);
+            let started = Rc::new(RefCell::new(Vec::new()));
+            let _started = execution.on_turn_started({
+                let (weak, started) = (weak.clone(), started.clone());
+                move |chat, run| {
+                    let owns = weak.upgrade().unwrap().owns_execution(chat);
+                    started
+                        .borrow_mut()
+                        .push((chat.to_owned(), run.to_owned(), owns));
+                    Ok(())
+                }
+            });
+            let first_calls = Rc::new(Cell::new(0));
+            let sibling_calls = Rc::new(Cell::new(0));
+            let added_calls = Rc::new(Cell::new(0));
+            let reserved = Rc::new(RefCell::new(None));
+            let added = Rc::new(RefCell::new(None));
+            let first = Rc::new(RefCell::new(None));
+            first.replace(Some(execution.on_chat_idle({
+                let (first_calls, added_calls) = (first_calls.clone(), added_calls.clone());
+                let (reserved, added, first) = (reserved.clone(), added.clone(), first.clone());
+                move |chat| {
+                    first_calls.set(first_calls.get() + 1);
+                    let execution = weak.upgrade().unwrap();
+                    assert!(!execution.owns_execution(chat));
+                    let reservation =
+                        execution.reserve_direct_turn(chat, &identity("reentrant"))?;
+                    reserved.replace(Some(reservation));
+                    added.replace(Some(execution.on_chat_idle({
+                        let added_calls = added_calls.clone();
+                        move |_| {
+                            added_calls.set(added_calls.get() + 1);
+                            Ok(())
+                        }
+                    })));
+                    drop(first.borrow_mut().take());
+                    Ok(())
+                }
+            })));
+            let _sibling = execution.on_chat_idle({
+                let sibling_calls = sibling_calls.clone();
+                move |_| {
+                    sibling_calls.set(sibling_calls.get() + 1);
+                    Ok(())
+                }
+            });
+
+            execution.check_chat_idle(CHAT).await.unwrap();
+
+            assert!(execution.owns_execution(CHAT));
+            assert_eq!(
+                *started.borrow(),
+                [(CHAT.to_owned(), "reentrant".to_owned(), true)]
+            );
+            assert_eq!(
+                (first_calls.get(), sibling_calls.get(), added_calls.get()),
+                (1, 1, 0)
+            );
+
+            let reservation = reserved.take().unwrap();
+            execution.release_direct_turn(&reservation).await.unwrap();
+            assert!(!execution.owns_execution(CHAT));
+            execution.check_chat_idle(CHAT).await.unwrap();
+
+            assert_eq!(
+                (first_calls.get(), sibling_calls.get(), added_calls.get()),
+                (1, 2, 1)
+            );
+        })
+        .await;
 }

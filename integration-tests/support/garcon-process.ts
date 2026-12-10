@@ -149,8 +149,6 @@ async function verifyWindowsIpcTeardown(
     expectExit();
     watcher.stdin.write('terminate\n');
     watcher.stdin.end();
-    // Bun's Windows kill is forced termination, not a console Ctrl-C. Only the
-    // watcher-confirmed termination of this owned process waives an exit-code verdict.
     const exited = child.exited.then(status => console.log(`Windows ${role} IPC forced teardown PID ${child.pid} exited with status ${status}`));
     await withTimeout(Promise.all([exited, settled]), 20_000, () => `Windows ${role} IPC forced teardown timed out`);
   } finally {
@@ -282,7 +280,6 @@ export class GarconProcess {
       }
       if (credentials) instance.#authToken = await fixtureAuthToken(instance.#baseUrl, credentials);
       instance.#credentials = credentials;
-      // Local is ready before the listener is announced, so its worker exists now.
       if (process.platform === 'linux') instance.#localWorkerPids = await managedLocalWorkers(child.pid);
       return instance;
     } catch (error) {
@@ -313,12 +310,10 @@ export class GarconProcess {
     return this.#exitCode === null ? this.#child.pid : null;
   }
 
-  /** The managed Local worker started with this controller; none when it runs without Local. */
   get localWorkerPids(): readonly number[] {
     return this.#localWorkerPids;
   }
 
-  /** The managed Local worker that runs this controller's Local providers. */
   get localWorkerPid(): number {
     if (process.platform !== 'linux') throw new Error('Managed Local worker PIDs are only found through /proc on Linux');
     const [pid, ...others] = this.#localWorkerPids;
@@ -332,7 +327,6 @@ export class GarconProcess {
     return this.#logs.values();
   }
 
-  /** When crash() killed this process, in process start-time ticks; null otherwise. */
   get crashedAtTicks(): number | null {
     return this.#crashedAtTicks;
   }

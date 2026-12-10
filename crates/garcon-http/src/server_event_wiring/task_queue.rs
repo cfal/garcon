@@ -36,8 +36,6 @@ impl ChatTaskQueue {
         })
     }
 
-    // Enqueue synchronously so commit fanout precedes terminal-driven lifecycle
-    // events, even when none of their callers await task completion.
     pub(super) fn schedule(
         self: &Rc<Self>,
         chat_id: &str,
@@ -97,7 +95,6 @@ impl ChatTaskQueue {
                 .push(continuation.boxed_local());
         } else {
             drop(pending);
-            // The current terminal task can itself be waiting for compensation.
             let (finished, compensated) = oneshot::channel();
             drop(
                 self.schedule(chat_id, "settle transcript compensation", async move {
@@ -174,7 +171,6 @@ impl ChatTaskQueue {
             match result {
                 Ok(Err(error)) => {
                     let message = format!("server-events: {activity} failed: {error}");
-                    // Recorded first: a logger that panics must not hide the failure from shutdown.
                     queue.pending.borrow_mut().first_error.get_or_insert(error);
                     queue.logger.warn(&message);
                 }
@@ -524,7 +520,6 @@ mod tests {
                     ["other chat", "after-fanout", "same-chat successor"]
                 );
                 {
-                    // Fail before polling the shutdown future if a regression would spin it.
                     let pending = queue.pending.borrow();
                     assert!(pending.active.is_empty());
                     assert!(pending.chat_tails.is_empty());

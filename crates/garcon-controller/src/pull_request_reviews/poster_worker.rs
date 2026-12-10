@@ -1,6 +1,3 @@
-//! Posts completed reviews as pull request comments and reconciles posts whose
-//! outcome is unknown.
-
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -32,6 +29,7 @@ use garcon_interface::{
     errors::AgentDeliveryOutcome, git::ExecutionGhService, resources::ExecutorResult,
 };
 use garcon_js::{Clock, clock::to_iso_string, is_safe_integer, utf16};
+use garcon_stores::error::StoreResult;
 use garcon_stores::pull_request_reviews::{
     database::{NormalPayload, ReviewPermit},
     errors::{review_conflict, review_not_found},
@@ -175,13 +173,14 @@ impl PullRequestReviewPoster {
             })?;
             readback(store, &run_id)
         })?;
-        self.store
+        Ok(self
+            .store
             .settlements()
             .spawn_local(async move {
                 let _gate = gate;
                 reply.await
             })
-            .await?
+            .await??)
     }
 
     pub async fn post_automatic(self: &Rc<Self>, run_id: &str) -> ExecutorResult<()> {
@@ -217,7 +216,6 @@ impl PullRequestReviewPoster {
         };
         drop(gate);
         let request = request.cloned();
-        // A dropped HTTP reply cannot free a posting slot while GitHub may still receive the mutation.
         self.store
             .settlements()
             .spawn_local(async move {
@@ -414,7 +412,6 @@ impl PullRequestReviewPoster {
                 })
                 .await;
         }
-        // Durable admission retains the actor if the outcome becomes unknown.
         let id = run_id.clone();
         let sha = reviewed_sha.to_owned();
         let attempt_actor = actor.clone();
@@ -517,7 +514,7 @@ impl PullRequestReviewPoster {
             }
         }
         let id = run_id.to_owned();
-        self.reserve(Admission::Established, NormalPayload::Snapshot).await?.write(move |store| {
+        Ok(self.reserve(Admission::Established, NormalPayload::Snapshot).await?.write(move |store| {
             if failed {
                 store.update_run(&id, |mut current| {
                     if current.payload.post.status != PostStatus::Posted {
@@ -528,7 +525,7 @@ impl PullRequestReviewPoster {
                 }, None)?;
             }
             readback(store, &id)
-        })?.await
+        })?.await?)
     }
 
     async fn record_failure(
@@ -601,13 +598,14 @@ impl PullRequestReviewPoster {
         update: impl FnOnce(&mut StoredRun) + Send + 'static,
     ) -> ExecutorResult<PostReadback> {
         let id = id.to_owned();
-        self.reserve(admission, NormalPayload::Snapshot)
+        Ok(self
+            .reserve(admission, NormalPayload::Snapshot)
             .await?
             .write(move |store| {
                 change_post(store, &id, update)?;
                 readback(store, &id)
             })?
-            .await
+            .await?)
     }
 
     async fn record(
@@ -617,10 +615,11 @@ impl PullRequestReviewPoster {
         update: impl FnOnce(&mut StoredRun) + Send + 'static,
     ) -> ExecutorResult<()> {
         let id = id.to_owned();
-        self.reserve(admission, NormalPayload::Small)
+        Ok(self
+            .reserve(admission, NormalPayload::Small)
             .await?
             .write(move |store| change_post(store, &id, update))?
-            .await
+            .await?)
     }
 
     pub fn stop_io(&self) {
@@ -685,7 +684,7 @@ fn change_post(
     store: &PullRequestReviewStore,
     id: &str,
     update: impl FnOnce(&mut StoredRun),
-) -> ExecutorResult<()> {
+) -> StoreResult<()> {
     store.update_run(
         id,
         |mut run| {
@@ -702,7 +701,7 @@ fn is_current(run: &StoredRun, reviewed_sha: &str) -> bool {
         && run.payload.reviewed_sha.as_deref() == Some(reviewed_sha)
 }
 
-fn readback(store: &PullRequestReviewStore, id: &str) -> ExecutorResult<PostReadback> {
+fn readback(store: &PullRequestReviewStore, id: &str) -> StoreResult<PostReadback> {
     let run = store
         .get_run(id)?
         .ok_or_else(|| review_not_found("Review"))?
@@ -710,7 +709,7 @@ fn readback(store: &PullRequestReviewStore, id: &str) -> ExecutorResult<PostRead
     Ok((run, store.snapshot_rows()?))
 }
 
-fn prepare_post(store: &PullRequestReviewStore, id: &str) -> ExecutorResult<PreparedPost> {
+fn prepare_post(store: &PullRequestReviewStore, id: &str) -> StoreResult<PreparedPost> {
     let detail = store.get_run(id)?;
     if detail
         .as_ref()

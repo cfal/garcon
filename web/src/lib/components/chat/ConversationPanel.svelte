@@ -402,7 +402,6 @@
 	</div>
 
 	{#if availabilityNotice}
-		<!-- The notice reserves only the visible status bar height: min-h-14 minus translate-y-3. -->
 		<div
 			class={cn(dockShellClass, capSpace.notice && statusBarVisible && 'pb-11')}
 			data-conversation-panel-notice

@@ -1,6 +1,3 @@
-//! Chat boards, their requests, and their limits, shared with
-//! `contract/chat-boards.ts`.
-
 use std::sync::LazyLock;
 
 use garcon_js::{is_safe_integer, trim};
@@ -13,14 +10,14 @@ use serde_json::{Map, Value};
 use crate::tags::{normalize_tag_slug, normalize_tag_strings, normalize_tags};
 
 pub const CHAT_BOARD_MAX_COUNT: usize = 50;
-pub const CHAT_BOARD_COLUMN_MAX_COUNT: usize = 20;
-pub const CHAT_BOARD_COLUMN_TAG_MAX_COUNT: usize = 32;
-pub const CHAT_BOARD_NAME_MAX_CODE_POINTS: usize = 80;
-pub const CHAT_BOARD_TAG_MAX_CODE_POINTS: usize = 64;
+pub(crate) const CHAT_BOARD_COLUMN_MAX_COUNT: usize = 20;
+pub(crate) const CHAT_BOARD_COLUMN_TAG_MAX_COUNT: usize = 32;
+pub(crate) const CHAT_BOARD_NAME_MAX_CODE_POINTS: usize = 80;
+pub(crate) const CHAT_BOARD_TAG_MAX_CODE_POINTS: usize = 64;
 pub const CHAT_BOARDS_FILE_MAX_BYTES: usize = 4 * 1024 * 1024;
 
-pub type ChatBoardId = String;
-pub type ChatBoardColumnId = String;
+pub(crate) type ChatBoardId = String;
+pub(crate) type ChatBoardColumnId = String;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -107,13 +104,6 @@ pub enum ChatBoardInvalidationReason {
     Reordered,
 }
 
-pub const CHAT_BOARD_INVALIDATION_REASONS: &[ChatBoardInvalidationReason] = &[
-    ChatBoardInvalidationReason::Created,
-    ChatBoardInvalidationReason::Updated,
-    ChatBoardInvalidationReason::Removed,
-    ChatBoardInvalidationReason::Reordered,
-];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChatBoardErrorCodes {
     pub validation_failed: &'static str,
@@ -140,7 +130,6 @@ pub const CHAT_BOARD_ERROR_CODES: ChatBoardErrorCodes = ChatBoardErrorCodes {
 };
 
 static UUID_V4_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the original uses the same literal regex.
     Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
         .expect("the board UUID pattern compiles")
 });

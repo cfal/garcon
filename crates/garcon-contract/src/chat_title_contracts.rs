@@ -1,6 +1,3 @@
-//! Chat title limits, derived titles, and title update and generation requests,
-//! shared with `contract/chat-title-contracts.ts`.
-
 use garcon_js::{trim, utf16};
 use serde::Serialize;
 use serde_json::Value;
@@ -76,44 +73,6 @@ pub fn parse_update_chat_title_response(value: &Value) -> Option<UpdateChatTitle
         title: title.to_owned(),
         changed,
     })
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GenerateChatTitleRequest {
-    pub chat_id: String,
-    pub message: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub message_seq: Option<garcon_js::Number>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GenerateChatTitleResponse {
-    pub success: bool,
-    pub chat_id: String,
-    pub title: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum GenerateChatTitleErrorCode {
-    ValidationFailed,
-    SessionNotFound,
-    TitleGenerationUnavailable,
-    TitleGenerationEmpty,
-    TitleGenerationFailed,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GenerateChatTitleErrorResponse {
-    pub success: bool,
-    pub error: String,
-    pub error_code: GenerateChatTitleErrorCode,
-    pub retryable: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub details: Option<String>,
 }
 
 #[cfg(test)]

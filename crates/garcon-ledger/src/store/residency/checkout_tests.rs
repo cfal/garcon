@@ -419,7 +419,7 @@ async fn a_lost_physical_close_neither_reopens_nor_allows_a_clean_store_drain() 
             let ticket = store.begin_checkout(&key, CheckoutReason::Close).unwrap();
             let entry = store.take_entry(&ticket).unwrap().unwrap();
             let opener = store.opener();
-            opener.panic_in_next_close();
+            let _close_panic = opener.panic_in_next_close();
             let lost = opener.close_off_loop(key.clone(), entry).outcome().await;
             assert!(matches!(lost, CloseOutcome::Lost(_)));
             assert!(store.finish_close(&ticket, Some(lost)).is_err());

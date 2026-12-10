@@ -77,9 +77,6 @@ export function extractGarconCommands(
   const scanner = new GarconEnvelopeScanner(content);
   let start = 0;
   let end = content.length;
-  // Providers append trailing whitespace to standalone command messages, so
-  // commands are recognized against the trimmed trailing edge while the
-  // retained remainder keeps its original bytes.
   const parseEnd = trimEndIndex(content, start, end);
   const leading: GarconEdgeCommand[] = [];
   const trailing: GarconEdgeCommand[] = [];
@@ -237,7 +234,6 @@ function parseTrailingCommand(content: string, start: number, end: number, last:
   if (last) {
     const parsed = parseEnvelopeSpan(content, last);
     if (parsed.kind === 'malformed') return parsed;
-    // An extra closer cannot rebind a nested command to the outer trailing edge.
     if (content.slice(start, end).endsWith(`</garcon-${last.command}>`)) {
       return { kind: 'malformed', command: last.command, candidateStart: last.start };
     }

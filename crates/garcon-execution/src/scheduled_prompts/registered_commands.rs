@@ -1,5 +1,3 @@
-//! The scheduled command port over the shared registry-backed commands.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;

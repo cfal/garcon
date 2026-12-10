@@ -133,7 +133,6 @@ async function expectSlowBrowserDropped() {
   try {
     slow.socket.pause();
     slow.socket.write(mask(1, Buffer.from('fixture-burst')));
-    // Leave the reader paused until the server attempted the entire burst.
     const status = mask(1, Buffer.from('fixture-burst-state'));
     const deadline = performance.now() + 4000;
     for (;;) {
@@ -196,7 +195,6 @@ async function expectSharedBroadcasts() {
   const second = await open('x-unknown, permessage-deflate; server_max_window_bits=10');
   const plain = await open();
   try {
-    // A reply on each socket proves its session subscribed before the first broadcast.
     await roundTrip(first, 9, 'first-ping', false);
     await roundTrip(second, 9, 'second-ping', false);
     await roundTrip(plain, 1, 'plain-reply', false);

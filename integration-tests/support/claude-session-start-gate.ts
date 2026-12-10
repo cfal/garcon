@@ -2,8 +2,6 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { IntegrationDirectories } from './integration-fixture.js';
 
-// Claude runs SessionStart hooks before it starts a new session's first input. A hook that
-// waits for this gate keeps a turn admitted but not yet steerable until the test opens it.
 export class ClaudeSessionStartGate {
   #path: string | null = null;
 
@@ -16,7 +14,6 @@ export class ClaudeSessionStartGate {
         SessionStart: [{
           hooks: [{
             type: 'command',
-            // Bounded, so a test that never opens the gate fails instead of hanging.
             command: `i=0; while [ ! -e ${JSON.stringify(path)} ] && [ "$i" -lt 1200 ]; do sleep 0.05; i=$((i+1)); done`,
             timeout: 90,
           }],

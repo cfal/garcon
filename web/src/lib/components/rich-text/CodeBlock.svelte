@@ -1,9 +1,3 @@
-<!--
-@component
-Renders a fenced code block with static CodeMirror/Lezer highlighting.
-The highlighter loads on demand and the raw source remains visible while
-language packages are fetched.
--->
 <script module lang="ts">
 	import { shouldWrapCodeFenceLanguage } from '$lib/highlighting/code-language-aliases';
 </script>

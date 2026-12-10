@@ -9,7 +9,7 @@ use garcon_interface::{
     resources::{AgentInstanceCallOptions, ExecutorResult, assert_agent_resource_scope},
 };
 use garcon_js::json::Opaque;
-use garcon_link::rpc_protocol::method;
+use garcon_link::rpc_protocol::RpcMethod;
 use garcon_link::{
     rpc::{ExecutorRpc, RpcCallOptions, RpcResult, RpcTimeout},
     rpc_lane::RpcLane,
@@ -28,7 +28,6 @@ const HISTORY_PAGES_IN_FLIGHT: usize = 4;
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum HistorySource {
-    LegacyHistoryImport,
     NativeHistoryImport,
 }
 
@@ -108,7 +107,7 @@ impl RemoteHistory {
             request,
         })?;
         let reference = rpc
-            .call(&self.integration_id, method::HISTORY_OPEN, open, call)
+            .call(&self.integration_id, RpcMethod::HistoryOpen, open, call)
             .await
             .map_err(own_rpc_error)?
             .ok_or("Missing history reader")?;
@@ -152,7 +151,7 @@ impl Reader {
             self.requested += 1;
             let call = self.rpc.call(
                 &self.integration_id,
-                method::HISTORY_NEXT,
+                RpcMethod::HistoryNext,
                 request,
                 RpcCallOptions {
                     signal: Some(self.signal.clone()),
@@ -161,7 +160,6 @@ impl Reader {
             );
             self.in_flight.push_back(Box::pin(call));
         }
-        // INFALLIBLE: the loop filled the queue before requesting its head.
         let reply = self
             .in_flight
             .pop_front()
@@ -186,8 +184,6 @@ impl Reader {
 impl Drop for Reader {
     fn drop(&mut self) {
         if let Some(reference) = self.reference.take() {
-            // Calling starts dispatch synchronously; a dropped stream cannot
-            // await the response, and a replacement lane cannot use this ref.
             drop(close(&self.rpc, &self.integration_id, reference));
         }
     }
@@ -200,7 +196,7 @@ fn close(
 ) -> impl Future<Output = RpcResult> + use<> {
     rpc.call(
         integration_id,
-        method::HISTORY_CLOSE,
+        RpcMethod::HistoryClose,
         reference,
         RpcCallOptions {
             timeout: RpcTimeout::Milliseconds(2_000),

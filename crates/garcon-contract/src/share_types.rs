@@ -1,6 +1,3 @@
-//! Shared chat snapshots and share responses, shared with
-//! `contract/share-types.ts`.
-
 use garcon_js::json::Opaque;
 use serde::{Deserialize, Serialize};
 
@@ -59,12 +56,6 @@ pub struct PublicSharedChatSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frozen_message_count: Option<u64>,
     pub messages: Vec<Opaque>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct GetSharedChatResponse {
-    pub snapshot: PublicSharedChatSnapshot,
-    pub page: SharedChatMessagePage,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

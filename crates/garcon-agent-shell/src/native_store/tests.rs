@@ -1,11 +1,8 @@
-//! Tests for the native store.
-
 use std::rc::Rc;
 
 use crate::native_store::ShellNativeStore;
 use crate::tests::support;
 use futures::TryStreamExt;
-use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_contract::{
     chat_message_coercion::{ChatContentMode, ChatMessageMetadata},
     chat_types::{ChatMessage, UserMessage},
@@ -14,6 +11,7 @@ use garcon_contract::{
 };
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_js::ManualClock;
+use garcon_test_doubles::conformance_host;
 use tokio_util::sync::CancellationToken;
 
 const SESSION_ID: &str = "00000000-0000-4000-8000-000000000001";
@@ -317,7 +315,6 @@ async fn history_closes_before_eof_decode_error_and_cancellation() {
     assert!(closed.load(Ordering::Acquire));
 }
 
-/// The original reads the rows the port reconciled and prints the same bytes.
 #[tokio::test]
 async fn original_reads_the_same_reconciled_database() {
     let directory = tempfile::tempdir().unwrap();
@@ -563,4 +560,17 @@ mod store_tests {
         assert!(log.reconcile().await.is_err());
         log.close().await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn refuses_an_invalid_session_id_with_a_native_error() {
+    let root = tempfile::tempdir().unwrap();
+    let host = conformance_host("shell", root.path()).unwrap();
+    let store = ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
+    let error = store.reference("not a session").unwrap_err();
+    assert_eq!(error.to_string(), "Invalid shell session ID");
+    assert_eq!(
+        garcon_base::errors::error_metadata(error.as_ref()).name,
+        "Error"
+    );
 }

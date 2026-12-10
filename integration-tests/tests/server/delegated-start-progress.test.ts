@@ -20,7 +20,6 @@ describe('delegated startup progress', () => {
       const accepted = await waitForStartOutcome(fixture, parent, 'accepted', cursor);
       if (accepted.status !== 'accepted') throw new Error('Missing child');
       await compacting.received;
-      // The parent's acknowledgment settles independently of the held child compaction.
       await waitForParentTurnsFinished(fixture, parent, turnId, cursor, 1);
       const phases = await startupPhases(fixture, accepted.chatId);
       const aborted = compacting.expectAbort();
@@ -65,7 +64,6 @@ describe('delegated startup progress', () => {
 
       compacting.releaseText('<summary>Synthetic retained context.</summary>');
       await waitForStartOutcome(fixture, parent, 'completed', cursor);
-      // The acknowledgment, the independent turn, and the completed outcome's delivery.
       await waitForParentTurnsFinished(fixture, parent, turnId, cursor, 3);
       expect(await startupPhases(fixture, child)).toEqual(['preparing-context', 'compacting-context', 'starting-agent', 'started']);
       await fixture.restartGarcon();
@@ -87,7 +85,6 @@ describe('delegated startup progress', () => {
       second.releaseText('Invalid synthetic summary.');
       expect(await waitForStartOutcome(fixture, parent, 'failed', cursor))
         .toMatchObject({ chatId: accepted.chatId, errorCode: 'CARRYOVER_COMPACTION_FAILED' });
-      // The acknowledgment and the failed outcome's delivery.
       await waitForParentTurnsFinished(fixture, parent, turnId, cursor, 2);
       expect(await startupPhases(fixture, accepted.chatId)).toEqual(['preparing-context', 'compacting-context', 'failed']);
       expect((await fixture.client.listChats()).sessions.some((chat) => chat.id === accepted.chatId)).toBe(true);
@@ -116,7 +113,6 @@ describe('delegated startup progress', () => {
             chatId: accepted.chatId, reason: 'user-stop', ref: accepted.ref,
             requestViewId: accepted.requestViewId, requestOrdinal: accepted.requestOrdinal,
           });
-        // The acknowledgment and the interrupted outcome's delivery.
         await waitForParentTurnsFinished(fixture, parent, turnId, cursor, 2);
         expect(await startupPhases(fixture, accepted.chatId)).toEqual(['preparing-context', 'compacting-context', 'interrupted']);
         expect((await fixture.client.listChats()).sessions.find((chat) => chat.id === accepted.chatId)?.processingPhase).toBeNull();

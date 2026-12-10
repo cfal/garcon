@@ -1,8 +1,3 @@
-<!--
-@component
-Renders mermaid diagram from fenced code block source.
-Lazy-loads the mermaid library on first render via mermaid-loader.
--->
 <script lang="ts">
 	import { onDestroy, tick, untrack } from 'svelte';
 	import * as m from '$lib/paraglide/messages.js';
@@ -110,7 +105,6 @@ Lazy-loads the mermaid library on first render via mermaid-loader.
 		<CodeBlock lang="mermaid" {text} />
 	{:else if renderedSvg}
 		<div class="mermaid-thumbnail">
-			<!-- Inert artwork prevents diagram links from competing with viewer activation. -->
 			<div class="mermaid-thumbnail-artwork" inert aria-hidden="true">
 				<!-- eslint-disable-next-line svelte/no-at-html-tags -- Mermaid generates this SVG in strict security mode. -->
 				{@html renderedSvg}

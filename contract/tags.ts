@@ -1,5 +1,3 @@
-// Shared tag normalization helpers for chat-tagging UI and server routes.
-
 export function normalizeTagSlug(raw: string): string {
 	return raw
 		.trim()

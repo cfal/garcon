@@ -66,14 +66,12 @@ export async function connectTunnel({ directory, hostname, origin, cloudflared, 
     throw new Error('Invalid tunnel credentials. Keep the file private; recover it through Cloudflare.');
   }
   if (process.platform !== 'win32') await chmod(credentials, 0o600);
-  // JSON is valid YAML and preserves Windows paths without shell or YAML interpolation.
   await writeOwnedFile(config, `${JSON.stringify({
     tunnel: id, 'credentials-file': credentials,
     ingress: [{ hostname, service: origin }, { service: 'http_status:404' }],
   }, null, 2)}\n`);
   await run([cloudflared, 'tunnel', '--config', config, 'ingress', 'validate']);
   await check(origin);
-  // An identical DNS route is unchanged: https://github.com/cloudflare/cloudflared/blob/b0297f0b24c60a4cef743b7b878e2da3798cb839/cfapi/hostname.go#L81-L91
   await run([cloudflared, 'tunnel', 'route', 'dns', id, hostname]);
   return { config, id, command: [cloudflared, 'tunnel', '--config', config, 'run', id] };
 }

@@ -75,7 +75,6 @@ pub struct RateLimiter<C = SystemClock> {
 }
 
 impl<C: Clock + 'static> RateLimiter<C> {
-    /// Starts the limiter and its periodic sweep on the controller's LocalSet.
     pub fn new(limits: RateLimits, trust_proxy: bool, clock: C) -> Rc<Self> {
         let limiter = Rc::new(Self {
             limits,
@@ -94,7 +93,6 @@ impl<C: Clock + 'static> RateLimiter<C> {
                 let Some(limiter) = weak.upgrade() else {
                     return;
                 };
-                // A failed sweep leaves the next one scheduled.
                 let swept = contain_sync("http.rate_limit.sweep", || {
                     test_fault::maybe_panic("http.rate_limit.sweep");
                     purge_expired(
@@ -136,14 +134,12 @@ impl<C: Clock + 'static> RateLimiter<C> {
         let entry = hits.entry(ip.to_owned());
         let index = entry.index();
         let timestamps = entry.or_default();
-        // Wall time can move backward, so keep the original per-entry filter.
         timestamps.retain(|timestamp| *timestamp as f64 > cutoff);
         let exhausted = timestamps.len() as u64 >= self.limits.max_requests;
         if exhausted {
             timestamps.pop_front();
         }
         timestamps.push_back(now);
-        // The original deletes and reinserts even when the attempt is rejected.
         let last = hits.len() - 1;
         if index != last {
             hits.move_index(index, last);

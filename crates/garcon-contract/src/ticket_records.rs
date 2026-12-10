@@ -1,5 +1,3 @@
-//! Parsing of ticket records, shared with `contract/ticket-records.ts`.
-
 use serde_json::Value;
 
 use crate::{ticket_validation::*, tickets::*};
@@ -33,7 +31,7 @@ const COMMENT_KEYS: &[&str] = &[
     "deletedAt",
 ];
 
-pub const TICKET_FIELDS: &[TicketField] = &[
+pub(crate) const TICKET_FIELDS: &[TicketField] = &[
     TicketField::Title,
     TicketField::Description,
     TicketField::Project,

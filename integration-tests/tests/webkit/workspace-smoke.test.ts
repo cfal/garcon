@@ -19,7 +19,6 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
         const errors: string[] = [];
         context.on('weberror', event => errors.push(`pageerror: ${event.error().message}`));
         context.on('console', message => {
-          // WebKit reports the Chromium-only virtual-keyboard hint as an error.
           if (message.type() === 'error' && message.text() !== 'Viewport argument key "interactive-widget" not recognized and ignored.') {
             errors.push(`console.error: ${message.text()}`);
           }
@@ -52,7 +51,6 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
           await integration.client.waitForProcessing(chatId, false, { afterIndex: cursor });
           await browserExpect(page.getByText('Synthetic WebKit follow-up', { exact: true })).toBeVisible();
           await editor.fill('Synthetic persisted WebKit draft');
-          // Reload should test persistence, not interrupt the debounced read-receipt request.
           await browserExpect.poll(async () => {
             const chat = (await integration.client.listChats()).sessions.find(chat => chat.id === chatId);
             return Boolean(chat?.activity.lastReadAt && chat.activity.lastActivityAt

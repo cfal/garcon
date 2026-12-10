@@ -1,5 +1,3 @@
-//! Composes route maps and rejects duplicate routes.
-
 use http::Method;
 use indexmap::{IndexMap, map::Entry};
 

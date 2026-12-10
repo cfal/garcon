@@ -1,5 +1,3 @@
-//! Amp configuration: the binary.
-
 use std::rc::Rc;
 
 use garcon_agents_common::environment::read_environment::read_environment;

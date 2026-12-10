@@ -38,7 +38,6 @@ fn tlv5_test_09_probes_permanent_storage_warnings_on_both_stacks() {
         String::from_utf8_lossy(&native.stderr),
     );
     let logs = String::from_utf8_lossy(&native.stderr);
-    // The verification notes still name the historical fixture path.
     let warnings: [String; 4] = garcon_js::json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/oracles/storage-warning-privacy.ts"
@@ -76,7 +75,6 @@ async fn managed_probes(root: &Path) {
         async move { store.trim_idle_writers().await }
     });
 
-    // An idle writer whose close is refused while a statement stays open.
     let pin = store.pin_chat_for_test("evicted").await.unwrap();
     let view = initialize(&store, "evicted");
     store

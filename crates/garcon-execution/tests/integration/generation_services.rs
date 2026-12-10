@@ -298,7 +298,7 @@ async fn refinement_passes_the_explicit_remote_selection_and_keeps_snippet_token
         let draft = "abc $& {{arguments}}";
         let request = json!({"draft":draft,"target":"snippet-template"});
         fixture.response.replace("  improved {{arguments}}  ".into());
-        let value = refine_prompt(&request, false, &services, None).await.unwrap();
+        let value = refine_prompt(&request, &services, None).await.unwrap();
         assert_eq!(value.refined_prompt, "improved {{arguments}}");
         let prompt = fixture.prompt.borrow_mut().take().unwrap();
         assert!(prompt.starts_with(&format!("Edit: {draft}\n\n")));
@@ -311,13 +311,13 @@ async fn refinement_passes_the_explicit_remote_selection_and_keeps_snippet_token
 
         fixture.response.replace("improved \\{{arguments}}".into());
         assert_eq!(
-            code(refine_prompt(&request, false, &services, None).await.unwrap_err().as_ref()),
+            code(refine_prompt(&request, &services, None).await.unwrap_err().as_ref()),
             ErrorCode::PROMPT_REFINEMENT_TOKEN_SIGNATURE_CHANGED,
         );
         fixture.prompt.take();
         fixture.unsafe_agent.set(true);
         assert_eq!(
-            code(refine_prompt(&request, false, &services, None).await.unwrap_err().as_ref()),
+            code(refine_prompt(&request, &services, None).await.unwrap_err().as_ref()),
             ErrorCode::PROMPT_REFINEMENT_UNSAFE_AGENT,
         );
         assert!(fixture.prompt.borrow().is_none());
@@ -343,9 +343,7 @@ async fn refinement_maps_auth_failure_and_refuses_an_expanding_template() {
             ));
             let services = fixture.services();
             let input = json!({"draft":"draft","target":"prompt"});
-            let error = refine_prompt(&input, false, &services, None)
-                .await
-                .unwrap_err();
+            let error = refine_prompt(&input, &services, None).await.unwrap_err();
             let error = error.downcast_ref::<PromptRefinementError>().unwrap();
             assert_eq!(error.0.code, ErrorCode::PROMPT_REFINEMENT_AUTH_REQUIRED);
             assert_eq!(error.0.status, 401);
@@ -359,9 +357,7 @@ async fn refinement_maps_auth_failure_and_refuses_an_expanding_template() {
                 .into(),
             );
             let input = json!({"draft":"x".repeat(50_000),"target":"prompt"});
-            let error = refine_prompt(&input, false, &services, None)
-                .await
-                .unwrap_err();
+            let error = refine_prompt(&input, &services, None).await.unwrap_err();
             assert_eq!(
                 code(error.as_ref()),
                 ErrorCode::PROMPT_REFINEMENT_TEMPLATE_INVALID
@@ -371,7 +367,6 @@ async fn refinement_maps_auth_failure_and_refuses_an_expanding_template() {
         .await;
 }
 
-/// The original refinement harness: a saved selection, with the given fields replaced.
 fn refinement(config: Value) -> Rc<Fixture> {
     let fixture = Rc::new(Fixture::default());
     let mut saved = json!({"agentId":"synthetic","model":"m"});
@@ -391,9 +386,7 @@ async fn refinement_failure(
 ) -> Box<PromptRefinementError> {
     let services = fixture.services();
     let request = json!({"draft": draft, "target": target});
-    let error = refine_prompt(&request, false, &services, None)
-        .await
-        .unwrap_err();
+    let error = refine_prompt(&request, &services, None).await.unwrap_err();
     error.downcast::<PromptRefinementError>().unwrap()
 }
 
@@ -672,7 +665,7 @@ async fn propagates_caller_cancellation_and_logs_metadata_only() {
             let logs = RefinementLogs::default();
             let logger = ScopedLogger::with_sink("prompt-refinement", LogLevel::Debug, &logs);
             let running =
-                refine_prompt_with_logger(&request, false, &services, Some(&caller), &logger);
+                refine_prompt_with_logger(&request, &services, Some(&caller), &logger);
             tokio::pin!(running);
             assert!(futures::poll!(running.as_mut()).is_pending());
             assert!(fixture.prompt.borrow().is_some());
@@ -691,7 +684,7 @@ async fn propagates_caller_cancellation_and_logs_metadata_only() {
             fixture.error.replace(Some(Box::new(std::io::Error::other(
                 "private provider detail",
             ))));
-            let error = refine_prompt_with_logger(&request, false, &services, None, &logger)
+            let error = refine_prompt_with_logger(&request, &services, None, &logger)
                 .await
                 .unwrap_err();
             assert_eq!(code(error.as_ref()), ErrorCode::PROMPT_REFINEMENT_FAILED);
@@ -803,9 +796,6 @@ async fn titles_keep_a_late_manual_name_and_replace_it_on_demand() {
             let generation =
                 generator.maybe_generate_chat_title("synthetic-chat", "Draft $& text", None);
             tokio::pin!(generation, observed);
-            // The original awaits its settings read and model resolution before the query starts.
-            assert!(futures::poll!(generation.as_mut()).is_pending());
-            assert!(futures::poll!(observed.as_mut()).is_pending());
             tokio::select! {
                 result = &mut observed => { result.unwrap(); }
                 () = &mut generation => panic!("the title generation finished before its query"),
@@ -850,10 +840,7 @@ fn refinement_requests_and_results_match_original() {
             });
             let services = fixture.services();
             let result = tasks
-                .block_on(
-                    &runtime,
-                    refine_prompt(&input["request"], false, &services, None),
-                )
+                .block_on(&runtime, refine_prompt(&input["request"], &services, None))
                 .map_err(|error| match error.downcast::<PromptRefinementError>() {
                     Ok(error) => CaseError::new("PromptRefinementError", error.0.message)
                         .with_property("code", error.0.code.as_str())

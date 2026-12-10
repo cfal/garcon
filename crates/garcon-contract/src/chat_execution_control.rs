@@ -1,6 +1,3 @@
-//! Chat execution control state, shared with
-//! `contract/chat-execution-control.ts`.
-
 use garcon_js::{trim, utf16};
 use serde::Serialize;
 use serde_json::Value;
@@ -19,7 +16,7 @@ pub struct ChatExecutionControlState {
     pub updated_at: Option<String>,
 }
 
-pub const MAX_CHAT_EXECUTION_CONTROL_SERVER_INSTANCE_ID_LENGTH: usize = 128;
+pub(crate) const MAX_CHAT_EXECUTION_CONTROL_SERVER_INSTANCE_ID_LENGTH: usize = 128;
 
 pub fn parse_execution_control_server_instance_id(value: &Value) -> Option<&str> {
     let value = value.as_str()?;

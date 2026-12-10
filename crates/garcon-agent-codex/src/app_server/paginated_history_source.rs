@@ -90,7 +90,6 @@ impl PaginatedCodexHistorySource {
         signal: &CancellationToken,
     ) -> ExecutorResult<Vec<HistoryMessage>> {
         let mut steps = EventLoopSteps::new("codex-paginated-history");
-        // Reading items first cannot orphan entries when a new turn appears during the scan.
         let items = collect_history_pages("item", signal, |cursor| async move {
             let page = client
                 .list_thread_items(&json!({
@@ -476,7 +475,6 @@ mod tests {
             });
         }
 
-        // The clock makes each pass cross the step budget without relying on host load.
         let now = Rc::new(Cell::new(0.0));
         let clock = now.clone();
         let mut steps = EventLoopSteps::with_clock("codex-paginated-history", move || {

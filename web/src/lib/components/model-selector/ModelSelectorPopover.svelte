@@ -243,7 +243,6 @@
 	{dismissPicker}
 >
 	{#snippet children(label, hidden)}
-		<!-- The enclosing dialog keeps this focus anchor when the picker changes surfaces. -->
 		<button
 			bind:this={triggerNode}
 			type="button"

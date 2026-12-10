@@ -1,5 +1,3 @@
-//! Test-support adapter for observing the installed consumer's settlement.
-
 use garcon_base::listener_set::ListenerSet;
 
 use super::*;
@@ -138,10 +136,8 @@ impl RemoteProducerConsumer for ObservedConsumer {
         let tap = self.tap.clone();
         let raw = frame.raw_event.as_deref().map(str::to_owned);
         let had_gap = frame.missing_before.is_some();
-        // The proxy preserves the original lease, including through a compatible reconnect.
         let proxy = RemoteProducerReceipt::new(state.lifetime.clone(), move |settlement| {
             if let Some(binding) = binding.upgrade() {
-                // Observe the admitted event before any derived failure or replay notification.
                 tap.settled(&binding, raw.as_deref(), had_gap, &settlement);
             }
             receipt.settle(settlement);

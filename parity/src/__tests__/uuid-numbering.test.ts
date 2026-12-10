@@ -21,7 +21,6 @@ const server = {
   },
 } satisfies ServerValues;
 
-// The identifiers one run made, and those another run made in their place.
 const a = '0f6c2a4e-1b2c-4d3e-8f90-123456789abc';
 const b = '9d8e7f60-5a4b-4c3d-8e2f-0123456789ab';
 const c = 'c1d2e3f4-a5b6-4c7d-8e9f-a0b1c2d3e4f5';
@@ -35,7 +34,6 @@ function body(capture: Capture): Json {
   return (normalizeCapture(capture, server) as { body: Json }).body;
 }
 
-// The first difference when one run's capture is the golden and another's is replayed against it.
 function replay(recorded: Capture, replayed: Capture) {
   const golden: Golden = { scenario: 'uuids', cases: [{ name: 'boards', expected: normalizeCapture(recorded, server), noise: [] }] };
   return compareScenario(golden, [{ name: 'boards', capture: normalizeCapture(replayed, server) }], golden.scenario).cases[0]!.difference;
@@ -62,7 +60,6 @@ describe('unnamed UUIDs of a case', () => {
     const sorted = body(exchange({ alpha: b, zeta: a }));
     expect(body(exchange({ zeta: a, alpha: b }))).toEqual(sorted);
     expect(sorted).toEqual({ kind: 'json', value: { alpha: '{{uuid1}}', zeta: '{{uuid2}}' } });
-    // A key that holds a UUID is numbered like a value.
     expect(normalizeValue({ byId: { [b]: 'two', [a]: 'one' }, first: a })).toEqual({
       byId: { '{{uuid1}}': 'two', '{{uuid2}}': 'one' }, first: '{{uuid2}}',
     });

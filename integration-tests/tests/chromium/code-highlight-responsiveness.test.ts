@@ -39,10 +39,8 @@ test('typing remains responsive while a large code fence is highlighted', async 
       )));
     };
 
-    // Loads the language module before measuring token publication and DOM work.
     publishCode('const warmup = 1;');
     await browserExpect(page.locator('.cm-code-keyword')).not.toHaveCount(0);
-    // Keeps the dense fixture below the cap; the fence delimiter owns the final newline.
     const source = Array.from({ length: 100 }, () => 'const syntheticValue = { key: "value", count: 42 };').join('\n');
     const publishAtKeystroke = 5;
     const inputLatenciesMs: number[] = [];
@@ -53,7 +51,6 @@ test('typing remains responsive while a large code fence is highlighted', async 
       if (index === publishAtKeystroke) publishCode(source);
       const start = performance.now();
       await page.keyboard.type('x');
-      // Includes rendering opportunities and the DOM probe in the interaction measurement.
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
       if (index >= publishAtKeystroke) {
         const spans = await highlightedSpans.count();

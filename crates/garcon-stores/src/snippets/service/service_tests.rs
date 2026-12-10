@@ -51,7 +51,7 @@ impl ProjectInspector for PreambleInspector {
         project_path: String,
         _: OptionalNullable<ExecutorId>,
         _: Option<ProjectInspectOptions>,
-    ) -> Result<ProjectResolution> {
+    ) -> Result<ProjectResolution, Box<dyn std::error::Error>> {
         Ok(ProjectResolution::Available {
             effective_project_key: project_path,
         })
@@ -220,17 +220,19 @@ pub(in crate::snippets) fn preamble_definition(name: &str) -> Value {
 }
 
 pub(in crate::snippets) fn assert_snippet_error(
-    error: Box<dyn std::error::Error>,
+    error: impl Into<Box<dyn std::error::Error>>,
     code: SnippetErrorCode,
     status: u16,
 ) {
+    let error: Box<dyn std::error::Error> = error.into();
     let error = error
         .downcast_ref::<SnippetDomainError>()
         .unwrap_or_else(|| panic!("expected snippet error, got {error}"));
     assert_eq!((error.code, error.status), (code, status));
 }
 
-pub(in crate::snippets) fn assert_preamble_conflict(error: Box<dyn std::error::Error>) {
+pub(in crate::snippets) fn assert_preamble_conflict(error: impl Into<Box<dyn std::error::Error>>) {
+    let error: Box<dyn std::error::Error> = error.into();
     let error = error
         .downcast_ref::<PreambleDomainError>()
         .unwrap_or_else(|| panic!("expected preamble error, got {error}"));
@@ -544,7 +546,9 @@ async fn serializes_cross_catalog_names_and_releases_them_on_clear_or_remove() {
                 (snippet, preamble)
             };
             if let (Ok(snapshot), Err(error)) = (&snippet_result, preamble_result.as_ref()) {
-                let error = error.downcast_ref::<PreambleDomainError>().unwrap();
+                let crate::error::StoreError::Preamble(error) = error else {
+                    panic!("expected a preamble conflict, got {error}");
+                };
                 assert_eq!(error.code, PreambleErrorCode::SNIPPET_NAME_CONFLICT);
                 f.service.remove(1, &snapshot.snippets[0].id).await.unwrap();
                 let restored = f.preambles.create(0, &preamble).await.unwrap();
@@ -702,7 +706,12 @@ async fn checks_the_expected_revision_before_reporting_a_deleted_update_target()
         f.service.remove(1, &snippet.id).await.unwrap();
         f.observed.events.borrow_mut().clear();
         let next = definition("review", "Updated", "");
-        let stale = f.service.update(1, &snippet.id, &next).await.unwrap_err();
+        let stale: Box<dyn std::error::Error> = f
+            .service
+            .update(1, &snippet.id, &next)
+            .await
+            .unwrap_err()
+            .into();
         assert!(
             stale
                 .downcast_ref::<SnippetDomainError>()
@@ -727,11 +736,12 @@ async fn snippet_update_validates_the_clock_before_revision_and_name() {
         f.observed.events.borrow_mut().clear();
         f.clock.set(i64::MAX);
         for revision in [before.revision - 1, before.revision] {
-            let error = f
+            let error: Box<dyn std::error::Error> = f
                 .service
                 .update(revision, &snippet.id, &conflict)
                 .await
-                .unwrap_err();
+                .unwrap_err()
+                .into();
             assert!(error.is::<garcon_js::clock::InvalidTimeValue>(), "{error}");
         }
         f.clock.set(0);

@@ -16,9 +16,6 @@ import type { SacsDriverEnvironment } from './driver.js';
 
 const SACS_TIMEOUT_MS = 120_000;
 
-// Native-fidelity fork conformance is interface-shaped: the oracle is the
-// public transcript and registry boundary, and the only provider-specific
-// piece is the unsettle hook that removes a fork point from native history.
 const EXPECTED_FORKING_DRIVER_IDS = [
   'claude',
   'codex',
@@ -255,9 +252,6 @@ async function twoTurnChat(
   return { chatId, firstPrompt, firstReply, secondPrompt, secondReply };
 }
 
-// A row the provider has not settled into native history yet refuses with a
-// retryable 409 by contract; the point fork polls that refusal briefly. Any
-// other failure, including an untyped 500, still fails immediately.
 async function forkChatOnceSettled(
   fixture: IntegrationFixture,
   request: Parameters<IntegrationFixture['client']['forkChat']>[0],

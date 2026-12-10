@@ -1,5 +1,3 @@
-//! Routes provider-facing execution, steering, permission responses, and native forks.
-
 mod fork;
 mod launch;
 mod ledger;
@@ -50,7 +48,6 @@ use crate::{
 };
 use garcon_remote_client::directory::AgentDirectory;
 
-/// The router's projection of the chat registry, not a second chat store.
 #[derive(Debug, Clone)]
 pub struct RoutingChat {
     pub agent_id: String,
@@ -109,7 +106,6 @@ impl RuntimeRouterIntegrations for AgentDirectory {
     }
 }
 
-/// Consumes the exact ledger-owned claim, without re-looking up a live permission.
 pub trait RouterPermissionClaim {
     fn response(&self) -> &AgentPermissionResponseRef;
     fn abandon(self: Box<Self>) -> ExecutionOperationResult<()>;
@@ -184,7 +180,6 @@ impl AgentRuntimeRouter {
         let entry = self.options.registry.get_chat(chat_id);
         let config =
             require_chat_execution_config(chat_id, entry.as_ref().map(|entry| &entry.execution))?;
-        // INFALLIBLE: a required execution config was only obtained from an existing entry.
         let entry = entry.expect("required chat execution config belongs to a chat");
         let Some(session) = entry.agent_session_id.filter(|id| !id.is_empty()) else {
             return Ok(AgentSteerResult::Rejected {
@@ -322,7 +317,6 @@ impl AgentRuntimeRouter {
         {
             return result;
         }
-        // A dropped requester cannot strand the claim or change the delivery outcome.
         let policy = self.options.detached_failures.clone();
         let (done, result) = oneshot::channel();
         tokio::task::spawn_local(async move {

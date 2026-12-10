@@ -165,7 +165,15 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
         const invalid = mutation('Synthetic invalid \ud800');
         const denied = await invokeCliProbe<{ status: number; body: unknown }>(worker.config, role, 'malformed-ticket',
           { body: JSON.stringify(invalid) });
-        expect(denied).toMatchObject({ status: 400, body: { error: 'title must be well-formed Unicode text.' } });
+        expect(denied).toMatchObject({
+          status: 400,
+          body: { error: 'Request body is not well-formed Unicode.', errorCode: 'VALIDATION_FAILED', retryable: false },
+        });
+        const direct = await fetch(`${process.baseUrl}/api/v1/tickets/mutate`, {
+          method: 'POST', headers: { authorization: `Bearer ${process.authToken}`, 'content-type': 'application/json' },
+          body: JSON.stringify(invalid),
+        });
+        expect({ status: direct.status, body: await direct.json() }).toEqual({ status: denied.status, body: denied.body });
         const valid = mutation('Synthetic replacement \ufffd');
         const created = await invokeCliProbe<TicketWriteResult>(worker.config, role, 'ticket-mutate', valid);
         expect(created.ticket).toMatchObject({

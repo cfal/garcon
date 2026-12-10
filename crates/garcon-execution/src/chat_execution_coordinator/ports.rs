@@ -1,5 +1,3 @@
-//! The host facets the coordinator's services call back into.
-
 use super::*;
 
 pub(super) struct CoordinatorPorts(pub(super) Weak<ChatExecutionCoordinator>);

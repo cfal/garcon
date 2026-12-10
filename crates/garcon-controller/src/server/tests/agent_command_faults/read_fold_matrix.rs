@@ -347,7 +347,6 @@ async fn tlv5_adopt_05_recovered_history_preserves_the_warning_only_for_display(
                 }),
                 at: Some(AT),
             })).unwrap();
-            // The current binding starts after the frozen conversation and warning.
             let session_rows = f.append(CHAT, &f.view, &[
                 draft(LedgerRowData::Session { detail: session() }),
             ]).unwrap();

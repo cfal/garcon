@@ -1,4 +1,3 @@
-// Serialized into the page by both drivers. Row IDs and draft text never leave the page.
 export async function installFullscreenProbe(panes: number) {
   const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
   async function until(test: () => boolean, name: string) {

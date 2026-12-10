@@ -107,6 +107,14 @@ if (args[0] === 'usage') {
       await Bun.sleep(30_000);
       continue;
     }
+    if (text === 'linger-then-flood') {
+      process.on('SIGTERM', () => {});
+      send({ type: 'result', is_error: false });
+      while (!(await Bun.file('flood').exists())) await Bun.sleep(5);
+      process.stdout.write('x'.repeat(17 * 1024 * 1024) + '\n');
+      while (!(await Bun.file('allow-exit').exists())) await Bun.sleep(5);
+      process.exit(0);
+    }
     if (text === 'diagnostics') {
       process.stdout.write('{synthetic-private-transcript-content\n');
       process.stderr.write('synthetic-private-transcript-content\n');

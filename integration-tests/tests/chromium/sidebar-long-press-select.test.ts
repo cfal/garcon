@@ -6,7 +6,6 @@ import type { IntegrationFixture } from '../../support/integration-fixture.js';
 import { withChromiumFixture, type ChromiumFixture } from '../../support/chromium-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 
-// Comfortably past the sidebar's 360 ms long-press threshold.
 const LONG_PRESS_HOLD_MS = 700;
 
 interface TouchPoint {
@@ -166,7 +165,6 @@ describe('Chromium sidebar long press selection', () => {
       await touchStart(cdp, await rowPoint(chatRow(page, held)));
       await expectSelected(page, held, true);
       await page.getByText('1 selected', { exact: true }).waitFor({ state: 'attached' });
-      // Releasing must not deliver a click that toggles the new selection off.
       await touchEnd(cdp);
       await page.waitForTimeout(300);
       await expectSelected(page, held, true);

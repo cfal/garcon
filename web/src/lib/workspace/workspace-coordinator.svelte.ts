@@ -590,7 +590,6 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 		let releaseClose: (() => void) | null = null;
 		try {
 			const preparation = prepareSurfaceClose(lifecycle, [surface]);
-			// Unguarded closes queue publication before competing placement requests.
 			releaseClose =
 				preparation === null || typeof preparation === 'function' ? preparation : await preparation;
 			if (!releaseClose) return false;
@@ -611,7 +610,6 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 						: { type: 'remove-surface', surfaceId };
 				const mutations: WorkspaceLayoutMutation[] = [removalMutation];
 				if (this.isMobile && latest.mobileActiveSurfaceId === surfaceId) {
-					// Uses post-removal availability while retaining the source-window topology.
 					const fallback = this.#presentation.resolveMobileReturn(
 						surfaceId,
 						reduceWorkspaceLayout(latest, [removalMutation]),

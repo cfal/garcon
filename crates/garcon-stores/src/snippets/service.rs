@@ -26,11 +26,16 @@ use super::{
     Result,
     errors::SnippetDomainError,
     short_name_coordinator::{SnippetShortNameCoordinator, SnippetShortNameOwner},
-    store::{SnippetCatalogCommittedUnknownError, SnippetStore},
+    store::SnippetStore,
 };
+use crate::error::StoreError;
 
-pub type InspectSnippetProject =
-    dyn Fn(String, Option<ExecutorId>) -> Pin<Box<dyn Future<Output = Result<ProjectResolution>>>>;
+pub type InspectSnippetProject = dyn Fn(
+    String,
+    Option<ExecutorId>,
+) -> Pin<
+    Box<dyn Future<Output = Result<ProjectResolution, Box<dyn std::error::Error>>>>,
+>;
 pub type GetSnippetChat = dyn Fn(&str) -> Option<SnippetChat>;
 
 pub struct SnippetChat {
@@ -135,7 +140,7 @@ impl SnippetService {
                     (service.on_invalidated)(reason);
                     Ok(service.snapshot())
                 }
-                Err(error) if error.is::<SnippetCatalogCommittedUnknownError>() => {
+                Err(error) if error.snippet_committed_unknown() => {
                     (service.on_invalidated)(reason);
                     Err(SnippetDomainError::new(
                         SnippetErrorCode::CATALOG_SAVE_UNKNOWN,
@@ -216,7 +221,6 @@ impl SnippetService {
                     expanded,
                 )
             }
-            // INFALLIBLE: a missing entry returns before resolving the context.
             (None, None) => unreachable!("snippet or preamble exists"),
         };
         Ok(ExpandSnippetResponse {
@@ -335,7 +339,7 @@ impl SnippetService {
     }
 }
 
-fn template_error(error: SnippetTemplateError) -> Box<dyn std::error::Error> {
+fn template_error(error: SnippetTemplateError) -> StoreError {
     let code = match error {
         SnippetTemplateError::ExpansionTooLong(error) => error.code(),
         SnippetTemplateError::Boundary(error) => error.code(),

@@ -1,5 +1,3 @@
-//! The shared HTTP client for provider requests.
-
 use std::env;
 use std::error::Error;
 use std::future::Future;
@@ -48,12 +46,11 @@ fn socket_error_kinds(error: &reqwest::Error) -> impl Iterator<Item = io::ErrorK
 
 fn closed_connection(error: reqwest::Error) -> ProviderHttpError {
     ProviderHttpError {
-        message: "ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()",
+        message: "ECONNRESET: The connection closed before the response was complete.",
         cause: error.without_url(),
     }
 }
 
-/// Formats an interrupted stream, preserving unrelated body-decoding failures.
 pub fn interrupted_body_error(error: reqwest::Error) -> Box<dyn Error> {
     if socket_error_kinds(&error).any(|kind| {
         matches!(
@@ -148,7 +145,6 @@ fn create_client(
         .build()?)
 }
 
-/// Sends a request with the shared provider policy, leaving the response body unread.
 pub async fn send(
     method: Method,
     url: &str,
@@ -187,7 +183,6 @@ pub async fn post_json(
     .await
 }
 
-/// Fetches public metadata without credentials and permits redirects across origins.
 pub async fn get_public_metadata(
     url: &str,
     accept: Option<&str>,
@@ -276,3 +271,6 @@ pub async fn until_done<T>(
         result = work => result,
     }
 }
+
+#[cfg(test)]
+mod tests;

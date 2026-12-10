@@ -45,16 +45,12 @@ test('a moved file is unchanged unless its content changed', () => {
 test('reports any change but a pure move among paths sharing one identity', () => {
   const moved = 'crates/garcon-link/src/rpc.rs';
   const original = 'rust/garcon-link/src/rpc.rs';
-  // An edit after the move plus a copy of the pre-edit content at the old path.
   expect(changedFiles([{ path: moved, before: 'h1', after: 'h2' }, { path: original, before: null, after: 'h1' }]))
     .toEqual([moved, original]);
-  // A deletion at one layout while editing the other.
   expect(changedFiles([{ path: moved, before: 'h3', after: 'h4' }, { path: original, before: 'h1', after: null }]))
     .toEqual([moved, original]);
-  // Both layouts edited.
   expect(changedFiles([{ path: moved, before: 'h3', after: 'h4' }, { path: original, before: 'h1', after: 'h2' }]))
     .toEqual([moved, original]);
-  // A move that also edits the content.
   expect(changedFiles([{ path: moved, before: null, after: 'h2' }, { path: original, before: 'h1', after: null }]))
     .toEqual([moved, original]);
   expect(changedFiles([{ path: moved, before: null, after: 'h1' }, { path: original, before: 'h1', after: null }])).toEqual([]);
@@ -112,7 +108,6 @@ describe('protocol review over a history that moves the layout', () => {
   beforeAll(() => {
     repo = mkdtempSync(join(tmpdir(), 'path-aware-gates-'));
     git('init', '-q', '-b', 'main');
-    // The protocol gate reviews Rust sources only in commits after this marker appears in its history.
     const typescript = 'server/remote/transport/rpc-protocol.ts';
     write(typescript, revisions(6)[typescript]);
     original = commit('TypeScript-only baseline');
@@ -232,7 +227,6 @@ describe('protocol review over a history that moves the layout', () => {
   });
 
   test('the protocol gate refuses a wire change hidden behind a copy at the other layout', () => {
-    // An edit after the move, plus the pre-edit content restored at the old path.
     git('checkout', '-q', moved);
     write(`crates/${rustWire}`, 'pub struct Frame(u64);\n');
     write(`rust/${rustWire}`, 'pub struct Frame;\n');
@@ -240,7 +234,6 @@ describe('protocol review over a history that moves the layout', () => {
     expect(copied.ok).toBe(false);
     expect(copied.output).toContain('a moved tree exists at both layouts: rust and crates');
 
-    // With both layouts present, deleting one while editing the other, or editing both.
     git('checkout', '-q', moved);
     write(`rust/${rustWire}`, 'pub struct Frame;\n');
     const doubled = commit('Copy the wire type to the old layout');

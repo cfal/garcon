@@ -1,11 +1,8 @@
-//! Projects executor-scoped integration capabilities and model discovery.
-
 use std::{cell::RefCell, collections::HashSet, error::Error, rc::Rc};
 
 use futures::future::try_join_all;
 use garcon_base::{
     errors::{ErrorInput, is_abort_error},
-    event_loop::microtask_hop,
     executor_disconnect::as_agent_call_error,
     keyed_lock::LockAborted,
     log::{Logger, ScopedLogger, create_logger},
@@ -79,7 +76,7 @@ impl CatalogEndpointResolver for ApiProviderEndpointResolver {
         &self,
         input: ModelImageSupport<'_>,
     ) -> ExecutionOperationResult<bool> {
-        ApiProviderEndpointResolver::model_supports_images(
+        Ok(ApiProviderEndpointResolver::model_supports_images(
             self,
             ModelSelectionInput {
                 executor_id: input.executor_id,
@@ -88,7 +85,7 @@ impl CatalogEndpointResolver for ApiProviderEndpointResolver {
                 api_provider_id: input.api_provider_id,
                 model_endpoint_id: input.model_endpoint_id,
             },
-        )
+        )?)
     }
 
     fn get_model_options(
@@ -96,7 +93,11 @@ impl CatalogEndpointResolver for ApiProviderEndpointResolver {
         agent_id: &str,
         executor_id: &str,
     ) -> ExecutionOperationResult<Vec<AgentModelOption>> {
-        ApiProviderEndpointResolver::get_model_options(self, agent_id, Some(executor_id))
+        Ok(ApiProviderEndpointResolver::get_model_options(
+            self,
+            agent_id,
+            Some(executor_id),
+        )?)
     }
 }
 
@@ -363,7 +364,6 @@ impl AgentCatalogService {
             let require_native_discovery = confirming_agents
                 .contains(&agent_id)
                 .then_some(RequireNativeDiscovery);
-            // Like Promise.all, an early failure does not cancel the other catalog reads.
             let task = spawn_local(async move {
                 owner
                     .get_agent_catalog_entry(
@@ -421,8 +421,6 @@ impl AgentCatalogService {
                 dispatch_deadline: query.dispatch_deadline,
             })
             .await;
-        // Delegated start awaits catalog discovery before competing for the source chat lock.
-        microtask_hop().await;
         match snapshot {
             Ok(snapshot) => {
                 let key = (effective_executor_id(query.executor_id), agent_id.into());

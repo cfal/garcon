@@ -1,12 +1,10 @@
-//! GitHub identities, methods, and their requests and results, shared with
-//! `contract/gh.ts`.
 use garcon_js::Number;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 use crate::git::{GitCall, GitReviewFilePatchBody, GitReviewFileSummary};
+use crate::js_safe_u64::JsSafeU64;
 
-/// The GitHub host a repository lives on and its `owner/name`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GhRepositoryIdentity {
@@ -14,7 +12,6 @@ pub struct GhRepositoryIdentity {
     pub name_with_owner: String,
 }
 
-/// A GitHub account, by the ID GitHub reports and its login.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GhActorIdentity {
@@ -82,8 +79,7 @@ gh_methods! {
     MinimizePullRequestComment, "minimizePullRequestComment", "gh.minimizePullRequestComment", MinimizePullRequestCommentRequest, PullRequestCommentMinimized;
 }
 
-/// The GitHub calls that change something on GitHub.
-pub const GH_MUTATIONS: &[GhMethod] = &[
+pub(crate) const GH_MUTATIONS: &[GhMethod] = &[
     GhMethod::CreatePullRequestComment,
     GhMethod::MinimizePullRequestComment,
 ];
@@ -92,9 +88,8 @@ pub fn is_gh_mutation(method: GhMethod) -> bool {
     GH_MUTATIONS.contains(&method)
 }
 
-// GitHub rejects issue comments longer than this many characters.
 pub const GH_COMMENT_BODY_MAX_LENGTH: usize = 65_536;
-pub const GH_COMMENT_MARKER_MAX_LENGTH: usize = 256;
+pub(crate) const GH_COMMENT_MARKER_MAX_LENGTH: usize = 256;
 pub const GH_COMMENT_ID_MAX_LENGTH: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,17 +212,6 @@ pub enum PullRequestAuthorAssociation {
     None,
 }
 
-pub const PULL_REQUEST_AUTHOR_ASSOCIATIONS: &[PullRequestAuthorAssociation] = &[
-    PullRequestAuthorAssociation::Owner,
-    PullRequestAuthorAssociation::Member,
-    PullRequestAuthorAssociation::Collaborator,
-    PullRequestAuthorAssociation::Contributor,
-    PullRequestAuthorAssociation::FirstTimeContributor,
-    PullRequestAuthorAssociation::FirstTimer,
-    PullRequestAuthorAssociation::Mannequin,
-    PullRequestAuthorAssociation::None,
-];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PullRequestReviewRequest {
@@ -270,9 +254,9 @@ pub struct PullRequestSummary {
     pub author: String,
     pub head_ref_name: String,
     pub base_ref_name: String,
-    pub additions: Number,
-    pub deletions: Number,
-    pub changed_files: Number,
+    pub additions: JsSafeU64,
+    pub deletions: JsSafeU64,
+    pub changed_files: JsSafeU64,
     pub created_at: String,
     pub updated_at: String,
     pub url: String,
@@ -374,9 +358,9 @@ pub struct PullRequestDetail {
     pub author: String,
     pub head_ref_name: String,
     pub base_ref_name: String,
-    pub additions: Number,
-    pub deletions: Number,
-    pub changed_files: Number,
+    pub additions: JsSafeU64,
+    pub deletions: JsSafeU64,
+    pub changed_files: JsSafeU64,
     pub created_at: String,
     pub updated_at: String,
     pub url: String,

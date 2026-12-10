@@ -1,5 +1,3 @@
-//! Bounded abort, producer/recovery drain and persistence flushes during shutdown.
-
 use super::*;
 
 impl StartedChatSurface {
@@ -31,9 +29,7 @@ impl StartedChatSurface {
                 result = flushed;
             }
         }
-        // Without a listener to drain, rendering closes with the surface.
         artifacts.close_rendering().await;
-        // LedgerRetirement owns ledger retirement, including sealing and joining trash removals.
         for owner in persistence {
             owner.wait().await;
         }
@@ -63,7 +59,6 @@ impl StartedChatSurface {
         }
         if drained.is_err() {
             self.cancel_order_lock_waits.cancel();
-            // Rendering closes after the listeners drain, in controller cleanup.
             self.artifacts.seal_writes();
         }
         let background_drained = drained.is_ok();
@@ -83,7 +78,6 @@ impl StartedChatSurface {
             let writes = self.http_workspace_writes.clone();
             let ledger = self.ledger.clone();
             let wiring = self.wiring.clone();
-            // The listener may need to stop before admitted requests can settle.
             flushes.push(tokio::task::spawn_local(async move {
                 writes.wait().await;
                 ledger.drain_commit_notifications().await;
@@ -134,11 +128,6 @@ impl StartedChatSurface {
             self.logger.as_ref(),
         )
         .await;
-        let carryover = self.carryover.clone();
-        flushes.push(tokio::task::spawn_local(async move {
-            carryover.drain().await;
-            Ok(())
-        }));
         record_error(
             &mut error,
             {
@@ -190,8 +179,6 @@ impl StartedChatSurface {
         self.clear.drain().await;
         self.reload.drain().await;
         self.ownership.drain().await;
-        self.carryover.drain().await;
-        // Tag and parent writes publish registry events that the wiring delivers before it goes idle.
         self.parents.drain().await;
         self.execution.chat_tags.drain().await;
         self.ledger.drain_commit_notifications().await;

@@ -87,7 +87,6 @@
 	let singleTabMenuShouldRestoreTabFocus = true;
 	let singleTabMenuTarget: TabMenuTarget | null = null;
 	let tabMenuTarget = $state.raw<TabMenuTarget | null>(null);
-	// Keeps unrelated roster updates from reattaching the tab width observer.
 	const measurementTabKey = $derived(JSON.stringify(tabs.order.map((id) => [id, labelFor(id)])));
 	const displayedSurfaceIds = $derived(tabPresentation?.visibleIds ?? tabs.order);
 	const labelMode = $derived(tabPresentation?.labelMode ?? 'full');
@@ -264,7 +263,6 @@
 	}
 
 	function handleKeydown(event: KeyboardEvent, surfaceId: string): void {
-		// The opened menu takes focus on its next animation frame, so an earlier Tab still reaches the tab.
 		if (singleTabMenuOpen && event.key === 'Tab') {
 			void handleSingleTabMenuKeydown(event);
 			return;
@@ -424,7 +422,6 @@
 	function restoreSingleTabMenuFocus(event: Event): void {
 		event.preventDefault();
 		if (!singleTabMenuShouldRestoreTabFocus) return;
-		// A command that opens a dialog keeps focus instead of returning it to the tab.
 		queueMicrotask(() => {
 			const activeElement = document.activeElement;
 			if (

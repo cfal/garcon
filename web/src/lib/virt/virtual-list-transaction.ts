@@ -183,7 +183,6 @@ export class VirtualListTransaction {
 				const logicalOffset = pendingTarget
 					? this.#logicalOffsetForTarget(pendingTarget, dom)
 					: dom.scrollTop - dom.leadingOffset + this.#deviation.value;
-				// A new key has no meaningful position within the replaced row.
 				correction -= Math.max(0, logicalOffset - anchor.start);
 			}
 		} else if (anchor.kind === 'end') {
@@ -204,7 +203,6 @@ export class VirtualListTransaction {
 	}
 
 	observeSizes(measurements: readonly VirtualElementMeasurement[]): void {
-		// An observer's initial delivery commonly confirms the prepaint mount read.
 		if (
 			!this.#pendingCommit &&
 			this.#deviation.value === 0 &&
@@ -244,14 +242,12 @@ export class VirtualListTransaction {
 			const start = this.geometry.item(anchor.index)!.start;
 			correction = start - anchor.start;
 			if (anchor.viewportOffset !== undefined && this.#activity === 'idle' && dom) {
-				// A zoomed pane can attain a fractional bottom beyond its integer CSSOM maximum.
 				if (
 					!dom.inPhysicalBounds && dom.scrollTop > dom.physicalMaximum &&
 					dom.scrollTop <= dom.physicalMaximum + SCROLL_EDGE_TOLERANCE_PX
 				) {
 					dom = { ...dom, inPhysicalBounds: true };
 				}
-				// Cancellation restores only the relative correction, never this destination.
 				if (changedCount > 0 && dom.inPhysicalBounds && this.#deviation.value === 0) {
 					exactOffset = start - anchor.viewportOffset;
 				}
@@ -422,7 +418,6 @@ export class VirtualListTransaction {
 				dom,
 			);
 		}
-		// A missing anchor still exposes the current geometry for the caller's fallback.
 		this.#replacementPending = false;
 		this.#setDeviation(SETTLED_VIRTUAL_DEVIATION);
 		this.#publish(dom, true);
@@ -547,7 +542,6 @@ export class VirtualListTransaction {
 		} else if (input.exactOffset !== undefined) {
 			target = { kind: 'logical', offset: input.exactOffset };
 		} else if (input.source === 'viewport' && pendingCorrection?.target.kind === 'logical') {
-			// A logical target already resolves against the new leading inset at commit.
 			target = pendingCorrection.target;
 		} else {
 			const from = input.dom && pendingCorrection
@@ -631,7 +625,6 @@ export class VirtualListTransaction {
 			this.geometry.itemAtOffset(logicalOffset) ?? this.geometry.item(this.geometry.count - 1);
 		if (item && firstMeasurements?.has(item.key)) {
 			const viewportEnd = logicalOffset + dom.viewportSize;
-			// Pins the last measured in-view row so interleaved first measurements cannot shift it.
 			for (let index = item.index + 1; index < this.geometry.count; index += 1) {
 				const candidate = this.geometry.item(index);
 				if (!candidate || candidate.start >= viewportEnd) break;

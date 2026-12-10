@@ -4,7 +4,6 @@ use garcon_agents_common::execution::{
     permission_modes::is_manual_bypass_mode,
     runtime_events::{AgentRuntimeEvent, RuntimePermissionResponse},
 };
-use garcon_base::errors::NamedError;
 use garcon_contract::chat_command_contracts::{
     PermissionDecisionPayload, PermissionDecisionResponse,
 };
@@ -30,6 +29,16 @@ pub struct ClaudePermissionInput<'a> {
     pub provider_tool_input: Option<&'a Value>,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum AskUserQuestionAnswerError {
+    #[error("Ask-user-question answers must be an array")]
+    AnswersNotArray,
+    #[error("Ask-user-question answer must not be null")]
+    NullAnswer,
+    #[error("Ask-user-question answer selectedOptionIds must be an array")]
+    SelectedOptionsNotArray,
+}
+
 pub struct ClaudePermissionDecision<'a> {
     pub allow: bool,
     pub always_allow: bool,
@@ -47,7 +56,7 @@ pub fn is_claude_ask_user_question_tool(tool: Option<&str>) -> bool {
 pub fn build_claude_permission_approval_response(
     pending: ClaudePermissionInput<'_>,
     decision: ClaudePermissionDecision<'_>,
-) -> Result<Opaque, NamedError> {
+) -> Result<Opaque, AskUserQuestionAnswerError> {
     let default_input = Value::Object(Map::new());
     let input = pending
         .provider_tool_input
@@ -95,37 +104,20 @@ pub fn build_claude_permission_approval_response(
     Ok(response.into())
 }
 
-fn type_error(message: impl Into<String>) -> NamedError {
-    NamedError {
-        name: "TypeError".into(),
-        message: message.into(),
-        code: None,
-    }
-}
-
 fn allow_questions(
     input: &Value,
     response: &Value,
     tool_use_id: Option<&str>,
-) -> Result<Value, NamedError> {
+) -> Result<Value, AskUserQuestionAnswerError> {
     let questions = input["questions"].as_array().map_or(&[][..], Vec::as_slice);
     let mut answers = Map::new();
     let mut annotations = Map::new();
-    let answers_value = response.get("answers");
-    let answer_list = answers_value.and_then(Value::as_array).ok_or_else(|| {
-        type_error(match answers_value {
-            None => "undefined is not an object (evaluating 'answer of decision.response.answers')",
-            Some(Value::Null) => {
-                "null is not an object (evaluating 'answer of decision.response.answers')"
-            }
-            _ => "decision.response.answers is not iterable",
-        })
-    })?;
+    let answer_list = response["answers"]
+        .as_array()
+        .ok_or(AskUserQuestionAnswerError::AnswersNotArray)?;
     for answer in answer_list {
         if answer.is_null() {
-            return Err(type_error(
-                "null is not an object (evaluating 'answer.questionId')",
-            ));
+            return Err(AskUserQuestionAnswerError::NullAnswer);
         }
         let id = &answer["questionId"];
         let question = questions
@@ -143,16 +135,9 @@ fn allow_questions(
                 .iter()
                 .find(|option| option["label"] == *option_id || option["id"] == *option_id)
         };
-        let selected = answer.get("selectedOptionIds");
-        let selected_ids = selected.and_then(Value::as_array).ok_or_else(|| {
-            type_error(match selected {
-                None => "undefined is not an object (evaluating 'answer.selectedOptionIds.map')",
-                Some(Value::Null) => {
-                    "null is not an object (evaluating 'answer.selectedOptionIds.map')"
-                }
-                _ => "answer.selectedOptionIds.map is not a function",
-            })
-        })?;
+        let selected_ids = answer["selectedOptionIds"]
+            .as_array()
+            .ok_or(AskUserQuestionAnswerError::SelectedOptionsNotArray)?;
         let labels: Vec<_> = selected_ids
             .iter()
             .filter_map(|id| {
@@ -318,7 +303,6 @@ impl ClaudeCli {
                     response: None,
                 },
             );
-            // INFALLIBLE: Only a structured question decision can fail; no response was supplied.
             let response = response.expect("unstructured approval cannot inspect question answers");
             self.try_send_permission_response(
                 session,
@@ -486,7 +470,7 @@ mod tests {
                     Ok(match result {
                         Ok(response) => response.into_value(),
                         Err(error) => {
-                            json!({"$":"error", "name":error.name, "message":error.message, "properties":{}})
+                            json!({"$":"error", "name":"Error", "message":error.to_string(), "properties":{}})
                         }
                     })
                 }

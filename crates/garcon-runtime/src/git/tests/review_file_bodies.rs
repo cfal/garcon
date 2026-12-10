@@ -11,7 +11,7 @@ use garcon_contract::{
     },
 };
 use garcon_interface::git::ExecutionGitService;
-use garcon_js::{Number, OptionalNullable};
+use garcon_js::OptionalNullable;
 use indexmap::IndexMap;
 use tokio::{fs, task::LocalSet};
 
@@ -114,7 +114,7 @@ async fn does_not_create_a_trailing_context_row_from_the_terminal_patch_newline(
             let bodies = fixture.bodies(GitReviewMode::Working, &["a.txt"]).await;
             let body = &bodies["a.txt"];
             assert_eq!(body.body_state, GitReviewBodyState::Loaded);
-            assert_eq!(body.rendered_row_count, Number(3.0));
+            assert_eq!(body.rendered_row_count.get(), 3);
             assert_eq!(body.patch.as_ref().unwrap().lines().last(), Some("+two"));
         })
         .await;
@@ -136,7 +136,7 @@ async fn classifies_deleted_binary_files_as_binary_review_data() {
             assert_eq!(body.body_state, GitReviewBodyState::Binary);
             assert!(body.is_binary);
             assert_eq!(body.limit_reason, Some(GitReviewLimitReason::Binary));
-            assert_eq!(body.rendered_row_count, Number(0.0));
+            assert_eq!(body.rendered_row_count.get(), 0);
             assert!(body.patch.is_none());
         })
         .await;
@@ -178,7 +178,7 @@ async fn returns_bounded_preview_rows_for_long_untracked_text_files() {
             let bodies = fixture.bodies(GitReviewMode::Working, &["long.md"]).await;
             let body = &bodies["long.md"];
             assert_eq!(body.body_state, GitReviewBodyState::Loaded);
-            assert_eq!(body.rendered_row_count, Number(2501.0));
+            assert_eq!(body.rendered_row_count.get(), 2501);
             assert!(
                 body.patch
                     .as_ref()
@@ -238,7 +238,7 @@ async fn returns_too_large_for_files_over_the_hard_row_limit() {
                 body.limit_reason,
                 Some(GitReviewLimitReason::FileTooManyRows)
             );
-            assert_eq!(body.rendered_row_count, Number(0.0));
+            assert_eq!(body.rendered_row_count.get(), 0);
             assert!(body.patch.is_none());
         })
         .await;

@@ -24,7 +24,6 @@ export function remoteBackendsForTrace(env = process.env): readonly Exclude<Exec
   return !traced || traced === 'local' ? ['remote-controller-dials', 'remote-executor-dials'] : [traced];
 }
 
-/** Yields the lane's own remote backend, and nothing on the Local lane, for worker-only tests in suites every lane runs. */
 export function remoteLaneBackends(env = process.env): readonly Exclude<ExecutionBackend, 'local'>[] {
   const lane = executionBackend(env.GARCON_TEST_EXECUTION_BACKEND ?? 'local');
   return lane === 'local' ? [] : [lane];
@@ -49,7 +48,7 @@ async function ephemeralPortFloor(): Promise<number> {
   try {
     const [floor] = (await readFile('/proc/sys/net/ipv4/ip_local_port_range', 'utf8')).trim().split(/\s+/);
     if (Number.isInteger(Number(floor))) return Number(floor);
-  } catch { /* Non-Linux hosts fall back to the IANA dynamic range. */ }
+  } catch { }
   return 49_152;
 }
 
@@ -61,9 +60,6 @@ function canListen(port: number): Promise<boolean> {
   });
 }
 
-// Restarted controllers and relaunched workers listen on their previous ports. While a process is
-// down, the kernel may assign a released ephemeral port to any socket, including a peer's redial of
-// that port from the same host, so reused ports come from below the range it assigns implicitly.
 export async function reusableListenPort(reservedPorts: readonly number[] = []): Promise<number> {
   const floor = await ephemeralPortFloor();
   for (let attempt = 0; attempt < 20; attempt++) {
@@ -96,7 +92,7 @@ export class ExecutorProcess {
           return;
         }
         if (frame.type === 'executor-connected') this.#connected.resolve();
-      } catch { /* Provider logs are not worker readiness frames. */ }
+      } catch { }
       this.#logs.push(line);
     };
     this.#pumps = [pumpLines(child.stdout, 'stdout', () => {}, capture), pumpLines(child.stderr, 'stderr', () => {}, capture)];
@@ -206,7 +202,6 @@ export class ExecutionBackendFixture {
   get executorId(): string { return this.#executorId ?? 'local'; }
 
   async start(options: GarconProcessOptions, readiness: ExecutorReadiness = 'primary'): Promise<GarconProcess> {
-    // A stopped worker still owns its port for the next launch.
     const workerConnection = this.#workerLaunch?.connection;
     const reservedPorts = workerConnection?.kind === 'listen' ? [workerConnection.port] : [];
     const port = this.backend === 'remote-executor-dials' && this.#controllerUrl
@@ -220,7 +215,6 @@ export class ExecutionBackendFixture {
         await controller.stop().catch(() => undefined);
         throw error;
       }
-      // Every controller start, including a replacement, runs a new managed Local worker.
       for (const worker of controller.localWorkerPids) this.executionProcessIds.add(worker);
       return controller;
     }

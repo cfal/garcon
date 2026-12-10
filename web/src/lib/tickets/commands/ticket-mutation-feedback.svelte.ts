@@ -36,7 +36,6 @@ function previewMutation<T extends PresentedTicket>(ticket: T, payload: TicketMu
 	}
 }
 
-// Pending previews never enter the authoritative collection or its pagination cursors.
 export class TicketMutationFeedback {
 	#confirmed = $state.raw<readonly ConfirmedTicket[]>([]);
 	#saved = $state(false);

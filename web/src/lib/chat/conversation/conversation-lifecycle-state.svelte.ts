@@ -1,6 +1,3 @@
-// Reactive chat lifecycle store using Svelte 5 runes. Owns selected-turn
-// metadata such as status text; per-chat processing state owns tray visibility.
-
 import * as m from '$lib/paraglide/messages.js';
 import type { ChatProcessingPhase } from '$shared/chat-types';
 
@@ -23,7 +20,6 @@ export interface LoadingStatusEntry extends LoadingStatus {
 	id: string;
 }
 
-// Layered over the stack so permission and tool statuses survive a reconnect.
 const RECONNECTING_STATUS_ID = '__executor-reconnecting__';
 
 export interface StoppingSnapshot {
@@ -39,7 +35,6 @@ export class ConversationLifecycleState {
 	#stoppingRequestId: string | null = null;
 	#stoppingStartedAt: number | null = null;
 
-	/** Returns the top (most recent) status entry, or null if empty. */
 	get loadingStatus(): LoadingStatus | null {
 		const stack = this.loadingStatusStack;
 		return stack.length > 0 ? stack[stack.length - 1] : null;
@@ -49,7 +44,6 @@ export class ConversationLifecycleState {
 		this.turnStatus = status;
 	}
 
-	/** Clears the stack and optionally pushes a single entry. */
 	setLoadingStatus(status: LoadingStatus | null): void {
 		if (status) {
 			this.loadingStatusStack = [{ ...status, id: '__default__' }];
@@ -58,13 +52,10 @@ export class ConversationLifecycleState {
 		}
 	}
 
-	/** Appends a status entry to the stack. Allows duplicate ids so
-	 *  concurrent permission requests each get their own entry. */
 	pushLoadingStatus(entry: LoadingStatusEntry): void {
 		this.loadingStatusStack = [...this.loadingStatusStack, entry];
 	}
 
-	/** Removes the last entry with the given id from the stack. */
 	popLoadingStatus(id: string): void {
 		const idx = this.loadingStatusStack.findLastIndex((e) => e.id === id);
 		if (idx === -1) return;
@@ -82,13 +73,11 @@ export class ConversationLifecycleState {
 		this.isSystemChatChange = v;
 	}
 
-	/** Records that the selected turn is active without deciding tray visibility. */
 	markTurnRunning(chatId?: string | null): void {
 		this.turnStatus = 'running';
 		if (chatId) this.setCurrentChatId(chatId);
 	}
 
-	/** Starts status metadata for an accepted assistant turn. */
 	beginTurn(chatId: string): void {
 		this.#stoppingRequestId = null;
 		this.#stoppingStartedAt = null;
@@ -96,13 +85,11 @@ export class ConversationLifecycleState {
 		this.setLoadingStatus({ text: m.chat_loading_processing(), tokens: 0, can_interrupt: true });
 	}
 
-	/** A reply may supply missing status, not replace a Stop or socket status. */
 	beginTurnFromReply(chatId: string): void {
 		if (this.turnStatus !== 'idle' || this.loadingStatusStack.length > 0) return;
 		this.beginTurn(chatId);
 	}
 
-	/** Clears selected-turn status metadata back to idle defaults. */
 	clearTurnStatus(chatId: string): void {
 		if (this.currentChatId !== chatId) return;
 		this.#stoppingRequestId = null;

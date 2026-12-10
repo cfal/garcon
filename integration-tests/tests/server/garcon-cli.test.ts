@@ -779,7 +779,6 @@ describe('garcon-cli', () => {
         'cli-target-answer',
         'cli-return-answer',
       ]);
-      // Each handoff leaves a durable boundary, so the round trip records both directions.
       expect(
         messagesOfType(history.messages, 'agent-switch').map(({ fromAgentId, toAgentId }) => ({
           fromAgentId,
@@ -975,7 +974,6 @@ describe('garcon-cli', () => {
       );
       const restartErrors = ['transport recovery: Garcon restarted while the turn was running\n'];
       if (fixture.client.executorId !== 'local') {
-        // The retained gateway can reject the generation before transport recovery probes it.
         restartErrors.push('receipt polling: Garcon restarted; start a new CLI invocation (HTTP 409, CLI_CONTROLLER_CHANGED)\n');
       }
       expect(restartErrors).toContain(result.stderr);

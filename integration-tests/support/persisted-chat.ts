@@ -55,7 +55,6 @@ export async function restartWithSeededChat(
   chatId: string,
   entry: Pick<ChatRegistryEntry, 'agentId' | 'model'> & Partial<ChatRegistryEntry>,
 ): Promise<void> {
-  // Fixture creation publishes its settings to the initial socket only.
   if (!fixture.hasRestartedController) await captureFixtureSettingsBeforeRestart(fixture.client);
   await fixture.restartGarcon({ beforeStart: async () => {
     const registryPath = join(fixture.dirs.workspace, 'chats.json');
@@ -86,6 +85,15 @@ export async function restartWithSeededChat(
     };
     await writeFile(registryPath, JSON.stringify(registry));
   } });
+}
+
+export async function restartWithImportedChat(
+  fixture: IntegrationFixture,
+  chatId: string,
+  entry: Pick<ChatRegistryEntry, 'agentId' | 'model'> & Partial<ChatRegistryEntry>,
+): Promise<void> {
+  await restartWithSeededChat(fixture, chatId, entry);
+  await fixture.client.reloadChat(chatId);
 }
 
 export interface PersistedChatBinding extends Record<string, unknown> {

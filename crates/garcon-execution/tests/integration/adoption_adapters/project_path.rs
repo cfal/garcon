@@ -85,7 +85,7 @@ async fn fixture(
     chat.entry.native_session = Some(native("/old/session.jsonl"));
     chats.add_chat(chat).unwrap();
     let updates = Rc::new(Updates::default());
-    let mut integration = Rc::into_inner(fixture_integration(None, None, None)).unwrap();
+    let mut integration = Rc::into_inner(fixture_integration(None, None)).unwrap();
     integration.project_path_updates = Some(updates.clone());
     let directory = Rc::new(AgentDirectory::new(Rc::new(DirectoryFixture(Rc::new(
         integration,

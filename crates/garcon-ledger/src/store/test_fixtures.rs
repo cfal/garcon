@@ -1,7 +1,3 @@
-//! Synchronous seeding, whole-view reads and writer custody shortcuts for
-//! tests. Serving paths stage views through `seed_current_view`, read in
-//! bounded pages and retire writers through the ledger service instead.
-
 use std::rc::Rc;
 
 use garcon_js::path::native;
@@ -30,8 +26,6 @@ use super::{
 };
 
 impl TranscriptLedgerStore {
-    /// Seeds one chat in a short-lived store and closes it, leaving the ledger
-    /// on disk as a previous process would.
     pub async fn seed_on_disk_for_test(
         root_directory: &str,
         options: TranscriptLedgerStoreOptions,
@@ -52,7 +46,6 @@ impl TranscriptLedgerStore {
             .await
     }
 
-    /// Seeds a current view in one transaction under a pin the caller holds.
     pub fn initialize_current_view(
         &self,
         chat_id: &str,
@@ -106,7 +99,6 @@ impl TranscriptLedgerStore {
         })
     }
 
-    /// Reads every row of the current view.
     pub fn current_rows(&self, chat_id: &str) -> LedgerResult<Vec<LedgerRow>> {
         self.read(chat_id, |entry| {
             let view = require_current(entry)?;
@@ -117,13 +109,15 @@ impl TranscriptLedgerStore {
         })
     }
 
-    /// Registers the chat if needed and holds its installed writer.
     pub async fn pin_chat_for_test(self: &Rc<Self>, chat_id: &str) -> LedgerResult<LedgerPin> {
         let key = self.register_chat_key(chat_id)?;
         self.ensure_open_pinned(&key).await
     }
 
-    /// The chats whose writer is installed, least recently used first.
+    pub fn ledger_directory_for_test(&self, chat_id: &str) -> std::path::PathBuf {
+        native::join(&[&self.state.borrow().connections.root_directory, chat_id]).into()
+    }
+
     pub fn installed_writers_for_test(&self) -> Vec<String> {
         self.state
             .borrow()
@@ -134,12 +128,10 @@ impl TranscriptLedgerStore {
             .collect()
     }
 
-    /// Closes every writer and seals the store, as controller shutdown does.
     pub async fn close_for_test(self: &Rc<Self>) -> LedgerResult<()> {
         self.close_managed_for_shutdown().await
     }
 
-    /// Registers the chat and seeds its first view through the production path.
     pub async fn seed_view_for_test(
         self: &Rc<Self>,
         chat_id: &str,
@@ -149,7 +141,6 @@ impl TranscriptLedgerStore {
         self.seed_current_view(&key, input).await
     }
 
-    /// Stages a replacement for the chat's current view through the production path.
     pub async fn stage_view_for_test(
         self: &Rc<Self>,
         chat_id: &str,
@@ -168,23 +159,16 @@ impl TranscriptLedgerStore {
             .await
     }
 
-    /// Retires the chat's writer as an explicit close does.
     pub async fn close_chat_for_test(self: &Rc<Self>, chat_id: &str) -> LedgerResult<()> {
         let key = self.capture_chat_key(chat_id)?;
         self.close_managed_chat(&key).await
     }
 
-    /// Deletes the chat's ledger as a registry deletion does.
     pub async fn delete_chat_for_test(self: &Rc<Self>, chat_id: &str) -> LedgerResult<()> {
         let key = self.capture_chat_key(chat_id)?;
         self.delete_chat(&key).await
     }
 
-    /// Reads the current view without registering, opening or creating the
-    /// chat's ledger: from the installed writer when one serves the chat, and
-    /// otherwise read-only from its database file. It waits for a release,
-    /// checkout or open in flight, and reports a failed delete or release
-    /// instead of treating the chat as absent.
     pub async fn probe_current_view_for_test(
         self: &Rc<Self>,
         chat_id: &str,
@@ -209,7 +193,6 @@ impl TranscriptLedgerStore {
         .map_err(|failure| failure.to_error())
     }
 
-    /// Runs synchronous reads or writes under a pin released before returning.
     pub async fn with_pin_for_test<T>(
         self: &Rc<Self>,
         chat_id: &str,
@@ -219,8 +202,6 @@ impl TranscriptLedgerStore {
         work(self)
     }
 
-    /// Runs synchronous reads or writes under a pin on the chat's already
-    /// installed writer, for callers that cannot await.
     pub fn with_installed_pin_for_test<T>(
         &self,
         chat_id: &str,
@@ -230,7 +211,6 @@ impl TranscriptLedgerStore {
         work(self)
     }
 
-    /// Checkpoints the chat's current head as a full handoff does.
     pub async fn checkpoint_for_test(
         self: &Rc<Self>,
         chat_id: &str,
@@ -242,7 +222,6 @@ impl TranscriptLedgerStore {
         self.checkpoint_managed_for_handoff(&key, head).await
     }
 
-    /// Stages a replacement and installs it as current without service notifications.
     pub async fn replace_view_for_test(
         self: &Rc<Self>,
         chat_id: &str,

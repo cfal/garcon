@@ -90,7 +90,6 @@ export function mergeWindow(
 	};
 }
 
-// Bisecting groups keeps even wide grids within the partition ratio and restore-depth bounds.
 function evenlyPartition(
 	nodes: readonly DesktopWorkspaceNode[],
 	direction: WorkspacePartitionDirection,

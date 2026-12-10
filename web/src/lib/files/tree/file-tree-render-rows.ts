@@ -38,7 +38,6 @@ export function buildFileTreeRenderModel(args: {
 		rows.push(row);
 	};
 
-	// The root keeps an inert parent row so repeated activation cannot land on its first entry.
 	append({ kind: 'parent', key: FILE_TREE_PARENT_ROW_KEY, level: 1, path: args.parentPath });
 
 	for (const row of args.rows) {

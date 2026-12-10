@@ -54,7 +54,6 @@ export class PromptComposerAttachmentController {
 	handleDragLeave(event: DragEvent): void {
 		if (!this.#isFileDrag(event)) return;
 		event.stopPropagation();
-		// Native file drags can omit relatedTarget when crossing descendants.
 		this.#dragDepth = Math.max(0, this.#dragDepth - 1);
 		if (this.#dragDepth === 0) this.resetDrag();
 	}

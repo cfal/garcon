@@ -78,7 +78,6 @@ pub async fn build_codex_app_server_endpoint_runtime(
     let mut headers: Vec<_> = selection.headers.iter().collect();
     headers.sort_by_key(|(header, _)| array_index(header).unwrap_or(u64::MAX));
     for (index, (header, value)) in headers.into_iter().enumerate() {
-        // Codex skips blank environment values but sends literal blank headers.
         if trim(value).is_empty() {
             literal_headers.insert(header.clone(), json!(value));
             continue;

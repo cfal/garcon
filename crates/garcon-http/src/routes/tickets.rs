@@ -177,7 +177,8 @@ async fn handle(
                     return Err(ticket_error(
                         ErrorCode::TICKET_VALIDATION_FAILED,
                         "Facet field must be project or label.",
-                    ));
+                    )
+                    .into());
                 }
             };
             let empty = Value::String(String::new());

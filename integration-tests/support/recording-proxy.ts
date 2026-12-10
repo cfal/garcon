@@ -1,5 +1,3 @@
-// An HTTP proxy that only counts the connections it receives and refuses
-// each one, for checking that a client never routes a request through it.
 export interface RecordingProxy {
   readonly url: string;
   connections(): number;
@@ -27,7 +25,6 @@ export function startRecordingProxy(): RecordingProxy {
   };
 }
 
-// Every proxy variable in both spellings points at `url`, and NO_PROXY excludes nothing.
 export function proxyEnvironment(url: string): Record<string, string> {
   return {
     HTTP_PROXY: url, http_proxy: url,

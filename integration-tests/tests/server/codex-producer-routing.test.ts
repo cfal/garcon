@@ -410,7 +410,6 @@ describe('Codex producer routing', () => {
       }));
       await waitForPath(join(controlDirectory, `${staleControl}.sent`));
 
-      // The unsupported request acts as a same-client JSON-RPC barrier after the controlled row.
       const barrierCommand = `cross-chat-stale-barrier-${randomUUID()}`;
       const barrierControl = 'cross-chat-stale-barrier.request.json';
       await writeFile(join(controlDirectory, barrierControl), JSON.stringify({

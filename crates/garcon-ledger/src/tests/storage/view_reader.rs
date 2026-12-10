@@ -381,7 +381,6 @@ fn anchor_request() -> serde_json::Value {
     json!({ "chatId": CHAT_ID, "direction": "backward", "anchorsRemaining": 1 })
 }
 
-// TLV5-PAGE.08, TLV5-PAGE.09 and TLV5-REPLAY.04 use raw, not visible, coverage.
 #[tokio::test]
 async fn public_page_and_replay_match_bun_on_ledgers_from_both_writers() {
     tokio::task::LocalSet::new()
@@ -466,7 +465,8 @@ async fn tlv5_l11_01_view_reader_unit_01_presents_fenced_reads_as_non_retryable_
                 error.history_state,
                 ChatHistoryState::Degraded {
                     error_code: "LEDGER_FENCED".into(),
-                    retryable: false
+                    retryable: false,
+                    message: None,
                 }
             );
         })
@@ -804,7 +804,6 @@ async fn absent_ledgers_are_not_created_cancellation_propagates_corruption_is_no
                 transcript_view_id: VIEW.into(),
                 ordinal: 1,
             };
-            // Startup registers the chat; its existing-only probe creates nothing.
             let key = store.register_chat_key(CHAT_ID).unwrap();
             assert!(store.probe_existing_pinned(&key).await.unwrap().is_none());
             assert_eq!(

@@ -1,5 +1,3 @@
-//! Uses the shared preamble policy for chat creation and input admission.
-
 use std::rc::Rc;
 
 use garcon_chats::registry_contracts::ChatRegistryEntry;
@@ -24,7 +22,12 @@ impl StoredPreambleSelection {
         chat_id: &str,
         ordered_ids: Option<&[PreambleId]>,
     ) -> ExecutionOperationResult<ChatPreambleSelection> {
-        resolve_new_chat_preamble_selection(&self.0.snapshot(), context, chat_id, ordered_ids)
+        Ok(resolve_new_chat_preamble_selection(
+            &self.0.snapshot(),
+            context,
+            chat_id,
+            ordered_ids,
+        )?)
     }
 }
 
@@ -44,6 +47,6 @@ impl InputPreambleSelection for StoredPreambleSelection {
         chat_id: &str,
         eligible: &[Preamble],
     ) -> ExecutionOperationResult<()> {
-        assert_preamble_selection_composition(chat_id, eligible)
+        Ok(assert_preamble_selection_composition(chat_id, eligible)?)
     }
 }

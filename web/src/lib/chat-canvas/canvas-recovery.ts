@@ -17,7 +17,6 @@ function parseRecovery(raw: string, id: string): ChatCanvas {
 	return canvas;
 }
 
-// Tab-scoped drafts prevent one client from overwriting or clearing another client’s unsaved work.
 export const browserCanvasRecovery: CanvasRecoveryPort = {
 	list() {
 		const storage = globalThis.sessionStorage;
@@ -30,7 +29,6 @@ export const browserCanvasRecovery: CanvasRecoveryPort = {
 			try {
 				drafts.push(parseRecovery(raw, key.slice(prefix.length)));
 			} catch {
-				// Preserves malformed entries for recovery without hiding readable drafts.
 			}
 		}
 		return drafts;

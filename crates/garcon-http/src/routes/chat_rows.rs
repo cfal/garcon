@@ -1,21 +1,17 @@
-//! The chat rows route.
-
 use std::{error::Error, rc::Rc};
 
 use garcon_base::{
     domain_error::{DomainError, as_domain_error},
-    http_body::{MalformedJsonError, fetch_header_value},
+    http_body::{fetch_header_value, parse_request_json},
 };
 use garcon_chats::chat_row_service::ChatRowService;
 use garcon_contract::{
     chat_id::ChatId,
     chat_row_contracts::{
-        AddChatRowRequest, AddChatRowResponse, ChatRowTargetResponse, ChatRowUnpairedSurrogates,
-        parse_add_chat_row_request_with_unpaired_surrogates,
+        AddChatRowRequest, AddChatRowResponse, ChatRowTargetResponse, parse_add_chat_row_request,
     },
 };
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::json::parse_with_unpaired_surrogate_fields;
 use http::{
     HeaderValue, Method, StatusCode,
     header::{CACHE_CONTROL, CONTENT_TYPE},
@@ -127,49 +123,46 @@ async fn read_chat_row_request(request: HttpRequest) -> Result<AddChatRowRequest
 }
 
 fn parse_chat_row_body(text: &str) -> Result<AddChatRowRequest, Box<dyn Error>> {
-    let (value, [title, content]) = if text.is_empty() {
-        (Value::Object(Default::default()), [false; 2])
+    let value = if text.is_empty() {
+        Value::Object(Default::default())
     } else {
-        parse_with_unpaired_surrogate_fields(text, ["title", "content"])
-            .map_err(|_| MalformedJsonError)?
+        parse_request_json(text)?
     };
-    Ok(parse_add_chat_row_request_with_unpaired_surrogates(
-        &value,
-        ChatRowUnpairedSurrogates { title, content },
-    )
-    .map_err(|error| DomainError::new_validation(error.to_string()))?)
+    Ok(parse_add_chat_row_request(&value)
+        .map_err(|error| DomainError::new_validation(error.to_string()))?)
 }
 
 #[cfg(test)]
 mod tests {
     mod routes;
     use super::*;
+    use garcon_base::http_body::MalformedJsonError;
 
-    fn body(title: &str, content: &str) -> String {
+    fn body(title: &str, content: &str, extra: &str) -> String {
         format!(
             r#"{{"clientRequestId":"request","clientMessageId":"message",
                 "chatId":"1000000000000001","transcriptViewId":"view",
                 "presentation":{{"style":"notice"}},"format":"plain","disclosure":"expanded",
-                "title":{title},"content":{content},"ignored":"\ud800"}}"#
+                "title":{title},"content":{content}{extra}}}"#
         )
     }
 
     #[test]
-    fn rejects_only_unpaired_title_or_content_before_the_row_service() {
-        for (title, content, field) in [
-            (r#""\ud800\nsecond""#, r#""\ufffd""#, "title"),
-            (r#""\ufffd""#, r#""\udc00""#, "content"),
-            (r#""\ud800""#, r#""\udc00""#, "title"),
+    fn refuses_any_lone_surrogate_before_validation() {
+        for (title, content, extra) in [
+            (r#""\ud800\nsecond""#, r#""\ufffd""#, ""),
+            (r#""\ufffd""#, r#""\udc00""#, ""),
+            (r#""\ufffd""#, r#""\ufffd""#, r#","ignored":"\ud800""#),
+            (r#""\ud800""#, r#""\ufffd""#, r#","title":"\ufffd""#),
         ] {
-            let error = parse_chat_row_body(&body(title, content)).unwrap_err();
-            let error = garcon_base::domain_error::as_domain_error(error.as_ref()).unwrap();
+            let error = parse_chat_row_body(&body(title, content, extra)).unwrap_err();
             assert_eq!(
-                error.message,
-                format!("{field} must contain well-formed Unicode")
+                error.downcast_ref::<MalformedJsonError>(),
+                Some(&MalformedJsonError::LoneSurrogate)
             );
         }
         let accepted =
-            parse_chat_row_body(&body(r#""\ufffd""#, r#""\ufffd\ud83d\ude80""#)).unwrap();
+            parse_chat_row_body(&body(r#""\ufffd""#, r#""\ufffd\ud83d\ude80""#, "")).unwrap();
         assert_eq!(accepted.title.as_deref(), Some("\u{fffd}"));
         assert_eq!(accepted.content, "\u{fffd}\u{1f680}");
     }

@@ -1,8 +1,3 @@
-//! Contracts shared by the server, worker, CLI, and web client (ADR-018).
-//!
-//! Each module mirrors the TypeScript file of the same name under the top-level
-//! `contract/` directory, and the two change together.
-
 pub mod agent_auth;
 pub mod agent_cli_update;
 pub mod agent_execution;
@@ -106,11 +101,14 @@ pub mod preamble_prefix;
 pub mod preambles;
 pub mod project_resolution;
 pub mod prompt_refinement;
+#[cfg(test)]
+mod properties;
 pub mod pull_request_reviews;
 pub mod queue_state;
+pub mod request_json;
 pub mod run_or_steer;
 pub mod runtime_shell;
-mod safe_id;
+pub mod safe_id;
 pub mod schedule_duration;
 pub mod scheduled_prompt_render;
 pub mod scheduled_prompts;
@@ -145,6 +143,7 @@ pub mod transcript_entry_categories;
 pub mod transcript_notice_details;
 pub mod transcript_projection;
 pub mod transcript_seed;
+pub mod trimmed_string;
 pub mod usage;
 pub mod user_message_presentation;
 pub mod workspace_layout;

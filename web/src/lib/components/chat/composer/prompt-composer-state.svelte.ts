@@ -1,7 +1,3 @@
-// Ephemeral UI state for the PromptComposer that is not related to
-// the chat message content itself. Extracted to keep the component
-// focused on rendering and DOM interactions.
-
 import {
 	findFileMentionTrigger,
 	type FileMentionTrigger,
@@ -122,7 +118,6 @@ export class PromptComposerUiState {
 		this.composerEditorChatId = null;
 	}
 
-	/** Resets ephemeral UI on chat switch. Returns true if the chat changed. */
 	resetOnChatSwitch(nextChatId: string | null): boolean {
 		if (nextChatId === this.previousChatId) return false;
 		this.previousChatId = nextChatId;

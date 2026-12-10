@@ -3,6 +3,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use garcon_base::executor_disconnect::as_agent_call_error;
+use garcon_contract::git::GitMethod;
 use garcon_contract::git_error::GitServiceError;
 use garcon_interface::errors::{
     AGENT_INTEGRATION_ERROR_CODES, AgentCallError, AgentDeliveryOutcome, AgentIntegrationError,
@@ -15,6 +16,7 @@ use garcon_link::rpc::{
 };
 use garcon_link::rpc_admission::RpcAdmissionBudgets;
 use garcon_link::rpc_lane::RpcLane;
+use garcon_link::rpc_protocol::RpcMethod;
 use garcon_link::session_transport::{SessionTransport, SessionTransportOptions};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -121,7 +123,7 @@ async fn every_provider_code_is_accepted_with_and_without_a_delivery_outcome() {
                 for with_outcome in [false, true] {
                     let pending = rpc.call(
                         "test",
-                        "execution.runningSessions",
+                        RpcMethod::ExecutionRunningSessions,
                         Opaque::from_value(Value::Null),
                         Default::default(),
                     );
@@ -169,7 +171,7 @@ async fn malformed_provider_errors_retire_the_endpoint_and_settle_its_caller() {
                 let peer = rpc.transport.attach(wire.clone()).unwrap();
                 let pending = rpc.call(
                     "test",
-                    "execution.runningSessions",
+                    RpcMethod::ExecutionRunningSessions,
                     Opaque::from_value(Value::Null),
                     Default::default(),
                 );
@@ -205,14 +207,14 @@ async fn primary_small_call_caps_preserve_git_and_cli_mutation_error_contracts_o
             }
         }));
         let request = Opaque::from_value(json!({"input":{"projectPath":large},"budgetMs":1000}));
-        let error = primary.call("", "git.getQuickSummary", request, Default::default()).await.unwrap_err();
+        let error = primary.call("", RpcMethod::Git(GitMethod::GetQuickSummary), request, Default::default()).await.unwrap_err();
         let error = error.downcast_ref::<GitServiceError>().unwrap();
         assert_eq!(error.code.as_str(), "GIT_REQUEST_TOO_LARGE");
         assert!(wire.sent.borrow().is_empty());
         for (index, (method, request, code)) in [
-            ("git.getQuickSummary", json!({"input":{"projectPath":"/project"},"budgetMs":1000}), "GIT_RESULT_TOO_LARGE"),
-            ("controllerCli.request", json!({"expectedServerInstanceId":"synthetic","http":{"operation":"POST /api/v1/chats/stop","query":[],"body":{}}}), "CLI_OUTCOME_UNKNOWN"),
-            ("controllerCli.describe", Value::Null, "CLI_RESULT_TOO_LARGE"),
+            (RpcMethod::Git(GitMethod::GetQuickSummary), json!({"input":{"projectPath":"/project"},"budgetMs":1000}), "GIT_RESULT_TOO_LARGE"),
+            (RpcMethod::ControllerCliRequest, json!({"expectedServerInstanceId":"synthetic","http":{"operation":"POST /api/v1/chats/stop","query":[],"body":{}}}), "CLI_OUTCOME_UNKNOWN"),
+            (RpcMethod::ControllerCliDescribe, Value::Null, "CLI_RESULT_TOO_LARGE"),
         ].into_iter().enumerate() {
             let id = format!("incoming-{index}");
             peer.receive(json!({
@@ -290,7 +292,7 @@ async fn parked_call_dispatch_deadlines_follow_reconciliation_outcomes() {
                 let deadline = Instant::now() + Duration::from_millis(75);
                 let reply = original.call(
                     "",
-                    "projects.inspect",
+                    RpcMethod::ProjectsInspect,
                     Opaque::from_value(json!({"projectPath": "/test-project"})),
                     RpcCallOptions {
                         timeout: RpcTimeout::Milliseconds(2000),
@@ -315,7 +317,6 @@ async fn parked_call_dispatch_deadlines_follow_reconciliation_outcomes() {
                 };
                 match scenario {
                     Replacement::PendingAfterDeadline | Replacement::NotReceivedAfterDeadline => {
-                        // The reply is processed after the deadline but before its timer runs.
                         std::thread::sleep(
                             deadline.saturating_duration_since(Instant::now())
                                 + Duration::from_millis(5),
@@ -347,13 +348,9 @@ async fn parked_call_dispatch_deadlines_follow_reconciliation_outcomes() {
                                 error.to_string(),
                                 "The executor did not reconnect in time."
                             );
-                            assert!(
-                                !wire
-                                    .sent
-                                    .borrow()
-                                    .iter()
-                                    .any(|frame| frame["method"] == "projects.inspect")
-                            );
+                            assert!(!wire.sent.borrow().iter().any(
+                                |frame| frame["method"] == RpcMethod::ProjectsInspect.as_str()
+                            ));
                         }
                     }
                     Replacement::PendingBeforeDeadline => {
@@ -397,7 +394,7 @@ fn pair() -> (Rc<ExecutorRpc>, Rc<ExecutorRpc>, Rc<Wire>) {
 fn call(rpc: &Rc<ExecutorRpc>, options: RpcCallOptions) -> impl Future<Output = RpcResult> + use<> {
     rpc.call(
         "",
-        "execution.runningSessions",
+        RpcMethod::ExecutionRunningSessions,
         Opaque::from_value(Value::Null),
         options,
     )
@@ -455,7 +452,7 @@ async fn queue_saturation_rejects_a_new_call_before_dispatch_without_retiring_th
             let start = || {
                 rpc.call(
                     "",
-                    "execution.start",
+                    RpcMethod::ExecutionStart,
                     Opaque::from_value(json!({"prompt":"p".repeat(850)})),
                     RpcCallOptions {
                         timeout: RpcTimeout::None,

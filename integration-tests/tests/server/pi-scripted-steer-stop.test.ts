@@ -218,7 +218,6 @@ async function waitForFile(path: string): Promise<void> {
   throw new Error(`Pi never created ${path}.`);
 }
 
-// Controller idle precedes native process exit; releasing earlier can deliver the queued steer.
 async function waitForModelRequestAbort(request: RecordedChatCompletionsRequest): Promise<void> {
   const deadline = Date.now() + LIVE_TURN_TIMEOUT_MS;
   while (Date.now() < deadline) {

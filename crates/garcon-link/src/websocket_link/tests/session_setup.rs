@@ -1,6 +1,3 @@
-//! Tests that the link reconnects after a session setup failure on either
-//! side.
-
 use std::{
     cell::{Cell, RefCell},
     io,

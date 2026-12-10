@@ -1,5 +1,3 @@
-//! The identity and lifecycle gates of a single queue-managed turn.
-
 use std::cell::{Cell, RefCell};
 
 use tokio::sync::watch;
@@ -49,7 +47,6 @@ impl QueueExecutionAttempt {
     }
 
     pub async fn wait_until_settled(&self) {
-        // INFALLIBLE: self holds the sender for the duration of the wait.
         self.settled
             .subscribe()
             .wait_for(|settled| *settled)

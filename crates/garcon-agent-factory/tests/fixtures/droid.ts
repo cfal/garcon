@@ -95,6 +95,7 @@ if (id === 'missing' || prompt === 'collision-rejected') {
     process.exit(0);
   });
 }
+if (prompt === 'byte-order-mark') process.stdout.write('\uFEFF');
 send({ type: 'system', subtype: 'init', session_id: id });
 if (prompt === 'discovery-drain') {
   const frame = { type: 'message', role: 'assistant', text: 'queued while discovery is held '.repeat(8192), timestamp };

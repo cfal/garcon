@@ -36,8 +36,6 @@ export interface ConversationPermissionServiceOptions {
 	executionSelectionForChat(chatId: string): ConversationExecutionSelection | null;
 }
 
-// Owns what happens after the user answers a permission prompt, including the plan-approval
-// choices that resume the turn with a different permission mode.
 export class ConversationPermissionService {
 	constructor(private readonly options: ConversationPermissionServiceOptions) {}
 
@@ -64,8 +62,6 @@ export class ConversationPermissionService {
 		);
 	}
 
-	// The prompt stays answerable until the server accepts the decision, so an answer the
-	// executor never received can be given again.
 	#sendDecision(
 		chatId: string,
 		permissionOccurrenceId: string,
@@ -135,7 +131,6 @@ export class ConversationPermissionService {
 		const permissionControl = deps.conversationUi
 			.pendingPermissionsFor(chatId)
 			.find((request) => request.permissionOccurrenceId === permissionOccurrenceId)?.control;
-		// A denial is a permission decision, so its prompt stays until the server accepts it.
 		if (choice !== 'deny') this.#forgetPendingPermission(chatId, permissionOccurrenceId);
 
 		const path = chat.projectPath;

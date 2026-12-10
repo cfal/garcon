@@ -1,23 +1,16 @@
-//! Tests for operation routes.
-//!
-//! The metadata-inheritance collision warning of a continuation is not tested:
-//! it is reachable only through accessors that return a different ID on each
-//! read, which a JSON value cannot express. With plain values the named lookup
-//! answers before the continuation binds.
-
 use std::rc::Rc;
 
-use crate::support::{RecordingLogger, publish_direct, recording_logger};
-use garcon_agent_opencode::agents::opencode::compaction_routing::{
+use crate::support::{RecordingLogger, lines, publish_direct, recording_logger};
+use garcon_agent_opencode::compaction_routing::{
     OpenCodeCompactionPartRouteInput, adopt_open_code_compaction_part_route,
 };
-use garcon_agent_opencode::agents::opencode::operation_routes::{
+use garcon_agent_opencode::operation_routes::{
     OpenCodeCompactionPartAdoption, OpenCodeOperationRoutes, Route,
 };
-use garcon_agent_opencode::agents::opencode::sse_events::{
+use garcon_agent_opencode::sse_events::{
     SseEvent, is_open_code_compaction_continuation_part, is_open_code_compaction_control_part,
 };
-use garcon_agent_opencode::agents::opencode::turn_events::{
+use garcon_agent_opencode::turn_events::{
     OpenCodeSession, OpenCodeTurnContext, SessionData, SessionStatus,
     create_open_code_turn_context, open_code_event_belongs_to_turn,
 };
@@ -129,8 +122,6 @@ fn assistant_event(
     )
 }
 
-// A part with the given fields over the defaults; `null` stands for the
-// `undefined` the original's spreads write over a default.
 fn part_event(event_id: &str, part: Value, overrides: &[(&str, Value)]) -> SseEvent {
     let mut part = part;
     let fields = part.as_object_mut().expect("a part object");
@@ -205,18 +196,14 @@ fn running_session(turn: OpenCodeTurnContext) -> OpenCodeSession {
     })
 }
 
-// Whether the lookup answered with exactly that route object.
 fn same(resolved: Option<Route>, route: &Route) -> bool {
     resolved.is_some_and(|resolved| Rc::ptr_eq(&resolved, route))
 }
 
 fn warnings(logger: &RecordingLogger) -> Vec<Value> {
-    logger
-        .lines
-        .borrow()
-        .iter()
+    lines(logger)
+        .into_iter()
         .filter(|line| line["level"] == "warn")
-        .cloned()
         .collect()
 }
 

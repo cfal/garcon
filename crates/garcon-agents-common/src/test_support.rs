@@ -9,10 +9,8 @@ use std::{
 
 #[cfg(unix)]
 mod owned_grandchild;
-mod recording_logger;
 #[cfg(unix)]
 pub use owned_grandchild::{GrandchildTerm, OwnedGrandchild};
-pub use recording_logger::{LogLevel, RecordingLogger};
 
 tokio::task_local! {
     static CLI_PROBES: RefCell<Vec<(OsString, bool)>>;
@@ -73,7 +71,6 @@ pub fn assert_timer_gap(label: &str, gap: Duration, machine_lateness: Duration, 
         !gap.is_zero(),
         "{label}: sampled no timer gap during the load"
     );
-    // An idle thread witnesses scheduler delays the event loop did not cause.
     let charged = gap.saturating_sub(machine_lateness.saturating_mul(2));
     eprintln!(
         "{label}: maximum timer gap {gap:?}; machine lateness {machine_lateness:?}; charged gap {charged:?}"

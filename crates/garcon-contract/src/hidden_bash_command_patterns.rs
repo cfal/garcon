@@ -1,16 +1,9 @@
-//! Hidden Bash command patterns and their limits, shared with
-//! `contract/hidden-bash-command-patterns.ts`.
-
 use std::collections::HashSet;
 
 use garcon_js::{trim, utf16};
 use serde::Serialize;
 use serde_json::Value;
 
-pub const HIDDEN_BASH_COMMAND_PATTERN_MODE_VALUES: [HiddenBashCommandPatternMode; 2] = [
-    HiddenBashCommandPatternMode::Regex,
-    HiddenBashCommandPatternMode::Glob,
-];
 pub const HIDDEN_BASH_COMMAND_PATTERN_MAX_COUNT: usize = 200;
 pub const HIDDEN_BASH_COMMAND_PATTERN_MAX_LENGTH: usize = 1_000;
 
@@ -55,7 +48,6 @@ pub fn validate_hidden_bash_command_pattern(
     if utf16::len(pattern) > HIDDEN_BASH_COMMAND_PATTERN_MAX_LENGTH {
         return TooLong;
     }
-    // Match Bun's UTF-16 parsing, but skip optimization for this syntax check.
     if mode == HiddenBashCommandPatternMode::Regex
         && regress::Regex::from_unicode(
             pattern.encode_utf16().map(u32::from),

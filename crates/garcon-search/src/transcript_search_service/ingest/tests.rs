@@ -2,16 +2,17 @@ use std::{future::poll_fn, rc::Rc, task::Poll};
 
 use tokio::task::LocalSet;
 
-use crate::transcript_search_service::tests::{Logs, directory, service};
+use crate::transcript_search_service::tests::{directory, service};
 
 use super::*;
+use garcon_test_doubles::RecordingLogger;
 
 #[tokio::test]
 async fn unavailable_indexer_does_not_drain_the_entire_backlog_in_one_poll() {
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let service = service(dir.path(), Rc::new(Logs::default()));
+            let service = service(dir.path(), Rc::new(RecordingLogger::default()));
             service.enable(&CancellationToken::new()).await.unwrap();
             service.indexer.retire();
 

@@ -2,8 +2,6 @@ use std::{collections::BTreeMap, ffi::OsString, io};
 
 use tokio::process::{Child, Command};
 
-/// Launches a bare program name. Supply the child environment through
-/// `environment`, not through `command`.
 pub(crate) fn spawn(
     command: &mut Command,
     environment: Option<&BTreeMap<OsString, OsString>>,
@@ -25,7 +23,6 @@ mod strict_exec {
 
     use super::*;
 
-    // The C strings own stable allocations, and the pointer list only reads them.
     struct CList {
         _strings: Vec<CString>,
         pointers: Vec<*const libc::c_char>,

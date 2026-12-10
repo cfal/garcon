@@ -1,7 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
-    error::Error,
     io,
     rc::Rc,
 };
@@ -12,9 +11,11 @@ use garcon_base::{
     keyed_lock::KeyedLock,
     log::{Logger, create_logger},
     persistence::Persistence,
+    private_file,
     reference_retention::{ReferenceLease, RetainReferences},
     stored_json::parse_stored_json,
 };
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_contract::{
     executors::effective_executor_id,
     garcon_schedule::scheduled_prompt_label,
@@ -25,8 +26,7 @@ use garcon_contract::{
 };
 use garcon_js::{
     clock::{Clock, InvalidTimeValue, SystemClock, parse_iso_timestamp, to_iso_string},
-    is_safe_integer,
-    json::{UnpairedSurrogateSources, as_number},
+    json::as_number,
     path::native,
 };
 use serde::Serialize;
@@ -36,8 +36,7 @@ use uuid::Uuid;
 
 use crate::revisioned_catalog::reordered_by_id;
 
-type BoxError = Box<dyn Error>;
-type Result<T> = std::result::Result<T, BoxError>;
+type Result<T> = StoreResult<T>;
 
 const FILE_NAME: &str = "scheduled-prompts.json";
 const FILE_VERSION: u64 = 4;
@@ -152,8 +151,8 @@ impl DiagnosticError for ScheduledPromptDomainError {
 
 fn normalize_revision(value: &Value) -> Option<u64> {
     as_number(value)
-        .filter(|&value| value >= 0.0 && is_safe_integer(value))
-        .map(|value| value as u64)
+        .and_then(JsSafeU64::from_f64)
+        .map(JsSafeU64::get)
 }
 
 fn with_legacy_preamble_choice(value: &Value) -> Value {
@@ -199,7 +198,7 @@ fn normalize_legacy_scheduled_prompt(value: &Value, version: u64) -> Option<Sche
     })
 }
 
-fn normalize_file(value: &Value, source: &str) -> Result<NormalizedScheduledPromptsFile> {
+fn normalize_file(value: &Value) -> Result<NormalizedScheduledPromptsFile> {
     let Some(raw) = value.as_object() else {
         return Ok(NormalizedScheduledPromptsFile {
             invalid_container_shape: true,
@@ -217,34 +216,18 @@ fn normalize_file(value: &Value, source: &str) -> Result<NormalizedScheduledProm
     };
     let revision = raw.get("revision").and_then(normalize_revision);
     let entries = raw.get("prompts").and_then(Value::as_array);
-    let tokens = entries
-        .is_some_and(|entries| {
-            entries.iter().any(|entry| {
-                entry["prompt"]
-                    .as_str()
-                    .is_some_and(|text| text.contains('\u{fffd}'))
-            })
-        })
-        .then(|| UnpairedSurrogateSources::new(source))
-        .transpose()?;
     let mut seen = HashSet::new();
     let mut prompts = Vec::new();
     let mut ignored_prompt_count = 0;
-    for (index, entry) in entries.into_iter().flatten().enumerate() {
+    for entry in entries.into_iter().flatten() {
         let prompt = match source_version {
             1 | 2 => normalize_legacy_scheduled_prompt(entry, source_version),
             3 => normalize_scheduled_prompt(&with_legacy_preamble_choice(entry)),
             _ => normalize_scheduled_prompt(entry),
         };
-        if let Some(mut prompt) = prompt
+        if let Some(prompt) = prompt
             && seen.insert(prompt.id.clone())
         {
-            prompt.raw_prompt = tokens
-                .as_ref()
-                .and_then(|tokens| {
-                    tokens.get(value, |tree| tree.get("prompts")?.get(index)?.get("prompt"))
-                })
-                .map(str::to_owned);
             prompts.push(prompt);
         } else {
             ignored_prompt_count += 1;
@@ -273,7 +256,7 @@ async fn read_file(file_path: &str) -> Result<(NormalizedScheduledPromptsFile, O
     };
     let text = String::from_utf8_lossy(&source);
     let value = parse_stored_json(&text, &native::basename(file_path))?;
-    Ok((normalize_file(&value, &text)?, Some(source)))
+    Ok((normalize_file(&value)?, Some(source)))
 }
 
 async fn find_existing_backup(
@@ -334,11 +317,11 @@ async fn backup_file(
         "{file_path}.v{version}-backup-{timestamp}-{}",
         &uuid.simple().to_string()[..8]
     );
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    options.mode(0o600);
-    let mut candidate = options.open(&path).await?;
+    let mut candidate = private_file::async_file_options()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .await?;
     let written = async {
         candidate.write_all(source).await?;
         candidate.flush().await?;
@@ -379,6 +362,7 @@ pub struct ScheduledPromptStoreOptions {
     pub retain_provider_references: Option<RetainReferences>,
 }
 
+use crate::error::{StoreError, StoreResult};
 pub use garcon_base::json_file_store::AtomicWriteFailure as ScheduledPromptWriteError;
 
 #[async_trait::async_trait(?Send)]
@@ -744,6 +728,7 @@ impl ScheduledPromptStore {
             .as_ref()
             .map(|retain| retain(next, previous))
             .transpose()
+            .map_err(StoreError::from)
     }
 
     pub fn retain_providers(
@@ -756,6 +741,7 @@ impl ScheduledPromptStore {
             .as_ref()
             .map(|retain| retain(next, previous))
             .transpose()
+            .map_err(StoreError::from)
     }
 
     async fn publish(

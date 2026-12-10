@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::future::{Future, pending};
 use std::sync::{Arc, Mutex as RegistryMutex, MutexGuard, PoisonError};
 
+use crate::errors::{DiagnosticError, ErrorMetadata};
 use tokio::sync::{Mutex, OwnedMutexGuard};
 use tokio_util::sync::CancellationToken;
 
@@ -77,7 +78,6 @@ impl KeyedLock {
         Ok(work().await)
     }
 
-    /// Returns the signal owner's original reason rather than a default AbortError.
     pub async fn run_exclusive_with_abort_reason<T, F, Fut, E>(
         &self,
         key: &str,
@@ -158,6 +158,12 @@ struct Entries<'a>(Vec<(OwnedMutexGuard<()>, Entry<'a>)>);
 impl Drop for Entries<'_> {
     fn drop(&mut self) {
         while self.0.pop().is_some() {}
+    }
+}
+
+impl DiagnosticError for LockAborted {
+    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+        ErrorMetadata::named(Self::NAME)
     }
 }
 
@@ -310,8 +316,6 @@ mod tests {
                 )
             });
             registered.recv_timeout(WAIT).unwrap();
-            // The set waits on a before it can take b. An intersecting set can
-            // finish on another thread while a is still held here.
             scope
                 .spawn(|| {
                     let runtime = Builder::new_current_thread().enable_time().build().unwrap();

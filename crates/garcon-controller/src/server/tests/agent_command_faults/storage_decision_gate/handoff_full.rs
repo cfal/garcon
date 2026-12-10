@@ -186,7 +186,6 @@ async fn continuation_refuses_an_unsettled_startup_delete_before_command_accepta
                 body["errorCode"], "OWNERSHIP_TRANSFER_PENDING",
                 "{status}: {body}"
             );
-            // Unit 9 supplies managed seeding; this pins acceptance independently of that step.
             assert!(
                 controller
                     .chats()
@@ -274,7 +273,7 @@ async fn prove_handoff_full(disconnect: bool) {
                 gate.store.last_run_outcome(CHAT, &view).await.unwrap_err().to_string(),
                 "Ledger activity read was retired",
             );
-            release_reader.send(()).unwrap();
+            release_reader.release();
             assert!(timeout(WAIT, reader).await.unwrap().unwrap().is_err());
 
             tokio::select! {

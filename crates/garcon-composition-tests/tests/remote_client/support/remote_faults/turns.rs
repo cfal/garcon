@@ -1,5 +1,3 @@
-//! Controller launch fixture with the production registry, ledger and turn runner.
-
 use std::{path::Path, rc::Rc};
 
 use async_trait::async_trait;
@@ -65,7 +63,6 @@ pub const CHAT: &str = "1783725900000000";
 pub fn start_options() -> StartSessionOptions {
     StartSessionOptions {
         on_context_preparation: None,
-        raw_command: None,
         images: None,
         model: None,
         permission_mode: None,
@@ -276,7 +273,6 @@ impl Turns {
         self.store.current_rows(self.key.chat_id()).unwrap()
     }
 
-    /// Ends the active run in the ledger as an accepted Stop does.
     pub fn interrupt(&self) {
         assert!(self.ledger.interrupt_run(CHAT).unwrap().is_some());
     }

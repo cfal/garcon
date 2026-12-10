@@ -131,8 +131,6 @@ impl ScheduledPromptValidation for Validation {
         &self,
         _: &NewChatScheduledPromptTarget,
     ) -> ExecutorResult<()> {
-        // The controller's directory decides which efforts exist; here the switch
-        // stands for an effort that catalog does not offer.
         if self.reject_effort.get() {
             return Err(DomainError::new(
                 ErrorCode::VALIDATION_FAILED,
@@ -524,36 +522,6 @@ async fn pins_literal_selections_through_creation_editing_and_store_restart() {
 }
 
 #[tokio::test]
-async fn scheduler_create_and_edit_preserve_and_clear_surrogate_metadata() {
-    let f = Fixture::new().await;
-    let mut raw = definition(FIRST);
-    raw["prompt"] = json!("  Shell source \u{fffd}  ");
-    let created = f
-        .scheduler
-        .create_with_raw_prompt(0, &raw, Some(r#""  Shell source \uD801  ""#.into()))
-        .await
-        .unwrap();
-    let id = created.scheduled_prompt.id;
-    assert_eq!(
-        f.store.get(&id).unwrap().raw_prompt.as_deref(),
-        Some(r#""Shell source \ud801""#)
-    );
-    f.scheduler
-        .update_with_raw_prompt(&id, 1, &raw, Some(r#""  Shell source \udc01  ""#.into()))
-        .await
-        .unwrap();
-    assert_eq!(
-        f.store.get(&id).unwrap().raw_prompt.as_deref(),
-        Some(r#""Shell source \udc01""#)
-    );
-    f.scheduler
-        .update_with_raw_prompt(&id, 2, &raw, None)
-        .await
-        .unwrap();
-    assert!(f.store.get(&id).unwrap().raw_prompt.is_none());
-}
-
-#[tokio::test]
 async fn claims_and_registers_the_next_occurrence_before_dispatch() {
     tokio::time::timeout(Duration::from_secs(10), async {
         for interval in [1, 5, 60, 90] {
@@ -903,7 +871,6 @@ async fn drain_awaits_a_callback_left_running_by_a_stopped_timer() {
                 f.dispatcher.hold.set(true);
                 let created = f.scheduler.create(0, &definition(FIRST)).await.unwrap();
                 f.time(FIRST);
-                // The timer task is not what the scheduler tracks; the callback it runs is.
                 let callback = f.cron.at(FIRST).callback.clone();
                 let firing = tokio::task::spawn_local(async move { callback().await });
                 f.dispatcher.entered.notified().await;
@@ -946,7 +913,6 @@ async fn rechecks_time_and_agent_after_create_and_update_finish_project_inspecti
                 .await
                 .unwrap()
                 .scheduled_prompt;
-            // The project inspection is in flight when the clock or the catalog changes.
             f.inspector.hold.set(true);
             let saving = async {
                 let definition = new_chat_definition(FIRST);
@@ -1069,10 +1035,11 @@ async fn does_not_dispatch_a_registered_occurrence_after_an_uncertain_schedule_m
     let occurrence = f.cron.at(FIRST);
 
     writer.0.set(Some(WriteFault::AfterRename));
-    let error = store
+    let error: Box<dyn std::error::Error> = store
         .remove(&created.scheduled_prompt.id, store.revision())
         .await
-        .unwrap_err();
+        .unwrap_err()
+        .into();
     assert!(
         error
             .downcast_ref::<ScheduledPromptWriteError>()
@@ -1098,7 +1065,6 @@ async fn reports_uncertain_creation_with_its_schedule_id_after_a_renamed_write_o
         if renamed_write {
             writer.0.set(Some(WriteFault::AfterRename));
         } else {
-            // Registration fails, and the rollback write fails with it.
             f.cron.fail.set(true);
             writer.0.set(Some(WriteFault::BeforeRenameAfter(1)));
         }

@@ -234,7 +234,6 @@ describe("CodeMirror theme contrast", () => {
         : {},
     );
     if (selectionMode === "native") {
-      // Activates CodeMirror's iOS path independently of the host browser engine.
       await context.addInitScript(() => {
         Object.defineProperty(navigator, "vendor", {
           get: () => "Apple Computer, Inc.",

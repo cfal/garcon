@@ -1,8 +1,3 @@
-// Black-box coverage for `/handoff`, which continues a chat under the same agent
-// in a NEW chat rather than switching owner in place. The unit tests exercise the
-// command against a fake CommandSupport; this asserts the HTTP contract, the
-// persisted registry, and that the continuation actually receives the archived
-// history as its carried context.
 import { describe, expect, test } from 'bun:test';
 import type { ChatLineage } from '../../../contract/chat-parentage.js';
 import type { ForkRunCommandResponse } from '../../../contract/chat-command-contracts.js';
@@ -80,7 +75,6 @@ describe('self handoff', () => {
         },
       );
 
-      // The response names the continuation, which is what the client navigates to.
       expect(response.chat.id).toBe(targetChatId);
       expect(response.chat.title).toBe('the original request (1)');
       expect(response.chat.lineage).toEqual({
@@ -107,10 +101,8 @@ describe('self handoff', () => {
       expect(target).toBeDefined();
       expect(target?.lineage).toEqual(response.chat.lineage);
       expect(target?.title).toBe('the original request (1)');
-      // Same agent and model; a fresh chat, not a switch in place.
       expect(target?.agentId).toBe(source?.agentId);
       expect(target?.agentOwnershipEpoch).not.toBe(source?.agentOwnershipEpoch);
-      // The source keeps its own session and history.
       expect(source?.agentId).toBe(agent.agentId);
 
       const sourceHistory = await client.getMessages(sourceChatId);
@@ -191,7 +183,6 @@ describe('self handoff', () => {
           .toBe('agent-run-finished');
       }
 
-      // Targeting an existing unrelated chat must not submit the prompt into it.
       expect(await rejectionOf(client.post('/api/v1/chats/handoff-run', {
         clientRequestId: crypto.randomUUID(),
         clientMessageId: crypto.randomUUID(),

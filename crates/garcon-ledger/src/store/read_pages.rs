@@ -2,7 +2,7 @@ use std::future::{Future, ready};
 
 use futures::{Stream, TryStreamExt, stream::try_unfold};
 use garcon_base::{errors::error_metadata, event_loop::yield_to_event_loop};
-use garcon_js::is_safe_integer;
+use garcon_contract::js_safe_u64::JsSafeU64;
 use rusqlite::{Connection, params};
 
 use crate::{
@@ -50,8 +50,6 @@ impl TranscriptLedgerStore {
         Ok(observation)
     }
 
-    /// Independent-connection tests need to see commits made by another store,
-    /// without clipping the read to this connection's cached head.
     #[cfg(feature = "test-support")]
     pub fn rows_after(
         &self,
@@ -75,8 +73,6 @@ impl TranscriptLedgerStore {
         })
     }
 
-    /// Decodes the captured tail in bounded pages and validates that it still
-    /// describes the live ledger before returning to the caller's decision.
     pub async fn scan_rows_after(
         &self,
         chat_id: &str,
@@ -182,8 +178,6 @@ impl TranscriptLedgerStore {
         self.replay_page(chat_id, view_id, after, through, limit, None)
     }
 
-    /// Caps stored payload bytes as well as rows, admitting one oversized row
-    /// so callers can advance the ordinal cursor.
     pub fn replay_rows_bounded(
         &self,
         chat_id: &str,
@@ -206,7 +200,7 @@ impl TranscriptLedgerStore {
         payload_bytes: Option<usize>,
     ) -> LedgerResult<Vec<LedgerRow>> {
         validate_replay_cursor(after)?;
-        if !is_safe_integer(through as f64) || through < after {
+        if JsSafeU64::new(through).is_none() || through < after {
             return Err(type_error(
                 "Transcript replay watermark must not precede its cursor",
             ));
@@ -241,7 +235,6 @@ impl TranscriptLedgerStore {
         Ok(rows)
     }
 
-    /// Rows `replay_rows` has returned, so a test can bound what a consumer read.
     #[cfg(feature = "test-support")]
     pub fn replayed_rows(&self) -> u64 {
         self.replayed_rows.get()
@@ -352,10 +345,10 @@ impl TranscriptLedgerStore {
                 yield_to_event_loop().await;
                 previous
             } else {
-                if !is_safe_integer(watermark.ordinal as f64) {
+                if JsSafeU64::new(watermark.ordinal).is_none() {
                     return Err(type_error("Transcript watermark ordinal is invalid"));
                 }
-                if from == 0 || !is_safe_integer(from as f64) {
+                if from == 0 || JsSafeU64::new(from).is_none() {
                     return Err(type_error("Transcript starting ordinal is invalid"));
                 }
                 from - 1
@@ -365,7 +358,6 @@ impl TranscriptLedgerStore {
                 assert_current(entry, &watermark.view_id)?;
                 read_page(&entry.db, &watermark.view_id, after, watermark.ordinal)
             })?;
-            // A page can be non-exhausted only after gathering at least one row.
             let next = page.rows.last().map_or(after, ordinal);
             Ok(Some((page.rows, Some((next, page.exhausted)))))
         })
@@ -373,7 +365,7 @@ impl TranscriptLedgerStore {
 }
 
 fn validate_replay_cursor(after: u64) -> LedgerResult<()> {
-    if !is_safe_integer(after as f64) {
+    if JsSafeU64::new(after).is_none() {
         return Err(type_error(
             "Transcript replay cursor must be a non-negative integer",
         ));

@@ -159,7 +159,6 @@
 		void requestFooterAction();
 	}
 
-	// Tracks browser-owned viewport metrics that Svelte cannot derive.
 	$effect(() => {
 		const unbind = virtualWindow.bindViewport();
 		const unobserve = virtualWindow.observeViewport();
@@ -211,7 +210,6 @@
 		};
 	});
 
-	// Re-observes after external page or revalidation work so geometry is measured again.
 	$effect(() => {
 		if (resultsBusy) {
 			paginationWasBusy = true;

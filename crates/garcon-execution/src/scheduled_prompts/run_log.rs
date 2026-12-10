@@ -1,5 +1,3 @@
-//! The run log of scheduled prompts.
-
 use std::{cell::RefCell, collections::VecDeque};
 
 use garcon_contract::scheduled_prompts::{

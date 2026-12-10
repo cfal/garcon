@@ -1,5 +1,3 @@
-// Chat session API for listing, starting, messaging, and managing chats.
-
 import {
 	ApiError,
 	ApiMutationOutcomeUnknownError,
@@ -171,7 +169,6 @@ export type { ChatDetailsResponse } from '$shared/chat-details';
 
 export type ListChatsResponse = ChatListResponse;
 
-/** Lists all chat sessions. */
 export async function listChats(options?: ApiFetchOptions): Promise<ListChatsResponse> {
 	return parseChatListResponse(await apiGet<unknown>('/api/v1/chats', options));
 }
@@ -184,7 +181,6 @@ export async function setLastSelectedChat(
 	return apiPut<SetLastSelectedChatResponse>('/api/v1/chats/last-selected', body, options);
 }
 
-/** Starts a new chat session. */
 export async function startChat(
 	params: StartChatParams,
 	options?: ApiFetchOptions,
@@ -434,9 +430,6 @@ export async function getChatMessages(
 	return parseChatHistoryResponse(params, response);
 }
 
-// Resolves one search result to a browser ordinal under its composite content
-// epoch. A stale result rejects with SEARCH_RESULT_STALE instead of scrolling
-// to a possibly reused ordinal.
 export async function navigateToSearchResult(
 	request: ChatSearchNavigateRequest,
 	options?: ApiFetchOptions,
@@ -484,17 +477,14 @@ export interface DeleteChatResponse {
 	success: boolean;
 }
 
-/** Deletes a chat session. */
 export async function deleteChat(chatId: string, options?: ApiFetchOptions): Promise<DeleteChatResponse> {
 	return apiDelete<DeleteChatResponse>('/api/v1/chats', { chatId }, options);
 }
 
-/** Fetches detailed chat metadata for sidebar details dialog. */
 export async function getChatDetails(chatId: string, options?: ApiFetchOptions): Promise<ChatDetailsResponse> {
 	return apiGet<ChatDetailsResponse>(`/api/v1/chats/details?chatId=${encodeURIComponent(chatId)}`, options);
 }
 
-/** Toggles the pinned state of a chat session. */
 export async function togglePinned(
 	chatId: string,
 	options?: ApiFetchOptions,
@@ -502,7 +492,6 @@ export async function togglePinned(
 	return apiPost('/api/v1/chats/pin', { chatId }, options);
 }
 
-/** Sets the archived state without reversing a concurrent restore. */
 export async function setChatArchived(
 	request: SetChatArchivedRequest,
 	options?: ApiFetchOptions,
@@ -515,7 +504,6 @@ export async function setChatArchived(
 	return parsed;
 }
 
-/** Marks chats as read in a single batched request. */
 export async function markChatsReadBatch(
 	entries: MarkChatsReadEntry[],
 	options?: ApiFetchOptions,
@@ -555,19 +543,14 @@ export interface ForkChatParams {
 	chatId: string;
 	upToOrdinal?: number;
 	transcriptViewId?: string;
-	// Set only after the user confirms a handoff fork, so an unconfirmed request still
-	// surfaces the refusal the confirmation is asked about.
 	allowHandoffFork?: boolean;
-	// A repeat under the same ID returns the fork the server already completed.
 	clientRequestId: string;
 }
 
-/** Forks (clones) an existing chat session into a new chat. */
 export async function forkChat(params: ForkChatParams, options?: ApiFetchOptions): Promise<ForkChatResponse> {
 	return apiPost<ForkChatResponse>('/api/v1/chats/fork', params, withDefaultTimeout(options, null));
 }
 
-/** Persists a chat placement within its server-resolved section. */
 export async function reorderChat(request: ReorderChatRequest, options?: ApiFetchOptions): Promise<ReorderChatResponse> {
 	const response = await apiPost<unknown>('/api/v1/chats/reorder', request, options);
 	const parsed = parseReorderChatResponse(response);

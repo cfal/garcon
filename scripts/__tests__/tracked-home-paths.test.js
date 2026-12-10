@@ -3,21 +3,14 @@ import { resolve } from 'node:path';
 
 const root = resolve(import.meta.dir, '../..');
 
-// Account names that fixtures and examples use when they need a home directory.
 const SYNTHETIC_ACCOUNTS = new Set([
   'demo', 'garcon', 'me', 'private', 'project', 'someone', 'synthetic', 'test', 'u', 'user', 'you',
-  // scripts/__tests__/cloudflare-tunnel.test.js quotes a Windows profile folder.
   "José's folder",
 ]);
 
-// A home directory starts a path: not a home-like segment inside a longer one such as
-// /fixture/home/.garcon, {{fixture1}}/home/tmp or ~/home/a, nor the rest of a drive path.
 const START = String.raw`(?<![\w.~}$-])(?<!(?:^|\W)[A-Za-z]:)`;
-// A name that ends the path may not contain a dot, so file names such as C:\Users\file.txt and
-// template suffixes such as /home/garcon${suffix} are not names.
 const BARE_NAME = String.raw`([^/\\\s"'\`<>|:*?.$,;()[\]{}]+)(?=$|[\s"\`,;:)\]}>]|'(?!\w))`;
 const UNIX_HOME = new RegExp(String.raw`${START}\/(?:home|Users)\/(?:([^/\\\s"'\`<>|:*?]+)(?=\/)|${BARE_NAME})`, 'g');
-// A Windows name may contain spaces and apostrophes when the separator after Users follows it.
 const WINDOWS_HOME = new RegExp(
   String.raw`${START}[a-z]:(\\\\|\\|\/)users\1(?:([^\\/"\`<>|:*?\r\n]+)(?=\1)|${BARE_NAME})`, 'gi',
 );
@@ -31,7 +24,6 @@ function homeDirectoryAccounts(text) {
     .map(({ name }) => name);
 }
 
-// Builds a Windows path at run time, so the test's own source names no home directory.
 const windowsPath = (separator, ...parts) => parts.join(separator);
 
 test('recognises home directories by their account name', () => {
@@ -55,12 +47,10 @@ test('recognises bare, lowercase, tilde and spaced home directories', () => {
   const spaced = windowsPath('\\', 'C:', 'Users', 'Demo Person', 'x');
   const apostrophe = windowsPath('\\\\', 'C:', 'Users', "O'Brien", 'y');
   expect(homeDirectoryAccounts(`${spaced} "${apostrophe}"`)).toEqual(['Demo Person', "O'Brien"]);
-  // A name with spaces ends at the separator its path uses, not at a later path on the line.
   expect(homeDirectoryAccounts(`${windowsPath('\\', 'C:', 'Users', 'file.txt and later')} /tmp/x`)).toEqual([]);
 });
 
 test('tracked files name only synthetic home directories', () => {
-  // git grep reads tracked files only, never ignored or untracked ones.
   const grep = Bun.spawnSync(
     ['git', 'grep', '-I', '-i', '-z', '-n', '-E', '-e', String.raw`/home/|/users/|users\\|~[a-z_]`],
     { cwd: root },

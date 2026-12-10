@@ -1,5 +1,3 @@
-//! The local board and tag error shared by their store and mutation service.
-
 use std::error::Error;
 
 use garcon_contract::chat_boards::ChatBoardCatalog;

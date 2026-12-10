@@ -1,5 +1,3 @@
-//! Controller-side executor management and authenticated remote runtime adapters.
-
 pub mod directory;
 pub mod executor_manager;
 pub mod executor_manager_ports;

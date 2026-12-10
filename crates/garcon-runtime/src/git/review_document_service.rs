@@ -1,5 +1,3 @@
-//! Review document operations: file bodies and prefetches.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -50,8 +48,6 @@ pub mod testing {
 
     pub(in crate::git) type Hook = Rc<dyn Fn(PrefetchPhase) -> LocalBoxFuture<'static, ()>>;
 
-    // Compatibility for the external remote-client harness, which installs its hook
-    // after starting the worker. Crate tests inject hooks on the operations instance.
     #[cfg(all(feature = "test-support", not(test)))]
     thread_local! {
         static HOOK: super::RefCell<Option<Hook>> = const { super::RefCell::new(None) };
@@ -73,7 +69,6 @@ pub mod testing {
 }
 
 fn encoded_member_bytes(path: &str, value: &impl Serialize) -> serde_json::Result<usize> {
-    // The encoded key and value exclude braces and reserve a colon and a comma.
     Ok(serde_json::to_vec(path)?.len() + serde_json::to_vec(value)?.len() + 2)
 }
 
@@ -146,7 +141,6 @@ impl GitReviewDocumentOperations {
         options: &GitReviewDocumentFileBodiesOptions,
         context: &GitReviewDiffBatchContext<'_>,
     ) -> ExecutorResult<Response> {
-        // The FIFO lock only serializes prefetches. The future stays in the caller's Git operation scope.
         let _prefetch = if options.purpose == GitReviewBodyPurpose::Prefetch {
             #[cfg(any(test, feature = "test-support"))]
             self.prefetch_phase(testing::PrefetchPhase::Queued).await;
@@ -365,7 +359,10 @@ fn encode_response(
         let mut metrics = metrics.borrow_mut();
         metrics.file_count = Some(Number(files.len() as f64));
         metrics.row_count = Some(Number(
-            files.values().map(|body| body.rendered_row_count.0).sum(),
+            files
+                .values()
+                .map(|body| body.rendered_row_count.as_f64())
+                .sum(),
         ));
     }
     Ok(Response::Ready {

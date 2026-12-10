@@ -1,5 +1,3 @@
-//! Tests the composition of the OpenCode integration.
-
 use std::{cell::Cell, error::Error, time::Duration};
 
 use futures::FutureExt;
@@ -8,12 +6,12 @@ use serde_json::{Map, Value};
 use tokio::{sync::oneshot, task::spawn_local};
 
 use super::*;
-use crate::agents::opencode::{
+use crate::errors::shared_error;
+use crate::{
     instance_lifecycle::{OpenCodeInstance, OpenCodeServer},
     sdk_client::{OpenCodeClient, OpenCodeEnvelopes, OpenCodeRequest},
     sdk_result::OpenCodeSdkResult,
 };
-use crate::errors::shared_error;
 
 #[derive(Default)]
 struct Environment(Cell<usize>);
@@ -155,7 +153,7 @@ async fn cancels_native_history_lease_acquisition_without_cancelling_shared_star
             let chat = chat(settings);
             let reading = spawn_local({
                 let caller = caller.clone();
-                async move { evidence.load_evidence(&chat, caller, false).await }
+                async move { evidence.load_evidence(&chat, caller).await }
             });
             let startup_signal = starting.await.unwrap();
             let reason = shared_error("Error", "fork admission cancelled");

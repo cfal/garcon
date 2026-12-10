@@ -1,6 +1,3 @@
-//! Agent settings envelopes and their normalization, shared with
-//! `contract/agent-settings.ts`.
-
 use std::borrow::Cow;
 
 use garcon_js::json::{Opaque, as_number};
@@ -53,7 +50,6 @@ pub fn with_agent_setting<'a>(
     }
     let mut entries = envelope.values.as_object().cloned().unwrap_or_default();
     entries.insert(descriptor.key.clone(), value.as_value().clone());
-    // Opaque normalizes JavaScript's integer-index order after insertion.
     Cow::Owned(AgentSettingsEnvelope {
         owner_id: envelope.owner_id.clone(),
         schema_version: envelope.schema_version,

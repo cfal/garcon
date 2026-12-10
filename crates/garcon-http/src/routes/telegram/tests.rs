@@ -34,8 +34,6 @@ use crate::{
 const TOKEN: &str = "/api/v1/app/telegram/token";
 const TEST: &str = "/api/v1/app/telegram/test";
 const RESOLVE: &str = "/api/v1/app/telegram/recipient/resolve";
-// Identifies the settings source's snapshot, which the routes return without
-// building settings themselves.
 const MARKER_VERSION: u64 = 424_242;
 
 #[derive(Deserialize)]
@@ -95,7 +93,6 @@ struct Case {
 }
 
 impl Golden {
-    // Only selected HTTP steps and their generated traps have responses to decode here.
     fn http_response(&self, name: &str) -> Expected {
         let case = self
             .cases
@@ -119,8 +116,6 @@ struct GoldenBody {
     value: Option<Value>,
 }
 
-// The notifier as far as these routes observe it: a token, the identities it
-// answers for, the link resolutions it returns, and the messages it sends.
 struct Delivery {
     token: RefCell<String>,
     identities: BTreeMap<String, (f64, &'static str, &'static str)>,
@@ -267,9 +262,6 @@ async fn fixture(config: &Path, workspace: &Path, delivery: Delivery) -> Fixture
     }
 }
 
-// How a recorded request reaches the route. The recorder's traps replace a
-// step's JSON with an unterminated body or with an object holding non-ASCII
-// text and a NUL, and send both after the scenario's own steps.
 #[derive(Clone, Copy)]
 enum Sent<'a> {
     None,
@@ -314,7 +306,6 @@ async fn call(routes: &RouteMap<Route>, method: &str, path: &str, sent: Sent<'_>
     (status, garcon_js::json::from_slice(bytes.as_ref()).unwrap())
 }
 
-// The link code is random: the recording keeps its shape.
 fn is_recorded_link(actual: &Value, recorded: &str) -> bool {
     actual.as_str().is_some_and(|url| {
         recorded.ends_with("[..hex:32]")
@@ -326,8 +317,6 @@ fn is_recorded_link(actual: &Value, recorded: &str) -> bool {
     })
 }
 
-// Compares a reply with its recording. The snapshot is the settings routes'
-// contract; here it only has to be the source's answer, in the same position.
 fn assert_recorded(name: &str, recorded: &Expected, status: u16, mut actual: Value) {
     assert_eq!(status, recorded.status, "{name}");
     let Some(mut expected) = recorded.body.value.clone() else {
@@ -350,8 +339,6 @@ fn assert_recorded(name: &str, recorded: &Expected, status: u16, mut actual: Val
     assert_eq!(actual, expected, "{name}");
 }
 
-// Replays every Telegram request of a recorded scenario, with the body
-// variants of the recorder, against the recorded answers.
 async fn replay(name: &str, scenario: &str, golden: &str, answers: usize) {
     let scenario: Scenario = garcon_js::json::from_str(scenario).unwrap();
     let golden: Golden = garcon_js::json::from_str(golden).unwrap();
@@ -377,7 +364,6 @@ async fn replay(name: &str, scenario: &str, golden: &str, answers: usize) {
     for &(name, http) in &telegram {
         let (method, path) = (http.method.as_str(), http.path.as_str());
         let recorded = golden.http_response(name);
-        // A method the route does not serve is the router's answer.
         let mounted = fixture.routes.get(path).is_some_and(|methods| {
             methods.contains_key(&Method::from_bytes(method.as_bytes()).unwrap())
         });
@@ -659,7 +645,6 @@ async fn a_request_that_shutdown_has_ended_neither_reads_telegram_nor_persists()
             .await;
             assert_eq!(status, 200);
 
-            // A link is pending, so a resolve would read Telegram and then persist.
             fixture.requests.close();
             fixture.requests.cancel();
             let empty = Value::Object(Default::default());
@@ -727,7 +712,6 @@ fn a_persist_panic_answers_the_unhandled_route_error_and_logs_once() {
         };
         let empty = Value::Object(Default::default());
 
-        // The pending link makes the resolve read Telegram and then persist.
         fixture.delivery.links.borrow_mut().push(unmatched());
         let armed = test_fault::arm_once("http.telegram.persist");
         assert_eq!(

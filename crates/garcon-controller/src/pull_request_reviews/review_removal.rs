@@ -11,7 +11,7 @@ pub async fn prepare_review_removal(
     let slot = match db.reserve_removal().await {
         Ok(slot) => slot?,
         Err(error) => {
-            warn(error.as_ref());
+            warn(error);
             return None;
         }
     };
@@ -21,15 +21,15 @@ pub async fn prepare_review_removal(
             Ok(reply) => {
                 settlements.spawn_local(async move {
                     if let Err(error) = reply.await {
-                        warn(error.as_ref());
+                        warn(error);
                     }
                 });
             }
-            Err(error) => warn(error.as_ref()),
+            Err(error) => warn(error),
         }
     }))
 }
 
-fn warn(error: &dyn std::error::Error) {
+fn warn(error: impl std::fmt::Display) {
     create_logger("pull-request-reviews").warn(&format!("Review chat removal failed: {error}"));
 }

@@ -107,7 +107,8 @@ impl Fixture {
             .unwrap()
             .read(move |_| {
                 entered.send(()).unwrap();
-                held.recv_timeout(WAIT)?;
+                held.recv_timeout(WAIT)
+                    .map_err(Box::<dyn std::error::Error>::from)?;
                 Ok(())
             })
             .unwrap();

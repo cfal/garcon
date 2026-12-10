@@ -24,7 +24,6 @@ function customProvider(
 	};
 }
 
-// Ambiguous legacy sk- keys require manual provider selection.
 export function detectApiKeyProvider(input: string): ApiProviderTemplate | null {
 	const key = input.trim();
 	if (!/^[A-Za-z0-9_-]+$/.test(key) || key.length <= 16) return null;

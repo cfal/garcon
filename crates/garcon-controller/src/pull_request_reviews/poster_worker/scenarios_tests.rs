@@ -1,6 +1,3 @@
-//! Scenario tests for posting reviews: claims, executor preflight, unknown
-//! outcomes, and actor changes.
-
 use std::{rc::Rc, time::Duration};
 
 use garcon_base::tracked_tasks::TrackedTasks;
@@ -167,7 +164,9 @@ impl Fixture {
 
     async fn write<T: Send + 'static>(
         &self,
-        write: impl FnOnce(&PullRequestReviewStore) -> ExecutorResult<T> + Send + 'static,
+        write: impl FnOnce(&PullRequestReviewStore) -> garcon_stores::error::StoreResult<T>
+        + Send
+        + 'static,
     ) -> T {
         self.store
             .db()
@@ -226,7 +225,7 @@ fn authority() -> PostAuthority {
 
 async fn read<T: Send + 'static>(
     storage: &ReviewStorage,
-    read: impl FnOnce(&PullRequestReviewStore) -> ExecutorResult<T> + Send + 'static,
+    read: impl FnOnce(&PullRequestReviewStore) -> garcon_stores::error::StoreResult<T> + Send + 'static,
 ) -> T {
     storage
         .db()

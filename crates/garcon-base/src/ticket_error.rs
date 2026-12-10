@@ -1,5 +1,3 @@
-//! HTTP and retry policies for ticket domain errors.
-
 use std::{error::Error, fmt, ops::Deref};
 
 use garcon_contract::{
@@ -9,6 +7,7 @@ use garcon_contract::{
 };
 
 use crate::domain_error::DomainError;
+use crate::errors::{DiagnosticError, ErrorMetadata};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct TicketErrorPolicy {
@@ -38,7 +37,6 @@ pub fn ticket_error_policy(code: TicketErrorCode) -> TicketErrorPolicy {
         ErrorCode::TICKET_PROJECT_UNAVAILABLE => (503, true),
         ErrorCode::TICKET_STORAGE_UNAVAILABLE => (503, false),
         ErrorCode::TICKET_INTERNAL_ERROR => (500, false),
-        // INFALLIBLE: covers every registered ErrorCode with the TICKET_ prefix.
         _ => unreachable!("registered ticket code has no error policy"),
     };
     TicketErrorPolicy { status, retryable }
@@ -88,7 +86,6 @@ impl Error for TicketDomainError {}
 
 impl From<TicketValidationError> for TicketDomainError {
     fn from(error: TicketValidationError) -> Self {
-        // INFALLIBLE: TICKET_VALIDATION_FAILED is a registered ticket code.
         let code = TicketErrorCode::try_from(ErrorCode::TICKET_VALIDATION_FAILED)
             .expect("ticket validation code");
         Self::new(code, error.to_string(), None, None)
@@ -104,4 +101,10 @@ pub fn validate_ticket_input<T, E: Into<Box<dyn Error>>>(
             Err(error) => error,
         },
     )
+}
+
+impl DiagnosticError for TicketDomainError {
+    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+        ErrorMetadata::coded(Self::NAME, self.domain.code.as_str())
+    }
 }

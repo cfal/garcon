@@ -149,14 +149,14 @@ impl Fixture {
         })
     }
 
-    async fn call(&self, method: &str, request: Value) -> RpcResult {
+    async fn call(&self, method: RpcMethod, request: Value) -> RpcResult {
         self.call_with_signal(method, request, CancellationToken::new())
             .await
     }
 
     async fn call_with_signal(
         &self,
-        method: &str,
+        method: RpcMethod,
         request: Value,
         signal: CancellationToken,
     ) -> RpcResult {
@@ -164,17 +164,14 @@ impl Fixture {
             id: "test-call".into(),
             seq: 1,
             integration_id: self.producers.scope.integration_id.clone(),
-            method: method.into(),
+            method,
             request: Opaque::from_value(request),
-            prompt_had_unpaired_surrogate: false,
-            controller_cli_raw_body: None,
         };
         self.server
             .handle(
                 HistoryIntegration {
                     producers: &self.producers,
                     execution: &self.execution,
-                    legacy: Some(self.source.clone()),
                     native: Some(self.source.clone()),
                 },
                 &call,
@@ -189,7 +186,7 @@ impl Fixture {
 
     async fn open_source(&self, source: &str) -> RpcResult {
         self.call(
-            "history.open",
+            RpcMethod::HistoryOpen,
             json!({
                 "source":source,
                 "request":{"chat":{
@@ -210,29 +207,17 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn legacy_open_registers_its_reader_inline_without_reading_a_page() {
+async fn rejects_the_retired_legacy_history_source_without_loading() {
     LocalSet::new()
         .run_until(async {
-            let loaded = Rc::new(Cell::new(false));
-            let fixture = Fixture::new({
-                let loaded = loaded.clone();
-                move |_| {
-                    loaded.set(true);
-                    Box::pin(stream::poll_fn(|_| panic!("open must not read a page")))
-                }
-            });
-            let mut opening = pin!(fixture.open_source("legacyHistoryImport"));
-            let std::task::Poll::Ready(reply) = futures::poll!(opening.as_mut()) else {
-                panic!("legacy open yielded before registering its reader");
-            };
-            assert!(loaded.get());
-            let reader = reply.unwrap().unwrap();
+            let fixture = Fixture::new(|_| panic!("a retired source must not load"));
+            let error = fixture
+                .open_source("legacyHistoryImport")
+                .await
+                .unwrap_err();
             assert!(
-                fixture
-                    .call("history.close", reader.into_value())
-                    .await
-                    .unwrap()
-                    .is_none()
+                error.to_string().contains("Unknown history source"),
+                "{error}"
             );
         })
         .await;
@@ -257,7 +242,7 @@ async fn native_open_defers_registration_past_a_settled_running_sessions_check()
             assert!(loaded.get());
             assert!(
                 fixture
-                    .call("history.close", reader.into_value())
+                    .call(RpcMethod::HistoryClose, reader.into_value())
                     .await
                     .unwrap()
                     .is_none()
@@ -275,7 +260,7 @@ async fn history_reads_scope_after_admission_and_reuses_the_open_table() {
             let aborted = CancellationToken::new();
             aborted.cancel();
             let cancelled = fixture
-                .call_with_signal("history.close", json!({}), aborted)
+                .call_with_signal(RpcMethod::HistoryClose, json!({}), aborted)
                 .await;
             assert_eq!(code(cancelled), AgentIntegrationErrorCode::STALE_RESOURCE);
             assert_eq!(fixture.producers.reads.get(), 0);
@@ -290,14 +275,14 @@ async fn history_reads_scope_after_admission_and_reuses_the_open_table() {
             assert_eq!(fixture.producers.reads.get(), 2);
             fixture.producers.unavailable.set(true);
             let page = fixture
-                .call("history.next", json!({"reader":reader,"page":0}))
+                .call(RpcMethod::HistoryNext, json!({"reader":reader,"page":0}))
                 .await
                 .unwrap()
                 .unwrap();
             assert_eq!(page["rows"][0]["message"]["content"], "one");
             assert!(
                 fixture
-                    .call("history.close", reader.into_value())
+                    .call(RpcMethod::HistoryClose, reader.into_value())
                     .await
                     .unwrap()
                     .is_none()
@@ -471,7 +456,7 @@ async fn queued_pages_and_late_batches_do_not_advance_a_closed_reader() {
                 let input = json!({ "reader": reader, "page": page });
                 let fixture = fixture.clone();
                 pages.push(tokio::task::spawn_local(async move {
-                    fixture.call("history.next", input).await
+                    fixture.call(RpcMethod::HistoryNext, input).await
                 }));
                 tokio::task::yield_now().await;
             }
@@ -515,7 +500,7 @@ async fn ready_history_batches_let_other_tasks_run_while_filling_a_page() {
             });
             let reader = fixture.open().await.unwrap().unwrap();
             let page = fixture
-                .call("history.next", json!({"reader": reader, "page": 0}))
+                .call(RpcMethod::HistoryNext, json!({"reader": reader, "page": 0}))
                 .await
                 .unwrap()
                 .unwrap();
@@ -547,22 +532,22 @@ async fn closes_unread_streams_and_yields_a_row_larger_than_the_target_on_its_ow
         let reader = fixture.open().await.unwrap().unwrap();
         let wire = serde_json::to_string(&reader).unwrap();
         assert!(wire.starts_with(r#"{"executorId":"local","instanceId":"instance","integrationId":"test","kind":"history-reader","id":"#));
-        assert!(fixture.call("history.close", reader.into_value()).await.unwrap().is_none());
+        assert!(fixture.call(RpcMethod::HistoryClose, reader.into_value()).await.unwrap().is_none());
         assert_eq!(returned.get(), 1);
 
         let fixture = Fixture::new(|_| stream::iter([
             Ok(vec![row("x".repeat(1200 * 1024)), row("second".into())]),
         ]).boxed_local());
         let reader = fixture.open().await.unwrap().unwrap();
-        let out_of_order = fixture.call("history.next", json!({"reader":reader,"page":1})).await.unwrap_err();
+        let out_of_order = fixture.call(RpcMethod::HistoryNext, json!({"reader":reader,"page":1})).await.unwrap_err();
         assert_eq!(out_of_order.to_string(), "History pages must be requested in order");
         for (page, text) in [(0, "x".repeat(1200 * 1024)), (1, "second".to_owned())] {
-            let response = fixture.call("history.next", json!({"reader":reader,"page":page})).await.unwrap().unwrap();
+            let response = fixture.call(RpcMethod::HistoryNext, json!({"reader":reader,"page":page})).await.unwrap().unwrap();
             assert_eq!(response["done"], false);
             assert_eq!(response["rows"].as_array().unwrap().len(), 1);
             assert_eq!(response["rows"][0]["message"]["content"], text);
         }
-        let end = fixture.call("history.next", json!({"reader":reader,"page":2})).await.unwrap().unwrap();
+        let end = fixture.call(RpcMethod::HistoryNext, json!({"reader":reader,"page":2})).await.unwrap().unwrap();
         assert_eq!(*end, json!({"done":true,"rows":[]}));
         fixture.server.dispose();
     })).await.unwrap();

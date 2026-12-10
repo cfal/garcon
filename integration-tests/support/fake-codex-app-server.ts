@@ -317,9 +317,6 @@ function startTurn(id: number, params: Record<string, unknown> | undefined): voi
   });
 }
 
-// Mirrors how Codex runs a turn: items reach the event stream before the rollout records them,
-// and the rollout also records entries (reasoning) that the event stream renders differently.
-// The turn stays in progress until the release file appears so tests can observe that window.
 function streamedLiveAnswers(userContent: string): readonly string[] {
   return [`codex-live-${userContent}`, `codex-live2-${userContent}`];
 }
@@ -469,7 +466,6 @@ function forkJsonlThread(id: number, params: Record<string, unknown> | undefined
       targetContent = lines.join('\n');
     }
     if (targetContent === null) {
-      // Mirrors the app-server's INVALID_REQUEST for a turn native history does not hold.
       process.stdout.write(`${JSON.stringify({
         id,
         error: { code: -32600, message: `turn not found: ${lastTurnId}` },
@@ -495,8 +491,6 @@ function forkJsonlThread(id: number, params: Record<string, unknown> | undefined
   }
 }
 
-// Exclusive line count that keeps every entry through the named turn, using the same user-message
-// turn boundaries as paginatedHistoryForThread.
 function forkCutoffThroughTurn(lines: string[], lastTurnId: string): number | null {
   let currentTurnId: string | null = null;
   let cutoff: number | null = null;

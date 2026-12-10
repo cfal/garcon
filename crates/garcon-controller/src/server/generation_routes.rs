@@ -17,10 +17,8 @@ use garcon_http::{
 use garcon_js::SystemClock;
 use garcon_stores::settings::SettingsStore;
 
-use crate::execution::ExecutionHandles;
+use crate::chat_surface::StartedChatSurface;
 
-/// Takes the execution's title generator: on-demand titles and chat start
-/// share its recent-icon store and settings listener.
 pub(super) fn create_generation_routes(
     settings: Rc<SettingsStore>,
     chats: Rc<ChatRegistry>,
@@ -39,23 +37,20 @@ pub(super) fn create_generation_routes(
     ])?)
 }
 
-/// Git generation reads thinking modes through the one-shot query service's
-/// directory, so it builds that service from the shared handles instead of
-/// taking the title generator's.
 pub(super) fn create_git_generation_routes(
-    execution: &ExecutionHandles,
+    chats: &StartedChatSurface,
     settings: Rc<SettingsStore>,
 ) -> RouteMap<Route> {
     git::create_git_generation_routes(Rc::new(git::GitGenerationRoutes {
-        executors: execution.runtime.manager.clone(),
+        executors: chats.executors().clone(),
         settings,
         discovery: Rc::new(AgentGenerationSource {
-            directory: execution.runtime.directory.clone(),
-            catalog: execution.runtime.catalog.clone(),
+            directory: chats.agent_directory().clone(),
+            catalog: chats.agent_catalog().clone(),
         }),
         query: Rc::new(SingleQueryService {
-            directory: execution.runtime.directory.clone(),
-            endpoints: execution.runtime.endpoints.clone(),
+            directory: chats.agent_directory().clone(),
+            endpoints: chats.model_endpoints().clone(),
         }),
     }))
 }

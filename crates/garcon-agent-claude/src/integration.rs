@@ -23,7 +23,7 @@ use garcon_agents_common::{
         evidence_source::{
             AgentNativeEvidenceRequest, AgentNativeEvidenceSnapshot, AgentNativeEvidenceSource,
         },
-        native_history_import::{create_history_import, create_native_history_import},
+        native_history_import::create_native_history_import,
         path_native_session::{PathNativeSessionCodec, PathNativeSessionValue},
     },
     shared::single_query_control::{single_query_runtime_options, with_single_query_directory},
@@ -32,11 +32,7 @@ use garcon_agents_common::{
         transcript_usage_scanner::TranscriptUsageScannerOptions,
     },
 };
-use garcon_base::{
-    errors::{ErrorInput, has_node_error_code},
-    event_loop::microtask_hop,
-    executor_disconnect::as_agent_integration_error,
-};
+use garcon_base::{event_loop::microtask_hop, executor_disconnect::as_agent_integration_error};
 use garcon_contract::{
     agent_auth::{AgentAuthLoginCompleteResult, AgentAuthLoginLaunchResult, AgentAuthLoginStatus},
     agent_execution::{AgentAuthSource, AgentAuthStatus, AgentEndpointSelection},
@@ -190,7 +186,6 @@ impl AgentIntegrationClass for ClaudeAgentIntegration {
             host.scope.clone(),
             new_id.clone(),
         );
-        // INFALLIBLE: The default activity tail bound is a positive safe integer.
         let activity = create_claude_native_activity_probe(native_sessions.clone())
             .expect("default native activity tail bound");
         let usage_history = create_transcript_usage_history(TranscriptUsageScannerOptions {
@@ -292,10 +287,6 @@ impl AgentIntegrationClass for ClaudeAgentIntegration {
                 logger,
                 version_probe: runtime.version_probe.clone(),
             })),
-            legacy_history_import: Some(Rc::new(create_history_import({
-                let evidence = evidence.clone();
-                async move |request| evidence.load_legacy(request).await
-            }))),
             native_history_import: Some(Rc::new(create_native_history_import({
                 let evidence = evidence.clone();
                 async move |request| evidence.load(request).await
@@ -348,22 +339,6 @@ impl ClaudeNativeEvidence {
         .await?;
         check_signal(&request.signal)?;
         Ok(resolved)
-    }
-
-    async fn load_legacy(
-        &self,
-        request: AgentNativeEvidenceRequest,
-    ) -> ExecutorResult<AgentNativeEvidenceSnapshot> {
-        let Some(path) = self.resolve_path(&request).await? else {
-            return Ok(AgentNativeEvidenceSnapshot::default());
-        };
-        match load_claude_chat_messages(Some(&path), Some(self.logger.as_ref()), true).await {
-            Ok(messages) => Ok(AgentNativeEvidenceSnapshot { messages }),
-            Err(error) if has_node_error_code(ErrorInput::Error(error.as_ref()), "ENOENT") => {
-                Ok(AgentNativeEvidenceSnapshot::default())
-            }
-            Err(error) => Err(error),
-        }
     }
 }
 
@@ -444,7 +419,6 @@ impl AgentAuth for ClaudeAuth {
                 label: String::new(),
             }
         } else {
-            // The auth probe catches binary resolution and spawn failures, unlike login launch.
             match self.config.binary() {
                 Ok(binary) => get_claude_auth_status(binary.as_ref(), None, None).await,
                 Err(_) => ClaudeAuthStatus {
@@ -578,7 +552,6 @@ impl AgentSingleQuery for ClaudeSingleQuery {
             &request.signal,
         )
         .await;
-        // The original yields on endpoint resolution even without an endpoint.
         microtask_hop().await;
         let endpoint = resolved?
             .as_ref()

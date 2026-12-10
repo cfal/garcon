@@ -17,7 +17,6 @@ use garcon_interface::errors::AgentIntegrationError;
 
 use crate::model_context::resolve_claude_model;
 
-// Claude 2.1.284 and later can require manual approval even under bypass permissions.
 pub const CLAUDE_REMOVAL_TARGET_GUIDANCE: &str = concat!(
     "Claude Code asks a person to approve an rm or rmdir",
     " whose target could expand to the filesystem root or another top-level directory, even when",
@@ -135,7 +134,6 @@ pub async fn run_single_query(
                 Some(path) => path,
                 None => std::env::current_dir()?,
             };
-            // The caller may stop waiting on timeout, but the process still owns teardown.
             let _cancel_on_drop = signal.token().clone().drop_guard();
             tokio::task::spawn_local(async move {
                 run_claude_single_query_process(ClaudeSingleQueryProcessOptions {
@@ -315,8 +313,8 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn single_query_matches_the_original_binary_arguments_environment_and_output() {
-        use garcon_agents_common::direct::conformance_host::conformance_host;
         use garcon_cases::fixtures::write_executable;
+        use garcon_test_doubles::conformance_host;
         use tokio::task::LocalSet;
 
         LocalSet::new().run_until(async {
@@ -356,8 +354,8 @@ printf ' synthetic answer \n'
     #[cfg(unix)]
     #[tokio::test]
     async fn uses_the_same_argument_and_environment_policy_for_a_one_shot_query() {
-        use garcon_agents_common::direct::conformance_host::conformance_host;
         use garcon_cases::fixtures::write_executable;
+        use garcon_test_doubles::conformance_host;
         use tokio::task::LocalSet;
 
         LocalSet::new().run_until(async {

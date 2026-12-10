@@ -1,5 +1,3 @@
-//! Runs a single query in a disposable ACP session.
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -21,7 +19,6 @@ use super::event_converter::{acp_content_text, as_object, as_string};
 use super::in_band_failure::{
     AcpFailureSplitter, AcpInBandFailure, AcpSplitChunk, acp_output_update_type,
 };
-use super::json_values::member;
 use super::protocol::{AcpInitializeParams, AcpJsonRpcMessage, AcpSessionNewResult};
 use super::runtime_helpers::{AcpPermissionChoice, permission_choice_outcome};
 use super::transport::{AcpRequestOptions, AcpSpawnSpec, AcpTransport, AcpTransportOptions};
@@ -87,7 +84,6 @@ impl Drop for QueryConnection {
     }
 }
 
-/// Runs one prompt in a disposable ACP session, denying all permission requests.
 pub async fn run_acp_single_query(options: AcpSingleQueryOptions) -> ExecutorResult<String> {
     run_acp_single_query_with_shutdown(options, None).await
 }
@@ -164,7 +160,10 @@ pub async fn run_acp_single_query_with_shutdown(
         configure(Rc::clone(&client), created.clone()).await?;
     }
     let mut params = Map::new();
-    if let Some(id) = member(&created, "sessionId", "created.sessionId")? {
+    if created.is_null() {
+        return Err(missing_session_id().into());
+    }
+    if let Some(id) = created.get("sessionId") {
         params.insert("sessionId".to_owned(), id.clone());
     }
     params.insert(
@@ -246,6 +245,15 @@ fn on_rpc_message(
         output.borrow_mut().update(message.params());
     }
     Ok(())
+}
+
+fn missing_session_id() -> AgentIntegrationError {
+    AgentIntegrationError::new(
+        AgentIntegrationErrorCode::PROVIDER_FAILURE,
+        "ACP session response did not include a string sessionId",
+        false,
+        None,
+    )
 }
 
 #[cfg(test)]

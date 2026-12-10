@@ -1,5 +1,3 @@
-//! Reads the Amp auth status.
-
 use std::process::Stdio;
 
 use garcon_agents_common::lifecycle::{

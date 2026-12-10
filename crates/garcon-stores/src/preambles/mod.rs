@@ -1,6 +1,4 @@
-//! The durable preamble catalog and its workspace rules.
-
-type Result<T, E = Box<dyn std::error::Error>> = std::result::Result<T, E>;
+type Result<T, E = crate::error::StoreError> = std::result::Result<T, E>;
 
 mod bundled;
 mod catalog_budget;

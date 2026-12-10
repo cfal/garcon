@@ -1,6 +1,3 @@
-//! Chat activity statuses and run outcomes, shared with
-//! `contract/chat-activity.ts`.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -12,13 +9,6 @@ pub enum ChatActivityStatus {
     Error,
     PendingUserAction,
 }
-
-pub const CHAT_ACTIVITY_STATUSES: &[ChatActivityStatus] = &[
-    ChatActivityStatus::Working,
-    ChatActivityStatus::Complete,
-    ChatActivityStatus::Error,
-    ChatActivityStatus::PendingUserAction,
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

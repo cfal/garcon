@@ -1,7 +1,8 @@
 use std::{io, ops::Range, path::Path};
 
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_contract::share_types::{SharedChatOrigin, SharedChatSnapshot};
-use garcon_js::{is_safe_integer, json};
+use garcon_js::json;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::{fs::File, io::AsyncReadExt};
@@ -66,8 +67,8 @@ pub fn normalize_share_index_entry(token: &str, data: &Value) -> Option<ShareInd
 
 pub(super) fn count(data: &Value) -> Option<u64> {
     json::as_number(data)
-        .filter(|&n| n >= 0.0 && is_safe_integer(n))
-        .map(|n| n as u64)
+        .and_then(JsSafeU64::from_f64)
+        .map(JsSafeU64::get)
 }
 
 fn origin(data: &Value) -> Option<SharedChatOrigin> {
@@ -137,19 +138,15 @@ pub fn encode_share_snapshot(
     encode_lines(header, messages)
 }
 
-/// Publication appends the token to the request metadata; normalized older
-/// snapshots start with the token instead.
 pub fn encode_published_share_snapshot(
     header: &ShareSnapshotHeader,
     messages: &[Value],
 ) -> Result<Vec<u8>, serde_json::Error> {
     let mut value = serde_json::to_value(header)?;
-    // INFALLIBLE: ShareSnapshotHeader always serializes as an object.
     let object = value
         .as_object_mut()
         .expect("the snapshot header is an object");
     if let Some((key, token)) = object.shift_remove_entry("shareToken") {
-        // INFALLIBLE: ShareSnapshotHeader never skips messageCount.
         let position = object
             .keys()
             .position(|key| key == "messageCount")
@@ -168,8 +165,6 @@ fn encode_lines(header: &impl Serialize, messages: &[Value]) -> Result<Vec<u8>, 
     Ok(bytes)
 }
 
-/// Reads a header and selected lines from one open handle, counting skipped lines
-/// without retaining them. Async reads bound the amount scanned on each turn.
 pub async fn read_share_snapshot_range(
     path: &Path,
     token: &str,
@@ -186,7 +181,6 @@ pub async fn read_share_snapshot_range(
     let mut finish = |part: &mut Vec<u8>, range: &mut Range<u64>| {
         if header.is_none() {
             let value = decode_share_snapshot_header(token, &String::from_utf8_lossy(part))?;
-            // INFALLIBLE: selection is consumed only when the header is set.
             *range = select.take().expect("selection is made once")(&value);
             header = Some(value);
         } else {
@@ -216,8 +210,6 @@ pub async fn read_share_snapshot_range(
                     line_index += 1;
                 }
             }
-            // The range is selected when the header finishes. Keeping only
-            // selected bytes avoids allocating a skipped oversized line.
             if first_line || range.contains(&line_index) {
                 partial.extend_from_slice(chunk);
             }

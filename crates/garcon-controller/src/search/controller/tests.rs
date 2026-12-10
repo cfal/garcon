@@ -704,8 +704,6 @@ async fn append_uses_the_committed_frontier_and_reopen_reuses_the_durable_index(
         .await;
 }
 
-// What one append costs through the real workers: the ledger rows the controller
-// replays and the rows the derived index gains.
 #[derive(Debug, PartialEq, Eq)]
 struct AppendWork {
     rows_read: u64,
@@ -1057,4 +1055,69 @@ fn controller_queries_match_the_original() {
             ),
         ))
     });
+}
+
+#[tokio::test]
+async fn status_listeners_may_query_and_resubscribe_while_a_status_is_announced() {
+    LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                let f = Fixture::new(&[]);
+                let weak = Rc::downgrade(&f.controller);
+                let own_seen = Rc::new(RefCell::new(Vec::new()));
+                let sibling_seen = Rc::new(RefCell::new(Vec::new()));
+                let added_seen = Rc::new(RefCell::new(Vec::new()));
+                let acted = Rc::new(Notify::new());
+                let added = Rc::new(RefCell::new(None::<Subscription>));
+                let own = Rc::new(RefCell::new(None));
+                own.replace(Some(f.controller.on_status_changed(Rc::new({
+                    let (own_seen, added_seen) = (own_seen.clone(), added_seen.clone());
+                    let (acted, added, own) = (acted.clone(), added.clone(), own.clone());
+                    move |status: &TranscriptSearchStatusV1| {
+                        let controller = weak.upgrade().unwrap();
+                        controller.query_stats();
+                        own_seen
+                            .borrow_mut()
+                            .push((status.phase, controller.status() == *status));
+                        if !controller.enabled() {
+                            return;
+                        }
+                        controller.delete_chat("1700000000000000");
+                        added.replace(Some(controller.on_status_changed(Rc::new({
+                            let added_seen = added_seen.clone();
+                            move |status: &TranscriptSearchStatusV1| {
+                                added_seen.borrow_mut().push(status.phase);
+                            }
+                        }))));
+                        drop(own.borrow_mut().take());
+                        acted.notify_one();
+                    }
+                }))));
+                let _sibling = f.controller.on_status_changed(Rc::new({
+                    let sibling_seen = sibling_seen.clone();
+                    move |status: &TranscriptSearchStatusV1| {
+                        sibling_seen.borrow_mut().push(status.phase);
+                    }
+                }));
+
+                f.controller.initialize(true).await.unwrap();
+                acted.notified().await;
+                f.controller.disable_and_delete().await.unwrap();
+
+                let own_seen = own_seen.borrow().clone();
+                assert!(own_seen.iter().all(|(_, current)| *current), "{own_seen:?}");
+                let own_phases: Vec<_> = own_seen.iter().map(|(phase, _)| *phase).collect();
+                let added_seen = added_seen.borrow().clone();
+                assert!(added_seen.len() >= 2, "{added_seen:?}");
+                assert_eq!(added_seen.first(), own_phases.last());
+                let mut expected = own_phases.clone();
+                expected.extend_from_slice(&added_seen[1..]);
+                assert_eq!(*sibling_seen.borrow(), expected);
+                added.borrow_mut().take();
+                f.controller.close(CLOSE_TIMEOUT).await.unwrap();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
 }

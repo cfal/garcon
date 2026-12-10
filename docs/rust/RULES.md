@@ -11,6 +11,7 @@ to maintain a second implementation or to keep unobservable JS quirks.
 
 - Preserve observable behavior in refactors, including validation order:
   when input is invalid in two ways, the first error is part of the contract.
+  Request bodies are the exception (see [JSON](#json)).
 - Review intentional behavior changes explicitly. Update the contract and
   native tests together.
 
@@ -36,8 +37,9 @@ to maintain a second implementation or to keep unobservable JS quirks.
   `DomainError` and `AgentCallError` (code, message, status, retryable, kind).
 - Error codes and published error text are contract. Preserve them exactly
   unless the behavior change is intentional.
-- No `unwrap`, `expect`, or `panic!` for recoverable failures. For a genuinely
-  impossible state, write `// INFALLIBLE: <why>` on the line above.
+- No `unwrap`, `expect`, or `panic!` for recoverable failures. A genuinely
+  impossible state is counted in `PANIC_SITES`; where a reason is wanted, it
+  goes in the `expect("...")` message.
 - No `todo!` or `unimplemented!` on production paths.
 - Silence a lint with `#[expect(lint, reason = "...")]`, not `#[allow]`.
 - No `unsafe` without a `// SAFETY:` comment, and only where no safe API
@@ -62,32 +64,31 @@ to maintain a second implementation or to keep unobservable JS quirks.
   errors through erasure.
   Higher-level crates downcast their own diagnostic error types before
   populating a public `errorCode`, with a test of the erased path.
-- Lone surrogates (standing compatibility decision). The JSON boundary
-  replaces an unpaired surrogate with U+FFFD. Record the replaced text's
-  native result directly in boundary tests.
-  Never make a validator reject a genuine U+FFFD, and never add a lossless
-  string type to carry surrogates. Functions that work on UTF-16 code units
-  are tested on those units. Where slicing by code units leaves an unpaired
-  surrogate, the result contains U+FFFD in its place.
-  Exception, before a durable write: where the original refuses an
-  ill-formed string before it writes (creating the account, changing the
-  username, a ticket mutation, a chat row, a stored path), the port refuses
-  too, and decides per field, never from the body as a whole: a surrogate in
-  another field, or in a duplicate key that a later one overwrites, must not
-  change the answer. `garcon_js::json::parse_with_unpaired_surrogate_fields`
-  reports it for named top-level strings, and
-  `parse_replacing_unpaired_surrogate_values` marks ill-formed string values
-  at any depth so the ordinary validation then rejects them as the original
-  does, in its order and with its message. The validator itself is unchanged
-  and a genuine U+FFFD still passes. A boundary replacement must never turn
-  a refused input into a stored file. Review new durable text validation
-  against these invariants.
-  Shell has the same exception before execution. The controller retains a
-  lone escape in the literal command's JSON token and sends it in the existing
-  launch prompt field; Local and workers reject it at Shell admission. Do not
-  send a separate surrogate flag on the executor link.
-  Keep the original refusal for scheduled-prompt names and title templates,
-  ticket refinement drafts, and validated text in embedded command JSON.
+- Lone surrogates (standing decision). JSON is decoded in one of two ways.
+  Text that a client writes for Garcon to store or run is read with
+  `garcon_js::json::parse_well_formed`: every HTTP request body (browser,
+  controller CLI listener, executor CLI gateway) through
+  `garcon_base::http_body::parse_request_json`, the CLI's own JSON
+  arguments, and Garcon command markup. A lone surrogate escape anywhere in
+  it refuses the whole text. A request body gets 400 `VALIDATION_FAILED`
+  "Request body is not well-formed Unicode." on every route, and the
+  gateway refuses it with the same reply before forwarding. Everything else
+  (provider streams and replies, native histories, executor link frames,
+  WebSocket client messages, files) is read with `from_str` and
+  `from_slice`, which replace a lone surrogate escape with U+FFFD; nothing
+  downstream learns that a replacement happened. Never carry the original
+  token past the boundary, never make a validator reject a genuine U+FFFD,
+  and never add a lossless string type to carry surrogates. Functions that
+  work on UTF-16 code units are tested on those units. `garcon_js::utf16`
+  slicing drops the half of a surrogate pair that a boundary splits, so the
+  result keeps whole characters and is never longer than the JavaScript
+  result. Where the original's lone half reached output through a JSON
+  boundary (a truncated title, preview, or seed), the caller writes U+FFFD
+  in its place, as that boundary would.
+- Object key order (standing decision). JSON that Garcon writes lists
+  array-index keys first, in numeric order, as JavaScript does: `Opaque`,
+  `garcon_js::json::parse`, and `stringify` keep that order, and recorded
+  Bun expectations pin it as an independent check.
 - Prototype lookups (standing compatibility decision). Where the
   original indexes a plain object with an untrusted key and so returns an
   inherited member (`table["__proto__"]`, `"constructor"`, `"toString"`),
@@ -106,9 +107,34 @@ to maintain a second implementation or to keep unobservable JS quirks.
   `#[serde(skip_serializing_if = "Option::is_none")]`. A property it sets to
   `null` is `null`. Where the original distinguishes the two on input, keep
   both states; do not collapse them into one `Option`.
-- A parser of untrusted input takes `&serde_json::Value` and validates as the
-  original does, in the same order. Do not replace it with a derived
-  `Deserialize`, which reports different errors and accepts different input.
+- An HTTP request body is a derived `Deserialize` type built from validated
+  newtypes (such as `NonEmptyTrimmedString`, `SafeId` and
+  `garcon_js::OptionalNullable`), read through the one reader,
+  `read_json_request` in `garcon-http/src/json_route.rs`. It reads
+  well-formed JSON only, keeps the last of duplicate keys, ignores unknown
+  fields unless the type denies them, and reads every value through an
+  entry point that names the one JSON kind it accepts: a struct or map an
+  object, a sequence or tuple an array, an integer or float a number, a
+  string or character a string, a boolean a boolean, a unit null, an enum a
+  string or a one-key object. `deserialize_any` refuses every value, so raw
+  JSON in a request is a `RequestJson`, never a `serde_json::Value`, and a
+  type that needs a self-describing value (`serde_json::Value`, an
+  internally tagged or untagged enum, a flattened field) is refused on every
+  input and fails its route's tests. An adjacently tagged enum is read
+  directly when its tag comes first and refused when its content does, so a
+  request type does not use one; express a tagged request as a struct with
+  an explicit kind field and a `TryFrom`. `json_route/request_value/tests.rs`
+  pins the kinds each entry point accepts. A refused body answers 400 with
+  the route family's error code, a named constant in its contract module. The status and the code are the
+  contract; the message names the field path (declared field names and
+  array indexes, never a map key) and the expected type, but its wording and
+  which of several errors is reported first are not. A message never
+  contains a value from the request, so a validator's own error does not
+  quote what it refused. A rule spanning fields is a `TryFrom` or
+  `deserialize_with` on the type.
+- Other untrusted input that may hold older shapes (files on disk, provider
+  wire formats) is read from `&serde_json::Value` and validated as the
+  original does, in the same order.
 - Numbers: a JavaScript `number` is an `f64`. A value the original checks
   with `Number.isSafeInteger` (or a narrower range) is the Rust integer type
   that covers the range. A value it checks only with `Number.isInteger` is a
@@ -122,11 +148,11 @@ to maintain a second implementation or to keep unobservable JS quirks.
   `serde_json` writes the `f64` 1.0 as `1.0`, where JavaScript writes `1`: a
   value that can be fractional and
   reaches output is written through `garcon_js::Number`.
-- Read JSON text that comes from outside (files, sockets, child processes,
-  HTTP bodies) with `garcon_js::json::from_str` and `from_slice`, not
-  `serde_json`'s. They replace a lone surrogate escape, which a JavaScript
-  string can hold and a Rust `String` cannot, with U+FFFD instead of failing
-  the whole document.
+- Read JSON text that comes from outside (files, sockets, child processes)
+  with `garcon_js::json::from_str` and `from_slice`, not `serde_json`'s. They
+  replace a lone surrogate escape, which a JavaScript string can hold and a
+  Rust `String` cannot, with U+FFFD instead of failing the whole document.
+  Request bodies are the exception: see the [boundary rules](#errors).
 - A number beyond the double range (such as `1e400`) is a parse error.
   Assert the native boundary error in the case itself.
 - The parser bounds container depth before allocating a recursive value.
@@ -331,8 +357,8 @@ to maintain a second implementation or to keep unobservable JS quirks.
   belong only in arguments that can receive those values. A dispatcher never
   skips a case.
 - A result with a wildcard is opted into by number:
-  `replay_with_expected_wildcards(dir, count, dispatch)`, with a comment
-  naming each one. Plain `replay` fails on any wildcard, so a nondeterministic
+  `replay_with_expected_wildcards(dir, count, dispatch)`, and the pull
+  request that adds one names it. Plain `replay` fails on any wildcard, so a nondeterministic
   recording cannot pass unnoticed. Prefer removing the randomness from the
   input.
 - Run `bun run parity:replay:native` for affected public HTTP, WebSocket and
@@ -360,6 +386,15 @@ to maintain a second implementation or to keep unobservable JS quirks.
   (`garcon_cases::child_test::assert_one_passing_test`). When a module moves,
   update those selectors, workflow filters, rerun commands, and coverage
   citations in the same change.
+- Property tests (`proptest`) live in `src/` in a module whose name ends in
+  `properties`. The gating workflows set `PROPTEST_RNG_SEED`, so a pull
+  request fails only on a property its change breaks, and the failure
+  reproduces locally with the same variable. Local runs draw fresh seeds. The
+  nightly Rust Property Exploration workflow reruns every `properties` module
+  with fresh seeds, fails when a crate that depends on `proptest` has no such
+  module, and uploads the `proptest-regressions` files of a failure; commit
+  such a file in the crate together with the fix, so that every later run
+  replays the counterexample first.
 
 ## Build
 

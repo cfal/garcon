@@ -1,6 +1,3 @@
-//! Routes executor producer notifications to the transcript lease captured at bind time.
-//! The ledger owns the lease; reconnect does not reopen it or retarget it to another worker.
-
 use std::{
     cell::Cell,
     cell::RefCell,
@@ -81,7 +78,6 @@ impl ProducerLeaseState for ProducerLease {
 impl TranscriptProducerLease for ProducerLease {
     fn on_closed(self: Rc<Self>, listener: Box<dyn FnOnce()>) {
         let listener = RefCell::new(Some(listener));
-        // INFALLIBLE: only this one-shot callback runs here and it returns Ok.
         let subscription = ProducerLease::on_closed(
             &self,
             Rc::new(move || {
@@ -116,7 +112,6 @@ impl TranscriptProducerLease for ProducerLease {
     }
 }
 
-/// Scope is read on every registration attempt and can fail on an offline executor.
 pub struct ProducerBindingTarget {
     pub agent_id: String,
     pub producers: Rc<dyn AgentProducers>,
@@ -200,7 +195,6 @@ impl Error for SharedRegistrationError {
 
 impl SharedRegistrationError {
     fn into_boxed(self) -> Box<dyn Error> {
-        // Joiners must see the same concrete executor errors as the first caller.
         let error = self.0.as_ref().as_ref();
         if let Some(error) = error.downcast_ref::<ExecutorSessionLostError>() {
             Box::new(error.clone())
@@ -221,8 +215,6 @@ struct Route {
     lease: Rc<dyn TranscriptProducerLease>,
     binding: AgentProducerBinding,
     gap_reported: Cell<bool>,
-    /// Events that arrived while the chat's evicted writer reopens off the
-    /// loop, delivered in arrival order once it is pinned.
     warming: RefCell<Option<VecDeque<Inbound>>>,
 }
 
@@ -375,7 +367,6 @@ impl ProducerBindings {
             )
             .await
         });
-        // Registration begins inline and survives every requester dropping its wait.
         let first = work.as_mut().poll(&mut Context::from_waker(Waker::noop()));
         let owner = self.clone();
         let current = registration.clone();
@@ -512,9 +503,6 @@ impl ProducerBindings {
         }
     }
 
-    /// Delivers inline while the writer is pinned or warm. Under ADR-035 an
-    /// evicted writer cannot reopen on the loop, so the route queues until a
-    /// warm pin lands, keeping later events behind earlier ones.
     fn intake(self: &Rc<Self>, route: &Rc<Route>) -> Intake {
         if route.warming.borrow().is_some() {
             return Intake::Queued;
@@ -552,8 +540,6 @@ impl ProducerBindings {
             if let Err(error) = &pin {
                 owner.events.on_error(error.as_ref());
             }
-            // A failed warm still delivers, so each event meets the fence or
-            // closed sink an inline delivery would.
             loop {
                 let next = {
                     let mut warming = route.warming.borrow_mut();
@@ -718,7 +704,6 @@ impl RemoteProducerConsumer for BindingConsumer {
             Intake::Inline(_pin) => {
                 owner.deliver_offer(&self.agent_id, &route, frame, receipt, credit);
             }
-            // The receipt stays unsettled, so the worker retains the frame until it commits.
             Intake::Queued => ProducerBindings::enqueue(
                 &route,
                 Inbound::Offer {
@@ -745,7 +730,6 @@ impl RemoteProducerConsumer for BindingConsumer {
         if let Some(owner) = self.owner.upgrade()
             && let Some(route) = owner.route(&binding)
         {
-            // Frames admitted before the loss stay ordered ahead of it.
             if route.warming.borrow().is_some() {
                 ProducerBindings::enqueue(&route, Inbound::Lost(error));
             } else {
@@ -770,7 +754,6 @@ impl ProducerBindings {
         receipt: RemoteProducerReceipt,
         credit: Credit,
     ) {
-        // A queued frame whose lease closed meanwhile was revoked with it.
         if !receipt.can_settle() {
             return;
         }
@@ -817,7 +800,6 @@ impl ProducerBindings {
             },
         );
         drop(credit);
-        // Launch reconciliation must not overtake this frame's inline effects.
         receipt.settle(settlement);
         match work {
             Ok(Err(error)) => self.events.on_error(error.as_ref()),
@@ -856,7 +838,6 @@ async fn wait_for_registration(
     mut registration: Registration,
 ) -> ExecutorResult<AgentProducerBinding> {
     let value = registration.wait_for(Option::is_some).await?;
-    // INFALLIBLE: wait_for returns only after the result has been published.
     value
         .as_ref()
         .expect("registration resolved")

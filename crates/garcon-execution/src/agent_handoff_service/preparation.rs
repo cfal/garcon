@@ -1,5 +1,3 @@
-//! A handoff's preparation: restoring the source producer and planning the target.
-
 use super::*;
 
 pub(super) struct PlanningCancellation {
@@ -140,7 +138,6 @@ impl HandoffPreparation {
         deps.ledger.close_producer(chat)?;
         *closed_producer = Some(key.clone());
         let watermark = deps.store.high_watermark(chat)?;
-        // Drop the workflow pin immediately before the FULL reserves the slot.
         drop(pin);
         let checkpoint = deps
             .store

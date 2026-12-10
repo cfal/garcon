@@ -75,9 +75,6 @@ export async function expectMessageNotYetInNativeHistory(
   });
 }
 
-// Retries a message-point fork while the provider file trails the settled
-// projection; the settled boundary binds the point's native alias, so the
-// retry converges once the turn settles with the pinned prefix persisted.
 export function forkAtMessageWhenPersisted(
   fixture: IntegrationFixture,
   sourceChatId: string,

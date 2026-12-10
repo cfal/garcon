@@ -105,7 +105,6 @@ fn exec_args(
         "exec".into(),
         "--ephemeral".into(),
         "--skip-git-repo-check".into(),
-        // Background queries can receive archived transcript text and never need workspace writes.
         "--sandbox".into(),
         "read-only".into(),
         "--cd".into(),

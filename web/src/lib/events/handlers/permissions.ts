@@ -1,7 +1,3 @@
-// Handles permission lifecycle from chat event message batches.
-// Inspects ChatMessage entries for permission-request, permission-resolved,
-// permission-cancelled, and permission-expired types.
-
 import {
 	PermissionRequestMessage,
 	PermissionResolvedMessage,
@@ -22,8 +18,6 @@ export interface PermissionLifecycleContext {
 
 const WAITING_FOR_PERMISSION_ID = 'WAITING_FOR_PERMISSION';
 
-// Scans a message batch for permission lifecycle messages and updates
-// pending permission state and loading status accordingly.
 export function handlePermissionLifecycleFromBatch(
 	msg: { chatId?: string | null; messages: ChatMessage[] },
 	ctx: PermissionLifecycleContext,

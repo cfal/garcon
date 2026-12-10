@@ -83,8 +83,6 @@ describe('live Codex lifecycle', () => {
         command: childPrompt,
         permissionMode: 'bypassPermissions',
       });
-      // The child inherits both parent turns, so it forks once the queue has drained rather
-      // than mid-turn; fork-while-running is covered by fork-while-running.test.ts.
       expectFinished((await fixture.client.waitForTurnTerminal(parentChatId, first.turnId, {
         afterIndex: firstCursor,
         timeoutMs: LIVE_TURN_TIMEOUT_MS,
@@ -113,7 +111,6 @@ describe('live Codex lifecycle', () => {
         chatId: grandchildChatId,
         command: grandchildPrompt,
       });
-      // Likewise the grandchild must inherit the child's completed turn.
       await waitForVisibleResponse({
         fixture,
         chatId: childChatId,
@@ -265,8 +262,6 @@ describe('live Codex lifecycle', () => {
       }));
 
       await waitForFile(interruptedStarted);
-      // The interrupt must land after the tool row is committed, or the resend
-      // scan folds the interrupted prompt into the successor.
       await fixture.client.waitForEvent(
         (event): event is ChatMessagesMessage =>
           event.type === 'chat-messages'
@@ -380,8 +375,6 @@ describe('live Codex lifecycle', () => {
         && event.phase === null);
       expect(outcomeIndex).toBeGreaterThanOrEqual(0);
       expect(idleIndex).toBeGreaterThan(outcomeIndex);
-      // Stopping is sampled from stop-in-flight state rather than emitted per stop, so a stop
-      // that settles between samples never reports it. Its ordering only binds when observed.
       if (stoppingIndex >= 0) {
         expect(outcomeIndex).toBeGreaterThan(stoppingIndex);
         expect(idleIndex).toBeGreaterThan(stoppingIndex);
@@ -454,10 +447,6 @@ describe('live Codex lifecycle', () => {
 });
 
 
-// Codex may execute the command more than once: a sandboxed first attempt can fail before an
-// escalated retry succeeds, and native history persists every model call even though the live
-// stream renders only the final one. The assertion therefore targets the execution that carried
-// the output instead of whichever attempt appears first.
 function expectPersistedCommand(
   transcript: Awaited<ReturnType<IntegrationFixture['client']['getMessages']>>,
   command: string,

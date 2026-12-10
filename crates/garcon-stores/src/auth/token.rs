@@ -1,4 +1,3 @@
-use std::error::Error;
 use std::future::Future;
 use std::io;
 use std::rc::Rc;
@@ -15,8 +14,7 @@ use serde_json::Value;
 
 use super::sessions::AuthBrowserSession;
 use super::store::{AuthAccountStore, AuthSnapshot, random_hex};
-
-type BoxError = Box<dyn Error>;
+use crate::error::StoreResult;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedAuthClaims {
@@ -62,7 +60,7 @@ impl AuthTokens {
         &self,
         snapshot: &AuthSnapshot,
         session: &AuthBrowserSession,
-    ) -> Result<String, BoxError> {
+    ) -> StoreResult<String> {
         self.sign(
             snapshot,
             &session.session_id,
@@ -74,7 +72,7 @@ impl AuthTokens {
     pub fn prepare_auth_session(
         &self,
         snapshot: &AuthSnapshot,
-    ) -> Result<(AuthBrowserSession, String), BoxError> {
+    ) -> StoreResult<(AuthBrowserSession, String)> {
         let account = snapshot
             .account
             .as_ref()
@@ -100,13 +98,7 @@ impl AuthTokens {
         ))
     }
 
-    fn sign(
-        &self,
-        snapshot: &AuthSnapshot,
-        sid: &str,
-        exp: f64,
-        iat: i64,
-    ) -> Result<String, BoxError> {
+    fn sign(&self, snapshot: &AuthSnapshot, sid: &str, exp: f64, iat: i64) -> StoreResult<String> {
         let account = snapshot
             .account
             .as_ref()
@@ -193,7 +185,6 @@ impl AuthTokens {
         token: Option<&str>,
     ) -> Result<Option<VerifiedAuthClaims>, DomainError> {
         self.verify_current_claims(store, token, async {
-            // The upgrade handler rechecks shutdown after authentication.
             microtask_hop().await;
             store.cached_snapshot()
         })
@@ -240,7 +231,6 @@ impl AuthTokens {
 }
 
 static DURATION: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the fixed pattern matches the ms package's time-span grammar.
     Regex::new(r"(?i-u)^(-?(?:[0-9]+)?\.?[0-9]+) *(milliseconds?|msecs?|ms|seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w|years?|yrs?|y)?$").expect("JWT duration grammar")
 });
 

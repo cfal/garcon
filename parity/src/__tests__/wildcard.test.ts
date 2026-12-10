@@ -13,7 +13,6 @@ describe('mergeRecordings', () => {
   });
 
   test('wildcards only the words that differ between runs', () => {
-    // Both runs vary the same way, so the wildcard keeps the length and the alphabet.
     expect(mergeStrings('Chat not found: abc123', 'Chat not found: abd999')).toBe('Chat not found: [..hex:6]');
     expect(mergeStrings('id-7f3a.json', 'id-7f9b.json')).toBe('id-[..hex:4].json');
     expect(mergeStrings('abc123', 'abd999')).toBe('[..hex:6]');
@@ -59,19 +58,16 @@ describe('firstDifference', () => {
   });
 
   test('keeps the length and the alphabet where both runs vary the same way', () => {
-    // Two 64-character proofs that share no first or last character.
     const hex = '5f2a9c1e7b4d4e6f8a90123456789abc'.repeat(2);
     const otherHex = 'c41e9b2a7d3f5e0c8b1a4d6f29370123'.repeat(2);
     expect(hex).toHaveLength(64);
     expect(mergeStrings(`proof=${hex}`, `proof=${otherHex}`)).toBe('proof=[..hex:64]');
     expect(mergeStrings(hex, otherHex)).toBe('[..hex:64]');
     expect(mergeStrings('ms 12345', 'ms 67890')).toBe('ms [..digits:5]');
-    // One alphabet contained in another gives the wider one.
     expect(mergeStrings('12345', 'wxyz9')).toBe('[..base64url:5]');
     expect(mergeStrings('ABC12', 'xyz-_')).toBe('[..base64url:5]');
     expect(mergeStrings('A1F2', 'B3C4')).toBe('[..HEX:4]');
     expect(mergeStrings('a1F2', 'B3c4')).toBe('[..base64url:4]');
-    // Another length, or no single alphabet, loses the shape.
     expect(mergeStrings(hex, otherHex.slice(1))).toBe(WILDCARD);
     expect(mergeStrings('ms 12345', 'ms 678901')).toBe('ms [..]');
     expect(mergeStrings('took 41 ms', 'took 9 ms')).toBe('took [..] ms');
@@ -79,14 +75,11 @@ describe('firstDifference', () => {
   });
 
   test('keeps the shape also when the two runs share a first or a last character', () => {
-    // About one pair of random tokens in sixteen shares a last character. The
-    // word boundary gives the shared characters back to the variable part.
     expect(mergeStrings('token=a123', 'token=a987')).toBe('token=[..hex:4]');
     expect(mergeStrings('token=abc4', 'token=9fe4')).toBe('token=[..hex:4]');
     expect(mergeStrings('token=a1234', 'token=a9874')).toBe('token=[..hex:5]');
     expect(mergeStrings('ms 12345', 'ms 67845')).toBe('ms [..digits:5]');
     expect(mergeStrings('id abc4 tail', 'id a9z4 tail')).toBe('id [..base64url:4] tail');
-    // The lengths still have to agree.
     expect(mergeStrings('ms 12345', 'ms 678945')).toBe('ms [..]');
     expect(mergeStrings('5f2a9c1e7b4d4e6f8a90123456789abc5f2a9c1e7b4d4e6f8a90123456789abc', 'c41e9b2a7d3f5e0c8b1a4d6f29370123c41e9b2a7d3f5e0c8b1a4d6f2937012c')).toBe('[..hex:64]');
   });
@@ -105,11 +98,9 @@ describe('firstDifference', () => {
     expect(stringMatches('id-[..hex:4].json', 'id-7f3a.json')).toBe(true);
     expect(stringMatches('id-[..hex:4].json', 'id-7f3.json')).toBe(false);
     expect(stringMatches(`a[..][..hex:2]z`, 'anything7fz')).toBe(true);
-    // A shaped wildcard is not the anything wildcard.
     expect(firstDifference(WILDCARD, 123)).toBeNull();
     expect(firstDifference('[..digits:3]', 123)?.kind).toBe('type');
     expect(firstDifference({ proof: '[..hex:64]' }, { proof: 'z'.repeat(64) })).toMatchObject({ path: '$.proof', kind: 'value' });
-    // Brackets that name no alphabet are not a wildcard.
     expect(stringMatches('[..odd]', '[..odd]')).toBe(true);
     expect(stringMatches('[..hex:x]', '[..hex:x]')).toBe(true);
   });

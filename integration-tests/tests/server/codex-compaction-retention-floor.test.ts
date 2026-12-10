@@ -4,17 +4,13 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
-import { restartWithSeededChat } from '../../support/persisted-chat.js';
+import { restartWithImportedChat } from '../../support/persisted-chat.js';
 
 const FIRST_PROMPT = 'pre-compaction prompt';
 const FIRST_ANSWER = 'pre-compaction answer';
 const SECOND_PROMPT = 'post-compaction prompt';
 const SECOND_ANSWER = 'post-compaction answer';
 
-// Codex compaction is append-only: the rollout keeps every row and records a
-// contextCompaction marker rather than pruning history. The committed ledger
-// preserves the complete conversation across the marker and a restart, and a
-// point below the marker stays forkable because the provider still retains it.
 describe('Codex compaction interleaving', () => {
   test('preserves the full ledger across an append-only compaction marker and restart', async () => {
     const chatId = String(Date.now() * 1_000 + 41);
@@ -65,7 +61,7 @@ describe('Codex compaction interleaving', () => {
     });
 
     await withIntegrationFixture('codex-compaction-interleaving', async (fixture) => {
-      await restartWithSeededChat(fixture, chatId, {
+      await restartWithImportedChat(fixture, chatId, {
         agentId: 'codex', model: 'gpt-5.6-sol', agentSessionId,
         nativeSession: { ownerId: 'codex', schemaVersion: 1, value: { path: nativePath, agentSessionId } },
       });
@@ -87,8 +83,6 @@ describe('Codex compaction interleaving', () => {
       const after = await fixture.client.getMessages(chatId);
       expect(rendered(after)).toEqual(rendered(before));
 
-      // A point in the retained pre-compaction turn stays forkable, since the
-      // append-only rollout never dropped it.
       const forkId = fixture.newChatId();
       await fixture.client.forkChat({
         sourceChatId: chatId,

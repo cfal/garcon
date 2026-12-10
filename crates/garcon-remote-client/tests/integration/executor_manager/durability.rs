@@ -23,6 +23,7 @@ use tokio::{
 };
 
 use super::*;
+use garcon_link::rpc_protocol::RpcMethod;
 
 const BAD_KEY: &str = "Executor encrypted connection failed (AUTHENTICATION_FAILED)";
 const BAD_HELLO: &str = "Executor authentication failed: Malformed executor handshake frame";
@@ -412,7 +413,7 @@ async fn quiescence_after_handler_settlement_fences_noise_rpc_publication() {
                 });
                 let (method, payload, expected) = match operation {
                     None => (
-                        "controllerCli.describe",
+                        RpcMethod::ControllerCliDescribe,
                         Value::Null,
                         ErrorCode::CLI_CONTROLLER_UNAVAILABLE,
                     ),
@@ -423,7 +424,7 @@ async fn quiescence_after_handler_settlement_fences_noise_rpc_publication() {
                             ErrorCode::CLI_CONTROLLER_UNAVAILABLE
                         };
                         (
-                            "controllerCli.request",
+                            RpcMethod::ControllerCliRequest,
                             json!({"expectedServerInstanceId":"controller",
                         "http":{"operation":operation,"query":[],"body":body}}),
                             code,
@@ -459,7 +460,7 @@ async fn uncertain_grants_retire_authority_and_prevent_reconnection_in_both_dire
             manager.set_cli_dispatcher(Rc::new(ControllerCliDispatcher::new(
                 Rc::new(NoRoutes), "controller".into(), None, Rc::new(|| false), Rc::new(ActivityTracker::default()),
             )));
-            let describe = || live.rpc.call("", "controllerCli.describe", Opaque::from_value(Value::Null), RpcCallOptions::default());
+            let describe = || live.rpc.call("", RpcMethod::ControllerCliDescribe, Opaque::from_value(Value::Null), RpcCallOptions::default());
             let denied = describe().await.unwrap_err();
             assert_eq!(as_domain_error(denied.as_ref()).unwrap().code, ErrorCode::CLI_ACCESS_DENIED);
 

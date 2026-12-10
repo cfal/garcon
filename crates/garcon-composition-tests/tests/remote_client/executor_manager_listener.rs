@@ -28,7 +28,7 @@ use garcon_link::{
     },
     rpc::{ExecutorRpc, RpcHandler},
     rpc_lane::RpcLane,
-    rpc_protocol::{ExecutorRpcRequest, method},
+    rpc_protocol::{ExecutorRpcRequest, RpcMethod},
     websocket_link::{EXECUTOR_NOISE_CONTEXT, WebSocketLink, WebSocketLinkOptions},
 };
 use garcon_remote_client::{
@@ -308,17 +308,14 @@ async fn reverse_credentials_require_the_current_primary_endpoint() {
         let (bulk, bulk_handler) = endpoints.recv().await.unwrap();
         assert_eq!(bulk.transport.lane, RpcLane::Bulk);
         assert_eq!(bulk.transport.primary_session_id, primary.transport.id);
-        // Exercise the authority guard itself, not RPC lane routing or socket closure.
         let resolve = |handler: &RpcHandler| handler(Rc::new(ExecutorRpcRequest {
             id: "synthetic".into(),
             seq: 1,
             integration_id: AGENT.into(),
-            method: method::CREDENTIALS_RESOLVE.into(),
+            method: RpcMethod::CredentialsResolve,
             request: Opaque::from_value(json!({"reference":{
                 "kind":"api-provider-endpoint", "apiProviderId":"synthetic_provider", "endpointId":"synthetic_endpoint", "revision":1,
             }})),
-            prompt_had_unpaired_surrogate: false,
-            controller_cli_raw_body: None,
         }), CancellationToken::new(), Rc::new(|_| {}), Rc::new(|_| {}));
         let assert_denied = |error: garcon_link::message_session::SessionError| {
             let error = error.downcast_ref::<AgentCallError>().unwrap();
@@ -437,8 +434,8 @@ async fn reverse_credential_policy(controller_dials: bool) {
     };
     let wire = Wire::new(&link);
     let mut descriptions = wire.hold("result", "executor.describe");
-    let mut synthetic_start = wire.hold("error", method::LIFECYCLE_START);
-    let mut credential_requests = wire.hold("request", method::CREDENTIALS_RESOLVE);
+    let mut synthetic_start = wire.hold("error", "lifecycle.start");
+    let mut credential_requests = wire.hold("request", "credentials.resolve");
     let mut reader = None;
     let worker = WorkerFixture::start(
         link.clone(),
@@ -463,7 +460,6 @@ async fn reverse_credential_policy(controller_dials: bool) {
         link.dial(&format!("ws://{address}/executor/{}", remote.id))
             .unwrap();
     }
-    // Advertises a second integration with a deliberately incompatible endpoint protocol.
     descriptions.recv().await.unwrap().release_edited(|frame| {
         let value = &mut frame["value"];
         let mut other = value["integrations"][0].clone();
@@ -477,7 +473,6 @@ async fn reverse_credential_policy(controller_dials: bool) {
             .unwrap()
             .push(json!(OTHER));
     });
-    // The advertised integration needs no storage or startup beyond this credential probe.
     synthetic_start
         .recv()
         .await

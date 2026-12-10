@@ -1,5 +1,3 @@
-//! The process services exposed on one authenticated executor session.
-
 use garcon_base::subscription::Subscription;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -21,13 +19,11 @@ use garcon_js::{
     json::{Opaque, as_number},
 };
 use garcon_link::file_protocol::{decode_file_text, invalid_file_data, validate_file_rpc_request};
-use garcon_link::git_protocol::is_git_rpc_method;
 use garcon_link::message_session::SessionError;
 use garcon_link::rpc::{ExecutorRpc, ObserveUndeliveredReply, RpcResult};
 use garcon_link::rpc_lane::RpcLane;
-use garcon_link::rpc_protocol::method;
 use garcon_link::rpc_protocol::{
-    ExecutorDescription, ExecutorRpcRequest, IntegrationManifest, RpcContinuity, rpc_continuity,
+    ExecutorDescription, ExecutorRpcRequest, IntegrationManifest, RpcContinuity, RpcMethod,
 };
 use garcon_runtime::agents::integration_registry::UnknownAgentIntegration;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -124,7 +120,7 @@ impl ExecutorRpcServer {
                     if let Some(server) = server.filter(|server| !server.disposed.get()) {
                         server
                             .terminals
-                            .handle(method::TERMINALS_DETACH, &request)
+                            .handle(RpcMethod::TerminalsDetach, &request)
                             .await?;
                     }
                     Ok(())
@@ -210,21 +206,21 @@ impl ExecutorRpcServer {
             return Err(not_dispatched("Worker is shutting down"));
         }
         if signal.is_cancelled()
-            || self.disposed.get() && rpc_continuity(&call.method) != RpcContinuity::Journaled
+            || self.disposed.get() && call.method.continuity() != RpcContinuity::Journaled
         {
             return Err(not_dispatched(
                 "Worker session retired or request cancelled",
             ));
         }
         let _admitted = self.handlers.token();
-        let method = call.method.as_str();
+        let method = call.method;
         let request = &call.request;
         match method {
-            method::EXECUTOR_DESCRIBE => describe(self.api.info(), &self.api.integrations()),
-            method::CONTROLLER_CLI_DESCRIBE | method::CONTROLLER_CLI_REQUEST => {
+            RpcMethod::ExecutorDescribe => describe(self.api.info(), &self.api.integrations()),
+            RpcMethod::ControllerCliDescribe | RpcMethod::ControllerCliRequest => {
                 Err(rejected("CLI dispatch is controller-owned"))
             }
-            method::API_PROVIDERS_DISCOVER_MODELS => {
+            RpcMethod::ApiProvidersDiscoverModels => {
                 let request =
                     decode(request).map_err(|_| rejected("Invalid model discovery request"))?;
                 reply(
@@ -233,12 +229,12 @@ impl ExecutorRpcServer {
                         .await,
                 )
             }
-            method::PROJECTS_INSPECT => {
+            RpcMethod::ProjectsInspect => {
                 let request =
                     decode(request).map_err(|_| rejected("Invalid project inspection request"))?;
                 reply(self.api.projects().inspect(request, options(signal)).await)
             }
-            method::PROJECTS_TICKET_PROJECT_DEFAULT => {
+            RpcMethod::ProjectsTicketProjectDefault => {
                 if !call.integration_id.is_empty() {
                     return Err(rejected("Project operations are executor services"));
                 }
@@ -255,7 +251,7 @@ impl ExecutorRpcServer {
                         .await,
                 )
             }
-            method::PROJECTS_RESOLVE_FILE_MENTIONS => {
+            RpcMethod::ProjectsResolveFileMentions => {
                 let request =
                     decode(request).map_err(|_| rejected("Invalid file mention request"))?;
                 reply(
@@ -265,20 +261,20 @@ impl ExecutorRpcServer {
                         .await,
                 )
             }
-            method::TERMINALS_LIST
-            | method::TERMINALS_CREATE
-            | method::TERMINALS_RENAME
-            | method::TERMINALS_TERMINATE
-            | method::TERMINALS_ATTACH
-            | method::TERMINALS_INPUT
-            | method::TERMINALS_RESIZE
-            | method::TERMINALS_DETACH => {
+            RpcMethod::TerminalsList
+            | RpcMethod::TerminalsCreate
+            | RpcMethod::TerminalsRename
+            | RpcMethod::TerminalsTerminate
+            | RpcMethod::TerminalsAttach
+            | RpcMethod::TerminalsInput
+            | RpcMethod::TerminalsResize
+            | RpcMethod::TerminalsDetach => {
                 if !call.integration_id.is_empty() {
                     return Err(rejected("Terminals are executor services"));
                 }
                 self.terminals.handle(method, request).await
             }
-            method::HISTORY_OPEN | method::HISTORY_NEXT | method::HISTORY_CLOSE => {
+            RpcMethod::HistoryOpen | RpcMethod::HistoryNext | RpcMethod::HistoryClose => {
                 let integration = resolve_worker_integration(
                     self.api.as_ref(),
                     &call.integration_id,
@@ -296,59 +292,65 @@ impl ExecutorRpcServer {
                     .handle(integration.as_ref().into(), call, signal)
                     .await
             }
-            method::PRODUCERS_BIND
-            | method::PRODUCERS_CLOSE
-            | method::PRODUCERS_RESUME
-            | method::PRODUCERS_CANCEL_LAUNCH
-            | method::EXECUTION_START
-            | method::EXECUTION_RESUME
-            | method::EXECUTION_ABORT
-            | method::EXECUTION_RUNNING_SESSIONS
-            | method::COMPACTION_COMPACT
-            | method::PERMISSIONS_RESPOND => self.handle_producer(call, signal, observe).await,
-            method if method.starts_with("files.") => {
+            RpcMethod::ProducersBind
+            | RpcMethod::ProducersClose
+            | RpcMethod::ProducersResume
+            | RpcMethod::ProducersCancelLaunch
+            | RpcMethod::ExecutionStart
+            | RpcMethod::ExecutionResume
+            | RpcMethod::ExecutionAbort
+            | RpcMethod::ExecutionRunningSessions
+            | RpcMethod::CompactionCompact
+            | RpcMethod::PermissionsRespond => self.handle_producer(call, signal, observe).await,
+            RpcMethod::FilesIdentity
+            | RpcMethod::FilesRevision
+            | RpcMethod::FilesTree
+            | RpcMethod::FilesBrowse
+            | RpcMethod::FilesList
+            | RpcMethod::FilesRead
+            | RpcMethod::FilesSave
+            | RpcMethod::FilesCreateDirectory => {
                 if !call.integration_id.is_empty() {
                     return Err(shared_error(invalid_file_data()));
                 }
-                validate_file_rpc_request(method, request).map_err(shared_error)?;
+                validate_file_rpc_request(method.as_str(), request).map_err(shared_error)?;
                 self.handle_files(method, request, signal).await
             }
-            method if is_git_rpc_method(method) => {
-                if !call.integration_id.is_empty() {
-                    return Err(rejected("Git operations are executor services"));
-                }
-                self.git.handle(call, signal).await
+            RpcMethod::Git(_) | RpcMethod::Gh(_) if !call.integration_id.is_empty() => {
+                Err(rejected("Git operations are executor services"))
             }
-            method::CATALOG_SNAPSHOT
-            | method::SETTINGS_MIGRATE
-            | method::LIFECYCLE_START
-            | method::LIFECYCLE_STOP
-            | method::AUTH_STATUS
-            | method::AUTH_LAUNCH_LOGIN
-            | method::AUTH_COMPLETE_LOGIN
-            | method::AUTH_LOGIN_STATUS
-            | method::READINESS_STATUS
-            | method::COMMANDS_DISCOVER
-            | method::FORKING_FORK
-            | method::FORKING_DISCARD
-            | method::STEERING_CAPTURE_TARGET
-            | method::STEERING_STEER
-            | method::ENDPOINTS_VALIDATE
-            | method::SINGLE_QUERY_RUN
-            | method::NATIVE_ACTIVITY_LAST_ACTIVITY
-            | method::NATIVE_SESSIONS_RESOLVE_NATIVE_SESSION
-            | method::NATIVE_SESSIONS_DESCRIBE_SOURCE
-            | method::NATIVE_SESSIONS_RELEASE
-            | method::CONFIGURATION_VALIDATION_VALIDATE
-            | method::SESSION_CONFIGURATION_APPLY
-            | method::PROJECT_PATH_UPDATES_PREPARE
-            | method::PROJECT_PATH_UPDATES_COMMIT
-            | method::PROJECT_PATH_UPDATES_ROLLBACK
-            | method::USAGE_HISTORY_READ
-            | method::CLI_UPDATES_STATUS
-            | method::CLI_UPDATES_START_UPDATE
-            | method::CREDENTIALS_RESOLVE
-            | method::CALLS_RECONCILE => {
+            RpcMethod::Git(method) => self.git.handle_git(method, request, signal).await,
+            RpcMethod::Gh(method) => self.git.handle_gh(method, request, signal).await,
+            RpcMethod::CatalogSnapshot
+            | RpcMethod::SettingsMigrate
+            | RpcMethod::LifecycleStart
+            | RpcMethod::LifecycleStop
+            | RpcMethod::AuthStatus
+            | RpcMethod::AuthLaunchLogin
+            | RpcMethod::AuthCompleteLogin
+            | RpcMethod::AuthLoginStatus
+            | RpcMethod::ReadinessStatus
+            | RpcMethod::CommandsDiscover
+            | RpcMethod::ForkingFork
+            | RpcMethod::ForkingDiscard
+            | RpcMethod::SteeringCaptureTarget
+            | RpcMethod::SteeringSteer
+            | RpcMethod::EndpointsValidate
+            | RpcMethod::SingleQueryRun
+            | RpcMethod::NativeActivityLastActivity
+            | RpcMethod::NativeSessionsResolveNativeSession
+            | RpcMethod::NativeSessionsDescribeSource
+            | RpcMethod::NativeSessionsRelease
+            | RpcMethod::ConfigurationValidationValidate
+            | RpcMethod::SessionConfigurationApply
+            | RpcMethod::ProjectPathUpdatesPrepare
+            | RpcMethod::ProjectPathUpdatesCommit
+            | RpcMethod::ProjectPathUpdatesRollback
+            | RpcMethod::UsageHistoryRead
+            | RpcMethod::CliUpdatesStatus
+            | RpcMethod::CliUpdatesStartUpdate
+            | RpcMethod::CredentialsResolve
+            | RpcMethod::CallsReconcile => {
                 let integration = resolve_worker_integration(
                     self.api.as_ref(),
                     &call.integration_id,
@@ -357,13 +359,12 @@ impl ExecutorRpcServer {
                 .await?;
                 handle_integration(integration.as_ref(), method, request, signal).await
             }
-            method => Err(unknown_method(method)),
         }
     }
 
     async fn handle_files(
         &self,
-        method: &str,
+        method: RpcMethod,
         request: &Value,
         signal: CancellationToken,
     ) -> RpcResult {
@@ -371,15 +372,15 @@ impl ExecutorRpcServer {
         let options = options(signal);
         let invalid = |_| shared_error(invalid_file_data());
         match method {
-            method::FILES_TREE => {
+            RpcMethod::FilesTree => {
                 reply(files.tree(decode(request).map_err(invalid)?, options).await)
             }
-            method::FILES_BROWSE => reply(
+            RpcMethod::FilesBrowse => reply(
                 files
                     .browse(decode(request).map_err(invalid)?, options)
                     .await,
             ),
-            method::FILES_LIST => {
+            RpcMethod::FilesList => {
                 #[derive(Serialize)]
                 struct Listed {
                     files: Vec<ExecutionFileEntry>,
@@ -395,17 +396,17 @@ impl ExecutorRpcServer {
                         }),
                 )
             }
-            method::FILES_IDENTITY => reply(
+            RpcMethod::FilesIdentity => reply(
                 files
                     .identity(decode(request).map_err(invalid)?, options)
                     .await,
             ),
-            method::FILES_REVISION => reply(
+            RpcMethod::FilesRevision => reply(
                 files
                     .revision(decode(request).map_err(invalid)?, options)
                     .await,
             ),
-            method::FILES_READ => {
+            RpcMethod::FilesRead => {
                 #[derive(Serialize)]
                 struct Read {
                     path: String,
@@ -423,7 +424,7 @@ impl ExecutorRpcServer {
                         }),
                 )
             }
-            method::FILES_SAVE => {
+            RpcMethod::FilesSave => {
                 let target: ExecutionFileTarget = decode(request).map_err(invalid)?;
                 let content = decode_file_text(&request["data"]).map_err(shared_error)?;
                 let request = Value::Object(
@@ -443,7 +444,7 @@ impl ExecutorRpcServer {
                 );
                 reply(self.api.files.save_raw(target, request, options).await)
             }
-            method::FILES_CREATE_DIRECTORY => reply(
+            RpcMethod::FilesCreateDirectory => reply(
                 files
                     .create_directory(decode(request).map_err(invalid)?, options)
                     .await,
@@ -457,7 +458,7 @@ impl ExecutorRpcServer {
         signal: CancellationToken,
         observe: ObserveUndeliveredReply,
     ) -> RpcResult {
-        let method = call.method.as_str();
+        let method = call.method;
         let request = &call.request;
         let integration =
             resolve_worker_integration(self.api.as_ref(), &call.integration_id, signal.clone())
@@ -466,7 +467,7 @@ impl ExecutorRpcServer {
         let session = &self.producer_session;
         let invalid = |_| rejected("Invalid producer or execution request");
         match method {
-            method::PRODUCERS_BIND => {
+            RpcMethod::ProducersBind => {
                 let request: AgentProducerBindRequest = decode_opaque(request).map_err(invalid)?;
                 let binding = request.binding.clone();
                 integration
@@ -482,7 +483,7 @@ impl ExecutorRpcServer {
                 }
                 Ok(None)
             }
-            method::PRODUCERS_CLOSE => {
+            RpcMethod::ProducersClose => {
                 let stale = || {
                     shared_error(AgentCallError::with_code(
                         AgentDeliveryOutcome::Rejected,
@@ -504,7 +505,7 @@ impl ExecutorRpcServer {
                 self.relay.close(&binding);
                 Ok(None)
             }
-            method::PRODUCERS_CANCEL_LAUNCH => {
+            RpcMethod::ProducersCancelLaunch => {
                 let (Some(binding), Some(run_id)) =
                     (request["binding"]["id"].as_str(), request["runId"].as_str())
                 else {
@@ -513,7 +514,7 @@ impl ExecutorRpcServer {
                 self.relay.cancel_launch(&owner, binding, run_id);
                 Ok(None)
             }
-            method::PRODUCERS_RESUME => {
+            RpcMethod::ProducersResume => {
                 #[derive(Serialize)]
                 struct Resumed {
                     resumed:
@@ -525,9 +526,8 @@ impl ExecutorRpcServer {
                         .resume(session, &owner, producer_resume_requests(request)?),
                 }))
             }
-            method::EXECUTION_START => {
-                let mut request: AgentStartRequestV5 = decode_opaque(request).map_err(invalid)?;
-                request.prompt_had_unpaired_surrogate = call.prompt_had_unpaired_surrogate;
+            RpcMethod::ExecutionStart => {
+                let request: AgentStartRequestV5 = decode_opaque(request).map_err(invalid)?;
                 let producer_binding = request.context.producer_binding.clone();
                 let run_id = request.context.run_id.clone();
                 reply(
@@ -546,16 +546,15 @@ impl ExecutorRpcServer {
                         .await,
                 )
             }
-            method::EXECUTION_RESUME | method::COMPACTION_COMPACT => {
-                let mut request: AgentResumeRequestV5 = decode_opaque(request).map_err(invalid)?;
-                request.prompt_had_unpaired_surrogate = call.prompt_had_unpaired_surrogate;
+            RpcMethod::ExecutionResume | RpcMethod::CompactionCompact => {
+                let request: AgentResumeRequestV5 = decode_opaque(request).map_err(invalid)?;
                 let producer_binding = request.context.producer_binding.clone();
                 let run_id = request.context.run_id.clone();
                 let launch = LaunchRequest {
                     producer_binding: &producer_binding,
                     run_id: &run_id,
                 };
-                if method == method::COMPACTION_COMPACT {
+                if method == RpcMethod::CompactionCompact {
                     let compaction = integration.compaction.as_ref().ok_or_else(|| {
                         shared_error(AgentCallError::with_code(
                             AgentDeliveryOutcome::Rejected,
@@ -580,19 +579,19 @@ impl ExecutorRpcServer {
                     )
                 }
             }
-            method::EXECUTION_ABORT => reply(
+            RpcMethod::ExecutionAbort => reply(
                 integration
                     .execution
                     .abort(decode_opaque(request).map_err(invalid)?, options(signal))
                     .await,
             ),
-            method::EXECUTION_RUNNING_SESSIONS => reply(
+            RpcMethod::ExecutionRunningSessions => reply(
                 integration
                     .execution
                     .running_sessions(options(signal))
                     .await,
             ),
-            method::PERMISSIONS_RESPOND => {
+            RpcMethod::PermissionsRespond => {
                 let request: AgentPermissionRespondRequest =
                     decode_opaque(request).map_err(invalid)?;
                 integration
@@ -609,7 +608,7 @@ impl ExecutorRpcServer {
 
 async fn handle_integration(
     integration: &AgentIntegration,
-    method: &str,
+    method: RpcMethod,
     request: &Opaque,
     signal: CancellationToken,
 ) -> RpcResult {
@@ -648,25 +647,25 @@ async fn handle_integration(
     }
 
     match method {
-        method::CATALOG_SNAPSHOT => {
+        RpcMethod::CatalogSnapshot => {
             let mut request: AgentCatalogRequest = integration_request(request)?;
             request.signal = signal;
             reply(integration.catalog.snapshot(request).await)
         }
-        method::SETTINGS_MIGRATE => reply(
+        RpcMethod::SettingsMigrate => reply(
             integration
                 .settings
                 .migrate(integration_request(request)?)
                 .await,
         ),
-        method::LIFECYCLE_START => reply_void(integration.lifecycle.start().await),
-        method::LIFECYCLE_STOP => reply_void(integration.lifecycle.stop().await),
-        method::AUTH_STATUS => reply(capability(&integration.auth)?.status(signal).await),
-        method::AUTH_LAUNCH_LOGIN => {
+        RpcMethod::LifecycleStart => reply_void(integration.lifecycle.start().await),
+        RpcMethod::LifecycleStop => reply_void(integration.lifecycle.stop().await),
+        RpcMethod::AuthStatus => reply(capability(&integration.auth)?.status(signal).await),
+        RpcMethod::AuthLaunchLogin => {
             let auth = capability(&integration.auth)?.login_capabilities();
             reply(capability(&auth.launch_login)?.launch_login().await)
         }
-        method::AUTH_COMPLETE_LOGIN => {
+        RpcMethod::AuthCompleteLogin => {
             let auth = capability(&integration.auth)?.login_capabilities();
             let operation = capability(&auth.complete_login)?;
             let request: CompleteAuthLogin = integration_request(request)?;
@@ -676,7 +675,7 @@ async fn handle_integration(
                     .await,
             )
         }
-        method::AUTH_LOGIN_STATUS => {
+        RpcMethod::AuthLoginStatus => {
             let auth = capability(&integration.auth)?.login_capabilities();
             let operation = capability(&auth.login_status)?;
             let request: AuthLoginStatus = integration_request(request)?;
@@ -686,110 +685,111 @@ async fn handle_integration(
                     .await,
             )
         }
-        method::READINESS_STATUS => reply(capability(&integration.readiness)?.status(signal).await),
-        method::COMMANDS_DISCOVER => {
+        RpcMethod::ReadinessStatus => {
+            reply(capability(&integration.readiness)?.status(signal).await)
+        }
+        RpcMethod::CommandsDiscover => {
             let commands = capability(&integration.commands)?;
             let request: CommandDiscovery = integration_request(request)?;
             reply(commands.discover(&request.project_path, signal).await)
         }
-        method::FORKING_FORK => {
+        RpcMethod::ForkingFork => {
             let facet = capability(&integration.forking)?;
             let mut request: AgentNativeForkRequest = integration_request(request)?;
             request.signal = signal;
             reply(facet.fork(request, None).await)
         }
-        method::FORKING_DISCARD => reply_void(
+        RpcMethod::ForkingDiscard => reply_void(
             capability(&integration.forking)?
                 .discard(integration_request(request)?, signal, None)
                 .await,
         ),
-        method::STEERING_CAPTURE_TARGET => reply(
+        RpcMethod::SteeringCaptureTarget => reply(
             capability(&integration.steering)?
                 .capture_target(integration_request(request)?, options(signal))
                 .await,
         ),
-        method::STEERING_STEER => reply(
+        RpcMethod::SteeringSteer => reply(
             capability(&integration.steering)?
                 .steer(integration_request(request)?, options(signal))
                 .await,
         ),
-        method::ENDPOINTS_VALIDATE => reply_void(
+        RpcMethod::EndpointsValidate => reply_void(
             capability(&integration.endpoints)?
                 .validate(integration_request(request)?, None)
                 .await,
         ),
-        method::SINGLE_QUERY_RUN => {
+        RpcMethod::SingleQueryRun => {
             let facet = capability(&integration.single_query)?;
             let mut request: AgentSingleQueryRequest = integration_request(request)?;
             request.signal = AbortSignal::from_token(signal);
             reply(facet.run(request).await)
         }
-        method::NATIVE_ACTIVITY_LAST_ACTIVITY => reply(
+        RpcMethod::NativeActivityLastActivity => reply(
             capability(&integration.native_activity)?
                 .last_activity(integration_request(request)?, signal)
                 .await,
         ),
-        method::NATIVE_SESSIONS_RESOLVE_NATIVE_SESSION
-        | method::NATIVE_SESSIONS_DESCRIBE_SOURCE => {
+        RpcMethod::NativeSessionsResolveNativeSession | RpcMethod::NativeSessionsDescribeSource => {
             let facet = capability(&integration.native_sessions)?;
             let mut request: AgentHistoryImportRequest = integration_request(request)?;
             request.signal = signal;
-            if method == method::NATIVE_SESSIONS_RESOLVE_NATIVE_SESSION {
+            if method == RpcMethod::NativeSessionsResolveNativeSession {
                 reply(facet.resolve_native_session(request).await)
             } else {
                 reply(facet.describe_source(request).await)
             }
         }
-        method::NATIVE_SESSIONS_RELEASE => {
+        RpcMethod::NativeSessionsRelease => {
             let facet = capability(&integration.native_sessions)?;
             let mut request: AgentNativeSessionReleaseRequest = integration_request(request)?;
             request.request.signal = signal;
             reply_void(facet.release(request).await)
         }
-        method::CONFIGURATION_VALIDATION_VALIDATE => reply_void(
+        RpcMethod::ConfigurationValidationValidate => reply_void(
             capability(&integration.configuration_validation)?
                 .validate(integration_request(request)?, None)
                 .await,
         ),
-        method::SESSION_CONFIGURATION_APPLY => {
+        RpcMethod::SessionConfigurationApply => {
             let facet = capability(&integration.session_configuration)?;
             let SessionConfigurationArgs {
                 args: (id, configuration, previous),
             } = integration_request(request)?;
             reply_void(facet.apply(&id, configuration, previous, None).await)
         }
-        method::PROJECT_PATH_UPDATES_PREPARE => reply(
+        RpcMethod::ProjectPathUpdatesPrepare => reply(
             capability(&integration.project_path_updates)?
                 .prepare(integration_request(request)?, None)
                 .await,
         ),
-        method::PROJECT_PATH_UPDATES_COMMIT => reply_void(
+        RpcMethod::ProjectPathUpdatesCommit => reply_void(
             capability(&integration.project_path_updates)?
                 .commit(integration_request(request)?, options(signal))
                 .await,
         ),
-        method::PROJECT_PATH_UPDATES_ROLLBACK => reply_void(
+        RpcMethod::ProjectPathUpdatesRollback => reply_void(
             capability(&integration.project_path_updates)?
                 .rollback(integration_request(request)?, options(signal))
                 .await,
         ),
-        method::USAGE_HISTORY_READ => {
+        RpcMethod::UsageHistoryRead => {
             let facet = capability(&integration.usage_history)?;
             let mut request: AgentUsageReadRequest = integration_request(request)?;
             request.signal = Some(AbortSignal::from_token(signal));
             reply(facet.read(request).await)
         }
-        method::CLI_UPDATES_STATUS => {
+        RpcMethod::CliUpdatesStatus => {
             let facet = capability(&integration.cli_updates)?;
             let mut request: AgentCliUpdateStatusRequest = integration_request(request)?;
             request.signal = Some(signal);
             reply(facet.status(request).await)
         }
-        method::CLI_UPDATES_START_UPDATE => {
+        RpcMethod::CliUpdatesStartUpdate => {
             reply(capability(&integration.cli_updates)?.start_update().await)
         }
-        method::CREDENTIALS_RESOLVE => Err(rejected("Credential resolution is controller-owned")),
-        method::CALLS_RECONCILE => Err(rejected("Call reconciliation belongs to the RPC layer")),
+        RpcMethod::CredentialsResolve => Err(rejected("Credential resolution is controller-owned")),
+        RpcMethod::CallsReconcile => Err(rejected("Call reconciliation belongs to the RPC layer")),
         _ => Err(unknown_method(method)),
     }
 }
@@ -861,7 +861,6 @@ fn decode<T: DeserializeOwned>(request: &Value) -> Result<T, serde_json::Error> 
 }
 
 pub(crate) fn decode_opaque<T: DeserializeOwned>(request: &Opaque) -> Result<T, serde_json::Error> {
-    // Opaque keeps JavaScript numbers as doubles; its wire form writes integral fields without ".0".
     garcon_js::json::from_slice_in_transcript_envelope(&garcon_js::json::to_vec(request)?)
 }
 
@@ -896,7 +895,7 @@ fn rejected(message: &str) -> SessionError {
     shared_error(AgentCallError::new(AgentDeliveryOutcome::Rejected, message))
 }
 
-fn unknown_method(method: &str) -> SessionError {
+fn unknown_method(method: RpcMethod) -> SessionError {
     shared_error(AgentCallError::with_code(
         AgentDeliveryOutcome::NotDispatched,
         format!("Unknown executor RPC method: {method}"),

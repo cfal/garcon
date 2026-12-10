@@ -82,12 +82,9 @@ enum Op {
 
 #[derive(Default)]
 struct FakePty {
-    /// Written so far.
     operations: RefCell<Vec<Op>>,
-    /// Handed over so far, whether or not the writer has reached it.
     handed: RefCell<Vec<Op>>,
     holding: RefCell<Vec<Op>>,
-    /// The writer thread makes no progress, as it does not while the shell reads nothing.
     hold: Cell<bool>,
     kills: Cell<usize>,
     fail_next_write: Cell<bool>,
@@ -104,7 +101,6 @@ impl FakePty {
         Ok(())
     }
 
-    /// The writer thread writes on: what it holds reaches the terminal, in order.
     fn flush(&self) {
         for operation in self.holding.borrow_mut().drain(..) {
             self.operations.borrow_mut().push(operation);
@@ -216,7 +212,6 @@ async fn run<T>(future: impl Future<Output = T>) -> T {
     LocalSet::new().run_until(future).await
 }
 
-// `until` for a wait whose failure needs to say what it was waiting for.
 #[cfg(unix)]
 async fn awaited(what: &str, mut condition: impl FnMut() -> bool) {
     timeout(Duration::from_secs(5), async {
@@ -877,8 +872,6 @@ async fn terminate_ends_the_terminal_before_its_caller_continues() {
             .attach(&alice(), peer.clone(), attach_request(&id, "one", None))
             .unwrap();
         let pty = spawns.borrow()[0].pty.clone();
-        // One poll starts the call. The original's uncontended lock then ends the terminal
-        // inline, before another turn can list it or attach to it.
         let terminating = manager.terminate(alice(), id.clone(), "stop".into());
         tokio::pin!(terminating);
         assert!(futures::poll!(terminating.as_mut()).is_pending());
@@ -912,12 +905,8 @@ async fn accepted_inputs_reach_the_terminal_before_a_detach_a_takeover_or_a_term
                 .attach(&alice(), peer.clone(), attach_request(&id, "one", None))
                 .unwrap();
             let pty = spawns.borrow()[0].pty.clone();
-            // The shell reads nothing, so the PTY's writer thread holds what it was handed.
             pty.hold.set(true);
 
-            // Two inputs are accepted and the change follows one microtask later. The original
-            // has then run their operation chain; a drain that suspends between the two loses
-            // the second to the change's ownership guard.
             for input in ["first", "second"] {
                 manager
                     .input(alice(), peer.clone(), &id, input.into())
@@ -961,7 +950,6 @@ async fn accepted_inputs_reach_the_terminal_before_a_detach_a_takeover_or_a_term
     .await;
 }
 
-/// Reads its scripted values once, in order, and a fixed value afterwards.
 struct ScriptedClock {
     next: RefCell<VecDeque<i64>>,
     rest: Cell<i64>,
@@ -1000,8 +988,6 @@ async fn an_authority_that_expires_as_it_subscribes_is_detached_inline() {
             expires_at_ms: Some(2),
             ..alice()
         };
-        // The authority is current at the check and has run out at the subscription, as in
-        // the original, whose inline expiry check detaches before the manager attaches.
         *clock.next.borrow_mut() = VecDeque::from([1, 2]);
         service
             .attach(
@@ -1011,7 +997,6 @@ async fn an_authority_that_expires_as_it_subscribes_is_detached_inline() {
             )
             .await
             .unwrap();
-        // Nothing reaches the upstream peer from that attachment, even before any turn passes.
         service
             .manager()
             .rename(&authority, id, Some("renamed".into()))
@@ -1061,8 +1046,6 @@ async fn input_queued_before_a_detach_is_written_while_an_earlier_write_waits_fo
             )
             .await
             .unwrap();
-        // The shell reads nothing else until the release file exists, so what is typed next
-        // waits in the PTY. It prints the tail of the first line it then reads.
         let command = concat!(
             "stty -echo -icanon; printf 'RE%sDY\\n' A; ",
             "while [ ! -e release ]; do sleep 0.01; done; ",
@@ -1074,15 +1057,12 @@ async fn input_queued_before_a_detach_is_written_while_an_earlier_write_waits_fo
             .unwrap();
         awaited("the shell to start", || text(&peer).contains("READY\r\n")).await;
         peer.events.borrow_mut().clear();
-        // Four times the terminal's input buffer, so the first write waits on the shell.
         for _ in 0..4 {
             service
                 .input(alice(), peer.clone(), id.clone(), "x".repeat(4096))
                 .await
                 .unwrap();
         }
-        // The first write is still waiting on the shell when the detach arrives, from a later
-        // turn: the last line is queued now, and the drain hands it over before that turn.
         sleep(Duration::from_millis(300)).await;
         service
             .input(alice(), peer.clone(), id.clone(), "after\n".into())
@@ -1181,7 +1161,6 @@ async fn the_writer_thread_leaves_with_its_terminal_across_repeated_create_and_t
                 .await
                 .unwrap();
         }
-        // Other tests may have closed real terminals meanwhile, so only growth would be a leak.
         until(|| threads().0 <= before.0 && threads().1 <= before.1).await;
         runtime.shutdown();
     })
@@ -1504,7 +1483,6 @@ async fn failed_creates_bind_the_original_path_and_reject_stale_targets() {
 
 #[tokio::test]
 async fn a_panicking_operation_reports_its_error_releases_its_budget_and_hands_over_the_next() {
-    // The manager's queue holds this many operations; its byte budget is 16 maximal inputs.
     const PENDING_OPERATIONS: usize = 1024;
     run(async {
         let (_temp, options, spawns) = options();
@@ -1580,7 +1558,6 @@ async fn a_panicking_prune_tick_leaves_later_ticks_to_evict_expired_results() {
                 .unwrap();
         }
         clock.advance(10);
-        // Only the periodic tick prunes another principal's expired results.
         assert_eq!(
             error_code(manager.create(alice(), create_request("a", None)).await),
             Code::TERMINAL_BACKPRESSURE
@@ -1694,7 +1671,6 @@ async fn a_drain_dropped_before_its_first_poll_lets_later_input_drain_in_order()
             (manager, peer, id)
         })
         .await;
-    // The drain task is spawned but the LocalSet is dropped before it is polled.
     local
         .run_until(async {
             manager

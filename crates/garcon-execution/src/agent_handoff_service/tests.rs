@@ -205,7 +205,6 @@ impl HandoffRuntimePorts for Runtime {
             self.reopen_failures.set(self.reopen_failures.get() - 1);
             return Err("Synthetic producer reopen failure".into());
         }
-        // Production reopening closes the lease it replaces.
         if let Some(current) = self.producer.take() {
             current.close()?;
         }
@@ -272,7 +271,6 @@ async fn service(root: &Path) -> (Rc<AgentHandoffService>, Rc<Runtime>) {
     };
     let store = Rc::new(TranscriptLedgerStore::new_managed(path, options).unwrap());
     let registry = ChatRegistry::open(root).await.unwrap();
-    // A restarted controller registers every persisted chat before recovery runs.
     for chat in registry.list_chat_ids() {
         store.register_chat_key(&chat).unwrap();
     }
@@ -1159,8 +1157,6 @@ async fn handoff_tail_cannot_advance_a_replaced_or_recreated_view() {
                     })
                     .await
                     .unwrap();
-                // Staging needs the writer to itself, so the successor is
-                // staged before the tail holds its pin and promoted mid-scan.
                 let mut successor = if recreate {
                     None
                 } else {
@@ -1198,8 +1194,6 @@ async fn handoff_tail_cannot_advance_a_replaced_or_recreated_view() {
                     drop(pin);
                     boundary.await.unwrap_err()
                 } else {
-                    // Deletion fences the incarnation at once and waits for
-                    // the tail's pin before it retires the writer.
                     let key = store.capture_chat_key(CHAT).unwrap();
                     let mut deletion =
                         std::pin::pin!(service.deps.ledger.delete_managed_chat(&key));
@@ -1701,8 +1695,6 @@ async fn returns_after_one_failed_recovery_attempt_and_retries_that_operation_in
             let (service, runtime) = service(dir.path()).await;
             let earlier = decide(&service).await;
             decide_in(&service, LATER).await;
-            // Fail the first publication for CHAT only, regardless of which recovery reaches
-            // producer reopening first.
             runtime.reopen_failure_chat.set(Some(CHAT));
             runtime.reopen_failures.set(1);
 

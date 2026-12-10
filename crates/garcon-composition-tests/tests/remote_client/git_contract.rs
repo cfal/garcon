@@ -1,6 +1,3 @@
-//! Tests remote Git and GitHub calls: review batches, deadlines, and uncertain
-//! mutations.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
@@ -1027,11 +1024,11 @@ async fn git_and_gh_dispatch_deadlines_reach_rpc_and_bound_acquiring_a_replaceme
         let observed = observed.clone();
         rpc.set_test_before_call(Rc::new(move |method, options| {
             if matches!(
-                method,
+                method.as_str(),
                 "git.getQuickSummary" | "git.getBranches" | "gh.getStatus"
             ) {
                 observed.borrow_mut().push((
-                    method.to_owned(),
+                    method.to_string(),
                     options.dispatch_deadline,
                     options.timeout,
                 ));

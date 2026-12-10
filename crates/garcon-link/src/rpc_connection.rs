@@ -1,6 +1,3 @@
-//! An executor RPC connection: the primary lane, its bulk lane, and their
-//! diagnostics.
-
 use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use std::cell::RefCell;
 use std::convert::Infallible;

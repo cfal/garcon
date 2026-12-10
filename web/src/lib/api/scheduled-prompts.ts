@@ -89,7 +89,6 @@ async function createPrompt(url: string, request: CreateScheduledPromptRequest |
 		if (!result) throw new Error('Invalid scheduled prompt creation response');
 		return result;
 	} catch (error) {
-		// Even a coded 500 can follow a committed schedule whose durability is uncertain.
 		if (isDefiniteMutationFailure(error, { clientErrorOnly: 'coded' })) throw error;
 		throw new ApiMutationOutcomeUnknownError(m.scheduled_prompts_creation_unconfirmed(), { cause: error });
 	}

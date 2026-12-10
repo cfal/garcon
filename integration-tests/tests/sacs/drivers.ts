@@ -40,8 +40,6 @@ import type {
   SacsDriverEnvironment,
   SacsDriverFactory,
   SacsHeldTurn,
-  SacsLegacyHistoryImportFacet,
-  SacsLegacyTranscriptRow,
   SacsModelRequest,
   SacsNativeForkingFacet,
   SacsNativeHistoryImportFacet,
@@ -145,9 +143,6 @@ function filesystemHistorySource(
   };
 }
 
-// Dropping every native line containing the marker removes the identities the
-// integration would resolve a fork boundary from, without disturbing the rest
-// of the session record.
 function pathBackedForkingFacet(agentId: string): SacsNativeForkingFacet {
   return {
     kind: 'native-forking',
@@ -200,16 +195,6 @@ const openCodeForkingFacet: SacsNativeForkingFacet = {
     }
   },
 };
-
-function legacyHistoryImport(
-  prepare: SacsHistorySourcePreparer,
-): SacsLegacyHistoryImportFacet {
-  return {
-    kind: 'legacy-history-import',
-    directoryScoped: null,
-    prepare: (fixture, chatId) => prepare(fixture, chatId),
-  };
-}
 
 function nativeHistoryImport(
   prepare: SacsHistorySourcePreparer,
@@ -346,42 +331,6 @@ async function prepareOpenCodeHistorySource(
 
 type OpenCodeStoredRow = Record<string, string | number | bigint | null | Uint8Array>;
 
-const openCodeLegacyHistoryImport: SacsLegacyHistoryImportFacet = {
-  kind: 'legacy-history-import',
-  directoryScoped: {
-    async moveBindingToDifferentDirectory(fixture, chatId) {
-      const registryPath = join(fixture.dirs.workspace, 'chats.json');
-      const rebindProjectPath = async (
-        update: (chat: Record<string, unknown>) => void,
-      ) => {
-        const registry = JSON.parse(await readFile(registryPath, 'utf8')) as {
-          sessions?: Record<string, Record<string, unknown>>;
-        };
-        const chat = registry.sessions?.[chatId];
-        if (!chat) throw new Error(`SACS chat ${chatId} is missing from the registry.`);
-        update(chat);
-        await writeFile(registryPath, JSON.stringify(registry));
-        return chat;
-      };
-      const projectPath = join(fixture.dirs.root, 'opencode-other-project');
-      await mkdir(projectPath, { recursive: true });
-      let originalProjectPath: unknown;
-      await rebindProjectPath((chat) => {
-        originalProjectPath = chat.projectPath;
-        chat.projectPath = projectPath;
-      });
-      return {
-        async restore() {
-          await rebindProjectPath((chat) => {
-            chat.projectPath = originalProjectPath;
-          });
-        },
-      };
-    },
-  },
-  prepare: prepareOpenCodeHistorySource,
-};
-
 const openCodeNativeHistoryImport = nativeHistoryImport(prepareOpenCodeHistorySource);
 
 function directHistorySource(agentId: string): SacsHistorySourcePreparer {
@@ -461,7 +410,6 @@ const claudeDriver: SacsDriverFactory = {
   steering: STEERING,
   nativeSessions: NATIVE_SESSIONS,
   nativeHistoryImport: nativeHistoryImport(claudeHistorySource),
-  legacyHistoryImport: legacyHistoryImport(claudeHistorySource),
   forking: pathBackedForkingFacet('claude'),
   async start() {
     const environment = await startScriptedClaudeTestEnvironment();
@@ -490,7 +438,6 @@ const codexDriver: SacsDriverFactory = {
   steering: STEERING,
   nativeSessions: NATIVE_SESSIONS,
   nativeHistoryImport: nativeHistoryImport(codexHistorySource),
-  legacyHistoryImport: legacyHistoryImport(codexHistorySource),
   forking: { kind: 'native-forking', pointForks: false },
   async start() {
     const environment = await startScriptedCodexTestEnvironment();
@@ -525,7 +472,6 @@ const piDriver: SacsDriverFactory = {
   nativeSessions: NATIVE_SESSIONS,
   nativeHistoryImport: nativeHistoryImport(piHistorySource),
   forking: null,
-  legacyHistoryImport: legacyHistoryImport(piHistorySource),
   async start() {
     const environment = startScriptedPiTestEnvironment();
     return {
@@ -557,15 +503,12 @@ const piDriver: SacsDriverFactory = {
   },
 };
 
-// Antigravity has no pre-ledger chats to adopt and no parseable native history,
-// so it registers neither import facet; native forking is unavailable over ACP.
 const antigravityDriver: SacsDriverFactory = {
   id: 'antigravity',
   label: 'Antigravity',
   steering: STEERING,
   nativeSessions: NATIVE_SESSIONS,
   nativeHistoryImport: null,
-  legacyHistoryImport: null,
   forking: null,
   async start() {
     const environment = startScriptedAntigravityTestEnvironment();
@@ -579,7 +522,6 @@ const antigravityDriver: SacsDriverFactory = {
       startRequest: (_fixture, input) => scriptedAntigravityStartRequest(input),
       runRequest: (_fixture, input) => scriptedAntigravityRunRequest(input),
       holdAssistant: (_fixture, content) => heldTurn(environment.model.scriptHeldTurn([geminiText(content)])),
-      // A cooperative cancel abandons the held model request, so no tool step is needed.
       holdInterruptibleAssistant: (_fixture, content) => heldTurn(environment.model.scriptHeldTurn([geminiText(content)])),
       scriptAssistant: (_fixture, content) => environment.model.scriptTurn([geminiText(content)]),
       ...scriptedModelControls(environment.model),
@@ -594,7 +536,6 @@ const openCodeDriver: SacsDriverFactory = {
   steering: STEERING,
   nativeSessions: NATIVE_SESSIONS,
   nativeHistoryImport: openCodeNativeHistoryImport,
-  legacyHistoryImport: openCodeLegacyHistoryImport,
   forking: openCodeForkingFacet,
   async start() {
     const environment = startScriptedOpenCodeTestEnvironment();
@@ -650,7 +591,6 @@ function directDriver(
     nativeSessions: NATIVE_SESSIONS,
     nativeHistoryImport: nativeHistoryImport(directHistorySource(id)),
     forking: null,
-    legacyHistoryImport: null,
     async start() {
       const holdAssistant = (fixture: IntegrationFixture, content: string): SacsHeldTurn => {
         const held = selectProvider(fixture).holdNext({});
@@ -726,7 +666,6 @@ export const allSacsScriptedDriverFactories: readonly SacsDriverFactory[] = [
   directAnthropicDriver,
   ...(process.platform === 'linux' ? [openCodeDriver] : []),
   piDriver,
-  // Runs wherever the pinned agy binary is installed; CI installs it.
   ...(ANTIGRAVITY_BINARY ? [antigravityDriver] : []),
 ];
 

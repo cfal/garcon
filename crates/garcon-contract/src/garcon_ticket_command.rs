@@ -1,5 +1,3 @@
-//! Garcon ticket commands, shared with `contract/garcon-ticket-command.ts`.
-
 use garcon_js::json::{
     from_str, parse_replacing_unpaired_surrogate_values, parse_with_unpaired_surrogate_sources,
 };
@@ -109,7 +107,6 @@ pub fn parse_garcon_ticket_command(content: &str) -> Option<GarconTicketCommand>
         } else if read {
             from_str::<Value>(body).ok()
         } else {
-            // Mutation text validators must see the ill-formed input as invalid.
             parse_replacing_unpaired_surrogate_values(body, false).ok()
         }
     };
@@ -143,7 +140,6 @@ pub fn parse_garcon_ticket_command(content: &str) -> Option<GarconTicketCommand>
                     query: parse_ticket_history_query(&value).ok()?,
                 }
             }
-            // INFALLIBLE: the enclosing branch only admits list, read, and history.
             _ => unreachable!("not a read action"),
         };
         return Some(GarconTicketCommand::Read(GarconTicketReadCommand {

@@ -20,7 +20,6 @@ export function cliPresentationSurfaceClass(style: CliPresentationStyle): string
 		case 'info':
 			return chatEventCardSurfaceClass('neutral');
 		case 'notice':
-			// Notice retains its established status-info presentation.
 			return chatEventCardSurfaceClass('info');
 		case 'error':
 			return chatEventCardSurfaceClass('error');

@@ -1,5 +1,3 @@
-//! The direct OpenAI-compatible Responses integration.
-
 use garcon_agents_common::direct::{
     integration::{DirectIntegrationOptions, create_direct_integration},
     router::create_direct_open_ai_responses_runtime,
@@ -68,11 +66,11 @@ impl AgentIntegrationClass for DirectOpenAiResponsesCompatibleIntegration {
 
 #[cfg(test)]
 mod tests {
-    use garcon_agents_common::direct::conformance_host::conformance_host;
     use garcon_interface::{
         services::AgentCatalogRequest,
         testing::{AgentIntegrationConformanceOptions, run_agent_integration_conformance},
     };
+    use garcon_test_doubles::conformance_host;
 
     use super::*;
 

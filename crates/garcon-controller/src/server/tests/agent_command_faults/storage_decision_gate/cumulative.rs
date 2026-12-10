@@ -125,7 +125,6 @@ async fn capture_cells(
     peer: &Path,
     capture: &mut LifecycleCapture,
 ) {
-    // The one-entry idle cache creates pressure on A, not on the warm probe chat.
     let key = gate.store.capture_chat_key(HEALTHY_CHAT).unwrap();
     let _probe_pin = gate
         .store
@@ -145,7 +144,7 @@ async fn capture_cells(
     collector::explicit_last_close(gate, view, |trial| capture.save_trial(trial)).await;
     collector::delete_and_recreate(gate, view, |trial| capture.save_trial(trial)).await;
     handoff_full::capture_full_cell(gate, view, |trial| capture.save_trial(trial)).await;
-    bulk_staging::capture_bulk_staging(gate, view, provider, capture).await;
+    bulk_staging::capture_bulk_staging(gate, view, capture).await;
 }
 
 const LOCAL: TrialVariant = TrialVariant {
@@ -156,7 +155,6 @@ const REMOTE: TrialVariant = TrialVariant {
     name: "remote",
     inline_control: true,
 };
-// Each three-trial group includes both dial directions and Local.
 const CALLBACKS: &[TrialVariant] = &[REMOTE, LOCAL, REMOTE];
 
 fn dial_direction(trial: u64) -> (DialDirection, &'static str) {

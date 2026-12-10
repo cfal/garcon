@@ -1,5 +1,3 @@
-//! Git status, branches, refs, staging, commits, and remote sync.
-
 #[cfg(test)]
 mod tests;
 
@@ -18,7 +16,7 @@ use garcon_contract::git_refs::{DEFAULT_GIT_REF_SORT, GitRefSortDirection, GitRe
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Number, is_safe_integer, path::native, to_iso_string, trim, trim_end, utf16};
 use indexmap::{IndexMap, IndexSet};
-use regress::Regex;
+use regex::Regex;
 use tokio::fs;
 use tokio_util::sync::CancellationToken;
 
@@ -779,8 +777,7 @@ pub async fn collect_commit_message_context(
 }
 
 static TRACKING_COUNTS: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the static pattern is a valid ECMAScript expression.
-    Regex::new(r"^(?:ahead (\d+))?(?:, )?(?:behind (\d+))?$")
+    Regex::new(r"^(?:ahead ([0-9]+))?(?:, )?(?:behind ([0-9]+))?$")
         .expect("valid Git tracking count expression")
 });
 
@@ -812,12 +809,12 @@ pub async fn get_remote_status(project: &str) -> ExecutorResult<GitRemoteStatus>
     }
     let track = track.as_deref().unwrap_or("undefined");
     let counts = TRACKING_COUNTS
-        .find(track)
+        .captures(track)
         .ok_or("Git returned unrecognized upstream tracking counts.")?;
     let count = |index| {
         counts
-            .group(index)
-            .and_then(|range| track[range].parse::<f64>().ok())
+            .get(index)
+            .and_then(|count| count.as_str().parse::<f64>().ok())
             .unwrap_or_default()
     };
     let (ahead, behind) = (count(1), count(2));

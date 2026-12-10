@@ -20,15 +20,10 @@ pub fn record_count(length: usize) -> usize {
 
 pub fn encoded_bytes(length: usize) -> usize {
     let count = record_count(length);
-    // Reserves room for WebSocket framing/masking as well as encrypted headers/tags.
     length + 4 + count * (1 + TAG_BYTES + 14)
 }
 
-/// The plaintext records of one message: a start that declares the total
-/// length, then continuations. Each fragment is exactly the smaller of its
-/// capacity and the remaining length.
 pub fn message_records(payload: &[u8], text: bool) -> MessageRecords<'_> {
-    // INFALLIBLE: a message is capped far below 4 GiB before it is split into records.
     let total = u32::try_from(payload.len()).expect("a message length fits in 32 bits");
     MessageRecords {
         payload,
@@ -51,7 +46,6 @@ impl Iterator for MessageRecords<'_> {
     type Item = Vec<u8>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        // The start record is written once, for an empty message too.
         let first = !self.started;
         if !first && self.offset >= self.payload.len() {
             return None;
@@ -76,8 +70,6 @@ impl Iterator for MessageRecords<'_> {
     }
 }
 
-/// Reassembles the records of the one message in progress. There is no
-/// interleaving or partial delivery.
 #[derive(Default)]
 pub struct MessageAssembler {
     payload: Vec<u8>,
@@ -88,12 +80,10 @@ pub struct MessageAssembler {
 }
 
 impl MessageAssembler {
-    /// Whether a message has started and is not yet complete.
     pub fn active(&self) -> bool {
         self.active
     }
 
-    /// Returns the complete message once its last record arrives.
     pub fn receive(
         &mut self,
         record: &[u8],
@@ -105,7 +95,6 @@ impl MessageAssembler {
             if self.active || record.len() < START_HEADER_BYTES {
                 return Err(NoiseErrorCode::ProtocolError.into());
             }
-            // INFALLIBLE: the record holds the five header bytes this branch requires.
             let length: [u8; 4] = record[1..START_HEADER_BYTES]
                 .try_into()
                 .expect("the start record holds its header");
@@ -141,7 +130,6 @@ impl MessageAssembler {
         if !text {
             return Ok(Some(NoiseMessage::Binary(payload)));
         }
-        // Fatal decoding, and a byte-order mark stays part of the text.
         String::from_utf8(payload)
             .map(|text| Some(NoiseMessage::Text(text)))
             .map_err(|_| NoiseErrorCode::ProtocolError.into())

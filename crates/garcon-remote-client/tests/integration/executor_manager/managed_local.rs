@@ -1,6 +1,3 @@
-//! Managed Local: a worker on a loopback link backs "local" through the same
-//! remote client as other executors, with Local's wire shape and authority.
-
 use std::{
     cell::{Cell, RefCell},
     error::Error,
@@ -41,6 +38,7 @@ use garcon_interface::{
     terminals::{TerminalAttachKind, TerminalAttachRequest, TerminalAuthority, TerminalPeer},
 };
 use garcon_js::{Number, json::Opaque};
+use garcon_link::rpc_protocol::RpcMethod;
 use garcon_link::{
     link_handshake::LinkRole,
     message_session::SessionError,
@@ -68,7 +66,6 @@ use tokio_util::sync::CancellationToken;
 const PROJECT: &str = "/synthetic-local";
 const DEADLINE: Duration = Duration::from_secs(15);
 
-/// Executor IDs and endpoint protocols the controller's resolver received.
 type Resolutions = Rc<RefCell<Vec<(String, Vec<ApiProtocol>)>>>;
 
 fn description(instance: &str) -> Value {
@@ -102,33 +99,33 @@ fn ready_wire(instance: &str) -> String {
     )
 }
 
-/// Requests a holding worker answers only after the test releases them.
-const HELD: [&str; 3] = [
-    "projects.resolveFileMentions",
-    "files.read",
-    "execution.start",
+const HELD: [RpcMethod; 3] = [
+    RpcMethod::ProjectsResolveFileMentions,
+    RpcMethod::FilesRead,
+    RpcMethod::ExecutionStart,
 ];
 
-/// Requests one worker received, in arrival order, with the lane each used.
 #[derive(Default)]
 struct Received {
-    calls: RefCell<Vec<(String, RpcLane)>>,
+    calls: RefCell<Vec<(RpcMethod, RpcLane)>>,
     arrived: Notify,
     release: Notify,
 }
 
 async fn serve(
-    method: &str,
+    method: RpcMethod,
     lane: RpcLane,
     instance: &str,
     hold: bool,
     received: &Received,
 ) -> RpcResult {
-    received.calls.borrow_mut().push((method.to_owned(), lane));
+    received.calls.borrow_mut().push((method, lane));
     received.arrived.notify_one();
     match method {
-        "executor.describe" => Ok(Some(Opaque::from_value(description(instance)))),
-        "lifecycle.start" | "producers.bind" | "terminals.attach" => Ok(None),
+        RpcMethod::ExecutorDescribe => Ok(Some(Opaque::from_value(description(instance)))),
+        RpcMethod::LifecycleStart | RpcMethod::ProducersBind | RpcMethod::TerminalsAttach => {
+            Ok(None)
+        }
         method if HELD.contains(&method) => {
             if hold {
                 received.release.notified().await;
@@ -147,7 +144,6 @@ fn credential_reference(provider: &str) -> Opaque {
     }}))
 }
 
-/// Stands in for one `garcon-executor --managed-local` process.
 struct Worker {
     link: Rc<WebSocketLink>,
     serving: Rc<RefCell<Option<Rc<ExecutorRpcConnection>>>>,
@@ -159,7 +155,6 @@ impl Worker {
     fn dial(address: &str, instance: &'static str, hold: bool) -> Self {
         let mut options = WebSocketLinkOptions::new(LinkRole::Worker, SECRET.into());
         options.no_tls = true;
-        // An exited process never redials; keep a closed fixture from returning.
         options.redial_delays_ms = Some(vec![600_000]);
         let link = WebSocketLink::new(options).unwrap();
         let serving = Rc::new(RefCell::new(None));
@@ -181,7 +176,7 @@ impl Worker {
                         endpoint.handle(Rc::new(move |call, _, _, _| {
                             let received = received.clone();
                             Box::pin(async move {
-                                serve(&call.method, lane, instance, hold, &received).await
+                                serve(call.method, lane, instance, hold, &received).await
                             })
                         }));
                         Ok(())
@@ -205,7 +200,7 @@ impl Worker {
         self.serving.borrow().as_ref().unwrap().primary.clone()
     }
 
-    async fn call(&self, integration: &str, method: &str, request: Value) -> RpcResult {
+    async fn call(&self, integration: &str, method: RpcMethod, request: Value) -> RpcResult {
         self.primary()
             .call(
                 integration,
@@ -220,15 +215,14 @@ impl Worker {
         self.primary()
             .call(
                 integration,
-                "credentials.resolve",
+                RpcMethod::CredentialsResolve,
                 credential_reference(provider),
                 RpcCallOptions::default(),
             )
             .await
     }
 
-    /// Waits until `method` arrives and returns the lane it arrived on.
-    async fn received(&self, method: &str) -> RpcLane {
+    async fn received(&self, method: RpcMethod) -> RpcLane {
         timeout(DEADLINE, async {
             loop {
                 let lane = self
@@ -236,7 +230,7 @@ impl Worker {
                     .calls
                     .borrow()
                     .iter()
-                    .find(|(received, _)| received == method)
+                    .find(|(received, _)| *received == method)
                     .map(|(_, lane)| *lane);
                 if let Some(lane) = lane {
                     return lane;
@@ -253,7 +247,6 @@ impl Worker {
     }
 }
 
-/// The controller resolver's view of a request that holds until cancelled.
 #[derive(Default)]
 struct HeldCredential {
     signal: RefCell<Option<CancellationToken>>,
@@ -433,7 +426,6 @@ impl Controller {
     }
 }
 
-/// Renders a call failure as its delivery outcome and message.
 fn outcome(error: &(dyn Error + 'static)) -> String {
     let call = as_agent_call_error(error)
         .unwrap_or_else(|| panic!("expected a delivery outcome: {error:?}"));
@@ -463,7 +455,6 @@ async fn managed_local_projects_the_local_wire_shape_and_serves_only_credential_
                 ExecutorSnapshotAvailability::Offline
             );
 
-            // A worker that exits before connecting reports its reason without a transition.
             manager.local_worker_exited("Local executor exited with status 101");
             assert_eq!(controller.changes.get(), 1);
             assert!(controller.availability.borrow().is_empty());
@@ -521,10 +512,8 @@ async fn managed_local_projects_the_local_wire_shape_and_serves_only_credential_
             );
             assert_eq!(controller.resolutions.borrow().len(), 3);
 
-            // Local reports CLI authority for the controller's own listener; the
-            // managed worker link never forwards controller CLI calls.
             let cli = worker
-                .call("", "controllerCli.describe", Value::Null)
+                .call("", RpcMethod::ControllerCliDescribe, Value::Null)
                 .await
                 .unwrap_err();
             assert_eq!(
@@ -558,7 +547,7 @@ async fn worker_exit_after_link_loss_skips_the_reconnect_grace_and_a_replacement
             let first = controller.connect("first-instance", true).await;
             let in_flight = controller.resolve_mentions();
             assert_eq!(
-                first.received("projects.resolveFileMentions").await,
+                first.received(RpcMethod::ProjectsResolveFileMentions).await,
                 RpcLane::Primary
             );
 
@@ -644,7 +633,7 @@ async fn worker_exit_observed_before_socket_loss_never_enters_the_reconnect_grac
             let first = controller.connect("first-instance", true).await;
             let in_flight = controller.resolve_mentions();
             assert_eq!(
-                first.received("projects.resolveFileMentions").await,
+                first.received(RpcMethod::ProjectsResolveFileMentions).await,
                 RpcLane::Primary
             );
 
@@ -701,7 +690,9 @@ async fn an_exit_report_for_a_replaced_worker_leaves_the_replacement_serving() {
                 .await;
             let second = controller.connect("instance-b", true).await;
             let held = controller.resolve_mentions();
-            second.received("projects.resolveFileMentions").await;
+            second
+                .received(RpcMethod::ProjectsResolveFileMentions)
+                .await;
 
             let (changes, events) = (
                 controller.changes.get(),
@@ -724,7 +715,6 @@ async fn an_exit_report_for_a_replaced_worker_leaves_the_replacement_serving() {
                 timeout(DEADLINE, held).await.unwrap().unwrap(),
                 Ok("instance-b".into())
             );
-            // Reconnecting projects the recorded error, so the stale reason would show here.
             second.link.dispose().await;
             controller
                 .until(|| manager.is_reconnecting(LOCAL_EXECUTOR_ID))
@@ -740,7 +730,6 @@ async fn an_exit_report_for_a_replaced_worker_leaves_the_replacement_serving() {
                 Some(&ExecutorAvailability::Offline)
             );
             let changes = controller.changes.get();
-            // A repeated report for the settled process changes nothing.
             manager.local_worker_exited_for_instance(Some("instance-b"), "duplicate report");
             assert_eq!(controller.changes.get(), changes);
             assert_eq!(
@@ -762,7 +751,7 @@ async fn credential_resolution_cancellation_is_driven_by_the_worker() {
             let resolve = |provider: &str, signal: &CancellationToken| {
                 worker.primary().call(
                     "fixture",
-                    "credentials.resolve",
+                    RpcMethod::CredentialsResolve,
                     credential_reference(provider),
                     RpcCallOptions {
                         signal: Some(signal.clone()),
@@ -780,8 +769,6 @@ async fn credential_resolution_cancellation_is_driven_by_the_worker() {
             );
             assert!(controller.resolutions.borrow().is_empty());
 
-            // The worker's cancellation reaches the resolver, and the worker's call
-            // settles from that cancellation rather than from the resolver's reply.
             let signal = CancellationToken::new();
             let pending = spawn_local(resolve("held", &signal));
             timeout(DEADLINE, controller.held_credential.entered.notified())
@@ -801,8 +788,6 @@ async fn credential_resolution_cancellation_is_driven_by_the_worker() {
             );
             timeout(DEADLINE, resolver.cancelled()).await.unwrap();
 
-            // An abort has no wire form, so one the controller raises on its own
-            // reaches the worker as a provider failure.
             let error = worker.resolve("fixture", "aborted").await.unwrap_err();
             assert!(!is_abort_error(error.as_ref()));
             let failure = error.downcast_ref::<AgentIntegrationError>().unwrap();
@@ -835,8 +820,6 @@ fn start_request(binding: &AgentProducerBinding) -> AgentStartRequestV5 {
             submission: None,
         },
         prompt: "synthetic prompt".into(),
-        prompt_had_unpaired_surrogate: false,
-        raw_prompt: None,
         attachments: Vec::new(),
         carried_context: None,
     }
@@ -849,8 +832,6 @@ fn terminal_authority() -> TerminalAuthority {
     }
 }
 
-/// Holds a bulk call, a launch on a bound producer and a terminal attachment
-/// on the first worker, then reports its exit with or without a prior socket loss.
 async fn exit_settles_bulk_producer_and_terminal_work(socket_lost_first: bool) {
     let controller = Controller::start().await;
     let manager = &controller.manager;
@@ -871,7 +852,7 @@ async fn exit_settles_bulk_producer_and_terminal_work(socket_lost_first: bool) {
             .map(|_| ())
             .map_err(|error| outcome(error.as_ref()))
     });
-    assert_eq!(first.received("files.read").await, RpcLane::Bulk);
+    assert_eq!(first.received(RpcMethod::FilesRead).await, RpcLane::Bulk);
 
     let integration = manager
         .require_integration(&AgentExecutionTarget {
@@ -900,7 +881,10 @@ async fn exit_settles_bulk_producer_and_terminal_work(socket_lost_first: bool) {
                 .map_err(|error| outcome(error.as_ref()))
         }
     });
-    assert_eq!(first.received("execution.start").await, RpcLane::Primary);
+    assert_eq!(
+        first.received(RpcMethod::ExecutionStart).await,
+        RpcLane::Primary
+    );
 
     let terminals = runtime.get_terminal_service(None).await.unwrap();
     let peer = Rc::new(Peer::default());
@@ -947,7 +931,6 @@ async fn exit_settles_bulk_producer_and_terminal_work(socket_lost_first: bool) {
     let lost = Err("Unknown: The connection to the executor dropped before it replied.".into());
     assert_eq!(timeout(DEADLINE, read).await.unwrap().unwrap(), lost);
     assert_eq!(timeout(DEADLINE, launch).await.unwrap().unwrap(), lost);
-    // The retired binding is not held for a reconnect that cannot come.
     let closed = timeout(DEADLINE, integration.producers.close(binding.clone(), None))
         .await
         .unwrap()
@@ -970,7 +953,6 @@ async fn exit_settles_bulk_producer_and_terminal_work(socket_lost_first: bool) {
     let unavailable = "NotDispatched: Terminal attachment is unavailable";
     assert_eq!(outcome(input().await.unwrap_err().as_ref()), unavailable);
 
-    // The replacement neither adopts the retired binding nor the old attachment.
     let second = controller.connect("instance-b", false).await;
     let stale = integration.producers.bind(bind(), None).await.unwrap_err();
     let stale = as_agent_call_error(stale.as_ref()).unwrap();
@@ -984,7 +966,8 @@ async fn exit_settles_bulk_producer_and_terminal_work(socket_lost_first: bool) {
             .calls
             .borrow()
             .iter()
-            .any(|(method, _)| method.starts_with("terminals.") || method.starts_with("producers."))
+            .any(|(method, _)| method.as_str().starts_with("terminals.")
+                || method.as_str().starts_with("producers."))
     );
     manager.dispose().await.unwrap();
     first.link.dispose().await;

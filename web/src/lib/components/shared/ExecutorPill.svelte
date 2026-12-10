@@ -1,5 +1,4 @@
 <script lang="ts">
-	// Read-only label naming the executor a surface targets.
 
 	import type { HTMLAttributes } from 'svelte/elements';
 	import Network from '@lucide/svelte/icons/network';

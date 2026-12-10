@@ -1,11 +1,8 @@
-//! Generates chat titles.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;
 use garcon_base::{
     domain_error::DomainError,
-    event_loop::microtask_hop,
     log::{Logger, create_logger},
 };
 use garcon_contract::error_codes::ErrorCode;
@@ -80,7 +77,7 @@ impl TitleGenerationSettings for SettingsStore {
         chat_id: &str,
         title: &str,
     ) -> ExecutionOperationResult<bool> {
-        self.set_session_name_if_absent(chat_id, title).await
+        Ok(self.set_session_name_if_absent(chat_id, title).await?)
     }
 }
 
@@ -192,7 +189,6 @@ impl TitleGenerator {
         };
         let outcome: ExecutionOperationResult<_> = async {
             let ui = self.settings.ui_settings();
-            microtask_hop().await;
             let model = match usage {
                 TitleModelUse::Automatic => {
                     resolve_automatic_title_model_query(

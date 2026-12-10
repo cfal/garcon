@@ -1,5 +1,3 @@
-// Groups and filters the cross-repository pull request inbox.
-
 import type { PullRequestReviewInboxEntry } from '$shared/pull-request-reviews';
 
 export type PullRequestInboxGroupId =
@@ -16,7 +14,6 @@ export function inboxEntryKey(
 	return `${entry.repositoryId}#${entry.pull.number}`;
 }
 
-// Matches the title, number, author, or branch, and a pasted pull request link by its URL.
 export function matchesInboxSearch(entry: PullRequestReviewInboxEntry, query: string): boolean {
 	const text = query.trim().toLowerCase();
 	if (!text) return true;
@@ -35,7 +32,6 @@ function groupOf(entry: PullRequestReviewInboxEntry): PullRequestInboxGroupId {
 	return 'other-open';
 }
 
-// Places each matching pull request in the first group it belongs to, newest first.
 export function groupInbox(
 	entries: readonly PullRequestReviewInboxEntry[],
 	options: { query: string; repositoryId: string | null },

@@ -1,4 +1,4 @@
-use std::{cell::OnceCell, path::Path, rc::Rc};
+use std::{cell::OnceCell, error::Error, path::Path, rc::Rc};
 
 use garcon_base::errors::abort_error;
 use garcon_base::ticket_error::validate_ticket_input;
@@ -39,6 +39,7 @@ use super::{
 };
 
 type ChatExists = Rc<dyn Fn(&str) -> bool>;
+type CallerResult<T> = std::result::Result<T, Box<dyn Error>>;
 pub(super) type TicketInvalidation = Rc<dyn Fn(u64) -> Result<()>>;
 
 pub struct TicketServiceOptions {
@@ -59,7 +60,6 @@ fn write(
         if let Some(previous) = read_operation(database, &context)? {
             return Ok((previous, false));
         }
-        // Reference checks are captured at admission, but a durable retry takes precedence.
         references.map_err(TicketFault::into_error)?;
         let initial_comment = matches!(
             payload,
@@ -147,7 +147,7 @@ impl TicketService {
     pub async fn reader(
         &self,
         signal: &CancellationToken,
-        check: impl FnOnce() -> Result<()>,
+        check: impl FnOnce() -> CallerResult<()>,
     ) -> Result<TicketReader> {
         let permit = self.db.reserve(signal).await?;
         check()?;
@@ -158,7 +158,7 @@ impl TicketService {
         &self,
         context: &TicketMutationContext,
         signal: &CancellationToken,
-        check: impl FnOnce() -> Result<()>,
+        check: impl FnOnce() -> CallerResult<()>,
     ) -> Result<Option<TicketWriteResult>> {
         let permit = self.db.reserve(signal).await?;
         check()?;
@@ -174,7 +174,7 @@ impl TicketService {
         request: HttpTicketMutationRequest,
         caller: TicketCaller,
         signal: &CancellationToken,
-        check: impl FnOnce() -> Result<Guard>,
+        check: impl FnOnce() -> CallerResult<Guard>,
     ) -> Result<TicketWriteResult> {
         let declared = match &caller.actor {
             TicketActor::Chat { .. } => None,
@@ -189,7 +189,8 @@ impl TicketService {
             return Err(ticket_error(
                 ErrorCode::TICKET_UNAUTHORIZED,
                 "Ticket caller does not match the authenticated request.",
-            ));
+            )
+            .into());
         }
         let context = TicketMutationContext {
             expected_store_id: request.expected_store_id,
@@ -204,7 +205,7 @@ impl TicketService {
             caller,
         };
         if signal.is_cancelled() {
-            return Err(abort_error());
+            return Err(abort_error().into());
         }
         self.execute_checked(|| Ok(request.payload), context, signal, check)
             .await
@@ -212,20 +213,20 @@ impl TicketService {
 
     pub async fn write_or_replay(
         &self,
-        prepare: impl FnOnce() -> Result<TicketMutationPayload>,
+        prepare: impl FnOnce() -> CallerResult<TicketMutationPayload>,
         context: TicketMutationContext,
         signal: &CancellationToken,
-        check: impl FnOnce() -> Result<()>,
+        check: impl FnOnce() -> CallerResult<()>,
     ) -> Result<TicketWriteResult> {
         self.execute_checked(prepare, context, signal, check).await
     }
 
     async fn execute_checked<Guard: Send + 'static>(
         &self,
-        prepare: impl FnOnce() -> Result<TicketMutationPayload>,
+        prepare: impl FnOnce() -> CallerResult<TicketMutationPayload>,
         mut context: TicketMutationContext,
         signal: &CancellationToken,
-        check: impl FnOnce() -> Result<Guard>,
+        check: impl FnOnce() -> CallerResult<Guard>,
     ) -> Result<TicketWriteResult> {
         context.caller = validate_ticket_caller(context.caller)?;
         self.admit(&context)?;
@@ -235,11 +236,10 @@ impl TicketService {
         let payload = match prepare() {
             Ok(payload) => payload,
             Err(error) => {
-                // A durable receipt also wins over a failed local parse or project probe.
                 return permit
                     .read(move |store| store.read(|database| read_operation(database, &context)))
                     .await?
-                    .ok_or(error);
+                    .ok_or_else(|| error.into());
             }
         };
         let references = self
@@ -437,7 +437,7 @@ impl TicketService {
             return Err(ticket_error(
                 ErrorCode::TICKET_STORE_CHANGED,
                 "Ticket storage changed. Preserve the draft and refresh before creating a new request.",
-            ));
+            ).into());
         }
         let from_chat = match &context.caller.actor {
             TicketActor::Chat { .. } => true,
@@ -452,7 +452,8 @@ impl TicketService {
             return Err(ticket_error(
                 ErrorCode::TICKET_COMMANDS_DISABLED,
                 "Agent ticket commands are disabled.",
-            ));
+            )
+            .into());
         }
         Ok(())
     }
@@ -498,7 +499,8 @@ impl TicketService {
                     return Err(ticket_error(
                         ErrorCode::TICKET_VALIDATION_FAILED,
                         "An executor assignment must name the authenticated executor.",
-                    ));
+                    )
+                    .into());
                 }
                 Ok(())
             }
@@ -508,7 +510,8 @@ impl TicketService {
                     return Err(ticket_error(
                         ErrorCode::TICKET_VALIDATION_FAILED,
                         "A user assignment must name the current authenticated user.",
-                    ));
+                    )
+                    .into());
                 }
                 Ok(())
             }
@@ -520,7 +523,8 @@ impl TicketService {
             return Err(ticket_error(
                 ErrorCode::TICKET_CHAT_NOT_FOUND,
                 "The assigned or declared chat no longer exists.",
-            ));
+            )
+            .into());
         }
         Ok(())
     }

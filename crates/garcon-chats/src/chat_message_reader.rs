@@ -17,7 +17,6 @@ use garcon_ledger::{
 use tokio_util::sync::CancellationToken;
 
 pub type ResendCandidates = dyn Fn(&str) -> ExecutorResult<Vec<ResendCandidate>>;
-/// Captures the chat before the page read determines the expected view.
 pub type CaptureResendRead = dyn Fn(&str) -> ExecutorResult<ResendRead>;
 pub type ResendRead = Box<
     dyn FnOnce(

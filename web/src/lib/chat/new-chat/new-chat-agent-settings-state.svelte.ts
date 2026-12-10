@@ -97,7 +97,6 @@ export class NewChatAgentSettingsState {
 		const next = { ...this.byId };
 		for (const agentId of agentIds) {
 			if (this.#configuredAgentIds.has(agentId)) continue;
-			// Omitted schedule entries use catalog defaults; explicit empty envelopes stay empty.
 			next[agentId] = cloneAgentSettings(catalog.getDefaultAgentSettings(agentId));
 		}
 		this.byId = next;

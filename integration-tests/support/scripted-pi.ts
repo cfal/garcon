@@ -1,9 +1,3 @@
-// Runs the real pinned Pi CLI with its model swapped for a script. The CLI speaks the OpenAI
-// Chat Completions API to the provider in models.json, which points at
-// FakeChatCompletionsModel, so CLI behavior stays real while every model choice is
-// deterministic and no credential is required. Model discovery and RPC sessions both use
-// the pinned CLI and the fixture's isolated ~/.pi/agent.
-
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AgentSettingsEnvelope } from '../../contract/agent-integration.js';
@@ -46,8 +40,6 @@ export function startScriptedPiTestEnvironment(
   } = {},
 ): ScriptedPiTestEnvironment {
   const model = FakeChatCompletionsModel.start();
-  // The Pi bin uses /usr/bin/env node, so only the runner's node executable is exposed below.
-  // Adding its whole directory would also expose ambient agent binaries to catalog discovery.
   const nodeBinary = Bun.which('node');
   if (!nodeBinary) {
     model.stop();

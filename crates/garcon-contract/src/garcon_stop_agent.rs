@@ -1,5 +1,3 @@
-//! The Garcon stop-agent command, shared with `contract/garcon-stop-agent.ts`.
-
 use serde::Serialize;
 
 use crate::chat_id::ChatId;

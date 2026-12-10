@@ -41,7 +41,6 @@ export interface ChatActionControllerDeps {
 	}) => Promise<ChatTagsMutationResponse>;
 	onReloadChat?: (chatId: string) => Promise<void> | void;
 	notifyError: (message: string) => void;
-	/** Shows a notice until the returned function dismisses it. */
 	showProgress: (key: string, message: string) => () => void;
 	requestComposerFocus: () => void;
 	requestSidebarRecenter: () => void;
@@ -125,7 +124,7 @@ export class ChatActionController {
 				lastActivityAt: details.lastActivityAt,
 				agentSessionId: details.agentSessionId,
 				transcriptSource: details.transcriptSource,
-				carryOverSegments: details.carryOver.segments,
+				carryOverSegments: details.carryOver?.segments ?? [],
 			});
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
@@ -208,7 +207,6 @@ export class ChatActionController {
 	}
 
 	async forkChat(sourceChatId: string): Promise<void> {
-		// A long fork would otherwise look idle and invite a duplicate fork.
 		if (this.#pendingForks.has(sourceChatId)) return;
 		this.#pendingForks.add(sourceChatId);
 		const dismiss = this.deps.showProgress(`fork:${sourceChatId}`, m.chat_notice_forking_chat());

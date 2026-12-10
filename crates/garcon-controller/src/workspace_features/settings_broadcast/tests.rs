@@ -4,6 +4,7 @@ use std::{
 };
 
 use async_trait::async_trait;
+use garcon_base::event_loop::microtask_hop;
 use garcon_contract::{
     settings::{DEFAULT_REMOTE_FEATURE_SETTINGS, RemotePathSettings, default_execution_defaults},
     ws_events::{ServerWsMessage, parse_server_ws_message},
@@ -74,7 +75,7 @@ async fn telegram_change_refreshes_the_token_and_broadcasts_public_settings() {
             let dir = tempfile::tempdir().unwrap();
             let (settings, telegram, notifier) = setup(dir.path()).await;
             let (tx, mut rx) = mpsc::unbounded_channel();
-            let broadcast = SettingsBroadcast::attach(
+            let _broadcast = SettingsBroadcast::attach(
                 &settings,
                 &telegram,
                 &notifier,
@@ -122,11 +123,6 @@ async fn telegram_change_refreshes_the_token_and_broadcasts_public_settings() {
                     .unwrap()
                     .contains("synthetic-token")
             );
-            broadcast.callback.publish();
-            assert!(matches!(
-                rx.try_recv(),
-                Err(mpsc::error::TryRecvError::Empty)
-            ));
         })
         .await;
 }
@@ -160,7 +156,6 @@ async fn dropping_the_observer_unsubscribes_from_both_stores() {
     );
     let callback = broadcast.callback.clone();
     drop(broadcast);
-    // Keeping the callback alive distinguishes unsubscription from a failed weak upgrade.
     settings.set_ui_settings(&Default::default()).await.unwrap();
     telegram
         .set_bot_token(

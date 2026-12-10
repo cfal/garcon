@@ -16,7 +16,7 @@ use garcon_contract::{
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{json::stringify, trim};
 use indexmap::IndexMap;
-use regress::Regex;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -86,13 +86,13 @@ pub struct LeadingSlashCommand<'a> {
 
 pub fn parse_leading_slash_command(command: &str) -> Option<LeadingSlashCommand<'_>> {
     static LEADING_SLASH: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
-        Regex::new(r"^/([a-zA-Z0-9:_-]+)(?:\s+([\s\S]*))?$").expect("Codex slash command pattern")
+        Regex::new(r"^/([a-zA-Z0-9:_-]+)(?:[\s\x{FEFF}--\x{85}]+((?s:.)*))?$")
+            .expect("Codex slash command pattern")
     });
-    let parsed = LEADING_SLASH.find(command)?;
+    let parsed = LEADING_SLASH.captures(command)?;
     Some(LeadingSlashCommand {
-        name: &command[parsed.group(1)?],
-        rest: parsed.group(2).map_or("", |range| &command[range]),
+        name: parsed.get(1)?.as_str(),
+        rest: parsed.get(2).map_or("", |rest| rest.as_str()),
     })
 }
 
@@ -667,4 +667,21 @@ pub fn build_user_input(
 
 fn nonempty(value: Option<&str>) -> Option<&str> {
     value.filter(|text| !text.is_empty())
+}
+
+#[cfg(test)]
+mod slash_command_tests {
+    use super::*;
+
+    #[test]
+    fn splits_the_slash_command_at_ecmascript_white_space() {
+        assert_eq!(
+            parse_leading_slash_command("/review\u{FEFF}fix it\u{2028}now"),
+            Some(LeadingSlashCommand {
+                name: "review",
+                rest: "fix it\u{2028}now",
+            })
+        );
+        assert_eq!(parse_leading_slash_command("/review\u{85}x"), None);
+    }
 }

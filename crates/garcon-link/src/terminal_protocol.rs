@@ -1,5 +1,3 @@
-//! Validation of terminal RPC requests and parsing of terminal notifications.
-
 use garcon_contract::terminal::{
     TerminalErrorCode, TerminalStreamServerMessage, parse_terminal_create_request,
     parse_terminal_rename_request, parse_terminal_stream_client_message,

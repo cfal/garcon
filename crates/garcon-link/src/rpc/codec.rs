@@ -16,10 +16,7 @@ use garcon_interface::errors::{
 };
 use garcon_js::{
     is_safe_integer,
-    json::{
-        Opaque, as_number, contains_unpaired_surrogate_escape,
-        parse_transcript_envelope_replacing_unpaired_surrogate_values,
-    },
+    json::{Opaque, as_number},
 };
 use serde::Serialize;
 use serde_json::{Value, json, value::RawValue};
@@ -191,8 +188,6 @@ pub(super) fn decode_failure(value: &Value) -> Result<SessionError, SessionError
 }
 
 pub fn own_rpc_error(error: SessionError) -> Box<dyn Error> {
-    // The public services expose owned errors. Preserve the classes consumers
-    // inspect rather than replacing transport failures with their display text.
     if let Some(error) = error.downcast_ref::<ExecutorSessionLostError>() {
         return error.clone().into();
     }
@@ -209,7 +204,6 @@ pub fn own_rpc_error(error: SessionError) -> Box<dyn Error> {
         return error.clone().into();
     }
     if let Some(error) = as_domain_error(error.as_ref()) {
-        // The link's domain errors carry no cause; RPC does not transmit one.
         return DomainError {
             kind: error.kind.clone(),
             ..DomainError::new(
@@ -297,15 +291,6 @@ pub(super) fn frame_reply(id: &str, result: RpcResult) -> ReplyFrame<'_> {
     }
 }
 
-pub(super) fn controller_cli_body_token(mut raw: &str) -> Option<&str> {
-    for key in ["request", "http", "body"] {
-        let fields: HashMap<String, &RawValue> =
-            garcon_js::json::from_raw_str_in_transcript_envelope(raw).ok()?;
-        raw = fields.get(key)?.get();
-    }
-    Some(raw)
-}
-
 pub(super) fn raw_object(raw: &str) -> Result<HashMap<String, &RawValue>, serde_json::Error> {
     if raw.trim_start().starts_with('{') {
         garcon_js::json::from_raw_str_in_transcript_envelope(raw)
@@ -318,16 +303,6 @@ pub(super) fn raw_string(raw: Option<&RawValue>) -> Result<Option<String>, serde
     raw.filter(|value| value.get().starts_with('"'))
         .map(|value| garcon_js::json::from_raw_str_in_transcript_envelope(value.get()))
         .transpose()
-}
-
-pub(super) fn prompt_had_unpaired_surrogate(method: &str, raw: &str, frame: &Value) -> bool {
-    matches!(method, "execution.start" | "execution.resume")
-        && frame["request"]["prompt"]
-            .as_str()
-            .is_some_and(|prompt| prompt.contains('\u{fffd}'))
-        && contains_unpaired_surrogate_escape(raw.as_bytes())
-        && parse_transcript_envelope_replacing_unpaired_surrogate_values(raw, false)
-            .is_ok_and(|marked| marked["request"]["prompt"] == Value::Bool(false))
 }
 
 pub(super) fn opaque_field(value: &Value, key: &str) -> Opaque {

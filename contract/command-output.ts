@@ -16,7 +16,6 @@ export function isCommandOutputData(value: unknown): value is Record<string, unk
     && (value.channel !== 'stderr' || value.format === 'plain');
 }
 
-// `withheld` is a reported directory that a public share snapshot does not disclose.
 export type CommandWorkingDirectory =
   | { readonly kind: 'reported'; readonly path: string }
   | { readonly kind: 'withheld' }

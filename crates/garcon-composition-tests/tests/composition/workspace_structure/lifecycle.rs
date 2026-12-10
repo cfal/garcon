@@ -1,12 +1,10 @@
-//! Persistence, shutdown, and unwinding rules: atomic JSON writes, shutdown
-//! ordering, and leases and guards that release on drop.
-
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use syn::visit::Visit;
 
-use super::{compiled_only_for_tests, crate_sources, crates_root, source_at};
+use super::syntax::Source;
+use super::{compiled_only_for_tests, crate_sources};
 
 #[test]
 fn keeps_json_persistence_modules_on_the_shared_atomic_writer() {
@@ -19,72 +17,61 @@ fn keeps_json_persistence_modules_on_the_shared_atomic_writer() {
         "garcon-stores/src/api_providers/store.rs",
         "garcon-stores/src/api_providers/assignments.rs",
     ] {
-        let source = std::fs::read_to_string(crates_root().join(path)).unwrap();
-        let production = source.split("\n#[cfg(test)]\nmod tests {").next().unwrap();
-        assert!(production.contains("json_file_store::"), "{path}");
+        let source = Source::at(path);
+        let production = source.production();
+        assert!(production.mentions("json_file_store"), "{path}");
         if path == "garcon-stores/src/shares/store.rs" {
-            assert!(production.contains(".write_json_file_atomic("), "{path}");
+            assert!(
+                !production
+                    .method_calls(None, "write_json_file_atomic")
+                    .is_empty(),
+                "{path}"
+            );
         } else {
-            assert!(production.contains("AtomicJsonWriter"), "{path}");
-            assert!(production.contains(".write_json("), "{path}");
+            assert!(production.mentions("AtomicJsonWriter"), "{path}");
+            assert!(
+                !production.method_calls(None, "write_json").is_empty(),
+                "{path}"
+            );
         }
-        assert!(!production.contains("fs::write("), "{path}");
+        assert!(production.calls_to("fs::write").is_empty(), "{path}");
     }
 }
 
 #[test]
 fn fences_agent_actions_synchronously_and_stops_handoff_recovery_before_shutdown_drains_dependencies()
  {
-    let server = source_at("garcon-controller/src/server.rs");
-    let shutdown = server.split_once("pub async fn shutdown(self)").unwrap().1;
-    assert!(
-        shutdown.find("self.shutting_down.set(true)").unwrap() < shutdown.find(".await").unwrap()
-    );
+    let server = Source::at("garcon-controller/src/server.rs");
+    let shutdown = server.function("shutdown");
+    let fenced = shutdown.position("self.shutting_down.set(true)");
+    let first_await = shutdown.awaits().into_iter().min().unwrap();
+    assert!(fenced < first_await);
 
-    let cleanup = source_at("garcon-controller/src/server/cleanup.rs");
-    let prefix = cleanup.split_once("let quiesced = {").unwrap().1;
-    let before_abort = prefix.split_once("abort_for_shutdown(").unwrap().0;
-    assert!(before_abort.contains("StartedChatSurface::quiesce_execution"));
-    assert!(!before_abort.contains(".await"));
-    // The abort phase is the first suspension and precedes every drain.
-    assert!(
-        prefix.find("abort_for_shutdown(").unwrap()
-            < prefix.find("drain!(\"browser socket drain\"").unwrap()
-    );
+    let cleanup = Source::at("garcon-controller/src/server/cleanup.rs");
+    let quiesced = cleanup.binding("quiesced");
+    let [abort] = quiesced.method_calls(None, "abort_for_shutdown")[..] else {
+        panic!("the quiesced block aborts execution exactly once");
+    };
+    assert!(quiesced.position("StartedChatSurface::quiesce_execution") < abort);
+    assert!(quiesced.awaits().iter().all(|position| abort < *position));
+    assert!(abort < quiesced.macro_position("drain", "browser socket drain"));
 
-    let surface = source_at("garcon-controller/src/chat_surface/startup.rs");
-    let quiesce = surface
-        .split_once("pub(crate) fn quiesce_execution(")
-        .unwrap()
-        .1
-        .split_once("pub(crate) fn registry(")
-        .unwrap()
-        .0;
-    let actions = quiesce.find("self.agent_commands.shutdown()").unwrap();
-    let queue = quiesce.find("coordinator.begin_shutdown()").unwrap();
-    let handoffs = quiesce.find("handoffs.shutdown()").unwrap();
+    let surface = Source::at("garcon-controller/src/chat_surface/startup.rs");
+    let quiesce = surface.function("quiesce_execution");
+    let actions = quiesce.position("self.agent_commands.shutdown()");
+    let queue = quiesce.method_calls(Some("coordinator"), "begin_shutdown")[0];
+    let handoffs = quiesce.method_calls(Some("handoffs"), "shutdown")[0];
     assert!(actions < queue && queue < handoffs);
 }
 
-/// Lease and guard types released by something other than their own `Drop`,
-/// by crate directory and type name.
 const RELEASED_WITHOUT_DROP: [(&str, &str); 5] = [
-    // Its MutexGuard and TaskTrackerToken fields release on drop.
     ("garcon-base", "WriteGuard"),
-    // Its WriteGuard field releases on drop.
     ("garcon-stores", "CatalogRevisionLease"),
-    // Its CatalogRevisionLease field releases on drop.
     ("garcon-controller", "BoardLease"),
-    // Its WorkspaceLease fields release on drop.
     ("garcon-controller", "ControllerLease"),
-    // Core closes it explicitly; its documentation says why it has no Drop.
     ("garcon-ledger", "ProducerLease"),
 ];
 
-/// A lease or guard that releases nothing when a panic unwinds past it leaks
-/// what it holds, so each type with such a name implements `Drop`. Types are
-/// read from the workspace's `src` trees, outside `#[cfg(test)]` modules, and
-/// keyed by crate as well as name, since a `Drop` impl lives in its type's crate.
 #[test]
 fn lease_and_guard_types_release_on_drop() {
     type Key = (String, String);
@@ -188,9 +175,6 @@ fn lease_and_guard_types_release_on_drop() {
     }
 }
 
-/// A guard that asks `std::thread::panicking()` does not run when a contained
-/// future is dropped, which happens after `catch_unwind` has returned, nor when
-/// its task is simply dropped.
 #[test]
 fn production_code_does_not_ask_whether_the_thread_is_panicking() {
     #[derive(Default)]

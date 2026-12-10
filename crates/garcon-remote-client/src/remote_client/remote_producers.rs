@@ -1,5 +1,3 @@
-//! Client-side publication, resumption, and launch settlement for the worker relay.
-
 use std::{
     cell::{Cell, RefCell},
     error::Error,
@@ -37,7 +35,7 @@ use garcon_js::{
     is_safe_integer,
     json::{Opaque, as_number},
 };
-use garcon_link::rpc_protocol::method;
+use garcon_link::rpc_protocol::RpcMethod;
 use garcon_link::{
     failure_reason::{Failure, failure_reason},
     message_session::SessionError,
@@ -47,7 +45,7 @@ use garcon_link::{
 };
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, value::RawValue};
+use serde_json::Value;
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 
@@ -118,7 +116,6 @@ impl Binding {
     }
 
     fn can_acknowledge(&self) -> bool {
-        // A sealed owner can still settle its admitted prefix before lease close.
         self.ingress.get() != BindingIngress::Failed && !self.lifetime.is_cancelled()
     }
 
@@ -261,7 +258,7 @@ impl RemoteProducers {
             .rpc
             .call(
                 &self.integration_id,
-                method::PRODUCERS_BIND,
+                RpcMethod::ProducersBind,
                 payload,
                 held.rpc_options(&options),
             )
@@ -307,7 +304,7 @@ impl RemoteProducers {
                 .rpc
                 .call(
                     &self.integration_id,
-                    method::PRODUCERS_CLOSE,
+                    RpcMethod::ProducersClose,
                     payload,
                     held.rpc_options(&closing),
                 )
@@ -317,7 +314,7 @@ impl RemoteProducers {
             self.sessions
                 .call(
                     &self.integration_id,
-                    method::PRODUCERS_CLOSE,
+                    RpcMethod::ProducersClose,
                     payload,
                     closing,
                 )
@@ -328,11 +325,10 @@ impl RemoteProducers {
 
     pub async fn launch(
         &self,
-        method: &'static str,
+        method: RpcMethod,
         binding_ref: &AgentProducerBinding,
         run_id: &str,
         input: Opaque,
-        raw: Option<Box<RawValue>>,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         let state = self.bindings.borrow().get(&binding_ref.id).cloned();
@@ -355,7 +351,7 @@ impl RemoteProducers {
                             if let Some((rpc, handle)) = rpc.zip(handle) {
                                 rpc.call(
                                     &id,
-                                    method::EXECUTION_ABORT,
+                                    RpcMethod::ExecutionAbort,
                                     handle,
                                     RpcCallOptions::default(),
                                 )
@@ -387,10 +383,7 @@ impl RemoteProducers {
                         }
                     }
                 }));
-                let result =
-                    held.backing
-                        .rpc
-                        .call_launch(&id, method, input.clone(), raw.clone(), call);
+                let result = held.backing.rpc.call(&id, method, input.clone(), call);
                 Box::pin(async move {
                     let result = result.await.map_err(own_rpc_error)?;
                     decode(result.as_ref())
@@ -471,7 +464,6 @@ impl RemoteProducers {
         };
         let id = self.integration_id.clone();
         let sessions = self.sessions.clone();
-        // A Stop belongs to the worker that could have admitted this launch.
         spawn_started(async move {
             let _ = sessions
                 .send(RpcLane::Primary, options.clone(), |session| {
@@ -479,12 +471,11 @@ impl RemoteProducers {
                     let id = &id;
                     let request = request.clone();
                     async move {
-                        // The original acquires inline but awaits the acquired session before sending.
                         microtask_hop().await;
                         session
                             .backing
                             .rpc
-                            .call(id, method::PRODUCERS_CANCEL_LAUNCH, request, rpc_options)
+                            .call(id, RpcMethod::ProducersCancelLaunch, request, rpc_options)
                             .await
                             .map_err(own_rpc_error)
                     }
@@ -540,7 +531,7 @@ impl RemoteProducers {
             .rpc
             .call(
                 &self.integration_id,
-                method::PRODUCERS_RESUME,
+                RpcMethod::ProducersResume,
                 request,
                 RpcCallOptions::default(),
             )

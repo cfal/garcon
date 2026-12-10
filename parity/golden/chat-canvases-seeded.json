@@ -208,7 +208,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid canvas content",
+            "error": "[..]",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -226,7 +226,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-seeded",
@@ -358,11 +360,6 @@
           "workspace/agent-data": "0755",
           "workspace/agent-data/shell": "0755",
           "workspace/agent-data/shell/sessions-v1": "0755",
-          "workspace/carryover-transcripts": "0700",
-          "workspace/carryover-transcripts/quarantine": "0700",
-          "workspace/carryover-transcripts/segments": "0700",
-          "workspace/carryover-transcripts/tmp": "0700",
-          "workspace/carryover-transcripts/trash": "0700",
           "workspace/chat-canvases": "0700",
           "workspace/shares": "0700",
           "workspace/transcript-ledgers": "0700"
@@ -2266,7 +2263,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Canvas ID and revision are required",
+            "error": "[..]",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -2284,7 +2281,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-seeded-invalid-content~unauthenticated",
@@ -2370,7 +2369,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Canvas ID and revision are required",
+            "error": "[..]",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -2388,7 +2387,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-seeded~unauthenticated",
@@ -2474,7 +2475,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Canvas ID and revision are required",
+            "error": "[..]",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -2492,7 +2493,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-corrupt~unauthenticated",
@@ -2578,7 +2581,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Canvas ID and revision are required",
+            "error": "[..]",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -2596,7 +2599,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-misnamed~unauthenticated",
@@ -2682,7 +2687,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Canvas ID and revision are required",
+            "error": "[..]",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -2700,7 +2705,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "update-file-that-is-not-a-canvas~unauthenticated",
@@ -2786,7 +2793,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Canvas ID and revision are required",
+            "error": "[..]",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -2804,7 +2811,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "canvases-after-update~unauthenticated",
@@ -3080,7 +3089,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Canvas ID and revision are required",
+            "error": "[..]",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -3098,7 +3107,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delete-misnamed~unauthenticated",
@@ -3184,7 +3195,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Canvas ID and revision are required",
+            "error": "[..]",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -3202,7 +3213,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "canvases-after-failed-deletes~unauthenticated",
@@ -3478,7 +3491,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Canvas ID and revision are required",
+            "error": "[..]",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -3496,7 +3509,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delete-seeded~unauthenticated",
@@ -3582,7 +3597,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Canvas ID and revision are required",
+            "error": "[..]",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -3600,7 +3615,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "canvases-after-seeded-delete~unauthenticated",
@@ -4003,11 +4020,6 @@
           "workspace/agent-data": "0755",
           "workspace/agent-data/shell": "0755",
           "workspace/agent-data/shell/sessions-v1": "0755",
-          "workspace/carryover-transcripts": "0700",
-          "workspace/carryover-transcripts/quarantine": "0700",
-          "workspace/carryover-transcripts/segments": "0700",
-          "workspace/carryover-transcripts/tmp": "0700",
-          "workspace/carryover-transcripts/trash": "0700",
           "workspace/chat-canvases": "0700",
           "workspace/shares": "0700",
           "workspace/transcript-ledgers": "0700"

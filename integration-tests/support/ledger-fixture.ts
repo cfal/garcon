@@ -19,7 +19,6 @@ export const CURRENT_WORKSPACE_VERSION = 10;
 export const NATIVE_TRANSCRIPT_DRIFT_NOTICE =
   'The transcript may have changed outside Garcon. Consider reloading from native history.';
 
-// V5 transcript model, SQLite schema revision 3.
 const SCHEMA_VERSION = 3;
 const SCHEMA = `
   CREATE TABLE transcript_views (
@@ -207,7 +206,6 @@ export function decodeStoredLedgerRow(row: StoredLedgerRow): LedgerRow {
   }
 }
 
-// Projects only the row kinds used in publication assertions, not a server transcript fold.
 export function ledgerRowsToTranscriptMessages(rows: readonly LedgerRow[]): TranscriptMessage[] {
   return rows.flatMap(({ ordinal, ...row }) => {
     let message: ChatMessage;
@@ -294,7 +292,6 @@ export function readLedgerSnapshot(workspace: string, chatId: string) {
   });
 }
 
-/** Seeds stopped fixture workspaces. Reads always use separate, read-only connections. */
 export class LedgerFixture {
   #writer: { path: string; db: Database } | undefined;
 

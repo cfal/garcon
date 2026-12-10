@@ -193,7 +193,6 @@ test('keeps split chats virtualized during sustained delivery and responsive thr
     expect(Number.isFinite(firstOrdinal)).toBe(true);
     await viewport.hover();
     await page.mouse.wheel(0, -400);
-    // Revealing earlier rows can increase the physical offset while the reader moves upward.
     await page.waitForFunction(({ selector, firstOrdinal }) => {
       const rowId = document.querySelector(selector)?.getAttribute('data-chat-row-id');
       return Number(rowId?.split(':').at(-1)) < firstOrdinal;

@@ -1,9 +1,7 @@
-//! Resolves endpoint metadata. Credential release remains an access-policy operation.
-
 use std::rc::Rc;
 
 use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
+    domain_error::DomainError,
     errors::{DiagnosticError, ErrorMetadata},
 };
 use garcon_contract::{
@@ -127,7 +125,6 @@ pub struct ApiProviderEndpointResolver {
 }
 
 impl ApiProviderEndpointResolver {
-    /// The callback receives the agent ID and the effective executor ID.
     pub fn new(
         access: Rc<ApiProviderAccess>,
         supported_protocols: SupportedEndpointProtocols,
@@ -147,7 +144,7 @@ impl ApiProviderEndpointResolver {
         let providers = match self.access.list(&executor) {
             Ok(providers) => providers,
             Err(error)
-                if as_domain_error(error.as_ref()).is_some_and(|error| {
+                if error.domain_error().is_some_and(|error| {
                     error.code == ErrorCode::API_PROVIDER_STORAGE_UNAVAILABLE
                 }) =>
             {

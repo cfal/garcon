@@ -59,7 +59,8 @@ fn no_references() -> RetainReferences {
     })
 }
 
-fn code(error: Box<dyn Error>) -> PreambleErrorCode {
+fn code(error: impl Into<Box<dyn Error>>) -> PreambleErrorCode {
+    let error: Box<dyn Error> = error.into();
     error.downcast_ref::<PreambleDomainError>().unwrap().code
 }
 
@@ -412,7 +413,7 @@ async fn stale_create_checks_revision_before_generating_and_rejects_reused_ids()
             let store = PreambleStore::open(root.path().to_str().unwrap())
                 .await
                 .unwrap();
-            let error = store
+            let error: Box<dyn std::error::Error> = store
                 .create_with_generated_id(
                     9,
                     || panic!("must not generate"),
@@ -421,7 +422,8 @@ async fn stale_create_checks_revision_before_generating_and_rejects_reused_ids()
                     no_references(),
                 )
                 .await
-                .unwrap_err();
+                .unwrap_err()
+                .into();
             let error = error.downcast_ref::<PreambleDomainError>().unwrap();
             assert_eq!(error.code, PreambleErrorCode::REVISION_CONFLICT);
             assert!(error.retryable);

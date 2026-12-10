@@ -182,30 +182,28 @@ async fn returns_structured_validation_and_provider_errors_without_raw_details()
 }
 
 #[tokio::test]
-async fn validates_ticket_draft_well_formedness_before_querying_the_model() {
+async fn refuses_a_lone_surrogate_in_any_draft_before_querying_the_model() {
     LocalSet::new()
         .run_until(async {
             let provider = Rc::new(Provider::default());
             let route = route(&provider);
-            for target in ["ticket-description", "ticket-comment"] {
-                let request = format!(
-                    r#"{{"draft":"rough request \ud800","target":"{target}"}}"#
-                );
+            let oversized = "x".repeat(garcon_contract::tickets::TICKET_LIMITS.body_bytes);
+            for request in [
+                r#"{"draft":"rough request \ud800","target":"prompt"}"#.to_owned(),
+                r#"{"draft":"rough request \ud800","target":"ticket-description"}"#.to_owned(),
+                r#"{"draft":"rough request \udc00","target":"ticket-comment"}"#.to_owned(),
+                format!(r#"{{"draft":"{oversized}\ud800","target":"ticket-comment"}}"#),
+                r#"{"draft":"overwritten \ud800","draft":"rough request \ufffd","target":"ticket-description"}"#.to_owned(),
+            ] {
                 let (status, body) = post(&route, request.into_bytes()).await;
                 assert_eq!(status, StatusCode::BAD_REQUEST);
-                assert_eq!(body["errorCode"], "PROMPT_REFINEMENT_INVALID_REQUEST");
+                assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+                assert_eq!(body["error"], "Request body is not well-formed Unicode.");
             }
-            let oversized = "x".repeat(garcon_contract::tickets::TICKET_LIMITS.body_bytes);
-            let request = format!(
-                r#"{{"draft":"{oversized}\ud800","target":"ticket-comment"}}"#
-            );
-            let (status, body) = post(&route, request.into_bytes()).await;
-            assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
-            assert_eq!(body["errorCode"], "PROMPT_REFINEMENT_INPUT_TOO_LONG");
             assert_eq!(provider.queries.get(), 0);
             assert_eq!(provider.settings.get(), 0);
 
-            let valid = br#"{"draft":"overwritten \ud800","draft":"rough request \ufffd","target":"ticket-description"}"#;
+            let valid = br#"{"draft":"rough request \ufffd","target":"ticket-description"}"#;
             let (status, body) = post(&route, valid.to_vec()).await;
             assert_eq!(status, StatusCode::OK);
             assert_eq!(body["refinedPrompt"], "Refined request");

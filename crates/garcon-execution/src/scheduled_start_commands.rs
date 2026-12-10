@@ -1,5 +1,3 @@
-//! The scheduled start entry point of the start commands.
-
 use std::rc::Rc;
 
 use garcon_contract::{
@@ -21,7 +19,6 @@ pub async fn submit_scheduled_start(
 }
 
 fn scheduled_start_input(input: ScheduledChatStartInput) -> ChatStartInput {
-    // The scheduled path carries no settings envelope until the owner check.
     let agent_settings = input
         .agent_settings_by_id
         .as_value()
@@ -47,7 +44,6 @@ fn scheduled_start_input(input: ScheduledChatStartInput) -> ChatStartInput {
         thinking_mode: input.thinking_mode,
         agent_settings,
         command: input.command,
-        raw_command: input.raw_command,
         images: Some(Vec::new()),
         tags: input.tags,
         user_message_presentation: None,

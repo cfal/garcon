@@ -94,10 +94,11 @@ async fn enforces_revisions_and_exact_full_order_mutations_without_changing_the_
                 .unwrap();
             let before = store.snapshot();
             let bytes = fs::read(catalog_path(root.path())).await.unwrap();
-            let error = store
+            let error: Box<dyn std::error::Error> = store
                 .remove("a".into(), 1, no_references())
                 .await
-                .unwrap_err();
+                .unwrap_err()
+                .into();
             let error = error.downcast_ref::<PreambleDomainError>().unwrap();
             assert_eq!(error.code, PreambleErrorCode::REVISION_CONFLICT);
             assert!(error.retryable);
@@ -128,10 +129,11 @@ async fn reports_a_duplicate_generated_id_as_a_collision() {
                 .create(preamble(LOCAL), 0, no_references())
                 .await
                 .unwrap();
-            let error = store
+            let error: Box<dyn std::error::Error> = store
                 .create(preamble(LOCAL), 1, no_references())
                 .await
-                .unwrap_err();
+                .unwrap_err()
+                .into();
             let error = error.downcast_ref::<PreambleDomainError>().unwrap();
             assert_eq!(
                 (error.code, error.status),
