@@ -15,6 +15,7 @@ use tokio::{fs, sync::Mutex, task, time};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use crate::errors::{DiagnosticError, ErrorMetadata, io_error_metadata};
 use crate::{
     panic_containment::{contain_future, contain_sync, defer, panic_logger, test_fault},
     path_boundary::realpath,
@@ -503,6 +504,33 @@ async fn maintain_lock(heartbeat: Heartbeat) -> Result<(), HeartbeatError> {
         next_update = time::Instant::now() + Duration::from_millis(delay);
     };
     Err(HeartbeatError::Compromised(cause))
+}
+
+impl DiagnosticError for WorkspaceInUseError {
+    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+        ErrorMetadata::coded("WorkspaceInUseError", Self::CODE)
+    }
+}
+
+impl DiagnosticError for LockHeldError {
+    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+        ErrorMetadata::coded("Error", Self::CODE)
+    }
+}
+
+impl DiagnosticError for WorkspaceLeaseCompromised {
+    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+        ErrorMetadata::coded("Error", Self::CODE)
+    }
+}
+
+impl DiagnosticError for AcquireWorkspaceLeaseError {
+    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+        match self {
+            Self::Io(error) => io_error_metadata(error),
+            Self::InUse(error) => error.diagnostic_metadata(),
+        }
+    }
 }
 
 #[cfg(test)]

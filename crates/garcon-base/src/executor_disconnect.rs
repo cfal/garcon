@@ -2,6 +2,7 @@ use std::error::Error;
 use std::fmt;
 use std::ops::Deref;
 
+use crate::errors::{DiagnosticError, ErrorMetadata};
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationError};
 
 pub const EXECUTOR_DISCONNECTED_MID_TURN: &str = "Executor disconnected mid-turn. The turn may still be running on the executor. Reload from native history after it finishes to recover missing output.";
@@ -77,6 +78,12 @@ pub fn as_agent_integration_error<'a>(
     error
         .downcast_ref::<AgentIntegrationError>()
         .or_else(|| as_agent_call_error(error).map(|call| &**call))
+}
+
+impl DiagnosticError for ExecutorSessionLostError {
+    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+        ErrorMetadata::coded("AgentCallError", self.call.code.as_str())
+    }
 }
 
 #[cfg(test)]

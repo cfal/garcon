@@ -6,6 +6,7 @@ use http_body_util::BodyExt;
 use serde_json::Value;
 
 use crate::domain_error::DomainError;
+use crate::errors::{DiagnosticError, ErrorMetadata};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MalformedJsonError {
@@ -140,6 +141,12 @@ where
 pub fn get_token_from_request<B>(request: &Request<B>) -> Option<String> {
     let header = fetch_header_value(request.headers(), &http::header::AUTHORIZATION)?;
     header.strip_prefix("Bearer ").map(str::to_owned)
+}
+
+impl DiagnosticError for MalformedJsonError {
+    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+        ErrorMetadata::named("MalformedJsonError")
+    }
 }
 
 #[cfg(test)]

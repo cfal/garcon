@@ -1,3 +1,4 @@
+mod erased_metadata;
 mod errors_fs_interop;
 mod executor_path;
 #[cfg(unix)]

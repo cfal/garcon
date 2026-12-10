@@ -7,6 +7,7 @@ use garcon_contract::{
 };
 
 use crate::domain_error::DomainError;
+use crate::errors::{DiagnosticError, ErrorMetadata};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct TicketErrorPolicy {
@@ -100,4 +101,10 @@ pub fn validate_ticket_input<T, E: Into<Box<dyn Error>>>(
             Err(error) => error,
         },
     )
+}
+
+impl DiagnosticError for TicketDomainError {
+    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+        ErrorMetadata::coded(Self::NAME, self.domain.code.as_str())
+    }
 }
