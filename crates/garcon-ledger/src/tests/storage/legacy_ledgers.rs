@@ -1,0 +1,153 @@
+use std::{path::Path, rc::Rc};
+
+use rusqlite::Connection;
+use serde_json::json;
+
+use crate::{
+    contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, transcript_view_id},
+    directories::LEGACY_LEDGER_FILENAME,
+    errors::LedgerError,
+    store::{TranscriptLedgerStore, TranscriptLedgerStoreOptions},
+};
+
+use super::legacy_fixture::{LEGACY_AT, probe_pin, write_legacy_ledger};
+
+const CHAT: &str = "legacy-chat";
+const VIEW: &str = "legacy-view";
+
+fn store(root: &Path) -> Rc<TranscriptLedgerStore> {
+    Rc::new(
+        TranscriptLedgerStore::new_managed(
+            root.to_str().unwrap(),
+            TranscriptLedgerStoreOptions::default(),
+        )
+        .unwrap(),
+    )
+}
+
+fn notice(index: usize) -> LedgerRowDraft {
+    LedgerRowDraft {
+        at: LEGACY_AT.into(),
+        provider_meta: None,
+        data: LedgerRowData::Notice {
+            message: format!("synthetic legacy row {index}"),
+            detail: LedgerNoticeDetail::Other(json!({"type": "synthetic"}).into()),
+        },
+    }
+}
+
+type Dump = (i64, Vec<String>, Vec<Vec<String>>);
+
+fn dump(path: &Path) -> Dump {
+    let db = Connection::open(path).unwrap();
+    let version = db
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    let schema = db
+        .prepare("SELECT name FROM sqlite_master ORDER BY name")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<String>>>()
+        .unwrap();
+    let rows = db
+        .prepare(
+            "SELECT view_id, status, created_at, content_start_ordinal FROM transcript_views
+             ORDER BY view_id",
+        )
+        .unwrap()
+        .query_map([], |row| {
+            Ok(vec![
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?.to_string(),
+            ])
+        })
+        .unwrap()
+        .chain(
+            db.prepare(
+                "SELECT view_id, ordinal, kind, payload_json FROM transcript_rows
+                 ORDER BY view_id, ordinal",
+            )
+            .unwrap()
+            .query_map([], |row| {
+                Ok(vec![
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?.to_string(),
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ])
+            })
+            .unwrap()
+            .collect::<Vec<_>>(),
+        )
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    db.close().unwrap();
+    (version, schema, rows)
+}
+
+async fn read_and_close(root: &Path) {
+    let store = store(root);
+    let pin = probe_pin(&store, CHAT).await;
+    let view = store.current_view(CHAT).unwrap().unwrap();
+    assert_eq!(view.view_id, transcript_view_id(VIEW).unwrap());
+    assert_eq!(
+        store
+            .page(CHAT, &view.view_id, 10, None)
+            .unwrap()
+            .rows
+            .len(),
+        3
+    );
+    assert_eq!(store.current_session(CHAT).unwrap(), None);
+    let refused = store.append(CHAT, &view.view_id, &[notice(9)]).unwrap_err();
+    assert!(matches!(
+        refused.downcast_ref::<LedgerError>(),
+        Some(LedgerError::LegacyLedgerReadOnly { .. })
+    ));
+    drop(pin);
+    store.close_for_test().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_legacy_ledger_only_ever_receives_the_index_upgrade_to_v3() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let db = write_legacy_ledger(root.path(), CHAT, VIEW, &[notice(0), notice(1), notice(2)]);
+            db.execute_batch(
+                "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+                   VALUES ('abandoned', 'staging', '2026-11-28T09:00:00.000Z', 1);
+                 INSERT INTO transcript_rows(view_id, ordinal, kind, at, client_message_id, payload_json)
+                   VALUES ('abandoned', 1, 'notice', '2026-11-28T09:00:00.000Z', NULL, '{}');
+                 DROP INDEX transcript_ticket_outcome_correlation;
+                 DROP INDEX transcript_session_rows;
+                 PRAGMA user_version = 1;",
+            )
+            .unwrap();
+            db.close().unwrap();
+            let path = root.path().join(CHAT).join(LEGACY_LEDGER_FILENAME);
+            let (version, schema, rows) = dump(&path);
+            assert_eq!(version, 1);
+
+            read_and_close(root.path()).await;
+            let (upgraded_version, upgraded_schema, upgraded_rows) = dump(&path);
+            assert_eq!(upgraded_version, 3);
+            assert_eq!(upgraded_rows, rows);
+            let mut expected_schema = schema;
+            expected_schema.extend([
+                "transcript_session_rows".to_owned(),
+                "transcript_ticket_outcome_correlation".to_owned(),
+            ]);
+            expected_schema.sort();
+            assert_eq!(upgraded_schema, expected_schema);
+
+            let upgraded = std::fs::read(&path).unwrap();
+            read_and_close(root.path()).await;
+            assert_eq!(std::fs::read(&path).unwrap(), upgraded);
+            assert!(!root.path().join(CHAT).join("ledger-v4.sqlite").exists());
+        })
+        .await;
+}

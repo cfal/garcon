@@ -1,8 +1,8 @@
 use std::{collections::HashSet, marker::PhantomData};
 
 use crate::{
-    blocking_store::CloseOutcome, connection_entry::ConnectionCloseAttempt, errors::LedgerError,
-    failure_fences::StagedWriteError,
+    blocking_store::CloseOutcome, connection_entry::ConnectionCloseAttempt,
+    directories::LedgerFormat, errors::LedgerError, failure_fences::StagedWriteError,
 };
 use garcon_base::log::Logger;
 use tokio_util::task::TaskTracker;
@@ -25,11 +25,12 @@ pub(in crate::store) enum CheckoutReason {
     Delete,
     HandoffFull,
     StageBatch,
+    Maintain,
 }
 
 impl CheckoutReason {
     fn returns_writer(self) -> bool {
-        matches!(self, Self::HandoffFull | Self::StageBatch)
+        matches!(self, Self::HandoffFull | Self::StageBatch | Self::Maintain)
     }
 }
 
@@ -194,8 +195,11 @@ impl TranscriptLedgerStore {
         residency.require_admitting().ok()?;
         let mut idle = cache
             .entries
-            .keys()
-            .filter_map(|id| residency.slots.get(id.as_str()))
+            .iter()
+            .filter(|(_, entry)| {
+                entry.format != LedgerFormat::V4 || !entry.memory.maintenance.due()
+            })
+            .filter_map(|(id, _)| residency.slots.get(id.as_str()))
             .filter(|slot| cache.is_idle(slot));
         let first = idle.next()?;
         idle.nth(cache.cache_size - 1)?;
@@ -222,6 +226,69 @@ impl TranscriptLedgerStore {
         cache
             .residency
             .start_checkout(key, CheckoutReason::EvictIdle)
+            .map(Some)
+    }
+
+    pub(in crate::store) fn maintenance_candidate(
+        &self,
+        now: tokio::time::Instant,
+        idle_delay: std::time::Duration,
+    ) -> Result<LedgerKey, Option<tokio::time::Instant>> {
+        let state = self.state.borrow();
+        let cache = &state.connections;
+        if cache.residency.require_admitting().is_err() {
+            return Err(None);
+        }
+        let mut wake: Option<tokio::time::Instant> = None;
+        for (chat_id, entry) in &cache.entries {
+            let maintenance = &entry.memory.maintenance;
+            if entry.format != LedgerFormat::V4
+                || !maintenance.due()
+                || state.fences.write_failure(chat_id).is_some()
+            {
+                continue;
+            }
+            let Some(slot) = cache.residency.slots.get(chat_id.as_str()) else {
+                continue;
+            };
+            if !cache.is_idle(slot) {
+                continue;
+            }
+            let ready = maintenance.last_used.map_or(now, |used| used + idle_delay);
+            if ready <= now {
+                return Ok(slot.key.clone());
+            }
+            wake = Some(wake.map_or(ready, |earliest| earliest.min(ready)));
+        }
+        Err(wake)
+    }
+
+    pub(in crate::store) fn try_begin_maintenance_checkout(
+        &self,
+        key: &LedgerKey,
+    ) -> LedgerResult<Option<CheckoutTicket>> {
+        let mut state = self.state.borrow_mut();
+        let StoreState {
+            connections: cache,
+            fences,
+        } = &mut *state;
+        let due = cache.entries.get(key.chat_id()).is_some_and(|entry| {
+            entry.format == LedgerFormat::V4 && entry.memory.maintenance.due()
+        });
+        if !due
+            || cache.residency.require_admitting().is_err()
+            || fences.write_failure(key.chat_id()).is_some()
+            || cache.open_failure(key.chat_id()).is_some()
+            || !cache
+                .residency
+                .slot(key)
+                .is_ok_and(|slot| cache.is_idle(slot))
+        {
+            return Ok(None);
+        }
+        cache
+            .residency
+            .start_checkout(key, CheckoutReason::Maintain)
             .map(Some)
     }
 
@@ -333,8 +400,10 @@ impl TranscriptLedgerStore {
         let slot = residency.slot_mut(&ticket.key)?;
         let checkout = slot.checkout(&ticket)?;
         if checkout.phase != CheckoutPhase::Reserved
-            && !(checkout.reason == CheckoutReason::StageBatch
-                && checkout.phase == (CheckoutPhase::Taken { has_entry: false }))
+            && !(matches!(
+                checkout.reason,
+                CheckoutReason::StageBatch | CheckoutReason::Maintain
+            ) && checkout.phase == (CheckoutPhase::Taken { has_entry: false }))
         {
             return Err(Admission::Retired.into());
         }

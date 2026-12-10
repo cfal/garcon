@@ -54,6 +54,7 @@ mod cleanup;
 mod close_fault;
 mod handoff_checkpoint;
 mod legacy_upgrade;
+mod maintenance;
 mod passive_checkpoint;
 mod read_pages;
 mod residency;
@@ -226,6 +227,10 @@ impl TranscriptLedgerStore {
                 .resend
                 .get_mut()
                 .record(expected_view_id, &rows);
+            entry
+                .memory
+                .maintenance
+                .record_append(drafts.len(), encoded_payload_bytes(&encoded));
             Self::record_checkpoint_commit(entry, || encoded_payload_bytes(&encoded));
             Ok(rows)
         })
@@ -301,6 +306,10 @@ impl TranscriptLedgerStore {
                 })
             })?;
             entry.next_ordinal += committed_rows.len() as u64;
+            entry
+                .memory
+                .maintenance
+                .record_append(committed_rows.len(), encoded_payload_bytes(&encoded));
             if let Some(cache) = scanned {
                 *entry.memory.resend.get_mut() = cache;
             }
@@ -728,6 +737,10 @@ fn append_notice(
     append()?;
     entry.next_ordinal += 1;
     entry.memory.resend.get_mut().record(view_id, &rows);
+    entry
+        .memory
+        .maintenance
+        .record_append(1, encoded_payload_bytes(encoded));
     Ok(rows.pop().expect("materialized notice"))
 }
 

@@ -1,7 +1,7 @@
 use std::{error::Error, rc::Rc};
 
 use futures::future::{FutureExt, LocalBoxFuture, Shared};
-use garcon_base::log::Logger;
+use garcon_base::{event_loop::yield_to_event_loop, log::Logger};
 
 use crate::{
     blocking_store::{DrainOutcome, LedgerOpener},
@@ -13,6 +13,7 @@ use crate::{
 
 use super::{
     LOGGER, LedgerKey, TranscriptLedgerStore,
+    maintenance::MaintenanceWake,
     residency::{
         CheckoutReason, DrainMode,
         checkout::{CheckoutTakeFailure, CheckoutTicket, DrainTicket},
@@ -36,8 +37,18 @@ impl WriterDrainFailure {
 
 impl TranscriptLedgerStore {
     pub(crate) async fn trim_idle_writers(self: &Rc<Self>) {
+        let mut stalled = false;
         loop {
-            self.wait_for_idle_trim().await;
+            match self.next_maintenance() {
+                MaintenanceWake::Now(_) if !stalled => {}
+                MaintenanceWake::At(at) if !stalled => {
+                    tokio::select! {
+                        () = self.wait_for_idle_trim() => {}
+                        () = tokio::time::sleep_until(at) => {}
+                    }
+                }
+                _ => self.wait_for_idle_trim().await,
+            }
             while let Some(candidate) = self.idle_eviction_candidate() {
                 if let Err(error) = self.evict_if_idle(&candidate).await {
                     LOGGER.warn(&format!(
@@ -45,6 +56,24 @@ impl TranscriptLedgerStore {
                         candidate.chat_id(),
                     ));
                     break;
+                }
+            }
+            stalled = false;
+            while let MaintenanceWake::Now(candidate) = self.next_maintenance() {
+                match self.maintain_if_idle(&candidate).await {
+                    Ok(true) => yield_to_event_loop().await,
+                    Ok(false) => {
+                        stalled = true;
+                        break;
+                    }
+                    Err(error) => {
+                        LOGGER.warn(&format!(
+                            "Ledger maintenance failed for {}: {error}",
+                            candidate.chat_id(),
+                        ));
+                        stalled = true;
+                        break;
+                    }
                 }
             }
         }

@@ -205,6 +205,7 @@ fn legacy_ledger(rows: &[LedgerRowDraft]) -> Connection {
 
 fn v4_ledger() -> Connection {
     let db = Connection::open_in_memory().unwrap();
+    schema::prepare_new_file(&db).unwrap();
     db.execute_batch("PRAGMA foreign_keys = ON").unwrap();
     schema::create_schema(&db).unwrap();
     db.execute(
@@ -676,4 +677,173 @@ fn a_corrupt_block_fences_reads_with_an_undecodable_row() {
             .unwrap()
             .is_some()
     );
+}
+
+fn synthetic_tool_output(seed: usize, lines: usize) -> String {
+    const WORDS: [&str; 12] = [
+        "handler", "request", "response", "ledger", "result", "module", "config", "session",
+        "error", "buffer", "stream", "value",
+    ];
+    (0..lines)
+        .map(|line| {
+            let word = WORDS[(seed * 31 + line * 7) % WORDS.len()];
+            let other = WORDS[(seed * 17 + line * 11) % WORDS.len()];
+            format!(
+                "src/{word}/{other}_{}.rs:{}: fn {word}_{other}_{}(input: &{other}) -> Result<{word}, Error> {{ // {}",
+                (seed + line) % 97,
+                line * 13 % 4000,
+                (seed * line) % 1013,
+                seed.wrapping_mul(2_654_435_761).wrapping_add(line) % 1_000_003
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn synthetic_corpus_row(index: usize) -> LedgerRowDraft {
+    let lines = if index.is_multiple_of(7) {
+        40 + index % 360
+    } else {
+        1 + index % 6
+    };
+    provider(json!({
+        "type": "tool-result", "timestamp": AT, "toolId": format!("tool-{index}"),
+        "content": {"output": synthetic_tool_output(index, lines)}, "isError": false,
+    }))
+}
+
+#[test]
+#[ignore = "measures corpus size and full-page decode cost on an otherwise idle host"]
+fn measure_corpus_size_and_full_page_decode() {
+    use std::time::Instant;
+    let root = tempfile::tempdir().unwrap();
+    let chats = 12;
+    let rows_per_chat = 3_000;
+    let (mut legacy_bytes, mut v4_bytes, mut payload_bytes) = (0_u64, 0_u64, 0_u64);
+    let mut page_samples: Vec<(f64, f64)> = Vec::new();
+    for chat in 0..chats {
+        let drafts: Vec<_> = (0..rows_per_chat)
+            .map(|index| synthetic_corpus_row(chat * rows_per_chat + index))
+            .collect();
+        payload_bytes += encode_drafts(&drafts)
+            .unwrap()
+            .iter()
+            .map(|row| row.encoded.payload_json.len() as u64)
+            .sum::<u64>();
+        let legacy_path = root.path().join(format!("legacy-{chat}.sqlite"));
+        let legacy_db = Connection::open(&legacy_path).unwrap();
+        legacy_db
+            .execute_batch("PRAGMA journal_mode = WAL")
+            .unwrap();
+        create_legacy_schema(&legacy_db).unwrap();
+        legacy_db
+            .execute(
+                "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+                 VALUES (?, 'current', ?, 1)",
+                params![VIEW, AT],
+            )
+            .unwrap();
+        for batch in encode_drafts(&drafts).unwrap().chunks(500).enumerate() {
+            let (offset, rows) = batch;
+            run_transaction(&legacy_db, || {
+                for (index, row) in rows.iter().enumerate() {
+                    legacy_db.execute(
+                        "INSERT INTO transcript_rows(view_id, ordinal, kind, at, client_message_id, payload_json)
+                         VALUES (?, ?, ?, ?, ?, ?)",
+                        params![
+                            VIEW,
+                            (offset * 500 + index + 1) as i64,
+                            row.draft.data.kind(),
+                            row.draft.at,
+                            row.encoded.client_message_id,
+                            row.encoded.payload_json,
+                        ],
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        }
+        let v4_path = root.path().join(format!("v4-{chat}.sqlite"));
+        let v4_db = Connection::open(&v4_path).unwrap();
+        schema::prepare_new_file(&v4_db).unwrap();
+        v4_db
+            .execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON")
+            .unwrap();
+        schema::create_schema(&v4_db).unwrap();
+        v4_db
+            .execute(
+                "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+                 VALUES (?, 'current', ?, 1)",
+                params![VIEW, AT],
+            )
+            .unwrap();
+        for (offset, rows) in drafts.chunks(500).enumerate() {
+            append(&v4_db, rows, (offset * 500 + 1) as u64);
+            seal(&v4_db);
+        }
+        let freed = freelist_pages(&v4_db).unwrap();
+        incremental_vacuum(&v4_db, freed).unwrap();
+        for before in [None, Some(1_500)] {
+            let measure = |database: LedgerDatabase<'_>| {
+                let mut samples: Vec<f64> = (0..15)
+                    .map(|_| {
+                        let started = Instant::now();
+                        std::hint::black_box(
+                            read_raw_page(database, &view_id(), 1000, before).unwrap(),
+                        );
+                        started.elapsed().as_secs_f64() * 1000.0
+                    })
+                    .collect();
+                samples.sort_by(f64::total_cmp);
+                samples[samples.len() / 2]
+            };
+            page_samples.push((measure(legacy(&legacy_db)), measure(v4(&v4_db))));
+        }
+        legacy_db.close().unwrap();
+        v4_db.close().unwrap();
+        legacy_bytes += std::fs::metadata(&legacy_path).unwrap().len();
+        v4_bytes += std::fs::metadata(&v4_path).unwrap().len();
+    }
+    let mib = |bytes: u64| bytes as f64 / 1024.0 / 1024.0;
+    eprintln!(
+        "corpus: {chats} chats x {rows_per_chat} rows, payload {:.2} MiB; legacy ledger.sqlite {:.2} MiB; ledger-v4.sqlite {:.2} MiB; ratio {:.2}x",
+        mib(payload_bytes),
+        mib(legacy_bytes),
+        mib(v4_bytes),
+        legacy_bytes as f64 / v4_bytes as f64
+    );
+    let median = |mut values: Vec<f64>| {
+        values.sort_by(f64::total_cmp);
+        values[values.len() / 2]
+    };
+    eprintln!(
+        "1000-row page read and decode, median ms: legacy {:.3}, v4 sealed {:.3}; worst v4 {:.3}",
+        median(page_samples.iter().map(|sample| sample.0).collect()),
+        median(page_samples.iter().map(|sample| sample.1).collect()),
+        page_samples
+            .iter()
+            .map(|sample| sample.1)
+            .fold(0.0, f64::max),
+    );
+    assert!(v4_bytes < legacy_bytes);
+}
+
+#[test]
+fn incremental_vacuum_returns_every_requested_free_page() {
+    let db = v4_ledger();
+    append(&db, &rows_for_vacuum(), 1);
+    seal(&db);
+    let seq = require_view_seq(&db, VIEW).unwrap();
+    while !run_transaction(&db, || delete_view_storage_batch(&db, seq)).unwrap() {}
+    let free = freelist_pages(&db).unwrap();
+    assert!(free > 10, "{free}");
+    incremental_vacuum(&db, free - 5).unwrap();
+    assert_eq!(freelist_pages(&db).unwrap(), 5);
+    incremental_vacuum(&db, VACUUM_PAGES_PER_STEP).unwrap();
+    assert_eq!(freelist_pages(&db).unwrap(), 0);
+}
+
+fn rows_for_vacuum() -> Vec<LedgerRowDraft> {
+    (0..300).map(synthetic_corpus_row).collect()
 }

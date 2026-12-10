@@ -321,6 +321,9 @@ impl ConnectionCache {
         if let Some(index) = self.entries.get_index_of(chat_id) {
             self.entries.move_index(index, self.entries.len() - 1);
         }
+        if let Some(entry) = self.entries.get_mut(chat_id) {
+            entry.memory.maintenance.last_used = Some(tokio::time::Instant::now());
+        }
     }
 
     pub(super) fn available_pinned(&mut self, chat_id: &str) -> LedgerResult<&mut ConnectionEntry> {

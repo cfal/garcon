@@ -1,9 +1,12 @@
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::{
+    blocks::BlockEncoder,
     codec::StoredLedgerRow,
+    connection_entry::LedgerMaintenance,
+    contracts::TranscriptViewId,
     errors::{LedgerCodecError, LedgerError, UndecodableLedgerRowError},
-    sqlite_operations::{LedgerResult, run_query},
+    sqlite_operations::{LedgerResult, run_query, run_transaction},
 };
 
 mod append;
@@ -22,9 +25,16 @@ pub(crate) use queries::{
     submission_ordinal, ticket_outcome_ordinal,
 };
 pub(crate) use rows::ViewRows;
-pub(crate) use seal::{delete_view_storage_batch, seal_complete_blocks};
+pub(crate) use seal::{
+    delete_view_storage_batch, freelist_pages, incremental_vacuum, seal_complete_blocks,
+    tail_stats, truncate_large_wal,
+};
 
 pub const MAX_V4_ORDINAL: u64 = 0xFFFF_FFFF;
+pub const VACUUM_FREELIST_PAGES: u64 = 64;
+pub const VACUUM_PAGES_PER_STEP: u64 = 1024;
+pub const SEAL_BLOCKS_PER_STEP: usize = 8;
+pub const WAL_TRUNCATE_BYTES: u64 = 4 * 1024 * 1024;
 const ORDINAL_MASK: i64 = 0xFFFF_FFFF;
 const MAX_VIEW_SEQ: i64 = 0x7FFF_FFFF;
 
@@ -84,6 +94,46 @@ pub(crate) fn view_seq(db: &Connection, view_id: &str) -> LedgerResult<Option<Vi
 pub(crate) fn require_view_seq(db: &Connection, view_id: &str) -> LedgerResult<ViewSeq> {
     view_seq(db, view_id)?
         .ok_or_else(|| LedgerError::Schema("Transcript view is missing".into()).into())
+}
+
+pub(crate) fn maintenance_snapshot(
+    db: &Connection,
+    current: Option<&TranscriptViewId>,
+) -> LedgerResult<LedgerMaintenance> {
+    let (tail_rows, tail_bytes) = match current {
+        Some(view) => tail_stats(db, require_view_seq(db, view.as_str())?)?,
+        None => (0, 0),
+    };
+    Ok(LedgerMaintenance {
+        tail_rows,
+        tail_bytes,
+        freelist_pages: freelist_pages(db)?,
+        ..LedgerMaintenance::default()
+    })
+}
+
+pub(crate) fn maintenance_step(
+    db: &Connection,
+    current: Option<&TranscriptViewId>,
+) -> LedgerResult<(LedgerMaintenance, usize)> {
+    let mut written = 0;
+    if let Some(view) = current {
+        let seq = require_view_seq(db, view.as_str())?;
+        let before = tail_stats(db, seq)?.1;
+        let mut encoder = BlockEncoder::new()?;
+        run_transaction(db, || {
+            seal_complete_blocks(db, seq, &mut encoder, SEAL_BLOCKS_PER_STEP)
+        })?;
+        written += before.saturating_sub(tail_stats(db, seq)?.1) as usize;
+    }
+    let free = freelist_pages(db)?;
+    if free > 0 {
+        incremental_vacuum(db, VACUUM_PAGES_PER_STEP)?;
+        written += free.saturating_sub(freelist_pages(db)?) as usize * 4096;
+    }
+    let mut snapshot = maintenance_snapshot(db, current)?;
+    snapshot.recheck = free > VACUUM_PAGES_PER_STEP && snapshot.freelist_pages > 0;
+    Ok((snapshot, written))
 }
 
 pub(crate) fn lookup_row(

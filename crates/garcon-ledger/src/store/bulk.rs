@@ -82,6 +82,7 @@ impl TranscriptLedgerStore {
             )?;
             entry.current = Some(promoted.clone());
             entry.next_ordinal = staging_next_ordinal;
+            entry.refresh_maintenance();
             let prior = std::mem::replace(
                 entry.memory.resend.get_mut(),
                 resend.take().map_or_else(ResendCache::default, |cache| *cache),

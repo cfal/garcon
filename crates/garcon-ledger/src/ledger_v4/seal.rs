@@ -1,3 +1,5 @@
+use std::{path::Path, time::Duration};
+
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{
@@ -6,7 +8,7 @@ use crate::{
     sqlite_operations::{LedgerResult, as_error, non_negative_integer},
 };
 
-use super::{ViewSeq, corrupt_storage, ordinal_of_id};
+use super::{ViewSeq, WAL_TRUNCATE_BYTES, corrupt_storage, ordinal_of_id};
 
 const DELETE_TAIL_ROWS: i64 = 2000;
 const DELETE_BLOCKS: i64 = 32;
@@ -147,4 +149,49 @@ pub(crate) fn delete_view_storage_batch(db: &Connection, seq: ViewSeq) -> Ledger
         })
         .map_err(as_error)?;
     Ok((rows as i64) < DELETE_TAIL_ROWS && (blocks as i64) < DELETE_BLOCKS)
+}
+
+pub(crate) fn tail_stats(db: &Connection, seq: ViewSeq) -> LedgerResult<(u64, u64)> {
+    db.prepare_cached(
+        "SELECT count(*), coalesce(sum(payload_bytes), 0) FROM transcript_rows
+         WHERE id BETWEEN ? AND ?",
+    )
+    .and_then(|mut statement| {
+        statement.query_row(params![seq.first_id(), seq.last_id()], |row| {
+            Ok((
+                non_negative_integer(row.get(0)?, 0)?,
+                non_negative_integer(row.get(1)?, 1)?,
+            ))
+        })
+    })
+    .map_err(as_error)
+}
+
+pub(crate) fn freelist_pages(db: &Connection) -> LedgerResult<u64> {
+    db.query_row("PRAGMA freelist_count", [], |row| {
+        non_negative_integer(row.get(0)?, 0)
+    })
+    .map_err(as_error)
+}
+
+pub(crate) fn truncate_large_wal(db: &Connection, ledger: &Path) -> LedgerResult<bool> {
+    let mut wal = ledger.as_os_str().to_owned();
+    wal.push("-wal");
+    if std::fs::metadata(&wal).map_or(0, |metadata| metadata.len()) <= WAL_TRUNCATE_BYTES {
+        return Ok(false);
+    }
+    db.busy_timeout(Duration::ZERO).map_err(as_error)?;
+    let busy: i64 = db
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+        .map_err(as_error)?;
+    Ok(busy == 0)
+}
+
+pub(crate) fn incremental_vacuum(db: &Connection, pages: u64) -> LedgerResult<()> {
+    let mut statement = db
+        .prepare(&format!("PRAGMA incremental_vacuum({pages})"))
+        .map_err(as_error)?;
+    let mut freed = statement.query([]).map_err(as_error)?;
+    while freed.next().map_err(as_error)?.is_some() {}
+    Ok(())
 }

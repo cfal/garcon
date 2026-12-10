@@ -1,0 +1,523 @@
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use rusqlite::{Connection, hooks::Action};
+
+use super::*;
+use crate::{
+    contracts::{
+        LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, TranscriptViewId, transcript_view_id,
+    },
+    input_submission::input_detail,
+    store::{InitializeViewInput, LedgerAdmissionError, StageViewInput},
+};
+
+const AT: &str = "2026-12-01T00:00:00.000Z";
+const CHAT: &str = "chat";
+
+fn managed(root: &Path) -> Rc<TranscriptLedgerStore> {
+    Rc::new(TranscriptLedgerStore::new_managed(root.to_str().unwrap(), Default::default()).unwrap())
+}
+
+fn noise(seed: u64, length: usize) -> String {
+    let mut state = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+    (0..length)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            char::from(b"0123456789abcdefghijklmnopqrstuv"[(state >> 59) as usize])
+        })
+        .collect()
+}
+
+fn notice(seed: u64, length: usize) -> LedgerRowDraft {
+    LedgerRowDraft {
+        at: AT.into(),
+        provider_meta: None,
+        data: LedgerRowData::Notice {
+            message: noise(seed, length),
+            detail: LedgerNoticeDetail::Other(serde_json::json!({"type": "synthetic"}).into()),
+        },
+    }
+}
+
+fn input(content: &str) -> LedgerRowDraft {
+    LedgerRowDraft {
+        at: AT.into(),
+        provider_meta: None,
+        data: LedgerRowData::UserInput {
+            detail: input_detail(
+                garcon_contract::chat_types::UserMessage {
+                    timestamp: AT.into(),
+                    content: content.into(),
+                    images: None,
+                    metadata: None,
+                    presentation: None,
+                },
+                Vec::new(),
+                None,
+                false,
+            ),
+        },
+    }
+}
+
+fn rows(seed: u64, count: usize) -> Vec<LedgerRowDraft> {
+    (0..count)
+        .map(|index| notice(seed * 1_000_003 + index as u64, 1_200))
+        .collect()
+}
+
+fn ledger_bytes(root: &Path) -> u64 {
+    std::fs::metadata(root.join(CHAT).join("ledger-v4.sqlite"))
+        .unwrap()
+        .len()
+}
+
+fn page_report(root: &Path) -> String {
+    let db = Connection::open(root.join(CHAT).join("ledger-v4.sqlite")).unwrap();
+    let pragma = |name: &str| -> i64 {
+        db.query_row(&format!("PRAGMA {name}"), [], |row| row.get(0))
+            .unwrap()
+    };
+    format!(
+        "pages {} free {} auto_vacuum {}",
+        pragma("page_count"),
+        pragma("freelist_count"),
+        pragma("auto_vacuum"),
+    )
+}
+
+async fn seed(store: &Rc<TranscriptLedgerStore>, view: &str, drafts: &[LedgerRowDraft]) {
+    store
+        .seed_view_for_test(
+            CHAT,
+            InitializeViewInput {
+                view_id: Some(transcript_view_id(view).unwrap()),
+                content_start_ordinal: 1,
+                rows: drafts,
+            },
+        )
+        .await
+        .unwrap();
+}
+
+async fn settle(store: &TranscriptLedgerStore) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        tokio::task::yield_now().await;
+        while !store.lifecycle_tasks().is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("ledger lifecycle work did not settle");
+}
+
+async fn converge(store: &Rc<TranscriptLedgerStore>) -> usize {
+    let key = store.register_chat_key(CHAT).unwrap();
+    let mut steps = 0;
+    while store.maintain_if_idle(&key).await.unwrap() {
+        steps += 1;
+        assert!(steps < 10_000, "maintenance did not converge");
+    }
+    steps
+}
+
+async fn surviving_view_bytes(drafts: &[LedgerRowDraft]) -> u64 {
+    let root = tempfile::tempdir().unwrap();
+    let store = managed(root.path());
+    seed(&store, "baseline", drafts).await;
+    converge(&store).await;
+    store.close_for_test().await.unwrap();
+    ledger_bytes(root.path())
+}
+
+async fn check_replacement_converges(replacement: Vec<LedgerRowDraft>, restart: bool) {
+    let root = tempfile::tempdir().unwrap();
+    let mut store = managed(root.path());
+    seed(&store, "original", &rows(1, 3_000)).await;
+    store.close_chat_for_test(CHAT).await.unwrap();
+    let original = ledger_bytes(root.path());
+    store
+        .replace_view_for_test(
+            CHAT,
+            StageViewInput {
+                view_id: transcript_view_id("replacement").unwrap(),
+                content_start_ordinal: 1,
+                rows: &replacement,
+            },
+        )
+        .await
+        .unwrap();
+    settle(&store).await;
+    let key = store.register_chat_key(CHAT).unwrap();
+    {
+        let _pin = store.probe_existing_pinned(&key).await.unwrap().unwrap();
+        assert!(
+            !store.maintain_if_idle(&key).await.unwrap(),
+            "pinned chats are never maintained"
+        );
+    }
+    assert!(store.maintain_if_idle(&key).await.unwrap());
+    if restart {
+        store.close_for_test().await.unwrap();
+        store = managed(root.path());
+        let key = store.register_chat_key(CHAT).unwrap();
+        drop(store.probe_existing_pinned(&key).await.unwrap().unwrap());
+    }
+    converge(&store).await;
+    let rows_after = store
+        .with_pin_for_test(CHAT, |pinned| pinned.current_rows(CHAT))
+        .await
+        .unwrap();
+    assert_eq!(rows_after.len(), replacement.len());
+    store.close_for_test().await.unwrap();
+    let converged = ledger_bytes(root.path());
+    let report = page_report(root.path());
+    let baseline = surviving_view_bytes(&replacement).await;
+    assert!(
+        converged <= baseline + baseline / 4 + 64 * 1024,
+        "converged {converged} bytes ({report}) against a {baseline}-byte surviving view (original {original}, restart {restart})"
+    );
+    assert!(original > 4 * converged, "{original} -> {converged}");
+}
+
+#[tokio::test]
+async fn reload_clear_and_clear_before_converge_to_the_surviving_view_size() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for restart in [false, true] {
+                check_replacement_converges(rows(2, 400), restart).await;
+                check_replacement_converges(Vec::new(), restart).await;
+                check_replacement_converges(rows(1, 3_000)[2_800..].to_vec(), restart).await;
+            }
+        })
+        .await;
+}
+
+#[derive(Default)]
+struct Deletions {
+    current: (usize, usize, usize),
+    committed: Vec<(usize, usize, usize)>,
+    threads: Vec<std::thread::ThreadId>,
+}
+
+#[tokio::test]
+async fn a_replaced_view_is_deleted_off_the_loop_in_bounded_transactions() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = managed(root.path());
+            seed(&store, "original", &rows(3, 6_000)).await;
+            let deletions = Arc::new(Mutex::new(Deletions::default()));
+            store
+                .with_pin_for_test(CHAT, |pinned| {
+                    pinned.read(CHAT, |entry| {
+                        let observed = deletions.clone();
+                        entry.db.update_hook(Some(
+                            move |action: Action, _: &str, table: &str, _: i64| {
+                                if action != Action::SQLITE_DELETE {
+                                    return;
+                                }
+                                let mut observed = observed.lock().unwrap();
+                                observed.threads.push(std::thread::current().id());
+                                match table {
+                                    "transcript_rows" => observed.current.0 += 1,
+                                    "transcript_blocks" => observed.current.1 += 1,
+                                    "transcript_views" => observed.current.2 += 1,
+                                    _ => {}
+                                }
+                            },
+                        ))?;
+                        let committed = deletions.clone();
+                        entry.db.commit_hook(Some(move || {
+                            let mut observed = committed.lock().unwrap();
+                            let current = std::mem::take(&mut observed.current);
+                            observed.committed.push(current);
+                            false
+                        }))?;
+                        Ok(())
+                    })
+                })
+                .await
+                .unwrap();
+            store
+                .replace_view_for_test(
+                    CHAT,
+                    StageViewInput {
+                        view_id: transcript_view_id("replacement").unwrap(),
+                        content_start_ordinal: 1,
+                        rows: &rows(4, 10),
+                    },
+                )
+                .await
+                .unwrap();
+            settle(&store).await;
+            {
+                let observed = deletions.lock().unwrap();
+                let loop_thread = std::thread::current().id();
+                let deleting: Vec<_> = observed
+                    .committed
+                    .iter()
+                    .filter(|(rows, blocks, views)| rows + blocks + views > 0)
+                    .collect();
+                assert!(deleting.len() > 2, "{deleting:?}");
+                for &&(rows, blocks, _) in &deleting {
+                    assert!(
+                        rows <= 2_000 && blocks <= 32,
+                        "{rows} rows and {blocks} blocks"
+                    );
+                }
+                assert!(deleting.last().is_some_and(|(_, _, views)| *views == 1));
+                assert!(!observed.threads.is_empty());
+                assert!(observed.threads.iter().all(|thread| *thread != loop_thread));
+            }
+            store.close_for_test().await.unwrap();
+        })
+        .await;
+}
+
+fn pragmas(store: &TranscriptLedgerStore) -> (i64, i64, String) {
+    store
+        .read(CHAT, |entry| {
+            let busy: i64 = entry
+                .db
+                .query_row("PRAGMA busy_timeout", [], |row| row.get(0))?;
+            let auto: i64 = entry
+                .db
+                .query_row("PRAGMA wal_autocheckpoint", [], |row| row.get(0))?;
+            Ok((busy, auto, format!("{:?}", entry.memory.resend.borrow())))
+        })
+        .unwrap()
+}
+
+fn layout(root: &Path) -> (i64, i64) {
+    let db = Connection::open(root.join(CHAT).join("ledger-v4.sqlite")).unwrap();
+    db.query_row(
+        "SELECT (SELECT count(*) FROM transcript_rows), (SELECT count(*) FROM transcript_blocks)",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn sealing_keeps_the_resend_cache_and_warm_pragmas_and_waits_for_appends() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = managed(root.path());
+            let key = store.register_chat_key(CHAT).unwrap();
+            let mut drafts = rows(5, 150);
+            drafts.push(input("synthetic pending input"));
+            let view: TranscriptViewId = {
+                let _pin = store.pin_chat_for_test(CHAT).await.unwrap();
+                store
+                    .initialize_current_view(
+                        CHAT,
+                        InitializeViewInput {
+                            view_id: None,
+                            content_start_ordinal: 1,
+                            rows: &drafts,
+                        },
+                    )
+                    .unwrap()
+                    .view_id
+            };
+            assert_eq!(layout(root.path()), (151, 0));
+            let replay = |store: &TranscriptLedgerStore| {
+                (
+                    store.replay_rows(CHAT, &view, 0, 151, 1000).unwrap(),
+                    store.replay_rows(CHAT, &view, 60, 140, 7).unwrap(),
+                    store
+                        .replay_rows_bounded(CHAT, &view, 63, 151, 1000, 5_000)
+                        .unwrap(),
+                    store.page(CHAT, &view, 100, Some(130)).unwrap(),
+                    store.resend_candidates(CHAT).unwrap(),
+                )
+            };
+            let before = {
+                let _pin = store.pin_installed(&key).unwrap();
+                (pragmas(&store), store.current_rows(CHAT).unwrap())
+            };
+            let replayed = {
+                let _pin = store.pin_installed(&key).unwrap();
+                replay(&store)
+            };
+            assert!(store.maintain_if_idle(&key).await.unwrap());
+            assert_eq!(layout(root.path()), (151 - 128, 2));
+            let after = {
+                let _pin = store.pin_installed(&key).unwrap();
+                (pragmas(&store), store.current_rows(CHAT).unwrap())
+            };
+            assert_eq!(after, before);
+            assert_eq!((after.0.0, after.0.1), (0, 0));
+            {
+                let _pin = store.pin_installed(&key).unwrap();
+                assert_eq!(replay(&store), replayed);
+            }
+            assert_eq!(replayed.4.len(), 1);
+            assert!(!store.maintain_if_idle(&key).await.unwrap());
+
+            {
+                let _pin = store.pin_installed(&key).unwrap();
+                store.append(CHAT, &view, &rows(6, 60)).unwrap();
+            }
+            let mut maintaining = Box::pin(store.maintain_if_idle(&key));
+            assert!(futures::poll!(maintaining.as_mut()).is_pending());
+            assert!(matches!(
+                store.pin_installed(&key).err().unwrap().downcast_ref(),
+                Some(LedgerAdmissionError::CheckoutBusy | LedgerAdmissionError::NotInstalled)
+            ));
+            let mut pinning = Box::pin(store.probe_existing_pinned(&key));
+            assert!(futures::poll!(pinning.as_mut()).is_pending());
+            assert!(maintaining.await.unwrap());
+            let pin = pinning.await.unwrap().unwrap();
+            let appended = store
+                .append(CHAT, &view, &[input("after sealing")])
+                .unwrap();
+            assert_eq!(appended[0].ordinal, 212);
+            let all = store.current_rows(CHAT).unwrap();
+            assert_eq!(all.len(), 212);
+            assert!(
+                all.iter()
+                    .enumerate()
+                    .all(|(index, row)| row.ordinal == index as u64 + 1)
+            );
+            assert_eq!(all[..151], before.1[..]);
+            drop(pin);
+            assert_eq!(layout(root.path()).1, 3);
+            store.close_for_test().await.unwrap();
+        })
+        .await;
+}
+
+fn wal_bytes(root: &Path) -> u64 {
+    std::fs::metadata(root.join(CHAT).join("ledger-v4.sqlite-wal"))
+        .map_or(0, |metadata| metadata.len())
+}
+
+async fn large_wal_ledger(root: &Path) -> (Rc<TranscriptLedgerStore>, LedgerKey) {
+    let store = managed(root);
+    let key = store.register_chat_key(CHAT).unwrap();
+    let drafts: Vec<_> = (0..70).map(|index| notice(9_000 + index, 70_000)).collect();
+    {
+        let _pin = store.pin_chat_for_test(CHAT).await.unwrap();
+        store
+            .initialize_current_view(
+                CHAT,
+                InitializeViewInput {
+                    view_id: None,
+                    content_start_ordinal: 1,
+                    rows: &drafts,
+                },
+            )
+            .unwrap();
+    }
+    settle(&store).await;
+    assert!(wal_bytes(root) > crate::ledger_v4::WAL_TRUNCATE_BYTES);
+    (store, key)
+}
+
+#[tokio::test]
+async fn a_seal_truncates_a_large_wal_when_no_reader_holds_it() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (store, key) = large_wal_ledger(root.path()).await;
+            let before = {
+                let _pin = store.pin_installed(&key).unwrap();
+                (pragmas(&store), store.current_rows(CHAT).unwrap())
+            };
+            assert!(store.maintain_if_idle(&key).await.unwrap());
+            assert_eq!(wal_bytes(root.path()), 0);
+            assert!(layout(root.path()).1 > 0);
+            let after = {
+                let _pin = store.pin_installed(&key).unwrap();
+                (pragmas(&store), store.current_rows(CHAT).unwrap())
+            };
+            assert_eq!(after, before);
+            assert_eq!((after.0.0, after.0.1), (0, 0));
+            store.close_for_test().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_held_reader_leaves_the_wal_in_place_and_the_seal_completes() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (store, key) = large_wal_ledger(root.path()).await;
+            let before = {
+                let _pin = store.pin_installed(&key).unwrap();
+                pragmas(&store)
+            };
+            let reader = Connection::open(root.path().join(CHAT).join("ledger-v4.sqlite")).unwrap();
+            reader.execute_batch("BEGIN").unwrap();
+            let views: i64 = reader
+                .query_row("SELECT count(*) FROM transcript_views", [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(views, 1);
+            let held = wal_bytes(root.path());
+            let started = std::time::Instant::now();
+            let maintained =
+                tokio::time::timeout(Duration::from_secs(5), store.maintain_if_idle(&key))
+                    .await
+                    .expect("maintenance waited on a held reader");
+            assert!(maintained.unwrap());
+            assert!(started.elapsed() < Duration::from_secs(2));
+            assert!(layout(root.path()).1 > 0);
+            assert!(wal_bytes(root.path()) >= held);
+            let after = {
+                let _pin = store.pin_installed(&key).unwrap();
+                pragmas(&store)
+            };
+            assert_eq!(after, before);
+            assert_eq!((after.0, after.1), (0, 0));
+            reader.execute_batch("COMMIT").unwrap();
+            drop(reader);
+            store.close_for_test().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn maintenance_waits_for_its_idle_delay() {
+    tokio::time::pause();
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = managed(root.path());
+            let key = store.register_chat_key(CHAT).unwrap();
+            {
+                let _pin = store.pin_chat_for_test(CHAT).await.unwrap();
+                store
+                    .initialize_current_view(
+                        CHAT,
+                        InitializeViewInput {
+                            view_id: None,
+                            content_start_ordinal: 1,
+                            rows: &rows(7, 70),
+                        },
+                    )
+                    .unwrap();
+            }
+            assert!(matches!(store.next_maintenance(), MaintenanceWake::At(_)));
+            tokio::time::advance(MAINTENANCE_IDLE_DELAY).await;
+            let MaintenanceWake::Now(candidate) = store.next_maintenance() else {
+                panic!("an idle chat with a full tail is due after its delay");
+            };
+            assert_eq!(candidate, key);
+            assert!(store.maintain_if_idle(&key).await.unwrap());
+            assert!(matches!(store.next_maintenance(), MaintenanceWake::Idle));
+            store.close_for_test().await.unwrap();
+        })
+        .await;
+}

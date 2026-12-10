@@ -3,8 +3,13 @@ use std::{cell::RefCell, error::Error, path::PathBuf};
 use rusqlite::Connection;
 
 use crate::{
-    blocking_store::LedgerKey, contracts::TranscriptView, directories::LedgerFormat,
-    input_composition::ResendCache, sqlite_operations::SqliteError,
+    blocking_store::LedgerKey,
+    blocks::{BLOCK_MAX_PAYLOAD_BYTES, BLOCK_MAX_ROWS},
+    contracts::TranscriptView,
+    directories::LedgerFormat,
+    input_composition::ResendCache,
+    ledger_v4::{VACUUM_FREELIST_PAGES, maintenance_snapshot},
+    sqlite_operations::SqliteError,
 };
 
 #[derive(Debug)]
@@ -54,6 +59,21 @@ impl ConnectionEntry {
     pub fn database_path(&self) -> PathBuf {
         PathBuf::from(&self.directory).join(self.format.file_name())
     }
+
+    pub(crate) fn refresh_maintenance(&mut self) {
+        if self.format != LedgerFormat::V4 {
+            return;
+        }
+        let view = self.current.as_ref().map(|view| &view.view_id);
+        if let Ok(snapshot) = maintenance_snapshot(&self.db, view) {
+            let maintenance = &mut self.memory.maintenance;
+            *maintenance = LedgerMaintenance {
+                last_used: maintenance.last_used,
+                suspended: maintenance.suspended,
+                ..snapshot
+            };
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -62,4 +82,30 @@ pub(crate) struct ConnectionMemory {
     pub checkpoint_key: Option<LedgerKey>,
     pub commits_since_checkpoint: u32,
     pub bytes_since_checkpoint: usize,
+    pub maintenance: LedgerMaintenance,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LedgerMaintenance {
+    pub tail_rows: u64,
+    pub tail_bytes: u64,
+    pub freelist_pages: u64,
+    pub recheck: bool,
+    pub suspended: bool,
+    pub last_used: Option<tokio::time::Instant>,
+}
+
+impl LedgerMaintenance {
+    pub(crate) fn due(&self) -> bool {
+        !self.suspended
+            && (self.recheck
+                || self.tail_rows >= BLOCK_MAX_ROWS as u64
+                || self.tail_bytes >= BLOCK_MAX_PAYLOAD_BYTES as u64
+                || self.freelist_pages > VACUUM_FREELIST_PAGES)
+    }
+
+    pub(crate) fn record_append(&mut self, rows: usize, bytes: usize) {
+        self.tail_rows += rows as u64;
+        self.tail_bytes += bytes as u64;
+    }
 }

@@ -248,6 +248,7 @@ impl Stage {
                     })
                 }
             };
+            entry.refresh_maintenance();
             let restored =
                 restore_checked_out_writer(&entry.db).map_err(|cause| StagedWriteError::Storage {
                     cause,
@@ -399,6 +400,7 @@ impl TranscriptLedgerStore {
             })?;
             entry.current = Some(promoted.clone());
             entry.next_ordinal = input.rows.len() as u64 + 1;
+            entry.refresh_maintenance();
             *entry.memory.resend.get_mut() = resend;
             Self::record_checkpoint_commit(entry, || 0);
             Ok(())

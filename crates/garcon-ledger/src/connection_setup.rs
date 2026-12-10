@@ -15,7 +15,9 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 
 use crate::{
-    connection_entry::{ConnectionCloseAttempt, ConnectionEntry, LedgerDatabase, ViewRecord},
+    connection_entry::{
+        ConnectionCloseAttempt, ConnectionEntry, ConnectionMemory, LedgerDatabase, ViewRecord,
+    },
     contracts::{TranscriptView, TranscriptViewId, TranscriptViewStatus, transcript_view_id},
     directories::{LedgerFormat, chmod, ensure_ledger_chat_directory, resolve_ledger_file},
     errors::LedgerError,
@@ -248,6 +250,12 @@ fn open_connection_timed(
         })?,
         None => 1,
     };
+    let mut memory = Box::<ConnectionMemory>::default();
+    if file.format == LedgerFormat::V4 {
+        memory.maintenance = timings.measure("maintenance", || {
+            ledger_v4::maintenance_snapshot(&db, current.as_ref().map(|view| &view.view_id))
+        })?;
+    }
     Ok(ConnectionEntry {
         chat_id: chat_id.into(),
         directory,
@@ -255,7 +263,7 @@ fn open_connection_timed(
         format: file.format,
         current,
         next_ordinal: ordinal,
-        memory: Default::default(),
+        memory,
     })
 }
 

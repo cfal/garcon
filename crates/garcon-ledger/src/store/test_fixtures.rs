@@ -95,6 +95,10 @@ impl TranscriptLedgerStore {
             };
             entry.current = Some(view.clone());
             entry.next_ordinal = input.rows.len() as u64 + 1;
+            entry
+                .memory
+                .maintenance
+                .record_append(input.rows.len(), encoded_payload_bytes(&encoded));
             let mut cache = ResendCache::new_view(&view.view_id);
             cache.record(&view.view_id, &rows);
             *entry.memory.resend.get_mut() = cache;
