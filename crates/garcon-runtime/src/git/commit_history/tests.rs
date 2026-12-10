@@ -44,3 +44,16 @@ fn keeps_a_nonzero_offset() {
         );
     }
 }
+
+#[test]
+fn keeps_an_unknown_local_offset() {
+    for parsed in dates("2026-01-02T03:04:05-00:00", "2026-01-02T03:04:06-00:00") {
+        assert_eq!(
+            parsed,
+            (
+                "2026-01-02T03:04:05-00:00".into(),
+                "2026-01-02T03:04:06-00:00".into()
+            )
+        );
+    }
+}
