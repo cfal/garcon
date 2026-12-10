@@ -188,6 +188,54 @@ async fn tlv5_obs_01_test_09_native_activity_logs_context_but_never_probe_conten
 }
 
 #[tokio::test]
+async fn chat_details_report_carry_over_only_until_the_chat_has_a_ledger() {
+    const SEGMENT: &str = "44444444-4444-4444-8444-444444444444";
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(true).await;
+            f.controller
+                .chats()
+                .registry()
+                .update_chat(
+                    CHAT,
+                    ChatRegistryPatch {
+                        carry_over_segments: Some(vec![CarryOverSegmentRef {
+                            id: SEGMENT.into(),
+                            agent_id: AGENT.into(),
+                            model: MODEL.into(),
+                            captured_at: AT.into(),
+                            stored_message_count: 3,
+                            visible_message_count: 2,
+                            trailing_handoff: None,
+                        }]),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let path = format!("details?chatId={CHAT}");
+
+            let (status, _, imported) = f.http("GET", &path, Value::Null).await;
+            assert_eq!(status, 200, "{imported}");
+            assert_eq!(imported["carryOver"], Value::Null, "{imported}");
+
+            f.remove_fixture_view(CHAT).await;
+            let (status, _, refused) = f.http("GET", &path, Value::Null).await;
+            assert_eq!(status, 200, "{refused}");
+            assert_eq!(refused["carryOver"]["archivedMessageCount"], 2, "{refused}");
+            assert_eq!(refused["carryOver"]["segments"][0]["id"], SEGMENT);
+            assert!(f.store.existing_current_view(CHAT).unwrap().is_none());
+
+            let key = f.store.capture_chat_key(CHAT).unwrap();
+            f.store.delete_chat(&key).await.unwrap();
+            let (status, _, missing) = f.http("GET", &path, Value::Null).await;
+            assert_eq!(status, 404, "{missing}");
+            assert_eq!(missing["errorCode"], "SESSION_NOT_FOUND", "{missing}");
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn refuses_unimported_carryover_and_seeds_other_unopened_chats_with_a_reload_notice() {
     const PEER: &str = "2222222222222222";
 
