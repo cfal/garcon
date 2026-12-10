@@ -11,12 +11,19 @@ use super::*;
 
 const CHAT: &str = "1000000000000001";
 
-async fn post(route: &Route, images: Value) -> (StatusCode, Value) {
-    let url = Url::parse("http://localhost/api/v1/chats/queue/entries").unwrap();
-    let body = json!({
+fn create_body(images: Value) -> Value {
+    json!({
         "chatId":CHAT,"transcriptViewId":"view-1","clientRequestId":"queue-request",
         "clientMessageId":"queue-input","content":"","images":images
-    });
+    })
+}
+
+async fn post(route: &Route, images: Value) -> (StatusCode, Value) {
+    post_body(route, create_body(images)).await
+}
+
+async fn post_body(route: &Route, body: Value) -> (StatusCode, Value) {
+    let url = Url::parse("http://localhost/api/v1/chats/queue/entries").unwrap();
     let request = Request::post(url.as_str())
         .header(http::header::CONTENT_TYPE, "application/json")
         .body(RequestBody::buffered(
@@ -90,4 +97,46 @@ async fn post_queue_entries_validates_attachments_with_the_direct_send_rules() {
     assert_eq!(body["status"], "accepted");
     assert_eq!(body["entryId"], "entry-1");
     assert_eq!(calls.get(), 1);
+}
+
+#[tokio::test]
+async fn post_queue_entries_refuses_invalid_bodies_before_dispatch() {
+    let route = queue_entry_create_route(async |_| panic!("an invalid body reached the queue"));
+    let image = json!([{"data":"data:image/png;base64,iVBORw0K"}]);
+    for (field, value) in [
+        ("images", json!([])),
+        ("images", json!([{"data":""}])),
+        ("questionReply", Value::Null),
+        ("excludedResendOrdinals", json!([0])),
+        ("expectedAgentId", json!(" ")),
+        ("clientRequestId", json!("x".repeat(257))),
+        ("chatId", json!("chat")),
+    ] {
+        let mut body = create_body(image.clone());
+        if field != "images" {
+            body["content"] = json!("text");
+        }
+        body[field] = value;
+        let (status, error) = post_body(&route, body).await;
+        assert_eq!(status, 400, "{field}");
+        assert_eq!(error["errorCode"], "VALIDATION_FAILED", "{field}");
+    }
+}
+
+#[test]
+fn a_move_refuses_the_object_form_of_its_placement_before_dispatch() {
+    let mut body = json!({
+        "clientRequestId":"queue-request","chatId":CHAT,"entryId":"entry-a","targetEntryId":"entry-b",
+        "placement":"before","expectedReorderRevision":0,"expectedSourceRevision":1,
+        "expectedTargetRevision":1
+    });
+    assert!(typed::<QueueEntryMoveCommandRequest>(&body).is_ok());
+    for placement in [json!({"before": null}), json!({"after": null})] {
+        body["placement"] = placement.clone();
+        let error = typed::<QueueEntryMoveCommandRequest>(&body).unwrap_err();
+        let reply = queue_error(&error).unwrap();
+        assert_eq!(reply.status(), StatusCode::BAD_REQUEST, "{placement}");
+        let reply: Value = garcon_js::json::from_slice(reply.body().as_ref().unwrap()).unwrap();
+        assert_eq!(reply["errorCode"], "VALIDATION_FAILED", "{placement}");
+    }
 }

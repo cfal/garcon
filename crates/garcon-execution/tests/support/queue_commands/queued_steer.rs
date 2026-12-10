@@ -42,7 +42,7 @@ impl QueuedSteer {
             .create_chat_queue_entry(CHAT, "queued head".into(), None)
             .await
             .unwrap();
-        let request = parse_queue_entry_steer_command_request(&json!({
+        let request: QueueEntrySteerCommandRequest = serde_json::from_value(json!({
             "chatId": CHAT, "transcriptViewId": "view-1", "clientRequestId": "steer-head",
             "entryId": added.value.entry_id, "expectedRevision": added.control.entries[0].revision,
             "expectedReorderRevision": added.control.reorder_revision,

@@ -76,21 +76,6 @@ fn main_dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
         "parseForkRunCommandRequest" => {
             wire(parse_fork_run_command_request(&input).map_err(thrown)?)
         }
-        "parseQueueEntryCreateCommandRequest" => {
-            wire(parse_queue_entry_create_command_request(&input).map_err(thrown)?)
-        }
-        "parseQueueEntryReplaceCommandRequest" => {
-            wire(parse_queue_entry_replace_command_request(&input).map_err(thrown)?)
-        }
-        "parseQueueEntryDeleteCommandRequest" => {
-            wire(parse_queue_entry_delete_command_request(&input).map_err(thrown)?)
-        }
-        "parseQueueEntryMoveCommandRequest" => {
-            wire(parse_queue_entry_move_command_request(&input).map_err(thrown)?)
-        }
-        "parseQueueEntrySteerCommandRequest" => {
-            wire(parse_queue_entry_steer_command_request(&input).map_err(thrown)?)
-        }
         "parseSteerCommandRequest" => wire(parse_steer_command_request(&input).map_err(thrown)?),
         "parsePermissionDecisionCommandRequest" => {
             wire(parse_permission_decision_command_request(&input).map_err(thrown)?)
@@ -207,7 +192,9 @@ fn wire_matches_bun_parser_field_order_and_permission_response_json() {
             1 => serde_json::to_string(&parse_agent_run_command_request(&input).unwrap()),
             2 => serde_json::to_string(&parse_agent_handoff_command_request(&input).unwrap()),
             3 => serde_json::to_string(&parse_fork_chat_command_request(&input).unwrap()),
-            4 => serde_json::to_string(&parse_queue_entry_move_command_request(&input).unwrap()),
+            4 => serde_json::to_string(
+                &serde_json::from_value::<QueueEntryMoveCommandRequest>(input.clone()).unwrap(),
+            ),
             5 => serde_json::to_string(&parse_permission_decision_command_request(&input).unwrap()),
             _ => unreachable!(),
         }

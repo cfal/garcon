@@ -1,9 +1,12 @@
 use garcon_js::{OptionalNullable, trim};
-use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{Error as _, Unexpected},
+};
 use serde_json::{Map, Value};
 use thiserror::Error;
 
-use crate::{chat_id::ChatId, trimmed_string::NonEmptyTrimmedString};
+use crate::{chat_id::ChatId, js_safe_u64::JsSafeU64, trimmed_string::NonEmptyTrimmedString};
 
 pub const COMMAND_CORRELATION_ID_MAX_BYTES: usize = 256;
 pub const QUEUE_ENTRY_ID_MAX_BYTES: usize = 128;
@@ -89,6 +92,53 @@ impl<'de> Deserialize<'de> for CommandChatId {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub(crate) struct QueueEntryId(String);
+
+impl QueueEntryId {
+    pub(crate) fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for QueueEntryId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let id = NonEmptyTrimmedString::deserialize(deserializer)?;
+        if is_queue_entry_id_within_limit(&id) {
+            Ok(Self(id.into_string()))
+        } else {
+            Err(D::Error::custom(format!(
+                "expected at most {QUEUE_ENTRY_ID_MAX_BYTES} bytes"
+            )))
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub(crate) struct PositiveSafeInteger(JsSafeU64);
+
+impl PositiveSafeInteger {
+    pub(crate) fn get(self) -> u64 {
+        self.0.get()
+    }
+}
+
+impl<'de> Deserialize<'de> for PositiveSafeInteger {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = JsSafeU64::deserialize(deserializer)?;
+        if value.get() >= 1 {
+            Ok(Self(value))
+        } else {
+            Err(D::Error::invalid_value(
+                Unexpected::Unsigned(value.get()),
+                &"a safe integer of at least 1",
+            ))
+        }
+    }
+}
+
 pub fn request_record(value: &Value) -> Result<&Map<String, Value>, CommandRequestValidationError> {
     value
         .as_object()
@@ -110,19 +160,6 @@ pub fn required_command_correlation_id<'a>(
     if !is_command_correlation_id_within_limit(value) {
         return Err(CommandRequestValidationError::new(format!(
             "{field} must be at most {COMMAND_CORRELATION_ID_MAX_BYTES} bytes"
-        )));
-    }
-    Ok(value)
-}
-
-pub fn required_queue_entry_id<'a>(
-    body: &'a Map<String, Value>,
-    field: &str,
-) -> Result<&'a str, CommandRequestValidationError> {
-    let value = required_string(body, field)?;
-    if !is_queue_entry_id_within_limit(value) {
-        return Err(CommandRequestValidationError::new(format!(
-            "{field} must be at most {QUEUE_ENTRY_ID_MAX_BYTES} bytes"
         )));
     }
     Ok(value)
@@ -158,15 +195,6 @@ pub fn required_content<'a>(
         .and_then(Value::as_str)
         .filter(|value| !trim(value).is_empty())
         .ok_or_else(|| CommandRequestValidationError::new(format!("{field} is required")))
-}
-
-pub fn required_string_content<'a>(
-    body: &'a Map<String, Value>,
-    field: &str,
-) -> Result<&'a str, CommandRequestValidationError> {
-    body.get(field)
-        .and_then(Value::as_str)
-        .ok_or_else(|| CommandRequestValidationError::new(format!("{field} must be a string")))
 }
 
 pub fn optional_string<'a>(
@@ -273,6 +301,38 @@ mod tests {
     }
 
     #[test]
+    fn queue_entry_ids_and_positive_integers_validate_and_round_trip() {
+        let bytes_128 = "\u{1f600}".repeat(32);
+        let id: QueueEntryId = serde_json::from_value(json!(format!(" {bytes_128} "))).unwrap();
+        assert_eq!(serde_json::to_value(&id).unwrap(), json!(bytes_128));
+        assert_eq!(
+            serde_json::from_value::<QueueEntryId>(serde_json::to_value(&id).unwrap()).unwrap(),
+            id
+        );
+        for value in [json!(" "), json!(format!("{bytes_128}x")), json!(1)] {
+            assert!(
+                serde_json::from_value::<QueueEntryId>(value.clone()).is_err(),
+                "{value}"
+            );
+        }
+        let revision: PositiveSafeInteger = serde_json::from_value(json!(1)).unwrap();
+        assert_eq!(revision.get(), 1);
+        assert_eq!(serde_json::to_value(revision).unwrap(), json!(1));
+        for value in [
+            json!(0),
+            json!(-1),
+            json!(1.5),
+            json!(9_007_199_254_740_992_u64),
+            json!("1"),
+        ] {
+            assert!(
+                serde_json::from_value::<PositiveSafeInteger>(value.clone()).is_err(),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
     fn applies_distinct_trim_and_empty_content_rules() {
         let value = json!({"body":" \u{feff}line\n ","blank":"  ","null":null});
         let record = request_record(&value).unwrap();
@@ -282,7 +342,6 @@ mod tests {
         );
         assert_eq!(required_string(record, "body").unwrap(), "line");
         assert!(required_content(record, "blank").is_err());
-        assert_eq!(required_string_content(record, "blank").unwrap(), "  ");
         assert_eq!(optional_string(record, "blank", true).unwrap(), Some(""));
         assert!(optional_non_empty_string(record, "blank").is_err());
         assert_eq!(
@@ -305,12 +364,6 @@ mod tests {
         assert_eq!(
             required_command_correlation_id(record, "requestId").unwrap(),
             bytes_256
-        );
-        assert_eq!(
-            required_queue_entry_id(record, "requestId")
-                .unwrap_err()
-                .message,
-            "requestId must be at most 128 bytes"
         );
         assert_eq!(
             required_chat_id(record, "chatId").unwrap_err().message,
