@@ -6,12 +6,9 @@ use super::*;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test]
-async fn dispatches_all_declared_methods_and_rejects_undeclared_methods() {
+async fn dispatches_every_declared_method() {
     use garcon_contract::{gh::GH_METHODS, git::GIT_METHODS};
-    use garcon_link::{
-        rpc_protocol::RPC_METHODS,
-        session_transport::{SessionTransport, SessionTransportOptions},
-    };
+    use garcon_link::session_transport::{SessionTransport, SessionTransportOptions};
     use serde_json::json;
 
     use crate::{producer_relay::ProducerRelayOptions, worker::ExecutorIntegrationOptions};
@@ -50,13 +47,10 @@ async fn dispatches_all_declared_methods_and_rejects_undeclared_methods() {
                 TaskTracker::new(),
             );
             let history = Rc::new(HistoryRpcServer::default());
-            let git = GIT_METHODS.iter().map(|method| format!("git.{}", method.as_str()));
-            let gh = GH_METHODS.iter().map(|method| format!("gh.{}", method.as_str()));
-            let methods = RPC_METHODS.iter().map(|name| (*name).to_owned()).chain(git).chain(gh);
-            let unknown = ["unknown", "files.unknown", "git.unknown", "gh.unknown"];
-            for (name, declared) in methods.map(|name| (name, true)).chain(
-                unknown.into_iter().map(|name| (name.to_owned(), false)),
-            ) {
+            let git = GIT_METHODS.iter().map(|method| RpcMethod::Git(*method));
+            let gh = GH_METHODS.iter().map(|method| RpcMethod::Gh(*method));
+            for method in RpcMethod::DECLARED.iter().copied().chain(git).chain(gh) {
+                let name = method.as_str();
                 let service = ["files.", "git.", "gh.", "terminals.", "controllerCli.", "projects.",
                     "apiProviders.", "executor."]
                     .iter().any(|prefix| name.starts_with(prefix));
@@ -69,7 +63,7 @@ async fn dispatches_all_declared_methods_and_rejects_undeclared_methods() {
                     id: "request".into(),
                     seq: 1,
                     integration_id: if service { "" } else { "shell" }.into(),
-                    method: name.clone(),
+                    method,
                     request: Opaque::from_value(request),
                     prompt_had_unpaired_surrogate: false,
                     controller_cli_raw_body: None,
@@ -78,20 +72,13 @@ async fn dispatches_all_declared_methods_and_rejects_undeclared_methods() {
                     .handle(&call, CancellationToken::new(), Some(&history), Rc::new(|_| {}))
                     .await;
                 let error = result.as_ref().err().and_then(|err| err.downcast_ref::<AgentCallError>());
-                if declared {
-                    assert_ne!(error.map(|err| err.message.as_str()), Some("Unknown integration"), "{name}");
-                    assert_ne!(error.map(|err| err.message.as_str()), Some("Unknown history method"), "{name}");
-                    assert_ne!(
-                        error.map(|err| err.message.as_str()),
-                        Some(format!("Unknown executor RPC method: {name}").as_str()),
-                        "{name}",
-                    );
-                } else {
-                    let error = error.unwrap();
-                    assert_eq!(error.message, format!("Unknown executor RPC method: {name}"));
-                    assert_eq!(error.code, AgentIntegrationErrorCode::OPERATION_UNSUPPORTED);
-                    assert_eq!(error.outcome, AgentDeliveryOutcome::NotDispatched);
-                }
+                assert_ne!(error.map(|err| err.message.as_str()), Some("Unknown integration"), "{name}");
+                assert_ne!(error.map(|err| err.message.as_str()), Some("Unknown history method"), "{name}");
+                assert_ne!(
+                    error.map(|err| err.message.as_str()),
+                    Some(format!("Unknown executor RPC method: {name}").as_str()),
+                    "{name}",
+                );
             }
             server.dispose();
             api.dispose().await.unwrap();

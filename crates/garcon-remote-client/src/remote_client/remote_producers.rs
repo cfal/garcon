@@ -35,7 +35,7 @@ use garcon_js::{
     is_safe_integer,
     json::{Opaque, as_number},
 };
-use garcon_link::rpc_protocol::method;
+use garcon_link::rpc_protocol::RpcMethod;
 use garcon_link::{
     failure_reason::{Failure, failure_reason},
     message_session::SessionError,
@@ -258,7 +258,7 @@ impl RemoteProducers {
             .rpc
             .call(
                 &self.integration_id,
-                method::PRODUCERS_BIND,
+                RpcMethod::ProducersBind,
                 payload,
                 held.rpc_options(&options),
             )
@@ -304,7 +304,7 @@ impl RemoteProducers {
                 .rpc
                 .call(
                     &self.integration_id,
-                    method::PRODUCERS_CLOSE,
+                    RpcMethod::ProducersClose,
                     payload,
                     held.rpc_options(&closing),
                 )
@@ -314,7 +314,7 @@ impl RemoteProducers {
             self.sessions
                 .call(
                     &self.integration_id,
-                    method::PRODUCERS_CLOSE,
+                    RpcMethod::ProducersClose,
                     payload,
                     closing,
                 )
@@ -325,7 +325,7 @@ impl RemoteProducers {
 
     pub async fn launch(
         &self,
-        method: &'static str,
+        method: RpcMethod,
         binding_ref: &AgentProducerBinding,
         run_id: &str,
         input: Opaque,
@@ -352,7 +352,7 @@ impl RemoteProducers {
                             if let Some((rpc, handle)) = rpc.zip(handle) {
                                 rpc.call(
                                     &id,
-                                    method::EXECUTION_ABORT,
+                                    RpcMethod::ExecutionAbort,
                                     handle,
                                     RpcCallOptions::default(),
                                 )
@@ -479,7 +479,7 @@ impl RemoteProducers {
                         session
                             .backing
                             .rpc
-                            .call(id, method::PRODUCERS_CANCEL_LAUNCH, request, rpc_options)
+                            .call(id, RpcMethod::ProducersCancelLaunch, request, rpc_options)
                             .await
                             .map_err(own_rpc_error)
                     }
@@ -535,7 +535,7 @@ impl RemoteProducers {
             .rpc
             .call(
                 &self.integration_id,
-                method::PRODUCERS_RESUME,
+                RpcMethod::ProducersResume,
                 request,
                 RpcCallOptions::default(),
             )

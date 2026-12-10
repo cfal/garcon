@@ -19,7 +19,9 @@ use garcon_interface::{
     resources::{ExecutorCallOptions, ExecutorResult},
 };
 use garcon_js::{Number, json::Opaque};
-use garcon_link::{git_protocol::GitCall, rpc_lane::RpcLane, rpc_routing::rpc_lane};
+use garcon_link::{
+    git_protocol::GitCall, rpc_lane::RpcLane, rpc_protocol::RpcMethod, rpc_routing::rpc_lane,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tokio::time::sleep;
@@ -70,10 +72,10 @@ impl Method {
         }
     }
 
-    fn rpc(self) -> String {
+    fn rpc(self) -> RpcMethod {
         match self {
-            Self::Git(method) => format!("git.{}", method.as_str()),
-            Self::Gh(method) => format!("gh.{}", method.as_str()),
+            Self::Git(method) => RpcMethod::Git(method),
+            Self::Gh(method) => RpcMethod::Gh(method),
         }
     }
 
@@ -145,7 +147,7 @@ impl RemoteGitServices {
         options: HeldCallOptions,
     ) -> ExecutorResult<Option<Opaque>> {
         let rpc_method = method.rpc();
-        let lane = rpc_lane(&rpc_method, &input, RpcLane::Primary)?;
+        let lane = rpc_lane(rpc_method, &input, RpcLane::Primary)?;
         let held = self.0.acquire(lane, &options).await?;
         let budget_ms = held.timeout_ms.unwrap_or(method.timeout_ms() as f64);
         let request = encode(GitCall {
@@ -155,7 +157,7 @@ impl RemoteGitServices {
         let reply = held
             .backing
             .rpc
-            .call("", &rpc_method, request, held.rpc_options(&options))
+            .call("", rpc_method, request, held.rpc_options(&options))
             .await
             .map_err(own_rpc_error)
             .map_err(|error| {

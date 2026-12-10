@@ -19,6 +19,7 @@ use garcon_link::rpc::{
 use garcon_link::rpc_journal::{RpcReplyJournal, RpcReplyJournalOptions};
 use garcon_link::rpc_lane::{BulkControlType, RPC_LANES, RpcLane};
 use garcon_link::rpc_protocol::ProducerAcknowledgement;
+use garcon_link::rpc_protocol::RpcMethod;
 use garcon_link::session_transport::{SessionTransport, SessionTransportOptions};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
@@ -151,29 +152,32 @@ fn joined_as(
 }
 
 struct Methods {
-    session: &'static str,
-    journaled: (&'static str, Value),
-    durable: (&'static str, Value),
+    session: RpcMethod,
+    journaled: (RpcMethod, Value),
+    durable: (RpcMethod, Value),
 }
 
 fn methods(lane: RpcLane) -> Methods {
     match lane {
         RpcLane::Primary => Methods {
-            session: "executor.describe",
-            journaled: ("projects.inspect", json!({"projectPath":"/test-project"})),
-            durable: ("execution.start", json!({"prompt":"p"})),
+            session: RpcMethod::ExecutorDescribe,
+            journaled: (
+                RpcMethod::ProjectsInspect,
+                json!({"projectPath":"/test-project"}),
+            ),
+            durable: (RpcMethod::ExecutionStart, json!({"prompt":"p"})),
         },
         RpcLane::Bulk => Methods {
-            session: "history.open",
-            journaled: ("files.read", json!({"path":"/test-file"})),
-            durable: ("files.read", json!({"path":"/test-file"})),
+            session: RpcMethod::HistoryOpen,
+            journaled: (RpcMethod::FilesRead, json!({"path":"/test-file"})),
+            durable: (RpcMethod::FilesRead, json!({"path":"/test-file"})),
         },
     }
 }
 
 fn call(
     rpc: &Rc<ExecutorRpc>,
-    method: &str,
+    method: RpcMethod,
     request: Value,
     options: RpcCallOptions,
 ) -> impl Future<Output = RpcResult> + use<> {
@@ -187,7 +191,7 @@ fn unanswered() -> RpcCallOptions {
     }
 }
 
-fn frame(id: &str, seq: u64, method: &str, request: Value) -> String {
+fn frame(id: &str, seq: u64, method: RpcMethod, request: Value) -> String {
     json!({
         "type": "request", "id": id, "seq": seq, "integrationId": "",
         "method": method, "request": request,
@@ -676,7 +680,7 @@ async fn request_and_outstanding_sequences_must_be_positive_safe_integers() {
                 handler.connection.receive(frame(
                     "reconcile",
                     1,
-                    "calls.reconcile",
+                    RpcMethod::CallsReconcile,
                     json!({"calls":[{"id":"call","session":"session","seq":0}]}),
                 ));
                 assert_frame(
@@ -912,7 +916,7 @@ async fn a_session_reconciles_once_and_an_unknown_state_fails_its_parked_call() 
                 executor.connection.receive(frame(
                     "reconcile",
                     1,
-                    "calls.reconcile",
+                    RpcMethod::CallsReconcile,
                     json!({"calls":[]}),
                 ));
                 assert_frame(
@@ -922,7 +926,7 @@ async fn a_session_reconciles_once_and_an_unknown_state_fails_its_parked_call() 
                 executor.connection.receive(frame(
                     "again",
                     2,
-                    "calls.reconcile",
+                    RpcMethod::CallsReconcile,
                     json!({"calls":[]}),
                 ));
                 assert_frame(
@@ -957,13 +961,13 @@ async fn a_recovering_lane_runs_only_the_journaled_resends_that_reconciliation_a
                 SessionTransportOptions::default(),
             );
             let mut ran = answering(&worker, |id| json!({ "id": id }));
-            let send = |id: &str, seq: u64, method: &str, calls: Value| {
+            let send = |id: &str, seq: u64, method: RpcMethod, calls: Value| {
                 worker.connection.receive(frame(id, seq, method, calls))
             };
             send(
                 "reconcile",
                 1,
-                "calls.reconcile",
+                RpcMethod::CallsReconcile,
                 json!({"calls":[
                     {"id":"resend-journaled","session":"recovering","seq":2},
                     {"id":"resend-session","session":"recovering","seq":3}
@@ -980,7 +984,7 @@ async fn a_recovering_lane_runs_only_the_journaled_resends_that_reconciliation_a
                 }),
             );
 
-            send("resend-journaled", 2, "files.read", Value::Null);
+            send("resend-journaled", 2, RpcMethod::FilesRead, Value::Null);
             settled().await;
             assert_frame(
                 &worker.frames()[1],
@@ -988,9 +992,9 @@ async fn a_recovering_lane_runs_only_the_journaled_resends_that_reconciliation_a
             );
 
             for (index, (id, seq, method)) in [
-                ("resend-session", 3, "history.open"),
-                ("fresh-journaled", 4, "files.read"),
-                ("fresh-session", 5, "history.open"),
+                ("resend-session", 3, RpcMethod::HistoryOpen),
+                ("fresh-journaled", 4, RpcMethod::FilesRead),
+                ("fresh-session", 5, RpcMethod::HistoryOpen),
             ]
             .into_iter()
             .enumerate()
@@ -1014,7 +1018,7 @@ async fn a_recovering_lane_runs_only_the_journaled_resends_that_reconciliation_a
             assert_eq!(handled, ["resend-journaled"]);
 
             worker.rpc.activate_incoming();
-            send("opened", 6, "history.open", Value::Null);
+            send("opened", 6, RpcMethod::HistoryOpen, Value::Null);
             settled().await;
             assert_eq!(
                 within(ran.recv()).await.as_deref(),
@@ -1046,7 +1050,7 @@ fn states(side: &Side, calls: &[(&str, &str, u64)]) -> Vec<(String, String)> {
     side.connection.receive(frame(
         "reconcile",
         2,
-        "calls.reconcile",
+        RpcMethod::CallsReconcile,
         json!({ "calls": calls
             .iter()
             .map(|(id, session, seq)| json!({"id":id,"session":session,"seq":seq}))
@@ -1412,7 +1416,7 @@ async fn a_terminal_failure_is_retryable_on_the_wire_from_status_500() {
                 }));
                 let failure = within(call(
                     &caller.rpc,
-                    "executor.describe",
+                    RpcMethod::ExecutorDescribe,
                     Value::Null,
                     RpcCallOptions::default(),
                 ))
@@ -1736,7 +1740,7 @@ async fn a_reply_already_waiting_does_not_win_over_an_earlier_cancellation() {
                 });
                 let pending = call(
                     &caller.rpc,
-                    "executor.describe",
+                    RpcMethod::ExecutorDescribe,
                     Value::Null,
                     RpcCallOptions {
                         timeout: RpcTimeout::None,

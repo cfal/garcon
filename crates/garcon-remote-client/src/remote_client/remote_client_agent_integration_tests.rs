@@ -22,7 +22,7 @@ use garcon_js::{
     Number,
     json::{Opaque, from_str},
 };
-use garcon_link::{rpc_lane::RpcLane, rpc_protocol::IntegrationManifest, rpc_protocol::method};
+use garcon_link::{rpc_lane::RpcLane, rpc_protocol::IntegrationManifest, rpc_protocol::RpcMethod};
 use serde_json::{Value, json};
 use tokio::{task::LocalSet, time};
 use tokio_util::sync::CancellationToken;
@@ -168,7 +168,7 @@ async fn calls_name_the_integration_and_start_is_sent_only_while_stopped() {
     LocalSet::new()
         .run_until(async {
             let answer: Answer = Rc::new(|method, request, _| {
-                let reply = if method == method::SETTINGS_MIGRATE {
+                let reply = if method == RpcMethod::SettingsMigrate.as_str() {
                     let mut migrated = request.clone();
                     migrated["schemaVersion"] = json!(2);
                     migrated
@@ -187,15 +187,12 @@ async fn calls_name_the_integration_and_start_is_sent_only_while_stopped() {
             assert_eq!(migrated.schema_version, 2);
             let calls = worker.calls.borrow();
             assert_eq!(
-                calls
-                    .iter()
-                    .map(|call| call.method.as_str())
-                    .collect::<Vec<_>>(),
+                calls.iter().map(|call| call.method).collect::<Vec<_>>(),
                 [
-                    method::LIFECYCLE_START,
-                    method::LIFECYCLE_STOP,
-                    method::LIFECYCLE_START,
-                    method::SETTINGS_MIGRATE,
+                    RpcMethod::LifecycleStart,
+                    RpcMethod::LifecycleStop,
+                    RpcMethod::LifecycleStart,
+                    RpcMethod::SettingsMigrate,
                 ]
             );
             assert!(calls.iter().all(|call| call.integration_id == "fixture"));
@@ -242,12 +239,12 @@ async fn a_replacement_session_restarts_only_a_started_integration() {
                     .calls
                     .borrow()
                     .iter()
-                    .map(|call| call.method.as_str())
+                    .map(|call| call.method)
                     .collect::<Vec<_>>(),
                 [
-                    method::LIFECYCLE_START,
-                    method::LIFECYCLE_START,
-                    method::LIFECYCLE_STOP,
+                    RpcMethod::LifecycleStart,
+                    RpcMethod::LifecycleStart,
+                    RpcMethod::LifecycleStop,
                 ]
             );
         })
@@ -311,7 +308,10 @@ async fn permission_responses_take_only_a_positive_bounded_timeout() {
                 )
                 .await;
             assert!(result.is_err());
-            assert_eq!(worker.calls.borrow()[0].method, method::PERMISSIONS_RESPOND);
+            assert_eq!(
+                worker.calls.borrow()[0].method,
+                RpcMethod::PermissionsRespond
+            );
             assert_eq!(worker.calls.borrow()[0].request["decision"]["allow"], true);
             time::sleep(Duration::from_millis(1)).await;
             let waited = cancelled_at.get().expect("the worker call is cancelled") - started;
@@ -355,7 +355,7 @@ async fn single_queries_refuse_invalid_timeouts_and_add_a_grace_to_valid_ones() 
                     .await
                     .is_err()
             );
-            assert_eq!(worker.calls.borrow()[0].method, method::SINGLE_QUERY_RUN);
+            assert_eq!(worker.calls.borrow()[0].method, RpcMethod::SingleQueryRun);
             assert_eq!(worker.calls.borrow()[0].request["prompt"], "Summarise");
             time::sleep(Duration::from_millis(1)).await;
             let waited = cancelled_at.get().expect("the worker call is cancelled") - started;
@@ -414,12 +414,12 @@ async fn invalid_usage_and_cli_update_replies_are_provider_failures() {
             assert_eq!(
                 calls
                     .iter()
-                    .map(|call| (call.lane, call.method.as_str()))
+                    .map(|call| (call.lane, call.method))
                     .collect::<Vec<_>>(),
                 [
-                    (RpcLane::Bulk, method::USAGE_HISTORY_READ),
-                    (RpcLane::Primary, method::CLI_UPDATES_STATUS),
-                    (RpcLane::Primary, method::CLI_UPDATES_START_UPDATE),
+                    (RpcLane::Bulk, RpcMethod::UsageHistoryRead),
+                    (RpcLane::Primary, RpcMethod::CliUpdatesStatus),
+                    (RpcLane::Primary, RpcMethod::CliUpdatesStartUpdate),
                 ]
             );
             assert_eq!(calls[0].request["sinceDay"], "2026-07-20");

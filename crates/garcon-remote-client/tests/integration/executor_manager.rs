@@ -20,6 +20,7 @@ use garcon_interface::{
     resources::ExecutorResult,
 };
 use garcon_js::json::Opaque;
+use garcon_link::rpc_protocol::RpcMethod;
 use garcon_link::{
     cli_protocol::CliHttpRequest,
     link_handshake::LinkRole,
@@ -597,7 +598,7 @@ async fn reverse_cli_dispatch_checks_initialization_grant_revocation_and_quiesce
                 let describe = || {
                     rpc.call(
                         "",
-                        "controllerCli.describe",
+                        RpcMethod::ControllerCliDescribe,
                         Opaque::from_value(Value::Null),
                         RpcCallOptions::default(),
                     )

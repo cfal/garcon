@@ -59,7 +59,7 @@ async fn a_call_pinned_to_another_worker_instance_fails_as_not_dispatched_withou
     let error = sessions
         .call(
             "",
-            "projects.inspect",
+            RpcMethod::ProjectsInspect,
             Opaque::from_value(json!({"projectPath":"/synthetic"})),
             HeldCallOptions {
                 timeout_ms: Some(5_000.0),

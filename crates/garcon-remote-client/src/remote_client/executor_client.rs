@@ -29,7 +29,7 @@ use garcon_interface::{
     terminals::ExecutionTerminalService,
 };
 use garcon_js::json::Opaque;
-use garcon_link::rpc_protocol::method;
+use garcon_link::rpc_protocol::RpcMethod;
 use garcon_link::{
     bulk_connection::{BulkConnectionStatus, BulkPhase},
     failure_reason::{Failure, failure_reason},
@@ -303,7 +303,7 @@ impl RemoteExecutorClient {
         let reply = rpc
             .call(
                 "",
-                method::EXECUTOR_DESCRIBE,
+                RpcMethod::ExecutorDescribe,
                 Opaque::from_value(Value::Null),
                 RpcCallOptions::default(),
             )
@@ -737,7 +737,7 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
             .sessions
             .call(
                 "",
-                method::API_PROVIDERS_DISCOVER_MODELS,
+                RpcMethod::ApiProvidersDiscoverModels,
                 encode(request)?,
                 Some(options).into(),
             )
@@ -851,7 +851,7 @@ struct RemoteProjects(Rc<RemoteSessions>);
 impl RemoteProjects {
     async fn call(
         &self,
-        method: &str,
+        method: RpcMethod,
         request: impl Serialize,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Option<Opaque>> {
@@ -874,7 +874,7 @@ impl ExecutionProjectService for RemoteProjects {
         }
         let reply = self
             .call(
-                method::PROJECTS_TICKET_PROJECT_DEFAULT,
+                RpcMethod::ProjectsTicketProjectDefault,
                 request,
                 options.as_ref().map(ExecutorCallOptions::token_options),
             )
@@ -895,7 +895,7 @@ impl ExecutionProjectService for RemoteProjects {
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<ExecutionProjectInspectResponse> {
         let reply = self
-            .call(method::PROJECTS_INSPECT, request, options)
+            .call(RpcMethod::ProjectsInspect, request, options)
             .await?;
         decode(reply.as_ref())
     }
@@ -906,7 +906,7 @@ impl ExecutionProjectService for RemoteProjects {
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<String> {
         let reply = self
-            .call(method::PROJECTS_RESOLVE_FILE_MENTIONS, request, options)
+            .call(RpcMethod::ProjectsResolveFileMentions, request, options)
             .await?;
         decode(reply.as_ref())
     }

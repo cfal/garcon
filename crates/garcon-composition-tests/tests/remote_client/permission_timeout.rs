@@ -11,6 +11,7 @@ use garcon_interface::{
     resources::{AgentPermissionResponseKind, AgentResourceRef, ExecutorCallOptions},
 };
 use garcon_link::rpc::{ExecutorRpc, RpcTimeout};
+use garcon_link::rpc_protocol::RpcMethod;
 use remote_faults::in_both_directions_with_reverse_requests;
 use tokio::sync::mpsc;
 
@@ -21,7 +22,7 @@ async fn permission_replies_cap_caller_timeouts_and_reject_invalid_values_before
     let bind = Rc::new(move |rpc: Rc<ExecutorRpc>| {
         let observed = observed.clone();
         rpc.set_test_before_call(Rc::new(move |method, options| {
-            if method == "permissions.respond" {
+            if method == RpcMethod::PermissionsRespond {
                 let RpcTimeout::Milliseconds(timeout) = options.timeout else {
                     panic!("expected a bounded permission call");
                 };

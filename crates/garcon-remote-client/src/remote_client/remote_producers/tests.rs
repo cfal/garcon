@@ -80,7 +80,10 @@ impl Connected {
             .unwrap();
         let frames = self.peer.frames.borrow();
         assert_eq!(frames.len(), 1);
-        assert_eq!(frames[0]["method"], "producers.cancelLaunch");
+        assert_eq!(
+            frames[0]["method"],
+            RpcMethod::ProducersCancelLaunch.as_str()
+        );
         assert_eq!(frames[0]["request"]["binding"]["id"], "binding");
         assert_eq!(frames[0]["request"]["runId"], run_id);
     }

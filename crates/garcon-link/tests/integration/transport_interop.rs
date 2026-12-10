@@ -11,6 +11,7 @@ use garcon_link::rpc::{ParkedRpcCalls, RpcCallOptions};
 use garcon_link::rpc_connection::{ExecutorRpcConnection, ParkedRpcLanes, RpcConnectionOptions};
 use garcon_link::rpc_journal::{RpcReplyJournal, RpcReplyJournalOptions};
 use garcon_link::rpc_lane::RpcLane;
+use garcon_link::rpc_protocol::RpcMethod;
 use garcon_link::websocket_link::{WebSocketLink, WebSocketLinkOptions};
 use serde_json::json;
 use tokio::sync::Notify;
@@ -168,7 +169,7 @@ async fn exchange(controller_dials: bool) {
         let result = rpc
             .call(
                 "",
-                "projects.inspect",
+                RpcMethod::ProjectsInspect,
                 Opaque::from_value(input.clone()),
                 RpcCallOptions::default(),
             )
@@ -182,7 +183,7 @@ async fn exchange(controller_dials: bool) {
         let result = rpc
             .call(
                 "",
-                "files.list",
+                RpcMethod::FilesList,
                 Opaque::from_value(input.clone()),
                 RpcCallOptions::default(),
             )
@@ -195,7 +196,7 @@ async fn exchange(controller_dials: bool) {
     let request = json!({"hold": true});
     let primary_reply = ctl.primary.call(
         "",
-        "projects.inspect",
+        RpcMethod::ProjectsInspect,
         Opaque::from_value(request.clone()),
         RpcCallOptions::default(),
     );
@@ -203,7 +204,7 @@ async fn exchange(controller_dials: bool) {
     let bulk_request = json!({"projectPath":"/synthetic", "holdBulk":true});
     let bulk_reply = bulk.call(
         "",
-        "files.list",
+        RpcMethod::FilesList,
         Opaque::from_value(bulk_request.clone()),
         RpcCallOptions::default(),
     );

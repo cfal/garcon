@@ -32,6 +32,7 @@ use crate::rpc_lane::{BulkConnectionControl, BulkControlType};
 
 use super::handshake::hex;
 use super::*;
+use crate::rpc_protocol::RpcMethod;
 
 const EXECUTOR_ID: &str = "22222222-2222-4222-8222-222222222222";
 
@@ -1302,7 +1303,7 @@ async fn describe(transport: &Rc<SessionTransport>) -> crate::rpc::RpcResult {
     ExecutorRpc::new(transport.clone(), Default::default())
         .call(
             "",
-            "executor.describe",
+            RpcMethod::ExecutorDescribe,
             Opaque::from_value(Value::Null),
             RpcCallOptions::default(),
         )
@@ -1329,7 +1330,7 @@ async fn run_reply_write_failure_worker(address: &str) {
                 let first_requests = first_requests.clone();
                 let undelivered = undelivered.clone();
                 endpoint.handle(Rc::new(move |request, _, _, observe| {
-                    assert_eq!(request.method, "executor.describe");
+                    assert_eq!(request.method, RpcMethod::ExecutorDescribe);
                     let value = if first {
                         first_requests.set(first_requests.get() + 1);
                         let undelivered = undelivered.clone();
@@ -1620,7 +1621,7 @@ async fn a_silent_half_open_primary_retires_once_and_does_not_replay_on_a_fresh_
                 let pending = ExecutorRpc::new(sending.clone(), Default::default());
                 let answer = pending.call(
                     "test",
-                    "execution.runningSessions",
+                    RpcMethod::ExecutionRunningSessions,
                     Opaque::from_value(Value::Null),
                     RpcCallOptions::default(),
                 );
@@ -1661,7 +1662,7 @@ async fn a_silent_half_open_primary_retires_once_and_does_not_replay_on_a_fresh_
                 assert_eq!(
                     within(caller.call(
                         "test",
-                        "execution.runningSessions",
+                        RpcMethod::ExecutionRunningSessions,
                         Opaque::from_value(Value::Null),
                         RpcCallOptions::default()
                     ))
@@ -2794,7 +2795,7 @@ impl PairedRpc {
                 move |endpoint| {
                     let executions = executions.clone();
                     endpoint.handle(Rc::new(move |call, _, _, _| {
-                        if call.method == "files.list" {
+                        if call.method == RpcMethod::FilesList {
                             executions.set(executions.get() + 1);
                             Box::pin(async {
                                 Ok(Some(Opaque::from_value(json!(["synthetic-file"]))))
@@ -2898,7 +2899,7 @@ struct BulkPath {
 fn files_list(rpc: &Rc<ExecutorRpc>) -> impl Future<Output = crate::rpc::RpcResult> + use<> {
     rpc.call(
         "",
-        "files.list",
+        RpcMethod::FilesList,
         Opaque::from_value(json!({"projectPath":"/synthetic"})),
         RpcCallOptions::default(),
     )
@@ -2995,7 +2996,7 @@ async fn primary_serves_requests_before_bulk_and_survives_three_replacements() {
                 assert!(pair.caller.bulk.current().is_none());
                 let result = within(primary.call(
                     "",
-                    "projects.inspect",
+                    RpcMethod::ProjectsInspect,
                     Opaque::from_value(json!({"projectPath":"/synthetic"})),
                     RpcCallOptions::default(),
                 ))
@@ -3134,7 +3135,7 @@ async fn bulk_recovers_a_lost_reply_without_cancelling_pending_primary_work() {
                 }));
                 let primary = pair.caller.primary.call(
                     "test",
-                    "execution.runningSessions",
+                    RpcMethod::ExecutionRunningSessions,
                     Opaque::from_value(Value::Null),
                     RpcCallOptions::default(),
                 );
@@ -3182,7 +3183,7 @@ async fn bulk_replacement_discards_the_unacknowledged_reply_to_a_consumed_save()
                             }
                             let saves = saves.clone();
                             peer.handle(Rc::new(move |call, _, _, _| {
-                                assert_eq!(call.method, "files.save");
+                                assert_eq!(call.method, RpcMethod::FilesSave);
                                 saves.borrow_mut().push(call.id.clone());
                                 Box::pin(async {
                                     Ok(Some(Opaque::from_value(json!({
@@ -3210,7 +3211,7 @@ async fn bulk_replacement_discards_the_unacknowledged_reply_to_a_consumed_save()
                 path.worker_gate.set(Fault::FullBuffer);
                 let answer = old.call(
                     "",
-                    "files.save",
+                    RpcMethod::FilesSave,
                     Opaque::from_value(json!({
                         "projectPath":"/synthetic","filePath":"file.txt","data":"eA==",
                         "expectedRevision":"original-revision","conflictResolution":"reject",
@@ -3333,7 +3334,7 @@ async fn both_directions_stay_recovery_only_until_bulk_reconciliation_activates(
                 let pair = PairedRpc::new(role).await;
                 let primary = pair.caller.primary.call(
                     "",
-                    "projects.inspect",
+                    RpcMethod::ProjectsInspect,
                     Opaque::from_value(json!({"projectPath":"/synthetic"})),
                     RpcCallOptions::default(),
                 );
@@ -3360,7 +3361,7 @@ async fn both_directions_stay_recovery_only_until_bulk_reconciliation_activates(
                     worker
                         .call(
                             "",
-                            "controllerCli.request",
+                            RpcMethod::ControllerCliRequest,
                             request,
                             RpcCallOptions::default(),
                         )
@@ -3395,7 +3396,7 @@ async fn bulk_recovery_resends_nonreceipt_and_reuses_a_lost_reply_without_repeat
                     }
                     let call = bulk.call(
                         "",
-                        "files.list",
+                        RpcMethod::FilesList,
                         Opaque::from_value(json!({"projectPath":"/synthetic"})),
                         RpcCallOptions::default(),
                     );

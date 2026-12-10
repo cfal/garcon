@@ -44,7 +44,7 @@ fn reply(value: Value) -> Opaque {
 fn fixture_handler() -> RpcHandler {
     Rc::new(|call, _, _, _| {
         Box::pin(async move {
-            let result = if call.method == "controllerCli.describe" {
+            let result = if call.method == RpcMethod::ControllerCliDescribe {
                 json!({ "serverInstanceId": "controller", "defaultExecutorId": EXECUTOR, "workspaceName": null })
             } else {
                 json!({ "status": 201, "body": call.request })
@@ -326,7 +326,7 @@ async fn browser_origin_allowlist_controller_generation_and_json_fences_precede_
         let f = Fixture::new(Rc::new({
             let calls = Rc::clone(&calls);
             move |call, signal, guard, observe| {
-                if call.method == "controllerCli.request" {
+                if call.method == RpcMethod::ControllerCliRequest {
                     assert_eq!(call.request["expectedServerInstanceId"], "controller");
                     calls.update(|n| n + 1);
                 }
@@ -413,13 +413,13 @@ async fn controller_restart_behind_the_same_gateway_fences_old_calls_and_allows_
         assert_eq!(context.body["endpointGeneration"], f.generation.to_string());
         let replacement: RpcHandler = Rc::new(|call, _, _, _| {
             Box::pin(async move {
-                if call.method == "controllerCli.describe" {
+                if call.method == RpcMethod::ControllerCliDescribe {
                     return Ok(Some(reply(json!({
                         "serverInstanceId": "replacement", "defaultExecutorId": EXECUTOR,
                         "workspaceName": null
                     }))));
                 }
-                assert_eq!(call.method, "controllerCli.request");
+                assert_eq!(call.method, RpcMethod::ControllerCliRequest);
                 if call.request["expectedServerInstanceId"] != "replacement" {
                     return Err(reject(
                         ErrorCode::CLI_CONTROLLER_CHANGED,
@@ -463,7 +463,7 @@ async fn forwards_the_parent_setter_unchanged_and_preserves_permission_and_contr
         let f = Fixture::new(Rc::new({
             let grant = grant.clone();
             move |call, _, _, _| {
-                assert_eq!(call.method, "controllerCli.request");
+                assert_eq!(call.method, RpcMethod::ControllerCliRequest);
                 assert_eq!(call.request["http"]["operation"], ROUTE);
                 let allowed = grant.get();
                 let capture = capture.clone();
@@ -591,7 +591,7 @@ async fn forwards_http_status_retry_metadata_and_bounded_envelopes() {
         let f = Fixture::new(Rc::new({
             let calls = Rc::clone(&calls);
             move |call, _, _, _| {
-                assert_eq!(call.method, "controllerCli.request");
+                assert_eq!(call.method, RpcMethod::ControllerCliRequest);
                 let status = [422, 409, 503, 504, 504][calls.get()];
                 let code = ["INVALID_SETTINGS", "SESSION_BUSY", "UNAVAILABLE", "TIMEOUT", "TIMEOUT"][calls.get()];
                 let retryable = matches!(calls.get(), 1..=3);
@@ -885,7 +885,7 @@ async fn upload_cannot_dispatch_to_a_replaced_controller() {
         let (dispatched, mut calls) = mpsc::unbounded_channel();
         let fallback = fixture_handler();
         let f = Fixture::new(Rc::new(move |call, signal, guard, observe| {
-            if call.method == "controllerCli.request" {
+            if call.method == RpcMethod::ControllerCliRequest {
                 dispatched.send(()).unwrap();
             }
             fallback(call, signal, guard, observe)
@@ -926,7 +926,7 @@ async fn slow_response_drains_keep_slots_after_the_rpc_replies() {
         let fallback = fixture_handler();
         let (worker, controller, connection, _controller_connection) =
             pair(Rc::new(move |call, signal, guard, observe| {
-                if call.method == "controllerCli.describe" {
+                if call.method == RpcMethod::ControllerCliDescribe {
                     return fallback(call, signal, guard, observe);
                 }
                 started.send(()).unwrap();
@@ -1031,7 +1031,7 @@ async fn socket_abort_cancels_rpc_and_link_loss_never_replays_mutations() {
         let (entered, mut calls) = mpsc::unbounded_channel();
         let (cancelled, mut aborts) = mpsc::unbounded_channel();
         let f = Fixture::new(Rc::new(move |call, signal, _, _| {
-            assert_eq!(call.method, "controllerCli.request");
+            assert_eq!(call.method, RpcMethod::ControllerCliRequest);
             entered.send(()).unwrap();
             let cancelled = cancelled.clone();
             Box::pin(async move {

@@ -1,4 +1,4 @@
-use garcon_js::json::Opaque;
+use garcon_link::rpc_protocol::RpcMethod;
 use serde_json::json;
 use tokio::task::LocalSet;
 
@@ -6,15 +6,12 @@ use crate::worker::{Executor, ExecutorOptions};
 
 use super::*;
 
-fn call(method: &str, request: Value) -> ExecutorRpcRequest {
-    ExecutorRpcRequest {
-        id: "synthetic-call".into(),
-        seq: 1,
-        integration_id: String::new(),
-        method: method.into(),
-        request: Opaque::from_value(request),
-        prompt_had_unpaired_surrogate: false,
-        controller_cli_raw_body: None,
+async fn handle(server: &GitRpcServer, method: &str, request: Value) -> RpcResult {
+    let signal = CancellationToken::new();
+    match RpcMethod::parse(method) {
+        Some(RpcMethod::Git(method)) => server.handle_git(method, &request, signal).await,
+        Some(RpcMethod::Gh(method)) => server.handle_gh(method, &request, signal).await,
+        _ => panic!("not a Git or GitHub method: {method}"),
     }
 }
 
@@ -53,14 +50,8 @@ async fn dispatches_git_against_the_selected_executor_and_keeps_the_wire_scope()
             let api = executor.api();
             let info = api.get_info(None).await.unwrap();
             let server = GitRpcServer::new(api);
-            let result = server
-                .handle(
-                    &call(
-                        "git.getStatus",
-                        json!({"input":{"projectPath":path},"budgetMs":GIT_OPERATION_TIMEOUT_MS}),
-                    ),
-                    CancellationToken::new(),
-                )
+            let result = handle(&server, "git.getStatus",
+                        json!({"input":{"projectPath":path},"budgetMs":GIT_OPERATION_TIMEOUT_MS}),)
                 .await
                 .unwrap()
                 .unwrap();
@@ -68,14 +59,8 @@ async fn dispatches_git_against_the_selected_executor_and_keeps_the_wire_scope()
             assert_eq!(result["untracked"], json!(["untracked.txt"]));
             assert_eq!(result["executorId"], info.executor_id);
             assert_eq!(result["instanceId"], info.instance_id);
-            let refs = server
-                .handle(
-                    &call(
-                        "git.getRefs",
-                        json!({"input":{"projectPath":path,"limit":1.0},"budgetMs":GIT_OPERATION_TIMEOUT_MS}),
-                    ),
-                    CancellationToken::new(),
-                )
+            let refs = handle(&server, "git.getRefs",
+                        json!({"input":{"projectPath":path,"limit":1.0},"budgetMs":GIT_OPERATION_TIMEOUT_MS}),)
                 .await
                 .unwrap()
                 .unwrap();
@@ -109,48 +94,28 @@ async fn validates_the_deadline_before_the_operation_and_uses_the_github_detail_
                 json!({"input":{},"budgetMs":10,"extra":true}),
                 json!({"input":{},"budgetMs":GIT_OPERATION_TIMEOUT_MS+1}),
             ] {
-                let error = server
-                    .handle(&call("git.getStatus", input), CancellationToken::new())
-                    .await
-                    .unwrap_err();
+                let error = handle(&server, "git.getStatus", input).await.unwrap_err();
                 assert_invalid(&error, "Invalid Git operation deadline");
             }
             let request = json!({"input":{},"budgetMs":1});
-            let invalid_input = server
-                .handle(
-                    &call("git.getStatus", request.clone()),
-                    CancellationToken::new(),
-                )
-                .await
-                .unwrap_err();
+            let invalid_input = handle(&server, "git.getStatus", request).await.unwrap_err();
             assert_invalid(&invalid_input, "Invalid Git getStatus request");
-            let unknown = server
-                .handle(&call("git.future", request), CancellationToken::new())
-                .await
-                .unwrap_err();
-            assert_invalid(&unknown, "Unsupported Git operation");
             let github_limit = gh_operation_timeout_ms(GhMethod::GetPullRequest);
-            let beyond = server
-                .handle(
-                    &call(
-                        "gh.getPullRequest",
-                        json!({"input":{},"budgetMs":github_limit+1}),
-                    ),
-                    CancellationToken::new(),
-                )
-                .await
-                .unwrap_err();
+            let beyond = handle(
+                &server,
+                "gh.getPullRequest",
+                json!({"input":{},"budgetMs":github_limit+1}),
+            )
+            .await
+            .unwrap_err();
             assert_invalid(&beyond, "Invalid Git operation deadline");
-            let at_limit = server
-                .handle(
-                    &call(
-                        "gh.getPullRequest",
-                        json!({"input":{},"budgetMs":github_limit}),
-                    ),
-                    CancellationToken::new(),
-                )
-                .await
-                .unwrap_err();
+            let at_limit = handle(
+                &server,
+                "gh.getPullRequest",
+                json!({"input":{},"budgetMs":github_limit}),
+            )
+            .await
+            .unwrap_err();
             assert_invalid(&at_limit, "Invalid GitHub getPullRequest request");
         })
         .await;
@@ -218,11 +183,7 @@ async fn serves_github_reads_and_writes_from_the_executor_environment() {
             let info = api.get_info(None).await.unwrap();
             let server = GitRpcServer::new(api);
             let invoke = async |method: GhMethod, input: Value| {
-                let reply = server
-                    .handle(
-                        &call(method.rpc_method(), json!({"input":input,"budgetMs":gh_operation_timeout_ms(method)})),
-                        CancellationToken::new(),
-                    )
+                let reply = handle(&server, method.rpc_method(), json!({"input":input,"budgetMs":gh_operation_timeout_ms(method)}))
                     .await
                     .unwrap_or_else(|error| panic!("{}: {error}", method.rpc_method()))
                     .unwrap();
@@ -287,10 +248,7 @@ fn records_deadline_and_input_rejections_against_the_original() {
                 .as_str()
                 .ok_or_else(|| CaseError::undeliverable("method must be text"))?;
             let request = unknown(function, args.get(1))?.into_owned();
-            let result = local.block_on(
-                &driver,
-                server.handle(&call(method, request), CancellationToken::new()),
-            );
+            let result = local.block_on(&driver, handle(&server, method, request));
             let error = result
                 .err()
                 .ok_or_else(|| CaseError::undeliverable("invalid input reached Git"))?;

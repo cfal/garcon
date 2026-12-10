@@ -27,7 +27,7 @@ use serde_json::{Value, json, value::RawValue};
 use crate::failure_reason::{MALFORMED_DATA, is_parse_error};
 use crate::limits::RPC_CALL_LIMIT;
 use crate::message_session::SessionError;
-use crate::rpc_protocol::{OutstandingCall, ProducerAcknowledgement};
+use crate::rpc_protocol::{OutstandingCall, ProducerAcknowledgement, RpcMethod};
 
 use super::RpcResult;
 
@@ -317,11 +317,13 @@ pub(super) fn raw_string(raw: Option<&RawValue>) -> Result<Option<String>, serde
         .transpose()
 }
 
-pub(super) fn prompt_had_unpaired_surrogate(method: &str, raw: &str, frame: &Value) -> bool {
-    matches!(method, "execution.start" | "execution.resume")
-        && frame["request"]["prompt"]
-            .as_str()
-            .is_some_and(|prompt| prompt.contains('\u{fffd}'))
+pub(super) fn prompt_had_unpaired_surrogate(method: RpcMethod, raw: &str, frame: &Value) -> bool {
+    matches!(
+        method,
+        RpcMethod::ExecutionStart | RpcMethod::ExecutionResume
+    ) && frame["request"]["prompt"]
+        .as_str()
+        .is_some_and(|prompt| prompt.contains('\u{fffd}'))
         && contains_unpaired_surrogate_escape(raw.as_bytes())
         && parse_transcript_envelope_replacing_unpaired_surrogate_values(raw, false)
             .is_ok_and(|marked| marked["request"]["prompt"] == Value::Bool(false))

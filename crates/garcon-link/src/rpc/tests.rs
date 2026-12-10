@@ -266,7 +266,7 @@ async fn a_live_rpc_acknowledges_and_releases_a_delivered_journal_reply() {
             let received = controller
                 .call(
                     "fixture",
-                    "execution.runningSessions",
+                    RpcMethod::ExecutionRunningSessions,
                     Opaque::default(),
                     Default::default(),
                 )
@@ -325,7 +325,10 @@ async fn rpc_handler_panic_sends_error_reply_completes_journal_and_releases_admi
                 })
             }));
             let mut seq = 0;
-            for method in ["terminals.list", "execution.runningSessions"] {
+            for method in [
+                RpcMethod::TerminalsList,
+                RpcMethod::ExecutionRunningSessions,
+            ] {
                 let _fault = test_fault::arm_times(SITE, LIMIT + 2);
                 for index in 0..LIMIT + 2 {
                     seq += 1;
@@ -355,7 +358,7 @@ async fn rpc_handler_panic_sends_error_reply_completes_journal_and_releases_admi
                     assert_eq!(journal.running(), 0);
                     assert_eq!(
                         journal.has(&seq.to_string()),
-                        method == "execution.runningSessions"
+                        method == RpcMethod::ExecutionRunningSessions
                     );
                 }
                 let result = controller
@@ -404,7 +407,10 @@ async fn rpc_panic_after_the_handler_still_settles_the_call_journal_and_admissio
                 Box::pin(async { Ok(Some(Opaque::from_value(json!("healthy")))) })
             }));
             let mut seq = 0;
-            for method in ["terminals.list", "execution.runningSessions"] {
+            for method in [
+                RpcMethod::TerminalsList,
+                RpcMethod::ExecutionRunningSessions,
+            ] {
                 let _fault = test_fault::arm_times("rpc.settle", LIMIT + 2);
                 for _ in 0..LIMIT + 2 {
                     seq += 1;
@@ -423,7 +429,7 @@ async fn rpc_panic_after_the_handler_still_settles_the_call_journal_and_admissio
                     assert_eq!(journal.running(), 0);
                     assert_eq!(
                         journal.has(&seq.to_string()),
-                        method == "execution.runningSessions"
+                        method == RpcMethod::ExecutionRunningSessions
                     );
                 }
                 let result = controller
@@ -479,7 +485,7 @@ async fn handler_tasks_dropped_before_their_first_poll_release_admission_and_set
                 },
             );
             worker.handle(Rc::new(|_, _, _, _| Box::pin(async { Ok(None) })));
-            for (seq, method) in [(1, "terminals.list"), (2, "execution.runningSessions")] {
+            for (seq, method) in [(1, RpcMethod::TerminalsList), (2, RpcMethod::ExecutionRunningSessions)] {
                 worker
                     .receive(&format!(
                         r#"{{"type":"request","id":"call-{seq}","seq":{seq},"integrationId":"","method":"{method}","request":{{}}}}"#
@@ -530,7 +536,7 @@ async fn installation_bypasses_normal_admission_only_on_primary_up_to_its_limit(
                             } else {
                                 Direction::Outgoing
                             },
-                            "lifecycle.start",
+                            RpcMethod::LifecycleStart,
                             id,
                         )
                     };
@@ -571,15 +577,64 @@ fn producer_acknowledgements_require_a_nonnegative_safe_integer() {
     }
 }
 
-#[test]
-fn invalid_rpc_methods_never_enter_activity_labels() {
-    assert_eq!(
-        rpc_activity("execution.runningSessions"),
-        "rpc execution.runningSessions"
-    );
-    for method in ["", "9start", "has-a-dash", "line\nbreak", &"a".repeat(65)] {
-        assert_eq!(rpc_activity(method), "rpc unknown");
+#[tokio::test]
+async fn undeclared_methods_are_refused_after_their_sequence_is_recorded() {
+    #[derive(Default)]
+    struct Capture(RefCell<Vec<String>>);
+
+    impl SessionSocket for Capture {
+        fn send(&self, payload: String) -> Result<(), SessionError> {
+            self.0.borrow_mut().push(payload);
+            Ok(())
+        }
+
+        fn close(&self) {}
     }
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let sent = Rc::new(Capture::default());
+            let transport = SessionTransport::new(
+                "undeclared".to_owned(),
+                "peer".to_owned(),
+                Rc::new(|_| {}),
+                SessionTransportOptions::default(),
+            )
+            .unwrap();
+            let _attached = transport.attach(sent.clone()).unwrap();
+            let worker = ExecutorRpc::new(transport, ExecutorRpcContinuity::default());
+            let handled = Rc::new(Cell::new(false));
+            worker.handle(Rc::new({
+                let handled = Rc::clone(&handled);
+                move |_, _, _, _| {
+                    handled.set(true);
+                    Box::pin(async { Ok(None) })
+                }
+            }));
+            let methods = ["files.unknown", "git.unknown", "gh.unknown", "constructor"];
+            for (seq, method) in (1..).zip(methods) {
+                worker
+                    .receive(&format!(
+                        r#"{{"type":"request","id":"call-{seq}","seq":{seq},"integrationId":"","method":"{method}","request":{{}}}}"#
+                    ))
+                    .unwrap();
+            }
+            assert!(!handled.get());
+            assert_eq!(worker.state.borrow().received, 4);
+            assert!(worker.state.borrow().incoming.is_empty());
+            let sent = sent.0.borrow();
+            assert_eq!(sent.len(), methods.len());
+            for (seq, frame) in (1..).zip(sent.iter()) {
+                let frame = parse(frame).unwrap();
+                assert_eq!(frame["type"], "error");
+                assert_eq!(frame["id"], format!("call-{seq}"));
+                let error = decode_failure(&frame["error"]).unwrap();
+                let error = error.downcast_ref::<AgentCallError>().unwrap();
+                assert_eq!(error.message, "Unknown executor RPC method");
+                assert_eq!(error.outcome, AgentDeliveryOutcome::Rejected);
+            }
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -620,10 +675,10 @@ async fn launch_prompt_surrogate_metadata_comes_only_from_the_raw_prompt() {
                 Box::pin(async { Ok(None) })
             }));
             for (index, (method, prompt, other, expected)) in [
-                ("execution.start", r#""\ud800""#, r#""plain""#, true),
-                ("execution.resume", r#""\udfff""#, r#""plain""#, true),
-                ("execution.start", r#""\ufffd""#, r#""plain""#, false),
-                ("execution.resume", r#""\ufffd""#, r#""\ud800""#, false),
+                (RpcMethod::ExecutionStart, r#""\ud800""#, r#""plain""#, true),
+                (RpcMethod::ExecutionResume, r#""\udfff""#, r#""plain""#, true),
+                (RpcMethod::ExecutionStart, r#""\ufffd""#, r#""plain""#, false),
+                (RpcMethod::ExecutionResume, r#""\ufffd""#, r#""\ud800""#, false),
             ]
             .into_iter()
             .enumerate()
@@ -734,7 +789,7 @@ async fn journaled_call_reconciles_on_a_replacement_session_without_running_twic
             let request = Opaque::from_value(json!({ "value": "synthetic" }));
             let reply = first.call(
                 "",
-                "projects.inspect",
+                RpcMethod::ProjectsInspect,
                 request.clone(),
                 RpcCallOptions::default(),
             );
@@ -795,7 +850,7 @@ async fn parked_calls_stop_waiting_at_the_dispatch_deadline() {
             );
             let reply = controller.call(
                 "",
-                "projects.inspect",
+                RpcMethod::ProjectsInspect,
                 Opaque::from_value(Value::Null),
                 RpcCallOptions {
                     dispatch_deadline: Some(Instant::now() + Duration::from_millis(50)),

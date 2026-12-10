@@ -14,7 +14,8 @@ use crate::message_session::SessionError;
 use crate::rpc_admission::RpcAdmissionLease;
 use crate::rpc_journal::{JournaledCall, RpcReplyJournal};
 use crate::rpc_protocol::{
-    ExecutorRpcRequest, OutstandingCallState, OutstandingCallStatus, RpcContinuity, rpc_continuity,
+    ExecutorRpcRequest, OutstandingCallState, OutstandingCallStatus, RpcContinuity, RpcMethod,
+    unknown_rpc_method,
 };
 use crate::rpc_routing::{assert_rpc_lane, assert_rpc_reply_size, assert_rpc_request_size};
 
@@ -41,33 +42,16 @@ impl ExecutorRpc {
         mut frame: ExecutorRpcRequest,
         raw: &str,
     ) -> Result<(), SessionError> {
-        let received = {
-            let mut state = self.state.borrow_mut();
-            state.received = state.received.max(frame.seq);
-            state.received
-        };
-        if let Some(journal) = &self.journal {
-            journal
-                .received(self.journal_owner.as_ref(), received)
-                .map_err(|error| Rc::new(error) as SessionError)?;
-        }
-        if self.state.borrow().incoming.contains_key(&frame.id)
-            || self
-                .journal
-                .as_ref()
-                .is_some_and(|journal| journal.has(&frame.id))
-        {
-            return Err(protocol_error("Duplicate RPC request ID"));
-        }
-        if let Err(error) = assert_rpc_lane(&frame.method, &frame.request, self.transport.lane)
-            .and_then(|()| assert_rpc_request_size(&frame.method, self.transport.lane, raw.len()))
+        self.record_request(&frame.id, frame.seq)?;
+        if let Err(error) = assert_rpc_lane(frame.method, &frame.request, self.transport.lane)
+            .and_then(|()| assert_rpc_request_size(frame.method, self.transport.lane, raw.len()))
         {
             return self.reject_request(&frame.id, error.as_ref());
         }
-        if frame.method == "calls.reconcile" {
+        if frame.method == RpcMethod::CallsReconcile {
             return self.reconcile(&frame);
         }
-        let continuity = rpc_continuity(&frame.method);
+        let continuity = frame.method.continuity();
         let allowed = {
             let mut state = self.state.borrow_mut();
             state.incoming_open
@@ -84,11 +68,11 @@ impl ExecutorRpc {
             );
         }
         let admission =
-            match self.admit_call(Direction::Incoming, &frame.method, &frame.integration_id) {
+            match self.admit_call(Direction::Incoming, frame.method, &frame.integration_id) {
                 Ok(admission) => admission,
                 Err(error) => return self.reject_request(&frame.id, error.as_ref()),
             };
-        if frame.method == "controllerCli.request"
+        if frame.method == RpcMethod::ControllerCliRequest
             && frame.request["http"]["body"].is_object()
             && contains_unpaired_surrogate_escape(raw.as_bytes())
         {
@@ -108,6 +92,30 @@ impl ExecutorRpc {
             return Ok(());
         }
         self.run_incoming(frame, continuity, admission);
+        Ok(())
+    }
+
+    pub(super) fn refuse_unknown_request(&self, id: &str, seq: u64) -> Result<(), SessionError> {
+        self.record_request(id, seq)?;
+        self.reject_request(id, &unknown_rpc_method())
+    }
+
+    fn record_request(&self, id: &str, seq: u64) -> Result<(), SessionError> {
+        let received = {
+            let mut state = self.state.borrow_mut();
+            state.received = state.received.max(seq);
+            state.received
+        };
+        if let Some(journal) = &self.journal {
+            journal
+                .received(self.journal_owner.as_ref(), received)
+                .map_err(|error| Rc::new(error) as SessionError)?;
+        }
+        if self.state.borrow().incoming.contains_key(id)
+            || self.journal.as_ref().is_some_and(|journal| journal.has(id))
+        {
+            return Err(protocol_error("Duplicate RPC request ID"));
+        }
         Ok(())
     }
 
@@ -297,7 +305,7 @@ impl ExecutorRpc {
         let request = Rc::clone(&frame);
         let work = async {
             if let Some(activity) = &self.activity {
-                let label = rpc_activity(&frame.method);
+                let label = rpc_activity(frame.method);
                 activity
                     .with_activity(&label, async move {
                         handler(frame, signal, register_guard, observe).await
@@ -390,7 +398,7 @@ impl ExecutorRpc {
             }
             if let Some(call) = call {
                 assert_rpc_reply_size(
-                    &call.method,
+                    call.method,
                     &call.request,
                     self.transport.lane,
                     payload.len(),

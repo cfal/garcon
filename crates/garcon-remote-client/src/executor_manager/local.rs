@@ -8,7 +8,7 @@ use garcon_contract::executors::{ExecutorError, LOCAL_EXECUTOR_ID};
 use garcon_interface::execution_runtime::{
     ExecutionRuntimeApi, ExecutorAvailability, ExecutorInfo,
 };
-use garcon_link::{rpc::ExecutorRpc, rpc_protocol::method, websocket_link::WebSocketLink};
+use garcon_link::{rpc::ExecutorRpc, rpc_protocol::RpcMethod, websocket_link::WebSocketLink};
 
 use crate::executor_manager_ports::{CreateRemoteExecutor, ManagedRemoteExecutor};
 
@@ -249,8 +249,8 @@ fn bind_local_reverse_requests(rpc: &Rc<ExecutorRpc>, owner: &Weak<ExecutorManag
             let owner = owner.clone();
             Box::pin(async move {
                 if matches!(
-                    call.method.as_str(),
-                    method::CONTROLLER_CLI_DESCRIBE | method::CONTROLLER_CLI_REQUEST
+                    call.method,
+                    RpcMethod::ControllerCliDescribe | RpcMethod::ControllerCliRequest
                 ) {
                     return Err(shared_domain(cli_access_denied()));
                 }
@@ -259,7 +259,7 @@ fn bind_local_reverse_requests(rpc: &Rc<ExecutorRpc>, owner: &Weak<ExecutorManag
                     .filter(|manager| !manager.disposed.get())
                     .ok_or_else(credential_denied)?;
                 let primary = manager.local.link().and_then(|link| link.current());
-                if call.method != method::CREDENTIALS_RESOLVE
+                if call.method != RpcMethod::CredentialsResolve
                     || !rpc.is_some_and(|rpc| {
                         primary.is_some_and(|primary| Rc::ptr_eq(&primary, &rpc.transport))
                     })

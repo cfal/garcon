@@ -6,6 +6,7 @@ use garcon_link::{message_session::MessageSessionAttachment, rpc::RpcCallOptions
 use tokio::time::timeout;
 
 use super::*;
+use garcon_link::rpc_protocol::RpcMethod;
 
 #[derive(Default)]
 struct Wire {
@@ -65,7 +66,7 @@ impl Pair {
         let service = Rc::new(service);
         self.controller
             .handle(Rc::new(move |call, signal, guard, _| {
-                assert_eq!(call.method, "controllerCli.request");
+                assert_eq!(call.method, RpcMethod::ControllerCliRequest);
                 assert!(call.integration_id.is_empty());
                 let service = service.clone();
                 let endpoint = endpoint.upgrade().unwrap();
@@ -98,7 +99,7 @@ impl Drop for Pair {
 fn list(pair: &Pair) -> impl Future<Output = garcon_link::rpc::RpcResult> + use<> {
     pair.worker.call(
         "",
-        "controllerCli.request",
+        RpcMethod::ControllerCliRequest,
         Opaque::from_value(request("GET /api/v1/chats", Value::Null)),
         RpcCallOptions::default(),
     )
@@ -115,7 +116,7 @@ async fn nested_controller_to_worker_calls_finish_while_the_reverse_request_is_p
             let entered = entered.clone();
             let release = release.clone();
             move |call, _, _, _| {
-                assert_eq!(call.method, "projects.resolveFileMentions");
+                assert_eq!(call.method, RpcMethod::ProjectsResolveFileMentions);
                 assert_eq!(call.request.as_value()["projectPath"], "/worker");
                 entered.notify_one();
                 let release = release.clone();
@@ -132,7 +133,7 @@ async fn nested_controller_to_worker_calls_finish_while_the_reverse_request_is_p
                 let primary = primary.clone();
                 async move {
                     let result = primary.call(
-                        "", "projects.resolveFileMentions",
+                        "", RpcMethod::ProjectsResolveFileMentions,
                         Opaque::from_value(json!({"command":"Synthetic","projectPath":"/worker"})),
                         RpcCallOptions::default(),
                     ).await.unwrap().unwrap();

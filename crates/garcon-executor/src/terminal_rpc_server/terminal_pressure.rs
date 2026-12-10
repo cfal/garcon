@@ -152,7 +152,7 @@ async fn refused_terminal_output_leaves_reliable_control_and_an_unrelated_rpc_al
                 .unwrap();
             let mut unrelated = Box::pin(rpc.call(
                 "",
-                "projects.inspect",
+                RpcMethod::ProjectsInspect,
                 Opaque::from_value(json!({
                     "projectPath": project,
                 })),

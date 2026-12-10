@@ -15,7 +15,7 @@ use garcon_interface::{
     execution_runtime::ExecutorAvailability,
     host::AgentResolveCredentialRequest,
 };
-use garcon_link::rpc_protocol::method;
+use garcon_link::rpc_protocol::RpcMethod;
 use garcon_link::{
     link_handshake::LinkRole,
     message_session::SessionError,
@@ -373,15 +373,15 @@ fn bind_reverse_requests(rpc: &Rc<ExecutorRpc>, captured: &RemoteEntry) {
             let captured = captured.clone();
             Box::pin(async move {
                 if matches!(
-                    call.method.as_str(),
-                    method::CONTROLLER_CLI_DESCRIBE | method::CONTROLLER_CLI_REQUEST
+                    call.method,
+                    RpcMethod::ControllerCliDescribe | RpcMethod::ControllerCliRequest
                 ) {
                     let rpc = rpc.ok_or_else(|| shared_domain(cli_unavailable()))?;
                     return dispatch_cli(&captured, &rpc, &call, signal, &guard_reply).await;
                 }
                 let (manager, entry) = captured.current().ok_or_else(credential_denied)?;
                 let primary = entry.link.borrow().as_ref().and_then(|link| link.current());
-                if call.method != method::CREDENTIALS_RESOLVE
+                if call.method != RpcMethod::CredentialsResolve
                     || !rpc.is_some_and(|rpc| {
                         primary.is_some_and(|primary| Rc::ptr_eq(&primary, &rpc.transport))
                     })
@@ -472,7 +472,7 @@ async fn dispatch_cli(
     let access =
         CliDispatchAccess::from_rpc(rpc, combined.clone(), assert_current, assert_management)
             .with_raw_http_body(call.controller_cli_raw_body.as_deref().map(Rc::from));
-    if call.method == method::CONTROLLER_CLI_DESCRIBE {
+    if call.method == RpcMethod::ControllerCliDescribe {
         if !call.request.as_value().is_null() {
             return Err(shared_domain(DomainError::new(
                 ErrorCode::VALIDATION_FAILED,
