@@ -32,7 +32,8 @@ use crate::{
     queued_handoffs::{assert_queue_destination, queued_tail_owner, returns_to_source},
     types::{
         ControlTransitionError, ExecutionOperationResult, ProjectAdmissionPort,
-        QueueCommandMutationResult, QueuedAttachmentAdmissionPort, transition_error,
+        QueueCommandMutationResult, QueueEntryMutationCode, QueueEntryMutationError,
+        QueuedAttachmentAdmissionPort, transition_error,
     },
 };
 
@@ -309,7 +310,7 @@ impl ChatExecutionControlOperations {
                         })?;
                     assert_queue_destination(expected, actual)?;
                 }
-                self.assert_supported_queue_order(chat_id, &transition.next)?;
+                self.assert_supported_queue_order(chat_id, &current, &transition.next)?;
             }
             if matches!(&transition.outcome, TransitionOutcome::Ok { value } if !value.duplicate)
                 && !input
@@ -507,7 +508,7 @@ impl ChatExecutionControlOperations {
                 move_queue_entry(&current, input, context)
             })?;
             if matches!(&transition.outcome, TransitionOutcome::Ok { value } if !value.value.duplicate) {
-                self.assert_supported_queue_order(chat_id, &transition.next)?;
+                self.assert_supported_queue_order(chat_id, &current, &transition.next)?;
             }
             if let TransitionOutcome::Rejected { rejection } = &transition.outcome {
                 let error = transition_error(rejection, &current);
@@ -537,16 +538,17 @@ impl ChatExecutionControlOperations {
     fn assert_supported_queue_order(
         &self,
         chat_id: &str,
-        control: &Control,
+        current: &Control,
+        proposed: &Control,
     ) -> ExecutionOperationResult<()> {
         if let Some(source) = self.host.current_queue_owner(chat_id)
-            && returns_to_source(control, &source)
+            && returns_to_source(proposed, &source)
             && self.host.queue_source_is_literal(chat_id)?
         {
-            return Err(crate::command_support::validation(
-                ErrorCode::OPERATION_UNSUPPORTED,
+            return Err(QueueEntryMutationError::new(
+                QueueEntryMutationCode::UnsupportedOrder,
                 "Queued messages for a literal execution agent must run before switching away from it.",
-                409,
+                current,
             ).into());
         }
         Ok(())

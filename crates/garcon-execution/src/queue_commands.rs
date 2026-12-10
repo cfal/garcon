@@ -169,6 +169,20 @@ impl QueueCommands {
             .unwrap_or(&prepared_id)
             .to_owned();
         if duplicate && record.status != CommandLedgerStatus::Accepted {
+            if record.status == CommandLedgerStatus::Rejected
+                && record
+                    .error_code()
+                    .is_some_and(|code| code == ErrorCode::STALE_CHAT_OWNERSHIP.as_str())
+            {
+                return Err(validation(
+                    ErrorCode::STALE_CHAT_OWNERSHIP,
+                    record
+                        .error()
+                        .map_or("The queue destination changed.", String::as_str),
+                    409,
+                )
+                .into());
+            }
             let control = self
                 .queue
                 .read_chat_execution_control(input.chat_id.as_str())
@@ -574,6 +588,7 @@ fn mutation_code(code: Option<&str>) -> Option<QueueEntryMutationCode> {
         "QUEUE_ENTRY_IN_FLIGHT" => QueueEntryMutationCode::InFlight,
         "QUEUE_ENTRY_REVISION_CONFLICT" => QueueEntryMutationCode::RevisionConflict,
         "QUEUE_ENTRY_REORDER_CONFLICT" => QueueEntryMutationCode::ReorderConflict,
+        "OPERATION_UNSUPPORTED" => QueueEntryMutationCode::UnsupportedOrder,
         _ => return None,
     })
 }

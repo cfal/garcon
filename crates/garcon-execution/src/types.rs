@@ -54,6 +54,7 @@ pub enum QueueEntryMutationCode {
     InFlight,
     RevisionConflict,
     ReorderConflict,
+    UnsupportedOrder,
 }
 
 impl From<QueueEntryMutationCode> for ErrorCode {
@@ -64,6 +65,7 @@ impl From<QueueEntryMutationCode> for ErrorCode {
             QueueEntryMutationCode::InFlight => ErrorCode::QUEUE_ENTRY_IN_FLIGHT,
             QueueEntryMutationCode::RevisionConflict => ErrorCode::QUEUE_ENTRY_REVISION_CONFLICT,
             QueueEntryMutationCode::ReorderConflict => ErrorCode::QUEUE_ENTRY_REORDER_CONFLICT,
+            QueueEntryMutationCode::UnsupportedOrder => ErrorCode::OPERATION_UNSUPPORTED,
         }
     }
 }
