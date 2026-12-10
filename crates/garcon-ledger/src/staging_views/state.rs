@@ -11,8 +11,10 @@ use tokio::sync::Notify;
 
 use crate::{
     contracts::{LedgerRowDraft, TranscriptViewId},
+    directories::LedgerFormat,
     errors::{LedgerError, transcript_failure_metadata},
-    sqlite_operations::{LedgerResult, as_error, bind_ordinal},
+    ledger_v4,
+    sqlite_operations::{LedgerResult, as_error, bind_ordinal, run_transaction},
     store::TranscriptLedgerStore,
 };
 
@@ -108,21 +110,28 @@ impl StagingViews {
         created_at: &str,
     ) -> LedgerResult<()> {
         store.write(chat_id, |entry| {
-            entry
-                .db
-                .prepare_cached(
-                    "
+            let format = entry.format;
+            run_transaction(&entry.db, || {
+                entry
+                    .db
+                    .prepare_cached(
+                        "
         INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
         VALUES (?, 'staging', ?, ?)
       ",
-                )
-                .map_err(as_error)?
-                .execute(params![
-                    view_id.as_str(),
-                    created_at,
-                    bind_ordinal(content_start_ordinal)
-                ])
-                .map_err(as_error)?;
+                    )
+                    .map_err(as_error)?
+                    .execute(params![
+                        view_id.as_str(),
+                        created_at,
+                        bind_ordinal(content_start_ordinal)
+                    ])
+                    .map_err(as_error)?;
+                if format == LedgerFormat::V4 {
+                    ledger_v4::require_unoccupied_view(&entry.db, view_id.as_str())?;
+                }
+                Ok(())
+            })?;
             TranscriptLedgerStore::record_checkpoint_commit(entry, || 0);
             Ok(())
         })?;

@@ -10,7 +10,7 @@ use crate::{
     connection_entry::LedgerDatabase,
     connection_setup::{rehydrate_checked_out_connection, restore_checked_out_writer},
     failure_fences::{ReadFence, StagedWriteError, staged_write_error},
-    ledger_v4::validated_next_ordinal,
+    ledger_v4::{corrupt_storage, validated_next_ordinal},
     sqlite_operations::{run_transaction, with_warm_writer_io},
     staging_views::{Batch, delete_staging_batch, warn_staging_cleanup_deferred},
 };
@@ -169,6 +169,7 @@ impl Stage {
         let mut client_ids = HashSet::new();
         let mut cursor = 0;
         let mut resend = ResendCache::new_view(&self.view.view_id);
+        let staged_next_ordinal = rows.len() as u64 + 1;
         while cursor < rows.len() {
             check_work(signal, check)?;
             let batch = Batch::encode(&self.view.view_id, rows, &mut cursor, &mut client_ids)?;
@@ -176,8 +177,13 @@ impl Stage {
             resend = self
                 .run_batch(signal, check, move |database, view| {
                     let inserted = batch.insert(database, view, resend)?;
-                    if last {
-                        validated_next_ordinal(database.db, view.as_str())?;
+                    if last
+                        && validated_next_ordinal(database.db, view.as_str())?
+                            != staged_next_ordinal
+                    {
+                        return Err(corrupt_storage(
+                            "A staged transcript view does not end where its batches did",
+                        ));
                     }
                     Ok(inserted)
                 })

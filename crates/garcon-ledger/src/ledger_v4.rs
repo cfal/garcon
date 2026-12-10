@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{
     blocks::BlockEncoder,
@@ -95,6 +95,27 @@ pub(crate) fn view_seq(db: &Connection, view_id: &str) -> LedgerResult<Option<Vi
 pub(crate) fn require_view_seq(db: &Connection, view_id: &str) -> LedgerResult<ViewSeq> {
     view_seq(db, view_id)?
         .ok_or_else(|| LedgerError::Schema("Transcript view is missing".into()).into())
+}
+
+pub(crate) fn require_unoccupied_view(db: &Connection, view_id: &str) -> LedgerResult<()> {
+    let seq = require_view_seq(db, view_id)?;
+    for sql in [
+        "SELECT EXISTS(SELECT 1 FROM transcript_rows WHERE id BETWEEN ? AND ?)",
+        "SELECT EXISTS(SELECT 1 FROM transcript_blocks WHERE id BETWEEN ? AND ?)",
+    ] {
+        let occupied: bool = db
+            .prepare_cached(sql)
+            .and_then(|mut statement| {
+                statement.query_row(params![seq.first_id(), seq.last_id()], |row| row.get(0))
+            })
+            .map_err(as_error)?;
+        if occupied {
+            return Err(corrupt_storage(
+                "A new transcript view sequence already holds rows or blocks",
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn validated_next_ordinal(db: &Connection, view_id: &str) -> LedgerResult<u64> {

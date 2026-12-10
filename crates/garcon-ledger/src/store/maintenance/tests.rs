@@ -1055,3 +1055,93 @@ async fn replacing_a_view_with_no_rows_while_a_pin_is_held_settles() {
         })
         .await;
 }
+
+fn insert_stray_row(path: &Path, seq: i64, ordinal: i64) {
+    Connection::open(path)
+        .unwrap()
+        .execute(
+            "INSERT INTO transcript_rows(id, kind, at, client_message_id, payload_bytes, payload_json)
+             VALUES (?, 'notice', ?, NULL, 2, '{}')",
+            rusqlite::params![(seq << 32) | ordinal, AT],
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_replacement_refuses_a_view_sequence_that_already_holds_rows() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for (stray_ordinal, given) in [(1, 0), (2, 1)] {
+                let root = tempfile::tempdir().unwrap();
+                {
+                    let store = managed(root.path());
+                    seed_chat(&store, CHAT, &rows(201, 3)).await;
+                    store.close_for_test().await.unwrap();
+                }
+                let path = ledger_path(root.path(), CHAT);
+                let next: i64 = Connection::open(&path)
+                    .unwrap()
+                    .query_row(
+                        "SELECT seq + 1 FROM sqlite_sequence WHERE name = 'transcript_views'",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .unwrap();
+                insert_stray_row(&path, next, stray_ordinal);
+                let store = managed(root.path());
+                store.register_chat_key(CHAT).unwrap();
+                let drafts = rows(202, given);
+                let replaced = tokio::time::timeout(
+                    Duration::from_secs(10),
+                    store.replace_view_for_test(
+                        CHAT,
+                        StageViewInput {
+                            view_id: transcript_view_id("view-2").unwrap(),
+                            content_start_ordinal: 1,
+                            rows: &drafts,
+                        },
+                    ),
+                )
+                .await
+                .expect("the replacement did not settle");
+                assert!(replaced.is_err(), "{given} rows: {replaced:?}");
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_seed_refuses_a_view_sequence_that_already_holds_rows() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let ledger_root =
+                crate::directories::ensure_ledger_root_directory(root.path().to_str().unwrap())
+                    .unwrap();
+            crate::directories::ensure_ledger_chat_directory(&ledger_root, CHAT).unwrap();
+            let path = ledger_path(root.path(), CHAT);
+            {
+                let db = Connection::open(&path).unwrap();
+                crate::ledger_v4::schema::prepare_new_file(&db).unwrap();
+                crate::ledger_v4::schema::create_schema(&db).unwrap();
+            }
+            insert_stray_row(&path, 1, 3);
+            let store = managed(root.path());
+            let key = store.register_chat_key(CHAT).unwrap();
+            let seeded = tokio::time::timeout(
+                Duration::from_secs(10),
+                store.seed_current_view(
+                    &key,
+                    InitializeViewInput {
+                        view_id: None,
+                        content_start_ordinal: 1,
+                        rows: &rows(203, 2),
+                    },
+                ),
+            )
+            .await
+            .expect("the seed did not settle");
+            assert!(seeded.is_err(), "{seeded:?}");
+        })
+        .await;
+}
