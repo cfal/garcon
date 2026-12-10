@@ -285,10 +285,7 @@ impl Controller {
         bind: impl AsyncFnOnce(&ServerConfig) -> ListenerBinding,
     ) -> Result<Self, Box<dyn Error>> {
         if std::env::var_os("GARCON_AGENT_EXECUTOR_CONFIG").is_some_and(|value| !value.is_empty()) {
-            return Err("GARCON_AGENT_EXECUTOR_CONFIG is no longer supported. Add executors in the app and use a fresh workspace for experimental remote-only chats.".into());
-        }
-        if config.rollback_carry_over_migration {
-            return Err("--rollback-carryover-migration is not supported by the Rust controller; use Garcon 0.4.2".into());
+            logger.warn("GARCON_AGENT_EXECUTOR_CONFIG is ignored; configure executors in the app.");
         }
         resources.timer_resolution = Some(Rc::new(HighResolutionTimerGuard::acquire()));
         let lease_lost = CancellationToken::new();

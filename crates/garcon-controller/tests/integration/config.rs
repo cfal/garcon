@@ -367,12 +367,35 @@ fn validates_websocket_client_limits_during_initialization() {
 }
 
 #[test]
-fn parses_the_explicit_carryover_rollback_startup_flag() {
-    assert!(
-        configure(&["--rollback-carryover-migration"], &[])
-            .unwrap()
-            .rollback_carry_over_migration
-    );
+fn refuses_unknown_options_by_name_without_echoing_their_values() {
+    for (args, name) in [
+        (
+            &["--rollback-carryover-migration"][..],
+            "--rollback-carryover-migration",
+        ),
+        (&["--port", "0", "--prot=1"][..], "--prot"),
+        (
+            &["--workspace-dir=/work", "--secret=private-value"][..],
+            "--secret",
+        ),
+    ] {
+        let error = configure(args, &[]).unwrap_err().to_string();
+        assert_eq!(
+            error,
+            format!("Unknown option: {name}. Use --help for usage.")
+        );
+    }
+    for args in [
+        &["--disable-auth=true", "--trust-proxy=true"][..],
+        &[
+            "--port=0",
+            "--bind-address",
+            "127.0.0.1",
+            "--without-local-executor",
+        ][..],
+    ] {
+        assert!(configure(args, &[]).is_ok(), "{args:?}");
+    }
 }
 
 #[test]
@@ -536,5 +559,6 @@ fn help_is_only_for_the_controller_and_names_the_native_binaries() {
         assert!(output.contains(line), "{line}");
     }
     assert!(!output.contains("--no-local-executor"));
+    assert!(!output.contains("--rollback-carryover-migration"));
     assert!(!output.contains("--runtime-origin"));
 }

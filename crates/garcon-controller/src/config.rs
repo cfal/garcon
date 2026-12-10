@@ -51,7 +51,6 @@ pub struct ServerConfig {
     pub trust_proxy_enabled: bool,
     pub http_compression_enabled: bool,
     pub web_build_dir: String,
-    pub rollback_carry_over_migration: bool,
     // Launch options of the Rust controller; the recorded configuration has neither.
     #[serde(skip)]
     pub local_executor_enabled: bool,
@@ -106,6 +105,7 @@ pub fn parse_server_config(
                 .into(),
         ));
     }
+    reject_unknown_options(args)?;
     let explicit_config = cli_value(args, CliValueFlag::ConfigDir)?;
     let process_home = Some(environment.process_home).filter(|home| !trim(home).is_empty());
     let configured_home = configured_home(environment.variables, process_home, cfg!(windows));
@@ -210,7 +210,6 @@ pub fn parse_server_config(
             || resolve_path(environment.server_root, "web/build"),
             |path| resolve_path(&cwd, path),
         ),
-        rollback_carry_over_migration: has_flag(args, "--rollback-carryover-migration"),
         local_executor_enabled: parse_local_executor_enabled(args, environment)?,
         executor_binary: non_empty_value(
             cli_value(args, CliValueFlag::ExecutorBinary)?
@@ -234,7 +233,45 @@ enum CliValueFlag {
     ExecutorBinary,
 }
 
+const BOOLEAN_FLAGS: [&str; 5] = [
+    "--help",
+    "--trust-proxy",
+    "--disable-auth",
+    "--with-local-executor",
+    "--without-local-executor",
+];
+
+/// Refuses an option the controller does not know, so a mistyped or retired
+/// option cannot start a server on the workspace. A value never starts with `--`.
+fn reject_unknown_options(args: &[String]) -> Result<(), ConfigError> {
+    for argument in args.iter().filter(|argument| argument.starts_with("--")) {
+        let name = argument
+            .split_once('=')
+            .map_or(argument.as_str(), |(name, _)| name);
+        let known = BOOLEAN_FLAGS.contains(&name)
+            || CliValueFlag::ALL.iter().any(|flag| flag.usage().0 == name);
+        if !known {
+            return Err(ConfigError::Invalid(format!(
+                "Unknown option: {name}. Use --help for usage."
+            )));
+        }
+    }
+    Ok(())
+}
+
 impl CliValueFlag {
+    const ALL: [Self; 9] = [
+        Self::ConfigDir,
+        Self::WorkspaceDir,
+        Self::Workspace,
+        Self::Port,
+        Self::BindAddress,
+        Self::ProjectBaseDir,
+        Self::PublicUrl,
+        Self::BasePath,
+        Self::ExecutorBinary,
+    ];
+
     fn usage(self) -> (&'static str, &'static str) {
         match self {
             Self::ConfigDir => ("--config-dir", "<directory>"),
