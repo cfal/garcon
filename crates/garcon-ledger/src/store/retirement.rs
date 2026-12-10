@@ -79,7 +79,7 @@ impl TranscriptLedgerStore {
         let Some(ticket) = self.try_begin_idle_checkout(key)? else {
             return Ok(());
         };
-        self.retire_writer(opener, key.clone(), ticket, CloseStaging::Preserve)
+        self.retire_writer(opener, key.clone(), ticket, CloseStaging::EvictIdle)
             .await
     }
 
@@ -542,6 +542,103 @@ mod tests {
                         .unwrap();
                     assert_eq!(counts, (1, 1), "retirement left the abandoned view or rows");
                 }
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn idle_eviction_truncates_the_wal_without_waiting_for_a_held_reader() {
+        use crate::{
+            connection_setup::WAL_SIZE_LIMIT_BYTES,
+            contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft},
+        };
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let store = Rc::new(
+                    TranscriptLedgerStore::new_managed(
+                        root.path().to_str().unwrap(),
+                        Default::default(),
+                    )
+                    .unwrap(),
+                );
+                let chat = "idle";
+                let database = root.path().join(chat).join("ledger.sqlite");
+                let wal = database.with_file_name("ledger.sqlite-wal");
+                let wal_bytes = || std::fs::metadata(&wal).map_or(0, |file| file.len());
+                let rows = |db: &rusqlite::Connection| -> i64 {
+                    db.query_row("SELECT count(*) FROM transcript_rows", [], |row| row.get(0))
+                        .unwrap()
+                };
+                let row = LedgerRowDraft {
+                    at: "2026-01-01T00:00:00.000Z".into(),
+                    provider_meta: None,
+                    data: LedgerRowData::Notice {
+                        message: "Synthetic idle fixture".into(),
+                        detail: LedgerNoticeDetail::Other(serde_json::json!({}).into()),
+                    },
+                };
+                let key = store.register_chat_key(chat).unwrap();
+                let pin = store.ensure_open_pinned(&key).await.unwrap();
+                let view = store
+                    .initialize_current_view(
+                        chat,
+                        InitializeViewInput {
+                            view_id: None,
+                            content_start_ordinal: 1,
+                            rows: std::slice::from_ref(&row),
+                        },
+                    )
+                    .unwrap();
+                let observer = rusqlite::Connection::open(&database).unwrap();
+                assert_eq!(rows(&observer), 1);
+                drop(pin);
+                assert!(wal_bytes() > 0);
+                tokio::time::timeout(WAIT, store.evict_if_idle(&key))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(store.state.borrow().connections.entries.is_empty());
+                assert!(wal.is_file());
+                assert_eq!(wal_bytes(), 0);
+
+                let pin = store.probe_existing_pinned(&key).await.unwrap().unwrap();
+                store.append(chat, &view.view_id, &[row]).unwrap();
+                let reader = rusqlite::Connection::open(&database).unwrap();
+                reader
+                    .execute_batch("BEGIN; SELECT ordinal FROM transcript_rows")
+                    .unwrap();
+                drop(pin);
+                let held = wal_bytes();
+                assert!(held > 0);
+                tokio::time::timeout(Duration::from_secs(2), store.evict_if_idle(&key))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(store.state.borrow().connections.entries.is_empty());
+                assert_eq!(wal_bytes(), held);
+                drop(reader);
+
+                let pin = store.probe_existing_pinned(&key).await.unwrap().unwrap();
+                let pragmas = store
+                    .read(chat, |entry| {
+                        let get = |name| {
+                            entry
+                                .db
+                                .pragma_query_value(None, name, |row| row.get::<_, i64>(0))
+                        };
+                        Ok((
+                            get("busy_timeout")?,
+                            get("wal_autocheckpoint")?,
+                            get("journal_size_limit")?,
+                        ))
+                    })
+                    .unwrap();
+                assert_eq!(pragmas, (0, 0, WAL_SIZE_LIMIT_BYTES));
+                assert_eq!(rows(&observer), 2);
+                drop(pin);
+                drop(observer);
+                store.close_managed_for_shutdown().await.unwrap();
             })
             .await;
     }

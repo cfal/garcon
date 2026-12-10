@@ -282,6 +282,7 @@ fn open_connection_timed(
 
 pub(crate) const OFF_LOOP_BUSY_TIMEOUT: std::time::Duration =
     std::time::Duration::from_millis(5_000);
+pub(crate) const WAL_SIZE_LIMIT_BYTES: i64 = 4 * 1024 * 1024;
 
 pub(crate) fn configure_warm_writer(db: &Connection) -> rusqlite::Result<()> {
     db.busy_timeout(std::time::Duration::ZERO)?;
@@ -332,6 +333,11 @@ fn configure_connection(
     timings
         .measure("foreignKeys", || {
             db.execute_batch("PRAGMA foreign_keys = ON")
+        })
+        .map_err(as_error)?;
+    timings
+        .measure("journalSizeLimit", || {
+            db.pragma_update(None, "journal_size_limit", WAL_SIZE_LIMIT_BYTES)
         })
         .map_err(as_error)
 }
@@ -584,6 +590,7 @@ pub fn to_view(record: &ViewRecord) -> LedgerResult<TranscriptView> {
 pub(crate) enum CloseStaging {
     Preserve,
     DiscardAbandoned,
+    EvictIdle,
 }
 
 impl CloseStaging {
@@ -618,15 +625,14 @@ pub(crate) fn close_connection_with_staging(
     }
     #[cfg(feature = "test-support")]
     crate::storage_gate::sqlite_entry("passiveCheckpoint");
-    let checkpoint_failure = writable
-        .then(|| {
-            entry
-                .db
-                .execute_batch("PRAGMA wal_checkpoint(PASSIVE)")
-                .err()
-        })
-        .flatten()
-        .map(as_error);
+    let checkpoint_failure = match staging {
+        CloseStaging::EvictIdle => try_truncate_wal(&entry.db).err(),
+        CloseStaging::Preserve | CloseStaging::DiscardAbandoned => entry
+            .db
+            .execute_batch("PRAGMA wal_checkpoint(PASSIVE)")
+            .err(),
+    }
+    .map(as_error);
     #[cfg(feature = "test-support")]
     let closed = crate::storage_gate::close_handle(entry.db).map_err(|failure| *failure);
     #[cfg(not(feature = "test-support"))]
@@ -638,4 +644,23 @@ pub(crate) fn close_connection_with_staging(
             failure: SqliteError::new(failure),
         },
     }
+}
+
+fn try_truncate_wal(db: &Connection) -> rusqlite::Result<bool> {
+    db.busy_timeout(std::time::Duration::ZERO)?;
+    db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+        row.get::<_, i64>(0)
+    })
+    .map(|busy| busy == 0)
+}
+
+#[cfg(feature = "test-support")]
+fn close_sqlite_handle(db: Connection) -> Result<(), Box<(Connection, rusqlite::Error)>> {
+    let receipt = crate::storage_gate::enter_io(crate::storage_gate::IoKind::PhysicalClose, &db);
+    crate::storage_gate::sqlite_entry("closeHandle");
+    let result = db.close();
+    if let Some(receipt) = receipt {
+        receipt.finish(result.is_ok());
+    }
+    result.map_err(Box::new)
 }

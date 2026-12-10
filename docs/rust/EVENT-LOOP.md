@@ -182,8 +182,8 @@ is never a second serving writer on a chat.
 
 - A cold open runs off the loop with `busy_timeout = 5000`, set before
   `journal_mode = WAL` so setup can wait for a connection that holds the
-  database exclusively, then `synchronous` and `foreign_keys`
-  (`crates/garcon-ledger/src/connection_setup.rs`). The read-only activity
+  database exclusively, then `synchronous`, `foreign_keys` and
+  `journal_size_limit = 4194304` (`crates/garcon-ledger/src/connection_setup.rs`). The read-only activity
   connection keeps that wait; the background checkpoint connection uses
   `busy_timeout = 0`.
 - `configure_warm_writer` switches the installed warm writer to
@@ -266,6 +266,15 @@ uncheckpointed or the log holds 8,192 or more frames (rate-limited to 2x growth
 or 60 s intervals while lagged), and logs the recovery when
 the lag clears. Close keeps its best-effort `PASSIVE` checkpoint; an incomplete
 or failed one is diagnostic and never blocks close, delete or lease release.
+
+`journal_size_limit` bounds what a WAL keeps on disk: once a checkpoint has
+copied every frame and no reader still uses the log, the next warm commit
+restarts the WAL and truncates the file to 4 MiB. A `PASSIVE` checkpoint alone
+leaves the file at its old size. Idle eviction runs one `TRUNCATE` checkpoint
+with `busy_timeout = 0` in place of the close-time `PASSIVE` one, which empties
+the WAL even when another connection keeps the file open. A reader that holds a
+snapshot makes it report busy, and the writer closes at once with the WAL
+unchanged.
 
 ## Shutdown And Handle Custody
 

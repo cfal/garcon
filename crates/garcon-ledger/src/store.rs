@@ -866,9 +866,10 @@ mod close_tests {
                         let rows = store
                             .append(chat, &view.view_id, &[notice_draft(chat)])
                             .unwrap();
+                        let mode = if index == 1 { "TRUNCATE" } else { "PASSIVE" };
                         let (checkpoints, database) =
-                            observe_checkpoints(&store, chat, "PASSIVE", Authorization::Allow);
-                        let wal = database.with_file_name("ledger-v4.sqlite-wal");
+                            observe_checkpoints(&store, chat, mode, Authorization::Allow);
+                        let wal = database.with_file_name("ledger.sqlite-wal");
                         assert!(wal.exists(), "{chat}");
                         drop(pin);
                         expected.push((rows, checkpoints, wal));
