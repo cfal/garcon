@@ -69,12 +69,14 @@ to maintain a second implementation or to keep unobservable JS quirks.
   `garcon_js::json::parse_well_formed`: every HTTP request body (browser,
   controller CLI listener, executor CLI gateway) through
   `garcon_base::http_body::parse_request_json`, the CLI's own JSON
-  arguments, and Garcon command markup. A lone surrogate escape anywhere in
-  it refuses the whole text. A request body gets 400 `VALIDATION_FAILED`
-  "Request body is not well-formed Unicode." on every route, and the
-  gateway refuses it with the same reply before forwarding. Everything else
-  (provider streams and replies, native histories, executor link frames,
-  WebSocket client messages, files) is read with `from_str` and
+  arguments, Garcon command markup, and each line of a direct-session JSONL
+  file. A lone surrogate escape anywhere in it refuses the whole text, and
+  a direct-session line holding one fails as malformed. A request body gets
+  400 `VALIDATION_FAILED` "Request body is not well-formed Unicode." on
+  every route, and the gateway refuses it with the same reply before
+  forwarding. Everything else (provider streams and replies, native
+  histories, executor link frames, WebSocket client messages, other
+  files) is read with `from_str` and
   `from_slice`, which replace a lone surrogate escape with U+FFFD; nothing
   downstream learns that a replacement happened. Never carry the original
   token past the boundary, never make a validator reject a genuine U+FFFD,
