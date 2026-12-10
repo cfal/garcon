@@ -3,6 +3,7 @@ pub mod auth;
 mod catalog_timestamp;
 pub mod chat_boards;
 pub mod chat_canvas;
+pub mod diagnostics;
 pub mod error;
 pub mod executors;
 pub mod preambles;

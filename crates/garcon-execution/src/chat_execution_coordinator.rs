@@ -208,7 +208,7 @@ impl Clone for CoordinatorEvent<'_> {
 }
 
 #[derive(Debug)]
-pub(crate) struct SharedCoordinatorError(AdmissionAbortReason);
+pub(crate) struct SharedCoordinatorError(pub(crate) AdmissionAbortReason);
 
 impl std::fmt::Display for SharedCoordinatorError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

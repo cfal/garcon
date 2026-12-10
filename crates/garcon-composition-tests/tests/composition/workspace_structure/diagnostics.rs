@@ -6,9 +6,15 @@ use syn::visit::Visit;
 use super::crates_root;
 use super::panic_sites::{crate_panic_sites, item_attrs, shipping_crate_roots, test_code};
 
-const RESOLVERS: [(&str, &str, &str); 2] = [
+const RESOLVERS: [(&str, &str, &str); 4] = [
     ("garcon-base", "garcon-base", "error_metadata"),
+    (
+        "garcon-execution",
+        "garcon-execution",
+        "execution_diagnostic",
+    ),
     ("garcon-interface", "garcon-base", "error_metadata"),
+    ("garcon-stores", "garcon-stores", "store_diagnostic"),
 ];
 
 type ResolverTable = (
@@ -17,14 +23,26 @@ type ResolverTable = (
     &'static [(&'static str, Option<&'static str>)],
 );
 
-const RESOLVER_TABLES: [ResolverTable; 1] = [(
-    "garcon-base",
-    "error_metadata",
-    &[
-        ("garcon-base/tests/integration/erased_metadata.rs", None),
-        ("garcon-http/src/json_route.rs", Some("envelope_status")),
-    ],
-)];
+const RESOLVER_TABLES: [ResolverTable; 3] = [
+    (
+        "garcon-base",
+        "error_metadata",
+        &[
+            ("garcon-base/tests/integration/erased_metadata.rs", None),
+            ("garcon-http/src/json_route.rs", Some("envelope_status")),
+        ],
+    ),
+    (
+        "garcon-execution",
+        "execution_diagnostic",
+        &[("garcon-execution/src/types.rs", Some("diagnostic_tests"))],
+    ),
+    (
+        "garcon-stores",
+        "store_diagnostic",
+        &[("garcon-stores/src/diagnostics.rs", Some("tests"))],
+    ),
+];
 
 const EXEMPT: [(&str, &[&str], &str); 2] = [
     (
@@ -39,7 +57,7 @@ const EXEMPT: [(&str, &[&str], &str); 2] = [
     ),
 ];
 
-const PENDING: [(&str, &[&str]); 9] = [
+const PENDING: [(&str, &[&str]); 7] = [
     (
         "garcon-agent-opencode",
         &["ContainedPanic", "OpenCodeTimeoutError"],
@@ -62,24 +80,6 @@ const PENDING: [(&str, &[&str]); 9] = [
     ),
     ("garcon-controller", &["TranscriptSearchSettingsError"]),
     (
-        "garcon-execution",
-        &[
-            "CommandExecutionControlError",
-            "CommandLedgerError",
-            "CommandValidationError",
-            "ControlTransitionError",
-            "ExecutionAggregateError",
-            "MissingAcceptedInputRequestId",
-            "QueueEntryMutationError",
-            "QueueEntrySteerError",
-            "QueuePauseChangedError",
-            "SharedCoordinatorError",
-            "StartProjectUnavailableError",
-            "SteerDeliveryError",
-            "SteerIdentityCapacityError",
-        ],
-    ),
-    (
         "garcon-ledger",
         &[
             "LedgerCodecError",
@@ -100,18 +100,6 @@ const PENDING: [(&str, &[&str]); 9] = [
             "GitWorkingTreeNotRepositoryError",
             "IntegrationLifecycleErrors",
             "InvalidTerminalReplayLimit",
-        ],
-    ),
-    (
-        "garcon-stores",
-        &[
-            "CanvasError",
-            "ModelSelectionError",
-            "PreambleCatalogCommittedUnknownError",
-            "PreambleDomainError",
-            "ScheduledPromptDomainError",
-            "SnippetCatalogCommittedUnknownError",
-            "SnippetDomainError",
         ],
     ),
 ];
