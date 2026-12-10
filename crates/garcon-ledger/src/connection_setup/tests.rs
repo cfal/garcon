@@ -170,7 +170,7 @@ fn row_count(db: &Connection) -> i64 {
 }
 
 #[test]
-fn idle_wal_truncation_is_busy_only_while_a_reader_pins_wal_frames() {
+fn idle_wal_truncation_is_busy_while_a_reader_pins_wal_frames() {
     let root = tempfile::tempdir().unwrap();
     let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
     let (entry, database) = warm_writer(&root_path, "synthetic-chat");

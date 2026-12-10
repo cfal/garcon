@@ -275,10 +275,12 @@ the file. Space is reclaimed off the loop under an exclusive checkout. Idle
 eviction runs one `TRUNCATE` checkpoint with `busy_timeout = 0` in place of the
 close-time `PASSIVE` one, and empties the WAL even when another connection keeps
 the file open and so prevents SQLite from deleting it on close. The checkpoint
-reports busy only while a reader pins WAL frames, that is, while it holds a
-snapshot that still reads from the log; a snapshot taken after every frame was
-copied does not block it. A busy result is not a failure: the writer closes at
-once and the WAL keeps its size until a later eviction.
+reports busy when another connection holds the checkpoint lock for a competing
+checkpoint, holds the write lock (the checkpoint then runs as `PASSIVE` and
+still reports busy), or pins WAL frames as a reader, that is, holds a snapshot
+that still reads from the log; a snapshot taken after every frame was copied
+does not block it. A busy result is not a failure: the writer closes at once
+and the WAL keeps its size until a later eviction.
 
 ## Shutdown And Handle Custody
 
