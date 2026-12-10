@@ -8,7 +8,6 @@ const UNREAD_METADATA_FIELDS: [&str; 4] = [
     "backgroundCwdHint",
     "noOutputExpected",
 ];
-const COMMAND_OUTPUT_FIELDS: [&str; 2] = ["stdout", "stderr"];
 
 pub(crate) fn claude_tool_result_content(
     content: Option<&Opaque>,
@@ -34,30 +33,53 @@ fn metadata_beyond_content(
     metadata: &Map<String, Value>,
     content: &Map<String, Value>,
 ) -> Map<String, Value> {
-    let mut metadata = metadata.clone();
-    for field in UNREAD_METADATA_FIELDS {
-        metadata.shift_remove(field);
-    }
-    if let Some(raw) = content.get("raw").and_then(Value::as_str) {
-        for field in COMMAND_OUTPUT_FIELDS {
-            if metadata
-                .get(field)
-                .and_then(Value::as_str)
-                .is_some_and(|output| raw.contains(output))
-            {
-                metadata.shift_remove(field);
-            }
-        }
-    }
-    if let Some(Value::Object(file)) = metadata.get_mut("file")
-        && let Some(body) = carried_file_body(file, content)
-    {
-        file.shift_remove(body);
-        if file.is_empty() {
-            metadata.shift_remove("file");
-        }
-    }
+    let carried_stream = content
+        .get("raw")
+        .and_then(Value::as_str)
+        .and_then(|raw| carried_command_stream(metadata, raw));
     metadata
+        .iter()
+        .filter(|(key, _)| {
+            !UNREAD_METADATA_FIELDS.contains(&key.as_str()) && carried_stream != Some(key.as_str())
+        })
+        .filter_map(|(key, value)| match value {
+            Value::Object(file) if key.as_str() == "file" => {
+                file_beyond_content(file, content).map(|file| (key.clone(), file))
+            }
+            value => Some((key.clone(), value.clone())),
+        })
+        .collect()
+}
+
+fn carried_command_stream(metadata: &Map<String, Value>, raw: &str) -> Option<&'static str> {
+    let stdout = metadata.get("stdout")?.as_str()?;
+    let stderr = metadata.get("stderr")?.as_str()?;
+    let composed = match (stdout.is_empty(), stderr.is_empty()) {
+        (_, true) => raw == stdout,
+        (true, false) => raw == stderr,
+        (false, false) => {
+            raw.strip_prefix(stdout)
+                .and_then(|rest| rest.strip_prefix('\n'))
+                == Some(stderr)
+        }
+    };
+    composed.then_some(if stdout.len() >= stderr.len() {
+        "stdout"
+    } else {
+        "stderr"
+    })
+}
+
+fn file_beyond_content(file: &Map<String, Value>, content: &Map<String, Value>) -> Option<Value> {
+    let Some(body) = carried_file_body(file, content) else {
+        return Some(Value::Object(file.clone()));
+    };
+    let kept: Map<String, Value> = file
+        .iter()
+        .filter(|(key, _)| key.as_str() != body)
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    (!kept.is_empty()).then_some(Value::Object(kept))
 }
 
 fn carried_file_body(
@@ -67,25 +89,27 @@ fn carried_file_body(
     if let (Some(raw), Some(text)) = (
         content.get("raw").and_then(Value::as_str),
         file.get("content").and_then(Value::as_str),
-    ) && carries_file_text(raw, text)
+    ) && (is_numbered_listing_of(raw, text) || raw == text)
     {
         return Some("content");
     }
     let data = file.get("base64").and_then(Value::as_str)?;
     let items = content.get("items").and_then(Value::as_array)?;
-    items
-        .iter()
-        .any(|item| is_base64_image_of(item, data))
-        .then_some("base64")
+    (single_base64_image(items) == Some(data)).then_some("base64")
 }
 
-fn is_base64_image_of(item: &Value, data: &str) -> bool {
+fn single_base64_image(items: &[Value]) -> Option<&str> {
+    let mut payloads = items.iter().filter_map(base64_image_data);
+    let first = payloads.next()?;
+    payloads.all(|data| data == first).then_some(first)
+}
+
+fn base64_image_data(item: &Value) -> Option<&str> {
     let source = &item["source"];
-    item["type"] == "image" && source["type"] == "base64" && source["data"] == data
-}
-
-fn carries_file_text(raw: &str, text: &str) -> bool {
-    raw.contains(text) || is_numbered_listing_of(raw, text)
+    if item["type"] != "image" || source["type"] != "base64" {
+        return None;
+    }
+    source["data"].as_str()
 }
 
 fn is_numbered_listing_of(raw: &str, text: &str) -> bool {
@@ -102,11 +126,13 @@ fn is_numbered_listing_of(raw: &str, text: &str) -> bool {
         let consecutive = last_number.is_none_or(|last| last.checked_add(1) == Some(number));
         last_number = Some(number);
         consecutive
-    })
+    }) && listed_lines.next().is_none()
 }
 
 fn listing_line_number(prefix: &str) -> Option<u64> {
-    let digits = prefix.trim_start_matches(' ').strip_suffix(['→', '\t'])?;
+    let digits = prefix
+        .trim_start_matches(' ')
+        .strip_suffix(['→', '\t', ':'])?;
     if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
