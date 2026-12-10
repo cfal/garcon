@@ -87,6 +87,15 @@ export async function restartWithSeededChat(
   } });
 }
 
+export async function restartWithImportedChat(
+  fixture: IntegrationFixture,
+  chatId: string,
+  entry: Pick<ChatRegistryEntry, 'agentId' | 'model'> & Partial<ChatRegistryEntry>,
+): Promise<void> {
+  await restartWithSeededChat(fixture, chatId, entry);
+  await fixture.client.reloadChat(chatId);
+}
+
 export interface PersistedChatBinding extends Record<string, unknown> {
   readonly agentId: string;
   readonly agentSessionId: string | null;

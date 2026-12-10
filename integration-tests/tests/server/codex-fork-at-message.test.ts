@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { restartWithSeededChat } from '../../support/persisted-chat.js';
+import { restartWithImportedChat } from '../../support/persisted-chat.js';
 import { CodexAppServerProbe, buildThreadResumeParams } from '../../support/codex-app-server-probe.js';
 import { isolatedEnvironment } from '../../support/garcon-process.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
@@ -25,7 +25,7 @@ describe('Codex fork at message', () => {
     };
 
     await withIntegrationFixture('codex-fork-at-message', async (fixture) => {
-      await restartWithSeededChat(fixture, sourceChatId, {
+      await restartWithImportedChat(fixture, sourceChatId, {
         agentId: 'codex', model: 'gpt-5.6-sol', agentSessionId: sourceAgentSessionId,
         nativeSession: { ownerId: 'codex', schemaVersion: 1, value: { path: sourceNativePath, agentSessionId: sourceAgentSessionId } },
       });

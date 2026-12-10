@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { restartWithSeededChat } from '../../support/persisted-chat.js';
+import { restartWithImportedChat } from '../../support/persisted-chat.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
 const HISTORY_PROMPT = 'settled prompt';
@@ -28,7 +28,7 @@ describe('Codex fork while a turn is running', () => {
     };
 
     await withIntegrationFixture('codex-fork-while-running', async (fixture) => {
-      await restartWithSeededChat(fixture, sourceChatId, {
+      await restartWithImportedChat(fixture, sourceChatId, {
         agentId: 'codex', model: 'gpt-5.6-sol', agentSessionId: sourceAgentSessionId,
         nativeSession: { ownerId: 'codex', schemaVersion: 1, value: { path: sourceNativePath, agentSessionId: sourceAgentSessionId } },
       });
