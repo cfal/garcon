@@ -1605,6 +1605,7 @@ dependencies = [
  "garcon-js",
  "indexmap",
  "libc",
+ "proptest",
  "rusqlite",
  "serde",
  "serde_json",
