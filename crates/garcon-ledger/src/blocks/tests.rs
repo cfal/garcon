@@ -437,3 +437,46 @@ fn every_planned_block_seals() {
     }
     assert_eq!(start + plan.tail_rows, payloads.len());
 }
+
+#[test]
+fn a_row_kind_longer_than_any_kind_is_refused_before_allocating_it() {
+    let declared: u32 = 400 * 1024 * 1024;
+    let mut layout = vec![BLOCK_LAYOUT_VERSION];
+    layout.extend_from_slice(&1_u32.to_le_bytes());
+    layout.extend_from_slice(&declared.to_le_bytes());
+    layout.extend_from_slice(b"notice");
+    let raw_bytes: u64 = 500_000_000;
+    let mut frame = 0xFD2F_B528_u32.to_le_bytes().to_vec();
+    frame.push(0xC0);
+    frame.push(10 << 3);
+    frame.extend_from_slice(&raw_bytes.to_le_bytes());
+    let block_header = (layout.len() as u32) << 3;
+    frame.extend_from_slice(&block_header.to_le_bytes()[..3]);
+    frame.extend_from_slice(&layout);
+    let extent = BlockExtent {
+        start_ordinal: 1,
+        end_ordinal: 1,
+        raw_bytes,
+    };
+    let peeked = open_block_kind(extent, &frame);
+    assert!(
+        matches!(peeked, Err(BlockError::KindTooLong(length)) if length == declared as usize),
+        "{peeked:?}"
+    );
+    let long_kind = "k".repeat(1025);
+    assert!(matches!(
+        BlockEncoder::new().unwrap().seal(
+            1,
+            &[BlockRowRef {
+                kind: &long_kind,
+                ..row("{}")
+            }]
+        ),
+        Err(BlockError::KindTooLong(1025))
+    ));
+    let block = seal(1, &[row("{}")]);
+    assert_eq!(
+        open_block_kind(block.extent, &block.payload_zstd).unwrap(),
+        "notice"
+    );
+}

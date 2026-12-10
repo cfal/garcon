@@ -19,7 +19,7 @@ garcon-contract.workspace = true
 garcon-interface.workspace = true
 garcon-js.workspace = true
 indexmap.workspace = true
-rusqlite = { workspace = true, features = ["hooks"] }
+rusqlite = { workspace = true, features = ["blob", "hooks"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

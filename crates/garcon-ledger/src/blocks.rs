@@ -11,6 +11,8 @@ const PRESENT: u8 = 1;
 const LAYOUT_HEADER_BYTES: usize = 1 + 4;
 const LENGTH_BYTES: usize = 4;
 const SQLITE_MAX_VALUE_BYTES: u64 = 1_000_000_000;
+const BLOCK_MAX_KIND_BYTES: usize = 1024;
+const FRAME_HEADER_MAX_BYTES: usize = 18;
 
 thread_local! {
     static DECOMPRESSOR: RefCell<Option<Decompressor<'static>>> = const { RefCell::new(None) };
@@ -194,6 +196,8 @@ pub enum BlockError {
     RawSizeOutOfBounds { recorded: u64, rows: usize },
     #[error("Transcript block frame does not record its content size")]
     MissingContentSize,
+    #[error("Transcript block row kind of {0} bytes is longer than any row kind")]
+    KindTooLong(usize),
 }
 
 pub struct BlockEncoder {
@@ -220,6 +224,12 @@ impl BlockEncoder {
         }
         if count > BLOCK_MAX_ROWS {
             return Err(BlockError::OverBudget);
+        }
+        if let Some(row) = rows
+            .iter()
+            .find(|row| row.kind.len() > BLOCK_MAX_KIND_BYTES)
+        {
+            return Err(BlockError::KindTooLong(row.kind.len()));
         }
         let end_ordinal = start_ordinal
             .checked_add(count as u64 - 1)
@@ -272,8 +282,18 @@ pub fn open_block(extent: BlockExtent, payload_zstd: &[u8]) -> Result<Vec<BlockR
 }
 
 pub fn open_block_kind(extent: BlockExtent, payload_zstd: &[u8]) -> Result<String, BlockError> {
-    let (expected_rows, capacity) = checked_frame(extent, payload_zstd)?;
-    let mut decoder = zstd::stream::read::Decoder::with_buffer(payload_zstd)
+    open_block_kind_from(extent, payload_zstd)
+}
+
+pub fn open_block_kind_from(
+    extent: BlockExtent,
+    mut payload_zstd: impl io::Read,
+) -> Result<String, BlockError> {
+    let mut frame_header = [0_u8; FRAME_HEADER_MAX_BYTES];
+    let filled = read_available(&mut payload_zstd, &mut frame_header)?;
+    let frame_header = frame_header.get(..filled).ok_or(BlockError::Truncated)?;
+    let (expected_rows, capacity) = checked_frame(extent, frame_header)?;
+    let mut decoder = zstd::stream::read::Decoder::new(io::Read::chain(frame_header, payload_zstd))
         .map_err(BlockError::Decompression)?;
     let mut header = [0_u8; LAYOUT_HEADER_BYTES + LENGTH_BYTES];
     read_prefix(&mut decoder, &mut header)?;
@@ -293,12 +313,28 @@ pub fn open_block_kind(extent: BlockExtent, payload_zstd: &[u8]) -> Result<Strin
         });
     }
     let length = reader.length()?;
+    if length > BLOCK_MAX_KIND_BYTES {
+        return Err(BlockError::KindTooLong(length));
+    }
     if length > capacity.saturating_sub(header.len()) {
         return Err(BlockError::Truncated);
     }
     let mut kind = vec![0_u8; length];
     read_prefix(&mut decoder, &mut kind)?;
     String::from_utf8(kind).map_err(|_| BlockError::InvalidUtf8)
+}
+
+fn read_available(reader: &mut impl io::Read, buffer: &mut [u8]) -> Result<usize, BlockError> {
+    let mut filled = 0;
+    while let Some(rest) = buffer.get_mut(filled..).filter(|rest| !rest.is_empty()) {
+        match reader.read(rest) {
+            Ok(0) => break,
+            Ok(read) => filled += read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(BlockError::Decompression(error)),
+        }
+    }
+    Ok(filled)
 }
 
 fn read_prefix(reader: &mut impl io::Read, buffer: &mut [u8]) -> Result<(), BlockError> {

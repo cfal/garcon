@@ -194,3 +194,41 @@ fn the_bulk_writer_refuses_a_used_target_and_noncontiguous_rows() {
     assert_eq!(writer.last_ordinal(), 5);
     writer.finish().unwrap();
 }
+
+#[test]
+fn reading_a_wal_ledger_with_uncheckpointed_frames_leaves_both_files_unchanged() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join(LEGACY_LEDGER_FILENAME);
+    legacy_ledger(&path, 3, true);
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("PRAGMA wal_autocheckpoint = 0").unwrap();
+    let draft = notice(3);
+    let encoded = encode_ledger_draft(&draft).unwrap();
+    db.execute(
+        "INSERT INTO transcript_rows(view_id, ordinal, kind, at, client_message_id, payload_json)
+         VALUES (?, 4, ?, ?, NULL, ?)",
+        params![VIEW, draft.data.kind(), draft.at, encoded.payload_json],
+    )
+    .unwrap();
+    db.set_db_config(
+        rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+        true,
+    )
+    .unwrap();
+    db.close().unwrap();
+    let wal = directory.path().join("ledger.sqlite-wal");
+    let before = (std::fs::read(&path).unwrap(), std::fs::read(&wal).unwrap());
+    assert!(!before.1.is_empty());
+
+    let mut reader = LegacyLedgerReader::open(&path).unwrap().unwrap();
+    let mut rows = 0;
+    while let Some(page) = reader.next_page().unwrap() {
+        rows += page.len();
+    }
+    assert_eq!(rows, 4);
+    reader.close().unwrap();
+    assert_eq!(
+        (std::fs::read(&path).unwrap(), std::fs::read(&wal).unwrap()),
+        before
+    );
+}

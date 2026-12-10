@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::{
     anchor_page::{AnchorScanInput, AnchorScanProgress, read_anchor_batch},
-    blocks::BlockEncoder,
+    blocks::{BlockEncoder, BlockRowRef},
     codec::StoredLedgerRow,
     connection_entry::LedgerDatabase,
     connection_setup::create_legacy_schema,
@@ -1113,4 +1113,220 @@ fn preview_edges_omit_an_oversized_sealed_row_without_decompressing_it() {
         serde_json::to_value(read_preview_edges(legacy(&legacy_db), &view_id(), 3).unwrap())
             .unwrap()
     );
+}
+
+fn insert_block(db: &Connection, start: u64, rows: &[LedgerRowDraft]) {
+    let encoded = encode_drafts(rows).unwrap();
+    let kinds: Vec<&str> = encoded.iter().map(|row| row.draft.data.kind()).collect();
+    let refs: Vec<BlockRowRef<'_>> = encoded
+        .iter()
+        .zip(&kinds)
+        .map(|(row, kind)| BlockRowRef {
+            kind,
+            at: &row.draft.at,
+            client_message_id: row.encoded.client_message_id.as_deref(),
+            payload_json: &row.encoded.payload_json,
+        })
+        .collect();
+    let sealed = BlockEncoder::new().unwrap().seal(start, &refs).unwrap();
+    let seq = require_view_seq(db, VIEW).unwrap();
+    db.execute(
+        "INSERT INTO transcript_blocks(id, end_ordinal, raw_bytes, max_row_bytes, payload_zstd)
+         VALUES (?, ?, ?, ?, ?)",
+        params![
+            seq.row_id(start).unwrap(),
+            sealed.extent.end_ordinal as i64,
+            sealed.extent.raw_bytes as i64,
+            sealed.max_row_bytes as i64,
+            sealed.payload_zstd
+        ],
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_bounded_ascending_read_fails_when_its_range_stops_short_of_later_rows() {
+    let db = v4_ledger();
+    append(&db, &notices(132), 1);
+    seal(&db);
+    db.execute(
+        "DELETE FROM transcript_blocks WHERE id & 4294967295 = 1",
+        [],
+    )
+    .unwrap();
+    assert!(ascending_error(&db, 0, 32).is_some());
+    assert!(ascending_error(&db, 0, 64).is_some());
+    let error = read_preview_edges(v4(&db), &view_id(), 132).unwrap_err();
+    assert!(undecodable(error.as_ref()), "{error}");
+
+    let db = v4_ledger();
+    append(&db, &notices(100), 1);
+    db.execute(
+        "DELETE FROM transcript_rows WHERE id & 4294967295 IN (31, 32)",
+        [],
+    )
+    .unwrap();
+    assert!(ascending_error(&db, 0, 32).is_some());
+
+    let db = v4_ledger();
+    let rows = notices(96);
+    insert_block(&db, 1, &rows[..30]);
+    insert_block(&db, 33, &rows[32..]);
+    assert!(ascending_error(&db, 0, 32).is_some());
+    let error = read_preview_edges(v4(&db), &view_id(), 96).unwrap_err();
+    assert!(undecodable(error.as_ref()), "{error}");
+    assert!(ascending_error(&db, 0, 30).is_none());
+    assert!(ascending_error(&db, 96, 200).is_none());
+
+    let db = v4_ledger();
+    append(&db, &notices(132), 1);
+    seal(&db);
+    db.execute(
+        "DELETE FROM transcript_rows WHERE id & 4294967295 = 131",
+        [],
+    )
+    .unwrap();
+    assert!(ascending_error(&db, 130, 131).is_some());
+    assert!(ascending_error(&db, 132, 140).is_none());
+}
+
+#[test]
+fn a_corruption_reported_through_a_query_failure_compromises_storage() {
+    let corrupt = crate::sqlite_operations::QueryFailure(Box::new(
+        crate::sqlite_operations::SqliteError::new(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+            None,
+        )),
+    ));
+    assert!(crate::failure_fences::compromises_storage(&corrupt));
+    let busy = crate::sqlite_operations::QueryFailure(Box::new(
+        crate::sqlite_operations::SqliteError::new(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+            None,
+        )),
+    ));
+    assert!(!crate::failure_fences::compromises_storage(&busy));
+    let undecodable_row =
+        crate::sqlite_operations::QueryFailure(corrupt_storage("Synthetic corrupt layout"));
+    assert!(crate::failure_fences::compromises_storage(&undecodable_row));
+}
+
+#[test]
+fn a_tail_row_inside_the_sealed_range_never_becomes_the_head() {
+    let shadow = |db: &Connection, ordinal: u64| {
+        let seq = require_view_seq(db, VIEW).unwrap();
+        db.execute(
+            "INSERT INTO transcript_rows(id, kind, at, client_message_id, payload_bytes, payload_json)
+             VALUES (?, 'notice', ?, NULL, 2, '{}')",
+            params![seq.row_id(ordinal).unwrap(), AT],
+        )
+        .unwrap();
+    };
+    let db = v4_ledger();
+    append(&db, &notices(132), 1);
+    seal(&db);
+    shadow(&db, 32);
+    assert!(next_ordinal(v4(&db), VIEW).is_err());
+    assert!(maintenance_snapshot(&db, Some(&view_id())).is_err());
+    assert!(descending_error(&db).is_some());
+    assert!(ascending_error(&db, 0, 132).is_some());
+
+    let db = v4_ledger();
+    append(&db, &notices(128), 1);
+    assert_eq!(seal(&db), 128);
+    assert_eq!(next_ordinal(v4(&db), VIEW).unwrap(), 129);
+    shadow(&db, 32);
+    assert!(next_ordinal(v4(&db), VIEW).is_err());
+}
+
+fn incompressible(length: usize) -> String {
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    (0..length)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            char::from(
+                b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+                    [(state >> 58) as usize],
+            )
+        })
+        .collect()
+}
+
+fn thread_read_bytes() -> u64 {
+    std::fs::read_to_string("/proc/thread-self/io")
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("rchar: "))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn reads_that_skip_a_large_sealed_row_never_load_its_block() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ledger-v4.sqlite");
+    let rows = vec![assistant(&incompressible(5_000_000)), assistant("small")];
+    {
+        let db = Connection::open(&path).unwrap();
+        schema::prepare_new_file(&db).unwrap();
+        schema::create_schema(&db).unwrap();
+        db.execute(
+            "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+             VALUES (?, 'current', ?, 1)",
+            params![VIEW, AT],
+        )
+        .unwrap();
+        append(&db, &rows, 1);
+        assert_eq!(seal(&db), 1);
+        let compressed: i64 = db
+            .query_row(
+                "SELECT length(payload_zstd) FROM transcript_blocks",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(compressed > 3_000_000, "{compressed}");
+    }
+    let measure = |read: &dyn Fn(&Connection)| {
+        let db = Connection::open(&path).unwrap();
+        db.query_row("SELECT count(*) FROM transcript_views", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .unwrap();
+        let before = thread_read_bytes();
+        read(&db);
+        thread_read_bytes() - before
+    };
+    let preview = measure(&|db| {
+        let edges = read_preview_edges(v4(db), &view_id(), 2).unwrap();
+        assert_eq!(edges.first_omitted_head_ordinal, Some(1));
+        assert_eq!(edges.tail.len(), 1);
+    });
+    assert!(preview < 512 * 1024, "{preview} bytes read for a preview");
+    let page = measure(&|db| {
+        assert_eq!(
+            read_bounded_stored_page(v4(db), &view_id(), 1, 2)
+                .unwrap()
+                .rows
+                .len(),
+            1
+        );
+    });
+    assert!(page < 512 * 1024, "{page} bytes read for the tail row");
+    let lookup = measure(&|db| {
+        assert!(
+            ViewRows::open(db, VIEW)
+                .unwrap()
+                .unwrap()
+                .row(2)
+                .unwrap()
+                .is_some()
+        );
+    });
+    assert!(lookup < 512 * 1024, "{lookup} bytes read for a tail lookup");
 }

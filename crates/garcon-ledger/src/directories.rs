@@ -77,21 +77,47 @@ pub(crate) fn ensure_ledger_chat_directory(
     {
         return Err(error.into());
     }
-    let stats = fs::symlink_metadata(&directory)?;
+    let canonical = validated_chat_directory(root_directory, &directory)?;
+    chmod(&canonical, 0o700)?;
+    Ok(canonical)
+}
+
+pub fn existing_ledger_chat_directory(
+    root_directory: &str,
+    chat_id: &str,
+) -> Result<Option<String>, Box<dyn Error>> {
+    let directory = native::join(&[root_directory, chat_id]);
+    match fs::symlink_metadata(&directory) {
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    }
+    if realpath(root_directory)? != root_directory {
+        return Err(
+            io::Error::other(format!("Transcript ledger root changed: {root_directory}")).into(),
+        );
+    }
+    validated_chat_directory(root_directory, &directory).map(Some)
+}
+
+fn validated_chat_directory(
+    root_directory: &str,
+    directory: &str,
+) -> Result<String, Box<dyn Error>> {
+    let stats = fs::symlink_metadata(directory)?;
     if !stats.is_dir() || stats.is_symlink() {
         return Err(io::Error::other(format!(
             "Transcript ledger path is not a directory: {directory}"
         ))
         .into());
     }
-    let canonical = realpath(&directory)?;
+    let canonical = realpath(directory)?;
     if native::dirname(&canonical) != root_directory {
         return Err(io::Error::other(format!(
             "Transcript ledger path escapes its root: {directory}"
         ))
         .into());
     }
-    OwnerOnly::Directory.restrict(&canonical)?;
     Ok(canonical)
 }
 

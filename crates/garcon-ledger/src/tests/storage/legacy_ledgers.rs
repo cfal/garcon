@@ -176,43 +176,179 @@ async fn reading_a_rollback_journal_v3_ledger_leaves_its_file_unchanged() {
         .await;
 }
 
+#[derive(Clone, Copy, Debug)]
+enum SharedMemory {
+    Kept,
+    Absent,
+    Stale,
+}
+
+async fn read_uncheckpointed_wal_ledger(shared_memory: SharedMemory) {
+    let root = tempfile::tempdir().unwrap();
+    let db = write_legacy_ledger(root.path(), CHAT, VIEW, &[notice(0), notice(1)]);
+    db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA wal_autocheckpoint = 0;")
+        .unwrap();
+    let shm = root.path().join(CHAT).join("ledger.sqlite-shm");
+    let stale = std::fs::read(&shm).unwrap();
+    let extra = [notice(2)];
+    let encoded = crate::staging_views::encode_drafts(&extra).unwrap();
+    db.execute(
+        "INSERT INTO transcript_rows(
+           view_id, ordinal, kind, at, client_message_id, payload_json
+         ) VALUES (?, 3, ?, ?, NULL, ?)",
+        rusqlite::params![
+            VIEW,
+            encoded[0].draft.data.kind(),
+            encoded[0].draft.at,
+            encoded[0].encoded.payload_json
+        ],
+    )
+    .unwrap();
+    db.set_db_config(
+        rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+        true,
+    )
+    .unwrap();
+    db.close().unwrap();
+    match shared_memory {
+        SharedMemory::Kept => {}
+        SharedMemory::Absent => std::fs::remove_file(&shm).unwrap(),
+        SharedMemory::Stale => std::fs::write(&shm, &stale).unwrap(),
+    }
+    let path = root.path().join(CHAT).join(LEGACY_LEDGER_FILENAME);
+    let wal = root.path().join(CHAT).join("ledger.sqlite-wal");
+    assert!(
+        std::fs::metadata(&wal).unwrap().len() > 0,
+        "{shared_memory:?}"
+    );
+    let before = std::fs::read(&path).unwrap();
+    let frames = std::fs::read(&wal).unwrap();
+
+    read_and_close(root.path()).await;
+    assert_eq!(std::fs::read(&path).unwrap(), before, "{shared_memory:?}");
+    assert_eq!(std::fs::read(&wal).unwrap(), frames, "{shared_memory:?}");
+}
+
 #[tokio::test]
 async fn a_wal_v3_ledger_is_read_with_its_uncheckpointed_frames_and_left_unchanged() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let root = tempfile::tempdir().unwrap();
-            let db = write_legacy_ledger(root.path(), CHAT, VIEW, &[notice(0), notice(1)]);
-            db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA wal_autocheckpoint = 0;")
-                .unwrap();
-            let extra = [notice(2)];
-            let encoded = crate::staging_views::encode_drafts(&extra).unwrap();
-            db.execute(
-                "INSERT INTO transcript_rows(
-                   view_id, ordinal, kind, at, client_message_id, payload_json
-                 ) VALUES (?, 3, ?, ?, NULL, ?)",
-                rusqlite::params![
-                    VIEW,
-                    encoded[0].draft.data.kind(),
-                    encoded[0].draft.at,
-                    encoded[0].encoded.payload_json
-                ],
-            )
-            .unwrap();
-            db.set_db_config(
-                rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
-                true,
-            )
-            .unwrap();
-            db.close().unwrap();
-            let path = root.path().join(CHAT).join(LEGACY_LEDGER_FILENAME);
-            let wal = root.path().join(CHAT).join("ledger.sqlite-wal");
-            assert!(std::fs::metadata(&wal).unwrap().len() > 0);
-            let before = std::fs::read(&path).unwrap();
-            let frames = std::fs::read(&wal).unwrap();
+            for shared_memory in [
+                SharedMemory::Kept,
+                SharedMemory::Absent,
+                SharedMemory::Stale,
+            ] {
+                read_uncheckpointed_wal_ledger(shared_memory).await;
+            }
+        })
+        .await;
+}
 
+fn legacy_ledger_in_journal_mode(root: &Path, wal: bool) {
+    let db = write_legacy_ledger(root, CHAT, VIEW, &[notice(0), notice(1)]);
+    if !wal {
+        db.execute_batch("PRAGMA journal_mode = DELETE").unwrap();
+    }
+    db.execute_batch("PRAGMA wal_autocheckpoint = 0").unwrap();
+    let extra = [notice(2)];
+    let encoded = crate::staging_views::encode_drafts(&extra).unwrap();
+    db.execute(
+        "INSERT INTO transcript_rows(
+           view_id, ordinal, kind, at, client_message_id, payload_json
+         ) VALUES (?, 3, ?, ?, NULL, ?)",
+        rusqlite::params![
+            VIEW,
+            encoded[0].draft.data.kind(),
+            encoded[0].draft.at,
+            encoded[0].encoded.payload_json
+        ],
+    )
+    .unwrap();
+    db.set_db_config(
+        rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+        true,
+    )
+    .unwrap();
+    db.close().unwrap();
+}
+
+#[tokio::test]
+async fn a_handoff_refuses_a_legacy_ledger_before_checkpointing_it() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for wal in [false, true] {
+                let root = tempfile::tempdir().unwrap();
+                legacy_ledger_in_journal_mode(root.path(), wal);
+                let path = root.path().join(CHAT).join(LEGACY_LEDGER_FILENAME);
+                let before = std::fs::read(&path).unwrap();
+                let store = store(root.path());
+                let key = store.register_chat_key(CHAT).unwrap();
+                let refused = store
+                    .probe_existing_writable_pinned(&key)
+                    .await
+                    .err()
+                    .unwrap();
+                assert!(
+                    matches!(
+                        refused.downcast_ref::<LedgerError>(),
+                        Some(LedgerError::LegacyLedgerReadOnly { .. })
+                    ),
+                    "{refused}"
+                );
+                let pin = probe_pin(&store, CHAT).await;
+                let watermark = store.high_watermark(CHAT).unwrap();
+                drop(pin);
+                let refused = store
+                    .checkpoint_managed_for_handoff(&key, watermark)
+                    .await
+                    .unwrap_err();
+                assert!(
+                    matches!(
+                        refused.downcast_ref::<LedgerError>(),
+                        Some(LedgerError::LegacyLedgerReadOnly { .. })
+                    ),
+                    "wal {wal}: {refused}"
+                );
+                let pin = probe_pin(&store, CHAT).await;
+                let view = store.current_view(CHAT).unwrap().unwrap();
+                assert_eq!(
+                    store
+                        .page(CHAT, &view.view_id, 10, None)
+                        .unwrap()
+                        .rows
+                        .len(),
+                    3,
+                    "wal {wal}"
+                );
+                drop(pin);
+                store.close_for_test().await.unwrap();
+                assert_eq!(std::fs::read(&path).unwrap(), before, "wal {wal}");
+            }
+        })
+        .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn reading_a_legacy_ledger_never_changes_its_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            legacy_ledger_in_journal_mode(root.path(), true);
+            let directory = root.path().join(CHAT);
+            let path = directory.join(LEGACY_LEDGER_FILENAME);
+            let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            let set = |path: &Path, mode: u32| {
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap()
+            };
+            set(&path, 0o400);
+            set(&directory, 0o500);
             read_and_close(root.path()).await;
-            assert_eq!(std::fs::read(&path).unwrap(), before);
-            assert_eq!(std::fs::read(&wal).unwrap(), frames);
+            let observed = (mode(&directory), mode(&path));
+            set(&directory, 0o700);
+            set(&path, 0o600);
+            assert_eq!(observed, (0o500, 0o400));
         })
         .await;
 }

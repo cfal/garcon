@@ -4,7 +4,7 @@ use garcon_js::Number;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::{
-    blocks::{BlockError, BlockExtent, BlockRow, open_block, open_block_kind},
+    blocks::{BlockError, BlockExtent, BlockRow, open_block, open_block_kind_from},
     codec::StoredLedgerRow,
     errors::{LedgerCodecError, UndecodableLedgerRowError},
     sqlite_operations::{LedgerResult, as_error, non_negative_integer},
@@ -19,12 +19,17 @@ const TAIL_LIMITED_ASCENDING_SQL: &str = "SELECT id, kind, at, client_message_id
      FROM transcript_rows WHERE id BETWEEN ? AND ? ORDER BY id";
 const TAIL_DESCENDING_SQL: &str = "SELECT id, kind, at, client_message_id, payload_json
      FROM transcript_rows WHERE id BETWEEN ? AND ? ORDER BY id DESC";
-const BLOCK_AT_OR_BEFORE_SQL: &str = "SELECT id, end_ordinal, raw_bytes, payload_zstd
+const BLOCK_AT_OR_BEFORE_SQL: &str = "SELECT id, end_ordinal, raw_bytes, max_row_bytes
      FROM transcript_blocks WHERE id BETWEEN ? AND ? ORDER BY id DESC LIMIT 1";
-const BLOCK_ASCENDING_SQL: &str = "SELECT id, end_ordinal, raw_bytes, payload_zstd, max_row_bytes
+const BLOCK_ASCENDING_SQL: &str = "SELECT id, end_ordinal, raw_bytes, max_row_bytes
      FROM transcript_blocks WHERE id BETWEEN ? AND ? ORDER BY id";
-const BLOCK_DESCENDING_SQL: &str = "SELECT id, end_ordinal, raw_bytes, payload_zstd
+const BLOCK_DESCENDING_SQL: &str = "SELECT id, end_ordinal, raw_bytes, max_row_bytes
      FROM transcript_blocks WHERE id BETWEEN ? AND ? ORDER BY id DESC";
+const BLOCK_PAYLOAD_SQL: &str = "SELECT payload_zstd FROM transcript_blocks WHERE id = ?";
+const TAIL_FIRST_SQL: &str =
+    "SELECT id FROM transcript_rows WHERE id BETWEEN ? AND ? ORDER BY id LIMIT 1";
+const TAIL_LAST_SQL: &str =
+    "SELECT id FROM transcript_rows WHERE id BETWEEN ? AND ? ORDER BY id DESC LIMIT 1";
 
 const NONCONTIGUOUS_ROWS: &str = "Transcript rows do not cover a contiguous ordinal range";
 
@@ -36,6 +41,13 @@ pub(crate) enum EdgeRow {
 enum ScannedRow {
     Full(BlockRow),
     Oversized { kind: String },
+}
+
+#[derive(Clone, Copy)]
+struct BlockMeta {
+    id: i64,
+    extent: BlockExtent,
+    max_row_bytes: u64,
 }
 
 pub(crate) struct ViewRows<'a> {
@@ -54,11 +66,19 @@ impl<'a> ViewRows<'a> {
     }
 
     pub(crate) fn last_ordinal(&self) -> LedgerResult<u64> {
-        let tail = self
-            .db
-            .prepare_cached(
-                "SELECT id FROM transcript_rows WHERE id BETWEEN ? AND ? ORDER BY id DESC LIMIT 1",
-            )
+        let sealed = self.sealed_through()?;
+        let Some(first) = self.tail_edge(TAIL_FIRST_SQL)? else {
+            return Ok(sealed);
+        };
+        if ordinal_of_id(first) != sealed + 1 {
+            return Err(corrupt_storage(NONCONTIGUOUS_ROWS));
+        }
+        Ok(self.tail_edge(TAIL_LAST_SQL)?.map_or(sealed, ordinal_of_id))
+    }
+
+    fn tail_edge(&self, sql: &str) -> LedgerResult<Option<i64>> {
+        self.db
+            .prepare_cached(sql)
             .and_then(|mut statement| {
                 statement
                     .query_row(params![self.seq.first_id(), self.seq.last_id()], |row| {
@@ -66,11 +86,7 @@ impl<'a> ViewRows<'a> {
                     })
                     .optional()
             })
-            .map_err(as_error)?;
-        if let Some(id) = tail {
-            return Ok(ordinal_of_id(id));
-        }
-        self.sealed_through()
+            .map_err(as_error)
     }
 
     pub(crate) fn sealed_through(&self) -> LedgerResult<u64> {
@@ -117,11 +133,13 @@ impl<'a> ViewRows<'a> {
         let Some(block) = blocks.next().map_err(as_error)? else {
             return Ok(None);
         };
-        let extent = block_extent(block)?;
+        let block = block_meta(block)?;
+        let extent = block.extent;
         if extent.end_ordinal < ordinal {
             return Ok(None);
         }
-        let row = open_block_row(block, extent)?
+        let row = self
+            .open_block_rows(block)?
             .into_iter()
             .nth((ordinal - extent.start_ordinal) as usize);
         Ok(row.map(|row| self.stored(row, ordinal)))
@@ -191,7 +209,8 @@ impl<'a> ViewRows<'a> {
                 .query(params![start_id, self.seq.bounded_id(through)])
                 .map_err(as_error)?;
             while let Some(block) = blocks.next().map_err(as_error)? {
-                let extent = block_extent(block)?;
+                let block = block_meta(block)?;
+                let extent = block.extent;
                 let continues = if expected == first {
                     extent.start_ordinal <= expected
                 } else {
@@ -205,19 +224,18 @@ impl<'a> ViewRows<'a> {
                 }
                 let oversized = match payload_limit {
                     Some(limit) => {
-                        extent.start_ordinal == extent.end_ordinal
-                            && block_max_row_bytes(block)? > limit
+                        extent.start_ordinal == extent.end_ordinal && block.max_row_bytes > limit
                     }
                     None => false,
                 };
                 if oversized {
-                    let kind = open_block_kind_row(block, extent)?;
+                    let kind = self.open_block_kind(block)?;
                     if visit(extent.start_ordinal, ScannedRow::Oversized { kind })?.is_break() {
                         return Ok(());
                     }
                     expected = extent.end_ordinal + 1;
                 } else {
-                    for (offset, row) in open_block_row(block, extent)?.into_iter().enumerate() {
+                    for (offset, row) in self.open_block_rows(block)?.into_iter().enumerate() {
                         let ordinal = extent.start_ordinal + offset as u64;
                         if ordinal < expected {
                             continue;
@@ -274,6 +292,9 @@ impl<'a> ViewRows<'a> {
             }
             expected = ordinal + 1;
         }
+        if expected <= through && expected <= self.last_ordinal()? {
+            return Err(corrupt_storage(NONCONTIGUOUS_ROWS));
+        }
         Ok(())
     }
 
@@ -321,7 +342,8 @@ impl<'a> ViewRows<'a> {
             .query(params![self.seq.first_id(), self.seq.bounded_id(top)])
             .map_err(as_error)?;
         while let Some(block) = blocks.next().map_err(as_error)? {
-            let extent = block_extent(block)?;
+            let block = block_meta(block)?;
+            let extent = block.extent;
             let continues = if emitted {
                 extent.end_ordinal == expected
             } else {
@@ -330,7 +352,7 @@ impl<'a> ViewRows<'a> {
             if !continues || extent.start_ordinal > expected {
                 return Err(corrupt_storage(NONCONTIGUOUS_ROWS));
             }
-            for (offset, row) in open_block_row(block, extent)?.into_iter().enumerate().rev() {
+            for (offset, row) in self.open_block_rows(block)?.into_iter().enumerate().rev() {
                 let ordinal = extent.start_ordinal + offset as u64;
                 if ordinal > expected {
                     continue;
@@ -346,6 +368,23 @@ impl<'a> ViewRows<'a> {
             }
         }
         Err(corrupt_storage(NONCONTIGUOUS_ROWS))
+    }
+
+    fn open_block_rows(&self, block: BlockMeta) -> LedgerResult<Vec<BlockRow>> {
+        let payload: Vec<u8> = self
+            .db
+            .prepare_cached(BLOCK_PAYLOAD_SQL)
+            .and_then(|mut statement| statement.query_row([block.id], |row| row.get(0)))
+            .map_err(as_error)?;
+        open_block(block.extent, &payload).map_err(undecodable)
+    }
+
+    fn open_block_kind(&self, block: BlockMeta) -> LedgerResult<String> {
+        let payload = self
+            .db
+            .blob_open("main", "transcript_blocks", "payload_zstd", block.id, true)
+            .map_err(as_error)?;
+        open_block_kind_from(block.extent, payload).map_err(undecodable)
     }
 
     fn stored(&self, row: BlockRow, ordinal: u64) -> StoredLedgerRow {
@@ -369,36 +408,22 @@ fn tail_row(row: &Row<'_>) -> rusqlite::Result<BlockRow> {
     })
 }
 
-fn block_extent(row: &Row<'_>) -> LedgerResult<BlockExtent> {
+fn block_meta(row: &Row<'_>) -> LedgerResult<BlockMeta> {
     let id: i64 = row.get(0).map_err(as_error)?;
-    Ok(BlockExtent {
-        start_ordinal: ordinal_of_id(id),
-        end_ordinal: non_negative_integer(row.get(1).map_err(as_error)?, 1).map_err(as_error)?,
-        raw_bytes: non_negative_integer(row.get(2).map_err(as_error)?, 2).map_err(as_error)?,
+    Ok(BlockMeta {
+        id,
+        extent: BlockExtent {
+            start_ordinal: ordinal_of_id(id),
+            end_ordinal: non_negative_integer(row.get(1).map_err(as_error)?, 1)
+                .map_err(as_error)?,
+            raw_bytes: non_negative_integer(row.get(2).map_err(as_error)?, 2).map_err(as_error)?,
+        },
+        max_row_bytes: non_negative_integer(row.get(3).map_err(as_error)?, 3).map_err(as_error)?,
     })
-}
-
-fn block_max_row_bytes(row: &Row<'_>) -> LedgerResult<u64> {
-    non_negative_integer(row.get(4).map_err(as_error)?, 4).map_err(as_error)
-}
-
-fn block_payload<'r>(row: &'r Row<'_>) -> LedgerResult<&'r [u8]> {
-    row.get_ref(3)
-        .map_err(as_error)?
-        .as_blob()
-        .map_err(as_error)
 }
 
 fn undecodable(cause: BlockError) -> Box<dyn std::error::Error> {
     Box::new(UndecodableLedgerRowError {
         cause: LedgerCodecError::Block(cause),
     })
-}
-
-fn open_block_row(row: &Row<'_>, extent: BlockExtent) -> LedgerResult<Vec<BlockRow>> {
-    open_block(extent, block_payload(row)?).map_err(undecodable)
-}
-
-fn open_block_kind_row(row: &Row<'_>, extent: BlockExtent) -> LedgerResult<String> {
-    open_block_kind(extent, block_payload(row)?).map_err(undecodable)
 }

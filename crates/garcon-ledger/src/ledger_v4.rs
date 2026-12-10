@@ -102,7 +102,14 @@ pub(crate) fn maintenance_snapshot(
     current: Option<&TranscriptViewId>,
 ) -> LedgerResult<LedgerMaintenance> {
     let (tail_rows, tail_bytes) = match current {
-        Some(view) => tail_stats(db, require_view_seq(db, view.as_str())?)?,
+        Some(view) => {
+            let rows = ViewRows::open(db, view.as_str())?.ok_or_else(|| {
+                Box::new(LedgerError::Schema("Transcript view is missing".into()))
+                    as Box<dyn std::error::Error>
+            })?;
+            rows.last_ordinal()?;
+            tail_stats(db, rows.seq())?
+        }
         None => (0, 0),
     };
     Ok(LedgerMaintenance {

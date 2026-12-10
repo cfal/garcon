@@ -48,16 +48,11 @@ impl TranscriptLedgerStore {
                 }
                 MaintenanceWake::Idle => self.wait_for_idle_trim().await,
             }
-            while let Some(candidate) = self.idle_eviction_candidate() {
-                if let Err(error) = self.evict_if_idle(&candidate).await {
-                    LOGGER.warn(&format!(
-                        "Failed to retire idle ledger writer for {}: {error}",
-                        candidate.chat_id(),
-                    ));
+            loop {
+                self.evict_idle_writers().await;
+                let MaintenanceWake::Now(candidate) = self.next_maintenance() else {
                     break;
-                }
-            }
-            while let MaintenanceWake::Now(candidate) = self.next_maintenance() {
+                };
                 match self.maintain_if_idle(&candidate).await {
                     Ok(true) => {}
                     Ok(false) => self.suspend_maintenance(&candidate),
@@ -70,6 +65,18 @@ impl TranscriptLedgerStore {
                     }
                 }
                 yield_to_event_loop().await;
+            }
+        }
+    }
+
+    async fn evict_idle_writers(self: &Rc<Self>) {
+        while let Some(candidate) = self.idle_eviction_candidate() {
+            if let Err(error) = self.evict_if_idle(&candidate).await {
+                LOGGER.warn(&format!(
+                    "Failed to retire idle ledger writer for {}: {error}",
+                    candidate.chat_id(),
+                ));
+                break;
             }
         }
     }

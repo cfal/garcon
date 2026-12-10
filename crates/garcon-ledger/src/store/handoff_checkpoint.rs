@@ -39,6 +39,7 @@ impl TranscriptLedgerStore {
         expected: TranscriptWatermark,
         read_head: impl FnOnce(&ConnectionEntry) -> rusqlite::Result<CheckpointRead> + Send + 'static,
     ) -> LedgerResult<LedgerCheckpoint> {
+        self.require_writable_installed(key)?;
         let ticket = self.begin_checkout(key, CheckoutReason::HandoffFull)?;
         let (store, key) = (self.clone(), key.clone());
         self.lifecycle_tasks()
@@ -47,7 +48,9 @@ impl TranscriptLedgerStore {
                 let _readers = store.retire_activity_readers(key.chat_id()).await;
                 let (ticket, entry) = store.take_reserved_writer(ticket).await?;
                 let entry = entry.ok_or("Handoff checkpoint did not take a ledger writer")?;
-                if let Err(error) = require_current(&entry) {
+                if let Err(error) =
+                    require_writable_format(&entry).and_then(|()| require_current(&entry))
+                {
                     return store.finish_return(ticket, entry, Err(error));
                 }
                 let inline = test_fault::reach_blocking(
@@ -101,6 +104,25 @@ impl TranscriptLedgerStore {
             })
             .await?
     }
+}
+
+impl TranscriptLedgerStore {
+    fn require_writable_installed(&self, key: &LedgerKey) -> LedgerResult<()> {
+        match self.state.borrow().connections.entries.get(key.chat_id()) {
+            Some(entry) => require_writable_format(entry),
+            None => Ok(()),
+        }
+    }
+}
+
+fn require_writable_format(entry: &ConnectionEntry) -> LedgerResult<()> {
+    if entry.format == LedgerFormat::V4 {
+        return Ok(());
+    }
+    Err(LedgerError::LegacyLedgerReadOnly {
+        chat_id: entry.chat_id.clone(),
+    }
+    .into())
 }
 
 fn checkpoint_fault(cause: OpenFailure) -> StagedWriteError {

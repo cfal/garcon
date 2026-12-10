@@ -19,7 +19,10 @@ use crate::{
         ConnectionCloseAttempt, ConnectionEntry, ConnectionMemory, LedgerDatabase, ViewRecord,
     },
     contracts::{TranscriptView, TranscriptViewId, TranscriptViewStatus, transcript_view_id},
-    directories::{LedgerFormat, chmod, ensure_ledger_chat_directory, resolve_ledger_file},
+    directories::{
+        LedgerFormat, chmod, ensure_ledger_chat_directory, existing_ledger_chat_directory,
+        resolve_ledger_file,
+    },
     errors::LedgerError,
     input_composition::ResendCache,
     ledger_v4,
@@ -188,6 +191,12 @@ fn open_connection_timed(
     timings: &mut OpenTimings<'_>,
 ) -> LedgerResult<ConnectionEntry> {
     let (directory, file) = timings.measure("directoryAndMetadata", || {
+        if let Some(directory) = existing_ledger_chat_directory(root_directory, chat_id)? {
+            let file = resolve_ledger_file(&directory)?;
+            if file.format == LedgerFormat::Legacy {
+                return Ok((directory, file));
+            }
+        }
         let directory = ensure_ledger_chat_directory(root_directory, chat_id)?;
         let file = resolve_ledger_file(&directory)?;
         Ok::<_, Box<dyn std::error::Error>>((directory, file))
@@ -247,7 +256,9 @@ fn open_connection_timed(
             clean_staging_views(&db, views, retained_staging_views)
         })?;
     }
-    timings.measure("permissions", || chmod(&database_path, 0o600))?;
+    if file.format == LedgerFormat::V4 {
+        timings.measure("permissions", || chmod(&database_path, 0o600))?;
+    }
     let database = LedgerDatabase {
         db: &db,
         format: file.format,
@@ -418,6 +429,8 @@ fn clean_staging_views(
         if view.status != "staging" || retained_staging_views.contains(&view.view_id) {
             continue;
         }
+        let seq = ledger_v4::require_view_seq(db, &view.view_id)?;
+        while !run_transaction(db, || ledger_v4::delete_view_storage_batch(db, seq))? {}
         db.prepare_cached("DELETE FROM transcript_views WHERE status = 'staging' AND view_id = ?")
             .and_then(|mut statement| statement.execute([view.view_id]))
             .map_err(as_error)?;

@@ -836,3 +836,132 @@ async fn maintenance_waits_for_its_idle_delay_after_the_last_pin_drops() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn suspending_a_retired_key_leaves_the_recreated_chat_maintainable() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = managed(root.path());
+            let retired = store.register_chat_key(CHAT).unwrap();
+            seed_chat(&store, CHAT, &rows(61, 70)).await;
+            store.delete_chat_for_test(CHAT).await.unwrap();
+            let recreated = store.register_chat_key(CHAT).unwrap();
+            assert_ne!(retired, recreated);
+            seed_chat(&store, CHAT, &rows(62, 70)).await;
+            store.suspend_maintenance(&retired);
+            let later = tokio::time::Instant::now() + MAINTENANCE_IDLE_DELAY * 2;
+            assert_eq!(
+                store
+                    .maintenance_candidate(later, MAINTENANCE_IDLE_DELAY)
+                    .ok(),
+                Some(recreated)
+            );
+            store.close_for_test().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn idle_writers_are_evicted_between_maintenance_steps() {
+    use garcon_base::panic_containment::test_fault;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = managed_with_cache(root.path(), 1);
+            seed_chat(&store, "draining", &rows(81, 64 * 8 * 2 + 10)).await;
+            let mut held = Vec::new();
+            for (seed_value, chat) in [(82, "late-a"), (83, "late-b"), (84, "late-c")] {
+                seed_chat(&store, chat, &rows(seed_value, 3)).await;
+                let key = store.register_chat_key(chat).unwrap();
+                held.push(store.pin_installed(&key).unwrap());
+            }
+            let step = store.ledger_directory_for_test("draining");
+            let mut first = test_fault::hold(crate::fault_points::MAINTENANCE_STEP, &step);
+            let trim = tokio::task::spawn_local({
+                let store = store.clone();
+                async move { store.trim_idle_writers().await }
+            });
+            tokio::time::timeout(Duration::from_secs(20), first.entered())
+                .await
+                .expect("the first maintenance step did not start");
+            drop(held);
+            let mut second = test_fault::hold(crate::fault_points::MAINTENANCE_STEP, &step);
+            first.release();
+            tokio::time::timeout(Duration::from_secs(20), second.entered())
+                .await
+                .expect("the second maintenance step did not start");
+            let installed = store.installed_writers_for_test();
+            second.release();
+            assert!(
+                installed.iter().all(|chat| !chat.starts_with("late-")),
+                "{installed:?}"
+            );
+            trim.abort();
+            store.close_for_test().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_returned_checkout_keeps_the_time_its_last_pin_dropped() {
+    tokio::time::pause();
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = managed(root.path());
+            let key = store.register_chat_key(CHAT).unwrap();
+            let pin = store.pin_chat_for_test(CHAT).await.unwrap();
+            store
+                .initialize_current_view(
+                    CHAT,
+                    InitializeViewInput {
+                        view_id: None,
+                        content_start_ordinal: 1,
+                        rows: &rows(91, 70),
+                    },
+                )
+                .unwrap();
+            let watermark = store.high_watermark(CHAT).unwrap();
+            tokio::time::advance(MAINTENANCE_IDLE_DELAY + Duration::from_secs(1)).await;
+            drop(pin);
+            store
+                .checkpoint_managed_for_handoff(&key, watermark)
+                .await
+                .unwrap();
+            assert!(matches!(store.next_maintenance(), MaintenanceWake::At(_)));
+            tokio::time::advance(MAINTENANCE_IDLE_DELAY).await;
+            assert!(matches!(store.next_maintenance(), MaintenanceWake::Now(_)));
+            store.close_for_test().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_cold_open_refuses_a_tail_row_inside_the_sealed_range() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            {
+                let store = managed(root.path());
+                let key = store.register_chat_key(CHAT).unwrap();
+                seed_chat(&store, CHAT, &rows(95, 132)).await;
+                assert!(store.maintain_if_idle(&key).await.unwrap());
+                store.close_for_test().await.unwrap();
+            }
+            assert_eq!(layout(root.path()), (4, 2));
+            Connection::open(ledger_path(root.path(), CHAT))
+                .unwrap()
+                .execute(
+                    "INSERT INTO transcript_rows(id, kind, at, client_message_id, payload_bytes, payload_json)
+                     SELECT id - 97, kind, at, client_message_id, payload_bytes, payload_json
+                     FROM transcript_rows WHERE id & 4294967295 = 129",
+                    [],
+                )
+                .unwrap();
+            let store = managed(root.path());
+            let key = store.register_chat_key(CHAT).unwrap();
+            assert!(store.probe_existing_pinned(&key).await.is_err());
+        })
+        .await;
+}

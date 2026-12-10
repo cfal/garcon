@@ -1,6 +1,9 @@
 use std::{rc::Rc, time::Duration};
 
-use garcon_base::{log::Logger, panic_containment::contain_sync};
+use garcon_base::{
+    log::Logger,
+    panic_containment::{contain_sync, test_fault},
+};
 
 use crate::{
     blocking_store::OpenFailure,
@@ -9,6 +12,7 @@ use crate::{
         OFF_LOOP_BUSY_TIMEOUT, rehydrate_checked_out_connection, restore_checked_out_writer,
     },
     failure_fences::{ReadFence, StagedWriteError, compromises_storage, staged_write_error},
+    fault_points,
     ledger_v4::{MaintenanceStep, maintenance_step, truncate_large_wal},
     sqlite_operations::{LedgerResult, as_error},
 };
@@ -118,6 +122,7 @@ fn run_maintenance_step(entry: &mut ConnectionEntry) -> Result<StepOutcome, Stag
     let view = entry.current.as_ref().map(|view| view.view_id.clone());
     let ledger = entry.database_path();
     let previous = entry.memory.maintenance;
+    test_fault::reach_blocking(fault_points::MAINTENANCE_STEP, &ledger);
     let step = match contain_sync("ledger.maintenance", || -> LedgerResult<_> {
         entry
             .db

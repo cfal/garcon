@@ -290,13 +290,12 @@ impl TranscriptLedgerStore {
     }
 
     pub(in crate::store) fn suspend_maintenance(&self, key: &LedgerKey) {
-        if let Some(entry) = self
-            .state
-            .borrow_mut()
-            .connections
-            .entries
-            .get_mut(key.chat_id())
-        {
+        let mut state = self.state.borrow_mut();
+        let cache = &mut state.connections;
+        if cache.residency.slot(key).is_err() {
+            return;
+        }
+        if let Some(entry) = cache.entries.get_mut(key.chat_id()) {
             entry.memory.maintenance.suspended = true;
         }
     }
@@ -496,6 +495,7 @@ impl TranscriptLedgerStore {
             .entries
             .shift_remove(chat_id)
             .or_else(|| cache.failed_close.shift_remove(chat_id));
+        slot.quiet_since = slot.idle_since();
         slot.pins = None;
         let entry = if entry.is_none() && held {
             residency.opener.take_failed_close(&ticket.key)
@@ -528,7 +528,8 @@ impl TranscriptLedgerStore {
             residency.opener.close_off_loop(ticket.key, entry);
             return outcome.and(Err(Admission::Retired.into()));
         }
-        let pins = residency.new_pins();
+        let quiet_since = residency.slot_mut(&ticket.key)?.quiet_since.take();
+        let pins = residency.new_pins(quiet_since);
         let slot = residency.slot_mut(&ticket.key)?;
         slot.update_view(&entry);
         slot.pins = Some(pins);

@@ -246,3 +246,78 @@ fn idle_eviction_close_empties_the_wal_that_a_passive_close_leaves_behind() {
         assert_eq!(row_count(&observer), 4, "{chat}");
     }
 }
+
+#[test]
+fn abandoned_staging_views_are_drained_in_bounded_transactions() {
+    use crate::{
+        contracts::{LedgerRowData, LedgerRowDraft, transcript_view_id},
+        input_submission::input_detail,
+        staging_views::{encode_drafts, insert_encoded_rows},
+    };
+    let mut db = Connection::open_in_memory().unwrap();
+    ledger_v4::schema::prepare_new_file(&db).unwrap();
+    ledger_v4::schema::create_schema(&db).unwrap();
+    db.execute_batch(
+        "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+         VALUES ('current', 'current', 'at', 1), ('abandoned', 'staging', 'at', 1)",
+    )
+    .unwrap();
+    let drafts: Vec<LedgerRowDraft> = (0..4096)
+        .map(|index| LedgerRowDraft {
+            at: "2026-12-01T00:00:00.000Z".into(),
+            provider_meta: None,
+            data: LedgerRowData::UserInput {
+                detail: input_detail(
+                    garcon_contract::chat_types::UserMessage {
+                        timestamp: "2026-12-01T00:00:00.000Z".into(),
+                        content: "synthetic input".into(),
+                        images: None,
+                        metadata: None,
+                        presentation: None,
+                    },
+                    Vec::new(),
+                    Some(format!("synthetic-input-{index}")),
+                    false,
+                ),
+            },
+        })
+        .collect();
+    let encoded = encode_drafts(&drafts).unwrap();
+    let database = LedgerDatabase {
+        db: &db,
+        format: LedgerFormat::V4,
+    };
+    run_transaction(&db, || {
+        insert_encoded_rows(
+            database,
+            &transcript_view_id("abandoned").unwrap(),
+            &encoded,
+            1,
+        )
+    })
+    .unwrap();
+    let commits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    db.commit_hook(Some({
+        let commits = commits.clone();
+        move || {
+            commits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            false
+        }
+    }))
+    .unwrap();
+    clean_staging_views(&db, load_views(&db).unwrap(), &HashSet::new()).unwrap();
+    let facts: i64 = db
+        .query_row(
+            "SELECT (SELECT count(*) FROM transcript_submissions)
+               + (SELECT count(*) FROM transcript_activity_markers)",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(facts, 0);
+    assert_eq!(load_views(&db).unwrap().len(), 1);
+    assert!(
+        commits.load(std::sync::atomic::Ordering::Relaxed) >= 6,
+        "{commits:?}"
+    );
+}

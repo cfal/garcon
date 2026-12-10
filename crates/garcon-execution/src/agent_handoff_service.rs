@@ -588,7 +588,7 @@ impl AgentHandoffService {
         let pin = self
             .deps
             .store
-            .probe_existing_pinned(key)
+            .probe_existing_writable_pinned(key)
             .await?
             .ok_or_else(|| LedgerError::ViewNotInitialized {
                 chat_id: key.chat_id().into(),

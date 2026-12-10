@@ -122,6 +122,7 @@ pub(super) struct Slot {
     close_failure: Option<SharedLedgerFailure>,
     rekey_after_close: bool,
     pins: Option<Rc<Pins>>,
+    quiet_since: Option<tokio::time::Instant>,
     mirror: ViewMirror,
     registration: Registration,
 }
@@ -232,6 +233,7 @@ impl Residency {
                 close_failure: None,
                 rekey_after_close: false,
                 pins: None,
+                quiet_since: None,
                 mirror: ViewMirror::Unprobed,
                 registration,
             },
@@ -253,11 +255,11 @@ impl Residency {
             .ok_or(Admission::Retired)
     }
 
-    fn new_pins(&self) -> Rc<Pins> {
+    fn new_pins(&self, idle_since: Option<tokio::time::Instant>) -> Rc<Pins> {
         Rc::new(Pins {
             count: Cell::new(0),
             pending: Cell::new(0),
-            idle_since: Cell::new(None),
+            idle_since: Cell::new(idle_since),
             changed: self.changed.clone(),
             trim: self.trim.clone(),
         })
@@ -490,6 +492,30 @@ impl TranscriptLedgerStore {
         self.acquire_pinned(key, OpenMode::ProbeExisting).await
     }
 
+    pub async fn probe_existing_writable_pinned(
+        self: &Rc<Self>,
+        key: &LedgerKey,
+    ) -> LedgerResult<Option<LedgerPin>> {
+        let Some(pin) = self.probe_existing_pinned(key).await? else {
+            return Ok(None);
+        };
+        if self.ledger_format_for_pin(key, &pin)? == LedgerFormat::V4 {
+            return Ok(Some(pin));
+        }
+        drop(pin);
+        self.upgrade_legacy_ledger(key).await?;
+        let Some(pin) = self.probe_existing_pinned(key).await? else {
+            return Ok(None);
+        };
+        if self.ledger_format_for_pin(key, &pin)? == LedgerFormat::V4 {
+            return Ok(Some(pin));
+        }
+        Err(LedgerError::LegacyLedgerReadOnly {
+            chat_id: key.chat_id().into(),
+        }
+        .into())
+    }
+
     async fn acquire_pinned(
         self: &Rc<Self>,
         key: &LedgerKey,
@@ -573,7 +599,7 @@ impl TranscriptLedgerStore {
         if mode == OpenMode::ProbeExisting && matches!(slot.mirror, ViewMirror::Missing) {
             return Ok(Acquire::Ready(None));
         }
-        let pins = residency.new_pins();
+        let pins = residency.new_pins(None);
         let started = residency.opener.start(
             key.clone(),
             mode,

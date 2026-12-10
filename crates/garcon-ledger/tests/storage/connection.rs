@@ -81,6 +81,7 @@ fn schemas_pragmas_and_lazy_migrations_match_bun_in_both_directions() {
         .unwrap();
     fixture.close().unwrap();
     let untouched = std::fs::read(fixture_dir.join(LEGACY_LEDGER_FILENAME)).unwrap();
+    let mut legacy_modes = vec![("bun-created", modes(&fixture_dir, LEGACY_LEDGER_FILENAME))];
     let from_bun = native(&root_path, "bun-created");
     assert_eq!(from_bun.format, LedgerFormat::Legacy);
     let mut read_in_place = ts.clone();
@@ -109,6 +110,10 @@ fn schemas_pragmas_and_lazy_migrations_match_bun_in_both_directions() {
         )
         .unwrap();
     legacy.close().unwrap();
+    legacy_modes.push((
+        "legacy-created",
+        modes(Path::new(&legacy_dir), LEGACY_LEDGER_FILENAME),
+    ));
     assert_eq!(snapshot(&native(&root_path, "legacy-created")), ts);
 
     let downgrade = Connection::open(Path::new(&legacy_dir).join(LEGACY_LEDGER_FILENAME)).unwrap();
@@ -173,22 +178,40 @@ fn schemas_pragmas_and_lazy_migrations_match_bun_in_both_directions() {
     {
         use std::{fs, os::unix::fs::PermissionsExt};
 
-        for (chat, file) in [
-            ("bun-created", LEGACY_LEDGER_FILENAME),
-            ("legacy-created", LEGACY_LEDGER_FILENAME),
-            ("rust-created", V4_LEDGER_FILENAME),
-        ] {
-            let directory = root.path().join(chat);
-            assert_eq!(
-                fs::metadata(&directory).unwrap().permissions().mode() & 0o777,
-                0o700
-            );
-            let file = directory.join(file);
-            assert_eq!(
-                fs::metadata(file).unwrap().permissions().mode() & 0o777,
-                0o600
-            );
-        }
+        let directory = root.path().join("rust-created");
+        assert_eq!(
+            fs::metadata(&directory).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            fs::metadata(directory.join(V4_LEDGER_FILENAME))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+    for (chat, before) in legacy_modes {
+        assert_eq!(
+            modes(&root.path().join(chat), LEGACY_LEDGER_FILENAME),
+            before,
+            "{chat}"
+        );
+    }
+}
+
+fn modes(directory: &Path, file: &str) -> (u32, u32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        (mode(directory), mode(&directory.join(file)))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (directory, file);
+        (0, 0)
     }
 }
 

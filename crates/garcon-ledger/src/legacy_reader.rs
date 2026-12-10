@@ -1,6 +1,6 @@
 use std::{path::Path, time::Duration};
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, config::DbConfig};
 
 use crate::{
     codec::StoredLedgerRow,
@@ -26,12 +26,12 @@ impl LegacyLedgerReader {
     pub fn open(path: &Path) -> LedgerResult<Option<Self>> {
         let db = Connection::open_with_flags(
             path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
         .map_err(as_error)?;
         let opened = (|| -> LedgerResult<Option<(TranscriptView, u64)>> {
             db.busy_timeout(LEGACY_BUSY_TIMEOUT).map_err(as_error)?;
-            db.pragma_update(None, "query_only", true)
+            db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
                 .map_err(as_error)?;
             check_legacy_schema(&db)?;
             let Some(view) = validated_current_view(&load_views(&db)?)? else {
