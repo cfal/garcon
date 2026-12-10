@@ -2,8 +2,8 @@
 
 Build: `native`
 
-Passed: 13409/13409 cases
-Mismatching: 0/13409 cases
+Passed: 13405/13405 cases
+Mismatching: 0/13405 cases
 Disk snapshots matched: 129/129 scenarios
 
 ## Scenarios
@@ -35,8 +35,8 @@ Disk snapshots matched: 129/129 scenarios
 | auth-register | 11/11 | 0 |
 | auth-seeded | 19/19 | 0 |
 | auth-setup | 33/33 | 0 |
-| auth-surrogate-register | 3/3 | 0 |
-| auth-surrogate-username | 3/3 | 0 |
+| auth-surrogate-register | 4/4 | 0 |
+| auth-surrogate-username | 4/4 | 0 |
 | auth-username | 15/15 | 0 |
 | chat-archive | 21/21 | 0 |
 | chat-boards-count-limit | 44/44 | 0 |
@@ -66,7 +66,7 @@ Disk snapshots matched: 129/129 scenarios
 | chat-settings-patches | 29/29 | 0 |
 | chat-start-seeded | 5/5 | 0 |
 | chat-tags | 549/549 | 0 |
-| chat-transcript-seeded | 32/32 | 0 |
+| chat-transcript-seeded | 33/33 | 0 |
 | chat-turn-interrupt | 6/6 | 0 |
 | chat-turn-stop | 18/18 | 0 |
 | commands | 10/10 | 0 |
@@ -113,12 +113,12 @@ Disk snapshots matched: 129/129 scenarios
 | shared-representations | 12/12 | 0 |
 | shares-export | 33/33 | 0 |
 | shell-command-surrogate | 4/4 | 0 |
-| shell-fork-run-surrogate | 11/11 | 0 |
-| shell-handoff-surrogate | 11/11 | 0 |
-| shell-queue-surrogates | 18/18 | 0 |
+| shell-fork-run-surrogate | 10/10 | 0 |
+| shell-handoff-surrogate | 10/10 | 0 |
+| shell-queue-surrogates | 14/14 | 0 |
 | shell-reload-frozen-prefix | 16/16 | 0 |
-| shell-run-surrogate-retries | 18/18 | 0 |
-| shell-scheduled-surrogates | 5/5 | 0 |
+| shell-run-surrogate-retries | 17/17 | 0 |
+| shell-scheduled-surrogates | 4/4 | 0 |
 | snippets-count-limit | 50/50 | 0 |
 | snippets-seeded | 216/216 | 0 |
 | snippets-size-limits | 31/31 | 0 |
@@ -132,7 +132,7 @@ Disk snapshots matched: 129/129 scenarios
 | terminals | 244/244 | 0 |
 | ticket-source | 15/15 | 0 |
 | tickets-mutations | 859/859 | 0 |
-| tickets-surrogates | 14/14 | 0 |
+| tickets-surrogates | 15/15 | 0 |
 | tickets | 980/980 | 0 |
 | usage | 283/283 | 0 |
 | validator-surrogates | 9/9 | 0 |
