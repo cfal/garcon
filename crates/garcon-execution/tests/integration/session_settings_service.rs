@@ -7,8 +7,8 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
-    domain_error::as_domain_error, keyed_lock::KeyedLock, log::create_logger,
-    unhandled_rejection_policy::install_unhandled_rejection_policy,
+    detached_failures::DetachedFailures, domain_error::as_domain_error, keyed_lock::KeyedLock,
+    log::create_logger,
 };
 use garcon_cases::{CaseError, replay, text};
 use garcon_chats::{registry_contracts::ChatRegistryEntry, store::ChatRegistryPatch};
@@ -450,9 +450,9 @@ impl Fixture {
                         Ok(())
                     }
                 })),
-                unhandled_rejections: Rc::new(install_unhandled_rejection_policy(Rc::new(
-                    create_logger("settings-test"),
-                ))),
+                detached_failures: Rc::new(DetachedFailures::new(Rc::new(create_logger(
+                    "settings-test",
+                )))),
             },
             deadline,
         ));

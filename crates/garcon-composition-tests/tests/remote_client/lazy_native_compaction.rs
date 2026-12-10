@@ -6,9 +6,7 @@ use std::{
 
 use async_trait::async_trait;
 use futures::{StreamExt, future::LocalBoxFuture, stream};
-use garcon_base::{
-    log::create_logger, unhandled_rejection_policy::install_unhandled_rejection_policy,
-};
+use garcon_base::{detached_failures::DetachedFailures, log::create_logger};
 use garcon_chats::{
     carryover::{
         context::CreateCarriedContextInput,
@@ -358,7 +356,7 @@ async fn check_sources(
                 registry: Rc::new(RouterChats(chats.clone())),
                 directory: directory.clone(),
                 ledger: Rc::new(RuntimeTranscriptLedger(ledger.clone())),
-                unhandled_rejections: Rc::new(install_unhandled_rejection_policy(logger.clone())),
+                detached_failures: Rc::new(DetachedFailures::new(logger.clone())),
             },
             directory: directory.clone(),
             get_carry_over_revision: Rc::new(|_| String::new()),

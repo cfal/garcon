@@ -33,9 +33,7 @@ use std::{
 };
 
 use futures::FutureExt;
-use garcon_base::{
-    log::create_logger, unhandled_rejection_policy::install_unhandled_rejection_policy,
-};
+use garcon_base::{detached_failures::DetachedFailures, log::create_logger};
 use garcon_chats::{
     agent_command_replies::{
         AgentCommandControl, ServerControlDisposition, ServerControlInput, ServerControlReceipt,
@@ -464,9 +462,9 @@ impl Fixture {
                     .support
                     .chat_mutation_lock
                     .clone(),
-                unhandled_rejections: Rc::new(install_unhandled_rejection_policy(Rc::new(
-                    create_logger("command-fault"),
-                ))),
+                detached_failures: Rc::new(DetachedFailures::new(Rc::new(create_logger(
+                    "command-fault",
+                )))),
                 clock: None,
             },
         ))

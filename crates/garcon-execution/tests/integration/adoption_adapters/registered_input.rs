@@ -28,9 +28,9 @@ use garcon_ledger::{
 
 use super::{
     AgentDirectory, AgentRegistry, AgentRegistryOptions, AgentRuntimeRouterOptions, CaseError,
-    ChatRegistry, ChatRegistryPatch, IdleFacets, LocalSet, NewChatRegistryEntry, Opaque, Rc,
-    SourceDirectory, Value, create_logger, fixture_integration, install_unhandled_rejection_policy,
-    json, parse_chat_id, replay, text,
+    ChatRegistry, ChatRegistryPatch, DetachedFailures, IdleFacets, LocalSet, NewChatRegistryEntry,
+    Opaque, Rc, SourceDirectory, Value, create_logger, fixture_integration, json, parse_chat_id,
+    replay, text,
 };
 
 const CHAT: &str = "1783725900000200";
@@ -189,7 +189,7 @@ async fn fixture_with_registry(
             registry: Rc::new(IdleFacets),
             directory: directory.clone(),
             ledger: Rc::new(IdleFacets),
-            unhandled_rejections: Rc::new(install_unhandled_rejection_policy(logger.clone())),
+            detached_failures: Rc::new(DetachedFailures::new(logger.clone())),
         },
         directory: directory.clone(),
         get_carry_over_revision: Rc::new(|_| String::new()),

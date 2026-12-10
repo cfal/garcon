@@ -24,10 +24,10 @@ use crate::{
 };
 use futures::{StreamExt, future::LocalBoxFuture, stream};
 use garcon_base::{
+    detached_failures::DetachedFailures,
     domain_error::as_domain_error,
     keyed_lock::{KeyedLock, LockAborted},
     log::create_logger,
-    unhandled_rejection_policy::install_unhandled_rejection_policy,
 };
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
@@ -411,9 +411,9 @@ async fn fixture_with_restore_fault(
             }),
             carryover_revision: Rc::new(|_, _| "synthetic-revision".into()),
             chat_mutation_lock: mutation_lock.clone(),
-            unhandled_rejections: Rc::new(install_unhandled_rejection_policy(Rc::new(
-                create_logger("reload:test"),
-            ))),
+            detached_failures: Rc::new(DetachedFailures::new(Rc::new(create_logger(
+                "reload:test",
+            )))),
             clock: Some(Rc::new(ManualClock::new(1_795_856_400_000))),
         },
     ));

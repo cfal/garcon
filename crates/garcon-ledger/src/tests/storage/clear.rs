@@ -25,8 +25,8 @@ use crate::{
 };
 use futures::future::LocalBoxFuture;
 use garcon_base::{
-    domain_error::as_domain_error, keyed_lock::KeyedLock, log::create_logger,
-    unhandled_rejection_policy::install_unhandled_rejection_policy,
+    detached_failures::DetachedFailures, domain_error::as_domain_error, keyed_lock::KeyedLock,
+    log::create_logger,
 };
 use garcon_contract::{
     chat_clear::{ClearChatRequest, ClearChatResponse, ClearChatTarget},
@@ -252,9 +252,7 @@ async fn fixture_with_replacement(root: &Path, replacement: &str) -> Fixture {
             Ok(())
         }),
         chat_mutation_lock: mutation_lock.clone(),
-        unhandled_rejections: Rc::new(install_unhandled_rejection_policy(Rc::new(create_logger(
-            "clear:test",
-        )))),
+        detached_failures: Rc::new(DetachedFailures::new(Rc::new(create_logger("clear:test")))),
     }));
     Fixture {
         store,

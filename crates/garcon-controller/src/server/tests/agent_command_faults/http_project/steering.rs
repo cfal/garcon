@@ -241,9 +241,9 @@ impl<'a> ProjectSteering<'a> {
                     attachment_admission: ports.clone(),
                     selection_admission_lock: Rc::new(KeyedLock::new()),
                     working_directory_settlement: None,
-                    unhandled_rejections: Rc::new(install_unhandled_rejection_policy(Rc::new(
-                        create_logger("fixture"),
-                    ))),
+                    detached_failures: Rc::new(DetachedFailures::new(Rc::new(create_logger(
+                        "fixture",
+                    )))),
                 },
             },
             clock.clone(),

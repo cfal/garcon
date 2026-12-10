@@ -1,7 +1,7 @@
 use std::{cell::Cell, path::Path, process::Command, time::Duration};
 
 use async_trait::async_trait;
-use garcon_base::{KeyedLock, unhandled_rejection_policy::install_unhandled_rejection_policy};
+use garcon_base::{KeyedLock, detached_failures::DetachedFailures};
 use garcon_chats::{
     chat_processing_activity::{ChatProcessingActivity, RunningChatSource, TurnReservationSource},
     chat_transient_feed::ChatTransientFeedStore,
@@ -109,7 +109,7 @@ fn agents(ledger: Rc<TranscriptLedgerService>) -> Rc<AgentRegistry> {
             registry: idle,
             directory: directory.clone(),
             ledger: Rc::new(RuntimeTranscriptLedger(ledger)),
-            unhandled_rejections: Rc::new(install_unhandled_rejection_policy(logger.clone())),
+            detached_failures: Rc::new(DetachedFailures::new(logger.clone())),
         },
         directory,
         get_carry_over_revision: Rc::new(|_| String::new()),
@@ -361,9 +361,7 @@ fn coordinator(
                 project_admission: idle.clone(),
                 attachment_admission: idle,
                 selection_admission_lock: Rc::new(KeyedLock::new()),
-                unhandled_rejections: Rc::new(install_unhandled_rejection_policy(Rc::new(
-                    create_logger("test"),
-                ))),
+                detached_failures: Rc::new(DetachedFailures::new(Rc::new(create_logger("test")))),
             },
         },
         clock,
