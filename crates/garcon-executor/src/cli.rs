@@ -697,7 +697,8 @@ mod tests {
         }
     }
 
-    /// Whether `help` names `option` as a whole word rather than inside a longer one.
+    /// Whether `help` names `option` anywhere as a whole word rather than
+    /// inside a longer one.
     fn mentions(help: &str, option: &str) -> bool {
         let word = |character: char| character.is_ascii_alphanumeric() || character == '-';
         help.match_indices(option).any(|(start, _)| {
@@ -705,30 +706,84 @@ mod tests {
         })
     }
 
+    /// The lines after `title` up to the next blank line.
+    fn block<'a>(help: &'a str, title: &'a str) -> impl Iterator<Item = &'a str> {
+        help.lines()
+            .skip_while(move |line| *line != title)
+            .skip(1)
+            .take_while(|line| !line.is_empty())
+    }
+
+    /// The synopsis of each `Usage:` line, without its description.
+    fn usage_synopses(help: &str) -> impl Iterator<Item = &str> {
+        block(help, "Usage:").map(|line| line.trim_start().split("  ").next().unwrap_or_default())
+    }
+
+    /// The long flags in `text`, such as `--no-tls` in `[--no-tls]`.
+    fn long_flags(text: &str) -> impl Iterator<Item = &str> {
+        text.split(|character: char| !character.is_ascii_alphanumeric() && character != '-')
+            .filter(|token| {
+                token
+                    .strip_prefix("--")
+                    .is_some_and(|name| name.starts_with(|c: char| c.is_ascii_alphabetic()))
+            })
+    }
+
+    /// The flags `help` declares: those in a `Usage:` synopsis and the flag
+    /// column of each `Options:` row. Descriptions and prose declare nothing.
+    fn declared_flags(help: &str) -> Vec<&str> {
+        let option_rows = block(help, "Options:").filter_map(|line| {
+            let row = line.strip_prefix("  ")?;
+            row.starts_with('-')
+                .then(|| row.split("  ").next().unwrap_or_default())
+        });
+        usage_synopses(help)
+            .chain(option_rows)
+            .flat_map(long_flags)
+            .collect()
+    }
+
     #[test]
-    fn help_documents_every_flag_except_the_internal_one() {
+    fn help_declares_every_flag_and_never_names_the_internal_one() {
+        let declared = declared_flags(HELP);
         for spec in WORKER_FLAGS {
             let option = format!("--{}", spec.name);
-            assert_eq!(
-                mentions(HELP, &option),
-                spec.scope != FlagScope::Internal,
-                "{option}"
-            );
+            if spec.scope == FlagScope::Internal {
+                assert!(!mentions(HELP, &option), "{option}");
+            } else {
+                assert!(declared.contains(&option.as_str()), "{option}");
+            }
         }
-        let connection_url = HELP
-            .lines()
-            .find(|line| line.contains(" connection-url "))
+        let connection_url = usage_synopses(HELP)
+            .find(|synopsis| synopsis.contains(" connection-url "))
             .unwrap();
         for spec in WORKER_FLAGS
             .iter()
             .filter(|spec| spec.scope == FlagScope::Shared)
         {
+            let option = format!("--{}", spec.name);
             assert!(
-                mentions(connection_url, &format!("--{}", spec.name)),
-                "{}",
-                spec.name
+                long_flags(connection_url).any(|flag| flag == option),
+                "{option}"
             );
         }
+    }
+
+    #[test]
+    fn descriptions_and_prose_declare_no_flag() {
+        let help = "\
+Usage:
+  garcon-executor --listen <port> [options]   Listens; see --usage-description
+
+Options:
+  --tls-cert <path>            Listener certificate; requires --tls-private-key.
+                               Wrapped text naming --wrapped.
+
+Footer prose names --no-tls.
+";
+        let mut declared = declared_flags(help);
+        declared.sort();
+        assert_eq!(declared, ["--listen", "--tls-cert"]);
     }
 
     #[test]
