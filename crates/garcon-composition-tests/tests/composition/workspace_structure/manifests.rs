@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{metadata, strings};
+use super::{metadata, strings, workspace_root};
 
 #[test]
 fn a_test_support_feature_is_requested_only_by_a_dev_dependency() {
@@ -126,5 +126,47 @@ fn every_workspace_crate_takes_the_workspace_lints() {
         "these crates do not inherit [workspace.lints], so the workspace's denied \
          lints (todo!, unimplemented!, dbg! among them) do not apply to them; add \
          `[lints]` with `workspace = true` to their manifests: {missing:?}"
+    );
+}
+
+fn lint_levels(manifest: &str, table: &str) -> BTreeMap<String, String> {
+    let mut tool = None;
+    let mut levels = BTreeMap::new();
+    for line in manifest.lines().map(str::trim) {
+        if let Some(header) = line.strip_prefix('[') {
+            tool = header
+                .strip_suffix(']')
+                .and_then(|header| header.strip_prefix(table))
+                .and_then(|rest| rest.strip_prefix('.'))
+                .map(str::to_owned);
+        } else if let Some(tool) = &tool
+            && !line.starts_with('#')
+            && let Some((lint, level)) = line.split_once('=')
+        {
+            levels.insert(format!("{tool}.{}", lint.trim()), level.replace(' ', ""));
+        }
+    }
+    levels
+}
+
+#[test]
+fn the_native_client_denies_the_workspace_lints() {
+    assert_eq!(
+        lint_levels(
+            "[workspace.lints.clippy]\ntodo = \"deny\"\n\n[profile.dev]\ndebug = 0\n",
+            "workspace.lints"
+        ),
+        BTreeMap::from([("clippy.todo".to_owned(), "\"deny\"".to_owned())])
+    );
+    let workspace = std::fs::read_to_string(workspace_root().join("Cargo.toml")).unwrap();
+    let native =
+        std::fs::read_to_string(workspace_root().join("native/src-tauri/Cargo.toml")).unwrap();
+    let expected = lint_levels(&workspace, "workspace.lints");
+    assert!(!expected.is_empty());
+    assert_eq!(
+        lint_levels(&native, "lints"),
+        expected,
+        "native/src-tauri is its own workspace, so its [lints] tables repeat \
+         [workspace.lints]; keep the two equal"
     );
 }
