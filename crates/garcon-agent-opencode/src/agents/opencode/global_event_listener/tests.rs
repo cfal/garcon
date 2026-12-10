@@ -80,28 +80,93 @@ fn event(kind: &str) -> Value {
     json!({ "payload": { "type": kind } })
 }
 
-fn options(get_client: GetClient) -> OpenCodeGlobalEventListenerOptions {
+type GetClient = Box<dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<Rc<dyn OpenCodeClient>>>>;
+type ConfirmEventDelivery =
+    Box<dyn Fn(ConfirmEventDeliveryInput) -> LocalBoxFuture<'static, ExecutorResult<()>>>;
+type HandleEvent = Box<dyn Fn(Rc<dyn OpenCodeClient>, SseEvent) -> ExecutorResult<()>>;
+
+/// An available host whose answers each test replaces as it needs.
+struct Host {
+    get_client: GetClient,
+    instance_generation: u64,
+    mark_temporarily_unavailable: Box<dyn Fn(String, Option<u64>) -> bool>,
+    fail_running_turns: Box<dyn Fn(SharedError)>,
+    confirm_event_delivery: ConfirmEventDelivery,
+    handle_event: HandleEvent,
+    retire_instance: Box<dyn Fn(SharedError, Option<u64>)>,
+}
+
+impl Host {
+    fn new(get_client: GetClient) -> Self {
+        Self {
+            get_client,
+            instance_generation: 0,
+            mark_temporarily_unavailable: Box::new(|_, _| false),
+            fail_running_turns: Box::new(|_| {}),
+            confirm_event_delivery: Box::new(|_| async { Ok(()) }.boxed_local()),
+            handle_event: Box::new(|_, _| Ok(())),
+            retire_instance: Box::new(|_, _| {}),
+        }
+    }
+}
+
+#[async_trait(?Send)]
+impl OpenCodeGlobalEventListenerHost for Host {
+    async fn client(self: Rc<Self>) -> ExecutorResult<Rc<dyn OpenCodeClient>> {
+        (self.get_client)().await
+    }
+    fn is_shutting_down(&self) -> bool {
+        false
+    }
+    fn is_temporarily_unavailable(&self) -> bool {
+        false
+    }
+    fn unavailable_retry_after_ms(&self) -> f64 {
+        0.0
+    }
+    fn instance_generation(&self) -> u64 {
+        self.instance_generation
+    }
+    fn mark_temporarily_unavailable(&self, reason: String, generation: Option<u64>) -> bool {
+        (self.mark_temporarily_unavailable)(reason, generation)
+    }
+    fn fail_running_turns(&self, failure: SharedError) {
+        (self.fail_running_turns)(failure);
+    }
+    fn close_unavailable_instance_if_idle(&self) -> bool {
+        false
+    }
+    fn confirm_event_delivery(
+        self: Rc<Self>,
+        input: ConfirmEventDeliveryInput,
+    ) -> LocalBoxFuture<'static, ExecutorResult<()>> {
+        (self.confirm_event_delivery)(input)
+    }
+    fn handle_event(&self, client: Rc<dyn OpenCodeClient>, event: SseEvent) -> ExecutorResult<()> {
+        (self.handle_event)(client, event)
+    }
+    fn retire_instance(
+        self: Rc<Self>,
+        failure: SharedError,
+        generation: Option<u64>,
+    ) -> LocalBoxFuture<'static, ()> {
+        (self.retire_instance)(failure, generation);
+        async {}.boxed_local()
+    }
+}
+
+fn options(host: &Rc<Host>) -> OpenCodeGlobalEventListenerOptions {
     OpenCodeGlobalEventListenerOptions {
         request_timeout_ms: 1_000.0,
         heartbeat_timeout_ms: 1_000.0,
         retry_delay_ms: 1_000.0,
         logger: Rc::new(Logger),
-        get_client,
-        is_shutting_down: Rc::new(|| false),
-        is_temporarily_unavailable: Rc::new(|| false),
-        unavailable_retry_after_ms: Rc::new(|| 0.0),
-        instance_generation: None,
-        mark_temporarily_unavailable: Rc::new(|_, _| false),
-        fail_running_turns: Rc::new(|_| {}),
-        close_unavailable_instance_if_idle: Rc::new(|| false),
-        confirm_event_delivery: Rc::new(|_| async { Ok(()) }.boxed_local()),
-        handle_event: Rc::new(|_, _| Ok(())),
-        retire_instance: Rc::new(|_, _| async {}.boxed_local()),
+        host: Rc::downgrade(host) as Weak<dyn OpenCodeGlobalEventListenerHost>,
     }
 }
 
 fn get_client(client: Rc<dyn OpenCodeClient>) -> GetClient {
-    Rc::new(move || {
+    Box::new(move || {
         let client = client.clone();
         async { Ok(client) }.boxed_local()
     })
@@ -113,13 +178,14 @@ async fn does_not_acquire_a_client_when_closed_before_the_listener_task_polls() 
     let local = LocalSet::new();
     local
         .run_until(async {
-            let listener = OpenCodeGlobalEventListener::new(options(Rc::new({
+            let host = Rc::new(Host::new(Box::new({
                 let calls = calls.clone();
                 move || {
                     calls.set(calls.get() + 1);
                     async { Err(error("Error", "unexpected client acquisition")) }.boxed_local()
                 }
             })));
+            let listener = OpenCodeGlobalEventListener::new(options(&host));
             let ready = listener.start(None);
             listener.close();
             assert_eq!(
@@ -138,14 +204,15 @@ async fn waits_for_provider_event_delivery_confirmation_after_server_connected()
         let (client, provider) = stream();
         let (confirming, confirmation_started) = oneshot::channel();
         let confirming = RefCell::new(Some(confirming));
-        let listener = OpenCodeGlobalEventListener::new(OpenCodeGlobalEventListenerOptions {
-            confirm_event_delivery: Rc::new(move |input| {
+        let host = Rc::new(Host {
+            confirm_event_delivery: Box::new(move |input| {
                 let barrier = (input.wait_for_event)(Rc::new(|event| event.kind == "tui.toast.show" && event.property("message") == "readiness-confirmed"), Some(input.signal));
                 confirming.take().expect("confirmation starts once").send(input.directory).expect("confirmation observer");
                 async { barrier.await.map(|_| ()) }.boxed_local()
             }),
-            ..options(get_client(client))
+            ..Host::new(get_client(client))
         });
+        let listener = OpenCodeGlobalEventListener::new(options(&host));
         let mut starting = listener.start(Some("/repo".to_owned()));
         provider.send(event("server.connected")).expect("connected marker");
         assert_eq!(confirmation_started.await.expect("confirmation barrier"), Some("/repo".to_owned()));
@@ -172,8 +239,8 @@ async fn resumes_the_delivery_waiter_between_buffered_events() {
             let confirmed = Rc::new(Cell::new(false));
             let (observed, observation) = oneshot::channel();
             let observed = Cell::new(Some(observed));
-            let listener = OpenCodeGlobalEventListener::new(OpenCodeGlobalEventListenerOptions {
-                confirm_event_delivery: Rc::new({
+            let host = Rc::new(Host {
+                confirm_event_delivery: Box::new({
                     let confirmed = confirmed.clone();
                     move |input| {
                         let barrier = (input.wait_for_event)(
@@ -189,14 +256,15 @@ async fn resumes_the_delivery_waiter_between_buffered_events() {
                         .boxed_local()
                     }
                 }),
-                handle_event: Rc::new(move |_, event| {
+                handle_event: Box::new(move |_, event| {
                     if event.kind == "test.next-buffered-event" {
                         observed.take().unwrap().send(confirmed.get()).unwrap();
                     }
                     Ok(())
                 }),
-                ..options(get_client(client))
+                ..Host::new(get_client(client))
             });
+            let listener = OpenCodeGlobalEventListener::new(options(&host));
             for kind in [
                 "server.connected",
                 "test.delivery-confirmed",
@@ -232,10 +300,11 @@ async fn does_not_reject_replacement_generation_waiters_when_the_old_stream_reti
                 }
                 .boxed_local(),
             ));
-            let listener = OpenCodeGlobalEventListener::new(options(Rc::new(move || {
+            let host = Rc::new(Host::new(Box::new(move || {
                 old.take()
                     .unwrap_or_else(|| get_client(replacement.clone())())
             })));
+            let listener = OpenCodeGlobalEventListener::new(options(&host));
             let first = listener.start(Some("/repo".to_owned()));
             old_starting
                 .await
@@ -276,20 +345,23 @@ async fn heartbeat_timeout_fails_turns_once_against_the_connected_instance_gener
             let (client, provider) = stream();
             let (availability, mut marked) = mpsc::unbounded_channel();
             let (failures, mut failed) = mpsc::unbounded_channel();
-            let listener = OpenCodeGlobalEventListener::new(OpenCodeGlobalEventListenerOptions {
-                request_timeout_ms: 10.0,
-                heartbeat_timeout_ms: 40.0,
-                instance_generation: Some(Rc::new(|| 17)),
-                mark_temporarily_unavailable: Rc::new(move |reason, generation| {
+            let host = Rc::new(Host {
+                instance_generation: 17,
+                mark_temporarily_unavailable: Box::new(move |reason, generation| {
                     availability
                         .send((reason, generation))
                         .expect("mark unavailable");
                     true
                 }),
-                fail_running_turns: Rc::new(move |failure| {
+                fail_running_turns: Box::new(move |failure| {
                     failures.send(failure.to_string()).expect("turn failure")
                 }),
-                ..options(get_client(client))
+                ..Host::new(get_client(client))
+            });
+            let listener = OpenCodeGlobalEventListener::new(OpenCodeGlobalEventListenerOptions {
+                request_timeout_ms: 10.0,
+                heartbeat_timeout_ms: 40.0,
+                ..options(&host)
             });
             let starting = listener.start(None);
             provider
@@ -320,24 +392,24 @@ async fn a_panicking_event_dispatch_is_logged_and_the_stream_keeps_delivering() 
             let (handled, mut received) = mpsc::unbounded_channel();
             let retirements = Rc::new(Cell::new(0));
             let failures = Rc::new(Cell::new(0));
-            let listener = OpenCodeGlobalEventListener::new(OpenCodeGlobalEventListenerOptions {
-                logger: errors.clone(),
-                fail_running_turns: Rc::new({
+            let host = Rc::new(Host {
+                fail_running_turns: Box::new({
                     let failures = failures.clone();
                     move |_| failures.set(failures.get() + 1)
                 }),
-                handle_event: Rc::new(move |_, event| {
+                handle_event: Box::new(move |_, event| {
                     handled.send(event.kind).expect("handled event");
                     Ok(())
                 }),
-                retire_instance: Rc::new({
+                retire_instance: Box::new({
                     let retirements = retirements.clone();
-                    move |_, _| {
-                        retirements.set(retirements.get() + 1);
-                        async {}.boxed_local()
-                    }
+                    move |_, _| retirements.set(retirements.get() + 1)
                 }),
-                ..options(get_client(client))
+                ..Host::new(get_client(client))
+            });
+            let listener = OpenCodeGlobalEventListener::new(OpenCodeGlobalEventListenerOptions {
+                logger: errors.clone(),
+                ..options(&host)
             });
             let starting = listener.start(None);
             provider.send(event("server.connected")).expect("connected");
@@ -376,27 +448,29 @@ async fn a_reader_panic_retires_its_instance_once_and_restarts_on_the_next_deman
             let (handled, mut received) = mpsc::unbounded_channel();
             let (retired, mut retirements) = mpsc::unbounded_channel();
             let failures = Rc::new(Cell::new(0));
-            let listener = OpenCodeGlobalEventListener::new(OpenCodeGlobalEventListenerOptions {
-                logger: errors.clone(),
-                instance_generation: Some(Rc::new(|| 17)),
-                fail_running_turns: Rc::new({
+            let host = Rc::new(Host {
+                instance_generation: 17,
+                fail_running_turns: Box::new({
                     let failures = failures.clone();
                     move |_| failures.set(failures.get() + 1)
                 }),
-                handle_event: Rc::new(move |_, event| {
+                handle_event: Box::new(move |_, event| {
                     handled.send(event.kind).expect("handled event");
                     Ok(())
                 }),
-                retire_instance: Rc::new(move |failure, generation| {
+                retire_instance: Box::new(move |failure, generation| {
                     retired
                         .send((failure.to_string(), generation))
                         .expect("retirement");
-                    async {}.boxed_local()
                 }),
-                ..options(Rc::new(move || {
+                ..Host::new(Box::new(move || {
                     let client = clients.borrow_mut().pop().expect("one client per start");
                     async move { Ok(client) }.boxed_local()
                 }))
+            });
+            let listener = OpenCodeGlobalEventListener::new(OpenCodeGlobalEventListenerOptions {
+                logger: errors.clone(),
+                ..options(&host)
             });
             let starting = listener.start(None);
             first_provider
@@ -467,23 +541,25 @@ async fn a_logger_panic_after_a_reader_panic_still_retires_the_generation() {
             let clients = RefCell::new(vec![replacement, first]);
             let (handled, mut received) = mpsc::unbounded_channel();
             let (retired, mut retirements) = mpsc::unbounded_channel();
-            let listener = OpenCodeGlobalEventListener::new(OpenCodeGlobalEventListenerOptions {
-                logger: Rc::new(PanickingLogger),
-                instance_generation: Some(Rc::new(|| 17)),
-                handle_event: Rc::new(move |_, event| {
+            let host = Rc::new(Host {
+                instance_generation: 17,
+                handle_event: Box::new(move |_, event| {
                     handled.send(event.kind).expect("handled event");
                     Ok(())
                 }),
-                retire_instance: Rc::new(move |failure, generation| {
+                retire_instance: Box::new(move |failure, generation| {
                     retired
                         .send((failure.to_string(), generation))
                         .expect("retirement");
-                    async {}.boxed_local()
                 }),
-                ..options(Rc::new(move || {
+                ..Host::new(Box::new(move || {
                     let client = clients.borrow_mut().pop().expect("one client per start");
                     async move { Ok(client) }.boxed_local()
                 }))
+            });
+            let listener = OpenCodeGlobalEventListener::new(OpenCodeGlobalEventListenerOptions {
+                logger: Rc::new(PanickingLogger),
+                ..options(&host)
             });
             let starting = listener.start(None);
             first_provider
@@ -530,16 +606,14 @@ async fn a_logger_panic_after_a_reader_panic_still_retires_the_generation() {
 async fn a_reader_dropped_before_its_first_poll_releases_its_generation() {
     let (client, _provider) = stream();
     let retirements = Rc::new(Cell::new(0));
-    let listener = OpenCodeGlobalEventListener::new(OpenCodeGlobalEventListenerOptions {
-        retire_instance: Rc::new({
+    let host = Rc::new(Host {
+        retire_instance: Box::new({
             let retirements = retirements.clone();
-            move |_, _| {
-                retirements.set(retirements.get() + 1);
-                async {}.boxed_local()
-            }
+            move |_, _| retirements.set(retirements.get() + 1)
         }),
-        ..options(get_client(client))
+        ..Host::new(get_client(client))
     });
+    let listener = OpenCodeGlobalEventListener::new(options(&host));
     let local = LocalSet::new();
     let ready = {
         let _entered = local.enter();

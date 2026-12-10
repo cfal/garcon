@@ -2,9 +2,10 @@
 
 use std::{
     cell::{Cell, RefCell},
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
+use async_trait::async_trait;
 use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
@@ -31,16 +32,24 @@ use crate::logging::log_fields;
 const DEFAULT_CACHE_TTL_MS: f64 = 5.0 * 60_000.0;
 const DEFAULT_DISCOVERY_TIMEOUT_MS: f64 = 10_000.0;
 
+/// The runtime availability that model discovery consults and reports to.
+#[async_trait(?Send)]
+pub trait OpenCodeModelDiscoveryHost {
+    async fn is_available(&self) -> bool;
+    fn is_temporarily_unavailable(&self) -> bool;
+    fn instance_generation(&self) -> u64;
+    fn mark_available(&self, generation: u64);
+    fn mark_temporarily_unavailable(&self, reason: String, generation: u64) -> bool;
+}
+
 pub struct OpenCodeModelDiscoveryOptions {
     pub cache_ttl_ms: Option<f64>,
     pub discovery_timeout_ms: Option<f64>,
     pub logger: Rc<dyn AgentLogger>,
     pub endpoint: Rc<OpenCodeEndpointCoordinator>,
-    pub is_available: Rc<dyn Fn() -> LocalBoxFuture<'static, bool>>,
-    pub is_temporarily_unavailable: Rc<dyn Fn() -> bool>,
-    pub instance_generation: Rc<dyn Fn() -> u64>,
-    pub mark_available: Rc<dyn Fn(u64)>,
-    pub mark_temporarily_unavailable: Rc<dyn Fn(String, u64) -> bool>,
+    /// Held weakly because the host owns the discovery; without a host no
+    /// models are available.
+    pub host: Weak<dyn OpenCodeModelDiscoveryHost>,
     pub clock: Rc<dyn Clock>,
 }
 
@@ -80,10 +89,18 @@ impl OpenCodeModelDiscovery {
     }
 
     pub async fn get_models(self: &Rc<Self>) -> Vec<OpenCodeModelOption> {
-        if !(self.options.is_available)().await {
+        let available = match self.host() {
+            Some(host) => host.is_available().await,
+            None => false,
+        };
+        if !available {
             return Vec::new();
         }
-        if (self.options.is_temporarily_unavailable)() || self.cache_is_fresh() {
+        if self
+            .host()
+            .is_some_and(|host| host.is_temporarily_unavailable())
+            || self.cache_is_fresh()
+        {
             return self.models();
         }
         let pending = self.pending.borrow().clone();
@@ -163,6 +180,14 @@ impl OpenCodeModelDiscovery {
         resolve_variant(thinking_mode, self.declared_thinking_modes(model).await)
     }
 
+    fn host(&self) -> Option<Rc<dyn OpenCodeModelDiscoveryHost>> {
+        self.options.host.upgrade()
+    }
+
+    fn instance_generation(&self) -> Option<u64> {
+        self.host().map(|host| host.instance_generation())
+    }
+
     fn cache_is_fresh(&self) -> bool {
         self.cache.borrow().as_ref().is_some_and(|cache| {
             self.options.clock.now_ms() as f64 - cache.fetched_at
@@ -177,27 +202,35 @@ impl OpenCodeModelDiscovery {
             .endpoint
             .with_client_lease(
                 |client| {
-                    generation.set(Some((self.options.instance_generation)()));
+                    generation.set(self.instance_generation());
                     self.discover(client)
                 },
                 None,
             )
             .await;
-        let generation = generation
-            .get()
-            .unwrap_or_else(|| (self.options.instance_generation)());
+        // The generation the lease ran against, or the current one when no
+        // lease was granted; absent only once the host is gone.
+        let generation = generation.get().or_else(|| self.instance_generation());
         match result {
             Ok(models) => {
                 self.cache.replace(Some(OpenCodeModelCache {
                     models: models.clone(),
                     fetched_at: self.options.clock.now_ms() as f64,
                 }));
-                (self.options.mark_available)(generation);
+                if let Some((host, generation)) = self.host().zip(generation) {
+                    host.mark_available(generation);
+                }
                 models
             }
             Err(failure) => {
                 let reason = failure.to_string();
-                if (self.options.mark_temporarily_unavailable)(reason.clone(), generation) {
+                if self
+                    .host()
+                    .zip(generation)
+                    .is_some_and(|(host, generation)| {
+                        host.mark_temporarily_unavailable(reason.clone(), generation)
+                    })
+                {
                     self.options.logger.warn(
                         "OpenCode model discovery is unavailable",
                         Some(&log_fields([("reason", json!(reason))])),

@@ -6,6 +6,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
+use async_trait::async_trait;
 use futures::{
     FutureExt, StreamExt,
     future::{LocalBoxFuture, Shared, pending},
@@ -26,6 +27,7 @@ use tokio::{
 };
 
 use super::{
+    opencode::closed,
     request_control::{OpenCodeTimeoutError, deadline_delay},
     sdk_client::OpenCodeClient,
     sse_events::{OpenCodeSseFrameTooLarge, SseEvent, stream_global_events},
@@ -39,11 +41,6 @@ type EventMatcher = Rc<dyn Fn(&SseEvent) -> bool>;
 type WaitForEvent = Rc<
     dyn Fn(EventMatcher, Option<AbortSignal>) -> LocalBoxFuture<'static, ExecutorResult<SseEvent>>,
 >;
-type GetClient = Rc<dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<Rc<dyn OpenCodeClient>>>>;
-type ConfirmEventDelivery =
-    Rc<dyn Fn(ConfirmEventDeliveryInput) -> LocalBoxFuture<'static, ExecutorResult<()>>>;
-type HandleEvent = Rc<dyn Fn(Rc<dyn OpenCodeClient>, SseEvent) -> ExecutorResult<()>>;
-type RetireInstance = Rc<dyn Fn(SharedError, Option<u64>) -> LocalBoxFuture<'static, ()>>;
 
 pub struct ConfirmEventDeliveryInput {
     pub client: Rc<dyn OpenCodeClient>,
@@ -52,24 +49,44 @@ pub struct ConfirmEventDeliveryInput {
     pub wait_for_event: WaitForEvent,
 }
 
+/// The runtime that owns the listener: it supplies the client, receives the
+/// stream's events, and decides what a failed stream means for its instance.
+#[async_trait(?Send)]
+pub trait OpenCodeGlobalEventListenerHost {
+    /// Returns the current instance's client, starting the instance if needed.
+    async fn client(self: Rc<Self>) -> ExecutorResult<Rc<dyn OpenCodeClient>>;
+    fn is_shutting_down(&self) -> bool;
+    fn is_temporarily_unavailable(&self) -> bool;
+    fn unavailable_retry_after_ms(&self) -> f64;
+    fn instance_generation(&self) -> u64;
+    fn mark_temporarily_unavailable(&self, reason: String, generation: Option<u64>) -> bool;
+    fn fail_running_turns(&self, failure: SharedError);
+    fn close_unavailable_instance_if_idle(&self) -> bool;
+    /// Starts confirming delivery before it returns, so a waiter it registers
+    /// sees the next event the stream reads.
+    fn confirm_event_delivery(
+        self: Rc<Self>,
+        input: ConfirmEventDeliveryInput,
+    ) -> LocalBoxFuture<'static, ExecutorResult<()>>;
+    fn handle_event(&self, client: Rc<dyn OpenCodeClient>, event: SseEvent) -> ExecutorResult<()>;
+    /// Retires the instance whose reader cannot continue, failing its running turns;
+    /// the next demand starts a replacement. The retirement is queued before
+    /// this returns.
+    fn retire_instance(
+        self: Rc<Self>,
+        failure: SharedError,
+        generation: Option<u64>,
+    ) -> LocalBoxFuture<'static, ()>;
+}
+
 pub struct OpenCodeGlobalEventListenerOptions {
     pub request_timeout_ms: f64,
     pub heartbeat_timeout_ms: f64,
     pub retry_delay_ms: f64,
     pub logger: Rc<dyn AgentLogger>,
-    pub get_client: GetClient,
-    pub is_shutting_down: Rc<dyn Fn() -> bool>,
-    pub is_temporarily_unavailable: Rc<dyn Fn() -> bool>,
-    pub unavailable_retry_after_ms: Rc<dyn Fn() -> f64>,
-    pub instance_generation: Option<Rc<dyn Fn() -> u64>>,
-    pub mark_temporarily_unavailable: Rc<dyn Fn(String, Option<u64>) -> bool>,
-    pub fail_running_turns: Rc<dyn Fn(SharedError)>,
-    pub close_unavailable_instance_if_idle: Rc<dyn Fn() -> bool>,
-    pub confirm_event_delivery: ConfirmEventDelivery,
-    pub handle_event: HandleEvent,
-    /// Retires the instance whose reader cannot continue, failing its running turns;
-    /// the next demand starts a replacement.
-    pub retire_instance: RetireInstance,
+    /// Held weakly because the host owns the listener; the reader upgrades it
+    /// per call and never keeps the host alive while it waits for events.
+    pub host: Weak<dyn OpenCodeGlobalEventListenerHost>,
 }
 
 struct EventWaiter {
@@ -318,12 +335,7 @@ impl OpenCodeGlobalEventListener {
         let reader = ReaderGuard {
             listener: self.clone(),
             attempt: attempt.clone(),
-            instance_generation: Cell::new(
-                self.options
-                    .instance_generation
-                    .as_ref()
-                    .map(|capture| capture()),
-            ),
+            instance_generation: Cell::new(self.instance_generation()),
             failure: RefCell::default(),
             armed: Cell::new(true),
         };
@@ -411,19 +423,14 @@ impl OpenCodeGlobalEventListener {
             return Ok(());
         }
         test_fault::maybe_panic("opencode.global_events.connect");
-        let client = (self.options.get_client)().await?;
+        let client = self.host().ok_or_else(closed)?.client().await?;
         if !self.is_current(attempt.generation) {
             return Err(error(
                 "Error",
                 "OpenCode event listener was superseded during startup",
             ));
         }
-        instance_generation.set(
-            self.options
-                .instance_generation
-                .as_ref()
-                .map(|capture| capture()),
-        );
+        instance_generation.set(self.instance_generation());
         let mut confirmation_started = false;
         let mut events = stream_global_events(client.as_ref(), &attempt.signal, {
             let listener = self.clone();
@@ -447,7 +454,8 @@ impl OpenCodeGlobalEventListener {
             let dispatched = contain_sync("opencode.global_events.dispatch", || {
                 test_fault::maybe_panic("opencode.global_events.dispatch");
                 self.resolve_event_waiters(attempt.generation, &event);
-                (self.options.handle_event)(client.clone(), event)
+                self.host()
+                    .map_or(Ok(()), |host| host.handle_event(client.clone(), event))
             });
             match dispatched {
                 Ok(handled) => handled?,
@@ -476,12 +484,16 @@ impl OpenCodeGlobalEventListener {
                 listener.wait_for_generation(generation, matches, signal)
             })
         };
-        let confirmation = (self.options.confirm_event_delivery)(ConfirmEventDeliveryInput {
+        let input = ConfirmEventDeliveryInput {
             client,
             directory,
             signal: attempt.signal.clone(),
             wait_for_event,
-        });
+        };
+        let confirmation = match self.host() {
+            Some(host) => host.confirm_event_delivery(input),
+            None => async { Err(closed()) }.boxed_local(),
+        };
         let listener = self.clone();
         spawn_local(async move {
             match confirmation.await {
@@ -510,7 +522,9 @@ impl OpenCodeGlobalEventListener {
                 let Some(listener) = listener.upgrade() else {
                     return;
                 };
-                if listener.is_current(generation) && !(listener.options.is_shutting_down)() {
+                if listener.is_current(generation)
+                    && !listener.host().is_some_and(|host| host.is_shutting_down())
+                {
                     signal.abort(SharedError::from_diagnostic(OpenCodeTimeoutError::new(
                         "OpenCode event stream heartbeat",
                         timeout_ms,
@@ -534,7 +548,9 @@ impl OpenCodeGlobalEventListener {
         }
         if !attempt.ready_observed.get() || error_of::<OpenCodeTimeoutError>(&failure).is_some() {
             let reason = failure.to_string();
-            if (self.options.mark_temporarily_unavailable)(reason.clone(), instance_generation) {
+            if self.host().is_some_and(|host| {
+                host.mark_temporarily_unavailable(reason.clone(), instance_generation)
+            }) {
                 self.options.logger.warn(
                     "OpenCode event stream marked the runtime unavailable",
                     Some(&log_fields([("reason", json!(reason))])),
@@ -544,19 +560,20 @@ impl OpenCodeGlobalEventListener {
         if !self.is_current(attempt.generation) {
             return;
         }
-        (self.options.fail_running_turns)(failure.clone());
-        if (self.options.is_temporarily_unavailable)()
-            && (self.options.close_unavailable_instance_if_idle)()
-        {
-            return;
-        }
-        let delay_ms = if (self.options.is_temporarily_unavailable)() {
-            self.options
-                .retry_delay_ms
-                .max((self.options.unavailable_retry_after_ms)().min(30_000.0))
-        } else {
-            self.options.retry_delay_ms
+        let unavailable_retry_after_ms = match self.host() {
+            Some(host) => {
+                host.fail_running_turns(failure.clone());
+                if host.is_temporarily_unavailable() && host.close_unavailable_instance_if_idle() {
+                    return;
+                }
+                host.is_temporarily_unavailable()
+                    .then(|| host.unavailable_retry_after_ms())
+            }
+            None => None,
         };
+        let delay_ms = unavailable_retry_after_ms.map_or(self.options.retry_delay_ms, |after_ms| {
+            self.options.retry_delay_ms.max(after_ms.min(30_000.0))
+        });
         self.options.logger.error(
             "OpenCode SSE listener failed and will reconnect",
             Some(&log_fields([
@@ -612,13 +629,23 @@ impl OpenCodeGlobalEventListener {
             }
             // The reader's state may be torn, so the owner closes this generation
             // instead of reconnecting the stream to the same instance.
-            let retire = (self.options.retire_instance)(failure, instance_generation);
-            // Outside a LocalSet the spawn fails, and the listener still closes.
-            let _ = contain_sync("opencode.global_events.retire_spawn", || {
-                spawn_local(retire);
-            });
+            if let Some(host) = self.host() {
+                let retire = host.retire_instance(failure, instance_generation);
+                // Outside a LocalSet the spawn fails, and the listener still closes.
+                let _ = contain_sync("opencode.global_events.retire_spawn", || {
+                    spawn_local(retire);
+                });
+            }
             self.close();
         });
+    }
+
+    fn host(&self) -> Option<Rc<dyn OpenCodeGlobalEventListenerHost>> {
+        self.options.host.upgrade()
+    }
+
+    fn instance_generation(&self) -> Option<u64> {
+        self.host().map(|host| host.instance_generation())
     }
 
     fn is_current(&self, generation: u64) -> bool {

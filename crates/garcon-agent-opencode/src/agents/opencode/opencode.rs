@@ -65,6 +65,7 @@ use crate::errors::{ContainedPanic, error, error_of, shared_error};
 use crate::logging::{log_contained, log_fields};
 
 mod events;
+mod hosts;
 mod sessions;
 mod single_query;
 #[cfg(test)]
@@ -123,7 +124,7 @@ fn weak_read<T: Default + 'static>(
     Rc::new(move || weak.upgrade().as_deref().map_or_else(T::default, &read))
 }
 
-fn closed() -> Box<dyn Error> {
+pub(super) fn closed() -> Box<dyn Error> {
     error("Error", "OpenCode runtime is shutting down")
 }
 
@@ -190,14 +191,6 @@ impl OpenCodeRuntime {
                 let weak = weak.clone();
                 move |id: &str| weak.upgrade()?.session(id)
             });
-            let mark_unavailable = Rc::new({
-                let weak = weak.clone();
-                move |reason, generation| {
-                    weak.upgrade().is_some_and(|runtime| {
-                        runtime.mark_temporarily_unavailable(reason, generation)
-                    })
-                }
-            });
             let decisions = OpenCodeDecisionController::new(OpenCodeDecisionControllerOptions {
                 logger: logger.clone(),
                 publish: Rc::new({
@@ -224,7 +217,7 @@ impl OpenCodeRuntime {
             });
             let steering = OpenCodeSteeringController::new(OpenCodeSteeringOptions {
                 request_timeout_ms: normalized.request_timeout_ms,
-                get_client: get_client.clone(),
+                get_client,
                 get_session: session,
                 run_scoped_request: request,
                 release_deferred_terminal: Rc::new({
@@ -257,112 +250,23 @@ impl OpenCodeRuntime {
                 discovery_timeout_ms: Some(normalized.model_discovery_timeout_ms),
                 logger: logger.clone(),
                 endpoint: endpoint.clone(),
+                host: weak.clone(),
                 clock: normalized.clock.clone(),
-                is_available: Rc::new({
-                    let weak = weak.clone();
-                    move || {
-                        let runtime = weak.upgrade();
-                        async move {
-                            match runtime {
-                                Some(runtime) => runtime.is_available().await,
-                                None => false,
-                            }
-                        }
-                        .boxed_local()
-                    }
-                }),
-                is_temporarily_unavailable: weak_read(weak, Self::is_temporarily_unavailable),
-                instance_generation: weak_read(weak, |runtime| runtime.generation.get()),
-                mark_available: Rc::new({
-                    let weak = weak.clone();
-                    move |generation| {
-                        if let Some(runtime) = weak.upgrade() {
-                            runtime.mark_available(Some(generation));
-                        }
-                    }
-                }),
-                mark_temporarily_unavailable: Rc::new({
-                    let mark = mark_unavailable.clone();
-                    move |reason, generation| mark(reason, Some(generation))
-                }),
             });
             let idle = OpenCodeIdleLifecycle::new(OpenCodeIdleLifecycleOptions {
                 logger: logger.clone(),
+                host: weak.clone(),
                 endpoint: endpoint.clone(),
                 clock: normalized.clock.clone(),
-                sessions: weak_read(weak, Self::session_snapshot),
-                purge_session: Rc::new({
-                    let weak = weak.clone();
-                    move |id| {
-                        if let Some(runtime) = weak.upgrade() {
-                            runtime.sessions.borrow_mut().shift_remove(&id);
-                        }
-                    }
-                }),
-                has_instance: weak_read(weak, |runtime| runtime.instance.borrow().is_some()),
-                has_startup: weak_read(weak, |runtime| runtime.startup.borrow().is_some()),
-                routes_idle: weak_read(weak, |runtime| runtime.routes.idle()),
-                decisions_idle: weak_read(weak, |runtime| runtime.decisions.idle()),
-                has_pending_turn_waiters: weak_read(weak, |runtime| {
-                    !runtime.turn_waiters.borrow().is_empty()
-                }),
-                is_shutting_down: weak_read(weak, |runtime| runtime.shutting_down.get()),
-                invalidate_models: weak_read(weak, |runtime| runtime.models.invalidate()),
-                close_instance: weak_read(weak, Self::close_instance),
                 retirement_delay_ms: options.idle_retirement_delay_ms,
                 retirement_check_interval_ms: options.idle_retirement_check_interval_ms,
             });
-            let requires_executable = normalized.requires_executable;
             let listener = OpenCodeGlobalEventListener::new(OpenCodeGlobalEventListenerOptions {
                 request_timeout_ms: normalized.request_timeout_ms,
                 heartbeat_timeout_ms: normalized.sse_heartbeat_timeout_ms,
                 retry_delay_ms: normalized.sse_retry_delay_ms,
                 logger: logger.clone(),
-                get_client,
-                is_shutting_down: weak_read(weak, |runtime| runtime.shutting_down.get()),
-                is_temporarily_unavailable: weak_read(weak, Self::is_temporarily_unavailable),
-                unavailable_retry_after_ms: weak_read(weak, Self::unavailable_remaining_ms),
-                instance_generation: Some(weak_read(weak, |runtime| runtime.generation.get())),
-                mark_temporarily_unavailable: mark_unavailable,
-                fail_running_turns: Rc::new({
-                    let weak = weak.clone();
-                    move |failure| {
-                        if let Some(runtime) = weak.upgrade() {
-                            runtime.fail_running_turns_for_stream_error(failure);
-                        }
-                    }
-                }),
-                close_unavailable_instance_if_idle: weak_read(weak, |runtime| {
-                    runtime.idle.close_instance_if_idle()
-                }),
-                confirm_event_delivery: Rc::new({
-                    let weak = weak.clone();
-                    move |input| {
-                        if !requires_executable {
-                            return async { Ok(()) }.boxed_local();
-                        }
-                        weak.upgrade().map_or_else(
-                            || async { Err(closed()) }.boxed_local(),
-                            |runtime| runtime.confirm_event_delivery(input),
-                        )
-                    }
-                }),
-                handle_event: Rc::new({
-                    let weak = weak.clone();
-                    move |client, event| {
-                        weak.upgrade()
-                            .map_or(Ok(()), |runtime| runtime.handle_global_event(client, event))
-                    }
-                }),
-                retire_instance: Rc::new({
-                    let weak = weak.clone();
-                    move |failure, generation| {
-                        weak.upgrade().map_or_else(
-                            || async {}.boxed_local(),
-                            |runtime| runtime.retire_after_reader_failure(failure, generation),
-                        )
-                    }
-                }),
+                host: weak.clone(),
             });
             Self {
                 new_id,

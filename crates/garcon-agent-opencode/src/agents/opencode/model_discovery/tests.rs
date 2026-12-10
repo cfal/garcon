@@ -62,11 +62,37 @@ impl AgentLogger for Logger {
     fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
 }
 
+/// An installed runtime at generation 17 whose cooldown is the recorded
+/// unavailability reports.
+#[derive(Default)]
+struct Host {
+    cooldown: RefCell<Vec<(String, u64)>>,
+}
+
+#[async_trait(?Send)]
+impl OpenCodeModelDiscoveryHost for Host {
+    async fn is_available(&self) -> bool {
+        true
+    }
+    fn is_temporarily_unavailable(&self) -> bool {
+        !self.cooldown.borrow().is_empty()
+    }
+    fn instance_generation(&self) -> u64 {
+        17
+    }
+    fn mark_available(&self, _: u64) {}
+    fn mark_temporarily_unavailable(&self, reason: String, generation: u64) -> bool {
+        self.cooldown.borrow_mut().push((reason, generation));
+        true
+    }
+}
+
 struct Fixture {
     discovery: Rc<OpenCodeModelDiscovery>,
     client: Rc<CatalogClient>,
     clock: Rc<ManualClock>,
-    cooldown: Rc<RefCell<Vec<(String, u64)>>>,
+    /// The discovery holds its host weakly, so a test keeps this binding alive.
+    host: Rc<Host>,
 }
 
 fn fixture(configured: bool, replies: impl IntoIterator<Item = Option<Value>>) -> Fixture {
@@ -91,33 +117,20 @@ fn fixture(configured: bool, replies: impl IntoIterator<Item = Option<Value>>) -
         on_activity: Rc::new(|| {}),
     });
     let clock = Rc::new(ManualClock::new(500));
-    let cooldown = Rc::new(RefCell::new(Vec::new()));
+    let host = Rc::new(Host::default());
     let discovery = OpenCodeModelDiscovery::new(OpenCodeModelDiscoveryOptions {
         cache_ttl_ms: Some(20.0),
         discovery_timeout_ms: Some(10.0),
         logger: Rc::new(Logger),
         endpoint,
-        is_available: Rc::new(|| Box::pin(std::future::ready(true))),
-        is_temporarily_unavailable: Rc::new({
-            let cooldown = cooldown.clone();
-            move || !cooldown.borrow().is_empty()
-        }),
-        instance_generation: Rc::new(|| 17),
-        mark_available: Rc::new(|_| {}),
-        mark_temporarily_unavailable: Rc::new({
-            let cooldown = cooldown.clone();
-            move |reason, generation| {
-                cooldown.borrow_mut().push((reason, generation));
-                true
-            }
-        }),
+        host: Rc::downgrade(&host) as Weak<dyn OpenCodeModelDiscoveryHost>,
         clock: clock.clone(),
     });
     Fixture {
         discovery,
         client,
         clock,
-        cooldown,
+        host,
     }
 }
 
@@ -132,13 +145,13 @@ async fn deduplicates_hanging_model_discovery_and_suppresses_retries_during_cool
             let Fixture {
                 discovery,
                 client,
-                cooldown,
+                host,
                 ..
             } = fixture(true, [None]);
             let (one, two) = futures::join!(discovery.get_models(), discovery.get_models());
             assert!(one.is_empty() && two.is_empty());
             assert_eq!(
-                *cooldown.borrow(),
+                *host.cooldown.borrow(),
                 [(
                     "OpenCode model discovery timed out after 10ms".to_owned(),
                     17
@@ -161,16 +174,16 @@ async fn returns_cached_models_when_a_stale_refresh_times_out() {
                 discovery,
                 client,
                 clock,
-                cooldown,
+                host,
             } = fixture(true, [Some(catalog()), None, Some(catalog())]);
             let expected = discovery.get_models().await;
             assert_eq!(expected[0].value, "fixture/a");
             clock.advance(21);
             assert_eq!(discovery.get_models().await, expected);
-            assert!(!cooldown.borrow().is_empty());
+            assert!(!host.cooldown.borrow().is_empty());
             assert_eq!(discovery.get_models().await, expected);
             assert_eq!(client.requests.borrow().len(), 2);
-            cooldown.borrow_mut().clear();
+            host.cooldown.borrow_mut().clear();
             assert_eq!(discovery.get_models().await, expected);
             assert_eq!(client.requests.borrow().len(), 3);
         })
@@ -182,7 +195,10 @@ async fn downgrades_effort_against_a_cold_catalog_by_discovering_once_per_turn()
     LocalSet::new()
         .run_until(async {
             let Fixture {
-                discovery, client, ..
+                discovery,
+                client,
+                host: _host,
+                ..
             } = fixture(true, [Some(catalog())]);
             assert_eq!(
                 discovery
@@ -210,7 +226,7 @@ async fn downgrades_effort_against_a_cold_catalog_by_discovering_once_per_turn()
 async fn falls_back_to_provider_list_when_the_sdk_has_no_config_providers_method() {
     LocalSet::new().run_until(async {
         let payload = json!({"all":[{"id":"fixture","models":{"a":{}}},{"id":"disabled","models":{"b":{}}}],"connected":["fixture"]});
-        let Fixture { discovery, client, .. } = fixture(false, [Some(payload)]);
+        let Fixture { discovery, client, host: _host, .. } = fixture(false, [Some(payload)]);
         let models = discovery.get_models().await;
         assert_eq!(models.iter().map(|model| model.value.as_str()).collect::<Vec<_>>(), ["fixture/a"]);
         assert_eq!(*client.requests.borrow(), [OpenCodeRequest::ProviderList]);
