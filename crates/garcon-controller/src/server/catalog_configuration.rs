@@ -68,7 +68,7 @@ impl CatalogConfiguration {
                 }
             }),
             inspect_project: Rc::new({
-                let manager = chats.execution.runtime.manager.clone();
+                let manager = chats.executors().clone();
                 move |path, executor| {
                     let manager = manager.clone();
                     Box::pin(async move {
@@ -97,14 +97,12 @@ impl CatalogConfiguration {
                 }
             }),
         });
-        let inspect = Rc::new(CatalogProjectInspector(
-            chats.execution.runtime.manager.clone(),
-        ));
+        let inspect = Rc::new(CatalogProjectInspector(chats.executors().clone()));
         let preambles = Rc::new(PreambleService {
             store: self.stores.preambles.clone(),
             inspect_project: inspect.clone(),
             short_names: self.short_names.clone(),
-            retain: chats.execution.runtime.retain_executor_references.clone(),
+            retain: chats.retain_executor_references().clone(),
             clock,
             new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
             on_invalidated: Rc::new({
@@ -127,8 +125,8 @@ impl CatalogConfiguration {
         Ok(compose_routes([
             &create_commands_routes(
                 chats.registry(),
-                chats.execution.runtime.manager.clone(),
-                chats.execution.runtime.registry.clone(),
+                chats.executors().clone(),
+                chats.agent_registry().clone(),
             ),
             &create_snippet_routes(&self.stores.snippets),
             &create_snippet_mutation_routes(&snippets),
