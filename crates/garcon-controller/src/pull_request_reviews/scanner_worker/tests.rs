@@ -752,7 +752,7 @@ async fn a_panicked_tick_keeps_the_timer_dispatching_due_scans() {
         let clock = Rc::new(FaultClock(fixture.clock.clone(), Cell::new(0)));
         let scanning = scanner_with_clock(&fixture, read, clock.clone());
         scanning.start();
-        until(|| reads.get() == 1 && scanning.state.borrow().scanning.is_empty()).await;
+        until(|| reads.get() == 1 && scanning.is_idle_for_test()).await;
         assert_eq!(reads.get(), 1);
 
         fixture.clock.advance(SCAN_INTERVAL_MS);
@@ -760,7 +760,7 @@ async fn a_panicked_tick_keeps_the_timer_dispatching_due_scans() {
             let calls = clock.1.get();
             let _fault = test_fault::arm_once(FAULT);
             advance_time(TICK).await;
-            until(|| clock.1.get() > calls && !scanning.dispatching.get()).await;
+            until(|| clock.1.get() > calls && scanning.is_idle_for_test()).await;
         }
         assert_eq!(reads.get(), 1);
         advance_time(TICK).await;
