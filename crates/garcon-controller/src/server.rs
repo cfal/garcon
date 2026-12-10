@@ -551,7 +551,7 @@ async fn bind_controller(
         })
         .await?,
     );
-    resources.ledger_migration = Some(start_ledger_migration(chats, &config));
+    resources.ledger_migration = Some(start_ledger_migration(chats, config));
     if let Some(local) = &mut resources.local_executor {
         local
             .launch(&chats.execution.runtime.manager, lease)

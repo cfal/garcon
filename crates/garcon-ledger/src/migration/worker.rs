@@ -62,8 +62,8 @@ impl MigrationWorker {
         Ok(Self { jobs, thread })
     }
 
-    pub(crate) fn submit(&self, job: Job) -> Result<(), Job> {
-        self.jobs.send(job).map_err(|error| error.0)
+    pub(crate) fn submit(&self, job: Job) -> bool {
+        self.jobs.send(job).is_ok()
     }
 
     pub(crate) async fn join(self) {

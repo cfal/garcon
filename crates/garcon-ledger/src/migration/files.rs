@@ -212,7 +212,12 @@ pub fn available_bytes(path: &Path) -> io::Result<u64> {
     }
     // SAFETY: `statvfs` returned success, so it initialized every field of `stats`.
     let stats = unsafe { stats.assume_init() };
-    Ok(u64::from(stats.f_bavail).saturating_mul(u64::from(stats.f_frsize)))
+    Ok(widen(stats.f_bavail).saturating_mul(widen(stats.f_frsize)))
+}
+
+#[cfg(unix)]
+fn widen<T: Into<u64>>(value: T) -> u64 {
+    value.into()
 }
 
 #[cfg(windows)]

@@ -885,7 +885,7 @@ impl LedgerMigration {
             let submitted = state
                 .worker
                 .as_ref()
-                .is_some_and(|worker| worker.submit(job).is_ok());
+                .is_some_and(|worker| worker.submit(job));
             if !submitted {
                 drop(state.worker.take());
                 return Err(MigrationFailure::from_panic(

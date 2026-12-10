@@ -609,7 +609,7 @@ async fn clear_on_a_legacy_chat_waits_for_its_cutover_and_matches_a_native_clear
             ] {
                 let native_root = tempfile::tempdir().unwrap();
                 let native = fixture(native_root.path()).await;
-                let native_request = request(&native.store, target.clone()).await;
+                let native_request = request(&native.store, target).await;
                 native
                     .clear
                     .clear(native_request, CancellationToken::new())
