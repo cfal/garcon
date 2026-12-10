@@ -6,7 +6,7 @@
 {"id":"isApiProviderId#5","fn":"isApiProviderId","args":["a-"],"result":true,"origin":"rust/garcon-contract/tests/inputs/common/api-providers.jsonl:6"}
 {"id":"isApiProviderId#6","fn":"isApiProviderId","args":["a_"],"result":true,"origin":"rust/garcon-contract/tests/inputs/common/api-providers.jsonl:7"}
 {"id":"isApiProviderId#7","fn":"isApiProviderId","args":["abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],"result":true,"origin":"rust/garcon-contract/tests/inputs/common/api-providers.jsonl:8"}
-{"id":"isApiProviderId#8","fn":"isApiProviderId","args":["abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],"result":false,"origin":"rust/garcon-contract/tests/inputs/common/api-providers.jsonl:9"}
+{"id":"isApiProviderId#8","fn":"isApiProviderId","args":[{"$":"repeat","value":["a",["b",64]]}],"result":false,"origin":"rust/garcon-contract/tests/inputs/common/api-providers.jsonl:9"}
 {"id":"isApiProviderId#9","fn":"isApiProviderId","args":["a"],"result":false,"origin":"rust/garcon-contract/tests/inputs/common/api-providers.jsonl:10"}
 {"id":"isApiProviderId#10","fn":"isApiProviderId","args":[""],"result":false,"origin":"rust/garcon-contract/tests/inputs/common/api-providers.jsonl:11"}
 {"id":"isApiProviderId#11","fn":"isApiProviderId","args":["A"],"result":false,"origin":"rust/garcon-contract/tests/inputs/common/api-providers.jsonl:12"}
