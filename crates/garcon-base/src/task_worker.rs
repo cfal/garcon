@@ -287,7 +287,13 @@ impl<T, I, O> Drop for TaskWorker<T, I, O> {
         self.closed.cancel();
         self.thread.get_mut().take();
         if let Some(join) = self.join.get_mut().take() {
-            join_thread(&join);
+            // A handler may ignore cancellation. Its thread holds no workspace
+            // handle, so the loop leaves the join to the blocking pool;
+            // `close_and_join` remains the orderly path.
+            match tokio::runtime::Handle::try_current() {
+                Ok(runtime) => drop(runtime.spawn_blocking(move || join_thread(&join))),
+                Err(_) => join_thread(&join),
+            }
         }
     }
 }

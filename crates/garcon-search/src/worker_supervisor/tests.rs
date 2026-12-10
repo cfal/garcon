@@ -330,3 +330,40 @@ async fn cooperative_stop_timeout_retires_and_joins_the_worker() {
     assert!(worker.0.retired.is_cancelled());
     assert!(worker.0.thread.borrow().is_none());
 }
+
+#[tokio::test]
+async fn dropping_the_worker_on_the_loop_joins_its_connection_before_returning() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let closed = Arc::new(AtomicBool::new(false));
+    let (opened, ready) = oneshot::channel();
+    let worker = SearchWorker::<(), ()>::spawn("held-search-worker", 0, "timeout", {
+        let closed = closed.clone();
+        move |mut commands, _| {
+            let db = rusqlite::Connection::open_in_memory().unwrap();
+            opened.send(()).unwrap();
+            assert!(commands.blocking_recv().is_none());
+            // A detached join would return before this close.
+            std::thread::sleep(Duration::from_millis(100));
+            db.close().unwrap();
+            closed.store(true, Ordering::Release);
+        }
+    })
+    .unwrap();
+    tokio::time::timeout(DEADLINE, ready)
+        .await
+        .unwrap()
+        .unwrap();
+
+    tokio::task::LocalSet::new()
+        .run_until(async move { drop(worker) })
+        .await;
+
+    assert!(
+        closed.load(Ordering::Acquire),
+        "an abandoned worker must close its database before its owner's lease can drop"
+    );
+}

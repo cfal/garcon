@@ -520,3 +520,81 @@ async fn held_open_transfers_to_retirement_and_never_serves_cancelled_or_late_wa
     })
     .await;
 }
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn releasing_the_last_pin_on_the_loop_leaves_idle_eviction_off_the_loop() {
+    const CHILD: &str = "GARCON_TEST_MANAGED_PIN_RELEASE_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args(["--exact", "store::residency::tests::releasing_the_last_pin_on_the_loop_leaves_idle_eviction_off_the_loop"])
+            .env(CHILD, "1");
+        garcon_cases::child_test::run_passing_child_test(child).await;
+        return;
+    }
+    let recorder = crate::storage_gate::Recorder::shared();
+    managed(async |_, store| {
+        let _controller_loop = recorder.mark_controller_loop();
+        let before = recorder.loop_io();
+        let trim = tokio::task::spawn_local({
+            let store = store.clone();
+            async move { store.trim_idle_writers().await }
+        });
+        let idle = store.register_chat_key("idle").unwrap();
+        let other = store.register_chat_key("other").unwrap();
+        let serving = store.register_chat_key("serving").unwrap();
+        let idle_pin = store.ensure_open_pinned(&idle).await.unwrap();
+        drop(store.ensure_open_pinned(&other).await.unwrap());
+        let serving_pin = store.ensure_open_pinned(&serving).await.unwrap();
+        let mut hold = store.hold_next_physical_close_for_test("idle").unwrap();
+
+        // A second idle writer puts the cache of one over its size.
+        drop(idle_pin);
+        tokio::time::timeout(std::time::Duration::from_secs(5), hold.entered())
+            .await
+            .expect("releasing the pin must evict the idle writer")
+            .unwrap();
+        // The eviction's close is held in SQLite while the loop keeps committing.
+        let view = store
+            .initialize_current_view(
+                "serving",
+                InitializeViewInput {
+                    view_id: None,
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            store.current_view_for_pin(&serving, &serving_pin).unwrap(),
+            Some(view)
+        );
+        hold.release();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::task::yield_now().await;
+            while !store.lifecycle_tasks().is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("the idle writer's close did not settle");
+
+        let receipts = recorder.take_io();
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0].kind, crate::storage_gate::IoKind::PhysicalClose);
+        assert!(receipts[0].success);
+        assert!(!receipts[0].entered_on_loop);
+        assert_eq!(store.installed_writers_for_test(), ["other", "serving"]);
+        let counts = recorder.loop_io();
+        assert_eq!(counts.closes_on_loop, before.closes_on_loop);
+        assert_eq!(
+            counts.lifecycle_sqlite_on_loop,
+            before.lifecycle_sqlite_on_loop
+        );
+        assert_eq!(counts.handle_drops_on_loop, before.handle_drops_on_loop);
+        trim.abort();
+        drop(serving_pin);
+    })
+    .await;
+}
