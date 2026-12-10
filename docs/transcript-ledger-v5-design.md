@@ -1301,6 +1301,51 @@ read folds with its original SQL: paged scans, the `INDEXED BY` session
 lookup, and the paged backward `last_run_outcome` scan on the read-only
 activity worker. It is never appended to.
 
+#### 4.2.2 Legacy migration
+
+`LedgerMigration` (`crates/garcon-ledger/src/migration.rs`) is the installed
+`LegacyLedgerUpgrade`. It rewrites each legacy chat as `ledger-v4.sqlite` and
+removes `ledger.sqlite` only after a verified, durable replacement exists. It
+is the one writer of a legacy file besides the index upgrade: under the
+chat's `Migrate` checkout it runs that same index upgrade and a
+`wal_checkpoint(TRUNCATE)` that must report no busy frames, so the rows it
+reads include every committed WAL frame. Rows and views are never written.
+
+1. **Prepare**, under the `Migrate` checkout, which retires the chat's passive
+   checkpoints, activity readers and cached connection: sweep stale
+   `ledger-v4.sqlite.tmp.*` files, recover the WAL, and fingerprint the legacy
+   file (identity, size, modification time, no non-empty WAL or rollback
+   journal) and its directory.
+2. **Build and verify** on the `ledger-migration` thread with no controller
+   lock: stream the current view through `LegacyLedgerReader` into an
+   exclusively created temporary file in the existing chat directory with
+   `LedgerV4BulkWriter`, copying every stored row byte for byte; write
+   `ledger_migration_receipt` (view, row count, SHA-256 over stored bytes and
+   decoded rows); checkpoint, close and fsync; then verify through new
+   connections: `integrity_check`, the receipt, contiguous ordinals, the
+   digest, and parity of the session, provider-activity, submission,
+   ticket-outcome, preamble-boundary and run-outcome lookups against the
+   version 3 SQL on the legacy file. The thread never renames or unlinks.
+3. **Cutover**, under the `Migrate` checkout again: confirm the chat still
+   exists and the directory and legacy fingerprints are unchanged, rename the
+   temporary file to `ledger-v4.sqlite`, fsync the directory, confirm the
+   promoted file, and only then remove the legacy WAL, SHM, rollback journal
+   and database and fsync the directory again. A failed removal leaves both
+   files; `ledger-v4.sqlite` is already authoritative.
+
+A startup scan, after a grace delay and off the loop, sweeps temporary files,
+queues chats holding both files for recovery and the rest largest first. A
+recovery removes `ledger.sqlite` only when `ledger-v4.sqlite` passes
+`quick_check`, has a current view and carries a receipt matching the legacy
+view, content start and row count; it removes a `ledger-v4.sqlite` that fails
+validation next to a valid legacy file, and keeps both files on any other
+disagreement. Source corruption skips that chat, a parity mismatch halts all
+migration for the process, a changed source is retried once, and low disk
+headroom pauses migration. An empty legacy file is removed only when it holds
+no view and no row after recovery and is at most 64 KiB. Migration publishes
+no rows or views, so commit consumers, including the derived search index,
+see no change.
+
 ### 4.3 Writes, durability, and paging
 
 - One producer event or core-originated row group is one SQLite

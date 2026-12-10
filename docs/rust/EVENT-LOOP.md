@@ -119,6 +119,7 @@ assumes managed residency.
 | --- | --- | --- |
 | Warm committed append or bounded read on an installed chat ledger | Inline call under a `LedgerPin` | Controller loop |
 | Cold open and probe, idle eviction, explicit close, trash deletion, `HandoffFull`, staging batches, abandoned-staging cleanup | Managed ledger lifecycle (`crates/garcon-ledger/src/blocking_store.rs`, `crates/garcon-ledger/src/store/residency.rs`) | Blocking pool, at most four ledger opens at once |
+| Legacy ledger migration build and verification | `LedgerMigration` (`crates/garcon-ledger/src/migration.rs`) | One `ledger-migration` thread, started only when a legacy ledger needs it and joined when its queue drains; its prepare and cutover file steps run on the blocking pool under the chat's `Migrate` checkout |
 | Background checkpoints | `PassiveCheckpoints` (`crates/garcon-ledger/src/store/passive_checkpoint.rs`) | Blocking pool, on a separate connection, at most two at once |
 | Idle maintenance of a ledger-v4 chat: sealing tail rows into zstd blocks, `incremental_vacuum`, and a best-effort WAL `TRUNCATE` | `maintain_if_idle` (`crates/garcon-ledger/src/store/maintenance.rs`), started by the idle-trim loop under a `Maintain` checkout | Blocking pool, on the checked-out writer, at most 8 blocks and 1,024 freed pages per step |
 | `last_run_outcome` | Read-only activity worker (`crates/garcon-ledger/src/store/activity.rs`) | Blocking pool, read-only connection, pages of 256 rows |
@@ -327,11 +328,13 @@ in this order:
 3. Drain and seal each store owner, wait for admitted HTTP workspace writes,
    close workspace features and tickets, and wait for every persistence owner
    and flush. The ticket worker joins its thread here.
-4. Finish ledger retirement. `LedgerRetirement`, installed when the ledger
-   opens, seals ledger admissions, seals and joins the activity readers and
-   background checkpoints, checks out and physically closes every writer off the
-   loop, joins the lifecycle tasks and waits for tracked trash removals. Closure
-   that cannot be proven is `LedgerNotDrained`.
+4. Close the ledger migration, cancelling its queue and in-flight build and
+   joining its thread, then finish ledger retirement. `LedgerRetirement`,
+   installed when the ledger opens, seals ledger admissions, seals and joins
+   the activity readers and background checkpoints, checks out and physically
+   closes every writer off the loop, joins the lifecycle tasks and waits for
+   tracked trash removals. Closure that cannot be proven is
+   `LedgerNotDrained`.
 5. Release the `ControllerLease` last.
 
 On `LedgerNotDrained` the lease is not released, and the ledger and the lease
