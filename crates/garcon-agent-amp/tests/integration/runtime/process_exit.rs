@@ -386,7 +386,11 @@ async fn a_rejected_stdin_write_fails_launch_and_fences_the_child_until_exit() {
             .await
             .unwrap_err();
         assert!(
-            has_node_error_code(ErrorInput::Error(failure.as_ref()), "EPIPE"),
+            failure.to_string().starts_with("Amp spawn failed: "),
+            "{failure}"
+        );
+        assert!(
+            has_node_error_code(ErrorInput::Error(failure.source().unwrap()), "EPIPE"),
             "{failure}"
         );
         runtime.seen("term-seen").await;
@@ -413,16 +417,19 @@ async fn an_exited_child_retains_its_exit_diagnostic_when_the_launch_write_rejec
             .run_turn(runtime.request(&"x".repeat(4 * 1024 * 1024)))
             .await
             .unwrap_err();
-        let expected = "Amp process exited while receiving its prompt (code 3)";
+        let expected = "Amp spawn failed: Amp process exited while receiving its prompt (code 3)";
         assert_eq!(error.to_string(), expected);
         assert!(has_node_error_code(
-            ErrorInput::Error(error.source().unwrap()),
+            ErrorInput::Error(error.source().unwrap().source().unwrap()),
             "EPIPE"
         ));
-        assert!(runtime.events.borrow().iter().any(|event| matches!(event,
-            AgentRuntimeEvent::RunEnded {
-                outcome: ProviderRunOutcome::Failed { error: Some(error) }, ..
-            } if error.message.as_deref().is_some_and(|message| message.contains(expected)))));
+        assert!(
+            !runtime
+                .events
+                .borrow()
+                .iter()
+                .any(|event| matches!(event, AgentRuntimeEvent::RunEnded { .. }))
+        );
     })
     .await;
 }
