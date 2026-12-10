@@ -155,6 +155,7 @@ pub struct ServerConfig {
     pub ws_backpressure_limit: usize,
     pub ws_max_payload_length: usize,
     pub http_idle_timeout: Duration,
+    pub ledger_migration_delay: Duration,
     pub max_sessions: usize,
     pub auth_disabled: bool,
     pub trust_proxy_enabled: bool,
@@ -301,6 +302,7 @@ pub fn parse_server_config(
         ws_max_payload_length: environment
             .size("GARCON_WS_MAX_PAYLOAD_LENGTH", 16 * 1024 * 1024)?,
         http_idle_timeout: environment.seconds("GARCON_HTTP_IDLE_TIMEOUT_SECONDS", 2 * 60)?,
+        ledger_migration_delay: environment.seconds("GARCON_LEDGER_MIGRATION_DELAY_SECONDS", 20)?,
         max_sessions: environment.size("GARCON_MAX_SESSIONS", 50)?,
         auth_disabled: parse_auth_disabled(args, environment)?,
         trust_proxy_enabled: has_flag(args, TRUST_PROXY)

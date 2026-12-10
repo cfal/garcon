@@ -551,6 +551,7 @@ async fn bind_controller(
         })
         .await?,
     );
+    resources.ledger_migration = Some(start_ledger_migration(chats, &config));
     if let Some(local) = &mut resources.local_executor {
         local
             .launch(&chats.execution.runtime.manager, lease)
@@ -1129,6 +1130,7 @@ mod tests {
                         "workspace writes drain",
                         "features",
                         "tickets",
+                        "ledger migration",
                     ]
                 );
                 assert_eq!(local.0.get(), 1);
@@ -2497,4 +2499,26 @@ mod tests {
             })
             .await;
     }
+}
+
+fn start_ledger_migration(
+    chats: &crate::chat_surface::StartedChatSurface,
+    config: &ServerConfig,
+) -> Rc<garcon_ledger::migration::LedgerMigration> {
+    use garcon_ledger::migration::{LedgerMigration, LedgerMigrationOptions, LedgerMigrationPorts};
+    let registry = chats.registry();
+    let coordinator = chats.execution.runtime.coordinator.clone();
+    let agents = chats.execution.runtime.registry.clone();
+    LedgerMigration::start(
+        &chats.execution.start_commands.transcript_store,
+        LedgerMigrationPorts {
+            chat_exists: Rc::new(move |chat_id| registry.has_chat(chat_id)),
+            chat_busy: Rc::new(move |chat_id| coordinator.owns_execution(chat_id)),
+            has_live_turns: Rc::new(move || !agents.get_running_chat_ids_snapshot().is_empty()),
+        },
+        LedgerMigrationOptions {
+            startup_delay: config.ledger_migration_delay,
+            ..Default::default()
+        },
+    )
 }

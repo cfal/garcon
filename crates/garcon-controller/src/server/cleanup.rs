@@ -6,8 +6,7 @@ use garcon_base::{
     timer_resolution::HighResolutionTimerGuard,
 };
 use garcon_http::{cli_listener::CloseError, routes::auth::AuthRoutes, ws::ExecutorSockets};
-use garcon_interface::resources::ExecutorResult;
-use garcon_ledger::service::TranscriptLedgerService;
+use garcon_ledger::{migration::LedgerMigration, service::TranscriptLedgerService};
 use garcon_stores::{
     chat_canvas::store::CanvasStore, executors::config_store::ExecutorConfigStore,
     tickets::setup::TicketRuntimeOwner,
@@ -61,7 +60,7 @@ pub(super) struct ControllerResources {
     pub shutdown_timeout: Option<Duration>,
     pub shutdown_phases: Option<super::ShutdownPhases>,
     pub(super) ledger_retirement: Option<LedgerRetirement>,
-    pub(super) search_retirement: Option<SearchRetirement>,
+    pub(super) ledger_migration: Option<Rc<LedgerMigration>>,
     #[cfg(test)]
     pub test: super::ControllerTestHooks,
     pub(super) timer_resolution: Option<Rc<HighResolutionTimerGuard>>,
@@ -483,16 +482,10 @@ impl ControllerResources {
             tickets.close().await;
             sequence.closed("tickets");
         }
-        sequence.settle().await;
-        DrainedResources {
-            chats: chats_result,
-            local_executor: local_executor_result,
-            listener: listener_result,
-            cli: cli_result,
+        if let Some(migration) = self.ledger_migration.take() {
+            migration.close().await;
+            closed!("ledger migration");
         }
-    }
-
-    async fn retire(&mut self) -> Result<(), Box<dyn Error>> {
         if let Some(retirement) = self.ledger_retirement.take() {
             retirement.finish().await?;
         }
