@@ -214,6 +214,14 @@ fn tlv5_l07_03_audits_the_captured_publisher_in_each_native_runtime_family() {
             Shape::CallWith("Rc::new", "AcpExecution"),
         ),
         (
+            "garcon-agent-amp/src/lib.rs",
+            Shape::CallWith("Rc::new", "CliTurnExecution::new"),
+        ),
+        (
+            "garcon-agent-factory/src/lib.rs",
+            Shape::CallWith("Rc::new", "CliTurnExecution::new"),
+        ),
+        (
             "garcon-agent-direct-anthropic-compatible/src/lib.rs",
             Shape::Call("create_direct_integration"),
         ),

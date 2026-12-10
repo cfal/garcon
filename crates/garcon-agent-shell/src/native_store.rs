@@ -89,12 +89,7 @@ impl ShellNativeStore {
 
     pub fn reference(&self, session_id: &str) -> ExecutorResult<AgentNativeSessionRef> {
         if !valid_id(session_id) {
-            return Err(garcon_base::errors::NamedError {
-                name: "TypeError".to_owned(),
-                message: "Invalid shell session ID".to_owned(),
-                code: None,
-            }
-            .into());
+            return Err("Invalid shell session ID".into());
         }
         Ok(AgentNativeSessionRef {
             owner_id: self.agent_id.clone(),

@@ -9,7 +9,6 @@ use std::{
 use async_trait::async_trait;
 use futures::FutureExt;
 use garcon_base::{
-    errors::NamedError,
     listener_set::ListenerSet,
     panic_containment::{contain_sync, defer, test_fault},
 };
@@ -323,7 +322,7 @@ impl AgentProducers for AgentProducerAdapter {
     ) -> ExecutorResult<()> {
         check_options(options.as_ref())?;
         if request.chat_id.is_empty() {
-            return Err(type_error("Producer chat ID is required"));
+            return Err(invalid("Producer chat ID is required"));
         }
         self.state.bindings.bind(
             &request.binding,
@@ -940,7 +939,7 @@ impl State {
                                 decision.permission_occurrence_id() == permission_occurrence_id
                             })
                             .ok_or_else(|| {
-                                type_error("Permission response does not match its occurrence")
+                                invalid("Permission response does not match its occurrence")
                             })?;
                         if binding.detached.get() {
                             self.deny_detached_permission(capability);
@@ -1083,13 +1082,8 @@ fn warn<const N: usize>(logger: &dyn AgentLogger, message: &str, fields: [(&str,
     logger.warn(message, Some(&fields));
 }
 
-fn type_error(message: &str) -> Box<dyn Error> {
-    NamedError {
-        name: "TypeError".to_owned(),
-        message: message.to_owned(),
-        code: None,
-    }
-    .into()
+fn invalid(message: &str) -> Box<dyn Error> {
+    message.into()
 }
 
 fn binding_closed() -> Box<dyn Error> {

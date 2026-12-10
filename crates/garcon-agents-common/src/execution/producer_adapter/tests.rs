@@ -1,7 +1,7 @@
 use std::{io, pin::pin, time::Duration};
 
 use futures::future::LocalBoxFuture;
-use garcon_base::panic_containment::test_fault;
+use garcon_base::{errors::NamedError, panic_containment::test_fault};
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage, parse_tool_use_message};
 use garcon_interface::{
     native_message_source::NativeSourced,
@@ -1838,6 +1838,31 @@ async fn steering_consumes_a_target_and_fences_delivery_and_expiry() {
                     .await
                     .unwrap()
                     .is_none()
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn refuses_a_binding_without_a_chat_with_a_native_error() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let error = fixture
+                .adapter
+                .bind(
+                    AgentProducerBindRequest {
+                        chat_id: String::new(),
+                        binding: fixture.source.context.producer_binding.clone(),
+                    },
+                    None,
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), "Producer chat ID is required");
+            assert_eq!(
+                garcon_base::errors::error_metadata(error.as_ref()).name,
+                "Error"
             );
         })
         .await;

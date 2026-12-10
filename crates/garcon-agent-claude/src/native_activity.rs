@@ -2,12 +2,11 @@ use std::rc::Rc;
 
 use garcon_agents_common::native_session::{
     jsonl_activity::{
-        JsonlActivityTimestamp, JsonlNativeActivityProbe, JsonlNativeActivityProbeOptions,
-        create_jsonl_native_activity_probe,
+        InvalidNativeActivityTail, JsonlActivityTimestamp, JsonlNativeActivityProbe,
+        JsonlNativeActivityProbeOptions, create_jsonl_native_activity_probe,
     },
     path_native_session::PathNativeSessionCodec,
 };
-use garcon_base::errors::NamedError;
 use garcon_interface::{native_message_source::NativeSourced, resources::ExecutorResult};
 use garcon_js::json::Opaque;
 
@@ -15,7 +14,7 @@ use crate::history_loader::convert_claude_entries;
 
 pub fn create_claude_native_activity_probe(
     native_sessions: Rc<PathNativeSessionCodec>,
-) -> Result<JsonlNativeActivityProbe, NamedError> {
+) -> Result<JsonlNativeActivityProbe, InvalidNativeActivityTail> {
     create_jsonl_native_activity_probe(JsonlNativeActivityProbeOptions {
         native_sessions,
         activity_timestamp: Rc::new(activity_timestamp),

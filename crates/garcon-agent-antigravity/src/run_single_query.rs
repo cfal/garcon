@@ -67,15 +67,6 @@ pub async fn run_antigravity_single_query(
                     let model = options.model.clone();
                     let thinking_mode = options.thinking_mode;
                     Box::pin(async move {
-                        if created.is_null() {
-                            return Err(garcon_base::errors::NamedError {
-                                name: "TypeError".into(),
-                                message: "null is not an object (evaluating 'created.sessionId')"
-                                    .into(),
-                                code: None,
-                            }
-                            .into());
-                        }
                         let id = created
                             .get("sessionId")
                             .and_then(Value::as_str)

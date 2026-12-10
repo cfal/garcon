@@ -161,7 +161,7 @@ mod tests {
     fn a_null_message_has_no_member_to_read() {
         let message = AcpJsonRpcMessage::new(Opaque::from_value(Value::Null));
         let error = message.read_id().unwrap_err();
-        assert_eq!(error_metadata(error.as_ref()).name, "TypeError");
+        assert_eq!(error_metadata(error.as_ref()).name, "Error");
         assert_eq!(
             error.to_string(),
             "null is not an object (evaluating 'message.id')"

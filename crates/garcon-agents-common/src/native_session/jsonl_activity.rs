@@ -2,7 +2,6 @@ use std::io::{self, SeekFrom};
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::errors::NamedError;
 use garcon_interface::native_history::{
     AgentNativeActivity, AgentNativeActivityProbe, AgentNativeActivityResult,
 };
@@ -35,16 +34,16 @@ pub struct JsonlNativeActivityProbe {
     max_tail_bytes: u64,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("Native activity tail size must be a positive integer")]
+pub struct InvalidNativeActivityTail;
+
 pub fn create_jsonl_native_activity_probe(
     options: JsonlNativeActivityProbeOptions,
-) -> Result<JsonlNativeActivityProbe, NamedError> {
+) -> Result<JsonlNativeActivityProbe, InvalidNativeActivityTail> {
     let max_tail_bytes = options.max_tail_bytes.unwrap_or(DEFAULT_TAIL_BYTES);
     if !(1..=9_007_199_254_740_991).contains(&max_tail_bytes) {
-        return Err(NamedError {
-            name: "TypeError".to_owned(),
-            message: "Native activity tail size must be a positive integer".to_owned(),
-            code: None,
-        });
+        return Err(InvalidNativeActivityTail);
     }
     Ok(JsonlNativeActivityProbe {
         native_sessions: options.native_sessions,
@@ -152,6 +151,7 @@ async fn read_jsonl_activity(
 
 #[cfg(test)]
 mod tests {
+    use garcon_base::errors::NamedError;
     use serde_json::Value;
 
     use super::*;
@@ -372,9 +372,8 @@ mod tests {
         }) else {
             panic!("invalid tail size was accepted");
         };
-        assert_eq!(error.name, "TypeError");
         assert_eq!(
-            error.message,
+            error.to_string(),
             "Native activity tail size must be a positive integer"
         );
     }

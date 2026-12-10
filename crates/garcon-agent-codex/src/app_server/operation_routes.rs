@@ -4,10 +4,7 @@ use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, AgentRuntimePublisher, ProviderRunOutcome, RuntimePermissionResponse,
     runtime_rows,
 };
-use garcon_base::{
-    errors::NamedError,
-    panic_containment::{contain_sync, test_fault},
-};
+use garcon_base::panic_containment::{contain_sync, test_fault};
 use garcon_contract::chat_types::{
     ChatMessage, PermissionCancelledMessage, PermissionExpiredMessage, PermissionRequestMessage,
 };
@@ -75,11 +72,7 @@ pub fn publish_permission_requested(
     operation: Option<&CodexOperation>,
 ) -> ExecutorResult<()> {
     if decision.permission_occurrence_id() != message.permission_occurrence_id {
-        return Err(Box::new(NamedError {
-            name: "TypeError".into(),
-            code: None,
-            message: "Permission response capability does not match its request occurrence".into(),
-        }));
+        return Err("Permission response capability does not match its request occurrence".into());
     }
     publish(logger, chat_id, operation, "permission", |run_id| {
         AgentRuntimeEvent::Permission {
@@ -393,6 +386,10 @@ mod tests {
         assert_eq!(
             err.to_string(),
             "Permission response capability does not match its request occurrence"
+        );
+        assert_eq!(
+            garcon_base::errors::error_metadata(err.as_ref()).name,
+            "Error"
         );
     }
 

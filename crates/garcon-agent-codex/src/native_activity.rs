@@ -2,19 +2,18 @@ use std::rc::Rc;
 
 use garcon_agents_common::native_session::{
     jsonl_activity::{
-        JsonlNativeActivityProbe, JsonlNativeActivityProbeOptions,
+        InvalidNativeActivityTail, JsonlNativeActivityProbe, JsonlNativeActivityProbeOptions,
         create_jsonl_native_activity_probe,
     },
     path_native_session::PathNativeSessionCodec,
 };
-use garcon_base::errors::NamedError;
 use garcon_js::OptionalNullable;
 
 use crate::history_normalizer::{CodexJsonlNormalizationContext, normalize_codex_jsonl_entry};
 
 pub fn create_codex_native_activity_probe(
     native_sessions: Rc<PathNativeSessionCodec>,
-) -> Result<JsonlNativeActivityProbe, NamedError> {
+) -> Result<JsonlNativeActivityProbe, InvalidNativeActivityTail> {
     create_jsonl_native_activity_probe(JsonlNativeActivityProbeOptions {
         native_sessions,
         max_tail_bytes: None,
