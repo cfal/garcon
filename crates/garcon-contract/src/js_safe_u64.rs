@@ -7,6 +7,7 @@ pub struct JsSafeU64(u64);
 
 impl JsSafeU64 {
     pub const ZERO: Self = Self(0);
+    pub const ONE: Self = Self(1);
     pub const MAX: Self = Self((1 << 53) - 1);
 
     pub const fn new(value: u64) -> Option<Self> {

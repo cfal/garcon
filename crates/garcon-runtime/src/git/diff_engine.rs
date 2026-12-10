@@ -415,11 +415,14 @@ async fn review_summary(
                 .or(node.category)
                 .unwrap_or_else(|| category_for_path(&node.path));
             let is_binary = is_summary_binary(project, node, mode, stats, signal).await;
-            let estimated = stats.additions.as_f64() + stats.deletions.as_f64() + 1.0;
-            let estimated_rows = if estimated < 1.0 { 1.0 } else { estimated };
+            let estimated_rows = stats
+                .additions
+                .saturating_add(stats.deletions)
+                .saturating_add(JsSafeU64::ONE);
             let conflicted = unmerged.contains(node.path.as_str());
-            let is_too_large =
-                conflicted || (!is_binary && estimated_rows > LIMITS.max_file_rows as f64);
+            let is_too_large = conflicted
+                || (!is_binary
+                    && estimated_rows > JsSafeU64::saturating_from_usize(LIMITS.max_file_rows));
             let limit = if conflicted {
                 Some((
                     GitReviewLimitReason::UnsupportedFileKind,
@@ -454,7 +457,7 @@ async fn review_summary(
                 additions: stats.additions,
                 deletions: stats.deletions,
                 stats_known: None,
-                estimated_rows: Number(estimated_rows),
+                estimated_rows,
                 body_state: if is_binary {
                     GitReviewBodyState::Binary
                 } else if is_too_large {
@@ -491,8 +494,8 @@ async fn review_summary(
         collection_limit: (visible < total).then(|| GitReviewCollectionLimit {
             reason: GitReviewLimitReason::CollectionTooManyFiles,
             message: format!("Showing {visible} of {total} changed files."),
-            visible_files: Number(visible as f64),
-            total_files_known: Number(total as f64),
+            visible_files: JsSafeU64::saturating_from_usize(visible),
+            total_files_known: JsSafeU64::saturating_from_usize(total),
         }),
     })
 }

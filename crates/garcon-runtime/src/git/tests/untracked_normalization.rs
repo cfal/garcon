@@ -18,7 +18,7 @@ use garcon_interface::{
     git::ExecutionGitService,
     resources::{ExecutorCallOptions, ExecutorResult},
 };
-use garcon_js::{Number, OptionalNullable};
+use garcon_js::OptionalNullable;
 use sha2::{Digest, Sha256};
 use tokio::{fs, task::LocalSet};
 use tokio_util::sync::CancellationToken;
@@ -309,7 +309,7 @@ async fn stage_hunk_and_stage_selection_display_and_stage_filtered_rows_using_in
                         .unwrap()
                         .contains("+ONE\n+extra\n+TWO\n+extra\n")
                 );
-                assert_eq!(body.rendered_row_count, Number(5.0));
+                assert_eq!(body.rendered_row_count.get(), 5);
                 assert_eq!(fixture.index().await, before);
                 fixture
                     .stage("new.txt", proof(document, &body), selection, None)

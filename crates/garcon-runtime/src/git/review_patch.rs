@@ -4,7 +4,8 @@ use garcon_contract::git::{
     GitReviewLimitReason,
 };
 use garcon_contract::git_execution::GIT_MAX_RESULT_BYTES;
-use garcon_js::{Number, utf16};
+use garcon_contract::js_safe_u64::JsSafeU64;
+use garcon_js::utf16;
 use indexmap::IndexMap;
 use serde::Serialize;
 
@@ -208,8 +209,8 @@ pub fn limited_patch_file_body(
         },
         is_binary,
         is_too_large: !is_binary,
-        rendered_row_count: Number(0.0),
-        patch_bytes: Number(0.0),
+        rendered_row_count: JsSafeU64::ZERO,
+        patch_bytes: JsSafeU64::ZERO,
         patch: None,
         limit_reason: Some(limit_reason),
         limit_message: Some(limit_message.into()),
@@ -234,8 +235,8 @@ pub fn error_patch_file_body(
         category: category_for_path(path),
         is_binary: false,
         is_too_large: false,
-        rendered_row_count: Number(0.0),
-        patch_bytes: Number(0.0),
+        rendered_row_count: JsSafeU64::ZERO,
+        patch_bytes: JsSafeU64::ZERO,
         patch: None,
         limit_reason: None,
         limit_message: None,
@@ -288,8 +289,8 @@ pub fn create_review_patch_body(
         category: category_for_path(path),
         is_binary: false,
         is_too_large: false,
-        rendered_row_count: Number(inspected.rendered_row_count as f64),
-        patch_bytes: Number(patch_bytes as f64),
+        rendered_row_count: JsSafeU64::saturating_from_usize(inspected.rendered_row_count),
+        patch_bytes: JsSafeU64::saturating_from_usize(patch_bytes),
         patch: Some(patch),
         limit_reason: None,
         limit_message: None,

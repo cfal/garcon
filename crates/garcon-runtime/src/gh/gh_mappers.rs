@@ -107,8 +107,8 @@ fn nonempty(raw: &Value) -> Option<&str> {
     raw.as_str().filter(|value| !value.is_empty())
 }
 
-fn integer_or_zero(raw: &Value, key: &str) -> Number {
-    Number(raw[key].as_f64().unwrap_or_default())
+fn count_or_zero(raw: &Value, key: &str) -> JsSafeU64 {
+    JsSafeU64::saturating_from_f64(raw[key].as_f64().unwrap_or_default())
 }
 
 fn required_number(raw: &Value, method: &str) -> Result<Number, GitServiceError> {
@@ -186,9 +186,9 @@ pub fn map_summary(
         author: author.into(),
         head_ref_name: text(raw, "headRefName").into(),
         base_ref_name: text(raw, "baseRefName").into(),
-        additions: integer_or_zero(raw, "additions"),
-        deletions: integer_or_zero(raw, "deletions"),
-        changed_files: integer_or_zero(raw, "changedFiles"),
+        additions: count_or_zero(raw, "additions"),
+        deletions: count_or_zero(raw, "deletions"),
+        changed_files: count_or_zero(raw, "changedFiles"),
         created_at: text(raw, "createdAt").into(),
         updated_at: text(raw, "updatedAt").into(),
         url: text(raw, "url").into(),
@@ -435,9 +435,12 @@ pub fn build_detail(
         author: author.and_then(Value::as_str).unwrap_or("unknown").into(),
         head_ref_name: text(raw, "headRefName").into(),
         base_ref_name: text(raw, "baseRefName").into(),
-        additions: integer_or_zero(raw, "additions"),
-        deletions: integer_or_zero(raw, "deletions"),
-        changed_files: Number(raw["changedFiles"].as_f64().unwrap_or(files.len() as f64)),
+        additions: count_or_zero(raw, "additions"),
+        deletions: count_or_zero(raw, "deletions"),
+        changed_files: raw["changedFiles"].as_f64().map_or(
+            JsSafeU64::saturating_from_usize(files.len()),
+            JsSafeU64::saturating_from_f64,
+        ),
         created_at: text(raw, "createdAt").into(),
         updated_at: text(raw, "updatedAt").into(),
         url: text(raw, "url").into(),

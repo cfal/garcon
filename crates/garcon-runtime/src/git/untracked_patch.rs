@@ -105,12 +105,8 @@ mod tests {
                     );
                     assert_eq!(body.body_state, GitReviewBodyState::Loaded);
                     assert_eq!(
-                        body.rendered_row_count.0,
-                        if lines == 0 {
-                            0.0
-                        } else {
-                            f64::from(lines + 1)
-                        }
+                        body.rendered_row_count.get(),
+                        if lines == 0 { 0 } else { lines + 1 }
                     );
                     let patch = body.patch.unwrap();
                     assert_eq!(

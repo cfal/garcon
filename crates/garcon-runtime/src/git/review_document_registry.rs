@@ -8,7 +8,7 @@ use garcon_contract::git::{
 };
 use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::{Clock, Number, SystemClock};
+use garcon_js::{Clock, SystemClock};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -74,7 +74,7 @@ pub struct RegisteredGitReviewFile {
     pub category: GitFileReviewCategory,
     pub additions: JsSafeU64,
     pub deletions: JsSafeU64,
-    pub estimated_rows: Number,
+    pub estimated_rows: JsSafeU64,
     pub body_state: GitReviewBodyState,
     pub body_fingerprint: String,
     pub is_binary: bool,
@@ -426,12 +426,12 @@ impl GitReviewDocumentLease {
                         .insert(body.path.clone(), digest.clone());
                 }
                 if let Some(previous) = cache.bodies.shift_remove(&body.path) {
-                    cache.body_bytes -= previous.patch_bytes.0;
-                    state.total_body_bytes -= previous.patch_bytes.0;
+                    cache.body_bytes -= previous.patch_bytes.as_f64();
+                    state.total_body_bytes -= previous.patch_bytes.as_f64();
                 }
                 cache.bodies.insert(body.path.clone(), body.clone());
-                cache.body_bytes += body.patch_bytes.0;
-                state.total_body_bytes += body.patch_bytes.0;
+                cache.body_bytes += body.patch_bytes.as_f64();
+                state.total_body_bytes += body.patch_bytes.as_f64();
             }
         }
         state.prune_bodies(self.registry.options.max_body_bytes);
@@ -482,8 +482,8 @@ impl RegistryState {
         {
             let mut cache = document.cache.borrow_mut();
             while let Some((_, body)) = cache.bodies.shift_remove_index(0) {
-                cache.body_bytes -= body.patch_bytes.0;
-                self.total_body_bytes -= body.patch_bytes.0;
+                cache.body_bytes -= body.patch_bytes.as_f64();
+                self.total_body_bytes -= body.patch_bytes.as_f64();
                 if self.total_body_bytes <= max_body_bytes {
                     return;
                 }
@@ -535,7 +535,7 @@ mod tests {
                 category: GitFileReviewCategory::Normal,
                 additions: JsSafeU64::new(1).unwrap(),
                 deletions: JsSafeU64::new(1).unwrap(),
-                estimated_rows: Number(3.0),
+                estimated_rows: JsSafeU64::new(3).unwrap(),
                 body_state: GitReviewBodyState::Unloaded,
                 body_fingerprint: "fingerprint:src/file.ts".into(),
                 is_binary: false,
@@ -558,8 +558,8 @@ mod tests {
             category: GitFileReviewCategory::Normal,
             is_binary: false,
             is_too_large: false,
-            rendered_row_count: Number(2.0),
-            patch_bytes: Number(20.0),
+            rendered_row_count: JsSafeU64::new(2).unwrap(),
+            patch_bytes: JsSafeU64::new(20).unwrap(),
             patch: Some("@@ -1 +1 @@\n-old\n+new\n".into()),
             limit_reason: None,
             limit_message: None,
@@ -606,7 +606,7 @@ mod tests {
         let changes: [fn(&mut RegisteredGitReviewFile); 4] = [
             |file| {
                 file.additions = JsSafeU64::new(2).unwrap();
-                file.estimated_rows = Number(4.0);
+                file.estimated_rows = JsSafeU64::new(4).unwrap();
             },
             |file| {
                 file.change = RegisteredGitReviewChange::TreeDiff {
