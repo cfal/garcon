@@ -11,11 +11,21 @@ use crate::{
 use super::{
     control::BuildControl,
     failure::MigrationFailure,
-    files::{ChatFiles, SourceGeneration, non_empty_size, remove_database, wal},
+    files::{
+        ChatFiles, SourceGeneration, fingerprint, non_empty_size, remove_database, sqlite_sidecars,
+        wal,
+    },
 };
 
 const PREPARE_BUSY_TIMEOUT: Duration = Duration::from_millis(5_000);
 const LEGACY_SCHEMA_VERSION: i64 = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FinalName {
+    Free,
+    Published,
+    Occupied(&'static str),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PreparedSource {
@@ -41,8 +51,10 @@ pub fn prepare_source(
     if legacy_bytes == 0 {
         return Ok(PreparedSource::Absent);
     }
-    if non_empty_size(&files.v4()).map_err(io)? > 0 || !remove_placeholder(files).map_err(io)? {
-        return Ok(PreparedSource::DualFile);
+    match claim_final_name(files).map_err(io)? {
+        FinalName::Free => {}
+        FinalName::Published => return Ok(PreparedSource::DualFile),
+        FinalName::Occupied(reason) => return Err(MigrationFailure::destination_conflict(reason)),
     }
     let source_bytes = legacy_bytes + non_empty_size(&wal(&legacy)).map_err(io)?;
     let db = Connection::open_with_flags(
@@ -74,16 +86,39 @@ pub fn prepare_source(
     })
 }
 
-pub fn remove_placeholder(files: &ChatFiles) -> io::Result<bool> {
+pub(crate) fn claim_final_name(files: &ChatFiles) -> io::Result<FinalName> {
     let target = files.v4();
-    if !std::fs::exists(&target)? {
-        return Ok(true);
+    let [wal, shm, journal] = sqlite_sidecars(&target);
+    match fingerprint(&target)? {
+        Some(found) if found.size > 0 => Ok(FinalName::Published),
+        Some(_) => {
+            if non_empty_size(&wal)? > 0 || non_empty_size(&journal)? > 0 {
+                return Ok(FinalName::Occupied(
+                    "a zero-byte ledger-v4.sqlite has WAL or rollback journal content",
+                ));
+            }
+            remove_database(&target)?;
+            Ok(FinalName::Free)
+        }
+        None => {
+            for sidecar in [&wal, &shm, &journal] {
+                if exists(sidecar)? {
+                    return Ok(FinalName::Occupied(
+                        "ledger-v4.sqlite sidecar files exist without the database",
+                    ));
+                }
+            }
+            Ok(FinalName::Free)
+        }
     }
-    if non_empty_size(&target)? > 0 || non_empty_size(&wal(&target))? > 0 {
-        return Ok(false);
+}
+
+fn exists(path: &std::path::Path) -> io::Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
     }
-    remove_database(&target)?;
-    Ok(true)
 }
 
 fn recover_source(db: &Connection) -> Result<(), MigrationFailure> {

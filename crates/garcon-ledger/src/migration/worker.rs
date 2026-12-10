@@ -13,8 +13,10 @@ use tokio::sync::oneshot;
 use super::{
     builder::{BuildRequest, BuiltLedger, MigrationBuilder},
     control::BuildControl,
-    failure::{FailureKind, MigrationFailure},
-    files::{non_empty_size, remove_database, remove_if_exists, sha256_file, sqlite_sidecars, wal},
+    failure::{FailureKind, MigrationFailure, TEMPORARY_NOT_CREATED},
+    files::{
+        non_empty_size, remove_database, remove_if_exists, sha256_file_paced, sqlite_sidecars, wal,
+    },
     verifier::MigrationVerifier,
 };
 
@@ -75,7 +77,9 @@ fn run(steps: &WorkerSteps, job: Job) {
             reply,
         } => {
             let result = contained(|| build(steps, &request, &control));
-            if result.is_err()
+            if result
+                .as_ref()
+                .is_err_and(|failure| failure.code != TEMPORARY_NOT_CREATED)
                 && let Err(error) = remove_database(&request.temporary)
             {
                 super::LOGGER.warn(&format!(
@@ -109,8 +113,6 @@ fn build(
     if available <= required {
         return Err(MigrationFailure::low_disk(available, required));
     }
-    let mut built = steps.builder.build(request, control)?;
-    control.check()?;
     let stable = || -> Result<bool, MigrationFailure> {
         request
             .files
@@ -118,6 +120,14 @@ fn build(
             .map_err(|error| MigrationFailure::from_io(&error))
     };
     let changed = || MigrationFailure::source_changed("Legacy ledger changed during migration");
+    let mut built = match steps.builder.build(request, control) {
+        Ok(built) => built,
+        Err(failure) if failure.kind == FailureKind::SourceCorrupt && !stable()? => {
+            return Err(changed());
+        }
+        Err(failure) => return Err(failure),
+    };
+    control.check()?;
     match steps.verifier.verify(request, &built, control) {
         Ok(()) => {}
         Err(failure) if failure.kind == FailureKind::ParityMismatch && !stable()? => {
@@ -130,8 +140,7 @@ fn build(
         return Err(changed());
     }
     release_verification_sidecars(&request.temporary)?;
-    built.temporary_sha256 =
-        sha256_file(&request.temporary).map_err(|error| MigrationFailure::from_io(&error))?;
+    built.temporary_sha256 = sha256_file_paced(&request.temporary, control)?;
     Ok(built)
 }
 

@@ -41,6 +41,7 @@ const CHECKOUT_WAIT: Duration = Duration::from_secs(10);
 const CHECKOUT_POLL: Duration = Duration::from_millis(20);
 const LIVE_TURN_POLL: Duration = Duration::from_millis(200);
 const ADMIT_BATCH: usize = 256;
+const BUSY_WALK_BATCH: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ItemKind {
@@ -163,6 +164,8 @@ struct State {
     queue: Queue,
     current: Option<Current>,
     waiters: HashMap<String, Vec<Waiter>>,
+    releases: HashMap<String, Vec<oneshot::Sender<()>>>,
+    busy_walked: usize,
     skipped: HashSet<String>,
     exhausted: HashSet<String>,
     retried: HashSet<String>,
@@ -188,9 +191,27 @@ impl State {
         }
     }
 
+    fn finish_release(&mut self, chat_id: &str) {
+        for release in self.releases.remove(chat_id).into_iter().flatten() {
+            let _ = release.send(());
+        }
+    }
+
+    fn finish_all_releases(&mut self) {
+        for release in std::mem::take(&mut self.releases).into_values().flatten() {
+            let _ = release.send(());
+        }
+    }
+
     fn count(&mut self, chat_id: &str, kind: ItemKind) {
         if kind == ItemKind::Migrate && self.counted.insert(chat_id.to_owned()) {
             self.progress.total += 1;
+        }
+    }
+
+    fn uncount(&mut self, chat_id: &str) {
+        if self.counted.remove(chat_id) {
+            self.progress.total = self.progress.total.saturating_sub(1);
         }
     }
 
@@ -262,6 +283,7 @@ impl LedgerMigration {
         if let Some(worker) = worker {
             worker.join().await;
         }
+        self.state.borrow_mut().finish_all_releases();
     }
 
     pub fn progress(&self) -> MigrationProgress {
@@ -399,7 +421,7 @@ impl LedgerMigration {
                     control.cancel();
                     let (sender, receiver) = oneshot::channel();
                     state
-                        .waiters
+                        .releases
                         .entry(chat_id.to_owned())
                         .or_default()
                         .push(sender);
@@ -455,6 +477,7 @@ impl LedgerMigration {
             }
             match self.next_item() {
                 Next::Run(item) => self.run_item(item).await,
+                Next::Yield => tokio::task::yield_now().await,
                 Next::Wait(until) => {
                     self.settle_idle().await;
                     let scan_until = (!self.state.borrow().scanned).then_some(scan_at);
@@ -520,7 +543,8 @@ impl LedgerMigration {
         let Some(store) = self.store.upgrade() else {
             return Next::Wait(None);
         };
-        for _ in 0..state.queue.len() {
+        let remaining = state.queue.len().saturating_sub(state.busy_walked);
+        for _ in 0..remaining.min(BUSY_WALK_BATCH) {
             let Some(item) = state.queue.pop_front() else {
                 break;
             };
@@ -528,10 +552,16 @@ impl LedgerMigration {
                 .capture_chat_key(&item.chat_id)
                 .map_or(true, |key| store.is_chat_idle_for_migration(&key));
             if idle && !(self.ports.chat_busy)(&item.chat_id) {
+                state.busy_walked = 0;
                 return Next::Run(item);
             }
             state.queue.insert(item, Placement::Back);
+            state.busy_walked += 1;
         }
+        if state.busy_walked < state.queue.len() {
+            return Next::Yield;
+        }
+        state.busy_walked = 0;
         Next::Wait(Some(now + self.options.busy_backoff))
     }
 
@@ -679,8 +709,15 @@ impl LedgerMigration {
                     left,
                 );
             }
+            if !migrated {
+                state.uncount(chat_id);
+            }
             state.resolve(chat_id, migrated);
+            state.finish_release(chat_id);
             return;
+        }
+        if item.kind == ItemKind::Migrate && matches!(result, ChatResult::Recovered(_)) {
+            state.uncount(chat_id);
         }
         match result {
             ChatResult::Migrated {
@@ -731,6 +768,7 @@ impl LedgerMigration {
                 state.resolve(chat_id, true);
             }
             ChatResult::Recovered(RecoveryOutcome::NotDualFile) => {
+                state.count(chat_id, ItemKind::Migrate);
                 state.queue.insert(
                     Item {
                         kind: ItemKind::Migrate,
@@ -763,7 +801,7 @@ impl LedgerMigration {
                 state.queue.clear();
                 state.resolve_all();
             }
-            FailureKind::SourceCorrupt => {
+            FailureKind::SourceCorrupt | FailureKind::DestinationConflict => {
                 state.skipped.insert(chat_id.clone());
                 state.progress.failed(&chat_id, &failure.code, left);
                 state.resolve(&chat_id, false);
@@ -884,6 +922,7 @@ impl LedgerMigration {
         let temporary = request.temporary.clone();
         let digest = built.temporary_sha256.clone();
         let source = request.source.clone();
+        let receipt = built.receipt.record();
         let sync_directory = self.options.sync_directory.clone();
         let outcome = self
             .custody(
@@ -903,6 +942,7 @@ impl LedgerMigration {
                                     temporary: &temporary,
                                     temporary_sha256: &digest,
                                     source: &source,
+                                    receipt: &receipt,
                                 })
                                 .map(Some)
                             })
@@ -1003,9 +1043,15 @@ impl LedgerMigration {
             return Err(MigrationFailure::cancelled());
         }
         store
-            .with_migration_custody(key, work)
+            .with_migration_custody(key, control.cancellation(), work)
             .await
-            .map_err(|error| MigrationFailure::from_target(error.as_ref()))
+            .map_err(|error| {
+                if control.is_cancelled() {
+                    MigrationFailure::cancelled()
+                } else {
+                    MigrationFailure::from_target(error.as_ref())
+                }
+            })
     }
 
     async fn build(
@@ -1054,6 +1100,7 @@ impl LedgerMigration {
 
 enum Next {
     Run(Item),
+    Yield,
     Wait(Option<Instant>),
 }
 

@@ -1078,7 +1078,7 @@ async fn close_cancels_a_large_paced_build_promptly_and_joins_the_worker() {
         let directory = root.path().join("huge");
         until("the build", || {
             ChatFiles::new(&directory)
-                .temporary_files()
+                .generated_temporary_files()
                 .is_ok_and(|found| !found.is_empty())
         })
         .await;
@@ -1387,7 +1387,12 @@ async fn a_delete_during_cutover_waits_and_never_recreates_the_directory() {
             .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
             .unwrap_or_default();
         for entry in trashed {
-            assert!(ChatFiles::new(&entry).temporary_files().unwrap().is_empty());
+            assert!(
+                ChatFiles::new(&entry)
+                    .generated_temporary_files()
+                    .unwrap()
+                    .is_empty()
+            );
         }
         migration.close().await;
         store.close_for_test().await.unwrap();
@@ -1410,6 +1415,16 @@ fn failure_kinds_separate_parity_from_source_corruption() {
     );
     assert_eq!(
         MigrationFailure::from_verification(corrupt.as_ref()).kind,
+        FailureKind::ParityMismatch
+    );
+    let damaged: Box<dyn std::error::Error> = Box::new(crate::sqlite_operations::SqliteError::new(
+        rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+            None,
+        ),
+    ));
+    assert_eq!(
+        MigrationFailure::from_verification(damaged.as_ref()).kind,
         FailureKind::Transient
     );
     let busy: Box<dyn std::error::Error> = Box::new(LedgerError::IncompleteCheckpoint {
@@ -1471,5 +1486,6 @@ fn a_large_on_demand_migration_is_announced_with_its_chat_and_size_only() {
     );
 }
 
+mod hardening;
 mod safety;
 mod scheduling;

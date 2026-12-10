@@ -2,6 +2,7 @@ use std::{path::PathBuf, rc::Rc};
 
 use futures::future::LocalBoxFuture;
 use garcon_base::panic_containment::contain_future;
+use tokio_util::sync::CancellationToken;
 
 use crate::{blocking_store::CloseOutcome, errors::LedgerError, sqlite_operations::LedgerResult};
 
@@ -36,6 +37,7 @@ impl TranscriptLedgerStore {
     pub(crate) async fn with_migration_custody<T: 'static>(
         self: &Rc<Self>,
         key: &LedgerKey,
+        cancellation: CancellationToken,
         work: CustodyWork<T>,
     ) -> LedgerResult<T> {
         let opener = self.opener();
@@ -46,6 +48,25 @@ impl TranscriptLedgerStore {
             .spawn_local(async move {
                 let _passive = store.retire_passive_checkpoints(key.chat_id()).await;
                 let _readers = store.retire_activity_readers(key.chat_id()).await;
+                let reserved = tokio::select! {
+                    biased;
+                    () = cancellation.cancelled() => None,
+                    acquired = store.wait_checkout(&ticket) => Some(acquired),
+                };
+                match reserved {
+                    Some(Ok(())) => {}
+                    Some(Err(error)) => {
+                        store.cancel_checkout(ticket)?;
+                        return Err(error);
+                    }
+                    None => {
+                        store.cancel_checkout(ticket)?;
+                        return Err(LedgerError::Ledger(
+                            "Ledger migration custody was cancelled before it was acquired".into(),
+                        )
+                        .into());
+                    }
+                }
                 let (ticket, entry) = store.take_reserved_writer(ticket).await?;
                 let closed = match entry {
                     Some(entry) => {

@@ -507,7 +507,7 @@ async fn an_on_demand_request_preempts_a_paced_background_build() {
         let large: PathBuf = root.path().join("large");
         until("the background build", || {
             ChatFiles::new(&large)
-                .temporary_files()
+                .generated_temporary_files()
                 .is_ok_and(|found| !found.is_empty())
         })
         .await;

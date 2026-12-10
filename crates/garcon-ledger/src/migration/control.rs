@@ -7,6 +7,7 @@ use std::{
 };
 
 use rusqlite::{Connection, InterruptHandle};
+use tokio_util::sync::CancellationToken;
 
 use super::failure::MigrationFailure;
 
@@ -19,6 +20,7 @@ pub struct BuildControl {
     paused: AtomicBool,
     duty_cycle_percent: u32,
     interrupts: Mutex<Vec<InterruptHandle>>,
+    cancellation: CancellationToken,
 }
 
 impl BuildControl {
@@ -29,11 +31,13 @@ impl BuildControl {
             paused: AtomicBool::new(false),
             duty_cycle_percent: duty_cycle_percent.clamp(1, 100),
             interrupts: Mutex::default(),
+            cancellation: CancellationToken::new(),
         }
     }
 
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
+        self.cancellation.cancel();
         for handle in self
             .interrupts
             .lock()
@@ -46,6 +50,14 @@ impl BuildControl {
 
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn cancellation(&self) -> CancellationToken {
+        self.cancellation.clone()
+    }
+
+    pub fn gate(&self) {
+        self.pace(Duration::ZERO);
     }
 
     pub fn hurry(&self) {

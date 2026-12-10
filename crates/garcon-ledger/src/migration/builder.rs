@@ -1,10 +1,11 @@
 use std::{path::PathBuf, time::Instant};
 
-use rusqlite::params;
+use rusqlite::{Connection, params};
 
 use crate::{
-    connection_setup::LedgerSynchronous,
+    connection_setup::{LedgerSynchronous, load_views, validated_current_view},
     contracts::TranscriptView,
+    errors::LedgerError,
     ledger_v4::LedgerV4BulkWriter,
     legacy_reader::LegacyLedgerReader,
     sqlite_operations::{LedgerResult, as_error, bind_ordinal},
@@ -15,6 +16,7 @@ use super::{
     digest::{LookupFacts, RowDigest},
     failure::MigrationFailure,
     files::{ChatFiles, SourceGeneration, create_exclusive, non_empty_size, sync_file},
+    verifier::open_read_only,
 };
 
 #[derive(Debug, Clone)]
@@ -87,7 +89,9 @@ impl MigrationBuilder for LegacyLedgerBuilder {
         control: &BuildControl,
     ) -> Result<BuiltLedger, MigrationFailure> {
         control.check()?;
-        create_exclusive(&request.temporary).map_err(|error| MigrationFailure::from_io(&error))?;
+        create_exclusive(&request.temporary)
+            .map_err(|error| MigrationFailure::temporary_not_created(&error))?;
+        check_source_ownership(request, control)?;
         let reader = LegacyLedgerReader::open(&request.files.legacy())
             .map_err(|error| MigrationFailure::from_source(error.as_ref()))?;
         let built = match reader {
@@ -109,6 +113,64 @@ impl MigrationBuilder for LegacyLedgerBuilder {
             ..built
         })
     }
+}
+
+fn check_source_ownership(
+    request: &BuildRequest,
+    control: &BuildControl,
+) -> Result<(), MigrationFailure> {
+    let source = |error: Box<dyn std::error::Error>| {
+        control.interrupted(MigrationFailure::from_source(error.as_ref()))
+    };
+    let db = open_read_only(&request.files.legacy()).map_err(source)?;
+    let checked = control.watch(&db).and_then(|()| {
+        let current = load_views(&db)
+            .and_then(|views| validated_current_view(&views))
+            .map_err(source)?;
+        check_legacy_row_ownership(&db, current.is_some()).map_err(source)
+    });
+    let closed = db.close().map_err(|(_, error)| source(as_error(error)));
+    checked?;
+    closed
+}
+
+pub(crate) fn check_legacy_row_ownership(
+    db: &Connection,
+    has_current_view: bool,
+) -> LedgerResult<()> {
+    let orphaned: bool = db
+        .query_row(
+            "SELECT EXISTS (
+               SELECT 1 FROM transcript_rows AS row
+               WHERE NOT EXISTS (
+                 SELECT 1 FROM transcript_views AS view WHERE view.view_id = row.view_id
+               )
+             )",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(as_error)?;
+    if orphaned {
+        return Err(LedgerError::Schema("Legacy rows belong to no recorded view".into()).into());
+    }
+    if has_current_view {
+        return Ok(());
+    }
+    let unowned: bool = db
+        .query_row(
+            "SELECT EXISTS (
+               SELECT 1 FROM transcript_rows AS row
+               JOIN transcript_views AS view ON view.view_id = row.view_id
+               WHERE view.status <> 'staging'
+             )",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(as_error)?;
+    if unowned {
+        return Err(LedgerError::Schema("Legacy rows exist without a current view".into()).into());
+    }
+    Ok(())
 }
 
 fn copy_rows(

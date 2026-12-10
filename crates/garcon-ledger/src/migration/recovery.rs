@@ -16,12 +16,12 @@ use crate::{
 
 use super::{
     LOGGER,
-    builder::ReceiptRecord,
+    builder::{ReceiptRecord, check_legacy_row_ownership},
     control::BuildControl,
     digest::RowDigest,
     failure::{FailureKind, MigrationFailure},
-    files::{ChatFiles, directory_barrier, non_empty_size, remove_database},
-    prepare::remove_placeholder,
+    files::{ChatFiles, directory_barrier, fingerprint, non_empty_size, remove_database},
+    prepare::{FinalName, claim_final_name},
     verifier::{open_read_only, read_receipt},
 };
 
@@ -51,14 +51,15 @@ pub fn recover_under_custody(
     if legacy_bytes == 0 {
         return Ok(RecoveryOutcome::Resolved);
     }
-    if non_empty_size(&files.v4()).map_err(io)? == 0 {
-        return Ok(if remove_placeholder(files).map_err(io)? {
-            RecoveryOutcome::NotDualFile
-        } else {
-            RecoveryOutcome::Kept("a zero-byte ledger-v4.sqlite has WAL content".into())
-        });
+    match claim_final_name(files).map_err(io)? {
+        FinalName::Published => {}
+        FinalName::Free => return Ok(RecoveryOutcome::NotDualFile),
+        FinalName::Occupied(reason) => return Ok(RecoveryOutcome::Kept(reason.into())),
     }
     let Some(generation) = files.source_generation().map_err(io)? else {
+        return Ok(RecoveryOutcome::Resolved);
+    };
+    let Some(published) = fingerprint(&files.v4()).map_err(io)? else {
         return Ok(RecoveryOutcome::Resolved);
     };
     let target = match inspect(&files.v4(), control, inspect_target)? {
@@ -87,10 +88,16 @@ pub fn recover_under_custody(
             "the migration receipt does not match the legacy rows".into(),
         ));
     }
-    if let Some(view) = target
-        .current
-        .filter(|view| view.view_id.as_str() == receipt.view_id)
-    {
+    let receipt_view = match target.current {
+        None if !receipt.view_id.is_empty() => {
+            return Ok(RecoveryOutcome::Kept(
+                "ledger-v4.sqlite has a migration receipt for a view but no current view".into(),
+            ));
+        }
+        Some(view) if view.view_id.as_str() == receipt.view_id => Some(view),
+        _ => None,
+    };
+    if let Some(view) = receipt_view {
         let prefix = inspect(&files.v4(), control, |db| {
             prefix_digest(db, &view, receipt.row_count, control)
         })?;
@@ -108,12 +115,20 @@ pub fn recover_under_custody(
             }
         }
     }
+    directory_barrier(sync_directory, &files.directory).map_err(io)?;
+    let unchanged = fingerprint(&files.v4())
+        .map_err(io)?
+        .is_some_and(|found| found.identity == published.identity && found.size > 0);
+    if !unchanged {
+        return Ok(RecoveryOutcome::Kept(
+            "ledger-v4.sqlite changed during recovery".into(),
+        ));
+    }
     if !files.source_stable(&generation).map_err(io)? {
         return Err(MigrationFailure::source_changed(
             "The legacy ledger changed during recovery",
         ));
     }
-    directory_barrier(sync_directory, &files.directory).map_err(io)?;
     if let Err(error) = remove_database(&files.legacy()) {
         return Ok(RecoveryOutcome::Kept(format!(
             "the redundant legacy ledger could not be removed: {error}"
@@ -205,7 +220,9 @@ fn inspect_target(db: &Connection) -> LedgerResult<TargetState> {
 
 fn legacy_digest(db: &Connection, control: &BuildControl) -> LedgerResult<LegacyDigest> {
     check_legacy_schema(db)?;
-    let Some(view) = validated_current_view(&load_views(db)?)? else {
+    let current = validated_current_view(&load_views(db)?)?;
+    check_legacy_row_ownership(db, current.is_some())?;
+    let Some(view) = current else {
         return Ok(LegacyDigest {
             view: None,
             rows: 0,

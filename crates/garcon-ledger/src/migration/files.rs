@@ -3,13 +3,15 @@ use std::{
     io::{self, Read},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
-    time::SystemTime,
+    time::{Instant, SystemTime},
 };
 
 use garcon_base::log::Logger;
 use sha2::{Digest, Sha256};
 
 use crate::directories::{LEGACY_LEDGER_FILENAME, V4_LEDGER_FILENAME};
+
+use super::{control::BuildControl, failure::MigrationFailure};
 
 pub(crate) const TEMPORARY_PREFIX: &str = "ledger-v4.sqlite.tmp.";
 const WAL_SUFFIX: &str = "-wal";
@@ -122,7 +124,7 @@ impl ChatFiles {
             .join(format!("{TEMPORARY_PREFIX}{}", uuid::Uuid::new_v4()))
     }
 
-    pub fn temporary_files(&self) -> io::Result<Vec<PathBuf>> {
+    pub fn generated_temporary_files(&self) -> io::Result<Vec<PathBuf>> {
         let entries = match fs::read_dir(&self.directory) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -134,7 +136,7 @@ impl ChatFiles {
             if entry
                 .file_name()
                 .to_str()
-                .is_some_and(|name| name.starts_with(TEMPORARY_PREFIX))
+                .is_some_and(is_generated_temporary_name)
                 && entry.file_type()?.is_file()
             {
                 found.push(entry.path());
@@ -145,7 +147,7 @@ impl ChatFiles {
 
     pub fn sweep_temporary_files(&self) -> io::Result<usize> {
         let mut removed = 0;
-        for path in self.temporary_files()? {
+        for path in self.generated_temporary_files()? {
             if remove_if_exists(&path)? {
                 removed += 1;
             }
@@ -190,6 +192,18 @@ impl ChatFiles {
             && non_empty_size(&sidecar(&legacy, JOURNAL_SUFFIX))? == 0
             && self.source_generation()?.as_ref() == Some(expected))
     }
+}
+
+fn is_generated_temporary_name(name: &str) -> bool {
+    let Some(generated) = name.strip_prefix(TEMPORARY_PREFIX) else {
+        return false;
+    };
+    let identifier = [WAL_SUFFIX, SHM_SUFFIX, JOURNAL_SUFFIX]
+        .iter()
+        .find_map(|suffix| generated.strip_suffix(suffix))
+        .unwrap_or(generated);
+    uuid::Uuid::try_parse(identifier)
+        .is_ok_and(|parsed| parsed.hyphenated().to_string() == identifier)
 }
 
 pub fn sidecar(database: &Path, suffix: &str) -> PathBuf {
@@ -243,16 +257,38 @@ pub fn non_empty_size(path: &Path) -> io::Result<u64> {
     Ok(fingerprint(path)?.map_or(0, |found| found.size))
 }
 
-pub fn sha256_file(path: &Path) -> io::Result<String> {
-    let mut file = fs::File::open(path)?;
+pub fn sha256_file(path: &Path) -> Result<String, MigrationFailure> {
+    hash_chunks(path, &mut || Ok(()))
+}
+
+pub(crate) fn sha256_file_paced(
+    path: &Path,
+    control: &BuildControl,
+) -> Result<String, MigrationFailure> {
+    let mut started = Instant::now();
+    hash_chunks(path, &mut || {
+        control.check()?;
+        control.pace(started.elapsed());
+        started = Instant::now();
+        Ok(())
+    })
+}
+
+fn hash_chunks(
+    path: &Path,
+    after_chunk: &mut dyn FnMut() -> Result<(), MigrationFailure>,
+) -> Result<String, MigrationFailure> {
+    let io = |error: io::Error| MigrationFailure::from_io(&error);
+    let mut file = fs::File::open(path).map_err(io)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0_u8; HASH_CHUNK_BYTES];
     loop {
-        let read = file.read(&mut buffer)?;
+        let read = file.read(&mut buffer).map_err(io)?;
         if read == 0 {
             break;
         }
         hasher.update(&buffer[..read]);
+        after_chunk()?;
     }
     Ok(hasher
         .finalize()
@@ -305,8 +341,21 @@ pub fn publish(temporary: &Path, destination: &Path) -> io::Result<Publication> 
     }
 }
 
+#[cfg(unix)]
 pub fn fsync_directory(directory: &Path) -> io::Result<()> {
-    fs::File::open(directory).and_then(|handle| handle.sync_all())
+    fs::File::open(directory)?.sync_all()
+}
+
+#[cfg(windows)]
+pub fn fsync_directory(directory: &Path) -> io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+
+    fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(directory)?
+        .sync_all()
 }
 
 pub(crate) fn directory_barrier(sync: &super::DirectorySync, directory: &Path) -> io::Result<()> {
@@ -325,28 +374,18 @@ pub(crate) fn directory_barrier(sync: &super::DirectorySync, directory: &Path) -
 
 #[cfg(unix)]
 fn is_unsupported_directory_sync(error: &io::Error) -> bool {
-    matches!(
-        error.raw_os_error(),
-        Some(libc::EISDIR | libc::EINVAL | libc::EPERM | libc::ENOTSUP)
-    )
+    error.raw_os_error().is_some_and(|code| {
+        code == libc::EINVAL || code == libc::ENOTSUP || code == libc::EOPNOTSUPP
+    })
 }
 
 #[cfg(windows)]
 fn is_unsupported_directory_sync(error: &io::Error) -> bool {
     const ERROR_INVALID_FUNCTION: i32 = 1;
-    const ERROR_ACCESS_DENIED: i32 = 5;
     const ERROR_NOT_SUPPORTED: i32 = 50;
-    const ERROR_INVALID_PARAMETER: i32 = 87;
-    const ERROR_DIRECTORY: i32 = 267;
     matches!(
         error.raw_os_error(),
-        Some(
-            ERROR_INVALID_FUNCTION
-                | ERROR_ACCESS_DENIED
-                | ERROR_NOT_SUPPORTED
-                | ERROR_INVALID_PARAMETER
-                | ERROR_DIRECTORY
-        )
+        Some(ERROR_INVALID_FUNCTION | ERROR_NOT_SUPPORTED)
     )
 }
 

@@ -15,6 +15,7 @@ pub enum FailureKind {
     Cancelled,
     SourceChanged,
     Transient,
+    DestinationConflict,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -31,6 +32,8 @@ const CANCELLED: &str = "LEDGER_MIGRATION_CANCELLED";
 const LOW_DISK: &str = "LEDGER_MIGRATION_LOW_DISK";
 const TARGET_INTEGRITY: &str = "LEDGER_MIGRATION_TARGET_INTEGRITY";
 const LEDGER_SCHEMA: &str = "LEDGER_SCHEMA";
+const DESTINATION_CONFLICT: &str = "LEDGER_MIGRATION_DESTINATION_CONFLICT";
+pub(crate) const TEMPORARY_NOT_CREATED: &str = "LEDGER_MIGRATION_TEMPORARY_NOT_CREATED";
 
 impl MigrationFailure {
     pub fn new(kind: FailureKind, code: impl Into<String>, message: impl Into<String>) -> Self {
@@ -47,6 +50,19 @@ impl MigrationFailure {
 
     pub fn source_changed(message: impl Into<String>) -> Self {
         Self::new(FailureKind::SourceChanged, SOURCE_CHANGED, message)
+    }
+
+    pub fn destination_conflict(message: impl Into<String>) -> Self {
+        Self::new(
+            FailureKind::DestinationConflict,
+            DESTINATION_CONFLICT,
+            message,
+        )
+    }
+
+    pub fn temporary_not_created(error: &io::Error) -> Self {
+        let failure = Self::from_io(error);
+        Self::new(failure.kind, TEMPORARY_NOT_CREATED, failure.message)
     }
 
     pub fn cancelled() -> Self {
@@ -106,6 +122,9 @@ impl MigrationFailure {
 
     pub fn from_verification(error: &(dyn Error + 'static)) -> Self {
         let diagnosis = Diagnosis::of(error);
+        if diagnosis.unreadable_row {
+            return Self::parity("Migrated rows could not be read back as written");
+        }
         let kind = if diagnosis.disk_full {
             FailureKind::LowDisk
         } else {
@@ -139,6 +158,7 @@ impl MigrationFailure {
 struct Diagnosis {
     code: String,
     corrupt: bool,
+    unreadable_row: bool,
     disk_full: bool,
 }
 
@@ -152,6 +172,7 @@ impl Diagnosis {
                 return Self {
                     code: UNDECODABLE_LEDGER_ROW.into(),
                     corrupt: true,
+                    unreadable_row: true,
                     disk_full: false,
                 };
             }
@@ -159,6 +180,7 @@ impl Diagnosis {
                 return Self {
                     code: LEDGER_SCHEMA.into(),
                     corrupt: true,
+                    unreadable_row: false,
                     disk_full: false,
                 };
             }
@@ -169,6 +191,7 @@ impl Diagnosis {
                     return Self {
                         code: code.into(),
                         corrupt: true,
+                        unreadable_row: false,
                         disk_full: false,
                     };
                 }
@@ -185,6 +208,7 @@ impl Diagnosis {
                     return Self {
                         code: format!("{code:?}"),
                         corrupt: true,
+                        unreadable_row: false,
                         disk_full: false,
                     };
                 }
@@ -201,6 +225,7 @@ impl Diagnosis {
         Self {
             code: first_code.unwrap_or_else(|| "UNKNOWN".into()),
             corrupt: false,
+            unreadable_row: false,
             disk_full,
         }
     }

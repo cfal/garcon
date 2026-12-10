@@ -565,6 +565,7 @@ async fn run_migration_custody(
         WAIT,
         store.with_migration_custody(
             key,
+            tokio_util::sync::CancellationToken::new(),
             Box::new(move || {
                 work_ran.set(true);
                 Box::pin(async { ((), crate::store::MigrationCustodyEffect::Unchanged) })

@@ -49,6 +49,7 @@ impl MigrationVerifier for IndependentVerifier {
         control: &BuildControl,
     ) -> Result<(), MigrationFailure> {
         control.check()?;
+        control.gate();
         let failed = checked(control);
         let target = open_read_only(&request.temporary).map_err(&failed)?;
         let verified = control
@@ -60,6 +61,7 @@ impl MigrationVerifier for IndependentVerifier {
         let Some(view) = &built.receipt.view else {
             return Ok(());
         };
+        control.gate();
         let target = open_read_only(&request.temporary).map_err(&failed)?;
         let source = match open_read_only(&request.files.legacy()) {
             Ok(source) => source,
@@ -109,6 +111,7 @@ fn verify_target(
     control: &BuildControl,
 ) -> Result<(), MigrationFailure> {
     let failed = checked(control);
+    let started = Instant::now();
     let integrity: Vec<String> = target
         .prepare("PRAGMA integrity_check")
         .and_then(|mut statement| {
@@ -120,6 +123,8 @@ fn verify_target(
     if integrity != ["ok"] {
         return Err(MigrationFailure::target_integrity(integrity.len()));
     }
+    control.check()?;
+    control.pace(started.elapsed());
     check_schema(target).map_err(&failed)?;
     let views = load_views(target).map_err(&failed)?;
     let current = validated_current_view(&views).map_err(&failed)?;
@@ -169,6 +174,7 @@ fn verify_target(
     })
     .map_err(&failed)?;
     control.check()?;
+    control.pace(started.elapsed());
     if let Some(ordinal) = gap {
         return Err(MigrationFailure::parity(format!(
             "Migrated rows are not contiguous at ordinal {ordinal}"
@@ -183,12 +189,16 @@ fn verify_target(
     let seq = view_seq(target, view.view_id.as_str())
         .map_err(&failed)?
         .ok_or_else(|| MigrationFailure::parity("Migrated ledger lost its view sequence"))?;
+    let started = Instant::now();
     let (facts, seqs) = read_target_facts(target).map_err(&failed)?;
     expect(
         "lookup view",
         seqs.iter().all(|&found| found == seq.value()),
     )?;
-    compare_facts(&facts, &built.facts)
+    let compared = compare_facts(&facts, &built.facts);
+    control.check()?;
+    control.pace(started.elapsed());
+    compared
 }
 
 fn compare_facts(actual: &LookupFacts, expected: &LookupFacts) -> Result<(), MigrationFailure> {
@@ -364,6 +374,7 @@ fn compare_lookups(
         format: LedgerFormat::V4,
     };
     let view_id = &view.view_id;
+    let mut started = Instant::now();
     compare(
         control,
         "current session",
@@ -382,16 +393,17 @@ fn compare_lookups(
                 .map(|mark| mark.map(|mark| (mark.ordinal, mark.at)))
         },
     )?;
+    control.check()?;
+    control.pace(started.elapsed());
     let head = built.receipt.row_count + 1;
-    let mut started = Instant::now();
-    for (index, before) in built
+    for before in built
         .facts
         .activity_markers
         .iter()
         .map(|(ordinal, _)| ordinal + 1)
         .chain([head])
-        .enumerate()
     {
+        started = Instant::now();
         control.check()?;
         compare(
             control,
@@ -399,10 +411,7 @@ fn compare_lookups(
             || run_outcome_before(source, LedgerFormat::Legacy, view_id.as_str(), before),
             || run_outcome_before(target, LedgerFormat::V4, view_id.as_str(), before),
         )?;
-        if (index as u64 + 1).is_multiple_of(PACE_EVERY_ROWS) {
-            control.pace(started.elapsed());
-            started = Instant::now();
-        }
+        control.pace(started.elapsed());
     }
     Ok(())
 }

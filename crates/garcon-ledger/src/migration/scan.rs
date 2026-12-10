@@ -52,7 +52,6 @@ fn scan_entry(entry: io::Result<fs::DirEntry>) -> io::Result<Option<ScannedChat>
         return Ok(None);
     }
     let files = ChatFiles::new(entry.path());
-    files.sweep_temporary_files()?;
     let legacy = files.legacy();
     let legacy_bytes = non_empty_size(&legacy)?;
     if legacy_bytes == 0 {

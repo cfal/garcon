@@ -176,6 +176,7 @@ async fn recovery_keeps_both_files_without_proof_of_redundancy() {
     run_local(async {
         for case in [
             "no receipt",
+            "no current view",
             "changed legacy payload",
             "missing interior row",
         ] {
@@ -192,6 +193,15 @@ async fn recovery_keeps_both_files_without_proof_of_redundancy() {
                     let db = Connection::open(files.v4()).unwrap();
                     db.execute("DELETE FROM ledger_migration_receipt", [])
                         .unwrap();
+                    db.close().unwrap();
+                }
+                "no current view" => {
+                    let db = Connection::open(files.v4()).unwrap();
+                    db.execute(
+                        "UPDATE transcript_views SET status = 'staging' WHERE status = 'current'",
+                        [],
+                    )
+                    .unwrap();
                     db.close().unwrap();
                 }
                 "changed legacy payload" => {
@@ -303,7 +313,7 @@ async fn cutover_refuses_a_temporary_ledger_that_changed_after_verification() {
             move |_, phase, call| {
                 if phase == CustodyPhase::Cutover && call == 0 {
                     let files = ChatFiles::new(&directory);
-                    for temporary in files.temporary_files().unwrap() {
+                    for temporary in files.generated_temporary_files().unwrap() {
                         fs::OpenOptions::new()
                             .write(true)
                             .open(&temporary)
@@ -445,7 +455,7 @@ async fn a_ledger_installed_during_the_build_is_never_replaced() {
         assert!(path.is_file());
         assert!(
             ChatFiles::new(&directory)
-                .temporary_files()
+                .generated_temporary_files()
                 .unwrap()
                 .is_empty()
         );
@@ -981,6 +991,55 @@ async fn an_unsupported_directory_sync_completes_the_publication_and_is_reported
         assert!(super::super::files::UNSUPPORTED_DIRECTORY_SYNC_REPORTED.load(Ordering::Acquire));
         migration.close().await;
         store.close_for_test().await.unwrap();
+    })
+    .await;
+}
+
+fn sealed_blocks(path: &Path) -> i64 {
+    let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let blocks = db
+        .query_row("SELECT count(*) FROM transcript_blocks", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    db.close().unwrap();
+    blocks
+}
+
+#[tokio::test]
+async fn recovery_proves_the_prefix_after_maintenance_sealed_post_cutover_rows() {
+    run_local(async {
+        let root = tempfile::tempdir().unwrap();
+        let path = write_legacy(
+            root.path(),
+            "dual",
+            "dual-view",
+            &transcript("dual-view", 6),
+        );
+        let rows = legacy_rows(&path);
+        let files = publish_dual_file(&root.path().join("dual"));
+        let store = new_store(root.path());
+        registered(&store, &["dual"]);
+        let key = store.capture_chat_key("dual").unwrap();
+        let pin = store.ensure_open_pinned(&key).await.unwrap();
+        appended(&store, "dual", 200);
+        drop(pin);
+        let sealed_before = sealed_blocks(&files.v4());
+        let mut steps = 0;
+        while store.maintain_if_idle(&key).await.unwrap() {
+            steps += 1;
+            assert!(steps < 1_000, "maintenance did not converge");
+        }
+        store.close_for_test().await.unwrap();
+        assert!(sealed_blocks(&files.v4()) > sealed_before);
+
+        let (store, migration) = restart_and_migrate(root.path(), "dual").await;
+        assert!(!files.legacy().exists());
+        migration.close().await;
+        store.close_for_test().await.unwrap();
+        let migrated = v4_rows(&files.v4());
+        assert_eq!(&migrated[..rows.len()], &rows[..]);
+        assert_eq!(migrated.len(), rows.len() + 200);
     })
     .await;
 }
