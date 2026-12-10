@@ -24,7 +24,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
 };
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::{collation::Collation, is_safe_integer, json::as_number, trim, utf16};
+use garcon_js::{is_safe_integer, json::as_number, trim, utf16};
 use http::{Method, StatusCode};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -438,7 +438,7 @@ impl ChatSearchRouteDeps {
         timestamps.sort_by(|(left_time, left_id), (right_time, right_id)| {
             right_time
                 .cmp(left_time)
-                .then_with(|| Collation::english().compare(left_id, right_id))
+                .then_with(|| left_id.cmp(right_id))
         });
         Ok(timestamps.into_iter().map(|(_, id)| id).collect())
     }

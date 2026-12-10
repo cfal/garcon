@@ -3,7 +3,7 @@ use garcon_contract::{
     chat_row_contracts::{parse_chat_row_content, parse_chat_row_title},
     transcript_notice_details::TranscriptNoticeDetail,
 };
-use garcon_js::{clock::to_iso_string, date_parse::date_parse, json::Opaque};
+use garcon_js::{clock::to_iso_string, json::Opaque, parse_iso_timestamp};
 use serde_json::Value;
 
 use crate::{
@@ -192,7 +192,7 @@ fn timestamp_at_or_after<'a>(candidate: &'a str, floor: Option<&'a str>) -> &'a 
     let Some(floor) = floor.filter(|floor| !floor.is_empty()) else {
         return candidate;
     };
-    match (date_parse(candidate), date_parse(floor)) {
+    match (parse_iso_timestamp(candidate), parse_iso_timestamp(floor)) {
         (None, _) => floor,
         (Some(at), Some(min)) if at < min => floor,
         _ => candidate,
@@ -226,6 +226,24 @@ mod tests {
             detail: Some(&TranscriptNoticeDetail::HandoffSummary),
             at: None,
         }
+    }
+
+    #[test]
+    fn keeps_a_notice_at_or_after_the_floor_reading_only_iso_timestamps() {
+        let floor = Some("2026-01-02T00:00:00.000Z");
+        assert_eq!(
+            timestamp_at_or_after("2026-01-03T00:00:00.000Z", floor),
+            "2026-01-03T00:00:00.000Z"
+        );
+        assert_eq!(
+            timestamp_at_or_after("2026-01-01T00:00:00.000Z", floor),
+            "2026-01-02T00:00:00.000Z"
+        );
+        assert_eq!(
+            timestamp_at_or_after("Sat, 03 Jan 2026 00:00:00 GMT", floor),
+            "2026-01-02T00:00:00.000Z"
+        );
+        assert_eq!(timestamp_at_or_after("not a time", None), "not a time");
     }
 
     #[tokio::test]

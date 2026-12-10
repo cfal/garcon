@@ -1,6 +1,5 @@
 use std::{cmp::Ordering, sync::LazyLock};
 
-use garcon_js::collation::Collation;
 use regex::Regex;
 
 static CLI_VERSION: LazyLock<Regex> = LazyLock::new(|| {
@@ -77,7 +76,7 @@ fn compare_prerelease(left: &str, right: &str) -> f64 {
                 (Some(_), Some(_)) => {}
                 (Some(_), None) => return -1.0,
                 (None, Some(_)) => return 1.0,
-                (None, None) => match Collation::english().compare(a, b) {
+                (None, None) => match a.cmp(b) {
                     Ordering::Less => return -1.0,
                     Ordering::Greater => return 1.0,
                     Ordering::Equal => {}
