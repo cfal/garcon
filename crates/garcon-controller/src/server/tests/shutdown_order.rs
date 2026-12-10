@@ -80,6 +80,43 @@ async fn shutdown_joins_the_private_cli_request_before_closing_stores() {
         .await;
 }
 
+#[tokio::test]
+async fn shutdown_closes_every_resource_in_one_recorded_order() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, _, controller) = start_with_http_chats(&[]).await;
+            let closed = controller.resources.test.closed.clone();
+            controller.shutdown().await.unwrap();
+            assert_eq!(
+                *closed.borrow(),
+                [
+                    "provider observers",
+                    "model_catalog_subscriptions",
+                    "scheduled",
+                    "browser sockets",
+                    "executors",
+                    "executor_changes",
+                    "chats",
+                    "executor_sockets",
+                    "listener",
+                    "cli listener drain",
+                    "cli listener",
+                    "transcript rendering",
+                    "auth_routes",
+                    "chat settings",
+                    "providers",
+                    "catalogs",
+                    "boards",
+                    "canvases",
+                    "workspace writes drain",
+                    "features",
+                    "tickets",
+                ]
+            );
+        })
+        .await;
+}
+
 #[derive(Clone, Copy)]
 struct DropObservation {
     lease_held: bool,

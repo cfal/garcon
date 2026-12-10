@@ -179,6 +179,33 @@ async fn shutdown_reaps_the_worker_before_it_releases_the_workspace_lease() {
             };
             assert!(position("chats") < position("local executor"));
             assert!(position("local executor") < position("listener"));
+            assert_eq!(
+                *closed.borrow(),
+                [
+                    "provider observers",
+                    "model_catalog_subscriptions",
+                    "scheduled",
+                    "browser sockets",
+                    "executors",
+                    "executor_changes",
+                    "chats",
+                    "local executor",
+                    "executor_sockets",
+                    "listener",
+                    "cli listener drain",
+                    "cli listener",
+                    "transcript rendering",
+                    "auth_routes",
+                    "chat settings",
+                    "providers",
+                    "catalogs",
+                    "boards",
+                    "canvases",
+                    "workspace writes drain",
+                    "features",
+                    "tickets",
+                ]
+            );
             assert!(leased.workspace.join("agent-data").is_dir());
             leased.assert_free().await;
         })
