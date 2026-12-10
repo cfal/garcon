@@ -212,7 +212,7 @@ pub(crate) struct PendingOpenCodeDecision {
 }
 
 impl PendingOpenCodeDecision {
-    pub fn new(route: &Route, occurrence_id: String, original_request_id: String) -> Self {
+    pub(crate) fn new(route: &Route, occurrence_id: String, original_request_id: String) -> Self {
         Self {
             occurrence_id,
             original_request_id,
@@ -389,24 +389,24 @@ struct PendingOpenCodeQuestion {
     questions: Vec<AskUserQuestionPrompt>,
 }
 
-pub struct OpenCodeQuestionController {
+pub(crate) struct OpenCodeQuestionController {
     options: Rc<OpenCodeQuestionControllerOptions>,
     pending: RefCell<IndexMap<String, Rc<PendingOpenCodeQuestion>>>,
 }
 
 impl OpenCodeQuestionController {
-    pub fn new(options: Rc<OpenCodeQuestionControllerOptions>) -> Rc<Self> {
+    pub(crate) fn new(options: Rc<OpenCodeQuestionControllerOptions>) -> Rc<Self> {
         Rc::new(Self {
             options,
             pending: RefCell::default(),
         })
     }
 
-    pub fn idle(&self) -> bool {
+    pub(crate) fn idle(&self) -> bool {
         self.pending.borrow().is_empty()
     }
 
-    pub fn handle(
+    pub(crate) fn handle(
         self: &Rc<Self>,
         client: Rc<dyn OpenCodeClient>,
         event: &SseEvent,
@@ -484,7 +484,7 @@ impl OpenCodeQuestionController {
         );
     }
 
-    pub fn cancel_for_session(&self, agent_session_id: &str, reason: &str) {
+    pub(crate) fn cancel_for_session(&self, agent_session_id: &str, reason: &str) {
         let matching: Vec<_> = self
             .pending
             .borrow()
@@ -500,7 +500,7 @@ impl OpenCodeQuestionController {
         }
     }
 
-    pub fn clear(&self) {
+    pub(crate) fn clear(&self) {
         self.pending.borrow_mut().clear();
     }
 

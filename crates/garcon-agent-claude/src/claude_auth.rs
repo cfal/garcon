@@ -12,7 +12,7 @@ const AUTH_STATUS_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ClaudeAuthStatus {
+pub(crate) struct ClaudeAuthStatus {
     pub authenticated: bool,
     pub can_reauth: bool,
     pub label: String,
@@ -25,7 +25,7 @@ fn parse_claude_auth_status(output: &str) -> Option<Value> {
     payload.is_object().then_some(payload)
 }
 
-pub async fn get_claude_auth_status(
+pub(crate) async fn get_claude_auth_status(
     binary: &OsStr,
     anthropic_base_url: Option<&str>,
     anthropic_api_key: Option<&str>,

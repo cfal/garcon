@@ -68,7 +68,7 @@ pub fn discover_shells(
     Ok(discover(environment.get("PATH")?.map(OsString::from)))
 }
 
-pub async fn discover_shells_async(
+pub(crate) async fn discover_shells_async(
     environment: &dyn AgentEnvironmentReader,
 ) -> ExecutorResult<Vec<DiscoveredShell>> {
     if !cfg!(any(target_os = "linux", target_os = "macos")) {

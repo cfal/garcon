@@ -5,7 +5,7 @@ use garcon_agents_common::shared::attachments::{
 use garcon_js::json::Opaque;
 use serde_json::{Value, json};
 
-pub struct ClaudeUserInputFrameOptions<'a> {
+pub(crate) struct ClaudeUserInputFrameOptions<'a> {
     pub content: &'a Opaque,
     pub session_id: &'a str,
     pub uuid: &'a str,
@@ -14,14 +14,14 @@ pub struct ClaudeUserInputFrameOptions<'a> {
 
 #[derive(Clone, Copy, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum ClaudeUserInputPriority {
+pub(crate) enum ClaudeUserInputPriority {
     Next,
 }
 
-pub const CLAUDE_STEERING_PROMPT_PREFIX: &str =
+pub(crate) const CLAUDE_STEERING_PROMPT_PREFIX: &str =
     "The user sent steering guidance for the active task:\n\n";
 
-pub fn build_claude_user_input_frame(
+pub(crate) fn build_claude_user_input_frame(
     options: ClaudeUserInputFrameOptions<'_>,
 ) -> serde_json::Result<String> {
     #[derive(serde::Serialize)]
@@ -53,7 +53,7 @@ pub fn build_claude_user_input_frame(
     })
 }
 
-pub fn build_claude_initial_user_content(
+pub(crate) fn build_claude_initial_user_content(
     command: &str,
     attachments: &[AttachmentInput<'_>],
 ) -> serde_json::Result<Opaque> {
@@ -78,11 +78,11 @@ pub fn build_claude_initial_user_content(
     Ok(Value::Array(blocks).into())
 }
 
-pub fn build_claude_steering_user_content(input: &str) -> Opaque {
+pub(crate) fn build_claude_steering_user_content(input: &str) -> Opaque {
     json!([{ "type": "text", "text": format!("{CLAUDE_STEERING_PROMPT_PREFIX}{input}") }]).into()
 }
 
-pub fn claude_steering_inputs_from_native_content(content: &Value) -> Option<Vec<&str>> {
+pub(crate) fn claude_steering_inputs_from_native_content(content: &Value) -> Option<Vec<&str>> {
     let blocks = content.as_array().filter(|blocks| !blocks.is_empty())?;
     blocks
         .iter()

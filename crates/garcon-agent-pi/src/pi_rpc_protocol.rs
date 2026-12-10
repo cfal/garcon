@@ -201,7 +201,7 @@ pub fn rejected_pi_steer(reason: AgentSteerRejectionReason, message: &str) -> Ag
     }
 }
 
-pub fn classify_pi_steer_rejection(error: &PiRpcCommandError) -> AgentSteerResult {
+pub(crate) fn classify_pi_steer_rejection(error: &PiRpcCommandError) -> AgentSteerResult {
     use AgentSteerRejectionReason as Reason;
 
     let message = error.to_string().to_ascii_lowercase();

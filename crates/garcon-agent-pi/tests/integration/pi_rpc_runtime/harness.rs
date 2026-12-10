@@ -28,7 +28,7 @@ use garcon_interface::{
     resources::ExecutorResult,
 };
 use garcon_js::clock::SystemClock;
-pub use garcon_test_doubles::LogLevel as Level;
+pub(crate) use garcon_test_doubles::LogLevel as Level;
 use garcon_test_doubles::RecordingLogger;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
@@ -41,11 +41,11 @@ use tokio::{
     time::{Instant, sleep, timeout, timeout_at},
 };
 
-pub const WAIT: Duration = Duration::from_secs(5);
-pub const SESSION_ID: &str = "pi-session-1";
+pub(crate) const WAIT: Duration = Duration::from_secs(5);
+pub(crate) const SESSION_ID: &str = "pi-session-1";
 const MODEL: &str = "github-copilot/gpt-5.4";
 
-pub struct Harness {
+pub(crate) struct Harness {
     _directory: tempfile::TempDir,
     root: PathBuf,
     control: PathBuf,
@@ -56,13 +56,13 @@ pub struct Harness {
     spawned: Rc<Notify>,
 }
 
-pub struct IdlePurgeTiming {
+pub(crate) struct IdlePurgeTiming {
     pub interval_ms: u64,
     pub max_idle_ms: i64,
 }
 
 #[derive(Default)]
-pub struct ExecutionOptions {
+pub(crate) struct ExecutionOptions {
     pub run_id: Option<&'static str>,
     pub chat_id: Option<&'static str>,
     pub command: Option<&'static str>,
@@ -73,7 +73,7 @@ pub struct ExecutionOptions {
     pub spawn: Option<Value>,
 }
 
-pub fn runtime_with_binary(binary: &str, logger: Rc<dyn AgentLogger>) -> PiRpcRuntime {
+pub(crate) fn runtime_with_binary(binary: &str, logger: Rc<dyn AgentLogger>) -> PiRpcRuntime {
     let config = Rc::new(create_pi_config(Rc::new(Environment {
         binary: binary.to_owned(),
         agent_directory: None,
@@ -87,7 +87,7 @@ pub fn runtime_with_binary(binary: &str, logger: Rc<dyn AgentLogger>) -> PiRpcRu
 }
 
 impl Harness {
-    pub async fn new(idle_purge: Option<IdlePurgeTiming>) -> Self {
+    pub(crate) async fn new(idle_purge: Option<IdlePurgeTiming>) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let root = fs::canonicalize(directory.path()).await.unwrap();
         for part in ["project", "sessions", "agent"] {
@@ -136,11 +136,11 @@ impl Harness {
         }
     }
 
-    pub fn runtime(&self) -> PiRpcRuntime {
+    pub(crate) fn runtime(&self) -> PiRpcRuntime {
         self.runtime.clone()
     }
 
-    pub fn another_runtime(&self) -> PiRpcRuntime {
+    pub(crate) fn another_runtime(&self) -> PiRpcRuntime {
         PiRpcRuntime::new(
             self.config.clone(),
             self.logger.clone(),
@@ -148,19 +148,19 @@ impl Harness {
         )
     }
 
-    pub fn logger(&self) -> &Rc<RecordingLogger> {
+    pub(crate) fn logger(&self) -> &Rc<RecordingLogger> {
         &self.logger
     }
 
-    pub fn root(&self) -> &Path {
+    pub(crate) fn root(&self) -> &Path {
         &self.root
     }
 
-    pub fn sessions_directory(&self) -> String {
+    pub(crate) fn sessions_directory(&self) -> String {
         self.root.join("sessions").to_str().unwrap().to_owned()
     }
 
-    pub fn session_path(&self, session_id: &str) -> String {
+    pub(crate) fn session_path(&self, session_id: &str) -> String {
         self.root
             .join("sessions")
             .join(format!("{session_id}.jsonl"))
@@ -169,17 +169,17 @@ impl Harness {
             .to_owned()
     }
 
-    pub async fn write_session_file(&self, session_id: &str, content: &str) -> String {
+    pub(crate) async fn write_session_file(&self, session_id: &str, content: &str) -> String {
         let path = self.session_path(session_id);
         fs::write(&path, content).await.unwrap();
         path
     }
 
-    pub fn spawn_count(&self) -> usize {
+    pub(crate) fn spawn_count(&self) -> usize {
         self.fakes.borrow().len()
     }
 
-    pub async fn fake(&self, index: usize) -> Rc<Fake> {
+    pub(crate) async fn fake(&self, index: usize) -> Rc<Fake> {
         let deadline = Instant::now() + WAIT;
         loop {
             let notified = self.spawned.notified();
@@ -197,7 +197,7 @@ impl Harness {
         }
     }
 
-    pub async fn wait_for_active(&self, session_id: &str) -> RuntimeSteerTarget {
+    pub(crate) async fn wait_for_active(&self, session_id: &str) -> RuntimeSteerTarget {
         let deadline = Instant::now() + WAIT;
         loop {
             if let Some(target) = self.runtime.capture_steer_target(session_id) {
@@ -211,7 +211,10 @@ impl Harness {
         }
     }
 
-    pub fn execution(&self, options: ExecutionOptions) -> (PiExecutionRequest, Rc<Collected>) {
+    pub(crate) fn execution(
+        &self,
+        options: ExecutionOptions,
+    ) -> (PiExecutionRequest, Rc<Collected>) {
         let (operation, collected) = collect(options.run_id.unwrap_or("run-default"));
         let mut env: IndexMap<String, String> = options
             .env
@@ -238,7 +241,7 @@ impl Harness {
         )
     }
 
-    pub fn start(&self, options: ExecutionOptions) -> (PiStartRequest, Rc<Collected>) {
+    pub(crate) fn start(&self, options: ExecutionOptions) -> (PiStartRequest, Rc<Collected>) {
         let (execution, collected) = self.execution(options);
         (
             PiStartRequest {
@@ -249,7 +252,7 @@ impl Harness {
         )
     }
 
-    pub fn resume(
+    pub(crate) fn resume(
         &self,
         options: ExecutionOptions,
         session_id: &str,
@@ -270,7 +273,12 @@ impl Harness {
         )
     }
 
-    pub fn steer(&self, runtime: PiRpcRuntime, input: &str, client_message_id: &str) -> Steer {
+    pub(crate) fn steer(
+        &self,
+        runtime: PiRpcRuntime,
+        input: &str,
+        client_message_id: &str,
+    ) -> Steer {
         let target = runtime.capture_steer_target(SESSION_ID);
         Steer {
             runtime,
@@ -291,18 +299,18 @@ impl Harness {
     }
 }
 
-pub struct Steer {
+pub(crate) struct Steer {
     runtime: PiRpcRuntime,
     request: RuntimeSteerRequest,
 }
 
 impl Steer {
-    pub fn target(mut self, target: Option<RuntimeSteerTarget>) -> Self {
+    pub(crate) fn target(mut self, target: Option<RuntimeSteerTarget>) -> Self {
         self.request.target = target;
         self
     }
 
-    pub fn prepare(
+    pub(crate) fn prepare(
         mut self,
         prepare_delivery: Rc<dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<()>>>,
     ) -> Self {
@@ -310,7 +318,7 @@ impl Steer {
         self
     }
 
-    pub async fn send(self) -> Value {
+    pub(crate) async fn send(self) -> Value {
         serde_json::to_value(self.runtime.steer(self.request).await.unwrap()).unwrap()
     }
 }
@@ -332,7 +340,7 @@ impl AgentEnvironmentReader for Environment {
     }
 }
 
-pub fn assert_flag(args: &[String], flag: &str, value: &str) {
+pub(crate) fn assert_flag(args: &[String], flag: &str, value: &str) {
     let index = args
         .iter()
         .position(|arg| arg == flag)
@@ -340,7 +348,7 @@ pub fn assert_flag(args: &[String], flag: &str, value: &str) {
     assert_eq!(args[index + 1], value, "{flag} argument");
 }
 
-pub async fn wait_until(what: &str, condition: impl Fn() -> bool) {
+pub(crate) async fn wait_until(what: &str, condition: impl Fn() -> bool) {
     let deadline = Instant::now() + WAIT;
     while !condition() {
         assert!(Instant::now() < deadline, "Pi did not {what}");
@@ -367,7 +375,7 @@ async fn accept_fixtures(
     }
 }
 
-pub struct Fake {
+pub(crate) struct Fake {
     state: RefCell<Reports>,
     control: Mutex<OwnedWriteHalf>,
     changed: Notify,
@@ -457,37 +465,37 @@ impl Fake {
             .await;
     }
 
-    pub fn args(&self) -> Vec<String> {
+    pub(crate) fn args(&self) -> Vec<String> {
         self.state.borrow().args.clone().unwrap()
     }
 
-    pub fn commands(&self) -> Vec<Value> {
+    pub(crate) fn commands(&self) -> Vec<Value> {
         self.state.borrow().commands.clone()
     }
 
-    pub fn command(&self, kind: &str) -> Option<Value> {
+    pub(crate) fn command(&self, kind: &str) -> Option<Value> {
         self.commands()
             .into_iter()
             .find(|command| command["type"] == kind)
     }
 
-    pub fn environment(&self) -> Value {
+    pub(crate) fn environment(&self) -> Value {
         self.state.borrow().env.clone().unwrap_or(Value::Null)
     }
 
-    pub fn killed(&self) -> bool {
+    pub(crate) fn killed(&self) -> bool {
         !self.state.borrow().signals.is_empty()
     }
 
-    pub fn signals(&self) -> Vec<String> {
+    pub(crate) fn signals(&self) -> Vec<String> {
         self.state.borrow().signals.clone()
     }
 
-    pub fn disconnected(&self) -> bool {
+    pub(crate) fn disconnected(&self) -> bool {
         self.state.borrow().disconnected
     }
 
-    pub async fn wait_for_command(&self, kind: &str) -> Value {
+    pub(crate) async fn wait_for_command(&self, kind: &str) -> Value {
         self.wait_until(
             |reports| {
                 reports
@@ -501,21 +509,21 @@ impl Fake {
         self.command(kind).unwrap()
     }
 
-    pub async fn wait_killed(&self) {
+    pub(crate) async fn wait_killed(&self) {
         self.wait_until(|reports| !reports.signals.is_empty(), "receive a signal")
             .await;
     }
 
-    pub async fn wait_disconnected(&self) {
+    pub(crate) async fn wait_disconnected(&self) {
         self.wait_until(|reports| reports.disconnected, "exit")
             .await;
     }
 
-    pub async fn push_event(&self, event: Value) {
+    pub(crate) async fn push_event(&self, event: Value) {
         self.control(json!({ "event": event })).await;
     }
 
-    pub async fn push_raw(&self, lines: Vec<Value>) {
+    pub(crate) async fn push_raw(&self, lines: Vec<Value>) {
         let raw = lines
             .iter()
             .map(serde_json::to_string)
@@ -525,34 +533,34 @@ impl Fake {
         self.control(json!({ "raw": raw })).await;
     }
 
-    pub async fn push_raw_line(&self, line: &str) {
+    pub(crate) async fn push_raw_line(&self, line: &str) {
         self.control(json!({ "raw": line })).await;
     }
 
-    pub async fn push_stderr(&self, text: &str) {
+    pub(crate) async fn push_stderr(&self, text: &str) {
         self.control(json!({ "stderr": text })).await;
     }
 
-    pub async fn set_steering(&self, steering: &[&str]) {
+    pub(crate) async fn set_steering(&self, steering: &[&str]) {
         self.control(json!({ "steering": steering })).await;
     }
 
-    pub async fn set_behavior(&self, behavior: Value) {
+    pub(crate) async fn set_behavior(&self, behavior: Value) {
         self.control(json!({ "behavior": behavior })).await;
     }
 
-    pub async fn close(&self, code: i32) {
+    pub(crate) async fn close(&self, code: i32) {
         self.control(json!({ "close": code })).await;
     }
 }
 
-pub struct Collected {
+pub(crate) struct Collected {
     events: RefCell<Vec<Value>>,
     steerable: Cell<usize>,
     changed: Notify,
 }
 
-pub fn collect(run_id: impl Into<String>) -> (AgentRuntimeOperation, Rc<Collected>) {
+pub(crate) fn collect(run_id: impl Into<String>) -> (AgentRuntimeOperation, Rc<Collected>) {
     let collected = Rc::new(Collected {
         events: RefCell::default(),
         steerable: Cell::new(0),
@@ -578,15 +586,15 @@ impl Collected {
         self.changed.notify_one();
     }
 
-    pub fn events(&self) -> Vec<Value> {
+    pub(crate) fn events(&self) -> Vec<Value> {
         self.events.borrow().clone()
     }
 
-    pub fn last(&self) -> Value {
+    pub(crate) fn last(&self) -> Value {
         self.events().pop().expect("nothing was published")
     }
 
-    pub fn rows(&self) -> Vec<Value> {
+    pub(crate) fn rows(&self) -> Vec<Value> {
         self.events()
             .iter()
             .filter(|event| event["type"] == "rows")
@@ -594,11 +602,11 @@ impl Collected {
             .collect()
     }
 
-    pub fn steerable(&self) -> usize {
+    pub(crate) fn steerable(&self) -> usize {
         self.steerable.get()
     }
 
-    pub async fn wait_for_events(&self, count: usize) {
+    pub(crate) async fn wait_for_events(&self, count: usize) {
         let deadline = Instant::now() + WAIT;
         loop {
             let changed = self.changed.notified();
@@ -612,7 +620,7 @@ impl Collected {
         }
     }
 
-    pub async fn wait_for_steerable(&self, count: usize) {
+    pub(crate) async fn wait_for_steerable(&self, count: usize) {
         let deadline = Instant::now() + WAIT;
         loop {
             let changed = self.changed.notified();
@@ -627,7 +635,7 @@ impl Collected {
     }
 }
 
-pub fn describe(event: AgentRuntimeEvent) -> Value {
+pub(crate) fn describe(event: AgentRuntimeEvent) -> Value {
     match event {
         AgentRuntimeEvent::Rows { rows } => json!({
             "type": "rows",
@@ -669,7 +677,7 @@ pub fn describe(event: AgentRuntimeEvent) -> Value {
     }
 }
 
-pub fn run_ended(collected: &Collected) -> Vec<Value> {
+pub(crate) fn run_ended(collected: &Collected) -> Vec<Value> {
     collected
         .events()
         .into_iter()
@@ -677,7 +685,7 @@ pub fn run_ended(collected: &Collected) -> Vec<Value> {
         .collect()
 }
 
-pub fn assistant(text: &str) -> Value {
+pub(crate) fn assistant(text: &str) -> Value {
     json!({
         "type": "message_end",
         "message": {
@@ -689,11 +697,11 @@ pub fn assistant(text: &str) -> Value {
     })
 }
 
-pub fn settled() -> Value {
+pub(crate) fn settled() -> Value {
     json!({ "type": "agent_settled" })
 }
 
-pub fn matches(actual: &Value, expected: &Value) -> bool {
+pub(crate) fn matches(actual: &Value, expected: &Value) -> bool {
     match (actual, expected) {
         (Value::Object(actual), Value::Object(expected)) => {
             expected.iter().all(|(key, expected)| {
@@ -710,14 +718,14 @@ pub fn matches(actual: &Value, expected: &Value) -> bool {
     }
 }
 
-pub fn assert_matches(actual: &Value, expected: &Value) {
+pub(crate) fn assert_matches(actual: &Value, expected: &Value) {
     assert!(
         matches(actual, expected),
         "expected {actual} to match {expected}"
     );
 }
 
-pub fn assert_contains(value: &Value, text: &str) {
+pub(crate) fn assert_contains(value: &Value, text: &str) {
     let Some(value) = value.as_str() else {
         panic!("expected a string containing {text:?}, found {value}");
     };
@@ -727,7 +735,7 @@ pub fn assert_contains(value: &Value, text: &str) {
     );
 }
 
-pub async fn settle_io() {
+pub(crate) async fn settle_io() {
     for _ in 0..50 {
         tokio::task::yield_now().await;
     }
@@ -737,24 +745,24 @@ pub async fn settle_io() {
     }
 }
 
-pub fn launch<T: 'static>(future: impl Future<Output = T> + 'static) -> JoinHandle<T> {
+pub(crate) fn launch<T: 'static>(future: impl Future<Output = T> + 'static) -> JoinHandle<T> {
     tokio::task::spawn_local(future)
 }
 
-pub fn spawn_turn(
+pub(crate) fn spawn_turn(
     runtime: PiRpcRuntime,
     request: PiResumeRequest,
 ) -> JoinHandle<ExecutorResult<()>> {
     launch(async move { runtime.run_turn(request).await })
 }
 
-pub fn spawn_start(
+pub(crate) fn spawn_start(
     runtime: PiRpcRuntime,
     request: PiStartRequest,
 ) -> JoinHandle<ExecutorResult<PiStartedSession>> {
     launch(async move { runtime.start_session(request).await })
 }
 
-pub async fn joined<T>(handle: JoinHandle<T>) -> T {
+pub(crate) async fn joined<T>(handle: JoinHandle<T>) -> T {
     timeout(WAIT, handle).await.unwrap().unwrap()
 }

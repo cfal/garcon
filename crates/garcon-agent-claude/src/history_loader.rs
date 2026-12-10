@@ -43,7 +43,7 @@ use crate::{
     user_input::claude_steering_inputs_from_native_content,
 };
 
-pub fn parse_claude_jsonl_entry_with_source(
+pub(crate) fn parse_claude_jsonl_entry_with_source(
     line: &str,
     line_number: f64,
 ) -> Option<NativeSourced<Opaque>> {
@@ -140,7 +140,9 @@ fn compare_claude_sort_keys(a: &ClaudeSortKey, b: &ClaudeSortKey) -> Ordering {
     }
 }
 
-pub fn sort_claude_entries(entries: Vec<NativeSourced<Opaque>>) -> Vec<NativeSourced<Opaque>> {
+pub(crate) fn sort_claude_entries(
+    entries: Vec<NativeSourced<Opaque>>,
+) -> Vec<NativeSourced<Opaque>> {
     let mut keys: Vec<_> = entries
         .into_iter()
         .enumerate()
@@ -150,7 +152,7 @@ pub fn sort_claude_entries(entries: Vec<NativeSourced<Opaque>>) -> Vec<NativeSou
     keys.into_iter().map(|key| key.entry).collect()
 }
 
-pub async fn sort_claude_entries_in_steps(
+pub(crate) async fn sort_claude_entries_in_steps(
     entries: Vec<NativeSourced<Opaque>>,
     steps: &mut EventLoopSteps,
 ) -> Vec<NativeSourced<Opaque>> {
@@ -193,7 +195,7 @@ impl<'a> CollectedClaudeEntries<'a> {
     }
 }
 
-pub fn convert_claude_entries(
+pub(crate) fn convert_claude_entries(
     entries: &[NativeSourced<Opaque>],
 ) -> Result<Vec<NativeSourced<ChatMessage>>, InvalidTimeValue> {
     let mut collected = CollectedClaudeEntries::default();
@@ -207,7 +209,7 @@ pub fn convert_claude_entries(
     Ok(converter.messages)
 }
 
-pub async fn convert_claude_entries_in_steps(
+pub(crate) async fn convert_claude_entries_in_steps(
     entries: &[NativeSourced<Opaque>],
     steps: &mut EventLoopSteps,
 ) -> ExecutorResult<Vec<NativeSourced<ChatMessage>>> {
@@ -506,7 +508,7 @@ fn is_provider_owned_user_message(origin: &Value, text: &str) -> bool {
         || text == "Warmup"
 }
 
-pub async fn load_claude_chat_messages(
+pub(crate) async fn load_claude_chat_messages(
     native_path: Option<&str>,
     logger: Option<&dyn AgentLogger>,
     throw_on_error: bool,

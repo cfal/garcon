@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, future::Future, path::Path, rc::Rc, time::Durat
 
 use garcon_interface::{host::AgentEnvironmentReader, resources::ExecutorResult};
 
-pub struct Environment(pub BTreeMap<String, String>);
+pub(crate) struct Environment(pub BTreeMap<String, String>);
 
 impl AgentEnvironmentReader for Environment {
     fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
@@ -10,7 +10,11 @@ impl AgentEnvironmentReader for Environment {
     }
 }
 
-pub fn environment(binary: &Path, method: Option<&str>, api_key: Option<&str>) -> Rc<Environment> {
+pub(crate) fn environment(
+    binary: &Path,
+    method: Option<&str>,
+    api_key: Option<&str>,
+) -> Rc<Environment> {
     let mut env = BTreeMap::from([(
         "GARCON_ANTIGRAVITY_BINARY".into(),
         binary.to_string_lossy().into_owned(),
@@ -24,11 +28,11 @@ pub fn environment(binary: &Path, method: Option<&str>, api_key: Option<&str>) -
     Rc::new(Environment(env))
 }
 
-pub fn executable(path: &Path, script: &str) {
+pub(crate) fn executable(path: &Path, script: &str) {
     garcon_cases::fixtures::write_executable(path, script, 0o700).unwrap();
 }
 
-pub async fn bounded(test: impl Future<Output = ()>) {
+pub(crate) async fn bounded(test: impl Future<Output = ()>) {
     tokio::task::LocalSet::new()
         .run_until(async {
             tokio::time::timeout(Duration::from_secs(10), test)

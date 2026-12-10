@@ -10,11 +10,11 @@ use crate::{config::ClaudeConfig, model_context::resolve_claude_model};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ClaudeEndpointRuntime {
+pub(crate) struct ClaudeEndpointRuntime {
     pub env_overrides: IndexMap<String, String>,
 }
 
-pub fn build_claude_endpoint_runtime(
+pub(crate) fn build_claude_endpoint_runtime(
     endpoint: &ResolvedAgentEndpoint,
 ) -> Result<Option<ClaudeEndpointRuntime>, AgentIntegrationError> {
     if endpoint.selection.protocol != ApiProtocol::AnthropicMessages {
@@ -41,7 +41,7 @@ pub fn build_claude_endpoint_runtime(
     Ok(Some(ClaudeEndpointRuntime { env_overrides }))
 }
 
-pub fn build_claude_host_environment(
+pub(crate) fn build_claude_host_environment(
     config: &ClaudeConfig,
 ) -> ExecutorResult<Option<IndexMap<String, String>>> {
     let environment: IndexMap<_, _> = [
@@ -55,7 +55,7 @@ pub fn build_claude_host_environment(
     Ok((!environment.is_empty()).then_some(environment))
 }
 
-pub fn build_claude_process_environment(
+pub(crate) fn build_claude_process_environment(
     config: &ClaudeConfig,
 ) -> ExecutorResult<IndexMap<OsString, OsString>> {
     let mut environment: IndexMap<_, _> = std::env::vars_os()

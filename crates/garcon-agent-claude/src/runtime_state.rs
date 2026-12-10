@@ -13,16 +13,16 @@ use crate::{
     session_options::{ClaudeSessionOptions, normalize_claude_thinking_mode_for_state},
 };
 
-pub const CONVERSATION_RESET_FAILURE: &str = "Claude CLI cleared the conversation mid-turn. The chat transcript is unchanged; send the message again to continue from it.";
-pub const INTERRUPT_RECEIPT_TIMEOUT: Duration = Duration::from_secs(5);
-pub const INTERRUPT_COMPLETION_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const CONVERSATION_RESET_FAILURE: &str = "Claude CLI cleared the conversation mid-turn. The chat transcript is unchanged; send the message again to continue from it.";
+pub(crate) const INTERRUPT_RECEIPT_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const INTERRUPT_COMPLETION_TIMEOUT: Duration = Duration::from_secs(15);
 
-pub enum InterruptFallbackStage {
+pub(crate) enum InterruptFallbackStage {
     Receipt,
     Completion,
 }
 
-pub struct ClaudeRunningSession {
+pub(crate) struct ClaudeRunningSession {
     pub id: String,
     pub chat_id: String,
     clock: Rc<dyn Clock>,
@@ -74,17 +74,17 @@ impl AppliedSettings {
 }
 
 #[derive(Clone)]
-pub struct ClaudeSessionProcess {
+pub(crate) struct ClaudeSessionProcess {
     pub identity: Rc<()>,
     pub transport: ClaudeProcessTransport,
 }
 
 impl ClaudeRunningSession {
-    pub fn new(options: ClaudeSessionOptions) -> Self {
+    pub(crate) fn new(options: ClaudeSessionOptions) -> Self {
         Self::with_clock(options, Rc::new(SystemClock))
     }
 
-    pub fn with_clock(options: ClaudeSessionOptions, clock: Rc<dyn Clock>) -> Self {
+    pub(crate) fn with_clock(options: ClaudeSessionOptions, clock: Rc<dyn Clock>) -> Self {
         Self {
             id: options.agent_session_id.clone(),
             chat_id: options.chat_id.clone(),
@@ -108,11 +108,11 @@ impl ClaudeRunningSession {
         to_iso_string(self.clock.now_ms())
     }
 
-    pub fn initialization(&self) -> Option<CancellationToken> {
+    pub(crate) fn initialization(&self) -> Option<CancellationToken> {
         self.state.borrow().initialization.clone()
     }
 
-    pub fn begin_initialization(&self) {
+    pub(crate) fn begin_initialization(&self) {
         let displaced = self
             .state
             .borrow_mut()
@@ -121,26 +121,26 @@ impl ClaudeRunningSession {
         drop(displaced);
     }
 
-    pub fn take_initialization(&self) -> Option<CancellationToken> {
+    pub(crate) fn take_initialization(&self) -> Option<CancellationToken> {
         self.state.borrow_mut().initialization.take()
     }
 
-    pub fn active_turn(&self) -> Option<Rc<ClaudeActiveTurn>> {
+    pub(crate) fn active_turn(&self) -> Option<Rc<ClaudeActiveTurn>> {
         match &self.state.borrow().turn {
             TurnOwnership::Active { turn, .. } => Some(turn.clone()),
             TurnOwnership::Idle | TurnOwnership::Resuming(_) => None,
         }
     }
 
-    pub fn has_active_turn(&self) -> bool {
+    pub(crate) fn has_active_turn(&self) -> bool {
         matches!(self.state.borrow().turn, TurnOwnership::Active { .. })
     }
 
-    pub fn is_current_turn(&self, turn: &ClaudeActiveTurn) -> bool {
+    pub(crate) fn is_current_turn(&self, turn: &ClaudeActiveTurn) -> bool {
         matches!(&self.state.borrow().turn, TurnOwnership::Active { turn: current, .. } if std::ptr::eq(Rc::as_ptr(current), turn))
     }
 
-    pub fn activate_turn(&self, turn: Rc<ClaudeActiveTurn>) {
+    pub(crate) fn activate_turn(&self, turn: Rc<ClaudeActiveTurn>) {
         let mut state = self.state.borrow_mut();
         let (owner, displaced) = match std::mem::replace(&mut state.turn, TurnOwnership::Idle) {
             TurnOwnership::Idle => (None, None),
@@ -155,7 +155,7 @@ impl ClaudeRunningSession {
         drop(displaced);
     }
 
-    pub fn take_active_turn(&self) -> Option<Rc<ClaudeActiveTurn>> {
+    pub(crate) fn take_active_turn(&self) -> Option<Rc<ClaudeActiveTurn>> {
         let mut state = self.state.borrow_mut();
         match std::mem::replace(&mut state.turn, TurnOwnership::Idle) {
             TurnOwnership::Active { turn, owner } => {
@@ -171,11 +171,11 @@ impl ClaudeRunningSession {
         }
     }
 
-    pub fn has_turn_or_resume_owner(&self) -> bool {
+    pub(crate) fn has_turn_or_resume_owner(&self) -> bool {
         !matches!(self.state.borrow().turn, TurnOwnership::Idle)
     }
 
-    pub fn claim_resume(&self, owner: Rc<()>) {
+    pub(crate) fn claim_resume(&self, owner: Rc<()>) {
         let mut state = self.state.borrow_mut();
         state.turn = match std::mem::replace(&mut state.turn, TurnOwnership::Idle) {
             TurnOwnership::Active { turn, .. } => TurnOwnership::Active {
@@ -186,7 +186,7 @@ impl ClaudeRunningSession {
         };
     }
 
-    pub fn is_resume_owner(&self, owner: &Rc<()>) -> bool {
+    pub(crate) fn is_resume_owner(&self, owner: &Rc<()>) -> bool {
         match &self.state.borrow().turn {
             TurnOwnership::Resuming(current)
             | TurnOwnership::Active {
@@ -197,7 +197,7 @@ impl ClaudeRunningSession {
         }
     }
 
-    pub fn release_resume_owner(&self) {
+    pub(crate) fn release_resume_owner(&self) {
         let mut state = self.state.borrow_mut();
         state.turn = match std::mem::replace(&mut state.turn, TurnOwnership::Idle) {
             TurnOwnership::Active { turn, .. } => TurnOwnership::Active { turn, owner: None },
@@ -205,58 +205,58 @@ impl ClaudeRunningSession {
         };
     }
 
-    pub fn last_activity_at(&self) -> Instant {
+    pub(crate) fn last_activity_at(&self) -> Instant {
         self.state.borrow().last_activity_at
     }
 
-    pub fn touch(&self, at: Instant) {
+    pub(crate) fn touch(&self, at: Instant) {
         self.state.borrow_mut().last_activity_at = at;
     }
 
-    pub fn provider_state(&self) -> ClaudeProviderSessionState {
+    pub(crate) fn provider_state(&self) -> ClaudeProviderSessionState {
         self.state.borrow().provider_state
     }
 
-    pub fn replace_provider_state(
+    pub(crate) fn replace_provider_state(
         &self,
         next: ClaudeProviderSessionState,
     ) -> ClaudeProviderSessionState {
         std::mem::replace(&mut self.state.borrow_mut().provider_state, next)
     }
 
-    pub fn background_task_count(&self) -> usize {
+    pub(crate) fn background_task_count(&self) -> usize {
         self.state.borrow().background_tasks
     }
 
-    pub fn replace_background_task_count(&self, count: usize) -> usize {
+    pub(crate) fn replace_background_task_count(&self, count: usize) -> usize {
         std::mem::replace(&mut self.state.borrow_mut().background_tasks, count)
     }
 
-    pub fn replace_unowned_provider_activity(&self, unowned: bool) -> bool {
+    pub(crate) fn replace_unowned_provider_activity(&self, unowned: bool) -> bool {
         std::mem::replace(
             &mut self.state.borrow_mut().unowned_provider_activity,
             unowned,
         )
     }
 
-    pub fn process(&self) -> Option<ClaudeSessionProcess> {
+    pub(crate) fn process(&self) -> Option<ClaudeSessionProcess> {
         self.state.borrow().process.clone()
     }
 
-    pub fn has_process(&self) -> bool {
+    pub(crate) fn has_process(&self) -> bool {
         self.state.borrow().process.is_some()
     }
 
-    pub fn attach_process(&self, process: ClaudeSessionProcess) {
+    pub(crate) fn attach_process(&self, process: ClaudeSessionProcess) {
         let displaced = self.state.borrow_mut().process.replace(process);
         drop(displaced);
     }
 
-    pub fn take_process(&self) -> Option<ClaudeSessionProcess> {
+    pub(crate) fn take_process(&self) -> Option<ClaudeSessionProcess> {
         self.state.borrow_mut().process.take()
     }
 
-    pub fn process_id(&self) -> Option<u32> {
+    pub(crate) fn process_id(&self) -> Option<u32> {
         self.state
             .borrow()
             .process
@@ -264,7 +264,7 @@ impl ClaudeRunningSession {
             .and_then(|process| process.transport.pid())
     }
 
-    pub fn is_current_process(&self, identity: &Rc<()>) -> bool {
+    pub(crate) fn is_current_process(&self, identity: &Rc<()>) -> bool {
         self.state
             .borrow()
             .process
@@ -272,16 +272,16 @@ impl ClaudeRunningSession {
             .is_some_and(|process| Rc::ptr_eq(identity, &process.identity))
     }
 
-    pub fn retirement(&self) -> Option<Rc<Retirement>> {
+    pub(crate) fn retirement(&self) -> Option<Rc<Retirement>> {
         self.state.borrow().retirement.clone()
     }
 
-    pub fn set_retirement(&self, retirement: Rc<Retirement>) {
+    pub(crate) fn set_retirement(&self, retirement: Rc<Retirement>) {
         let displaced = self.state.borrow_mut().retirement.replace(retirement);
         drop(displaced);
     }
 
-    pub fn clear_retirement(&self, retirement: &Rc<Retirement>) {
+    pub(crate) fn clear_retirement(&self, retirement: &Rc<Retirement>) {
         let displaced = self
             .state
             .borrow_mut()
@@ -290,47 +290,47 @@ impl ClaudeRunningSession {
         drop(displaced);
     }
 
-    pub fn options(&self) -> ClaudeSessionOptions {
+    pub(crate) fn options(&self) -> ClaudeSessionOptions {
         self.state.borrow().options.clone()
     }
 
-    pub fn set_options(&self, options: ClaudeSessionOptions) {
+    pub(crate) fn set_options(&self, options: ClaudeSessionOptions) {
         self.state.borrow_mut().options = options;
     }
 
-    pub fn update_options(&self, update: impl FnOnce(&mut ClaudeSessionOptions)) {
+    pub(crate) fn update_options(&self, update: impl FnOnce(&mut ClaudeSessionOptions)) {
         update(&mut self.state.borrow_mut().options);
     }
 
-    pub fn current_permission_mode(&self) -> PermissionMode {
+    pub(crate) fn current_permission_mode(&self) -> PermissionMode {
         self.state.borrow().applied.permission_mode
     }
 
-    pub fn set_current_permission_mode(&self, mode: PermissionMode) {
+    pub(crate) fn set_current_permission_mode(&self, mode: PermissionMode) {
         self.state.borrow_mut().applied.permission_mode = mode;
     }
 
-    pub fn current_thinking_mode(&self) -> ThinkingMode {
+    pub(crate) fn current_thinking_mode(&self) -> ThinkingMode {
         self.state.borrow().applied.thinking_mode
     }
 
-    pub fn current_claude_thinking_mode(&self) -> ClaudeThinkingMode {
+    pub(crate) fn current_claude_thinking_mode(&self) -> ClaudeThinkingMode {
         self.state.borrow().applied.claude_thinking_mode
     }
 
-    pub fn current_model(&self) -> String {
+    pub(crate) fn current_model(&self) -> String {
         self.state.borrow().applied.model.clone()
     }
 
-    pub fn set_current_model(&self, model: &str) {
+    pub(crate) fn set_current_model(&self, model: &str) {
         self.state.borrow_mut().applied.model = model.to_owned();
     }
 
-    pub fn current_env_overrides(&self) -> Option<IndexMap<String, String>> {
+    pub(crate) fn current_env_overrides(&self) -> Option<IndexMap<String, String>> {
         self.state.borrow().applied.env_overrides.clone()
     }
 
-    pub fn apply_process_options(&self, options: ClaudeSessionOptions) {
+    pub(crate) fn apply_process_options(&self, options: ClaudeSessionOptions) {
         let mut state = self.state.borrow_mut();
         state.provider_state = ClaudeProviderSessionState::Unknown;
         state.background_tasks = 0;
@@ -344,7 +344,7 @@ impl ClaudeRunningSession {
     }
 }
 
-pub struct PendingPermission {
+pub(crate) struct PendingPermission {
     pub permission_occurrence_id: String,
     pub cli_request_id: Option<String>,
     pub agent_session_id: String,

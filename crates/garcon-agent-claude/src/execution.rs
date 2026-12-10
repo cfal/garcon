@@ -48,7 +48,7 @@ use crate::{
     },
 };
 
-pub struct ClaudeExecution {
+pub(crate) struct ClaudeExecution {
     pub host: Rc<AgentHost>,
     pub runtime: Rc<ClaudeCli>,
     pub native_sessions: Rc<PathNativeSessionCodec>,
@@ -240,7 +240,7 @@ impl ClaudeExecution {
         Ok(environment)
     }
 
-    pub async fn prepare_project_path_update(
+    pub(crate) async fn prepare_project_path_update(
         &self,
         request: AgentProjectPathUpdateRequest,
     ) -> ExecutorResult<Option<Rc<dyn AgentProjectPathUpdatePreparation>>> {

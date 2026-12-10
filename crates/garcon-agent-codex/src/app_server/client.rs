@@ -71,7 +71,7 @@ const EXIT_SITE: &str = "codex.app_server.exit";
 const START_SITE: &str = "codex.app_server.start";
 const SHUTDOWN_SITE: &str = "codex.app_server.shutdown";
 
-pub type CodexCliResolver = Rc<
+pub(crate) type CodexCliResolver = Rc<
     dyn Fn(&IndexMap<String, String>) -> LocalBoxFuture<'static, ExecutorResult<ResolvedCodexCli>>,
 >;
 pub type CodexAppServerEventListener = dyn Fn(&CodexAppServerEvent) -> ExecutorResult<()>;

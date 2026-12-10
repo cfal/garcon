@@ -10,7 +10,7 @@ use garcon_js::Number;
 
 const CLAUDE_SYNTHETIC_MODEL: &str = "<synthetic>";
 
-pub fn parse_claude_usage_line(line: &str) -> Option<UsageLine> {
+pub(crate) fn parse_claude_usage_line(line: &str) -> Option<UsageLine> {
     let entry = match parse_first_jsonl_value(line) {
         JsonlLineResult::Invalid { .. } | JsonlLineResult::Incomplete => {
             return Some(UsageLine::Malformed(MalformedUsage { timestamp_ms: None }));
@@ -63,7 +63,7 @@ pub fn parse_claude_usage_line(line: &str) -> Option<UsageLine> {
     }))
 }
 
-pub struct ClaudeUsageFormat;
+pub(crate) struct ClaudeUsageFormat;
 
 impl TranscriptUsageFormat for ClaudeUsageFormat {
     type State = ();

@@ -9,35 +9,35 @@ use garcon_agents_common::execution::runtime_events::{AgentRuntimeEvent, AgentRu
 use garcon_contract::chat_modes::{PermissionMode, is_permission_mode};
 use garcon_contract::chat_types::ToolUseChatMessage;
 use garcon_test_doubles::LogLevel;
-pub use garcon_test_doubles::RecordingLogger;
+pub(crate) use garcon_test_doubles::RecordingLogger;
 use indexmap::{IndexMap, IndexSet};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-pub const FIXED_NOW: i64 = 1_700_000_000_012;
+pub(crate) const FIXED_NOW: i64 = 1_700_000_000_012;
 
-pub const ORACLE_PROMPT_PART_ID: &str = "prt_oracle";
+pub(crate) const ORACLE_PROMPT_PART_ID: &str = "prt_oracle";
 
-pub type Published = Rc<RefCell<Vec<Value>>>;
+pub(crate) type Published = Rc<RefCell<Vec<Value>>>;
 
-pub fn publish_direct(operation: &AgentRuntimeOperation, event: AgentRuntimeEvent) {
+pub(crate) fn publish_direct(operation: &AgentRuntimeOperation, event: AgentRuntimeEvent) {
     (operation.publish)(event);
 }
 
-pub fn recording_logger() -> Rc<RecordingLogger> {
+pub(crate) fn recording_logger() -> Rc<RecordingLogger> {
     Rc::default()
 }
 
-pub fn text(value: &Value) -> &str {
+pub(crate) fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
 
-pub fn message_value(message: &impl Serialize) -> Value {
+pub(crate) fn message_value(message: &impl Serialize) -> Value {
     let bytes = serde_json::to_vec(message).expect("a message serializes");
     garcon_js::json::from_slice(&bytes).expect("a message is JSON")
 }
 
-pub fn tool_use_instance(message: &ToolUseChatMessage) -> Value {
+pub(crate) fn tool_use_instance(message: &ToolUseChatMessage) -> Value {
     use ToolUseChatMessage as Message;
     let name = match message {
         Message::Bash { .. } => "BashToolUseMessage",
@@ -74,7 +74,7 @@ pub fn tool_use_instance(message: &ToolUseChatMessage) -> Value {
     garcon_cases::markers::instance(name, fields)
 }
 
-pub fn event(value: &Value) -> SseEvent {
+pub(crate) fn event(value: &Value) -> SseEvent {
     SseEvent {
         id: value.get("id").and_then(Value::as_str).map(str::to_owned),
         kind: text(value.get("type").unwrap_or(&Value::Null)).to_owned(),
@@ -82,13 +82,13 @@ pub fn event(value: &Value) -> SseEvent {
     }
 }
 
-pub fn permission_mode(value: Option<&Value>) -> PermissionMode {
+pub(crate) fn permission_mode(value: Option<&Value>) -> PermissionMode {
     value
         .and_then(is_permission_mode)
         .unwrap_or(PermissionMode::Default)
 }
 
-pub fn terminal_value(terminal: &OpenCodeAssistantTerminal) -> Value {
+pub(crate) fn terminal_value(terminal: &OpenCodeAssistantTerminal) -> Value {
     match terminal {
         OpenCodeAssistantTerminal::Finished { message_id } => {
             serde_json::json!({ "outcome": "finished", "messageId": message_id })
@@ -109,7 +109,7 @@ pub fn terminal_value(terminal: &OpenCodeAssistantTerminal) -> Value {
     }
 }
 
-pub fn terminal(value: &Value) -> Option<OpenCodeAssistantTerminal> {
+pub(crate) fn terminal(value: &Value) -> Option<OpenCodeAssistantTerminal> {
     let message_id = || text(value.get("messageId").unwrap_or(&Value::Null)).to_owned();
     match value.get("outcome").and_then(Value::as_str)? {
         "finished" => Some(OpenCodeAssistantTerminal::Finished {
@@ -144,7 +144,7 @@ fn string_list(state: &Value, key: &str) -> Vec<String> {
         .collect()
 }
 
-pub fn build_turn(state: &Value, published: Option<Published>) -> OpenCodeTurnContext {
+pub(crate) fn build_turn(state: &Value, published: Option<Published>) -> OpenCodeTurnContext {
     let operation = AgentRuntimeOperation {
         run_id: match state.get("runId") {
             Some(Value::String(run_id)) => run_id.clone(),
@@ -247,13 +247,13 @@ fn string_map(values: &IndexMap<String, String>) -> Value {
     )
 }
 
-pub fn javascript_object(map: Map<String, Value>) -> Value {
+pub(crate) fn javascript_object(map: Map<String, Value>) -> Value {
     let mut value = Value::Object(map);
     garcon_js::json::normalize(&mut value);
     value
 }
 
-pub fn snapshot_turn(turn: &OpenCodeTurnContext) -> Value {
+pub(crate) fn snapshot_turn(turn: &OpenCodeTurnContext) -> Value {
     let data = turn.borrow();
     let mut snapshot = serde_json::json!({
         "providerMessageId": data.provider_message_id,
@@ -291,7 +291,7 @@ pub fn snapshot_turn(turn: &OpenCodeTurnContext) -> Value {
     snapshot
 }
 
-pub fn build_session(state: &Value) -> OpenCodeSession {
+pub(crate) fn build_session(state: &Value) -> OpenCodeSession {
     OpenCodeSession::new(SessionData {
         status: match state.get("status").and_then(Value::as_str) {
             Some("running") => SessionStatus::Running,
@@ -336,7 +336,7 @@ pub fn build_session(state: &Value) -> OpenCodeSession {
     })
 }
 
-pub fn snapshot_session(session: &OpenCodeSession) -> Value {
+pub(crate) fn snapshot_session(session: &OpenCodeSession) -> Value {
     let data = session.borrow();
     serde_json::json!({
         "status": match data.status {
@@ -360,7 +360,7 @@ pub fn snapshot_session(session: &OpenCodeSession) -> Value {
     })
 }
 
-pub fn lines(logger: &RecordingLogger) -> Vec<Value> {
+pub(crate) fn lines(logger: &RecordingLogger) -> Vec<Value> {
     logger
         .calls()
         .into_iter()

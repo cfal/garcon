@@ -1,7 +1,7 @@
 use super::*;
 
 impl ClaudeCli {
-    pub async fn run_claude_turn(
+    pub(crate) async fn run_claude_turn(
         self: &Rc<Self>,
         request: ClaudeResumeRequest,
     ) -> ExecutorResult<()> {
@@ -195,7 +195,7 @@ impl ClaudeCli {
             .is_some_and(|current| Rc::ptr_eq(&current, session))
     }
 
-    pub async fn prepare_claude_project_path_update(
+    pub(crate) async fn prepare_claude_project_path_update(
         &self,
         request: ClaudeProjectPathUpdate,
     ) -> ExecutorResult<()> {
@@ -243,7 +243,7 @@ impl ClaudeCli {
         self.retirements.wait(id, &request.chat_id).await
     }
 
-    pub fn set_internal_permission_mode(&self, id: &str, mode: PermissionMode) {
+    pub(crate) fn set_internal_permission_mode(&self, id: &str, mode: PermissionMode) {
         let Some(session) = self.session(id) else {
             return;
         };
@@ -270,7 +270,7 @@ impl ClaudeCli {
         }
     }
 
-    pub fn set_internal_thinking_mode(self: &Rc<Self>, id: &str, mode: ThinkingMode) {
+    pub(crate) fn set_internal_thinking_mode(self: &Rc<Self>, id: &str, mode: ThinkingMode) {
         let Some(session) = self.session(id) else {
             return;
         };
@@ -283,7 +283,11 @@ impl ClaudeCli {
         }
     }
 
-    pub fn set_internal_claude_thinking_mode(self: &Rc<Self>, id: &str, mode: ClaudeThinkingMode) {
+    pub(crate) fn set_internal_claude_thinking_mode(
+        self: &Rc<Self>,
+        id: &str,
+        mode: ClaudeThinkingMode,
+    ) {
         let Some(session) = self.session(id) else {
             return;
         };
@@ -296,7 +300,7 @@ impl ClaudeCli {
         }
     }
 
-    pub fn fail_claude_internal_session(
+    pub(crate) fn fail_claude_internal_session(
         self: &Rc<Self>,
         agent_session_id: &str,
         message: String,

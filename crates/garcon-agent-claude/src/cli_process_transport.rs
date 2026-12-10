@@ -34,31 +34,31 @@ use tokio::{
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-pub use garcon_agents_common::lifecycle::process_control::TerminationSignal as ClaudeProcessSignal;
+pub(crate) use garcon_agents_common::lifecycle::process_control::TerminationSignal as ClaudeProcessSignal;
 
-pub const MAX_STDOUT_FRAME_BYTES: usize = 64 * 1024 * 1024;
-pub const MAX_STDERR_TAIL_BYTES: usize = 16 * 1024;
-pub const PROCESS_EXIT_GRACE: Duration = Duration::from_secs(5);
-pub const PROCESS_EXIT_TERM: Duration = Duration::from_secs(5);
-pub const PROCESS_EXIT_KILL: Duration = Duration::from_secs(5);
+pub(crate) const MAX_STDOUT_FRAME_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_STDERR_TAIL_BYTES: usize = 16 * 1024;
+pub(crate) const PROCESS_EXIT_GRACE: Duration = Duration::from_secs(5);
+pub(crate) const PROCESS_EXIT_TERM: Duration = Duration::from_secs(5);
+pub(crate) const PROCESS_EXIT_KILL: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum ClaudeTransportFailureKind {
+pub(crate) enum ClaudeTransportFailureKind {
     Stdout,
     Stderr,
     Write,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ClaudeTransportFailure {
+pub(crate) struct ClaudeTransportFailure {
     pub kind: ClaudeTransportFailureKind,
     pub message: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ClaudeProcessExit {
+pub(crate) struct ClaudeProcessExit {
     pub exit_code: i32,
     pub stderr_bytes: usize,
     pub stderr_lines: usize,
@@ -69,7 +69,7 @@ pub struct ClaudeProcessExit {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct StderrSummary {
+pub(crate) struct StderrSummary {
     pub bytes: usize,
     pub lines: usize,
     pub retained_bytes: usize,
@@ -77,11 +77,11 @@ pub struct StderrSummary {
     pub truncated: bool,
 }
 
-pub type ClaudeExitStatus = Shared<LocalBoxFuture<'static, Result<i32, String>>>;
-pub type Retirement = Shared<LocalBoxFuture<'static, Result<(), String>>>;
-pub type ProcessInput = Pin<Box<dyn AsyncWrite>>;
-pub type ProcessOutput = Pin<Box<dyn AsyncRead>>;
-pub type KillProcess = dyn Fn(ClaudeProcessSignal) -> io::Result<()>;
+pub(crate) type ClaudeExitStatus = Shared<LocalBoxFuture<'static, Result<i32, String>>>;
+pub(crate) type Retirement = Shared<LocalBoxFuture<'static, Result<(), String>>>;
+pub(crate) type ProcessInput = Pin<Box<dyn AsyncWrite>>;
+pub(crate) type ProcessOutput = Pin<Box<dyn AsyncRead>>;
+pub(crate) type KillProcess = dyn Fn(ClaudeProcessSignal) -> io::Result<()>;
 
 pub(crate) fn shared_exit(
     exited: LocalBoxFuture<'static, Result<i32, String>>,
@@ -103,7 +103,7 @@ pub(crate) fn shared_exit(
 type ExitObservation = (&'static str, String);
 
 #[derive(Debug)]
-pub struct ClaudeExitUnconfirmed(Vec<ExitObservation>);
+pub(crate) struct ClaudeExitUnconfirmed(Vec<ExitObservation>);
 
 impl ClaudeExitUnconfirmed {
     pub(crate) fn from_observations(observations: Vec<ExitObservation>) -> Result<(), Self> {
@@ -145,22 +145,22 @@ pub(crate) struct ClaudeProbeTasks {
 }
 
 impl ClaudeProbeTasks {
-    pub fn assert_open(&self) -> Result<(), String> {
+    pub(crate) fn assert_open(&self) -> Result<(), String> {
         if self.tasks.is_closed() {
             return Err("Claude CLI probe owner is shut down".to_owned());
         }
         Ok(())
     }
 
-    pub fn spawn(&self, task: impl Future<Output = ()> + 'static) {
+    pub(crate) fn spawn(&self, task: impl Future<Output = ()> + 'static) {
         self.tasks.spawn_local(task);
     }
 
-    pub fn cancellation(&self) -> &CancellationToken {
+    pub(crate) fn cancellation(&self) -> &CancellationToken {
         &self.shutdown
     }
 
-    pub fn observe_exit(&self, context: &'static str, exit: ClaudeExitStatus) {
+    pub(crate) fn observe_exit(&self, context: &'static str, exit: ClaudeExitStatus) {
         let errors = self.exit_errors.clone();
         self.spawn(async move {
             if let Err(detail) = exit.await {
@@ -169,7 +169,7 @@ impl ClaudeProbeTasks {
         });
     }
 
-    pub async fn shutdown(&self) -> Result<(), ClaudeExitUnconfirmed> {
+    pub(crate) async fn shutdown(&self) -> Result<(), ClaudeExitUnconfirmed> {
         self.tasks.close();
         self.shutdown.cancel();
         self.tasks.wait().await;
@@ -177,7 +177,7 @@ impl ClaudeProbeTasks {
     }
 }
 
-pub struct ClaudeSubprocess {
+pub(crate) struct ClaudeSubprocess {
     pub stdin: Option<ProcessInput>,
     pub stdout: Option<ProcessOutput>,
     pub stderr: Option<ProcessOutput>,
@@ -186,14 +186,14 @@ pub struct ClaudeSubprocess {
     pub kill: Rc<KillProcess>,
 }
 
-pub struct ClaudeProcessOptions {
+pub(crate) struct ClaudeProcessOptions {
     pub executable: OsString,
     pub arguments: Vec<OsString>,
     pub cwd: PathBuf,
     pub environment: IndexMap<OsString, OsString>,
 }
 
-pub async fn spawn_claude_subprocess(
+pub(crate) async fn spawn_claude_subprocess(
     options: ClaudeProcessOptions,
 ) -> io::Result<ClaudeSubprocess> {
     spawn_claude_subprocess_with_stdin(options, Stdio::piped).await
@@ -312,7 +312,7 @@ pub(crate) async fn spawn_claude_subprocess_with_stdin(
     })
 }
 
-pub struct ClaudeProcessTransportOptions {
+pub(crate) struct ClaudeProcessTransportOptions {
     pub process: ClaudeSubprocess,
     pub logger: Rc<dyn AgentLogger>,
     pub session_id: String,
@@ -324,7 +324,7 @@ pub struct ClaudeProcessTransportOptions {
 }
 
 #[derive(Default)]
-pub struct ClaudeWriteLineOptions {
+pub(crate) struct ClaudeWriteLineOptions {
     pub before_write: Option<Box<dyn FnOnce() -> ExecutorResult<()>>>,
     pub attempt_timeout: Option<Duration>,
     pub kill_process_after_attempt_failure: bool,
@@ -356,10 +356,10 @@ struct Inner {
 }
 
 #[derive(Clone)]
-pub struct ClaudeProcessTransport(Rc<Inner>);
+pub(crate) struct ClaudeProcessTransport(Rc<Inner>);
 
 impl ClaudeProcessTransport {
-    pub fn new(options: ClaudeProcessTransportOptions) -> Self {
+    pub(crate) fn new(options: ClaudeProcessTransportOptions) -> Self {
         let ClaudeSubprocess {
             stdin,
             stdout,
@@ -479,16 +479,16 @@ impl ClaudeProcessTransport {
         Self(inner)
     }
 
-    pub fn pid(&self) -> Option<u32> {
+    pub(crate) fn pid(&self) -> Option<u32> {
         self.0.pid
     }
-    pub fn exited(&self) -> ClaudeExitStatus {
+    pub(crate) fn exited(&self) -> ClaudeExitStatus {
         self.0.exited.clone()
     }
-    pub fn killed(&self) -> bool {
+    pub(crate) fn killed(&self) -> bool {
         self.0.killed.get()
     }
-    pub fn kill(&self, signal: ClaudeProcessSignal) -> io::Result<()> {
+    pub(crate) fn kill(&self, signal: ClaudeProcessSignal) -> io::Result<()> {
         self.0.kill(signal)
     }
     #[cfg(all(test, unix))]
@@ -496,7 +496,7 @@ impl ClaudeProcessTransport {
         self.0.stderr.borrow().summary()
     }
 
-    pub fn write_line(
+    pub(crate) fn write_line(
         &self,
         jsonl: String,
         options: ClaudeWriteLineOptions,
@@ -520,7 +520,7 @@ impl ClaudeProcessTransport {
         Box::pin(async move { completed.await? })
     }
 
-    pub fn retire(&self) -> Retirement {
+    pub(crate) fn retire(&self) -> Retirement {
         self.retire_with_shutdown(None)
     }
 

@@ -170,7 +170,8 @@ pub fn antigravity_cli_failure(result: &AntigravityCliResult) -> String {
     }
 }
 
-pub type RunModels = dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<AntigravityCliResult>>;
+pub(crate) type RunModels =
+    dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<AntigravityCliResult>>;
 
 pub fn create_antigravity_catalog(
     run_models: Rc<RunModels>,

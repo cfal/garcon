@@ -43,7 +43,7 @@ const SPEED_OPTIONS: [(CodexSpeed, &str, &str, &str); 3] = [
     ),
 ];
 
-pub fn codex_speed_setting() -> AgentSettingDescriptor {
+pub(crate) fn codex_speed_setting() -> AgentSettingDescriptor {
     AgentSettingDescriptor {
         key: "speed".into(),
         label: "Speed".into(),

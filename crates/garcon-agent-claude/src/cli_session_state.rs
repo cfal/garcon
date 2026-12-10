@@ -18,7 +18,7 @@ type SessionHandler = Rc<dyn Fn(&Rc<ClaudeRunningSession>)>;
 type FailSession = Rc<dyn Fn(&Rc<ClaudeRunningSession>, String)>;
 
 #[derive(Clone)]
-pub struct ClaudeProviderStateHandlers {
+pub(crate) struct ClaudeProviderStateHandlers {
     pub logger: Rc<dyn AgentLogger>,
     pub finish: SessionHandler,
     pub fail: FailSession,
@@ -34,7 +34,7 @@ fn prefix(value: &str) -> String {
     String::from_utf16_lossy(&value.encode_utf16().take(8).collect::<Vec<_>>())
 }
 
-pub fn flush_deferred_claude_provider_idle(
+pub(crate) fn flush_deferred_claude_provider_idle(
     session: &Rc<ClaudeRunningSession>,
     handlers: &ClaudeProviderStateHandlers,
 ) {
@@ -173,7 +173,7 @@ fn settle_claude_provider_idle(
     }
 }
 
-pub fn handle_claude_provider_lifecycle_message(
+pub(crate) fn handle_claude_provider_lifecycle_message(
     message: &Value,
     session: &Rc<ClaudeRunningSession>,
     handlers: &ClaudeProviderStateHandlers,

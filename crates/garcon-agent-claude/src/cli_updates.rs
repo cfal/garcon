@@ -31,7 +31,7 @@ fn managed_settings_path() -> Option<&'static str> {
     }
 }
 
-pub fn create_claude_cli_updates(
+pub(crate) fn create_claude_cli_updates(
     config: ClaudeConfig,
     version_probe: Rc<ClaudeCliVersionProbe>,
     logger: Rc<dyn AgentLogger>,
@@ -92,7 +92,7 @@ pub fn create_claude_cli_updates(
     })
 }
 
-pub async fn read_claude_release_channel(
+pub(crate) async fn read_claude_release_channel(
     config: &ClaudeConfig,
     managed_path: Option<&str>,
 ) -> ExecutorResult<&'static str> {

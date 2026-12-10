@@ -28,7 +28,7 @@ use super::{
     },
 };
 
-pub struct OpenCodeExecution {
+pub(crate) struct OpenCodeExecution {
     pub runtime: Rc<OpenCodeRuntime>,
     pub native_sessions: Rc<PathNativeSessionCodec>,
 }
@@ -135,7 +135,7 @@ impl AgentRuntimeExecution for OpenCodeExecution {
 }
 
 impl OpenCodeExecution {
-    pub async fn compact(
+    pub(crate) async fn compact(
         &self,
         request: AgentRuntimeResumeRequest,
         publish: AgentRuntimePublisher,

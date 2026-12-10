@@ -259,7 +259,7 @@ fn store_output(
     }
 }
 
-pub fn plan_or_schedule_result(
+pub(crate) fn plan_or_schedule_result(
     timestamp: &str,
     call: &TrackedCall,
     previous: Option<&TrackedCall>,

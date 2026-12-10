@@ -26,7 +26,7 @@ use crate::{
     message_source_identity::codex_turn_id_from_entry_id,
 };
 
-pub type ForkPaginated =
+pub(crate) type ForkPaginated =
     dyn Fn(
         AgentNativeForkRequest,
         Option<String>,

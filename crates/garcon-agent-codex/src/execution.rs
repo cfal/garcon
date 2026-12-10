@@ -59,7 +59,7 @@ use crate::{
     service_tier::{CodexSpeed, codex_speed},
 };
 
-pub struct CodexExecution {
+pub(crate) struct CodexExecution {
     pub(crate) host: Rc<AgentHost>,
     pub(crate) runtime: CodexAppServerRuntime,
     pub(crate) native_sessions: Rc<PathNativeSessionCodec>,
@@ -159,7 +159,7 @@ impl AgentRuntimeExecution for CodexExecution {
 }
 
 impl CodexExecution {
-    pub async fn compact(
+    pub(crate) async fn compact(
         &self,
         request: AgentRuntimeResumeRequest,
         publish: AgentRuntimePublisher,

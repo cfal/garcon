@@ -39,7 +39,7 @@ fn pack_text(text: String) -> Value {
     Value::Object(Map::from_iter([(TAG.to_owned(), Value::Array(parts))]))
 }
 
-pub fn pack(value: Value) -> Value {
+pub(crate) fn pack(value: Value) -> Value {
     match value {
         Value::String(text) => pack_text(text),
         Value::Array(items) => Value::Array(items.into_iter().map(pack).collect()),
@@ -76,7 +76,7 @@ fn unpack_text(parts: &Value) -> Result<Value, CaseError> {
     Ok(Value::String(text))
 }
 
-pub fn unpack(value: Value) -> Result<Value, CaseError> {
+pub(crate) fn unpack(value: Value) -> Result<Value, CaseError> {
     match value {
         Value::Array(items) => items
             .into_iter()

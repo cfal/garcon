@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::tool_use_converter::{convert_amp_tool_use, is_amp_housekeeping_tool_use};
 
-pub fn get_assistant_content(message: &Value) -> &[Value] {
+pub(crate) fn get_assistant_content(message: &Value) -> &[Value] {
     message["content"]
         .as_array()
         .or_else(|| message["message"]["content"].as_array())
@@ -20,7 +20,7 @@ pub fn get_assistant_content(message: &Value) -> &[Value] {
         .unwrap_or_default()
 }
 
-pub fn get_user_text(message: &Value) -> String {
+pub(crate) fn get_user_text(message: &Value) -> String {
     get_assistant_content(message)
         .iter()
         .filter(|part| part["type"] == "text")
@@ -44,7 +44,7 @@ pub(crate) fn tool_result(timestamp: &str, part: &Value) -> ChatMessage {
     ))
 }
 
-pub fn convert_amp_message_to_chat_messages(
+pub(crate) fn convert_amp_message_to_chat_messages(
     timestamp: &str,
     message: &Value,
     hidden: &mut HashSet<String>,

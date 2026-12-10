@@ -102,7 +102,7 @@ struct State {
 }
 
 #[derive(Clone)]
-pub struct ShellExecution(Rc<State>);
+pub(crate) struct ShellExecution(Rc<State>);
 
 struct Request {
     context: AgentExecutionContextV5,
@@ -117,7 +117,7 @@ struct Command {
 }
 
 impl ShellExecution {
-    pub fn new(
+    pub(crate) fn new(
         scope: AgentResourceScope,
         logger: Rc<dyn AgentLogger>,
         environment: Rc<dyn AgentEnvironmentReader>,
@@ -297,7 +297,7 @@ impl ShellExecution {
         Ok(handle)
     }
 
-    pub fn history(
+    pub(crate) fn history(
         &self,
         chat_id: String,
         session_id: ExecutorResult<String>,
@@ -332,7 +332,7 @@ impl ShellExecution {
         .boxed_local()
     }
 
-    pub async fn release(&self, chat_id: &str, session_id: &str) -> ExecutorResult<()> {
+    pub(crate) async fn release(&self, chat_id: &str, session_id: &str) -> ExecutorResult<()> {
         if let Some(active) = self
             .0
             .active(chat_id)
@@ -354,7 +354,7 @@ impl ShellExecution {
         Ok(())
     }
 
-    pub async fn stop(&self) -> ExecutorResult<()> {
+    pub(crate) async fn stop(&self) -> ExecutorResult<()> {
         let _lifecycle = self.0.lifecycle.lock().await;
         self.0.closed.set(true);
         let active: Vec<_> = self.0.active.borrow().values().cloned().collect();

@@ -118,7 +118,10 @@ fn with_home<T>(
     }
 }
 
-pub fn cursor_acp_session_dir_path(id: &str, cursor_home: Option<&str>) -> HistoryResult<String> {
+pub(crate) fn cursor_acp_session_dir_path(
+    id: &str,
+    cursor_home: Option<&str>,
+) -> HistoryResult<String> {
     let safe_id = sanitize_session_id(id)?;
     with_home(cursor_home, |home| {
         session_directory(
@@ -130,7 +133,7 @@ pub fn cursor_acp_session_dir_path(id: &str, cursor_home: Option<&str>) -> Histo
     })
 }
 
-pub fn cursor_stream_json_session_dir_path(
+pub(crate) fn cursor_stream_json_session_dir_path(
     id: &str,
     project_path: &str,
     cursor_home: Option<&str>,

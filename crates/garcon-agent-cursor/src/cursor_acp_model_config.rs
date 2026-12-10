@@ -84,7 +84,7 @@ const PATTERNS: &[Pattern] = &[
     Pattern::gpt("gpt-5.1", false, false),
 ];
 
-pub fn cursor_acp_mode_for_permission_mode(permission_mode: &str) -> &'static str {
+pub(crate) fn cursor_acp_mode_for_permission_mode(permission_mode: &str) -> &'static str {
     if permission_mode == "plan" {
         "plan"
     } else {
@@ -202,7 +202,7 @@ pub fn assignments_for_cursor_model(
     .collect())
 }
 
-pub async fn configure_cursor_acp_session(
+pub(crate) async fn configure_cursor_acp_session(
     context: AcpSessionConfigurationContext<'_>,
     logger: Option<&dyn AgentLogger>,
 ) -> ExecutorResult<Value> {
@@ -218,7 +218,7 @@ pub async fn configure_cursor_acp_session(
     .await
 }
 
-pub async fn configure_cursor_acp_session_options(
+pub(crate) async fn configure_cursor_acp_session_options(
     client: &AcpClient,
     session_id: &str,
     model: &str,

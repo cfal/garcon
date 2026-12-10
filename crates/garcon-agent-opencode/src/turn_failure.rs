@@ -7,7 +7,7 @@ use garcon_js::clock::{Clock, to_iso_string};
 use super::sse_events::OpenCodeAssistantTerminal;
 use super::turn_events::OpenCodeTurnContext;
 
-pub const OPEN_CODE_ABORTED_TURN_FAILURE_MESSAGE: &str = "OpenCode interrupted the turn";
+pub(crate) const OPEN_CODE_ABORTED_TURN_FAILURE_MESSAGE: &str = "OpenCode interrupted the turn";
 
 pub fn latest_open_code_prompt_terminal(
     turn: &OpenCodeTurnContext,

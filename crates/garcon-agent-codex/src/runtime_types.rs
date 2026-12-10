@@ -27,7 +27,7 @@ pub(crate) fn restore_admission_abort(
     error
 }
 
-pub type CodexConfigObject = Map<String, serde_json::Value>;
+pub(crate) type CodexConfigObject = Map<String, serde_json::Value>;
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

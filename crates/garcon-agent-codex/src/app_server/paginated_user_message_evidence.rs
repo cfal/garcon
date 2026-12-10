@@ -21,12 +21,12 @@ use tokio_util::sync::CancellationToken;
 use super::converter::convert_codex_app_server_item;
 
 #[derive(Default)]
-pub struct CodexPaginatedItemEvidence {
+pub(crate) struct CodexPaginatedItemEvidence {
     pub messages: Vec<NativeSourced<ChatMessage>>,
     pub ordered_item_ids_by_turn: IndexMap<String, IndexSet<String>>,
 }
 
-pub async fn load_paginated_user_message_evidence(
+pub(crate) async fn load_paginated_user_message_evidence(
     native_path: &str,
     fallback_timestamp: &str,
     signal: &CancellationToken,

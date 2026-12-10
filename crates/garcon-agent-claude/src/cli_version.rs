@@ -25,8 +25,8 @@ use crate::cli_process_transport::{
     spawn_claude_subprocess_with_stdin,
 };
 
-pub type CliVersion = [Number; 3];
-pub const MINIMUM_CLAUDE_CLI_VERSION: CliVersion = [Number(2.0), Number(1.0), Number(238.0)];
+pub(crate) type CliVersion = [Number; 3];
+pub(crate) const MINIMUM_CLAUDE_CLI_VERSION: CliVersion = [Number(2.0), Number(1.0), Number(238.0)];
 const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const VERSION_PROBE_EXIT_GRACE: Duration = Duration::from_secs(1);
 const MAX_VERSION_OUTPUT_BYTES: usize = 16 * 1024;
@@ -35,13 +35,13 @@ static VERSION_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"([0-9]+)\.([0-9]+)\.([0-9]+)").expect("Claude CLI version expression")
 });
 
-pub fn parse_claude_cli_version(output: &str) -> Option<CliVersion> {
+pub(crate) fn parse_claude_cli_version(output: &str) -> Option<CliVersion> {
     let version = VERSION_PATTERN.captures(output)?;
     let component = |group| version.get(group)?.as_str().parse::<f64>().ok().map(Number);
     Some([component(1)?, component(2)?, component(3)?])
 }
 
-pub fn is_version_before(version: CliVersion, threshold: CliVersion) -> bool {
+pub(crate) fn is_version_before(version: CliVersion, threshold: CliVersion) -> bool {
     for (actual, minimum) in version.into_iter().zip(threshold) {
         if actual != minimum {
             return actual.0 < minimum.0;
@@ -168,13 +168,13 @@ struct VersionEntry {
 type VersionCache = Rc<RefCell<IndexMap<OsString, VersionEntry>>>;
 
 #[derive(Default)]
-pub struct ClaudeCliVersionProbe {
+pub(crate) struct ClaudeCliVersionProbe {
     versions: VersionCache,
     tasks: ClaudeProbeTasks,
 }
 
 impl ClaudeCliVersionProbe {
-    pub async fn assert_compatible(&self, binary: &OsStr) -> ExecutorResult<CliVersion> {
+    pub(crate) async fn assert_compatible(&self, binary: &OsStr) -> ExecutorResult<CliVersion> {
         self.tasks.assert_open()?;
         let version = self.version(binary).await?;
         if is_version_before(version, MINIMUM_CLAUDE_CLI_VERSION) {
@@ -188,11 +188,11 @@ impl ClaudeCliVersionProbe {
         Ok(version)
     }
 
-    pub fn invalidate(&self) {
+    pub(crate) fn invalidate(&self) {
         self.versions.borrow_mut().clear();
     }
 
-    pub async fn shutdown(&self) -> Result<(), ClaudeExitUnconfirmed> {
+    pub(crate) async fn shutdown(&self) -> Result<(), ClaudeExitUnconfirmed> {
         let result = self.tasks.shutdown().await;
         self.invalidate();
         result

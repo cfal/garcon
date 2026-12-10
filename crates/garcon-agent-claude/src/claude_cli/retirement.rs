@@ -1,7 +1,7 @@
 use super::*;
 
 impl ClaudeCli {
-    pub async fn release_session(
+    pub(crate) async fn release_session(
         &self,
         chat_id: &str,
         agent_session_id: Option<&str>,
@@ -20,7 +20,7 @@ impl ClaudeCli {
         self.retire_session(&session).await
     }
 
-    pub fn start_purge_timer(self: &Rc<Self>) {
+    pub(crate) fn start_purge_timer(self: &Rc<Self>) {
         let runtime = Rc::downgrade(self);
         self.idle_purger
             .start(DEFAULT_IDLE_SESSION_PURGE_INTERVAL_MS, move || {
@@ -58,7 +58,7 @@ impl ClaudeCli {
             });
     }
 
-    pub async fn shutdown(&self) -> Result<(), ClaudeExitUnconfirmed> {
+    pub(crate) async fn shutdown(&self) -> Result<(), ClaudeExitUnconfirmed> {
         self.shutting_down.set(true);
         self.idle_purger.stop();
         self.control.shutdown("Claude runtime shut down");
@@ -116,7 +116,10 @@ impl ClaudeCli {
         await_retirement(self.retire_session_process(session)).await
     }
 
-    pub fn retire_process_in_background(self: &Rc<Self>, session: &Rc<ClaudeRunningSession>) {
+    pub(crate) fn retire_process_in_background(
+        self: &Rc<Self>,
+        session: &Rc<ClaudeRunningSession>,
+    ) {
         match self.retire_session_process(session) {
             Ok(Some(retirement)) => {
                 let logger = self.logger.clone();
@@ -141,7 +144,7 @@ impl ClaudeCli {
         }
     }
 
-    pub fn retire_session_process(
+    pub(crate) fn retire_session_process(
         &self,
         session: &Rc<ClaudeRunningSession>,
     ) -> ExecutorResult<Option<Rc<crate::cli_process_transport::Retirement>>> {
@@ -182,7 +185,7 @@ impl ClaudeCli {
         Ok(Some(retirement))
     }
 
-    pub async fn abort_session(self: &Rc<Self>, id: &str) -> ExecutorResult<bool> {
+    pub(crate) async fn abort_session(self: &Rc<Self>, id: &str) -> ExecutorResult<bool> {
         let Some(session) = self.session(id) else {
             return Ok(false);
         };

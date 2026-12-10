@@ -27,7 +27,7 @@ use crate::{
 };
 
 #[derive(Default)]
-pub struct CodexMessageBuckets {
+pub(crate) struct CodexMessageBuckets {
     canonical: Vec<NativeSourced<ChatMessage>>,
     fallback_user: Vec<NativeSourced<ChatMessage>>,
     fallback_assistant: Vec<NativeSourced<ChatMessage>>,
@@ -37,7 +37,7 @@ pub struct CodexMessageBuckets {
     has_canonical_thinking: bool,
 }
 
-pub fn add_codex_jsonl_line(
+pub(crate) fn add_codex_jsonl_line(
     buckets: &mut CodexMessageBuckets,
     line: &str,
     context: &CodexJsonlNormalizationContext,
@@ -137,7 +137,7 @@ fn assert_importable(entry: &Value) -> ExecutorResult<()> {
     Ok(())
 }
 
-pub async fn sort_codex_messages_by_source(
+pub(crate) async fn sort_codex_messages_by_source(
     messages: Vec<NativeSourced<ChatMessage>>,
     steps: &mut EventLoopSteps,
 ) -> Vec<NativeSourced<ChatMessage>> {

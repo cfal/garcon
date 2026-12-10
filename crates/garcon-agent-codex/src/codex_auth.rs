@@ -37,7 +37,7 @@ const AUTH_STATUS_ERROR_OUTPUT_LIMIT: usize = 1_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum CodexAuthKind {
+pub(crate) enum CodexAuthKind {
     ApiKey,
     Chatgpt,
     External,
@@ -46,7 +46,7 @@ pub enum CodexAuthKind {
 }
 
 impl CodexAuthKind {
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::ApiKey => "api-key",
             Self::Chatgpt => "chatgpt",
@@ -59,7 +59,7 @@ impl CodexAuthKind {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CodexAuthStatus {
+pub(crate) struct CodexAuthStatus {
     pub authenticated: bool,
     pub can_reauth: bool,
     pub label: String,
@@ -77,7 +77,7 @@ impl CodexAuthStatus {
     }
 }
 
-pub struct CodexAuthStatusResolver {
+pub(crate) struct CodexAuthStatusResolver {
     config: CodexConfig,
     cached: RefCell<Option<CodexAuthStatus>>,
     generation: Cell<u64>,
@@ -85,7 +85,7 @@ pub struct CodexAuthStatusResolver {
 }
 
 impl CodexAuthStatusResolver {
-    pub fn new(config: CodexConfig, probe_timeout: Option<Duration>) -> Self {
+    pub(crate) fn new(config: CodexConfig, probe_timeout: Option<Duration>) -> Self {
         Self {
             config,
             cached: RefCell::default(),
@@ -94,7 +94,10 @@ impl CodexAuthStatusResolver {
         }
     }
 
-    pub async fn current(&self, signal: &CancellationToken) -> ExecutorResult<CodexAuthStatus> {
+    pub(crate) async fn current(
+        &self,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<CodexAuthStatus> {
         check_aborted(signal)?;
         self.current_or_load(signal).await
     }
@@ -107,17 +110,23 @@ impl CodexAuthStatusResolver {
         }
     }
 
-    pub async fn refresh(&self, signal: &CancellationToken) -> ExecutorResult<CodexAuthStatus> {
+    pub(crate) async fn refresh(
+        &self,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<CodexAuthStatus> {
         self.invalidate();
         self.load(signal).await
     }
 
-    pub fn invalidate(&self) {
+    pub(crate) fn invalidate(&self) {
         self.cached.take();
         self.generation.set(self.generation.get() + 1);
     }
 
-    pub async fn for_exec(&self, signal: &CancellationToken) -> ExecutorResult<CodexAuthStatus> {
+    pub(crate) async fn for_exec(
+        &self,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<CodexAuthStatus> {
         check_aborted(signal)?;
         if self.config.codex_api_key()?.is_some() {
             return Ok(CodexAuthStatus::new(CodexAuthKind::ApiKey, String::new()));
@@ -135,7 +144,7 @@ impl CodexAuthStatusResolver {
     }
 }
 
-pub async fn get_codex_auth_status(
+pub(crate) async fn get_codex_auth_status(
     config: &CodexConfig,
     signal: Option<&CancellationToken>,
     timeout: Duration,

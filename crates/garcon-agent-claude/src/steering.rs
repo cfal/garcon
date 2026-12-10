@@ -26,11 +26,11 @@ use crate::{
     },
 };
 
-pub const CLAUDE_STEER_WRITE_TIMEOUT: Duration = Duration::from_secs(15);
-pub const CLAUDE_STEER_IDLE_FENCE_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const CLAUDE_STEER_WRITE_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const CLAUDE_STEER_IDLE_FENCE_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum ClaudeSteeringInputObservation {
+pub(crate) enum ClaudeSteeringInputObservation {
     Queued {
         uuid: String,
     },
@@ -50,7 +50,7 @@ pub enum ClaudeSteeringInputObservation {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum ClaudeSteeringTerminalPhase {
+pub(crate) enum ClaudeSteeringTerminalPhase {
     BeforeStart,
     AfterStart,
 }
@@ -102,9 +102,9 @@ impl Drop for SteeringState {
 }
 
 #[derive(Default)]
-pub struct ClaudeTurnSteeringState(Rc<RefCell<SteeringState>>);
+pub(crate) struct ClaudeTurnSteeringState(Rc<RefCell<SteeringState>>);
 
-pub struct ClaudeSteeringReservation {
+pub(crate) struct ClaudeSteeringReservation {
     state: Weak<RefCell<SteeringState>>,
     id: u64,
 }
@@ -118,13 +118,13 @@ impl Drop for ClaudeSteeringReservation {
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
-pub struct ClaudeSteeringInterruptReceipt {
+pub(crate) struct ClaudeSteeringInterruptReceipt {
     pub cancelled_count: usize,
     pub still_queued_count: usize,
 }
 
 impl ClaudeTurnSteeringState {
-    pub fn reserve_delivery(&self) -> ClaudeSteeringReservation {
+    pub(crate) fn reserve_delivery(&self) -> ClaudeSteeringReservation {
         let mut state = self.0.borrow_mut();
         let id = state.next_reservation;
         state.next_reservation += 1;
@@ -135,7 +135,7 @@ impl ClaudeTurnSteeringState {
         }
     }
 
-    pub fn mark_submitted(&self, uuid: String) {
+    pub(crate) fn mark_submitted(&self, uuid: String) {
         self.0.borrow_mut().inputs.insert(
             uuid,
             NativeInput {
@@ -145,11 +145,11 @@ impl ClaudeTurnSteeringState {
         );
     }
 
-    pub fn remove_submitted(&self, uuid: &str) {
+    pub(crate) fn remove_submitted(&self, uuid: &str) {
         self.0.borrow_mut().drop_native_input(uuid);
     }
 
-    pub fn observe(&self, message: &Value) -> Option<ClaudeSteeringInputObservation> {
+    pub(crate) fn observe(&self, message: &Value) -> Option<ClaudeSteeringInputObservation> {
         use ClaudeSteeringInputObservation as Observation;
         let replay = message["type"] == "user" && message["isReplay"] == true;
         let uuid = if message["type"] == "command_lifecycle" {
@@ -212,16 +212,16 @@ impl ClaudeTurnSteeringState {
         }
     }
 
-    pub fn blocks_idle_settlement(&self) -> bool {
+    pub(crate) fn blocks_idle_settlement(&self) -> bool {
         let state = self.0.borrow();
         !state.reservations.is_empty() || !state.inputs.is_empty()
     }
 
-    pub fn has_deferred_idle(&self) -> bool {
+    pub(crate) fn has_deferred_idle(&self) -> bool {
         self.0.borrow().idle_deferred
     }
 
-    pub fn submitted_count(&self) -> usize {
+    pub(crate) fn submitted_count(&self) -> usize {
         self.0
             .borrow()
             .inputs
@@ -230,7 +230,7 @@ impl ClaudeTurnSteeringState {
             .count()
     }
 
-    pub fn active_count(&self) -> usize {
+    pub(crate) fn active_count(&self) -> usize {
         self.0
             .borrow()
             .inputs
@@ -239,15 +239,15 @@ impl ClaudeTurnSteeringState {
             .count()
     }
 
-    pub fn reservation_count(&self) -> usize {
+    pub(crate) fn reservation_count(&self) -> usize {
         self.0.borrow().reservations.len()
     }
 
-    pub fn remember_provider_idle(&self) {
+    pub(crate) fn remember_provider_idle(&self) {
         self.0.borrow_mut().idle_deferred = true;
     }
 
-    pub fn defer_idle(&self, on_timeout: impl FnOnce() + 'static, timeout: Duration) {
+    pub(crate) fn defer_idle(&self, on_timeout: impl FnOnce() + 'static, timeout: Duration) {
         let mut state = self.0.borrow_mut();
         state.idle_deferred = true;
         if state.inputs.is_empty() || state.idle_timer.is_some() {
@@ -274,15 +274,15 @@ impl ClaudeTurnSteeringState {
         );
     }
 
-    pub fn record_protocol_failure(&self, message: String) {
+    pub(crate) fn record_protocol_failure(&self, message: String) {
         self.0.borrow_mut().settlement_failure = Some(message);
     }
 
-    pub fn settlement_failure_message(&self) -> Option<String> {
+    pub(crate) fn settlement_failure_message(&self) -> Option<String> {
         self.0.borrow().settlement_failure.clone()
     }
 
-    pub fn observe_interrupt_receipt(
+    pub(crate) fn observe_interrupt_receipt(
         &self,
         cancelled: &[&str],
         still_queued: &[&str],
@@ -304,7 +304,7 @@ impl ClaudeTurnSteeringState {
         receipt
     }
 
-    pub fn clear(&self) {
+    pub(crate) fn clear(&self) {
         let mut state = self.0.borrow_mut();
         state.clear_deferred_idle();
         state.inputs.clear();
@@ -315,7 +315,7 @@ impl ClaudeTurnSteeringState {
 type SessionLookup = dyn Fn(&str) -> Option<Rc<ClaudeRunningSession>>;
 type FlushDeferredIdle = dyn Fn(&Rc<ClaudeRunningSession>, &Rc<ClaudeActiveTurn>);
 
-pub struct ClaudeSteeringControllerOptions {
+pub(crate) struct ClaudeSteeringControllerOptions {
     pub session: Rc<SessionLookup>,
     pub is_shutting_down: Rc<dyn Fn() -> bool>,
     pub logger: Rc<dyn AgentLogger>,
@@ -323,7 +323,7 @@ pub struct ClaudeSteeringControllerOptions {
     pub flush_deferred_idle: Rc<FlushDeferredIdle>,
 }
 
-pub struct ClaudeSteeringController {
+pub(crate) struct ClaudeSteeringController {
     options: ClaudeSteeringControllerOptions,
     identity: Rc<()>,
 }
@@ -353,14 +353,14 @@ impl Drop for SteeringDelivery<'_> {
 }
 
 impl ClaudeSteeringController {
-    pub fn new(options: ClaudeSteeringControllerOptions) -> Self {
+    pub(crate) fn new(options: ClaudeSteeringControllerOptions) -> Self {
         Self {
             options,
             identity: Rc::new(()),
         }
     }
 
-    pub fn capture_target(&self, agent_session_id: &str) -> Option<RuntimeSteerTarget> {
+    pub(crate) fn capture_target(&self, agent_session_id: &str) -> Option<RuntimeSteerTarget> {
         if (self.options.is_shutting_down)() {
             return None;
         }
@@ -380,7 +380,10 @@ impl ClaudeSteeringController {
         }))
     }
 
-    pub async fn steer(&self, request: RuntimeSteerRequest) -> ExecutorResult<AgentSteerResult> {
+    pub(crate) async fn steer(
+        &self,
+        request: RuntimeSteerRequest,
+    ) -> ExecutorResult<AgentSteerResult> {
         let target = request
             .target
             .as_deref()
@@ -492,7 +495,7 @@ impl ClaudeSteeringController {
         None
     }
 
-    pub fn handle_observation(
+    pub(crate) fn handle_observation(
         &self,
         session: &Rc<ClaudeRunningSession>,
         turn: &Rc<ClaudeActiveTurn>,

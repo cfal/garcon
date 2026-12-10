@@ -197,7 +197,7 @@ pub fn open_code_turn_requires_provider_quiescence(turn: &OpenCodeTurnContext) -
         || !turn.pending_steering_message_ids.is_empty()
 }
 
-pub fn create_open_code_prompt_part_id(new_id: &dyn Fn() -> String) -> String {
+pub(crate) fn create_open_code_prompt_part_id(new_id: &dyn Fn() -> String) -> String {
     format!("prt_{}", new_id().replace('-', ""))
 }
 

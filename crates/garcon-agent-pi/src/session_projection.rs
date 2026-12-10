@@ -14,11 +14,11 @@ use garcon_js::{
 };
 use serde_json::{Value, json};
 
-pub fn is_pi_session_entry(value: &Value) -> bool {
+pub(crate) fn is_pi_session_entry(value: &Value) -> bool {
     value["type"].is_string()
 }
 
-pub struct ProjectedSessionEntry<'a> {
+pub(crate) struct ProjectedSessionEntry<'a> {
     pub source_entry: &'a Value,
     pub messages: Vec<Value>,
 }
@@ -49,7 +49,7 @@ impl<'a> From<Option<&'a Value>> for EntryKey<'a> {
     }
 }
 
-pub async fn project_pi_history<'a>(
+pub(crate) async fn project_pi_history<'a>(
     entries: &'a [Value],
     steps: &mut EventLoopSteps,
 ) -> ExecutorResult<Vec<ProjectedSessionEntry<'a>>> {

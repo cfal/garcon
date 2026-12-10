@@ -11,7 +11,7 @@ use garcon_contract::agent_execution::AgentAttachment;
 use garcon_interface::resources::ExecutorResult;
 use tokio_util::task::TaskTracker;
 
-pub struct MaterializedClaudeDiskAttachments<'a> {
+pub(crate) struct MaterializedClaudeDiskAttachments<'a> {
     pub command: String,
     pub inline_attachments: Vec<AttachmentInput<'a>>,
     files: MaterializedAttachmentFiles<'a>,
@@ -23,12 +23,12 @@ impl MaterializedClaudeDiskAttachments<'_> {
         self.files.files.iter().map(|file| file.path.as_str())
     }
 
-    pub async fn cleanup(&self) {
+    pub(crate) async fn cleanup(&self) {
         self.files.cleanup().await;
     }
 }
 
-pub async fn materialize_claude_disk_attachments<'a>(
+pub(crate) async fn materialize_claude_disk_attachments<'a>(
     command: &str,
     attachments: &'a [AgentAttachment],
     directories: Option<&TaskTracker>,

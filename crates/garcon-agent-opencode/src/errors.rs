@@ -5,7 +5,7 @@ use garcon_base::{
     panic_containment::PanicReport,
 };
 
-pub fn error(name: &str, message: impl Into<String>) -> Box<dyn Error> {
+pub(crate) fn error(name: &str, message: impl Into<String>) -> Box<dyn Error> {
     NamedError {
         name: name.to_owned(),
         message: message.into(),
@@ -14,7 +14,7 @@ pub fn error(name: &str, message: impl Into<String>) -> Box<dyn Error> {
     .into()
 }
 
-pub fn shared_error(name: &str, message: impl Into<String>) -> SharedDiagnosticError {
+pub(crate) fn shared_error(name: &str, message: impl Into<String>) -> SharedDiagnosticError {
     SharedDiagnosticError::from_diagnostic(NamedError {
         name: name.to_owned(),
         message: message.into(),
@@ -22,7 +22,7 @@ pub fn shared_error(name: &str, message: impl Into<String>) -> SharedDiagnosticE
     })
 }
 
-pub fn error_of<'a, T: Error + 'static>(error: &'a (dyn Error + 'static)) -> Option<&'a T> {
+pub(crate) fn error_of<'a, T: Error + 'static>(error: &'a (dyn Error + 'static)) -> Option<&'a T> {
     match error.downcast_ref::<SharedDiagnosticError>() {
         Some(shared) => shared.source()?.downcast_ref::<T>(),
         None => error.downcast_ref::<T>(),
@@ -31,7 +31,7 @@ pub fn error_of<'a, T: Error + 'static>(error: &'a (dyn Error + 'static)) -> Opt
 
 #[derive(Debug, thiserror::Error)]
 #[error("{}", .0.summary())]
-pub struct ContainedPanic(pub PanicReport);
+pub(crate) struct ContainedPanic(pub PanicReport);
 
 impl DiagnosticError for ContainedPanic {
     fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
