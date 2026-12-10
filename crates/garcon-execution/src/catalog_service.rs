@@ -3,7 +3,6 @@ use std::{cell::RefCell, collections::HashSet, error::Error, rc::Rc};
 use futures::future::try_join_all;
 use garcon_base::{
     errors::{ErrorInput, is_abort_error},
-    event_loop::microtask_hop,
     executor_disconnect::as_agent_call_error,
     keyed_lock::LockAborted,
     log::{Logger, ScopedLogger, create_logger},
@@ -418,7 +417,6 @@ impl AgentCatalogService {
                 dispatch_deadline: query.dispatch_deadline,
             })
             .await;
-        microtask_hop().await;
         match snapshot {
             Ok(snapshot) => {
                 let key = (effective_executor_id(query.executor_id), agent_id.into());

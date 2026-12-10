@@ -10,7 +10,6 @@ use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, RuntimePermissionResponse,
 };
 use garcon_base::{
-    event_loop::microtask_hop,
     executor_disconnect::{EXECUTOR_DISCONNECTED_BEFORE_START, as_agent_call_error},
     subscription::Subscription,
 };
@@ -69,9 +68,6 @@ async fn hold_reconnect(fixture: &Fixture) -> (String, remote_faults::Frame) {
 }
 
 async fn assert_start_waits_for_reconnect(turns: &Turns, mut launch: Pin<&mut impl Future>) {
-    assert!(poll!(&mut launch).is_pending());
-    assert!(!turns.running());
-    microtask_hop().await;
     assert!(poll!(&mut launch).is_pending());
     assert!(turns.running());
 }

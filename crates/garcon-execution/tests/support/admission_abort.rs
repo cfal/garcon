@@ -116,29 +116,11 @@ async fn receipt(cause: Option<&str>, start: StartFailure) -> Value {
 }
 
 #[tokio::test]
-async fn initial_input_does_not_read_control_during_the_coordinators_first_poll() {
+async fn initial_input_is_refused_by_a_pending_control_pause() {
     LocalSet::new()
         .run_until(async {
             let (execution, ports) = fixture("terminal");
             let (command, ledger) = accepted_receipt().await;
-            let mut run = std::pin::pin!(execution.run_initial_input(AcceptedDirectInput {
-                command,
-                content: "synthetic".into(),
-                options: RunAgentTurnOptions {
-                    turn_id: Some("first".into()),
-                    client_request_id: Some("request".into()),
-                    ..Default::default()
-                },
-                settlement: Rc::new(ChatCommandSettlement::new(ledger)),
-                preparation: None,
-                dispatch: Some(Box::new(|_| panic!("the paused chat must not dispatch"))),
-                user_message_presentation: None,
-                admission_deadline: None,
-            }));
-            assert!(futures::poll!(&mut run).is_pending());
-            assert!(execution.owns_execution(CHAT));
-            assert_eq!(ports.project_checks.get(), 0);
-
             let mut control = ports.control_repository.load(CHAT);
             control.pause = Some(QueuePause {
                 id: "pause".into(),
@@ -148,7 +130,23 @@ async fn initial_input_does_not_read_control_during_the_coordinators_first_poll(
             });
             ports.control_repository.save(CHAT, &control).unwrap();
 
-            let error = run.await.unwrap_err();
+            let error = execution
+                .run_initial_input(AcceptedDirectInput {
+                    command,
+                    content: "synthetic".into(),
+                    options: RunAgentTurnOptions {
+                        turn_id: Some("first".into()),
+                        client_request_id: Some("request".into()),
+                        ..Default::default()
+                    },
+                    settlement: Rc::new(ChatCommandSettlement::new(ledger)),
+                    preparation: None,
+                    dispatch: Some(Box::new(|_| panic!("the paused chat must not dispatch"))),
+                    user_message_presentation: None,
+                    admission_deadline: None,
+                })
+                .await
+                .unwrap_err();
             assert_eq!(
                 error.to_string(),
                 "Chat execution is blocked by pending control state"
