@@ -10,6 +10,7 @@ use garcon_contract::{
     },
     chat_parentage::{ChatLineage, parse_chat_lineage},
     executors::is_executor_id,
+    js_safe_u64::JsSafeU64,
     preambles::{
         ChatPreambleSelection, PendingPreambleBoundary, normalize_chat_preamble_selection,
         normalize_pending_preamble_boundary,
@@ -18,7 +19,7 @@ use garcon_contract::{
 };
 use garcon_interface::transcript::AgentNativeSessionRef;
 use garcon_js::{
-    OptionalNullable, is_safe_integer,
+    OptionalNullable,
     json::{Opaque, as_number},
     number_to_string, parse_iso_timestamp,
 };
@@ -429,8 +430,8 @@ pub fn required_timestamp<'a>(
 
 fn safe_unsigned(value: &Value) -> Option<u64> {
     as_number(value)
-        .filter(|&number| number >= 0.0 && is_safe_integer(number))
-        .map(|number| number as u64)
+        .and_then(JsSafeU64::from_f64)
+        .map(JsSafeU64::get)
 }
 
 pub fn non_negative_safe_integer(value: &Value, field: &str) -> Result<u64, RegistryCodecError> {

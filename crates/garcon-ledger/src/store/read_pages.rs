@@ -2,7 +2,7 @@ use std::future::{Future, ready};
 
 use futures::{Stream, TryStreamExt, stream::try_unfold};
 use garcon_base::{errors::error_metadata, event_loop::yield_to_event_loop};
-use garcon_js::is_safe_integer;
+use garcon_contract::js_safe_u64::JsSafeU64;
 use rusqlite::{Connection, params};
 
 use crate::{
@@ -200,7 +200,7 @@ impl TranscriptLedgerStore {
         payload_bytes: Option<usize>,
     ) -> LedgerResult<Vec<LedgerRow>> {
         validate_replay_cursor(after)?;
-        if !is_safe_integer(through as f64) || through < after {
+        if JsSafeU64::new(through).is_none() || through < after {
             return Err(type_error(
                 "Transcript replay watermark must not precede its cursor",
             ));
@@ -345,10 +345,10 @@ impl TranscriptLedgerStore {
                 yield_to_event_loop().await;
                 previous
             } else {
-                if !is_safe_integer(watermark.ordinal as f64) {
+                if JsSafeU64::new(watermark.ordinal).is_none() {
                     return Err(type_error("Transcript watermark ordinal is invalid"));
                 }
-                if from == 0 || !is_safe_integer(from as f64) {
+                if from == 0 || JsSafeU64::new(from).is_none() {
                     return Err(type_error("Transcript starting ordinal is invalid"));
                 }
                 from - 1
@@ -365,7 +365,7 @@ impl TranscriptLedgerStore {
 }
 
 fn validate_replay_cursor(after: u64) -> LedgerResult<()> {
-    if !is_safe_integer(after as f64) {
+    if JsSafeU64::new(after).is_none() {
         return Err(type_error(
             "Transcript replay cursor must be a non-negative integer",
         ));
