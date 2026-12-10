@@ -2177,8 +2177,12 @@ adoption lock, core:
    carryover migration quarantine. The refusal is a typed transcript-unavailable
    error (HTTP 422 `TRANSCRIPT_UNAVAILABLE`, history error code
    `CARRYOVER_NOT_IMPORTED`, not retryable) whose message names Garcon 0.4.2,
-   the last release that imports that history. No view is created and the
-   segment files are left untouched; nothing collects them.
+   the last release that imports that history. Commands that need the
+   transcript answer that 422; the read routes (`messages`, `combined-messages`,
+   and the snapshot) answer HTTP 200 with the degraded history state, which
+   carries the same message so the browser and `garcon read` can tell the user to
+   open the chat once with Garcon 0.4.2. No view is created and the segment
+   files are left untouched; nothing collects them.
 2. Otherwise rechecks the chat's ownership epoch and creates the first current
    view in one initialization transaction with `content_start_ordinal` 1. When
    the registry records a session, the view holds that session fact followed by

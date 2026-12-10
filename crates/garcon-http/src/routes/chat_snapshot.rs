@@ -171,6 +171,7 @@ async fn read_snapshot_transcript(
                 && let ChatHistoryState::Degraded {
                     error_code,
                     retryable,
+                    ..
                 } = &history.history_state
             {
                 return Ok(Unavailable(UnavailableChatSnapshotTranscript {

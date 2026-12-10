@@ -138,12 +138,21 @@ impl TranscriptHistoryUnavailableError {
             history_state: ChatHistoryState::Degraded {
                 error_code: history_error_code.into(),
                 retryable,
+                message: None,
             },
         }
     }
 
     pub fn with_message(mut self, message: impl Into<String>) -> Self {
-        self.domain.message = message.into();
+        let message = message.into();
+        if let ChatHistoryState::Degraded {
+            message: history_message,
+            ..
+        } = &mut self.history_state
+        {
+            *history_message = Some(message.clone());
+        }
+        self.domain.message = message;
         self
     }
 
@@ -362,6 +371,7 @@ mod tests {
             ChatHistoryState::Degraded {
                 error_code: "SYNTHETIC_HISTORY_ERROR".into(),
                 retryable: true,
+                message: None,
             }
         );
     }

@@ -7,9 +7,9 @@ use std::{
 
 use crate::{
     adoption::{
-        CARRYOVER_NOT_IMPORTED, HISTORY_NOT_IMPORTED_NOTICE, LAST_RELEASE_IMPORTING_CARRYOVER,
-        RegisteredTranscriptChat, TranscriptAdoptionOptions, TranscriptAdoptionRegistry,
-        TranscriptAdoptionService, TranscriptSessionCache,
+        HISTORY_NOT_IMPORTED_NOTICE, LAST_RELEASE_IMPORTING_CARRYOVER, RegisteredTranscriptChat,
+        TranscriptAdoptionOptions, TranscriptAdoptionRegistry, TranscriptAdoptionService,
+        TranscriptSessionCache,
     },
     contracts::{LedgerNoticeDetail, LedgerRow, LedgerRowData, TranscriptView, transcript_view_id},
     errors::{LedgerError, safe_fence_diagnostic},
@@ -25,7 +25,7 @@ use garcon_base::{
 };
 use garcon_contract::{
     chat_types::{ChatMessage, parse_chat_message},
-    chat_view::ChatHistoryState,
+    chat_view::{CARRYOVER_NOT_IMPORTED, ChatHistoryState},
     error_codes::ErrorCode,
 };
 use garcon_interface::host::AgentLogger;
@@ -398,23 +398,22 @@ async fn refuses_legacy_carryover_without_creating_a_ledger() {
             let unavailable = error
                 .downcast_ref::<TranscriptHistoryUnavailableError>()
                 .unwrap();
+            let message = format!(
+                "This chat has earlier history that this release cannot import. Open it once with Garcon {LAST_RELEASE_IMPORTING_CARRYOVER} to import it."
+            );
             assert_eq!(
                 unavailable.history_state,
                 ChatHistoryState::Degraded {
                     error_code: CARRYOVER_NOT_IMPORTED.into(),
                     retryable: false,
+                    message: Some(message.clone()),
                 }
             );
             let domain = as_domain_error(error.as_ref()).unwrap();
             assert_eq!(domain.code, ErrorCode::TRANSCRIPT_UNAVAILABLE);
             assert_eq!(domain.status, 422);
             assert!(!domain.retryable);
-            assert_eq!(
-                error.to_string(),
-                format!(
-                    "This chat has earlier history that this release cannot import. Open it once with Garcon {LAST_RELEASE_IMPORTING_CARRYOVER} to import it."
-                )
-            );
+            assert_eq!(error.to_string(), message);
             assert!(!f.has_view(CHAT).await);
             assert_eq!(f.adopted.get(), 0);
             assert!(f.ensure(CHAT, None).await.is_err());
@@ -422,6 +421,171 @@ async fn refuses_legacy_carryover_without_creating_a_ledger() {
             f.registry.entry.borrow_mut().legacy_carryover = false;
             assert_eq!(f.ensure(CHAT, None).await.unwrap().content_start_ordinal, 1);
             assert_eq!(f.adopted.get(), 1);
+        })
+        .await;
+}
+
+#[cfg(feature = "test-support")]
+async fn in_held_storage_child(test: &str) -> bool {
+    const CHILD: &str = "GARCON_TEST_HELD_ADOPTION_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        crate::storage_gate::Recorder::shared();
+        return true;
+    }
+    let (_, module) = module_path!().split_once("::").unwrap();
+    let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+    child
+        .args(["--exact", &format!("{module}::{test}")])
+        .env(CHILD, "1");
+    garcon_cases::child_test::run_passing_child_test(child).await;
+    false
+}
+
+#[cfg(feature = "test-support")]
+async fn until_held(
+    adoption: &mut (impl std::future::Future<Output = LedgerResult<TranscriptView>> + Unpin),
+    hold: &mut crate::storage_gate::StorageIoHold,
+) {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::select! {
+            biased;
+            result = adoption => panic!("adoption settled before its storage hold: {result:?}"),
+            entered = hold.entered() => { entered.unwrap(); }
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn managed_adoption_held_in_seeding_cannot_seed_notify_or_repair_a_same_id_successor() {
+    if !in_held_storage_child(
+        "managed_adoption_held_in_seeding_cannot_seed_notify_or_repair_a_same_id_successor",
+    )
+    .await
+    {
+        return;
+    }
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let f = fixture(root.path());
+            let old = f.store.register_chat_key(CHAT).unwrap();
+            let mut hold = f.store.hold_next_cold_open_for_test(CHAT).unwrap();
+            let adoption: &dyn TranscriptViewAdoption = &f.adoption;
+            let mut seeding = Box::pin(adoption.ensure(&old, None));
+            until_held(&mut seeding, &mut hold).await;
+            let mut delete = Box::pin(f.store.delete_chat(&old));
+            assert!(futures::poll!(delete.as_mut()).is_pending());
+            hold.release();
+            delete.await.unwrap();
+            let successor = f.store.register_chat_key(CHAT).unwrap();
+            let view = f
+                .store
+                .seed_current_view(
+                    &successor,
+                    crate::store::InitializeViewInput {
+                        view_id: Some(transcript_view_id("same-id-successor").unwrap()),
+                        content_start_ordinal: 1,
+                        rows: &[],
+                    },
+                )
+                .await
+                .unwrap();
+            assert!(matches!(
+                seeding.await.unwrap_err().downcast_ref(),
+                Some(crate::store::LedgerAdmissionError::Retired)
+            ));
+            assert_eq!(f.adopted.get(), 0);
+            assert_eq!(f.registry.repairs.get(), 0);
+            assert_eq!(f.store.existing_current_view(CHAT).unwrap(), Some(view));
+            crate::service::TranscriptLedgerService::new(f.store.clone(), Default::default())
+                .drain_managed_for_shutdown()
+                .await
+                .unwrap();
+        })
+        .await;
+}
+
+#[cfg(feature = "test-support")]
+fn deleted_underneath(error: &(dyn std::error::Error + 'static)) -> bool {
+    matches!(
+        error.downcast_ref(),
+        Some(crate::store::LedgerAdmissionError::Retired)
+    ) || error.to_string() == format!("Chat ownership changed while adopting {CHAT}")
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn does_not_recreate_a_deleted_ledger_when_a_queued_adoption_acquires_the_lock() {
+    if !in_held_storage_child(
+        "does_not_recreate_a_deleted_ledger_when_a_queued_adoption_acquires_the_lock",
+    )
+    .await
+    {
+        return;
+    }
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let f = fixture(root.path());
+            let mut hold = f.store.hold_next_cold_open_for_test(CHAT).unwrap();
+            let mut first = Box::pin(f.ensure(CHAT, None));
+            until_held(&mut first, &mut hold).await;
+            let mut queued = Box::pin(f.ensure(CHAT, None));
+            assert!(futures::poll!(queued.as_mut()).is_pending());
+
+            f.registry.removed.set(true);
+            let (deleted, (first, queued)) =
+                tokio::join!(f.store.delete_chat_for_test(CHAT), async {
+                    hold.release();
+                    (first.await, queued.await)
+                });
+            deleted.unwrap();
+            assert!(deleted_underneath(first.unwrap_err().as_ref()));
+            assert!(deleted_underneath(queued.unwrap_err().as_ref()));
+            assert_eq!(f.adopted.get(), 0);
+            assert!(!root.path().join(CHAT).exists());
+        })
+        .await;
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn does_not_recreate_a_ledger_deleted_just_after_the_final_ownership_check() {
+    if !in_held_storage_child(
+        "does_not_recreate_a_ledger_deleted_just_after_the_final_ownership_check",
+    )
+    .await
+    {
+        return;
+    }
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let f = fixture(root.path());
+            let ledgers =
+                crate::directories::ensure_ledger_root_directory(root.path().to_str().unwrap())
+                    .unwrap();
+            let mut hold = crate::storage_gate::hold_io_for_test(
+                crate::storage_gate::IoKind::BulkStage,
+                Path::new(&ledgers).join(CHAT).join("ledger.sqlite"),
+            )
+            .unwrap();
+            let mut seeding = Box::pin(f.ensure(CHAT, None));
+            until_held(&mut seeding, &mut hold).await;
+            assert!(f.store.existing_current_view(CHAT).unwrap().is_none());
+
+            f.registry.removed.set(true);
+            let (deleted, error) = tokio::join!(f.store.delete_chat_for_test(CHAT), async {
+                hold.release();
+                seeding.await
+            });
+            deleted.unwrap();
+            assert!(deleted_underneath(error.unwrap_err().as_ref()));
+            assert!(!root.path().join(CHAT).exists());
+            assert_eq!(f.adopted.get(), 0);
         })
         .await;
 }

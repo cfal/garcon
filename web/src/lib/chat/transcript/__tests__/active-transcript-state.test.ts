@@ -352,7 +352,7 @@ describe('ActiveTranscriptState', () => {
 		vi.mocked(getChatMessages).mockResolvedValueOnce({
 			historyState: {
 				kind: 'degraded',
-				errorCode: 'CARRYOVER_HISTORY_UNAVAILABLE',
+				errorCode: 'CARRYOVER_NOT_IMPORTED',
 				retryable: false,
 			},
 			chatId: 'chat-1',
@@ -364,7 +364,7 @@ describe('ActiveTranscriptState', () => {
 
 		expect(chat.historyState).toEqual({
 			kind: 'degraded',
-			errorCode: 'CARRYOVER_HISTORY_UNAVAILABLE',
+			errorCode: 'CARRYOVER_NOT_IMPORTED',
 			retryable: false,
 		});
 		expect(chat.getCursor()).toEqual({ transcriptViewId: '', lastOrdinal: 0 });

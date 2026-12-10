@@ -14,7 +14,7 @@ use super::provider_metadata::provider_metadata;
 
 const IMPORT_BATCH_ROWS: usize = 256;
 
-pub struct HistoryImport<S> {
+struct HistoryImport<S> {
     source: S,
 }
 
@@ -22,7 +22,7 @@ pub struct NativeHistoryImport<S> {
     importer: HistoryImport<S>,
 }
 
-pub fn create_history_import<S>(source: S) -> HistoryImport<S>
+fn create_history_import<S>(source: S) -> HistoryImport<S>
 where
     S: AsyncFn(AgentHistoryImportRequest) -> ExecutorResult<AgentNativeEvidenceSnapshot>,
 {

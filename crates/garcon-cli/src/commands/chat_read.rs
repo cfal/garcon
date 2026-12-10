@@ -84,11 +84,18 @@ async fn get_complete_history(
             ChatHistoryState::Degraded {
                 error_code,
                 retryable,
-            } => Err(read_error(format!(
-                "transcript history is unavailable ({error_code}, retryable: {})",
-                if retryable { "yes" } else { "no" }
-            ))
-            .into()),
+                message,
+            } => {
+                let mut error = format!(
+                    "transcript history is unavailable ({error_code}, retryable: {})",
+                    if retryable { "yes" } else { "no" }
+                );
+                if let Some(message) = message {
+                    error.push_str(": ");
+                    error.push_str(&message);
+                }
+                Err(read_error(error).into())
+            }
             ChatHistoryState::Complete => {
                 Err(read_error("server returned an invalid transcript page").into())
             }

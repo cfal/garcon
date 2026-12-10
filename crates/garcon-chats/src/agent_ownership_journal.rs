@@ -272,10 +272,6 @@ impl AgentOwnershipJournal {
             })
     }
 
-    pub fn roots(&self) -> HashSet<String> {
-        HashSet::new()
-    }
-
     pub fn pending_handoffs(&self) -> Vec<AgentHandoffIntent> {
         self.current
             .borrow()

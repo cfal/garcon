@@ -147,6 +147,10 @@ impl SelfHandoffCommands {
                     input.images.as_deref().unwrap_or_default(),
                 ),
             )?;
+            session
+                .support
+                .current_transcript_view(&input.source_chat_id)
+                .await?;
             let ledgers = self
                 .handoffs
                 .reserve_continuation_ledgers(&input.source_chat_id, chat)

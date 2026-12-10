@@ -144,7 +144,7 @@ async fn capture_cells(
     collector::explicit_last_close(gate, view, |trial| capture.save_trial(trial)).await;
     collector::delete_and_recreate(gate, view, |trial| capture.save_trial(trial)).await;
     handoff_full::capture_full_cell(gate, view, |trial| capture.save_trial(trial)).await;
-    bulk_staging::capture_bulk_staging(gate, view, provider, capture).await;
+    bulk_staging::capture_bulk_staging(gate, view, capture).await;
 }
 
 const LOCAL: TrialVariant = TrialVariant {

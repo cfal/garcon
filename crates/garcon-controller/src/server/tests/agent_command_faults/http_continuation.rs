@@ -16,6 +16,7 @@ use garcon_execution::{
     command_validation_error::CommandValidationError,
 };
 use garcon_js::{OptionalNullable, json::Opaque};
+use garcon_ledger::adoption::LAST_RELEASE_IMPORTING_CARRYOVER;
 
 use super::*;
 
@@ -241,6 +242,44 @@ async fn creates_a_target_under_the_same_agent_after_seeding_its_ledger() {
             serde_json::to_value(target.pending_preamble_boundary).unwrap(),
             json!({"kind":"continuation","ownershipEpoch":target.agent_ownership_epoch})
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn refuses_an_unimported_source_that_still_holds_legacy_carryover() {
+    with_source(true, async |f| {
+        f.remove_fixture_view(CHAT).await;
+        seed_old_carryover(f);
+        let (status, _, body) = f.http("POST", "handoff-run", input()).await;
+        assert_eq!(status, 422, "{body}");
+        assert_eq!(
+            body,
+            json!({
+                "success":false,"errorCode":"TRANSCRIPT_UNAVAILABLE","retryable":false,
+                "error":format!("This chat has earlier history that this release cannot import. Open it once with Garcon {LAST_RELEASE_IMPORTING_CARRYOVER} to import it."),
+            })
+        );
+        assert!(f.store.existing_current_view(CHAT).unwrap().is_none());
+        assert!(record(f).await.is_none());
+        assert_no_continuation(f);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn seeds_an_unimported_source_before_continuing_it() {
+    with_source(true, async |f| {
+        f.remove_fixture_view(CHAT).await;
+        assert_eq!(submit(f).await["chat"]["id"], TARGET);
+        let rows = f.rows(CHAT).unwrap();
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(matches!(rows[0].data, LedgerRowData::Session { .. }));
+        assert_eq!(
+            notice_value(&rows[1]),
+            Some(json!({"type": "history-not-imported"}))
+        );
+        assert!(f.controller.chats().registry().has_chat(TARGET));
     })
     .await;
 }

@@ -5,8 +5,9 @@ use garcon_chats::{
     native_activity::NATIVE_TRANSCRIPT_DRIFT_NOTICE, registry_contracts::CarryOverSegmentRef,
     store::ChatRegistryPatch,
 };
+use garcon_contract::chat_view::CARRYOVER_NOT_IMPORTED;
 use garcon_interface::native_history::{AgentNativeActivity, AgentNativeActivityResult};
-use garcon_ledger::adoption::{CARRYOVER_NOT_IMPORTED, HISTORY_NOT_IMPORTED_NOTICE};
+use garcon_ledger::adoption::{HISTORY_NOT_IMPORTED_NOTICE, LAST_RELEASE_IMPORTING_CARRYOVER};
 
 use super::{
     read_fold_matrix::enable_search_and_wait_for_the_index, transcript_publication::Browser, *,
@@ -236,11 +237,36 @@ async fn refuses_unimported_carryover_and_seeds_other_unopened_chats_with_a_relo
             )];
             let (status, refused) = read_history(&f, CHAT, false).await;
             assert_eq!(status, 200, "{refused}");
+            let history = refused["historyState"].clone();
             assert_eq!(
-                refused["historyState"],
-                json!({"kind": "degraded", "errorCode": CARRYOVER_NOT_IMPORTED, "retryable": false})
+                (
+                    &history["kind"],
+                    &history["errorCode"],
+                    &history["retryable"]
+                ),
+                (
+                    &json!("degraded"),
+                    &json!(CARRYOVER_NOT_IMPORTED),
+                    &json!(false)
+                )
+            );
+            let remedy = format!("Open it once with Garcon {LAST_RELEASE_IMPORTING_CARRYOVER}");
+            assert!(
+                history["message"]
+                    .as_str()
+                    .is_some_and(|message| message.contains(&remedy)),
+                "{history}"
             );
             assert_eq!(refused["messages"], json!([]));
+            let (status, _, combined) = f
+                .http(
+                    "POST",
+                    "combined-messages",
+                    json!({"chatId": CHAT, "direction": "backward", "anchorsRemaining": 10}),
+                )
+                .await;
+            assert_eq!(status, 200, "{combined}");
+            assert_eq!(combined["historyState"], history);
             assert!(f.store.existing_current_view(CHAT).unwrap().is_none());
             assert_eq!(read_history(&f, PEER, false).await, (200, peer.clone()));
 

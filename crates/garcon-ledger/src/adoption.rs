@@ -5,7 +5,8 @@ use garcon_base::{
     domain_error::TranscriptHistoryUnavailableError, errors::NamedError, keyed_lock::KeyedLock,
 };
 use garcon_contract::{
-    agent_integration::AgentSettingsEnvelope, transcript_seed::NativeSeedReceipt,
+    agent_integration::AgentSettingsEnvelope, chat_view::CARRYOVER_NOT_IMPORTED,
+    transcript_seed::NativeSeedReceipt,
 };
 use garcon_interface::{
     host::AgentLogger, producer::AgentEstablishedSession, transcript::AgentNativeSessionRef,
@@ -29,8 +30,6 @@ use crate::{
 };
 
 pub const LAST_RELEASE_IMPORTING_CARRYOVER: &str = "0.4.2";
-
-pub const CARRYOVER_NOT_IMPORTED: &str = "CARRYOVER_NOT_IMPORTED";
 
 pub const HISTORY_NOT_IMPORTED_NOTICE: &str = "Earlier history was not imported. Reload this chat to import it from the agent's native history.";
 

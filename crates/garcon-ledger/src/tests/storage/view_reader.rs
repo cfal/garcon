@@ -465,7 +465,8 @@ async fn tlv5_l11_01_view_reader_unit_01_presents_fenced_reads_as_non_retryable_
                 error.history_state,
                 ChatHistoryState::Degraded {
                     error_code: "LEDGER_FENCED".into(),
-                    retryable: false
+                    retryable: false,
+                    message: None,
                 }
             );
         })

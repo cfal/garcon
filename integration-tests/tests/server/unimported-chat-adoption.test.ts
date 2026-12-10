@@ -89,11 +89,16 @@ test('[TLV5-ADOPT.02-SERVER-REFUSAL-01] refuses a never-opened chat that still h
       });
     } });
 
+    const refusedHistory = {
+      kind: 'degraded', errorCode: 'CARRYOVER_NOT_IMPORTED', retryable: false,
+      message: expect.stringContaining('Open it once with Garcon 0.4.2'),
+    };
     const refused = await rejectionOf(fixture.client.getMessages(chatId));
     expect(refused).toBeInstanceOf(UnavailableChatHistoryError);
-    expect((refused as UnavailableChatHistoryError).historyState).toEqual({
-      kind: 'degraded', errorCode: 'CARRYOVER_NOT_IMPORTED', retryable: false,
-    });
+    expect((refused as UnavailableChatHistoryError).historyState).toEqual(refusedHistory);
+    expect(await fixture.client.post<unknown>('/api/v1/chats/combined-messages', {
+      chatId, direction: 'backward', anchorsRemaining: 10,
+    })).toEqual({ historyState: refusedHistory, chatId, messages: [] });
     expect(currentRows(fixture, chatId)).toBeNull();
     await fixture.client.reloadChat(chatId).then(
       () => { throw new Error('Reload must not adopt a chat that holds carryover.'); },

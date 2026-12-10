@@ -1366,7 +1366,7 @@ describe('chats API contract', () => {
 			jsonResponse({
 				historyState: {
 					kind: 'degraded',
-					errorCode: 'CARRYOVER_HISTORY_UNAVAILABLE',
+					errorCode: 'CARRYOVER_NOT_IMPORTED',
 					retryable: false,
 				},
 				chatId: 'c-1',
@@ -1377,7 +1377,7 @@ describe('chats API contract', () => {
 		await expect(getChatMessages({ chatId: 'c-1' })).resolves.toEqual({
 			historyState: {
 				kind: 'degraded',
-				errorCode: 'CARRYOVER_HISTORY_UNAVAILABLE',
+				errorCode: 'CARRYOVER_NOT_IMPORTED',
 				retryable: false,
 			},
 			chatId: 'c-1',
@@ -1388,7 +1388,7 @@ describe('chats API contract', () => {
 			jsonResponse({
 				historyState: {
 					kind: 'degraded',
-					errorCode: 'CARRYOVER_HISTORY_UNAVAILABLE',
+					errorCode: 'CARRYOVER_NOT_IMPORTED',
 					retryable: false,
 				},
 				chatId: 'c-1',
