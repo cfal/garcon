@@ -196,10 +196,20 @@ async fn post_share(
     };
     let chat = trim(&chat);
     if chat.is_empty() {
-        return Ok(route_error("chatId is required", 400.0, None, None));
+        return Ok(route_error(
+            "chatId is required",
+            StatusCode::BAD_REQUEST,
+            None,
+            None,
+        ));
     }
     let Some(session) = deps.registry.get_chat(chat) else {
-        return Ok(route_error("Session not found", 404.0, None, None));
+        return Ok(route_error(
+            "Session not found",
+            StatusCode::NOT_FOUND,
+            None,
+            None,
+        ));
     };
     let chat_id = ChatId::parse_str(chat)?;
     let entry = deps
@@ -261,7 +271,12 @@ async fn delete_share(deps: &ShareApiRoutes, url: &Url) -> RouteResult {
     };
     let revoked = deps.shares.revoke_share_by_chat_id(&chat).await?;
     if !revoked {
-        return Ok(route_error("Share not found", 404.0, None, None));
+        return Ok(route_error(
+            "Share not found",
+            StatusCode::NOT_FOUND,
+            None,
+            None,
+        ));
     }
     Ok(json_response(
         StatusCode::OK,
@@ -302,7 +317,12 @@ async fn public_snapshot(deps: &ShareApiRoutes, url: &Url) -> RouteResult {
         }
     };
     let Some(shared) = deps.shares.get_messages(&token, Some(&select)).await? else {
-        return Ok(no_store(route_error("Share not found", 404.0, None, None)));
+        return Ok(no_store(route_error(
+            "Share not found",
+            StatusCode::NOT_FOUND,
+            None,
+            None,
+        )));
     };
     let page = query.page(&shared.header);
     let body = tokio::task::spawn_blocking(move || snapshot_bytes(&shared, &page)).await??;
@@ -369,7 +389,7 @@ fn share_storage_errors(result: RouteResult) -> RouteResult {
 fn rate_limited() -> RouteResponse {
     let mut reply = no_store(route_error(
         "Too many requests. Please try again later.",
-        429.0,
+        StatusCode::TOO_MANY_REQUESTS,
         Some("RATE_LIMITED"),
         Some(true),
     ));
@@ -385,7 +405,12 @@ fn no_store(mut reply: RouteResponse) -> RouteResponse {
 }
 
 fn required_chat_id() -> RouteResponse {
-    route_error("chatId query parameter is required", 400.0, None, None)
+    route_error(
+        "chatId query parameter is required",
+        StatusCode::BAD_REQUEST,
+        None,
+        None,
+    )
 }
 
 fn parameter<'a>(url: &'a Url, name: &str) -> Option<Cow<'a, str>> {

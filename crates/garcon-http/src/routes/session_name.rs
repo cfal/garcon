@@ -48,7 +48,7 @@ async fn rename(settings: &SettingsStore, registry: &ChatRegistry, body: &Value)
     let Some(request) = parse_update_chat_title_request(body) else {
         return Ok(route_error(
             "Invalid chat title request",
-            400.0,
+            StatusCode::BAD_REQUEST,
             Some(ErrorCode::VALIDATION_FAILED.as_str()),
             Some(false),
         ));
@@ -56,7 +56,7 @@ async fn rename(settings: &SettingsStore, registry: &ChatRegistry, body: &Value)
     if registry.get_chat(&request.chat_id).is_none() {
         return Ok(route_error(
             "Session not found",
-            404.0,
+            StatusCode::NOT_FOUND,
             Some(ErrorCode::SESSION_NOT_FOUND.as_str()),
             None,
         ));

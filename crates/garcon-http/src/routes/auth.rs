@@ -318,20 +318,20 @@ where
                         if let Some(error) = error.downcast_ref::<AuthValidationError>() {
                             json_error(
                                 error.to_string(),
-                                400.0,
+                                StatusCode::BAD_REQUEST,
                                 Some(ErrorCode::AUTH_VALIDATION_FAILED.as_str()),
                                 Some(false),
                                 None,
-                            )?
+                            )
                             .map(Some)
                         } else if let Some(error) = error.downcast_ref::<RateLimited>() {
                             json_error(
                                 error.to_string(),
-                                429.0,
+                                StatusCode::TOO_MANY_REQUESTS,
                                 Some("RATE_LIMITED"),
                                 Some(true),
                                 None,
-                            )?
+                            )
                             .map(Some)
                         } else {
                             unknown_error_response(error.as_ref())?

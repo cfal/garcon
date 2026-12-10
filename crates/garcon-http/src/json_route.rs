@@ -55,9 +55,14 @@ fn body_result<T>(
 /// Replies with the shared HTTP status and redaction policy for erased errors.
 pub fn unknown_error_response(error: &(dyn Error + 'static)) -> RouteResult {
     if error.is::<LoggedRouteFailure>() {
-        return Ok(route_error("Internal server error", 500.0, None, None));
+        return Ok(route_error(
+            "Internal server error",
+            StatusCode::INTERNAL_SERVER_ERROR,
+            None,
+            None,
+        ));
     }
-    Ok(json_error_from_unknown(ErrorInput::Error(error), None, None, None)?.map(Some))
+    Ok(json_error_from_unknown(ErrorInput::Error(error), None, None, None).map(Some))
 }
 
 pub fn json_response(

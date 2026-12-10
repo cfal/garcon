@@ -170,7 +170,12 @@ impl HttpRouter {
             Ok(result) => result.unwrap_or_else(|error| into_http(self.unhandled(&*error))),
             Err(report) => {
                 report.log(&self.logger, "Unhandled route error");
-                into_http(route_error("Internal server error", 500.0, None, None))
+                into_http(route_error(
+                    "Internal server error",
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    None,
+                    None,
+                ))
             }
         };
         for (name, value) in &metadata.response_headers {
@@ -312,7 +317,12 @@ impl HttpRouter {
 
     fn unhandled(&self, error: &(dyn Error + 'static)) -> RouteResponse {
         if let Some(InvalidRequestUrl::AbsoluteTarget) = error.downcast_ref() {
-            return route_error("Invalid absolute request target", 400.0, None, None);
+            return route_error(
+                "Invalid absolute request target",
+                StatusCode::BAD_REQUEST,
+                None,
+                None,
+            );
         }
         unhandled_route_error(&self.logger, error)
     }
@@ -346,7 +356,12 @@ pub(crate) fn unhandled_route_error(
     if !error.is::<LoggedRouteFailure>() {
         logger.error(&format!("Unhandled route error: {error}"));
     }
-    route_error("Internal server error", 500.0, None, None)
+    route_error(
+        "Internal server error",
+        StatusCode::INTERNAL_SERVER_ERROR,
+        None,
+        None,
+    )
 }
 
 pub(crate) fn into_http(reply: RouteResponse) -> HttpResponse {
@@ -365,7 +380,7 @@ pub fn cli_instance_mismatch<B>(
 pub(crate) fn cli_controller_changed() -> RouteResponse {
     route_error(
         "Garcon restarted; start a new CLI invocation",
-        409.0,
+        StatusCode::CONFLICT,
         Some("CLI_CONTROLLER_CHANGED"),
         Some(false),
     )
@@ -374,26 +389,23 @@ pub(crate) fn cli_controller_changed() -> RouteResponse {
 pub fn shutting_down() -> RouteResponse {
     route_error(
         "The server is shutting down",
-        503.0,
+        StatusCode::SERVICE_UNAVAILABLE,
         Some("SERVER_SHUTTING_DOWN"),
         Some(true),
     )
 }
 
 pub fn malformed_json_response() -> RouteResponse {
-    route_error("Malformed JSON", 400.0, None, None)
+    route_error("Malformed JSON", StatusCode::BAD_REQUEST, None, None)
 }
 
 pub(crate) fn route_error(
     message: &'static str,
-    status: f64,
+    status: StatusCode,
     code: Option<&str>,
     retryable: Option<bool>,
 ) -> RouteResponse {
-    // INFALLIBLE: these call sites use fixed valid statuses and serialize a string error envelope.
-    json_error(message, status, code, retryable, None)
-        .expect("fixed HTTP error envelope")
-        .map(Some)
+    json_error(message, status, code, retryable, None).map(Some)
 }
 
 pub(crate) fn response(status: StatusCode, body: Option<Bytes>) -> RouteResponse {

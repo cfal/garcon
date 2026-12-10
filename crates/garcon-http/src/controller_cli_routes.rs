@@ -16,7 +16,7 @@ use garcon_remote_client::remote_client::cli_dispatcher::{
     CliRouteResponse, ControllerCliRoutes, DelegatedCliContext,
 };
 use http::{
-    Method, Request,
+    Method, Request, StatusCode,
     header::{ACCEPT, CONTENT_TYPE, RETRY_AFTER},
 };
 use tokio_util::sync::CancellationToken;
@@ -174,7 +174,12 @@ impl ControllerCliRoutes for HttpControllerCliRoutes {
             Ok(Err(error)) => unhandled_route_error(&self.logger, error.as_ref()),
             Err(report) => {
                 report.log(&self.logger, "Unhandled route error");
-                route_error("Internal server error", 500.0, None, None)
+                route_error(
+                    "Internal server error",
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    None,
+                    None,
+                )
             }
         };
         Some(CliRouteResponse {

@@ -27,8 +27,7 @@ fn ownership_transfer_pending_error_keeps_its_metadata_and_http_response_after_e
             let domain = as_domain_error(error.as_ref());
             let metadata = error_metadata(error.as_ref());
             let response =
-                json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None)
-                    .map_err(|error| CaseError::undeliverable(error.to_string()))?;
+                json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None);
             let body = std::str::from_utf8(response.body())
                 .map_err(|error| CaseError::undeliverable(error.to_string()))?;
             Ok(json!({

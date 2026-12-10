@@ -27,11 +27,11 @@ pub fn create_generation_model_test_routes(services: Rc<GenerationServices>) -> 
             let Some(target) = is_generation_test_target(&body["target"]) else {
                 return Ok(json_error(
                     "Invalid generation test target.",
-                    400.0,
+                    StatusCode::BAD_REQUEST,
                     Some("GENERATION_TEST_INVALID_TARGET"),
                     Some(false),
                     None,
-                )?
+                )
                 .map(Some));
             };
             let Some(key) = body["configurationKey"]
@@ -40,11 +40,11 @@ pub fn create_generation_model_test_routes(services: Rc<GenerationServices>) -> 
             else {
                 return Ok(json_error(
                     "Invalid generation test configuration.",
-                    400.0,
+                    StatusCode::BAD_REQUEST,
                     Some("GENERATION_TEST_INVALID_CONFIGURATION"),
                     Some(false),
                     None,
-                )?
+                )
                 .map(Some));
             };
             let input = GenerationModelTestRequest {

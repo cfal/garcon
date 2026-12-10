@@ -63,26 +63,28 @@ async fn receipt(
     forwarded: bool,
 ) -> RouteResult {
     let error = |message, status, code: ErrorCode| {
-        Ok(json_error(message, status, Some(code.as_str()), Some(false), None)?.map(Some))
+        Ok(json_error(message, status, Some(code.as_str()), Some(false), None).map(Some))
     };
     if chat_id.is_empty() || turn_id.is_empty() {
         return error(
             "chatId and turnId are required",
-            400.0,
+            StatusCode::BAD_REQUEST,
             ErrorCode::VALIDATION_FAILED,
         );
     }
     let Some(record) = ledger.get_turn_record(chat_id, turn_id).await else {
         return error(
             "Turn receipt not found",
-            404.0,
+            StatusCode::NOT_FOUND,
             ErrorCode::TURN_RECEIPT_NOT_FOUND,
         );
     };
     match project_agent_turn_receipt(&record) {
-        AgentTurnReceiptProjection::Expired => {
-            error("Turn result expired", 410.0, ErrorCode::TURN_RESULT_EXPIRED)
-        }
+        AgentTurnReceiptProjection::Expired => error(
+            "Turn result expired",
+            StatusCode::GONE,
+            ErrorCode::TURN_RESULT_EXPIRED,
+        ),
         AgentTurnReceiptProjection::Found { mut receipt } => {
             if forwarded && let AgentTurnReceipt::Completed(completed) = &mut receipt {
                 fit_forwarded_output(completed)?;

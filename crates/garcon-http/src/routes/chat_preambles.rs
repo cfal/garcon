@@ -224,11 +224,11 @@ fn no_store(result: RouteResult) -> RouteResult {
         Err(error) if error.is::<MalformedJsonError>() => malformed_json_response(),
         Err(error) if error.is::<BodyTooLarge>() => json_error(
             format!("Request body exceeds {CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES} bytes"),
-            413.0,
+            StatusCode::PAYLOAD_TOO_LARGE,
             None,
             None,
             None,
-        )?
+        )
         .map(Some),
         Err(error) => {
             if let Some(partial) = error.downcast_ref::<ChatPreambleSelectionPartialError>() {
@@ -240,7 +240,14 @@ fn no_store(result: RouteResult) -> RouteResult {
                         "PREAMBLE_SELECTION_SAVE_UNKNOWN"
                     }
                 };
-                json_error(&partial.0.message, 503.0, Some(code), Some(false), None)?.map(Some)
+                json_error(
+                    &partial.0.message,
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Some(code),
+                    Some(false),
+                    None,
+                )
+                .map(Some)
             } else {
                 unknown_error_response(error.as_ref())?
             }

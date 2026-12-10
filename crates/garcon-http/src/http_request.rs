@@ -4,8 +4,8 @@ use garcon_base::errors::ErrorInput;
 use garcon_base::http_body::get_token_from_request;
 use garcon_base::http_error::json_error_from_unknown;
 use garcon_stores::auth::service::AuthService;
-use http::Request;
 use http::header::{HOST, HeaderValue};
+use http::{Request, StatusCode};
 use url::Url;
 
 use crate::http_route::route_error;
@@ -41,16 +41,14 @@ impl AuthenticateHttpRequest for HttpAuthentication {
                 Ok(None) => {
                     return Err(Box::new(route_error(
                         "Invalid token",
-                        401.0,
+                        StatusCode::UNAUTHORIZED,
                         Some("AUTH_SESSION_INVALID"),
                         None,
                     )));
                 }
                 Err(error) => {
-                    // INFALLIBLE: the auth store reports a fixed status and a string-only envelope.
                     let response =
-                        json_error_from_unknown(ErrorInput::Error(&error), None, None, None)
-                            .expect("fixed auth store error response");
+                        json_error_from_unknown(ErrorInput::Error(&error), None, None, None);
                     return Err(Box::new(response.map(Some)));
                 }
             };

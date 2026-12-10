@@ -60,11 +60,11 @@ async fn combined_messages(deps: &CombinedMessageRoutes, request: HttpRequest) -
         Err(error) => {
             return Ok(json_error(
                 error.to_string(),
-                400.0,
+                StatusCode::BAD_REQUEST,
                 Some("VALIDATION_FAILED"),
                 Some(false),
                 None,
-            )?
+            )
             .map(Some));
         }
     };
@@ -72,11 +72,11 @@ async fn combined_messages(deps: &CombinedMessageRoutes, request: HttpRequest) -
     let missing = || {
         Ok(json_error(
             "Session not found",
-            404.0,
+            StatusCode::NOT_FOUND,
             Some("SESSION_NOT_FOUND"),
             None,
             None,
-        )?
+        )
         .map(Some))
     };
     if !deps.registry.has_chat(chat_id) {
@@ -142,11 +142,11 @@ async fn combined_messages(deps: &CombinedMessageRoutes, request: HttpRequest) -
     ) {
         return Ok(json_error(
             "Transcript read interrupted; retry.",
-            503.0,
+            StatusCode::SERVICE_UNAVAILABLE,
             Some("TRANSCRIPT_READ_INTERRUPTED"),
             Some(true),
             None,
-        )?
+        )
         .map(Some));
     }
     transcript_history_error(error.as_ref(), chat_id, &signal)

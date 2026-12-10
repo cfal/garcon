@@ -245,12 +245,11 @@ impl AuthenticateHttpRequest for MissingCredentials {
             Err(Box::new(
                 json_error(
                     "Invalid token",
-                    401.0,
+                    StatusCode::UNAUTHORIZED,
                     Some("AUTH_SESSION_INVALID"),
                     Some(false),
                     None,
                 )
-                .unwrap()
                 .map(Some),
             ))
         })

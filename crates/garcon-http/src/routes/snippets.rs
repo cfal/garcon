@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use garcon_base::{
-    http_error::json_error,
+    http_error::{json_error, status_code},
     log::{Logger, create_logger},
 };
 use garcon_contract::snippets::{SnippetErrorCode, SnippetsMutationResponse};
@@ -46,11 +46,11 @@ pub fn create_snippet_mutation_routes(snippets: &Rc<SnippetService>) -> RouteMap
                         if let Some(domain) = error.downcast_ref::<SnippetDomainError>() {
                             return Ok(json_error(
                                 &domain.message,
-                                f64::from(domain.status),
+                                status_code(domain.status),
                                 Some(domain.code.as_str()),
                                 Some(domain.retryable),
                                 None,
-                            )?
+                            )
                             .map(Some));
                         }
                         create_logger("routes:snippets")
@@ -125,7 +125,7 @@ async fn mutate(snippets: &Rc<SnippetService>, action: Mutation, body: &Value) -
             };
             return Ok(route_error(
                 message,
-                400.0,
+                StatusCode::BAD_REQUEST,
                 Some(SnippetErrorCode::VALIDATION_FAILED.as_str()),
                 None,
             ));

@@ -90,7 +90,7 @@ async fn bounds_queued_tasks_and_releases_an_aborted_waiting_slot() {
             assert_eq!(domain.status, 503);
             assert!(domain.retryable);
             let response =
-                json_error_from_unknown(ErrorInput::Error(err.as_ref()), None, None, None).unwrap();
+                json_error_from_unknown(ErrorInput::Error(err.as_ref()), None, None, None);
             let body: Value = json::from_slice(response.body()).unwrap();
             assert_eq!(response.status(), 503, "{body}");
             assert_eq!(body["errorCode"], "TRANSCRIPT_WORK_BUSY");

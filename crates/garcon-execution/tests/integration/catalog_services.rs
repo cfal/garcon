@@ -602,8 +602,7 @@ async fn rejects_unknown_agents_and_reports_refusals_with_their_http_status() {
             ] {
                 let error = service.start("local", agent).await.unwrap_err();
                 let response =
-                    json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None)
-                        .unwrap();
+                    json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None);
                 assert_eq!(response.status().as_u16(), status, "{agent}");
                 let body: serde_json::Value = garcon_js::json::from_slice(response.body()).unwrap();
                 assert_eq!(body["errorCode"], code, "{agent}");
