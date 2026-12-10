@@ -911,3 +911,6 @@ impl ExecutionProjectService for RemoteProjects {
         decode(reply.as_ref())
     }
 }
+
+#[cfg(test)]
+mod tests;

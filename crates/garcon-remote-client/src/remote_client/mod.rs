@@ -18,10 +18,22 @@ pub use executor_client::{
 pub use remote_producers::{decode_remote_event, finished_launch};
 
 #[cfg(test)]
+mod remote_client_agent_integration_tests;
+#[cfg(test)]
 mod remote_client_cleanup_tests;
+#[cfg(test)]
+mod remote_client_file_tests;
+#[cfg(test)]
+mod remote_client_git_tests;
+#[cfg(test)]
+mod remote_client_history_tests;
 #[cfg(test)]
 mod remote_client_producer_tests;
 #[cfg(test)]
 mod remote_client_sessions_tests;
 #[cfg(test)]
+mod remote_client_terminal_tests;
+#[cfg(test)]
 mod remote_client_wire_cases;
+#[cfg(test)]
+mod remote_client_worker_fixture;
