@@ -334,7 +334,7 @@ struct Runtime {
     logger: Rc<dyn AgentLogger>,
     clock: Rc<dyn Clock>,
     exits: ProcessExitFence,
-    thread_creation: TaskTracker,
+    session_tasks: TaskTracker,
     stop_thread_creation: CancellationToken,
     sessions: RefCell<IndexMap<String, Session>>,
     idle_purger: IdleSessionPurger,
@@ -355,7 +355,7 @@ impl AmpCliRuntime {
             logger,
             clock,
             exits: ProcessExitFence::new(timings),
-            thread_creation: TaskTracker::new(),
+            session_tasks: TaskTracker::new(),
             stop_thread_creation: CancellationToken::new(),
             sessions: RefCell::default(),
             idle_purger: IdleSessionPurger::default(),
@@ -394,7 +394,7 @@ impl AmpCliRuntime {
     }
 
     fn assert_admitting(&self) -> ExecutorResult<()> {
-        if self.0.thread_creation.is_closed() {
+        if self.0.session_tasks.is_closed() {
             return Err("Amp runtime has shut down".into());
         }
         Ok(())
@@ -454,7 +454,7 @@ impl AmpCliRuntime {
         let runtime = self.clone();
         let id = spawn_started(
             self.0
-                .thread_creation
+                .session_tasks
                 .track_future(async move { runtime.create_runtime_thread(&cwd, &chat_id).await }),
         )
         .await??;
@@ -1143,7 +1143,15 @@ impl AmpCliRuntime {
                     "Amp session was retired before steering was acknowledged".to_owned(),
                 ),
             );
-            drop(self.terminate(session, &turn));
+            let termination = self.terminate(session, &turn);
+            if !turn.completed.is_cancelled() {
+                let (runtime, session) = (self.clone(), session.clone());
+                self.0.session_tasks.spawn_local(async move {
+                    let _ = termination.await;
+                    // A retired turn releases its waiter even if its exit stays fenced.
+                    runtime.complete_turn(&session, &turn);
+                });
+            }
         }
         remove_current(&self.0.sessions, &session.id, session);
     }
@@ -1193,7 +1201,7 @@ impl AmpCliRuntime {
     pub fn shutdown(
         &self,
     ) -> impl std::future::Future<Output = Result<(), UnconfirmedProcessExit>> + use<> {
-        self.0.thread_creation.close();
+        self.0.session_tasks.close();
         self.0.stop_thread_creation.cancel();
         self.0.idle_purger.stop();
         for session in self.0.sessions.take().into_values() {
@@ -1201,7 +1209,7 @@ impl AmpCliRuntime {
         }
         let runtime = self.clone();
         async move {
-            runtime.0.thread_creation.wait().await;
+            runtime.0.session_tasks.wait().await;
             runtime.0.exits.drain().await
         }
     }

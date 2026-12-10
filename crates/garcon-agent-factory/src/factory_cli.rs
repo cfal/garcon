@@ -787,6 +787,7 @@ impl FactoryCliRuntime {
         let read = async {
             let mut stdout = BufReader::new(stdout);
             let mut bytes = Vec::new();
+            let mut first = true;
             let outcome = loop {
                 match read_stdout_frame(&mut stdout, &mut bytes, max_bytes).await {
                     Ok(true) => {}
@@ -812,10 +813,15 @@ impl FactoryCliRuntime {
                 }
                 let event = {
                     let text = String::from_utf8_lossy(&bytes);
-                    if trim(&text).is_empty() {
+                    let text = if std::mem::take(&mut first) {
+                        text.strip_prefix('\u{feff}').unwrap_or(&text)
+                    } else {
+                        &text
+                    };
+                    if trim(text).is_empty() {
                         continue;
                     }
-                    js_json::parse(&text)
+                    js_json::parse(text)
                 };
                 match event {
                     Ok(event) => {
