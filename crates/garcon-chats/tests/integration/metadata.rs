@@ -8,7 +8,7 @@ use std::{
 
 use async_trait::async_trait;
 use futures::stream;
-use garcon_base::{json_file_store::JsonFileStore, log::Logger, panic_containment::test_fault};
+use garcon_base::{json_file_store::JsonFileStore, panic_containment::test_fault};
 use garcon_chats::{
     chat_activity_outcomes::ChatActivityOutcomes,
     chat_list_projector::{ChatListProjector, ChatListProjectorDeps, ChatListSettings},
@@ -35,6 +35,7 @@ use garcon_ledger::{
     },
     store::{InitializeViewInput, StageViewInput, TranscriptLedgerStore},
 };
+use garcon_test_doubles::{LogLevel, RecordingLogger};
 use serde_json::json;
 use tokio::{sync::oneshot, task::LocalSet};
 
@@ -937,29 +938,17 @@ impl MetadataOutcomeReader for PanickingOutcome {
     }
 }
 
-#[derive(Default)]
-struct RepairReports(RefCell<Vec<String>>);
-
-impl Logger for RepairReports {
-    fn debug(&self, _: &str) {}
-    fn info(&self, _: &str) {}
-    fn warn(&self, _: &str) {}
-    fn error(&self, message: &str) {
-        self.0.borrow_mut().push(message.to_owned());
-    }
-}
-
 async fn panicking_repair_index(
     root: &Path,
 ) -> (
     Rc<MetadataIndex>,
     oneshot::Receiver<()>,
     oneshot::Sender<()>,
-    Rc<RepairReports>,
+    Rc<RecordingLogger>,
 ) {
     let (entered, at_read) = oneshot::channel();
     let (release, proceed) = oneshot::channel();
-    let reports = Rc::new(RepairReports::default());
+    let reports = Rc::new(RecordingLogger::default());
     let index = MetadataIndex::open(
         registry(root).await,
         Rc::new(Transcript::default()),
@@ -1000,7 +989,7 @@ async fn a_panicked_repair_releases_coalesced_waiters_and_close() {
                     .unwrap();
             first.unwrap();
             tokio::time::timeout(wait, index.close()).await.unwrap();
-            let reports = reports.0.borrow();
+            let reports = reports.messages(LogLevel::Error);
             assert_eq!(reports.len(), 1);
             let (message, fields) = reports[0].split_once(" {").unwrap();
             assert_eq!(message, "metadata: repair stopped");

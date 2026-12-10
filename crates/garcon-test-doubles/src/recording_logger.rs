@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 
+use garcon_base::log::Logger;
 use garcon_interface::host::AgentLogger;
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
@@ -62,6 +63,27 @@ impl RecordingLogger {
         }
     }
 
+    pub fn messages(&self, level: LogLevel) -> Vec<String> {
+        self.calls
+            .borrow()
+            .iter()
+            .filter(|(logged, _, _)| *logged == level)
+            .map(|(_, message, _)| message.clone())
+            .collect()
+    }
+
+    pub fn take_messages(&self, level: LogLevel) -> Vec<String> {
+        let messages = self.messages(level);
+        self.clear(level);
+        messages
+    }
+
+    pub fn clear(&self, level: LogLevel) {
+        self.calls
+            .borrow_mut()
+            .retain(|(logged, _, _)| *logged != level);
+    }
+
     pub fn diagnostics(&self) -> String {
         let calls = self.calls.borrow();
         let calls = calls
@@ -87,5 +109,23 @@ impl AgentLogger for RecordingLogger {
 
     fn error(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
         self.record(LogLevel::Error, message, fields);
+    }
+}
+
+impl Logger for RecordingLogger {
+    fn debug(&self, message: &str) {
+        self.record(LogLevel::Debug, message, None);
+    }
+
+    fn info(&self, message: &str) {
+        self.record(LogLevel::Info, message, None);
+    }
+
+    fn warn(&self, message: &str) {
+        self.record(LogLevel::Warn, message, None);
+    }
+
+    fn error(&self, message: &str) {
+        self.record(LogLevel::Error, message, None);
     }
 }
