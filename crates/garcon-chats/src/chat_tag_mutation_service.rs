@@ -2,10 +2,7 @@ use std::{collections::HashSet, error::Error, future::Future, rc::Rc};
 
 use async_trait::async_trait;
 pub use garcon_base::chat_board_error::ChatBoardDomainError;
-use garcon_base::{
-    event_loop::{microtask_hop, spawn_started},
-    keyed_lock::KeyedLock,
-};
+use garcon_base::{event_loop::spawn_started, keyed_lock::KeyedLock};
 use garcon_contract::{
     chat_boards::{
         ChatBoardCatalog, ChatBoardColumn, ChatBoardMatchMode, calculate_chat_tag_transition,
@@ -195,14 +192,10 @@ impl ChatTagMutationService {
         work: impl Future<Output = Result<T, BoxError>> + 'static,
     ) -> Result<T, BoxError> {
         let lock = self.mutation_lock.clone();
-        spawn_started(self.writes.track_future(async move {
-            lock.run_exclusive_many(&[&key], || async {
-                let result = work.await;
-                microtask_hop().await;
-                result
-            })
-            .await
-        }))
+        spawn_started(
+            self.writes
+                .track_future(async move { lock.run_exclusive_many(&[&key], || work).await }),
+        )
         .await?
     }
 
