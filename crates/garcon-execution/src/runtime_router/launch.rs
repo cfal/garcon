@@ -192,7 +192,6 @@ impl RegisteredTurnRunner {
         options: StartSessionOptions,
     ) -> ExecutionOperationResult<()> {
         let run = RunAgentTurnOptions {
-            raw_command: options.raw_command,
             images: options.images,
             model: options.model,
             permission_mode: options.permission_mode,
@@ -242,7 +241,7 @@ impl RegisteredTurnRunner {
             validate_endpoint(&self.options.endpoints, &integration, &selection, options.execution_admission.as_deref(), deadline).await?;
             let prepared = self.transcript().prepare_prompt(chat, prompt, &options, deadline).await?;
             Self::assert_admission(&options)?;
-            let PreparedAgentPrompt::Dispatch { prompt, outbound_prompt, raw_prompt, attachments, excluded_ordinals, view_id, submission } = prepared else { return Ok(()); };
+            let PreparedAgentPrompt::Dispatch { prompt, outbound_prompt, attachments, excluded_ordinals, view_id, submission } = prepared else { return Ok(()); };
             launch.require_prepared_view(&view_id)?;
             let (lease, run_id) = self.begin(chat, &entry, &options, TurnCommandType::ChatStart, Some(&view_id))?;
             state.id = Some(run_id.clone());
@@ -273,7 +272,7 @@ impl RegisteredTurnRunner {
             if let Some(on_context) = &on_context { on_context(ContextPreparationPhase::StartingAgent)?; }
             let call = sending(&options, deadline);
             let context = self.context(chat, &entry, &options, &selection, &run_id, &integration, lease, call.clone(), submission).await?;
-            let request = AgentStartRequestV5 { context, prompt: outbound_prompt, prompt_had_unpaired_surrogate: raw_prompt.is_some(), raw_prompt, attachments, carried_context: carryover.context };
+            let request = AgentStartRequestV5 { context, prompt: outbound_prompt, attachments, carried_context: carryover.context };
             Self::assert_admission(&options)?;
             self.options.endpoints.resolve_endpoint_reference(&selection)?;
             state.invoked = true;
@@ -339,7 +338,6 @@ impl RegisteredTurnRunner {
             .await?;
             let PreparedAgentPrompt::Dispatch {
                 outbound_prompt,
-                raw_prompt,
                 attachments,
                 view_id,
                 submission,
@@ -382,8 +380,6 @@ impl RegisteredTurnRunner {
                 agent_session_id,
                 native_session: entry.native_session,
                 prompt: outbound_prompt,
-                prompt_had_unpaired_surrogate: raw_prompt.is_some(),
-                raw_prompt,
                 attachments,
             };
             Self::assert_admission(&options)?;

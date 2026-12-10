@@ -381,7 +381,6 @@ async fn managed_drain(input: Input, rotate: bool, duplicate: bool) -> Rc<Harnes
         Input::User => control.entries.push(StoredQueueEntry {
             id: "user-entry".into(),
             content: "Synthetic user input".into(),
-            raw_content: None,
             kind: QueueEntryKind::Turn,
             images: vec![],
             revision: 1,

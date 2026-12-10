@@ -470,8 +470,7 @@ async fn dispatch_cli(
         combined.cancel();
     }
     let access =
-        CliDispatchAccess::from_rpc(rpc, combined.clone(), assert_current, assert_management)
-            .with_raw_http_body(call.controller_cli_raw_body.as_deref().map(Rc::from));
+        CliDispatchAccess::from_rpc(rpc, combined.clone(), assert_current, assert_management);
     if call.method == RpcMethod::ControllerCliDescribe {
         if !call.request.as_value().is_null() {
             return Err(shared_domain(DomainError::new(

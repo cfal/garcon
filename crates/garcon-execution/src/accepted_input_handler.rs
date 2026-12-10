@@ -137,7 +137,6 @@ pub trait AcceptedInputControls {
         &self,
         chat: &str,
         content: &str,
-        raw_content: Option<&str>,
         command: &QueueCommandIdentity,
         submission: &StoredQueueSubmissionIdentity,
     ) -> ExecutionOperationResult<QueueCommandMutationResult>;
@@ -205,19 +204,10 @@ impl AcceptedInputControls for ChatExecutionControlOperations {
         &self,
         chat: &str,
         content: &str,
-        raw_content: Option<&str>,
         command: &QueueCommandIdentity,
         submission: &StoredQueueSubmissionIdentity,
     ) -> ExecutionOperationResult<QueueCommandMutationResult> {
-        ChatExecutionControlOperations::create_steer(
-            self,
-            chat,
-            content,
-            raw_content,
-            command,
-            submission,
-        )
-        .await
+        ChatExecutionControlOperations::create_steer(self, chat, content, command, submission).await
     }
     async fn mark_steer(
         &self,
@@ -303,7 +293,6 @@ impl AcceptedInputHandler {
                     &command.chat_id,
                     &QueueEntryInput {
                         content: input.content,
-                        raw_content: input.raw_content,
                         images: input.images,
                         command: Some(queue_identity(&input.command)),
                         submission: Some(StoredQueueSubmissionIdentity {
@@ -342,7 +331,6 @@ impl AcceptedInputHandler {
                     &ReplaceQueueEntryInput {
                         entry_id: input.command.entry_id.clone(),
                         content: input.content,
-                        raw_content: input.raw_content,
                         expected_revision: input.expected_revision,
                         command: Some(queue_identity(&input.command)),
                     },

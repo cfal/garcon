@@ -45,7 +45,7 @@ impl AgentResumeCommands for SessionCommands {
             .await
             .map_err(resume_failure)?;
         let result = self
-            .submit_direct_run_locked(input, None, deadline)
+            .submit_direct_run_locked(input, deadline)
             .await
             .map_err(resume_failure)?;
         Ok(result.accepted.turn_id)

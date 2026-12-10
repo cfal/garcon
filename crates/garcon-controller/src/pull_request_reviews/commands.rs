@@ -128,7 +128,6 @@ fn scheduled_start(input: ScheduledReviewStart) -> ExecutorResult<ChatStartInput
         thinking_mode: target.thinking_mode,
         agent_settings,
         command,
-        raw_command: None,
         images: Some(Vec::new()),
         tags: target.tags,
         user_message_presentation: None,

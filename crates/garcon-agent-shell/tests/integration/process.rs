@@ -182,31 +182,23 @@ macro_rules! each_family {
 fn parses_only_executor_owned_markdown_prefixes_without_trimming_source() {
     fn parse(
         source: &str,
-        unpaired: bool,
     ) -> Result<(&str, CommandOutputFormat), garcon_interface::errors::AgentIntegrationError> {
-        parse_submission(source, unpaired).map(|submission| (submission.source, submission.format))
+        parse_submission(source).map(|submission| (submission.source, submission.format))
     }
     assert_eq!(
-        parse("/md\n  echo text\n", false).unwrap(),
+        parse("/md\n  echo text\n").unwrap(),
         ("  echo text\n", CommandOutputFormat::Markdown)
     );
     assert_eq!(
-        parse("/markdown echo text ", false).unwrap(),
+        parse("/markdown echo text ").unwrap(),
         ("echo text ", CommandOutputFormat::Markdown)
     );
     for source in ["/mdtool", "/usr/bin/true", "command /md", "  echo text\n"] {
-        assert_eq!(
-            parse(source, false).unwrap(),
-            (source, CommandOutputFormat::Plain)
-        );
+        assert_eq!(parse(source).unwrap(), (source, CommandOutputFormat::Plain));
     }
-    assert!(parse("/md", false).is_err());
-    for source in ["echo \u{fffd}", "/md echo \u{fffd}"] {
-        let error = parse(source, true).expect_err("a lone surrogate is refused");
-        assert!(error.to_string().contains("well-formed Unicode"));
-    }
+    assert!(parse("/md").is_err());
     assert_eq!(
-        parse("printf \"\u{1f600}\"", false).unwrap().0,
+        parse("printf \"\u{1f600}\"").unwrap().0,
         "printf \"\u{1f600}\""
     );
 }

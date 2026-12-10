@@ -32,7 +32,6 @@ struct ScheduledRun {
     client_request_id: String,
     client_message_id: String,
     command: String,
-    raw_command: Option<String>,
 }
 
 #[async_trait(?Send)]
@@ -49,7 +48,6 @@ trait LockedScheduledSend {
     async fn enqueue(
         &self,
         input: QueueEntryCreateCommandRequest,
-        raw_command: Option<String>,
         deadline: f64,
     ) -> ExecutionOperationResult<String>;
     async fn run(&self, input: ScheduledRun, deadline: f64) -> ExecutionOperationResult<()>;
@@ -110,7 +108,6 @@ async fn submit_locked(
                         expected_agent_id: None,
                         expected_agent_ownership_epoch: None,
                     },
-                    input.raw_command,
                     deadline,
                 )
                 .await?;
@@ -128,7 +125,6 @@ async fn submit_locked(
                         client_request_id: input.client_request_id,
                         client_message_id: input.client_message_id,
                         command: command.into(),
-                        raw_command: input.raw_command,
                     },
                     deadline,
                 )

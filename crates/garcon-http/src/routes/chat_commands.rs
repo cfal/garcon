@@ -77,7 +77,7 @@ pub fn create_chat_queue_routes(
     };
     let create = {
         let commands = commands.clone();
-        queue_entry_create_route(async move |input| commands.create(input, None).await)
+        queue_entry_create_route(async move |input| commands.create(input).await)
     };
     RouteMap::from([
         ("/api/v1/chats/queue".into(), [(Method::GET, read)].into()),
@@ -205,7 +205,7 @@ async fn write_queue(
             let input = parse_queue_entry_replace_command_request(body).map_err(validation)?;
             Ok(json_response(
                 StatusCode::OK,
-                &commands.replace(input, None).await?,
+                &commands.replace(input).await?,
             )?)
         }
         Delete => {
@@ -294,7 +294,7 @@ async fn run_chat(
     let chat_id = input.chat_id.clone();
     let result = if input.handoff.is_some() {
         context.assert_current()?;
-        handoffs.submit_run(input, None).await?
+        handoffs.submit_run(input).await?
     } else {
         commands
             .support
@@ -302,9 +302,7 @@ async fn run_chat(
                 let commands = commands.clone();
                 move |deadline| async move {
                     context.assert_current()?;
-                    commands
-                        .submit_direct_run_locked(input, None, deadline)
-                        .await
+                    commands.submit_direct_run_locked(input, deadline).await
                 }
             })
             .await?

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::rpc_lane::RpcLane;
 
-pub const EXECUTOR_PROTOCOL_REVISION: u32 = 79;
+pub const EXECUTOR_PROTOCOL_REVISION: u32 = 80;
 
 pub const NULLABLE_AGENT_FACETS: &[&str] = &[
     "readiness",
@@ -300,10 +300,6 @@ pub struct ExecutorRpcRequest {
     pub integration_id: String,
     pub method: RpcMethod,
     pub request: Opaque,
-    #[serde(skip)]
-    pub prompt_had_unpaired_surrogate: bool,
-    #[serde(skip)]
-    pub controller_cli_raw_body: Option<Box<str>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

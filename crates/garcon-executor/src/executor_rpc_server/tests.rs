@@ -65,8 +65,6 @@ async fn dispatches_every_declared_method() {
                     integration_id: if service { "" } else { "shell" }.into(),
                     method,
                     request: Opaque::from_value(request),
-                    prompt_had_unpaired_surrogate: false,
-                    controller_cli_raw_body: None,
                 };
                 let result = server
                     .handle(&call, CancellationToken::new(), Some(&history), Rc::new(|_| {}))

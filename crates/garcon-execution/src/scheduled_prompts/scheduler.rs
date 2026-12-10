@@ -282,18 +282,7 @@ impl ScheduledPromptScheduler {
         expected_revision: u64,
         raw: &Value,
     ) -> ExecutorResult<ScheduledPromptCreationResult> {
-        self.create_with_raw_prompt(expected_revision, raw, None)
-            .await
-    }
-
-    pub async fn create_with_raw_prompt(
-        self: &Rc<Self>,
-        expected_revision: u64,
-        raw: &Value,
-        raw_prompt: Option<String>,
-    ) -> ExecutorResult<ScheduledPromptCreationResult> {
-        let definition =
-            self.validate_definition_with_raw_prompt(raw, self.deps.clock.now_ms(), raw_prompt)?;
+        let definition = self.validate_definition(raw, self.deps.clock.now_ms())?;
         if let ScheduledPromptTarget::NewChat(target) = &definition.target {
             self.validate_new_chat_target(target).await?;
         }
@@ -313,16 +302,6 @@ impl ScheduledPromptScheduler {
         request: &Value,
         fixed_now: Option<i64>,
     ) -> ExecutorResult<ScheduledPromptCreationResult> {
-        self.schedule_in_with_raw_prompt(request, fixed_now, None)
-            .await
-    }
-
-    pub async fn schedule_in_with_raw_prompt(
-        self: &Rc<Self>,
-        request: &Value,
-        fixed_now: Option<i64>,
-        raw_prompt: Option<String>,
-    ) -> ExecutorResult<ScheduledPromptCreationResult> {
         self.with_schedule_lock(|| async {
             self.reconcile_missed(fixed_now.unwrap_or_else(|| self.deps.clock.now_ms()), false)
                 .await?;
@@ -338,12 +317,11 @@ impl ScheduledPromptScheduler {
             if let Some(selection) = request.get("expectedSelection") {
                 target["expectedSelection"] = selection.clone();
             }
-            let definition = self.validate_definition_with_raw_prompt(
+            let definition = self.validate_definition(
                 &json!({
                     "schedule": {"type": "once", "runAtUtc": at}, "target": target, "prompt": prompt
                 }),
                 now,
-                raw_prompt,
             )?;
             self.create_definition(definition, now, self.deps.store.revision())
                 .await
@@ -388,19 +366,7 @@ impl ScheduledPromptScheduler {
         expected_revision: u64,
         raw: &Value,
     ) -> ExecutorResult<ScheduledPromptsSnapshot> {
-        self.update_with_raw_prompt(id, expected_revision, raw, None)
-            .await
-    }
-
-    pub async fn update_with_raw_prompt(
-        self: &Rc<Self>,
-        id: &str,
-        expected_revision: u64,
-        raw: &Value,
-        raw_prompt: Option<String>,
-    ) -> ExecutorResult<ScheduledPromptsSnapshot> {
-        let definition =
-            self.validate_definition_with_raw_prompt(raw, self.deps.clock.now_ms(), raw_prompt)?;
+        let definition = self.validate_definition(raw, self.deps.clock.now_ms())?;
         if let ScheduledPromptTarget::NewChat(target) = &definition.target {
             self.validate_new_chat_target(target).await?;
         }
@@ -652,7 +618,6 @@ fn prompt_from_definition(
         schedule,
         target: definition.target,
         prompt: definition.prompt,
-        raw_prompt: definition.raw_prompt,
         created_at: created_at.unwrap_or_else(|| timestamp.clone()),
         updated_at: timestamp,
         from_definition: true,

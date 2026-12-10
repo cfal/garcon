@@ -80,7 +80,6 @@ fn queue_mutation() -> QueueEntryMutationResult {
 
 fn queue_entry() -> StoredQueueEntry {
     StoredQueueEntry {
-        raw_content: None,
         id: ENTRY.into(),
         content: "queued guidance".into(),
         kind: QueueEntryKind::Steer,
@@ -174,7 +173,6 @@ impl AcceptedInputControls for HandlerFake {
         &self,
         _chat: &str,
         content: &str,
-        _raw_content: Option<&str>,
         _command: &QueueCommandIdentity,
         submission: &StoredQueueSubmissionIdentity,
     ) -> ExecutionOperationResult<QueueCommandMutationResult> {
@@ -571,7 +569,6 @@ async fn trace_with_effects(spec: &Value, on_effect: impl Fn(&str) + 'static) ->
         "enqueue" => outcome(
             handler
                 .enqueue(AcceptedQueueCreate {
-                    raw_content: None,
                     command: queue_command(),
                     content: "new work".into(),
                     images: Vec::new(),
@@ -587,7 +584,6 @@ async fn trace_with_effects(spec: &Value, on_effect: impl Fn(&str) + 'static) ->
         "replace" => outcome(
             handler
                 .replace(AcceptedQueueReplace {
-                    raw_content: None,
                     command: queue_command(),
                     content: "new work".into(),
                     expected_revision: 2,
@@ -621,7 +617,6 @@ async fn trace_with_effects(spec: &Value, on_effect: impl Fn(&str) + 'static) ->
                 .enqueue_steer(AcceptedQueueSteerCreate {
                     command: queue_command(),
                     content: "new work".into(),
-                    raw_content: None,
                     client_message_id: "message".into(),
                     transcript_view_id: "view".into(),
                     settlement: fake.clone(),

@@ -130,8 +130,6 @@ impl Fixture {
                 }),
             },
             prompt: "true".to_owned(),
-            prompt_had_unpaired_surrogate: false,
-            raw_prompt: None,
             attachments: Vec::new(),
             carried_context: None,
         };
@@ -251,8 +249,6 @@ impl Fixture {
             agent_session_id: chat.agent_session_id.unwrap(),
             native_session: chat.native_session,
             prompt: prompt.to_owned(),
-            prompt_had_unpaired_surrogate: false,
-            raw_prompt: None,
             attachments: Vec::new(),
         }
     }
@@ -935,40 +931,6 @@ shell_test!(
         assert_eq!(result.result.exit_code, Some(0));
         assert_eq!(result.result.capture, CommandCapture::Complete);
         assert_eq!(message, result.content);
-    }
-);
-
-shell_test!(
-    rejects_malformed_unicode_from_json_before_starting_a_process_or_native_log,
-    |f| {
-        let error = f
-            .integration
-            .execution
-            .start(
-                AgentStartRequestV5 {
-                    prompt: "printf \u{fffd}".to_owned(),
-                    prompt_had_unpaired_surrogate: true,
-                    raw_prompt: None,
-                    ..f.request.clone()
-                },
-                None,
-            )
-            .await
-            .err()
-            .unwrap_or_else(|| panic!("malformed Unicode is refused"));
-        assert_eq!(
-            integration_error(error.as_ref()).code,
-            AgentIntegrationErrorCode::INVALID_SETTINGS
-        );
-        assert!(f.events.borrow().is_empty());
-        assert!(
-            f.integration
-                .execution
-                .running_sessions(None)
-                .await
-                .unwrap()
-                .is_empty()
-        );
     }
 );
 

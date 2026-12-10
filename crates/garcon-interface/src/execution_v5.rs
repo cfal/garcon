@@ -70,10 +70,6 @@ pub struct AgentStartRequestV5 {
     #[serde(flatten)]
     pub context: AgentExecutionContextV5,
     pub prompt: String,
-    #[serde(skip)]
-    pub prompt_had_unpaired_surrogate: bool,
-    #[serde(skip)]
-    pub raw_prompt: Option<String>,
     pub attachments: Vec<AgentAttachment>,
     pub carried_context: Option<CarriedContext>,
 }
@@ -86,10 +82,6 @@ pub struct AgentResumeRequestV5 {
     pub agent_session_id: String,
     pub native_session: Option<AgentNativeSessionRef>,
     pub prompt: String,
-    #[serde(skip)]
-    pub prompt_had_unpaired_surrogate: bool,
-    #[serde(skip)]
-    pub raw_prompt: Option<String>,
     pub attachments: Vec<AgentAttachment>,
 }
 

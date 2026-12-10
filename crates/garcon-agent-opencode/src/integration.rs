@@ -511,8 +511,6 @@ mod tests {
                     agent_session_id: "session".into(),
                     native_session: None,
                     prompt: "/compact".into(),
-                    prompt_had_unpaired_surrogate: false,
-                    raw_prompt: None,
                     attachments: Vec::new(),
                 },
                 Some(ExecutorCallOptions {

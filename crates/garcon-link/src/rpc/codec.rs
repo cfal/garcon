@@ -16,10 +16,7 @@ use garcon_interface::errors::{
 };
 use garcon_js::{
     is_safe_integer,
-    json::{
-        Opaque, as_number, contains_unpaired_surrogate_escape,
-        parse_transcript_envelope_replacing_unpaired_surrogate_values,
-    },
+    json::{Opaque, as_number},
 };
 use serde::Serialize;
 use serde_json::{Value, json, value::RawValue};
@@ -27,7 +24,7 @@ use serde_json::{Value, json, value::RawValue};
 use crate::failure_reason::{MALFORMED_DATA, is_parse_error};
 use crate::limits::RPC_CALL_LIMIT;
 use crate::message_session::SessionError;
-use crate::rpc_protocol::{OutstandingCall, ProducerAcknowledgement, RpcMethod};
+use crate::rpc_protocol::{OutstandingCall, ProducerAcknowledgement};
 
 use super::RpcResult;
 
@@ -294,15 +291,6 @@ pub(super) fn frame_reply(id: &str, result: RpcResult) -> ReplyFrame<'_> {
     }
 }
 
-pub(super) fn controller_cli_body_token(mut raw: &str) -> Option<&str> {
-    for key in ["request", "http", "body"] {
-        let fields: HashMap<String, &RawValue> =
-            garcon_js::json::from_raw_str_in_transcript_envelope(raw).ok()?;
-        raw = fields.get(key)?.get();
-    }
-    Some(raw)
-}
-
 pub(super) fn raw_object(raw: &str) -> Result<HashMap<String, &RawValue>, serde_json::Error> {
     if raw.trim_start().starts_with('{') {
         garcon_js::json::from_raw_str_in_transcript_envelope(raw)
@@ -315,18 +303,6 @@ pub(super) fn raw_string(raw: Option<&RawValue>) -> Result<Option<String>, serde
     raw.filter(|value| value.get().starts_with('"'))
         .map(|value| garcon_js::json::from_raw_str_in_transcript_envelope(value.get()))
         .transpose()
-}
-
-pub(super) fn prompt_had_unpaired_surrogate(method: RpcMethod, raw: &str, frame: &Value) -> bool {
-    matches!(
-        method,
-        RpcMethod::ExecutionStart | RpcMethod::ExecutionResume
-    ) && frame["request"]["prompt"]
-        .as_str()
-        .is_some_and(|prompt| prompt.contains('\u{fffd}'))
-        && contains_unpaired_surrogate_escape(raw.as_bytes())
-        && parse_transcript_envelope_replacing_unpaired_surrogate_values(raw, false)
-            .is_ok_and(|marked| marked["request"]["prompt"] == Value::Bool(false))
 }
 
 pub(super) fn opaque_field(value: &Value, key: &str) -> Opaque {

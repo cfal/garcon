@@ -56,7 +56,7 @@ use super::{
     remote_history::{HistorySource, RemoteHistory},
     remote_producers::RemoteProducers,
     sessions::{HeldCallOptions, RemoteSessionBacking, RemoteSessions, not_dispatched},
-    wire::{decode, encode, own_rpc_error, raw_launch_request},
+    wire::{decode, encode, own_rpc_error},
 };
 
 const SINGLE_QUERY_RPC_GRACE_MS: f64 = 30_000.0;
@@ -285,14 +285,12 @@ impl AgentExecutionV5 for RemoteFacetClient {
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         let payload = encode(&request)?;
-        let raw = raw_launch_request(&payload, request.raw_prompt.as_deref())?;
         self.producers
             .launch(
                 RpcMethod::ExecutionStart,
                 &request.context.producer_binding,
                 &request.context.run_id,
                 payload,
-                raw,
                 options,
             )
             .await
@@ -304,14 +302,12 @@ impl AgentExecutionV5 for RemoteFacetClient {
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         let payload = encode(&request)?;
-        let raw = raw_launch_request(&payload, request.raw_prompt.as_deref())?;
         self.producers
             .launch(
                 RpcMethod::ExecutionResume,
                 &request.context.producer_binding,
                 &request.context.run_id,
                 payload,
-                raw,
                 options,
             )
             .await
@@ -347,7 +343,6 @@ impl AgentCompaction for RemoteFacetClient {
                 &request.context.producer_binding,
                 &request.context.run_id,
                 encode(&request)?,
-                None,
                 options,
             )
             .await

@@ -9,7 +9,7 @@ use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegr
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
 use serde::Serialize;
-use serde_json::{Value, json, value::RawValue};
+use serde_json::{Value, json};
 use tokio::task::{JoinHandle, spawn_local};
 use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
@@ -38,7 +38,6 @@ pub(super) struct OutgoingCall {
     integration_id: String,
     method: RpcMethod,
     request: Opaque,
-    raw_request: Option<Box<RawValue>>,
     pub(super) journaled: bool,
     options: RpcCallOptions,
     parked: Weak<ParkedRpcCalls>,
@@ -51,20 +50,13 @@ pub(super) struct OutgoingCall {
 }
 
 #[derive(Serialize)]
-#[serde(untagged)]
-enum OutgoingRequestBody<'a> {
-    Parsed(&'a Opaque),
-    Raw(&'a RawValue),
-}
-
-#[derive(Serialize)]
 #[serde(rename = "request", rename_all = "camelCase", tag = "type")]
 struct OutgoingRequestFrame<'a> {
     id: &'a str,
     seq: u64,
     integration_id: &'a str,
     method: RpcMethod,
-    request: OutgoingRequestBody<'a>,
+    request: &'a Opaque,
 }
 
 async fn await_reply(started: Result<oneshot::Receiver<RpcResult>, SessionError>) -> RpcResult {
@@ -276,47 +268,7 @@ impl ExecutorRpc {
         request: Opaque,
         options: RpcCallOptions,
     ) -> impl Future<Output = RpcResult> + use<> {
-        await_reply(self.start_call(integration_id, method, request, None, options))
-    }
-
-    pub fn call_launch(
-        self: &Rc<Self>,
-        integration_id: &str,
-        method: RpcMethod,
-        request: Opaque,
-        raw: Option<Box<RawValue>>,
-        options: RpcCallOptions,
-    ) -> impl Future<Output = RpcResult> + use<> {
-        let started = if raw.is_some()
-            && !matches!(
-                method,
-                RpcMethod::ExecutionStart | RpcMethod::ExecutionResume
-            ) {
-            Err(protocol_error(
-                "Only execution start and resume preserve raw prompts",
-            ))
-        } else {
-            self.start_call(integration_id, method, request, raw, options)
-        };
-        await_reply(started)
-    }
-
-    pub fn call_controller_cli_raw(
-        self: &Rc<Self>,
-        raw_request: Box<RawValue>,
-        options: RpcCallOptions,
-    ) -> impl Future<Output = RpcResult> + use<> {
-        let request = garcon_js::json::from_str_in_transcript_envelope(raw_request.get())
-            .map_err(|_| Rc::new(crate::cli_protocol::invalid()) as SessionError);
-        await_reply(request.and_then(|request| {
-            self.start_call(
-                "",
-                RpcMethod::ControllerCliRequest,
-                request,
-                Some(raw_request),
-                options,
-            )
-        }))
+        await_reply(self.start_call(integration_id, method, request, options))
     }
 
     fn start_call(
@@ -324,7 +276,6 @@ impl ExecutorRpc {
         integration_id: &str,
         method: RpcMethod,
         request: Opaque,
-        raw_request: Option<Box<RawValue>>,
         options: RpcCallOptions,
     ) -> Result<oneshot::Receiver<RpcResult>, SessionError> {
         use AgentDeliveryOutcome::NotDispatched;
@@ -381,7 +332,6 @@ impl ExecutorRpc {
             integration_id: integration_id.to_owned(),
             method,
             request,
-            raw_request,
             journaled: self.parked.is_some() && method.continuity() == RpcContinuity::Journaled,
             options,
             parked: self.parked.as_ref().map_or_else(Weak::new, Rc::downgrade),
@@ -502,10 +452,7 @@ impl ExecutorRpc {
             seq,
             integration_id: &call.integration_id,
             method: call.method,
-            request: call.raw_request.as_deref().map_or(
-                OutgoingRequestBody::Parsed(&call.request),
-                OutgoingRequestBody::Raw,
-            ),
+            request: &call.request,
         })?;
         assert_rpc_request_size(call.method, self.transport.lane, payload.len())
             .map_err(SessionError::from)?;

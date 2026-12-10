@@ -207,40 +207,56 @@ fn scheduled_prompt(id: &str, schedule: Value) -> ScheduledPrompt {
 }
 
 #[tokio::test]
-async fn scheduled_surrogate_token_survives_store_write_reload_and_claim() {
+async fn a_stored_lone_surrogate_escape_loads_and_saves_as_the_replacement_character() {
     let workspace = tempfile::tempdir().unwrap();
     let writer = store(&workspace);
     writer.init().await.unwrap();
-    let mut entry = prompt("surrogate", FIRST);
-    entry.prompt = "Shell source \u{fffd}".into();
-    entry.raw_prompt = Some(r#""Shell source \ud800""#.into());
-    writer.create(entry, 0).await.unwrap();
+    writer.create(prompt("healthy", SECOND), 0).await.unwrap();
+    let healthy = writer.get("healthy").unwrap();
+    let mut entry = recurring("surrogate", FIRST, 60);
+    entry.prompt = "Shell source".into();
+    writer.create(entry, 1).await.unwrap();
     let file = fs::read_to_string(&writer.file_path).await.unwrap();
-    assert!(
-        file.contains(r#""prompt": "Shell source \ud800""#),
-        "{file}"
+    let legacy = file.replacen(
+        r#""prompt": "Shell source""#,
+        r#""prompt": "Shell source \ud800""#,
+        1,
     );
-    fs::write(
-        &writer.file_path,
-        file.replacen('{', r#"{"ignored\udc01":true,"#, 1),
-    )
-    .await
-    .unwrap();
+    assert_ne!(legacy, file);
+    fs::write(&writer.file_path, &legacy).await.unwrap();
 
     let reopened = store(&workspace);
     reopened.init().await.unwrap();
-    let saved = reopened.get("surrogate").unwrap();
-    assert_eq!(saved.prompt, "Shell source \u{fffd}");
     assert_eq!(
-        saved.raw_prompt.as_deref(),
-        Some(r#""Shell source \ud800""#)
+        fs::read_to_string(&reopened.file_path).await.unwrap(),
+        legacy
     );
+    assert_eq!(
+        reopened.get("surrogate").unwrap().prompt,
+        "Shell source \u{fffd}"
+    );
+    assert_eq!(reopened.get("healthy").unwrap(), healthy);
     let claim = reopened
         .claim_occurrence("surrogate", FIRST)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claim.scheduled_prompt.raw_prompt, saved.raw_prompt);
+    assert_eq!(claim.scheduled_prompt.prompt, "Shell source \u{fffd}");
+    assert!(claim.next_scheduled_prompt.is_some());
+
+    let saved = fs::read_to_string(&reopened.file_path).await.unwrap();
+    assert!(
+        saved.contains("\"prompt\": \"Shell source \u{fffd}\""),
+        "{saved}"
+    );
+    assert!(!saved.contains(r"\ud800"), "{saved}");
+    let reloaded = store(&workspace);
+    reloaded.init().await.unwrap();
+    assert_eq!(
+        reloaded.get("surrogate").unwrap().prompt,
+        "Shell source \u{fffd}"
+    );
+    assert_eq!(reloaded.get("healthy").unwrap(), healthy);
 }
 
 #[tokio::test]

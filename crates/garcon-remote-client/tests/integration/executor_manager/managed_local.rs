@@ -820,8 +820,6 @@ fn start_request(binding: &AgentProducerBinding) -> AgentStartRequestV5 {
             submission: None,
         },
         prompt: "synthetic prompt".into(),
-        prompt_had_unpaired_surrogate: false,
-        raw_prompt: None,
         attachments: Vec::new(),
         carried_context: None,
     }

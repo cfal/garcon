@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use garcon_base::panic_containment::{contain_future, contain_sync, defer, test_fault};
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
-use garcon_js::json::{Opaque, contains_unpaired_surrogate_escape};
+use garcon_js::json::Opaque;
 use serde_json::json;
 use tokio::task::spawn_local;
 use tokio_util::sync::CancellationToken;
@@ -20,8 +20,8 @@ use crate::rpc_protocol::{
 use crate::rpc_routing::{assert_rpc_lane, assert_rpc_reply_size, assert_rpc_request_size};
 
 use super::codec::{
-    ReplyFrame, call_error, controller_cli_body_token, encode_failure, frame_reply,
-    parse_outstanding, protocol_error, serialize, unconfirmed_handler, undeliverable_reply,
+    ReplyFrame, call_error, encode_failure, frame_reply, parse_outstanding, protocol_error,
+    serialize, unconfirmed_handler, undeliverable_reply,
 };
 use super::{
     Direction, ExecutorRpc, GuardRpcReply, ObserveUndeliveredReply, RpcHandler, RpcReplyGuard,
@@ -39,7 +39,7 @@ type ObserveSlot = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 impl ExecutorRpc {
     pub(super) fn receive_request(
         self: &Rc<Self>,
-        mut frame: ExecutorRpcRequest,
+        frame: ExecutorRpcRequest,
         raw: &str,
     ) -> Result<(), SessionError> {
         self.record_request(&frame.id, frame.seq)?;
@@ -72,17 +72,6 @@ impl ExecutorRpc {
                 Ok(admission) => admission,
                 Err(error) => return self.reject_request(&frame.id, error.as_ref()),
             };
-        if frame.method == RpcMethod::ControllerCliRequest
-            && frame.request["http"]["body"].is_object()
-            && contains_unpaired_surrogate_escape(raw.as_bytes())
-        {
-            let Some(body) = controller_cli_body_token(raw) else {
-                return self.reject_request(&frame.id, &crate::cli_protocol::invalid());
-            };
-            if contains_unpaired_surrogate_escape(body.as_bytes()) {
-                frame.controller_cli_raw_body = Some(body.into());
-            }
-        }
         let frame = Rc::new(frame);
         if continuity == RpcContinuity::Journaled
             && let Some(journal) = &self.journal

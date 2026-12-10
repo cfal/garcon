@@ -49,7 +49,6 @@ struct Input {
     chat_id: Option<String>,
     transcript_view_id: Option<String>,
     command: Option<String>,
-    raw_command: Option<String>,
     busy_behavior: Option<ScheduledPromptBusyBehavior>,
     expected_selection: Option<ScheduledPromptExecutionSelection>,
     client_request_id: Option<String>,
@@ -135,7 +134,6 @@ impl LockedScheduledSend for Fixture {
                 })
             }
             Some("queued") => control.entries.push(StoredQueueEntry {
-                raw_content: None,
                 id: "existing".into(),
                 content: "existing".into(),
                 kind: QueueEntryKind::Turn,
@@ -154,18 +152,14 @@ impl LockedScheduledSend for Fixture {
     async fn enqueue(
         &self,
         input: QueueEntryCreateCommandRequest,
-        raw_command: Option<String>,
         deadline: f64,
     ) -> ExecutionOperationResult<String> {
         assert_eq!(input.chat_id.as_str(), CHAT);
         assert!(deadline.is_finite());
         let entry = "entry-1";
-        let mut call = json!({
+        let call = json!({
             "entry": entry, "content": input.content, "message": input.client_message_id, "view": input.transcript_view_id,
         });
-        if let Some(raw) = raw_command {
-            call["rawCommand"] = json!(raw);
-        }
         self.view.0.borrow_mut().push(call);
         Ok(entry.into())
     }
@@ -173,13 +167,10 @@ impl LockedScheduledSend for Fixture {
     async fn run(&self, input: ScheduledRun, deadline: f64) -> ExecutionOperationResult<()> {
         assert_eq!(input.chat_id.as_str(), CHAT);
         assert!(deadline.is_finite());
-        let mut call = json!({
+        let call = json!({
             "command": input.command, "request": require_request_id(&input.client_request_id)?,
             "message": require_message_id(&input.client_message_id)?, "view": input.transcript_view_id,
         });
-        if let Some(raw) = input.raw_command {
-            call["rawCommand"] = json!(raw);
-        }
         self.view.0.borrow_mut().push(call);
         Ok(())
     }
@@ -225,7 +216,6 @@ async fn run_case(test: Case) -> Value {
         blocked: test.blocked,
     });
     let input = ScheduledExistingChatInput {
-        raw_command: test.input.raw_command,
         chat_id: test.input.chat_id.unwrap_or_else(|| CHAT.into()),
         command: test
             .input
@@ -285,30 +275,6 @@ async fn run_case(test: Case) -> Value {
             let error = error.downcast_ref::<CommandValidationError>().unwrap();
             json!({"error": {"code": error.code.as_str(), "message": error.message, "status": error.status}, "calls": &*view.0.borrow()})
         }
-    }
-}
-
-#[tokio::test]
-async fn scheduled_surrogate_reaches_both_direct_and_queued_delivery() {
-    let source = r#""Shell source \ud800""#;
-    for blocked in [None, Some("busy")] {
-        let result = run_case(
-            serde_json::from_value(json!({
-                "input": {
-                    "command": "Shell source \u{fffd}", "rawCommand": source,
-                    "expectedSelection": { "agentId": "shell", "agentOwnershipEpoch": "epoch-1", "model": "notes" },
-                },
-                "policy": "literal", "blocked": blocked,
-            }))
-            .unwrap(),
-        )
-        .await;
-        let calls = result["calls"].as_array().unwrap();
-        assert_eq!(calls.last().unwrap()["rawCommand"], source);
-        assert_eq!(
-            result["outcome"]["type"],
-            if blocked.is_some() { "queued" } else { "sent" }
-        );
     }
 }
 
