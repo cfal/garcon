@@ -97,7 +97,7 @@ fn carried_file_body(
     if let (Some(raw), Some(text)) = (
         content.get("raw").and_then(Value::as_str),
         file.get("content").and_then(Value::as_str),
-    ) && (is_numbered_listing_of(raw, text) || raw == text)
+    ) && carries_file_text(raw, text)
     {
         return Some("content");
     }
@@ -120,31 +120,31 @@ fn base64_image_data(item: &Value) -> Option<&str> {
     source["data"].as_str()
 }
 
-fn is_numbered_listing_of(raw: &str, text: &str) -> bool {
-    let mut listed_lines = raw.split('\n');
-    let mut last_number: Option<u64> = None;
-    text.split('\n').all(|line| {
-        let Some(number) = listed_lines
-            .next()
-            .and_then(|listed| listed.strip_suffix(line))
-            .and_then(listing_line_number)
-        else {
-            return false;
-        };
-        let consecutive = last_number.is_none_or(|last| last.checked_add(1) == Some(number));
-        last_number = Some(number);
-        consecutive
-    }) && listed_lines.next().is_none()
+fn carries_file_text(raw: &str, text: &str) -> bool {
+    match listed_lines(raw) {
+        Some(lines) => lines.into_iter().eq(text.split('\n')),
+        None => raw == text,
+    }
 }
 
-fn listing_line_number(prefix: &str) -> Option<u64> {
-    let digits = prefix
-        .trim_start_matches(' ')
-        .strip_suffix(['→', '\t', ':'])?;
-    if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse().ok()
+fn listed_lines(raw: &str) -> Option<Vec<&str>> {
+    let mut last_number: Option<u64> = None;
+    raw.split('\n')
+        .map(|listed| {
+            let (number, line) = numbered_line(listed)?;
+            let consecutive = last_number.is_none_or(|last| last.checked_add(1) == Some(number));
+            last_number = Some(number);
+            consecutive.then_some(line)
+        })
+        .collect()
+}
+
+fn numbered_line(listed: &str) -> Option<(u64, &str)> {
+    let unpadded = listed.trim_start_matches(' ');
+    let digits_end = unpadded.find(|character: char| !character.is_ascii_digit())?;
+    let (digits, rest) = unpadded.split_at(digits_end);
+    let line = rest.strip_prefix(['→', '\t', ':'])?;
+    Some((digits.parse().ok()?, line))
 }
 
 #[cfg(test)]
