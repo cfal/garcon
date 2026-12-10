@@ -120,6 +120,7 @@ assumes managed residency.
 | Warm committed append or bounded read on an installed chat ledger | Inline call under a `LedgerPin` | Controller loop |
 | Cold open and probe, idle eviction, explicit close, trash deletion, `HandoffFull`, staging batches, abandoned-staging cleanup | Managed ledger lifecycle (`crates/garcon-ledger/src/blocking_store.rs`, `crates/garcon-ledger/src/store/residency.rs`) | Blocking pool, at most four ledger opens at once |
 | Background checkpoints | `PassiveCheckpoints` (`crates/garcon-ledger/src/store/passive_checkpoint.rs`) | Blocking pool, on a separate connection, at most two at once |
+| Idle maintenance of a ledger-v4 chat: sealing tail rows into zstd blocks, `incremental_vacuum`, and a best-effort WAL `TRUNCATE` | `maintain_if_idle` (`crates/garcon-ledger/src/store/maintenance.rs`), started by the idle-trim loop under a `Maintain` checkout | Blocking pool, on the checked-out writer, at most 8 blocks and 1,024 freed pages per step |
 | `last_run_outcome` | Read-only activity worker (`crates/garcon-ledger/src/store/activity.rs`) | Blocking pool, read-only connection, pages of 256 rows |
 | Handoff `rows_after` | `scan_rows_after` on the pinned warm connection | Loop, in bounded pages with a yield between pages |
 | Resend candidates and input composition | Connection-local resend cache (`crates/garcon-ledger/src/input_composition.rs`) | Loop on a cache hit; the exact SQL scan on a miss |
@@ -171,12 +172,24 @@ file handle across teardown or rename.
 There is one `ConnectionEntry` per chat incarnation: the store epoch, the chat
 ID and the chat's lifetime. A checkout takes it. The slot is marked exclusive
 before the loop yields, with a `CheckoutReason` of `EvictIdle`, `Close`,
-`Delete`, `HandoffFull` or `StageBatch`
+`Delete`, `HandoffFull`, `StageBatch` or `Maintain`
 (`crates/garcon-ledger/src/store/residency/checkout.rs`). Admitted uses drain,
 then the writer itself moves to the blocking job, so no loop write and no second
-open runs on that chat while it is checked out. `HandoffFull` and `StageBatch`
-return the writer; `EvictIdle`, `Close` and `Delete` retire it. The off-loop job
-is never a second serving writer on a chat.
+open runs on that chat while it is checked out. `HandoffFull`, `StageBatch` and
+`Maintain` return the writer; `EvictIdle`, `Close` and `Delete` retire it. The
+off-loop job is never a second serving writer on a chat.
+
+A `Maintain` checkout starts only for an idle ledger-v4 chat, with no pin and
+none pending, once both its last use and the drop of its last pin are at least
+five seconds old, whose tail holds a complete block (64 rows or 512 KiB) or
+whose freelist exceeds 64 pages, and which has no write fence, open failure or
+suspended maintenance. One predicate decides this for the maintenance
+candidate, the checkout and idle eviction. Every idle writer counts toward the
+cache size; eviction takes the oldest idle writer without due maintenance first
+and falls back to the oldest due one, whose figures a later cold open
+recomputes. A step that rolls back cleanly, or that seals and frees nothing
+while still due, suspends maintenance for that writer instead of fencing the
+chat or retrying.
 
 ### Pragmas
 
@@ -190,9 +203,13 @@ is never a second serving writer on a chat.
   `busy_timeout = 0` and `wal_autocheckpoint = 0`. Automatic checkpoints, which
   measured 5 to 28 ms about every 168 rows, no longer run on the loop.
 - A checked-out writer keeps the warm settings, except that `HandoffFull` sets
-  `busy_timeout = 5000` around `PRAGMA wal_checkpoint(FULL)`. `HandoffFull` and
-  `StageBatch` both call `restore_checked_out_writer` before the writer returns,
-  whatever the outcome.
+  `busy_timeout = 5000` around `PRAGMA wal_checkpoint(FULL)` and `Maintain` sets
+  it around the seal and vacuum, then returns it to 0 for its WAL `TRUNCATE`.
+  `HandoffFull`, `StageBatch` and `Maintain` all call
+  `restore_checked_out_writer` before the writer returns, whatever the outcome.
+- A legacy `ledger.sqlite` opens read-only, without the journal-mode, warm-writer
+  or staging-cleanup steps, and its close runs no checkpoint; only schema
+  versions 1 and 2 open a short writable connection for the index upgrade.
 
 Never raise the warm `busy_timeout` and never re-enable `wal_autocheckpoint` on
 an installed writer. Zero busy timeout bounds lock waits only, not disk I/O.
@@ -281,6 +298,14 @@ still reports busy), or pins WAL frames as a reader, that is, holds a snapshot
 that still reads from the log; a snapshot taken after every frame was copied
 does not block it. A busy result is not a failure: the writer closes at once
 and the WAL keeps its size until a later eviction.
+
+A chat that stays installed reclaims its WAL in idle maintenance: after the
+seal and vacuum, a `Maintain` step whose WAL file exceeds 4 MiB runs the same
+`TRUNCATE` with `busy_timeout = 0` (`try_truncate_wal`), under the same busy
+rules, and a completed truncate resets the passive-checkpoint counters. The two
+truncates never overlap, because a chat is either checked out for maintenance
+or for eviction, and a chat evicted while its maintenance is due still gets the
+eviction truncate.
 
 ## Shutdown And Handle Custody
 

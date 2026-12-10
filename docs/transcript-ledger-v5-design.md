@@ -1138,8 +1138,12 @@ with `LegacyLedgerReadOnly` before touching it, and a mutating workflow first
 asks the installed `LegacyLedgerUpgrade` to rewrite the chat as
 `ledger-v4.sqlite`. The only change a legacy file ever receives from this
 server is the index-only upgrade of a version 1 or 2 file to version 3 at
-open; rows and views are never written, and a version 3 file stays
-byte-identical. Nothing is ever written to both files.
+open, through a short writable connection; rows and views are never written.
+Every other legacy connection is opened read-only: the open changes neither
+the journal mode nor any setting stored in the file, and close runs no
+staging cleanup and no checkpoint, so a version 3 file, including one with
+uncheckpointed WAL frames, stays byte-identical. Nothing is ever written to
+both files.
 
 Per-chat databases align corruption and fencing with the chat boundary
 (L11), avoid cross-chat writer contention (`bun:sqlite` is a
@@ -1212,13 +1216,18 @@ CREATE TRIGGER transcript_view_storage_cleanup AFTER DELETE ON transcript_views 
   deleted one.
 - For each view, sealed blocks partition `[1 ..= sealed_through]` with no gap
   or overlap and the hot tail holds the rest, so the newest rows are always in
-  the tail. A block holds at most 64 rows or 512 KiB of payload; a single
+  the tail. A block holds at most 64 rows or 512 KiB of encoded rows (kind,
+  timestamp, client message ID, payload and their length prefixes); a single
   larger row seals alone. Its payload is one self-contained zstd level 3 frame
-  with a checksum and no dictionary, wrapping a versioned layout of
-  length-prefixed kind, timestamp, client message ID and payload bytes per row
-  (`crates/garcon-ledger/src/blocks.rs`). Decompression is bounded by the
-  recorded `raw_bytes`, and a damaged block, a size or range mismatch, or a gap
-  between blocks fails as an undecodable row and fences reads.
+  with a checksum, its content size and no dictionary, wrapping a versioned
+  layout of length-prefixed kind, timestamp, client message ID and payload
+  bytes per row (`crates/garcon-ledger/src/blocks.rs`). Before allocating, a
+  read refuses a frame that does not record its content size, a recorded
+  `raw_bytes` that differs from it, and a `raw_bytes` no valid block can have
+  (512 KiB plus the layout header for several rows, SQLite's 1 GB value limit
+  for one). A damaged block, a size or range mismatch, and any gap or overlap
+  between blocks, between blocks and the tail, or inside the tail fail as an
+  undecodable row and fence reads, in either scan direction.
 - The lookup tables are written in the transaction that appends the row:
   every client message ID (submission idempotency, with the same
   `SQLITE_CONSTRAINT_UNIQUE` on a duplicate), every `session` row, every
@@ -1286,20 +1295,32 @@ activity worker. It is never appended to.
 - A warm append inserts its rows into the hot tail and its lookup facts in the
   same transaction and does no compression on the loop. Sealing and space
   reclamation run as idle maintenance off the loop: once a chat has had no
-  pin for five seconds and its tail holds 64 rows or 512 KiB, or its freelist
-  exceeds 64 pages, a `Maintain` checkout moves the writer to the blocking
-  pool, seals at most 8 complete blocks, runs `PRAGMA incremental_vacuum(1024)`
-  while any page is free, recomputes the tail and freelist, restores the warm
-  pragmas and returns the writer with its resend cache unchanged. Off-loop
-  staging batches and promotions recompute the same tail and freelist figures,
-  so a deleted view makes its chat due without a separate signal, and a step
-  that started above 1,024 free pages asks for another step even when the
-  remainder is below the threshold. Steps repeat while the chat stays idle, a
-  chat with due maintenance is not chosen for idle eviction, and every cold
-  open recomputes the freelist, so reclamation converges after a restart or
-  eviction. A pinned chat, including one with an active run, is never
-  maintained, and a synchronous publish that finds the writer checked out
-  takes the same cold path as during idle eviction.
+  pin for five seconds, counted from the later of its last use and the drop of
+  its last pin, and its tail holds 64 rows or 512 KiB, or its freelist exceeds
+  64 pages, a `Maintain` checkout moves the writer to the blocking pool. The
+  step runs with the off-loop busy timeout, plans from a bounded prefix of the
+  tail (at most 8 blocks of rows plus one row of lookahead), seals at most 8
+  complete blocks, runs `PRAGMA incremental_vacuum(1024)` while any page is
+  free, updates the tail figures by the rows and bytes it sealed, restores the
+  warm pragmas and returns the writer with its resend cache unchanged. Off-loop
+  staging batches refresh only the freelist, promotions recompute the new
+  view's bounded tail, so a deleted view makes its chat due without a separate
+  signal, and a step that started above 1,024 free pages asks for another step
+  even when the remainder is below the threshold. Steps repeat while the chat
+  stays idle, and every cold open recomputes the tail and freelist, so
+  reclamation converges after a restart or eviction. A step that rolls back
+  cleanly (for example on a busy lock or a full disk) suspends maintenance for
+  that writer until it reopens instead of fencing the chat; only corruption, a
+  rollback failure, a panic, an open transaction or a failed pragma restore
+  fences it. A step that seals and frees nothing while still due, which happens
+  on a file not in incremental auto-vacuum mode (reported at open), is logged
+  once and suspended the same way. One predicate decides whether a chat is
+  maintainable for the candidate, the checkout and idle eviction, and excludes
+  write-fenced and open-failed chats; every idle writer counts toward the
+  cache size, and eviction takes the oldest idle writer without due
+  maintenance before the oldest due one. A pinned chat, including one with an
+  active run, is never maintained, and a synchronous publish that finds the
+  writer checked out takes the same cold path as during idle eviction.
 - The WAL of a chat that stays resident is reclaimed by the same checkout:
   after the seal transaction and the vacuum step, when the WAL file is larger
   than 4 MiB, the step attempts one `PRAGMA wal_checkpoint(TRUNCATE)` with
@@ -1309,11 +1330,21 @@ activity worker. It is never appended to.
   the passive-checkpoint counters. No serving writer sets
   `journal_size_limit`: the WAL-restart commit would truncate the file
   synchronously on the loop, which a one-row append measured at 53 ms while
-  shrinking a 272 MB WAL. Idle eviction keeps its own
-  `wal_checkpoint(TRUNCATE)` at close.
+  shrinking a 272 MB WAL. Idle eviction runs the same truncate
+  (`try_truncate_wal`) at close, so a chat evicted while its maintenance is due
+  still has its WAL emptied; the two never overlap because each holds the
+  chat's exclusive checkout.
+- Discarding a staged or replaced view deletes its tail rows, blocks and
+  lookup facts in bounded batches (2,000 rows, 32 blocks and 2,000 facts per
+  transaction) before the view row, so the final delete cascades nothing.
 - A read on the loop decodes only the blocks its range overlaps: a point lookup
   decodes at most one block, and a page of up to 1,000 rows decodes its own
-  rows plus at most one partial block (63 rows or 512 KiB) at each end.
+  rows plus at most one partial block (63 rows or 512 KiB) at each end. An
+  anchor batch stops as soon as it accepts its last row, before opening the
+  next block. Preview edges filter tail payloads by size in SQL, read only the
+  row kind from a single-row block whose recorded row size exceeds the preview
+  limit (to keep the first omitted ordinal), and scan overlapping head and
+  tail ranges once.
 - Exactly one `wal_checkpoint(FULL)` is protocol-significant: after the
   outgoing sink is closed, immediately before fsyncing the separate
   ownership-journal handoff decision (12.1). Handoff must verify the

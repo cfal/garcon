@@ -704,7 +704,16 @@ async fn idle_eviction_counts_due_chats_and_prefers_chats_without_due_maintenanc
             });
             assert_eq!(settle_writers(&store, 2).await, ["due-a", "due-c"]);
             seed_chat(&store, "due-d", &rows(24, 70)).await;
+            let due_wal = ledger_path(root.path(), "due-a").with_file_name("ledger-v4.sqlite-wal");
+            assert!(std::fs::metadata(&due_wal).unwrap().len() > 0);
             assert_eq!(settle_writers(&store, 2).await, ["due-c", "due-d"]);
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while std::fs::metadata(&due_wal).map_or(0, |metadata| metadata.len()) > 0 {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            })
+            .await
+            .expect("a chat evicted with due maintenance kept its WAL");
             trim.abort();
             store.close_for_test().await.unwrap();
         })
