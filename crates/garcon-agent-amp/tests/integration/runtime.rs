@@ -1376,6 +1376,80 @@ async fn shutdown_during_admission_refuses_the_launch_as_a_shut_down_runtime() {
         .await;
 }
 
+#[tokio::test]
+async fn a_fence_raised_during_admission_refuses_the_launch() {
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(20), async {
+                let root = tempfile::tempdir().unwrap();
+                let host = conformance_host("amp", root.path()).unwrap();
+                let runtime = AmpCliRuntime::new(
+                    AmpProtocol::new(config(root.path())),
+                    host.logger,
+                    Rc::new(ManualClock::new(0)),
+                    TerminationTimings {
+                        term_ms: 10_000,
+                        kill_ms: 1_000,
+                    },
+                );
+                runtime
+                    .run_turn(CliResumeRequest {
+                        start: request(
+                            root.path(),
+                            "linger-then-flood",
+                            Rc::default(),
+                            Rc::new(Notify::new()),
+                        ),
+                        agent_session_id: ID.to_owned(),
+                    })
+                    .await
+                    .unwrap();
+                let events = Rc::new(RefCell::new(Vec::new()));
+                let mut next = request(root.path(), "hold", events.clone(), Rc::new(Notify::new()));
+                let admission = Rc::new(Admission {
+                    hold: Some(Default::default()),
+                    ..Default::default()
+                });
+                next.execution.admission = Some(admission.clone());
+                let running = tokio::task::spawn_local({
+                    let runtime = runtime.clone();
+                    async move {
+                        runtime
+                            .run_turn(CliResumeRequest {
+                                start: next,
+                                agent_session_id: ID.to_owned(),
+                            })
+                            .await
+                    }
+                });
+                let (entered, release) = admission.hold.as_ref().unwrap();
+                entered.notified().await;
+                fs::write(root.path().join("flood"), "").await.unwrap();
+                while runtime.exits().assert_clear(ID).is_ok() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                release.notify_one();
+                let error = running.await.unwrap().unwrap_err();
+                assert_eq!(
+                    error.to_string(),
+                    "A previous process for this session has not exited"
+                );
+                assert_eq!(
+                    failed_turns(&events.borrow()),
+                    [json!({
+                        "type": "run-ended",
+                        "message": "Amp spawn failed: A previous process for this session has not exited",
+                    })]
+                );
+                fs::write(root.path().join("allow-exit"), "").await.unwrap();
+                runtime.shutdown().await.unwrap();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
 async fn fail_on_prompt_write(root: &Path, runtime: &AmpCliRuntime) {
     fs::write(root.join("close-prompt-input"), "")
         .await

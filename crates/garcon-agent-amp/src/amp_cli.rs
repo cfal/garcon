@@ -560,6 +560,7 @@ async fn spawn_amp(
     let id = session.id();
     let args = build_continue_args(&id, &request.execution.model);
     let binary = runtime.protocol().config.binary()?;
+    runtime.exits().assert_clear(&session.exit_key())?;
     runtime.logger().info(
         "Spawning Amp.",
         Some(&fields([
