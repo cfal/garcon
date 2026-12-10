@@ -55,6 +55,7 @@ crates/
   garcon-search/                 Derived, rebuildable transcript index
   garcon-runtime/                Executor host services: files, Git, terminals, projects
   garcon-agent-<id>/             One provider per crate
+  garcon-agent-direct/           The three direct API integrations and their runtime
   garcon-agents-common/          Shared provider-side facilities
   garcon-agents-acp/             ACP client and runtime for the ACP integrations
   garcon-link/                   Encrypted transport, RPC protocol, continuity

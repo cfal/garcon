@@ -1,8 +1,6 @@
 mod artificial_native_path_cases;
 mod attachment_files_cases;
 mod cli_update_cases;
-mod direct_helpers_cases;
-mod direct_protocol_cases;
 mod executable_override_cases;
 mod execution_cases;
 mod jsonl_cases;

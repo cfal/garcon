@@ -7,9 +7,7 @@ members = [
   "crates/garcon-agent-claude",
   "crates/garcon-agent-codex",
   "crates/garcon-agent-cursor",
-  "crates/garcon-agent-direct-anthropic-compatible",
-  "crates/garcon-agent-direct-openai-compatible",
-  "crates/garcon-agent-direct-openai-responses-compatible",
+  "crates/garcon-agent-direct",
   "crates/garcon-agent-factory",
   "crates/garcon-agent-opencode",
   "crates/garcon-agent-pi",
@@ -56,9 +54,7 @@ garcon-agent-antigravity = { path = "crates/garcon-agent-antigravity" }
 garcon-agent-claude = { path = "crates/garcon-agent-claude" }
 garcon-agent-codex = { path = "crates/garcon-agent-codex" }
 garcon-agent-cursor = { path = "crates/garcon-agent-cursor" }
-garcon-agent-direct-anthropic-compatible = { path = "crates/garcon-agent-direct-anthropic-compatible" }
-garcon-agent-direct-openai-compatible = { path = "crates/garcon-agent-direct-openai-compatible" }
-garcon-agent-direct-openai-responses-compatible = { path = "crates/garcon-agent-direct-openai-responses-compatible" }
+garcon-agent-direct = { path = "crates/garcon-agent-direct" }
 garcon-agent-factory = { path = "crates/garcon-agent-factory" }
 garcon-agent-opencode = { path = "crates/garcon-agent-opencode" }
 garcon-agent-pi = { path = "crates/garcon-agent-pi" }

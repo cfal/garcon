@@ -202,7 +202,7 @@ fn tlv5_l07_03_audits_the_captured_publisher_in_each_native_runtime_family() {
             Shape::Expr("runtime_operation(context.run_id, publish)"),
         ),
         (
-            "garcon-agents-common/src/direct/execution.rs",
+            "garcon-agent-direct/src/execution.rs",
             Shape::Expr("runtime_operation(context.run_id, publish)"),
         ),
         (
@@ -222,15 +222,15 @@ fn tlv5_l07_03_audits_the_captured_publisher_in_each_native_runtime_family() {
             Shape::CallWith("Rc::new", "CliTurnExecution::new"),
         ),
         (
-            "garcon-agent-direct-anthropic-compatible/src/lib.rs",
+            "garcon-agent-direct/src/anthropic.rs",
             Shape::Call("create_direct_integration"),
         ),
         (
-            "garcon-agent-direct-openai-compatible/src/lib.rs",
+            "garcon-agent-direct/src/openai.rs",
             Shape::Call("create_direct_integration"),
         ),
         (
-            "garcon-agent-direct-openai-responses-compatible/src/lib.rs",
+            "garcon-agent-direct/src/openai_responses.rs",
             Shape::Call("create_direct_integration"),
         ),
         (
@@ -281,7 +281,7 @@ fn tlv5_l07_03_audits_the_captured_publisher_in_each_native_runtime_family() {
             Shape::Expr("Rc::clone(&turn.operation.publish)"),
         ),
         (
-            "garcon-agents-common/src/direct/direct_chat_runtime_base.rs",
+            "garcon-agent-direct/src/direct_chat_runtime_base.rs",
             Shape::CallWith("(operation.publish)", "AgentRuntimeEvent::Rows"),
         ),
         (
@@ -299,22 +299,10 @@ fn tlv5_l07_03_audits_the_captured_publisher_in_each_native_runtime_family() {
     audit_covers_every_publishing_crate(&captures, &emits);
 }
 
-const SHARED_RUNTIMES: [(&str, &str); 7] = [
+const SHARED_RUNTIMES: [(&str, &str); 4] = [
     ("garcon-agent-amp", "garcon-agents-common/src/cli_turn/"),
     ("garcon-agent-antigravity", "garcon-agents-acp/src/"),
     ("garcon-agent-cursor", "garcon-agents-acp/src/"),
-    (
-        "garcon-agent-direct-anthropic-compatible",
-        "garcon-agents-common/src/direct/",
-    ),
-    (
-        "garcon-agent-direct-openai-compatible",
-        "garcon-agents-common/src/direct/",
-    ),
-    (
-        "garcon-agent-direct-openai-responses-compatible",
-        "garcon-agents-common/src/direct/",
-    ),
     ("garcon-agent-factory", "garcon-agents-common/src/cli_turn/"),
 ];
 

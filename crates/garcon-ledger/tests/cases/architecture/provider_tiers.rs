@@ -175,6 +175,55 @@ fn assert_pinned_binaries(read: &impl Fn(&str) -> String) {
     assert!(support.contains("GARCON_ANTIGRAVITY_BINARY: ANTIGRAVITY_BINARY"));
 }
 
+fn direct_integration_ids(crates: &Path) -> Vec<String> {
+    let contract = fs::read_to_string(crates.join("garcon-contract/src/agents.rs")).unwrap();
+    let mut ids = Vec::new();
+    let mut directories = vec![crates.join("garcon-agent-direct/src")];
+    while let Some(directory) = directories.pop() {
+        for path in fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+        {
+            if path.is_dir() {
+                directories.push(path);
+                continue;
+            }
+            let source = fs::read_to_string(&path).unwrap();
+            for implementation in source.split("impl AgentIntegrationClass for ").skip(1) {
+                let (_, body) = implementation
+                    .split_once("fn integration_id(&self) -> &str {")
+                    .unwrap_or_else(|| panic!("{path:?} implements an integration without an id"));
+                let expression = body.split_once('}').unwrap().0.trim();
+                ids.push(
+                    resolve_integration_id(expression, &source, &contract).unwrap_or_else(|| {
+                        panic!("{path:?} integration id {expression} cannot be resolved")
+                    }),
+                );
+            }
+        }
+    }
+    ids
+}
+
+fn resolve_integration_id(expression: &str, source: &str, contract: &str) -> Option<String> {
+    if let Some(literal) = expression.strip_prefix('"') {
+        return literal.strip_suffix('"').map(str::to_owned);
+    }
+    let words: Vec<_> = source
+        .split(|character: char| !(character.is_alphanumeric() || character == '_'))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let constant = words
+        .windows(3)
+        .find(|window| window[1] == "as" && window[2] == expression)
+        .map_or(expression, |window| window[0]);
+    let declaration = format!("const {constant}: &str = \"");
+    [source, contract].into_iter().find_map(|text| {
+        let (_, value) = text.split_once(&declaration)?;
+        Some(value.split_once('"')?.0.to_owned())
+    })
+}
+
 #[test]
 fn tlv5_l12_04_provider_evidence_matches_the_required_non_live_tiers() {
     let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -191,6 +240,10 @@ fn tlv5_l12_04_provider_evidence_matches_the_required_non_live_tiers() {
                 .join("Cargo.toml")
                 .is_file()
                 .then(|| provider.to_owned())
+        })
+        .flat_map(|provider| match provider.as_str() {
+            "direct" => direct_integration_ids(crate_dir.parent().unwrap()),
+            _ => vec![provider],
         })
         .collect();
     let catalogued_providers: BTreeSet<_> = PINNED
@@ -221,7 +274,11 @@ fn tlv5_l12_04_provider_evidence_matches_the_required_non_live_tiers() {
             catalogued_providers.contains(provider),
             "{id}/{provider} has no tier policy"
         );
-        let provider_crate = format!("../../garcon-agent-{provider}/");
+        let provider_crate = if direct {
+            "../../garcon-agent-direct/".to_owned()
+        } else {
+            format!("../../garcon-agent-{provider}/")
+        };
         let native_test = |path: &str| {
             path.starts_with(&provider_crate) && path.ends_with(".rs") && tests.join(path).is_file()
         };

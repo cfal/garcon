@@ -295,7 +295,7 @@ async fn history_reads_scope_after_admission_and_reuses_the_open_table() {
 
 #[test]
 fn manifest_propagates_the_scope_failure_before_reading_settings() {
-    use garcon_agent_direct_openai_compatible::DirectOpenAiCompatibleIntegration;
+    use garcon_agent_direct::DirectOpenAiCompatibleIntegration;
     use garcon_contract::agent_integration::{AgentSettingDescriptor, AgentSettingsEnvelope};
     use garcon_interface::{integration::AgentIntegrationClass, services::AgentSettings};
     use garcon_link::rpc_protocol::IntegrationManifest;

@@ -9,15 +9,13 @@ use super::panic_sites::{
 
 const TEST_SEAM_KINDS: [&str; 3] = ["cfg(test)", "cfg(not(test))", "test-support"];
 
-const TEST_SEAMS: [(&str, [usize; 3]); 34] = [
+const TEST_SEAMS: [(&str, [usize; 3]); 32] = [
     ("garcon-agent-amp", [0, 0, 0]),
     ("garcon-agent-antigravity", [0, 0, 0]),
     ("garcon-agent-claude", [8, 0, 0]),
     ("garcon-agent-codex", [0, 0, 0]),
     ("garcon-agent-cursor", [0, 0, 0]),
-    ("garcon-agent-direct-anthropic-compatible", [0, 0, 0]),
-    ("garcon-agent-direct-openai-compatible", [0, 0, 0]),
-    ("garcon-agent-direct-openai-responses-compatible", [0, 0, 0]),
+    ("garcon-agent-direct", [0, 0, 0]),
     ("garcon-agent-factory", [5, 0, 0]),
     ("garcon-agent-opencode", [7, 0, 0]),
     ("garcon-agent-pi", [0, 0, 0]),

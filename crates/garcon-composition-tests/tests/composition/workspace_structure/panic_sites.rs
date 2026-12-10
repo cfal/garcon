@@ -33,27 +33,19 @@ const PANIC_SITE_KINDS: [&str; 6] = [
     "unreachable!",
 ];
 
-const PANIC_SITES: [(&str, [usize; 6]); 34] = [
+const PANIC_SITES: [(&str, [usize; 6]); 32] = [
     ("garcon-agent-amp", [0, 0, 0, 0, 0, 0]),
     ("garcon-agent-antigravity", [0, 0, 2, 0, 0, 0]),
     ("garcon-agent-claude", [0, 0, 5, 0, 0, 0]),
     ("garcon-agent-codex", [0, 0, 20, 0, 0, 0]),
     ("garcon-agent-cursor", [0, 0, 5, 0, 0, 0]),
-    (
-        "garcon-agent-direct-anthropic-compatible",
-        [0, 0, 0, 0, 0, 0],
-    ),
-    ("garcon-agent-direct-openai-compatible", [0, 0, 0, 0, 0, 0]),
-    (
-        "garcon-agent-direct-openai-responses-compatible",
-        [0, 0, 0, 0, 0, 0],
-    ),
+    ("garcon-agent-direct", [0, 0, 4, 0, 0, 0]),
     ("garcon-agent-factory", [0, 0, 5, 0, 0, 0]),
     ("garcon-agent-opencode", [0, 0, 13, 0, 0, 0]),
     ("garcon-agent-pi", [0, 0, 2, 0, 0, 0]),
     ("garcon-agent-shell", [0, 0, 1, 0, 0, 0]),
     ("garcon-agents-acp", [0, 0, 4, 0, 0, 1]),
-    ("garcon-agents-common", [0, 1, 16, 0, 0, 0]),
+    ("garcon-agents-common", [0, 1, 12, 0, 0, 0]),
     ("garcon-base", [0, 0, 7, 0, 0, 2]),
     ("garcon-chats", [0, 0, 6, 0, 0, 1]),
     ("garcon-cli", [0, 0, 2, 0, 0, 0]),
