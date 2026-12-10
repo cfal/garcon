@@ -1747,24 +1747,147 @@ async fn a_dropped_ingest_drain_releases_its_claims() {
         .await;
 }
 
-pub(super) trait SearchLogs {
-    fn codes(&self) -> Vec<String>;
-    fn timeouts(&self) -> Vec<(String, serde_json::Map<String, Value>)>;
+fn marker_frames(body: &str) -> Vec<TranscriptSearchSyncFrame> {
+    vec![TranscriptSearchSyncFrame {
+        rows: vec![row(1, body)],
+        advance_to: 1,
+    }]
 }
 
-impl SearchLogs for RecordingLogger {
-    fn codes(&self) -> Vec<String> {
-        self.warnings()
-            .into_iter()
-            .filter_map(|(_, fields)| fields["code"].as_str().map(str::to_owned))
-            .collect()
+struct CorruptIndex {
+    _dir: tempfile::TempDir,
+    service: Rc<TranscriptSearchService>,
+    signal: CancellationToken,
+    resyncs: Rc<Cell<usize>>,
+    old_readers: [ReaderWorker; 2],
+}
+
+async fn corrupt_index() -> CorruptIndex {
+    let dir = directory();
+    let service = service(dir.path(), Rc::new(Logs::default()));
+    let signal = CancellationToken::new();
+    service.enable(&signal).await.unwrap();
+    for chat in [CHAT, OTHER] {
+        service
+            .sync_chat(sync_request(chat, 1, marker_frames("Synthetic #731.")))
+            .await
+            .unwrap();
+    }
+    let resyncs = Rc::new(Cell::new(0));
+    let count = resyncs.clone();
+    service.set_resync_handler(Rc::new(move || {
+        count.set(count.get() + 1);
+        Box::pin(async { Ok(()) })
+    }));
+    let old_readers = service
+        .readers
+        .slots
+        .each_ref()
+        .map(|slot| slot.worker.worker().unwrap());
+    rusqlite::Connection::open(&service.db_path)
+        .unwrap()
+        .execute(
+            "UPDATE search_chunks SET body_zstd = X'00' WHERE chat_id = ?",
+            [CHAT],
+        )
+        .unwrap();
+    CorruptIndex {
+        _dir: dir,
+        service,
+        signal,
+        resyncs,
+        old_readers,
+    }
+}
+
+impl CorruptIndex {
+    async fn assert_recreated_once(&self) {
+        let service = &self.service;
+        eventually(|| {
+            self.resyncs.get() == 1
+                && service.readers.slots.iter().all(|slot| {
+                    slot.worker
+                        .worker()
+                        .is_some_and(|worker| worker.epoch() == 2)
+                })
+        })
+        .await;
+        assert!(self.old_readers.iter().all(|old| !old.available()));
+        assert_eq!(service.indexer.worker().unwrap().epoch(), 2);
+        assert!(service.chat_states().await.unwrap().is_empty());
+        let db = rusqlite::Connection::open(&service.db_path).unwrap();
+        assert_eq!(
+            db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+                .unwrap(),
+            crate::schema::TRANSCRIPT_SEARCH_SCHEMA_VERSION
+        );
+        assert_eq!(
+            db.query_row("SELECT COUNT(*) FROM search_chunks", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap(),
+            0
+        );
     }
 
-    fn timeouts(&self) -> Vec<(String, serde_json::Map<String, Value>)> {
-        self.warnings()
-            .into_iter()
-            .filter(|(_, fields)| fields["code"] == "SEARCH_TIMEOUT")
-            .map(|(message, fields)| (message, fields.as_object().cloned().unwrap_or_default()))
-            .collect()
+    async fn assert_no_further_recreation(self) {
+        let service = &self.service;
+        service
+            .sync_chat(sync_request(OTHER, 1, marker_frames("Synthetic #731.")))
+            .await
+            .unwrap();
+        assert_eq!(
+            service
+                .search(search_request(OTHER, 1, &self.signal))
+                .await
+                .unwrap()
+                .page
+                .total,
+            1
+        );
+        assert_eq!(self.resyncs.get(), 1);
+        assert_eq!(service.indexer.worker().unwrap().epoch(), 2);
+        service.close().await;
     }
+}
+
+#[tokio::test]
+async fn a_corrupt_body_found_by_chat_deletion_recreates_the_index_once() {
+    LocalSet::new()
+        .run_until(async {
+            let index = corrupt_index().await;
+            let error = index.service.delete_chat(CHAT.into()).await.unwrap_err();
+            assert_eq!(error.to_string(), "SEARCH_INDEX_CORRUPT");
+            index.assert_recreated_once().await;
+            index.service.delete_chat(CHAT.into()).await.unwrap();
+            index.assert_no_further_recreation().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_corrupt_body_found_by_view_replacement_cleanup_recreates_the_index_once() {
+    LocalSet::new()
+        .run_until(async {
+            let index = corrupt_index().await;
+            let replacement = || {
+                let mut request = sync_request(CHAT, 1, marker_frames("Synthetic replacement."));
+                request.transcript_view_id = "synthetic-replacement-view".into();
+                request
+            };
+            let error = index.service.sync_chat(replacement()).await.unwrap_err();
+            assert_eq!(error.to_string(), "SEARCH_INDEX_CORRUPT");
+            index.assert_recreated_once().await;
+            index.service.sync_chat(replacement()).await.unwrap();
+            let states = index.service.chat_states().await.unwrap();
+            assert_eq!(
+                states
+                    .iter()
+                    .map(|state| (state.chat_id.as_str(), state.transcript_view_id.as_str()))
+                    .collect::<Vec<_>>(),
+                [(CHAT, "synthetic-replacement-view")]
+            );
+            index.assert_no_further_recreation().await;
+        })
+        .await;
 }

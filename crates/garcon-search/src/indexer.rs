@@ -13,10 +13,11 @@ use crate::{
     rows::HistoricalSearchMessageRow,
     schema::{
         DeleteStaleRows, InsertRowsBatch, PlanChatSync, SEARCH_INGEST_TXN_MAX_BYTES,
-        SEARCH_INGEST_TXN_MAX_ROWS, SearchSchemaResult, SearchSyncPlan, close_search_database,
-        delete_chat_batch, delete_stale_rows_batch, finish_chat_sync, insert_rows_batch,
-        is_search_error_code, list_chat_states, mark_chat_failed, observe_wal_truncate,
-        open_search_database, plan_chat_sync, run_idle_maintenance, status_counts,
+        SEARCH_INGEST_TXN_MAX_ROWS, SearchSchemaError, SearchSchemaResult, SearchSyncPlan,
+        close_search_database, delete_chat_batch, delete_stale_rows_batch, finish_chat_sync,
+        insert_rows_batch, invalidate_search_database, is_search_error_code, list_chat_states,
+        mark_chat_failed, observe_wal_truncate, open_search_database, plan_chat_sync,
+        run_idle_maintenance, status_counts,
     },
     worker_protocol::{
         IndexerEvent, IndexerRequest, WorkerFailure, valid_indexer_event, valid_indexer_request,
@@ -163,7 +164,7 @@ async fn handle(
         state.borrow_mut().syncs.remove(&identity.request_id);
     }
     emit(&reply, result).await;
-    if close {
+    if close || state.borrow().closing {
         closed.cancel();
     }
 }
@@ -196,7 +197,11 @@ async fn pay_duty<T>(
     work: impl FnOnce(&Connection) -> SearchSchemaResult<T>,
 ) -> IndexerResult<T> {
     let started = Instant::now();
-    let result = work(state.borrow().db_in(generation)?).map_err(schema_failure);
+    let result = work(state.borrow().db_in(generation)?);
+    if matches!(result, Err(SearchSchemaError::IndexCorrupt)) {
+        discard_corrupt_index(&mut state.borrow_mut());
+    }
+    let result = result.map_err(schema_failure);
     let delay = {
         let mut state = state.borrow_mut();
         state.duty_debt += started.elapsed();
@@ -210,6 +215,15 @@ async fn pay_duty<T>(
         sleep(delay).await;
     }
     result
+}
+
+fn discard_corrupt_index(state: &mut Indexer) {
+    state.closing = true;
+    state.syncs.clear();
+    if let Some(db) = state.db.take() {
+        let _ = invalidate_search_database(&db);
+        let _ = close_search_database(db);
+    }
 }
 
 fn batch_ranges(rows: &[HistoricalSearchMessageRow]) -> Vec<Range<usize>> {
