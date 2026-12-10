@@ -190,7 +190,7 @@ fn tlv5_l07_03_audits_the_captured_publisher_in_each_native_runtime_family() {
             Shape::Expr("codex_operation(&context.chat_id, &context.run_id, publish)"),
         ),
         (
-            "garcon-agent-opencode/src/agents/opencode/execution.rs",
+            "garcon-agent-opencode/src/execution.rs",
             Shape::Expr("runtime_operation(request.run_id, publish)"),
         ),
         (
@@ -262,7 +262,7 @@ fn tlv5_l07_03_audits_the_captured_publisher_in_each_native_runtime_family() {
             Shape::Expr("(owned.publish)(event)"),
         ),
         (
-            "garcon-agent-opencode/src/agents/opencode/opencode.rs",
+            "garcon-agent-opencode/src/runtime.rs",
             Shape::Expr("(operation.publish)(event)"),
         ),
         (

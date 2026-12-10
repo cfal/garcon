@@ -1,7 +1,5 @@
 use crate::support::message_value;
-use garcon_agent_opencode::agents::opencode::opencode_auth::{
-    OpenCodeAuthRuntime, get_open_code_auth_status,
-};
+use garcon_agent_opencode::opencode_auth::{OpenCodeAuthRuntime, get_open_code_auth_status};
 use garcon_contract::agent_execution::{AgentAuthSource, AgentAuthStatus};
 
 struct Runtime<'a> {

@@ -52,16 +52,16 @@ use garcon_js::{Number, SystemClock};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
-use crate::agents::opencode::{
+use crate::{
     execution::{OpenCodeExecution, encode_session, resolve_session_id},
     forking::OpenCodeNativeForking,
     history_loader::{
         HistoryLoadOptions, OpenCodeTranscriptNotFoundError, load_required_open_code_chat_messages,
     },
     native_activity::OpenCodeNativeActivity,
-    opencode::OpenCodeRuntime,
     opencode_auth::get_open_code_auth_status,
     project_path::{OpenCodeProjectPathRuntime, create_open_code_project_path_updates},
+    runtime::OpenCodeRuntime,
     runtime_options::OpenCodeRuntimeOptions,
 };
 

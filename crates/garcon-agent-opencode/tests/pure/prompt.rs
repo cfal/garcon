@@ -1,4 +1,4 @@
-use garcon_agent_opencode::agents::opencode::prompt::{
+use garcon_agent_opencode::prompt::{
     GARCON_OPERATION_PART_METADATA_KEY, build_prompt_body, parse_open_code_model,
 };
 use serde_json::{Value, json};

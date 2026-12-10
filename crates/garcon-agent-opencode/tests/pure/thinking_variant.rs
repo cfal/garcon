@@ -1,4 +1,4 @@
-use garcon_agent_opencode::agents::opencode::thinking_variant::{
+use garcon_agent_opencode::thinking_variant::{
     resolve_open_code_thinking_variant, thinking_modes_from_variants,
 };
 use garcon_contract::chat_modes::ThinkingMode::{High, Medium, None as NoThinking, Xhigh};

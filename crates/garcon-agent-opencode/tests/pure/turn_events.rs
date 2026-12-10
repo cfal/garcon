@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use crate::support::FIXED_NOW;
-use garcon_agent_opencode::agents::opencode::sse_events::OpenCodeAssistantTerminal;
-use garcon_agent_opencode::agents::opencode::turn_events::{
+use garcon_agent_opencode::sse_events::OpenCodeAssistantTerminal;
+use garcon_agent_opencode::turn_events::{
     ActivateTurnInput, OpenCodeSession, OpenCodeTurnContext, SessionData, SessionStatus,
     activate_open_code_session_turn, create_open_code_turn_context,
     open_code_turn_requires_provider_quiescence,
@@ -17,9 +17,7 @@ fn operation(run_id: &str) -> AgentRuntimeOperation {
     }
 }
 
-fn create_turn(
-    run_id: &str,
-) -> garcon_agent_opencode::agents::opencode::turn_events::OpenCodeTurnContext {
+fn create_turn(run_id: &str) -> garcon_agent_opencode::turn_events::OpenCodeTurnContext {
     create_open_code_turn_context(operation(run_id), false, &|| "unused".to_owned())
 }
 

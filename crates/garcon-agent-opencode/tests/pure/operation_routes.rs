@@ -1,16 +1,16 @@
 use std::rc::Rc;
 
 use crate::support::{RecordingLogger, publish_direct, recording_logger};
-use garcon_agent_opencode::agents::opencode::compaction_routing::{
+use garcon_agent_opencode::compaction_routing::{
     OpenCodeCompactionPartRouteInput, adopt_open_code_compaction_part_route,
 };
-use garcon_agent_opencode::agents::opencode::operation_routes::{
+use garcon_agent_opencode::operation_routes::{
     OpenCodeCompactionPartAdoption, OpenCodeOperationRoutes, Route,
 };
-use garcon_agent_opencode::agents::opencode::sse_events::{
+use garcon_agent_opencode::sse_events::{
     SseEvent, is_open_code_compaction_continuation_part, is_open_code_compaction_control_part,
 };
-use garcon_agent_opencode::agents::opencode::turn_events::{
+use garcon_agent_opencode::turn_events::{
     OpenCodeSession, OpenCodeTurnContext, SessionData, SessionStatus,
     create_open_code_turn_context, open_code_event_belongs_to_turn,
 };
