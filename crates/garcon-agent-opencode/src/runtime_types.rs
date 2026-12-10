@@ -6,7 +6,6 @@ use garcon_agents_common::execution::{
 };
 use garcon_contract::{
     agent_execution::AgentAttachment,
-    chat_command_contracts::PermissionDecisionPayload,
     chat_modes::{PermissionMode, ThinkingMode},
 };
 use garcon_interface::{execution::AgentExecutionAdmission, resources::ExecutorResult};
@@ -39,11 +38,7 @@ pub struct OpenCodeResumeRequest {
 #[derive(Debug, Clone, Default)]
 pub struct OpenCodeSessionSettingsPatch {
     pub permission_mode: Option<PermissionMode>,
-    pub thinking_mode: Option<ThinkingMode>,
-    pub model: Option<String>,
 }
-
-pub type OpenCodePermissionDecision = PermissionDecisionPayload;
 
 pub fn assert_open_code_execution_open(request: &OpenCodeExecutionRequest) -> ExecutorResult<()> {
     if let Some(admission) = &request.execution_admission {

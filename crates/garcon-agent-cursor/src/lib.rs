@@ -14,4 +14,4 @@ mod run_single_query;
 pub mod tool_result_converter;
 pub mod tool_use_converter;
 
-pub use integration::{CursorAgentIntegration, cursor_descriptor};
+pub use integration::CursorAgentIntegration;

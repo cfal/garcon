@@ -161,8 +161,6 @@ impl AgentSessionConfigurationUpdates for OpenCodeExecution {
         self.runtime.update_session_settings(
             agent_session_id,
             OpenCodeSessionSettingsPatch {
-                model: Some(configuration.configuration.model),
-                thinking_mode: Some(configuration.configuration.thinking_mode),
                 permission_mode: Some(configuration.configuration.permission_mode),
             },
         );

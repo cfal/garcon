@@ -99,7 +99,6 @@ pub fn parse_leading_slash_command(command: &str) -> Option<LeadingSlashCommand<
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum CodexSandboxMode {
-    ReadOnly,
     WorkspaceWrite,
     DangerFullAccess,
 }
