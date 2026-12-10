@@ -3,9 +3,7 @@ pub mod amp_cli;
 mod amp_message;
 pub mod amp_stream_input;
 pub mod config;
-mod execution;
 pub mod history_loader;
-pub mod runtime_types;
 pub mod tool_use_converter;
 
 use std::rc::Rc;
@@ -17,6 +15,7 @@ use garcon_agents_common::{
     chats::artificial_native_path::{
         create_artificial_native_path, get_artificial_agent_session_id,
     },
+    cli_turn::execution::CliTurnExecution,
     execution::{
         admission::check_signal, control_adapters::create_agent_steering,
         producer_adapter::create_agent_producer_adapter,
@@ -66,9 +65,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     amp_auth::get_amp_auth_status,
-    amp_cli::{AmpCliRuntime, run_single_query},
+    amp_cli::{AmpCliRuntime, AmpProtocol, run_single_query},
     config::{AmpConfig, create_amp_config},
-    execution::AmpExecution,
     history_loader::load_amp_chat_messages,
 };
 
@@ -90,12 +88,12 @@ impl AgentIntegrationClass for AmpAgentIntegration {
         let logger = create_scoped_agent_logger(host.logger.clone(), ID);
         let sessions = Rc::new(PathNativeSessionCodec::new(ID));
         let clock: Rc<dyn Clock> = Rc::new(SystemClock);
-        let runtime = Rc::new(AmpCliRuntime::new(
-            config.clone(),
+        let runtime = AmpCliRuntime::new(
+            AmpProtocol::new(config.clone()),
             logger.clone(),
             clock.clone(),
             DEFAULT_TIMINGS,
-        ));
+        );
         let settings = Rc::new(VersionedSettings::new(
             AgentSettingsEnvelope {
                 owner_id: ID.to_owned(),
@@ -107,10 +105,7 @@ impl AgentIntegrationClass for AmpAgentIntegration {
                 async { Ok(json!({}).into()) }.boxed_local()
             })),
         ));
-        let execution = Rc::new(AmpExecution {
-            runtime: runtime.clone(),
-            native_sessions: sessions.clone(),
-        });
+        let execution = Rc::new(CliTurnExecution::new(runtime.clone(), sessions.clone()));
         let new_id: Rc<dyn Fn() -> String> = Rc::new(|| uuid::Uuid::new_v4().to_string());
         let producer = create_agent_producer_adapter(
             execution.clone(),
@@ -261,7 +256,7 @@ impl AgentSingleQuery for AmpSingleQuery {
 
 struct AmpNativeEvidence {
     sessions: Rc<PathNativeSessionCodec>,
-    runtime: Rc<AmpCliRuntime>,
+    runtime: AmpCliRuntime,
     clock: Rc<dyn Clock>,
 }
 
@@ -297,6 +292,7 @@ impl AmpNativeEvidence {
         };
         let export = self
             .runtime
+            .protocol()
             .export_thread(&id, &request.chat.project_path, Some(&request.signal))
             .await?;
         Ok(AgentNativeEvidenceSnapshot {

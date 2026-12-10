@@ -12,12 +12,12 @@ use async_trait::async_trait;
 use futures::FutureExt;
 use garcon_agent_amp::{
     amp_auth::get_amp_auth_status,
-    amp_cli::{AmpCliRuntime, create_thread, export_thread, run_single_query},
+    amp_cli::{AmpCliRuntime, AmpProtocol, create_thread, export_thread, run_single_query},
     config::{AmpConfig, create_amp_config},
     history_loader::load_amp_chat_messages,
-    runtime_types::{AmpExecutionRequest, AmpResumeRequest, AmpStartRequest},
 };
 use garcon_agents_common::{
+    cli_turn::request::{CliExecutionRequest, CliResumeRequest, CliStartRequest},
     direct::conformance_host::conformance_host,
     execution::runtime_events::{
         AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, RuntimeSteerRequest,
@@ -27,7 +27,10 @@ use garcon_agents_common::{
     test_support::{RecordingLogger, assert_cli_probe_skipped},
 };
 use garcon_base::errors::{ErrorInput, NamedError, error_metadata, has_node_error_code};
-use garcon_contract::{chat_modes::PermissionMode, chat_types::ChatMessage};
+use garcon_contract::{
+    chat_modes::{PermissionMode, ThinkingMode},
+    chat_types::ChatMessage,
+};
 use garcon_interface::{
     execution::AgentExecutionAdmission,
     host::AgentEnvironmentReader,
@@ -68,16 +71,17 @@ fn request(
     command: &str,
     events: Rc<RefCell<Vec<AgentRuntimeEvent>>>,
     terminal: Rc<Notify>,
-) -> AmpStartRequest {
-    AmpStartRequest {
+) -> CliStartRequest {
+    CliStartRequest {
         command: command.to_owned(),
+        attachments: Vec::new(),
         on_session_activated: None,
-        execution: AmpExecutionRequest {
+        execution: CliExecutionRequest {
             chat_id: "synthetic-chat".to_owned(),
             project_path: root.to_str().unwrap().to_owned(),
             model: "low".to_owned(),
             permission_mode: PermissionMode::BypassPermissions,
-            attachments: Vec::new(),
+            thinking_mode: ThinkingMode::None,
             admission: None,
             operation: AgentRuntimeOperation {
                 run_id: command.to_owned(),
@@ -101,7 +105,7 @@ async fn starts_steer_preparation_before_the_caller_can_continue() {
                 let root = tempfile::tempdir().unwrap();
                 let host = conformance_host("amp", root.path()).unwrap();
                 let runtime = AmpCliRuntime::new(
-                    config(root.path()),
+                    AmpProtocol::new(config(root.path())),
                     host.logger,
                     Rc::new(ManualClock::new(0)),
                     DEFAULT_TIMINGS,
@@ -163,7 +167,7 @@ async fn publishes_amp_web_inputs_suppresses_local_echoes_and_acknowledges_steer
             let root = tempfile::tempdir().unwrap();
             let host = conformance_host("amp", root.path()).unwrap();
             let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(946_684_800_000));
-            let runtime = AmpCliRuntime::new(config(root.path()), host.logger, clock, DEFAULT_TIMINGS);
+            let runtime = AmpCliRuntime::new(AmpProtocol::new(config(root.path())), host.logger, clock, DEFAULT_TIMINGS);
             let events = Rc::new(RefCell::new(Vec::new()));
             let terminal = Rc::new(Notify::new());
             let started = runtime.start_session(request(root.path(), "hold", events.clone(), terminal.clone())).await.unwrap();
@@ -190,7 +194,7 @@ async fn publishes_amp_web_inputs_suppresses_local_echoes_and_acknowledges_steer
             let prior_events = events.borrow().len();
             let failure_events = Rc::new(RefCell::new(Vec::new()));
             let failed = Rc::new(Notify::new());
-            runtime.run_turn(AmpResumeRequest { start: request(root.path(), "fail", failure_events.clone(), failed.clone()), agent_session_id: ID.to_owned() }).await.unwrap();
+            runtime.run_turn(CliResumeRequest { start: request(root.path(), "fail", failure_events.clone(), failed.clone()), agent_session_id: ID.to_owned() }).await.unwrap();
             failed.notified().await;
             assert_eq!(events.borrow().len(), prior_events);
             {
@@ -275,7 +279,7 @@ async fn reports_the_run_steerable_once_its_amp_process_is_registered() {
             let root = tempfile::tempdir().unwrap();
             let host = conformance_host("amp", root.path()).unwrap();
             let runtime = Rc::new(AmpCliRuntime::new(
-                config(root.path()),
+                AmpProtocol::new(config(root.path())),
                 host.logger,
                 Rc::new(ManualClock::new(0)),
                 DEFAULT_TIMINGS,
@@ -408,7 +412,7 @@ async fn resolves_startsession_on_thread_init_before_the_turn_finishes() {
                 let root = tempfile::tempdir().unwrap();
                 let host = conformance_host("amp", root.path()).unwrap();
                 let runtime = Rc::new(AmpCliRuntime::new(
-                    config(root.path()),
+                    AmpProtocol::new(config(root.path())),
                     host.logger,
                     Rc::new(ManualClock::new(0)),
                     DEFAULT_TIMINGS,
@@ -469,13 +473,17 @@ async fn replays_the_export_and_preserves_one_shot_exit_diagnostics() {
     let host = conformance_host("amp", root.path()).unwrap();
     let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(0));
     let runtime = AmpCliRuntime::new(
-        config.clone(),
+        AmpProtocol::new(config.clone()),
         host.logger.clone(),
         clock.clone(),
         DEFAULT_TIMINGS,
     );
     let cwd = root.path().to_str().unwrap();
-    let export = runtime.export_thread(ID, cwd, None).await.unwrap();
+    let export = runtime
+        .protocol()
+        .export_thread(ID, cwd, None)
+        .await
+        .unwrap();
     let history = load_amp_chat_messages(&export, clock.as_ref())
         .await
         .unwrap();
@@ -486,6 +494,7 @@ async fn replays_the_export_and_preserves_one_shot_exit_diagnostics() {
     assert_eq!(history.len(), 2);
     assert_eq!(
         runtime
+            .protocol()
             .export_thread("invalid", cwd, None)
             .await
             .unwrap_err()
@@ -514,7 +523,7 @@ async fn cancelling_an_in_flight_export_returns_an_abort_error() {
     let root = tempfile::tempdir().unwrap();
     let host = conformance_host("amp", root.path()).unwrap();
     let runtime = AmpCliRuntime::new(
-        config(root.path()),
+        AmpProtocol::new(config(root.path())),
         host.logger,
         Rc::new(ManualClock::new(0)),
         DEFAULT_TIMINGS,
@@ -530,7 +539,9 @@ async fn cancelling_an_in_flight_export_returns_an_abort_error() {
     };
     let (result, ()) = timeout(Duration::from_secs(5), async {
         tokio::join!(
-            runtime.export_thread("cancel-export", cwd, Some(&signal)),
+            runtime
+                .protocol()
+                .export_thread("cancel-export", cwd, Some(&signal)),
             cancel
         )
     })
@@ -588,7 +599,7 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
             let cwd = root.path().to_str().unwrap();
             let new_runtime = |config: Rc<AmpConfig>| {
                 AmpCliRuntime::new(
-                    config,
+                    AmpProtocol::new(config),
                     host.logger.clone(),
                     Rc::new(ManualClock::new(0)),
                     DEFAULT_TIMINGS,
@@ -678,7 +689,7 @@ async fn keeps_malformed_output_and_stderr_content_out_of_diagnostics() {
                 let root = tempfile::tempdir().unwrap();
                 let logger = Rc::new(RecordingLogger::default());
                 let runtime = AmpCliRuntime::new(
-                    config(root.path()),
+                    AmpProtocol::new(config(root.path())),
                     logger.clone(),
                     Rc::new(ManualClock::new(0)),
                     DEFAULT_TIMINGS,
@@ -735,7 +746,7 @@ async fn releases_session_sources_without_killing_a_sibling() {
                     let root = tempfile::tempdir().unwrap();
                     let logger = Rc::new(RecordingLogger::default());
                     let runtime = AmpCliRuntime::new(
-                        config(root.path()),
+                        AmpProtocol::new(config(root.path())),
                         logger.clone(),
                         Rc::new(ManualClock::new(0)),
                         DEFAULT_TIMINGS,
@@ -772,7 +783,7 @@ async fn releases_session_sources_without_killing_a_sibling() {
                         let runtime = runtime.clone();
                         async move {
                             runtime
-                                .run_turn(AmpResumeRequest {
+                                .run_turn(CliResumeRequest {
                                     start: sibling,
                                     agent_session_id: SIBLING_ID.to_owned(),
                                 })
@@ -816,7 +827,7 @@ async fn rejects_a_native_thread_collision_without_disturbing_the_original_chat(
                 let root = tempfile::tempdir().unwrap();
                 let host = conformance_host("amp", root.path()).unwrap();
                 let runtime = AmpCliRuntime::new(
-                    config(root.path()),
+                    AmpProtocol::new(config(root.path())),
                     host.logger,
                     Rc::new(ManualClock::new(0)),
                     DEFAULT_TIMINGS,
@@ -883,7 +894,7 @@ async fn marks_aborted_sessions_safely_and_allows_a_later_resume_on_the_same_thr
                 let root = tempfile::tempdir().unwrap();
                 let host = conformance_host("amp", root.path()).unwrap();
                 let runtime = AmpCliRuntime::new(
-                    config(root.path()),
+                    AmpProtocol::new(config(root.path())),
                     host.logger,
                     Rc::new(ManualClock::new(0)),
                     DEFAULT_TIMINGS,
@@ -894,7 +905,7 @@ async fn marks_aborted_sessions_safely_and_allows_a_later_resume_on_the_same_thr
                 assert!(runtime.running_sessions().is_empty());
                 let resumed = Rc::new(RefCell::new(Vec::new()));
                 runtime
-                    .run_turn(AmpResumeRequest {
+                    .run_turn(CliResumeRequest {
                         start: request(
                             root.path(),
                             "second",
@@ -924,7 +935,7 @@ async fn a_termination_that_panics_fails_every_abort_and_a_later_turn_on_the_ses
                 let root = tempfile::tempdir().unwrap();
                 let host = conformance_host("amp", root.path()).unwrap();
                 let runtime = AmpCliRuntime::new(
-                    config(root.path()),
+                    AmpProtocol::new(config(root.path())),
                     host.logger,
                     Rc::new(ManualClock::new(0)),
                     DEFAULT_TIMINGS,
@@ -955,7 +966,7 @@ async fn a_termination_that_panics_fails_every_abort_and_a_later_turn_on_the_ses
                 assert!(runtime.running_sessions().is_empty());
                 let resumed = Rc::new(RefCell::new(Vec::new()));
                 runtime
-                    .run_turn(AmpResumeRequest {
+                    .run_turn(CliResumeRequest {
                         start: request(
                             root.path(),
                             "second",
@@ -1035,7 +1046,7 @@ async fn admission_cancellation_rejects_a_real_blocked_pipe_write_after_child_ex
                 let root = tempfile::tempdir().unwrap();
                 let logger = Rc::new(RecordingLogger::default());
                 let runtime = AmpCliRuntime::new(
-                    config(root.path()),
+                    AmpProtocol::new(config(root.path())),
                     logger.clone(),
                     Rc::new(ManualClock::new(0)),
                     TerminationTimings {
@@ -1120,7 +1131,7 @@ async fn a_real_child_exiting_before_reading_a_large_prompt_reports_its_exit_cod
                 .unwrap();
             let host = conformance_host("amp", root.path()).unwrap();
             let runtime = AmpCliRuntime::new(
-                config(root.path()),
+                AmpProtocol::new(config(root.path())),
                 host.logger,
                 Rc::new(ManualClock::new(0)),
                 DEFAULT_TIMINGS,
@@ -1135,7 +1146,7 @@ async fn a_real_child_exiting_before_reading_a_large_prompt_reports_its_exit_cod
             start.command = "x".repeat(4 * 1024 * 1024);
             let error = timeout(
                 Duration::from_secs(10),
-                runtime.run_turn(AmpResumeRequest {
+                runtime.run_turn(CliResumeRequest {
                     start,
                     agent_session_id: ID.to_owned(),
                 }),
@@ -1188,7 +1199,7 @@ async fn stop_pending_write(resume: bool, action: StopPath) {
     let root = tempfile::tempdir().unwrap();
     let logger = Rc::new(RecordingLogger::default());
     let runtime = AmpCliRuntime::new(
-        config(root.path()),
+        AmpProtocol::new(config(root.path())),
         logger.clone(),
         Rc::new(ManualClock::new(0)),
         TerminationTimings {
@@ -1218,7 +1229,7 @@ async fn stop_pending_write(resume: bool, action: StopPath) {
         async move {
             if resume {
                 runtime
-                    .run_turn(AmpResumeRequest {
+                    .run_turn(CliResumeRequest {
                         start,
                         agent_session_id: ID.to_owned(),
                     })
@@ -1278,7 +1289,7 @@ async fn release_during_admission_prevents_a_late_spawn() {
                 let root = tempfile::tempdir().unwrap();
                 let host = conformance_host("amp", root.path()).unwrap();
                 let runtime = AmpCliRuntime::new(
-                    config(root.path()),
+                    AmpProtocol::new(config(root.path())),
                     host.logger,
                     Rc::new(ManualClock::new(0)),
                     DEFAULT_TIMINGS,
@@ -1294,7 +1305,7 @@ async fn release_during_admission_prevents_a_late_spawn() {
                     let runtime = runtime.clone();
                     async move {
                         runtime
-                            .run_turn(AmpResumeRequest {
+                            .run_turn(CliResumeRequest {
                                 start,
                                 agent_session_id: ID.to_owned(),
                             })
@@ -1358,7 +1369,7 @@ async fn kills_and_rolls_back_a_process_whose_prompt_write_fails_synchronously()
                 let root = tempfile::tempdir().unwrap();
                 let host = conformance_host("amp", root.path()).unwrap();
                 let runtime = AmpCliRuntime::new(
-                    config(root.path()),
+                    AmpProtocol::new(config(root.path())),
                     host.logger,
                     Rc::new(ManualClock::new(0)),
                     DEFAULT_TIMINGS,
@@ -1381,7 +1392,7 @@ async fn tlv5_l07_07_amp_unit_01_retires_an_established_source_only_after_a_fres
                 let root = tempfile::tempdir().unwrap();
                 let logger = Rc::new(RecordingLogger::default());
                 let runtime = AmpCliRuntime::new(
-                    config(root.path()),
+                    AmpProtocol::new(config(root.path())),
                     logger.clone(),
                     Rc::new(ManualClock::new(0)),
                     DEFAULT_TIMINGS,
@@ -1460,7 +1471,7 @@ async fn overlapping_turns(close_publisher: bool) {
         let root = tempfile::tempdir().unwrap();
         let logger = Rc::new(RecordingLogger::default());
         let runtime = AmpCliRuntime::new(
-            config(root.path()),
+            AmpProtocol::new(config(root.path())),
             logger.clone(),
             Rc::new(ManualClock::new(0)),
             DEFAULT_TIMINGS,
@@ -1508,7 +1519,7 @@ async fn overlapping_turns(close_publisher: bool) {
             let runtime = runtime.clone();
             async move {
                 runtime
-                    .run_turn(AmpResumeRequest {
+                    .run_turn(CliResumeRequest {
                         start,
                         agent_session_id: ID.to_owned(),
                     })
@@ -1592,7 +1603,7 @@ async fn a_panicking_stdout_handler_kills_the_child_fails_the_turn_and_admits_a_
                 let marker = root.path().to_str().unwrap().to_owned();
                 let logger = Rc::new(RecordingLogger::default());
                 let runtime = AmpCliRuntime::new(
-                    config(root.path()),
+                    AmpProtocol::new(config(root.path())),
                     Rc::new(PanicsOnError {
                         message: "Amp stdout reader failed.",
                         recorded: logger.clone(),
@@ -1630,7 +1641,7 @@ async fn a_panicking_stdout_handler_kills_the_child_fails_the_turn_and_admits_a_
                 let resumed = loop {
                     let resumed = Rc::new(RefCell::new(Vec::new()));
                     match runtime
-                        .run_turn(AmpResumeRequest {
+                        .run_turn(CliResumeRequest {
                             start: request(
                                 root.path(),
                                 "second",
@@ -1707,7 +1718,7 @@ async fn a_reader_dropped_before_its_first_poll_still_kills_the_child_and_ends_t
     let marker = root.path().to_str().unwrap().to_owned();
     let turn_process = [marker.as_str(), "--stream-json-input"];
     let runtime = AmpCliRuntime::new(
-        config(root.path()),
+        AmpProtocol::new(config(root.path())),
         Rc::new(RecordingLogger::default()),
         Rc::new(ManualClock::new(0)),
         DEFAULT_TIMINGS,
@@ -1830,7 +1841,7 @@ async fn the_kill_guard_alone_ends_a_turn_child_when_its_reader_panics() {
             timeout(Duration::from_secs(20), async {
                 let root = tempfile::tempdir().unwrap();
                 let runtime = AmpCliRuntime::new(
-                    guard_only_amp(root.path()),
+                    AmpProtocol::new(guard_only_amp(root.path())),
                     Rc::new(RecordingLogger::default()),
                     Rc::new(ManualClock::new(0)),
                     PATIENT_FENCE,
@@ -1874,7 +1885,7 @@ async fn the_kill_guard_alone_ends_a_thread_creation_child_when_its_scope_panics
                     .await
                     .unwrap();
                 let runtime = AmpCliRuntime::new(
-                    guard_only_amp(root.path()),
+                    AmpProtocol::new(guard_only_amp(root.path())),
                     Rc::new(RecordingLogger::default()),
                     Rc::new(ManualClock::new(0)),
                     PATIENT_FENCE,

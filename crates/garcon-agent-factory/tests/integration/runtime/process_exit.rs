@@ -28,7 +28,7 @@ impl Runtime {
             config.clone(),
             clock.clone(),
         ));
-        let factory = FactoryCliRuntime::new(
+        let factory = factory_cli_runtime(
             config,
             host.logger,
             models,
@@ -49,8 +49,8 @@ impl Runtime {
         }
     }
 
-    fn request(&self, prompt: &str) -> FactoryResumeRequest {
-        FactoryResumeRequest {
+    fn request(&self, prompt: &str) -> CliResumeRequest {
+        CliResumeRequest {
             start: request(
                 self.root.path(),
                 prompt,
@@ -81,7 +81,7 @@ impl Runtime {
             .count()
     }
 
-    fn begin(&self, request: FactoryResumeRequest) -> tokio::task::JoinHandle<ExecutorResult<()>> {
+    fn begin(&self, request: CliResumeRequest) -> tokio::task::JoinHandle<ExecutorResult<()>> {
         let factory = self.factory.clone();
         tokio::task::spawn_local(async move { factory.run_turn(request).await })
     }
@@ -150,7 +150,7 @@ async fn public_lifecycle_purges_idle_sources_and_shuts_down_the_live_peer() {
                 let runtime = runtime.clone();
                 let peer = tokio::task::spawn_local(async move {
                     runtime
-                        .run_turn(FactoryResumeRequest {
+                        .run_turn(CliResumeRequest {
                             agent_session_id: "peer".into(),
                             start: peer,
                         })
@@ -162,7 +162,7 @@ async fn public_lifecycle_purges_idle_sources_and_shuts_down_the_live_peer() {
             })
             .await
             .unwrap();
-            let reuse = |chat| FactoryResumeRequest {
+            let reuse = |chat| CliResumeRequest {
                 agent_session_id: id.clone(),
                 start: request(root.path(), "fence-next", chat, Rc::default()),
             };
@@ -347,7 +347,7 @@ async fn cancels_a_resume_waiting_for_termination_without_spawning() {
             ..Default::default()
         });
         let mut next = runtime.request("fence-next");
-        next.start.execution.execution_admission = Some(admission.clone());
+        next.start.execution.admission = Some(admission.clone());
         let mut next = pin!(runtime.factory.run_turn(next));
         assert!(futures::poll!(next.as_mut()).is_pending());
         admission.signal.cancel();
@@ -373,8 +373,8 @@ async fn claims_one_session_when_two_resumes_finish_preparation_together() {
         let mut second = runtime.request("hold-exit");
         first.start.execution.model = HOSTED_MODEL.to_owned();
         second.start.execution.model = HOSTED_MODEL.to_owned();
-        first.start.execution.execution_admission = Some(first_admission.clone());
-        second.start.execution.execution_admission = Some(second_admission.clone());
+        first.start.execution.admission = Some(first_admission.clone());
+        second.start.execution.admission = Some(second_admission.clone());
         let mut first = pin!(runtime.factory.run_turn(first));
         let mut second = pin!(runtime.factory.run_turn(second));
         assert!(futures::poll!(first.as_mut()).is_pending());
@@ -483,7 +483,7 @@ async fn admission_cancellation_terminates_a_child_with_a_pending_launch_write()
             ..Default::default()
         });
         let mut start = runtime.request(&"x".repeat(4 * 1024 * 1024));
-        start.start.execution.execution_admission = Some(admission.clone());
+        start.start.execution.admission = Some(admission.clone());
         let launch = runtime.begin(start);
         runtime.seen("input-blocked").await;
         assert!(!launch.is_finished());

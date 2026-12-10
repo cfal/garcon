@@ -10,12 +10,12 @@ use std::{
 use async_trait::async_trait;
 use garcon_agent_factory::{
     config::create_factory_config,
-    factory_cli::{FactoryCliRuntime, run_single_query},
+    factory_cli::{FactoryCliRuntime, factory_cli_runtime, run_single_query},
     factory_models::FactoryModelCatalogService,
     history_loader::load_factory_chat_messages,
-    runtime_types::{FactoryExecutionRequest, FactoryResumeRequest, FactoryStartRequest},
 };
 use garcon_agents_common::{
+    cli_turn::request::{CliExecutionRequest, CliResumeRequest, CliStartRequest},
     direct::conformance_host::conformance_host,
     execution::runtime_events::{
         AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, runtime_event_type,
@@ -77,9 +77,9 @@ fn request(
     command: &str,
     chat_id: &str,
     events: Rc<RefCell<Vec<AgentRuntimeEvent>>>,
-) -> FactoryStartRequest {
-    FactoryStartRequest {
-        execution: FactoryExecutionRequest {
+) -> CliStartRequest {
+    CliStartRequest {
+        execution: CliExecutionRequest {
             chat_id: chat_id.to_owned(),
             project_path: root.to_str().unwrap().to_owned(),
             model: String::new(),
@@ -89,10 +89,10 @@ fn request(
                 run_id: command.to_owned(),
                 publish: Rc::new(move |event| events.borrow_mut().push(event)),
             },
-            execution_admission: None,
+            admission: None,
         },
         command: command.to_owned(),
-        images: Vec::new(),
+        attachments: Vec::new(),
         on_session_activated: None,
     }
 }
@@ -109,7 +109,7 @@ fn setup_with_logger(root: &Path, logger: Rc<dyn AgentLogger>) -> FactoryCliRunt
         config.clone(),
         clock.clone(),
     ));
-    FactoryCliRuntime::new(config, logger, models, clock, Default::default())
+    factory_cli_runtime(config, logger, models, clock, Default::default())
 }
 
 #[tokio::test]
@@ -128,7 +128,7 @@ async fn starts_only_with_a_native_transcript_and_resumes_after_the_process_exit
             assert!(runtime.running_sessions().is_empty());
             assert!(events.borrow().is_empty());
 
-            runtime.run_turn(FactoryResumeRequest {
+            runtime.run_turn(CliResumeRequest {
                 start: request(root.path(), "continued", "synthetic-chat", events.clone()), agent_session_id: id,
             }).await.unwrap();
             {
@@ -181,7 +181,7 @@ async fn a_termination_that_panics_fails_every_abort_and_a_later_turn_on_the_ses
                 }
                 assert!(runtime.running_sessions().is_empty());
                 runtime
-                    .run_turn(FactoryResumeRequest {
+                    .run_turn(CliResumeRequest {
                         start: request(root.path(), "continued", "synthetic-chat", events.clone()),
                         agent_session_id: id.clone(),
                     })
@@ -410,7 +410,7 @@ async fn rejects_a_cross_chat_native_session_collision_without_rebinding_either_
                 assert!(error.to_string().contains("already bound to another chat"));
                 wait_for_marker(root.path(), "unverified-child-terminated").await;
                 let reuse = runtime
-                    .run_turn(FactoryResumeRequest {
+                    .run_turn(CliResumeRequest {
                         start: request(root.path(), "fence-next", "chat-b", collision.clone()),
                         agent_session_id: "synthetic".into(),
                     })
@@ -468,7 +468,7 @@ async fn rolls_back_a_synchronous_resume_spawn_failure_so_the_session_can_retry(
                 let runtime = setup(root.path());
                 let binary = root.path().join("droid.ts");
                 tokio::fs::remove_file(&binary).await.unwrap();
-                let resume = |command| FactoryResumeRequest {
+                let resume = |command| CliResumeRequest {
                     start: request(root.path(), command, "synthetic-chat", Rc::default()),
                     agent_session_id: "synthetic".to_owned(),
                 };
@@ -511,7 +511,7 @@ async fn continues_an_existing_session_and_emits_assistant_messages() {
                 publish(event);
             }
         });
-        timeout(Duration::from_secs(10), runtime.run_turn(FactoryResumeRequest {
+        timeout(Duration::from_secs(10), runtime.run_turn(CliResumeRequest {
             start, agent_session_id: id.to_owned(),
         })).await.unwrap().unwrap();
         assert!(matches!(events.borrow().as_slice(), [
@@ -579,7 +579,7 @@ async fn releases_session_sources_without_killing_a_sibling() {
                         let runtime = runtime.clone();
                         tokio::task::spawn_local(async move {
                             runtime
-                                .run_turn(FactoryResumeRequest {
+                                .run_turn(CliResumeRequest {
                                     start,
                                     agent_session_id: id.into(),
                                 })
@@ -741,7 +741,7 @@ async fn keeps_custom_model_resume_online_while_preserving_the_model_argument() 
             start.execution.model = CUSTOM_MODEL.to_owned();
             timeout(
                 Duration::from_secs(10),
-                runtime.run_turn(FactoryResumeRequest {
+                runtime.run_turn(CliResumeRequest {
                     start,
                     agent_session_id: "custom-synthetic".to_owned(),
                 }),
@@ -773,7 +773,7 @@ async fn does_not_add_factory_unsafe_bypass_flags_for_manual_bypass() {
             start.execution.permission_mode = PermissionMode::ManualBypass;
             timeout(
                 Duration::from_secs(10),
-                runtime.run_turn(FactoryResumeRequest {
+                runtime.run_turn(CliResumeRequest {
                     start,
                     agent_session_id: "manual-synthetic".to_owned(),
                 }),
@@ -811,7 +811,7 @@ async fn a_real_child_exiting_before_reading_a_large_prompt_reports_its_exit_cod
             start.command = "x".repeat(4 * 1024 * 1024);
             let error = timeout(
                 Duration::from_secs(10),
-                runtime.run_turn(FactoryResumeRequest {
+                runtime.run_turn(CliResumeRequest {
                     start,
                     agent_session_id: "synthetic".to_owned(),
                 }),
@@ -851,7 +851,7 @@ async fn kills_and_rolls_back_a_process_whose_prompt_write_fails_synchronously()
                 let mut start = request(root.path(), "blocked", "synthetic-chat", Rc::default());
                 start.command = "x".repeat(4 * 1024 * 1024);
                 let error = runtime
-                    .run_turn(FactoryResumeRequest {
+                    .run_turn(CliResumeRequest {
                         start,
                         agent_session_id: "synthetic".to_owned(),
                     })
@@ -916,12 +916,12 @@ async fn release_during_admission_prevents_a_late_spawn() {
                     hold: Some(Default::default()),
                     ..Default::default()
                 });
-                start.execution.execution_admission = Some(admission.clone());
+                start.execution.admission = Some(admission.clone());
                 let running = tokio::task::spawn_local({
                     let runtime = runtime.clone();
                     async move {
                         runtime
-                            .run_turn(FactoryResumeRequest {
+                            .run_turn(CliResumeRequest {
                                 start,
                                 agent_session_id: "synthetic".to_owned(),
                             })
@@ -959,12 +959,12 @@ async fn does_not_spawn_after_admission_closes_during_asynchronous_setup() {
                 let mut start = request(root.path(), "continue", "synthetic-chat", Rc::default());
                 start.execution.model = HOSTED_MODEL.to_owned();
                 let admission = Rc::new(Admission::default());
-                start.execution.execution_admission = Some(admission.clone());
+                start.execution.admission = Some(admission.clone());
                 let resume = tokio::task::spawn_local({
                     let runtime = runtime.clone();
                     async move {
                         runtime
-                            .run_turn(FactoryResumeRequest {
+                            .run_turn(CliResumeRequest {
                                 start,
                                 agent_session_id: "synthetic".to_owned(),
                             })
@@ -1004,7 +1004,7 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
         })));
         let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(0));
         let models = Rc::new(FactoryModelCatalogService::new(config.clone(), clock.clone()));
-        let runtime = FactoryCliRuntime::new(config.clone(), host.logger, models.clone(), clock, Default::default());
+        let runtime = factory_cli_runtime(config.clone(), host.logger, models.clone(), clock, Default::default());
         let options = json!({ "projectPath": root.path(), "thinkingMode": "none", "model": "synthetic/model" });
         let events = Rc::new(RefCell::new(Vec::new()));
         let reports = json!([
@@ -1036,7 +1036,7 @@ async fn keeps_malformed_output_and_stderr_content_out_of_diagnostics() {
                 let logger = Rc::new(RecordingLogger::default());
                 let runtime = setup_with_logger(root.path(), logger.clone());
                 runtime
-                    .run_turn(FactoryResumeRequest {
+                    .run_turn(CliResumeRequest {
                         start: request(root.path(), "diagnostics", "synthetic-chat", Rc::default()),
                         agent_session_id: "synthetic".to_owned(),
                     })
@@ -1100,7 +1100,7 @@ async fn overlapping_turns(close_publisher: bool) {
         let prior_publisher = Rc::downgrade(&start.execution.operation.publish);
         let id = "overlapping-session";
         runtime
-            .run_turn(FactoryResumeRequest {
+            .run_turn(CliResumeRequest {
                 start,
                 agent_session_id: id.to_owned(),
             })
@@ -1117,7 +1117,7 @@ async fn overlapping_turns(close_publisher: bool) {
             let runtime = runtime.clone();
             async move {
                 runtime
-                    .run_turn(FactoryResumeRequest {
+                    .run_turn(CliResumeRequest {
                         start,
                         agent_session_id: id.to_owned(),
                     })
@@ -1190,7 +1190,7 @@ async fn publishes_output_before_the_process_exit_failure_on_its_own_operation()
             let prompt = "factory resume then exit";
             timeout(
                 Duration::from_secs(10),
-                runtime.run_turn(FactoryResumeRequest {
+                runtime.run_turn(CliResumeRequest {
                     start: request(root.path(), prompt, "synthetic-chat", events.clone()),
                     agent_session_id: "synthetic".to_owned(),
                 }),
@@ -1361,7 +1361,7 @@ async fn a_reader_dropped_before_its_first_poll_still_kills_the_child_and_ends_t
                     .agent_session_id;
                 assert!(runtime.abort(&id).await.unwrap());
                 runtime
-                    .run_turn(FactoryResumeRequest {
+                    .run_turn(CliResumeRequest {
                         start: request(root.path(), "continued", "synthetic-chat", Rc::default()),
                         agent_session_id: id.clone(),
                     })
@@ -1383,7 +1383,7 @@ async fn a_reader_dropped_before_its_first_poll_still_kills_the_child_and_ends_t
     let launching = LocalSet::new();
     launching
         .run_until(async {
-            let resume = runtime.run_turn(FactoryResumeRequest {
+            let resume = runtime.run_turn(CliResumeRequest {
                 start: request(root.path(), "hold", "synthetic-chat", events.clone()),
                 agent_session_id: id.clone(),
             });
@@ -1466,7 +1466,7 @@ exec sleep 60
                     config.clone(),
                     clock.clone(),
                 ));
-                let runtime = FactoryCliRuntime::new(
+                let runtime = factory_cli_runtime(
                     config,
                     Rc::new(RecordingLogger::default()),
                     models,
