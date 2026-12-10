@@ -1162,6 +1162,7 @@ async fn a_handoff_on_a_legacy_only_chat_that_cannot_migrate_keeps_reads_and_dec
         .await;
 }
 
+#[cfg(unix)]
 fn assert_transcript_unavailable(status: u16, reply: &Value) {
     assert_eq!(status, 422, "{reply}");
     assert_eq!(reply["success"], false, "{reply}");
