@@ -454,6 +454,10 @@ async fn checkout_trials(gate: &Gate<'_>, healthy: &TranscriptViewId, save: impl
         })
         .unwrap();
     let producer = gate.ledger.open_producer(PROTECTED, AGENT).unwrap();
+    // The active run, not the session lease, keeps the writer installed.
+    gate.ledger
+        .begin_run(PROTECTED, Some("protected-run"))
+        .unwrap();
     drop(pin);
     let (stage_key, stage_source) = seed_writer(gate, STAGED).await;
     let stage_view = transcript_view_id("synthetic-retained-lru").unwrap();

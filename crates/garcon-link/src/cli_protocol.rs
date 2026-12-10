@@ -1,4 +1,5 @@
-//! Ports `legacy/server/remote/transport/cli-protocol.ts`.
+//! The forwarded controller CLI protocol: allowlisted operations, envelope
+//! validation, and request and reply bounds.
 
 use garcon_base::domain_error::DomainError;
 use garcon_contract::api_providers::is_api_provider_id;

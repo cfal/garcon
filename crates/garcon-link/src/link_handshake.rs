@@ -1,4 +1,4 @@
-//! Ports `legacy/server/remote/transport/link-handshake.ts`.
+//! The link handshake: each side's role, hello message, and dial target.
 
 use garcon_js::utf16;
 use serde::Serialize;

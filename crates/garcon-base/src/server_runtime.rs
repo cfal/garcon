@@ -1,10 +1,8 @@
 //! Listener URLs and controller readiness logging.
 
-use garcon_js::number_to_string;
-
 use crate::log::Logger;
 
-pub fn advertised_server_url(bind_address: &str, port: f64) -> String {
+pub fn advertised_server_url(bind_address: &str, port: u16) -> String {
     let hostname = match bind_address {
         "0.0.0.0" | "::" | "[::]" => "127.0.0.1",
         address => address,
@@ -12,8 +10,7 @@ pub fn advertised_server_url(bind_address: &str, port: f64) -> String {
     listening_server_url(hostname, port)
 }
 
-pub fn listening_server_url(bind_address: &str, port: f64) -> String {
-    let port = number_to_string(port);
+pub fn listening_server_url(bind_address: &str, port: u16) -> String {
     if bind_address.contains(':') && !bind_address.starts_with('[') {
         format!("http://[{bind_address}]:{port}")
     } else {
@@ -23,7 +20,7 @@ pub fn listening_server_url(bind_address: &str, port: f64) -> String {
 
 pub struct ServerListener<'a> {
     pub bind_address: &'a str,
-    pub port: f64,
+    pub port: u16,
     pub auth_disabled: bool,
     pub base_path: Option<&'a str>,
 }
@@ -53,7 +50,7 @@ mod tests {
     fn advertises_wildcard_listeners_through_loopback() {
         for address in ["0.0.0.0", "::", "[::]"] {
             assert_eq!(
-                advertised_server_url(address, 8123.0),
+                advertised_server_url(address, 8123),
                 "http://127.0.0.1:8123"
             );
         }
@@ -61,13 +58,10 @@ mod tests {
 
     #[test]
     fn reports_the_actual_listener_address() {
+        assert_eq!(listening_server_url("0.0.0.0", 8123), "http://0.0.0.0:8123");
+        assert_eq!(listening_server_url("::", 8123), "http://[::]:8123");
         assert_eq!(
-            listening_server_url("0.0.0.0", 8123.0),
-            "http://0.0.0.0:8123"
-        );
-        assert_eq!(listening_server_url("::", 8123.0), "http://[::]:8123");
-        assert_eq!(
-            listening_server_url("localhost", 8123.0),
+            listening_server_url("localhost", 8123),
             "http://localhost:8123"
         );
     }
@@ -93,7 +87,7 @@ mod tests {
                     &logger,
                     ServerListener {
                         bind_address: address,
-                        port: 4321.0,
+                        port: 4321,
                         auth_disabled,
                         base_path: Some("/fixture"),
                     },
@@ -103,10 +97,7 @@ mod tests {
                     messages[0],
                     (
                         false,
-                        format!(
-                            "Started at {}/fixture",
-                            listening_server_url(address, 4321.0)
-                        )
+                        format!("Started at {}/fixture", listening_server_url(address, 4321))
                     )
                 );
                 let auth = if auth_disabled { "DISABLED" } else { "ENABLED" };

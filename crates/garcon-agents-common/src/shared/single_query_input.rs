@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/shared/single-query-input.ts` (TypeScript reference).
+//! Writes a single query prompt to a child's stdin and captures failures.
 
 use std::error::Error;
 

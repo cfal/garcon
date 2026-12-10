@@ -1,4 +1,4 @@
-//! Ports the Git error boundary in `server/runtime/git/service-errors.ts` (TypeScript reference).
+//! The error boundary of the Git and GitHub services.
 
 use std::error::Error;
 use std::sync::LazyLock;

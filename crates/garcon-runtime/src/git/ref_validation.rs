@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/ref-validation.ts` (TypeScript reference).
+//! Validates refs, remote names, and branch names before they reach Git.
 
 use garcon_js::trim;
 use tokio_util::sync::CancellationToken;

@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/interface/src/contracts/native-fork.ts`.
+//! The native fork facet: fork requests and their outcomes.
 
 use async_trait::async_trait;
 use garcon_contract::{

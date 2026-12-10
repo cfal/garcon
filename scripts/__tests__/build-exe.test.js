@@ -29,7 +29,7 @@ function expectDistSteps(steps) {
     run('Install dependencies', 'bun install --frozen-lockfile'),
     run('Install pinned scripted CLI fixtures', 'bun install --cwd integration-tests --frozen-lockfile'),
     run('Build the shipped binaries',
-      `cargo build --locked --profile ${shippedRustProfile} --bin garcon-server --bin garcon-executor --bin garcon-controller --bin garcon-cli`,
+      `cargo build --locked --profile ${shippedRustProfile} --bin garcon-executor --bin garcon-controller --bin garcon-cli`,
       { if: notPullRequest }),
     run('Build the CLI IPC test probe', `cargo build --locked --profile ${shippedRustProfile} -p garcon-cli --example ipc-restart-probe`),
     action('Download the same-run Linux x64 Rust bundle', 'actions/download-artifact',
@@ -57,9 +57,9 @@ fi
         GARCON_TEST_RUST_CLI_PROBE: `${workspace}/${binaries}/examples/ipc-restart-probe`,
       },
     }),
-    run('Verify remote provider credential release on the shipped controller and executor', String.raw`set -euo pipefail
+    run('Verify remote provider credential release on the shipped controller without Local', String.raw`set -euo pipefail
 test "$GARCON_TEST_CONTROLLER:$GARCON_TEST_WORKER" = rust:rust
-sha256sum "$GARCON_TEST_RUST_STANDALONE_CONTROLLER_BINARY" "$GARCON_TEST_RUST_EXECUTOR_BINARY"
+sha256sum "$GARCON_TEST_RUST_CONTROLLER_BINARY" "$GARCON_TEST_RUST_EXECUTOR_BINARY"
 fresh='releases an assigned Direct Chat Completions credential without a Local integration'
 handoff='continues on the assigned Direct Chat Completions profile after a promptless handoff'
 for lane in remote-controller-dials remote-executor-dials; do
@@ -75,12 +75,12 @@ done
       'working-directory': 'integration-tests',
       env: {
         GARCON_TEST_CONTROLLER: 'rust', GARCON_TEST_WORKER: 'rust',
-        GARCON_TEST_RUST_STANDALONE_CONTROLLER_BINARY: `${workspace}/${binaries}/garcon-controller`,
+        GARCON_TEST_RUST_CONTROLLER_BINARY: `${workspace}/${binaries}/garcon-controller`,
         GARCON_TEST_RUST_EXECUTOR_BINARY: `${workspace}/${binaries}/garcon-executor`,
       },
     }),
-    run('Verify executor capabilities without Local in both dial directions', String.raw`set -euo pipefail
-sha256sum "$GARCON_TEST_RUST_STANDALONE_CONTROLLER_BINARY" "$GARCON_TEST_RUST_CONTROLLER_BINARY" "$GARCON_TEST_RUST_EXECUTOR_BINARY"
+    run('Verify executor capabilities with and without Local in both dial directions', String.raw`set -euo pipefail
+sha256sum "$GARCON_TEST_RUST_CONTROLLER_BINARY" "$GARCON_TEST_RUST_EXECUTOR_BINARY"
 log="$RUNNER_TEMP/standalone-remote-capabilities.log"
 bun test --max-concurrency=1 tests/server/standalone-remote-capabilities.test.ts 2>&1 | tee "$log"
 grep -Eq '^\s*3 pass\s*$' "$log"
@@ -89,12 +89,11 @@ if grep -Eq '^\s*[1-9][0-9]* skip\s*$' "$log"; then exit 1; fi
       'working-directory': 'integration-tests',
       env: {
         GARCON_TEST_CONTROLLER: 'rust', GARCON_TEST_WORKER: 'rust',
-        GARCON_TEST_RUST_STANDALONE_CONTROLLER_BINARY: `${workspace}/${binaries}/garcon-controller`,
-        GARCON_TEST_RUST_CONTROLLER_BINARY: `${workspace}/${binaries}/garcon-server`,
+        GARCON_TEST_RUST_CONTROLLER_BINARY: `${workspace}/${binaries}/garcon-controller`,
         GARCON_TEST_RUST_EXECUTOR_BINARY: `${workspace}/${binaries}/garcon-executor`,
       },
     }),
-    run('Verify executor continuity on the standalone controller in both dial directions', String.raw`set -euo pipefail
+    run('Verify executor continuity on the shipped controller in both dial directions', String.raw`set -euo pipefail
 test "$GARCON_TEST_CONTROLLER:$GARCON_TEST_WORKER" = rust:rust
 sha256sum "$GARCON_TEST_RUST_CONTROLLER_BINARY" "$GARCON_TEST_RUST_EXECUTOR_BINARY" "$GARCON_TEST_RUST_CLI_BINARY"
 suites=(
@@ -112,6 +111,25 @@ for lane in remote-controller-dials remote-executor-dials; do
   grep -Eq '^\s*12 pass\s*$' "$log"
   if grep -Eq '^\s*[1-9][0-9]* skip\s*$' "$log"; then exit 1; fi
 done
+`, {
+      'working-directory': 'integration-tests',
+      env: {
+        GARCON_TEST_CONTROLLER: 'rust', GARCON_TEST_WORKER: 'rust',
+        GARCON_TEST_RUST_CONTROLLER_BINARY: `${workspace}/${binaries}/garcon-controller`,
+        GARCON_TEST_RUST_EXECUTOR_BINARY: `${workspace}/${binaries}/garcon-executor`,
+        GARCON_TEST_RUST_CLI_BINARY: `${workspace}/${binaries}/garcon-cli`,
+      },
+    }),
+    run('Verify the managed Local worker on the shipped controller', String.raw`set -euo pipefail
+test "$GARCON_TEST_CONTROLLER:$GARCON_TEST_WORKER" = rust:rust
+sha256sum "$GARCON_TEST_RUST_CONTROLLER_BINARY" "$GARCON_TEST_RUST_EXECUTOR_BINARY" "$GARCON_TEST_RUST_CLI_BINARY"
+log="$RUNNER_TEMP/managed-local.log"
+bun test --max-concurrency=1 tests/server/support-contract.test.ts tests/server/claude-scripted-interrupt.test.ts \
+  -t 'root removal \(local\)$|TLV5-L07\.03-CLAUDE-SCRIPTED-01' 2>&1 | tee "$log"
+grep -Eq '^\s*2 pass\s*$' "$log"
+if grep -Eq '^\s*[1-9][0-9]* skip\s*$' "$log"; then exit 1; fi
+grep -Fq '(pass) integration support contracts > runs cleanup after controller and worker termination but before root removal (local)' "$log"
+grep -Fq '(pass) scripted Claude interrupt lifecycle > [TLV5-L07.03-CLAUDE-SCRIPTED-01] fences a held Claude reply at the applicable Reload boundary' "$log"
 `, {
       'working-directory': 'integration-tests',
       env: {
@@ -145,7 +163,7 @@ bun scripts/smoke-rust-processes.js ${binaries} --static-executor "$binary"
       name: 'garcon-executor-linux-x86_64-musl', path: 'dist/rust-static-executor/', 'if-no-files-found': 'error',
     }),
     run('Replay recordings against the native controller',
-      `bun parity/cli.ts replay --build ${binaries}/garcon-server --report "$RUNNER_TEMP/replay-native.md" --reload-jsonl "$RUNNER_TEMP/replay-native-reloads.jsonl"`,
+      `bun parity/cli.ts replay --build ${binaries}/garcon-controller --report "$RUNNER_TEMP/replay-native.md" --reload-jsonl "$RUNNER_TEMP/replay-native-reloads.jsonl"`,
       { id: 'replay_native' }),
     action('Upload native replay failure evidence', 'actions/upload-artifact', {
       name: 'native-replay-failure-${{ github.run_attempt }}',
@@ -186,14 +204,13 @@ function expectParityTestProfiles(steps) {
 describe('Rust packaging', () => {
   const target = (name, kind) => ({ name, targets: [{ name, kind: [kind] }] });
   const packages = [
-    target('garcon-server', 'bin'),
     target('garcon-executor', 'bin'),
     target('garcon-controller', 'bin'),
     target('garcon-cli', 'lib'),
   ];
 
-  test('the bundle requires all four executable targets', () => {
-    expect(rustBundleBinaries).toEqual(['garcon-server', 'garcon-controller', 'garcon-executor', 'garcon-cli']);
+  test('the bundle requires all three executable targets', () => {
+    expect(rustBundleBinaries).toEqual(['garcon-controller', 'garcon-executor', 'garcon-cli']);
     const workspace = [...packages, target('garcon-cli', 'bin')];
     expect(requireRustBinaries(workspace, rustBundleBinaries)).toEqual(rustBundleBinaries);
     expect(() => requireRustBinaries(packages, rustBundleBinaries)).toThrow('This checkout has no garcon-cli binary target.');
@@ -202,7 +219,7 @@ describe('Rust packaging', () => {
   test('the bundle checksums cover bin and web/build and verify from the bundle root', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'garcon-bundle-sums-'));
     try {
-      const files = ['bin/garcon-server', 'bin/garcon-cli', 'web/build/index.html', 'web/build/_app/immutable/app.js'];
+      const files = ['bin/garcon-controller', 'bin/garcon-cli', 'web/build/index.html', 'web/build/_app/immutable/app.js'];
       for (const file of files) {
         await mkdir(path.dirname(path.join(root, file)), { recursive: true });
         await writeFile(path.join(root, file), `synthetic ${file}`);
@@ -223,7 +240,7 @@ describe('Rust packaging', () => {
     const { scripts } = JSON.parse(await Bun.file(path.join(repoRoot, 'package.json')).text());
     const result = Bun.spawnSync([process.execPath, 'run', 'start'], { cwd: repoRoot, stdout: 'pipe', stderr: 'pipe' });
     expect(result.exitCode).not.toBe(0);
-    expect(result.stderr.toString()).toContain('cargo run --release -p garcon-server --');
+    expect(result.stderr.toString()).toContain('target/release/garcon-controller [options]');
     for (const name of ['server', 'help', 'cli', 'build-exe:rust']) expect(scripts[name]).toBeUndefined();
     expect(Object.keys(scripts).filter(name => name.includes(':original'))).toEqual([]);
   });
@@ -242,7 +259,7 @@ describe('Rust packaging', () => {
     });
   });
 
-  test('all four shipped binaries select mimalloc only on musl', async () => {
+  test('every shipped binary selects mimalloc only on musl', async () => {
     const musl = 'cfg(target_env = "musl")';
     for (const name of rustBundleBinaries) {
       const crate = path.join(repoRoot, 'crates', name);
@@ -310,9 +327,10 @@ describe('Rust packaging', () => {
   test.each([
     'Check private controller IPC and public browser isolation',
     'Test independent native CLI restarts in both dial directions',
-    'Verify remote provider credential release on the shipped controller and executor',
-    'Verify executor capabilities without Local in both dial directions',
-    'Verify executor continuity on the standalone controller in both dial directions',
+    'Verify remote provider credential release on the shipped controller without Local',
+    'Verify executor capabilities with and without Local in both dial directions',
+    'Verify executor continuity on the shipped controller in both dial directions',
+    'Verify the managed Local worker on the shipped controller',
     'Upload the static Linux executor',
     'Replay recordings against the native controller',
     'Upload native replay failure evidence',

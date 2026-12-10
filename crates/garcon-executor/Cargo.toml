@@ -14,38 +14,38 @@ test-support = []
 
 [dependencies]
 async-trait.workspace = true
-base64 = "0.23"
+base64.workspace = true
 bytes.workspace = true
 futures.workspace = true
-garcon-agent-amp = { path = "../garcon-agent-amp" }
-garcon-agent-antigravity = { path = "../garcon-agent-antigravity" }
-garcon-agent-claude = { path = "../garcon-agent-claude" }
-garcon-agent-codex = { path = "../garcon-agent-codex" }
-garcon-agent-cursor = { path = "../garcon-agent-cursor" }
-garcon-agent-direct-anthropic-compatible = { path = "../garcon-agent-direct-anthropic-compatible" }
-garcon-agent-direct-openai-compatible = { path = "../garcon-agent-direct-openai-compatible" }
-garcon-agent-direct-openai-responses-compatible = { path = "../garcon-agent-direct-openai-responses-compatible" }
-garcon-agent-factory = { path = "../garcon-agent-factory" }
-garcon-agent-opencode = { path = "../garcon-agent-opencode" }
-garcon-agent-pi = { path = "../garcon-agent-pi" }
-garcon-agent-shell = { path = "../garcon-agent-shell" }
+garcon-agent-amp.workspace = true
+garcon-agent-antigravity.workspace = true
+garcon-agent-claude.workspace = true
+garcon-agent-codex.workspace = true
+garcon-agent-cursor.workspace = true
+garcon-agent-direct-anthropic-compatible.workspace = true
+garcon-agent-direct-openai-compatible.workspace = true
+garcon-agent-direct-openai-responses-compatible.workspace = true
+garcon-agent-factory.workspace = true
+garcon-agent-opencode.workspace = true
+garcon-agent-pi.workspace = true
+garcon-agent-shell.workspace = true
 garcon-base.workspace = true
 garcon-contract.workspace = true
 garcon-interface.workspace = true
 garcon-ipc.workspace = true
 garcon-js.workspace = true
 garcon-link.workspace = true
-garcon-runtime = { path = "../garcon-runtime" }
-http-body-util = "0.1"
-hyper = { version = "1", features = ["http1", "server"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
+garcon-runtime.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["http1", "server"] }
+hyper-util.workspace = true
 indexmap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tokio-util = { workspace = true, features = ["rt"] }
 url.workspace = true
-uuid = { version = "1", features = ["v4"] }
+uuid.workspace = true
 
 [target.'cfg(target_env = "musl")'.dependencies]
 mimalloc.workspace = true
@@ -53,7 +53,7 @@ mimalloc.workspace = true
 [dev-dependencies]
 garcon-agents-common.workspace = true
 garcon-base = { workspace = true, features = ["test-support"] }
-garcon-runtime = { path = "../garcon-runtime", features = ["test-support"] }
+garcon-runtime = { workspace = true, features = ["test-support"] }
 garcon-link = { workspace = true, features = ["test-support"] }
 garcon-interface = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true

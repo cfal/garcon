@@ -1,4 +1,4 @@
-//! Ports `contract/git-error.ts`.
+//! Git and GitHub service error codes, shared with `contract/git-error.ts`.
 
 use std::fmt;
 

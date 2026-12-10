@@ -97,6 +97,9 @@ impl<R, E> Drop for Shared<R, E> {
         self.retired.cancel();
         self.sender.get_mut().take();
         if let Some(thread) = self.thread.get_mut().take() {
+            // Fallback only for an abandoned owner: the thread holds the index
+            // database, so it is joined before the workspace lease can drop.
+            // Orderly paths join off the loop through `wait_closed`.
             let _ = thread.join();
         }
     }

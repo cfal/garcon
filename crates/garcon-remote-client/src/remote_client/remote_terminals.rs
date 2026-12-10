@@ -1,4 +1,4 @@
-//! Ports `legacy/server/remote/client/remote-terminals.ts`.
+//! The remote terminal service over RPC.
 
 use std::{cell::RefCell, rc::Rc};
 

@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/routes/telegram.ts`.
+//! Telegram token, recipient, and test routes.
 
 use std::{future::Future, rc::Rc};
 
@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use garcon_base::{
     errors::{ErrorInput, error_message},
     event_loop::{microtask_hop, spawn_started},
-    http_error::{JsonErrorResponseError, json_error, json_error_from_unknown},
+    http_error::{json_error, json_error_from_unknown},
     json_file_store::{CorruptStateFileError, ReadJsonStateError},
     tracked_tasks::TrackedTasks,
 };
@@ -198,18 +198,23 @@ async fn test(services: &TelegramRouteServices) -> ExecutorResult<RouteResponse>
     if !services.delivery.is_configured() {
         return Ok(json_error(
             "Telegram bot token is not configured",
-            400.0,
+            StatusCode::BAD_REQUEST,
             None,
             None,
             None,
-        )?
+        )
         .map(Some));
     }
     let chat_id = services.telegram.recipient_chat_id();
     if chat_id.is_empty() {
-        return Ok(
-            json_error("Telegram recipient is not linked", 400.0, None, None, None)?.map(Some),
-        );
+        return Ok(json_error(
+            "Telegram recipient is not linked",
+            StatusCode::BAD_REQUEST,
+            None,
+            None,
+            None,
+        )
+        .map(Some));
     }
     if !services
         .delivery
@@ -221,11 +226,11 @@ async fn test(services: &TelegramRouteServices) -> ExecutorResult<RouteResponse>
     {
         return Ok(json_error(
             "Telegram delivery failed. Check your bot token and linked recipient.",
-            502.0,
+            StatusCode::BAD_GATEWAY,
             Some("telegram_delivery_failed"),
             Some(false),
             None,
-        )?
+        )
         .map(Some));
     }
     Ok(json_response(
@@ -237,23 +242,23 @@ async fn test(services: &TelegramRouteServices) -> ExecutorResult<RouteResponse>
 fn token_test_failed(error: &(dyn std::error::Error + 'static)) -> RouteResult {
     Ok(json_error(
         "Telegram token test failed",
-        400.0,
+        StatusCode::BAD_REQUEST,
         Some("telegram_token_test_failed"),
         Some(false),
         Some(error.to_string()),
-    )?
+    )
     .map(Some))
 }
 
-fn link_changed_response() -> Result<RouteResponse, JsonErrorResponseError> {
-    Ok(json_error(
+fn link_changed_response() -> RouteResponse {
+    json_error(
         "Telegram link expired or changed. Start a new link.",
-        409.0,
+        StatusCode::CONFLICT,
         Some("telegram_link_changed"),
         Some(false),
         None,
-    )?
-    .map(Some))
+    )
+    .map(Some)
 }
 
 fn bot_token(body: &Map<String, Value>) -> &str {
@@ -326,11 +331,11 @@ async fn put_token(
     if bot_token.is_empty() {
         return Ok(json_error(
             "botToken is required",
-            400.0,
+            StatusCode::BAD_REQUEST,
             Some("telegram_bot_token_required"),
             Some(false),
             None,
-        )?
+        )
         .map(Some));
     }
     let reply = services.delivery.bot_identity(Some(bot_token)).await;
@@ -387,7 +392,7 @@ async fn resolve(
     context: &crate::http_route_types::HttpRouteContext,
 ) -> ExecutorResult<RouteResponse> {
     let Some(pending) = services.telegram.pending_recipient_link() else {
-        return Ok(link_changed_response()?);
+        return Ok(link_changed_response());
     };
     let result = services
         .delivery
@@ -417,7 +422,7 @@ async fn link_result(
         .apply_recipient_link_result(expected, result)
         .await?
     {
-        return Ok(link_changed_response()?);
+        return Ok(link_changed_response());
     }
     let snapshot = services.remote_settings.remote_settings_snapshot().await?;
     let (success, error) = if unresolved {
@@ -477,17 +482,19 @@ fn reply_to_test(result: ExecutorResult<RouteResponse>) -> RouteResult {
         Err(error) => {
             let message = error_message(ErrorInput::Error(error.as_ref()), None);
             let status = if message.starts_with("Telegram ") || message.contains("bot token") {
-                400.0
+                StatusCode::BAD_REQUEST
             } else {
-                500.0
+                StatusCode::INTERNAL_SERVER_ERROR
             };
-            Ok(json_error_from_unknown(
-                ErrorInput::Error(error.as_ref()),
-                Some(status),
-                None,
-                None,
-            )?
-            .map(Some))
+            Ok(
+                json_error_from_unknown(
+                    ErrorInput::Error(error.as_ref()),
+                    Some(status),
+                    None,
+                    None,
+                )
+                .map(Some),
+            )
         }
     }
 }
@@ -506,10 +513,10 @@ fn reply_or_corrupt(result: ExecutorResult<RouteResponse>) -> RouteResult {
                 );
             Ok(json_error_from_unknown(
                 ErrorInput::Error(error.as_ref()),
-                (!corrupt).then_some(400.0),
+                (!corrupt).then_some(StatusCode::BAD_REQUEST),
                 None,
                 None,
-            )?
+            )
             .map(Some))
         }
     }

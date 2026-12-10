@@ -1,4 +1,4 @@
-//! Ports `thinking-variant.test.js`.
+//! Tests for the thinking variant resolution.
 
 use garcon_agent_opencode::agents::opencode::thinking_variant::{
     resolve_open_code_thinking_variant, thinking_modes_from_variants,

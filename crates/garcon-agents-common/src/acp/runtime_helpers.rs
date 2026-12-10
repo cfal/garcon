@@ -1,4 +1,5 @@
-//! Ports `server-agents/common/src/acp/runtime-helpers.ts` (TypeScript reference).
+//! Helpers for the ACP runtime: prompt and environment fallbacks and permission
+//! choices.
 
 use std::collections::{BTreeMap, HashSet};
 use std::error::Error;

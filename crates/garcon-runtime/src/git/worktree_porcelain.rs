@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/worktree-porcelain.ts` (TypeScript reference).
+//! Reads and parses porcelain worktree listings.
 
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::path::native;

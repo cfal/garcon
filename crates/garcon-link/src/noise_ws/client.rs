@@ -1,4 +1,4 @@
-//! Ports `@cfal/noise-ws/src/client.ts`: the dialing adapter.
+//! The dialing adapter, which opens a WebSocket as the Noise initiator.
 
 use std::rc::Rc;
 
@@ -20,7 +20,7 @@ use super::options::{NoiseLimits, NoiseOptions};
 use super::tls::{ClientTls, TlsSetup};
 use super::websocket::{Side, WebSocketTransport, frame_limit};
 
-/// `Pick<Bun.TLSOptions, 'ca'>`: an authority bundle in place of the bundled roots.
+/// An authority bundle in place of the bundled roots.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NoiseTlsOptions {
     pub ca: Option<Vec<u8>>,

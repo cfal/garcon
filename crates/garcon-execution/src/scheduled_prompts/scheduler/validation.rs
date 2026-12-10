@@ -108,7 +108,7 @@ impl ScheduledPromptScheduler {
             ScheduledPromptScheduleInput::Once(schedule) => &schedule.run_at_utc,
             ScheduledPromptScheduleInput::Recurring(schedule) => &schedule.first_run_at_utc,
         };
-        if date_parse(first_run_at).is_some_and(|time| time < next_minute(now)) {
+        if parse_iso_timestamp(first_run_at).is_some_and(|time| time < next_minute(now)) {
             return Err(validation_error("The first run must be at least the next minute").into());
         }
         let validation = &self.deps.validation;

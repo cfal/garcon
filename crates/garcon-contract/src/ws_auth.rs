@@ -1,4 +1,4 @@
-//! Ports contract/ws-auth.ts.
+//! WebSocket auth protocols, shared with `contract/ws-auth.ts`.
 
 use garcon_js::trim;
 

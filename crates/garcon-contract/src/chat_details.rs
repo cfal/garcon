@@ -1,4 +1,5 @@
-//! Ports `contract/chat-details.ts`.
+//! Chat details: transcript sources and carry-over handoffs, shared with
+//! `contract/chat-details.ts`.
 
 use serde::{Deserialize, Serialize};
 

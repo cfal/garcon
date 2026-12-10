@@ -108,7 +108,10 @@ retries on capacity progress. This is admission reservation, not packet preempti
 Producer frames are admitted only while
 it holds under 4 MiB and 512 messages, and terminal output only while the
 socket is writable and it holds under 2 MiB and 256 messages, so neither can
-crowd out RPC replies. Successful socket writes leave the queue immediately.
+crowd out RPC replies. A terminal message split into delivery parts, such as an
+attachment's replay, is admitted whole or not at all: its first part needs a
+writable socket, every part must fit those bounds, and the rest drain in order
+behind it. Successful socket writes leave the queue immediately.
 The transport has no receipts, replay buffers, or resumption handshakes, and
 any connection loss retires the session. Producer notifications, launch
 outcomes, and journaled RPC replies resume across sessions one layer up; see

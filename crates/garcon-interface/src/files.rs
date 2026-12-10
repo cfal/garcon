@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/interface/src/contracts/files.ts`.
+//! The executor Files service port and its request and result types.
 
 use async_trait::async_trait;
 use garcon_contract::file_contracts::{

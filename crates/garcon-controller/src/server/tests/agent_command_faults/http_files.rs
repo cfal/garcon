@@ -98,7 +98,7 @@ async fn an_http_disconnect_cancels_a_tree_read_without_an_unhandled_route_error
             let (entered, mut calls) = mpsc::unbounded_channel();
             let local = Local::new(root.path().to_str().unwrap().into(), &Rc::new(Provider::default()))
                 .with_files(Rc::new(HeldTree(entered)));
-            let controller = Controller::start(config, Rc::new(local)).await.unwrap();
+            let controller = Controller::start_with_test_local(config, Rc::new(local)).await.unwrap();
             let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
             let request = async || {
                 let mut socket = TcpStream::connect(address).await.unwrap();

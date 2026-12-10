@@ -1,4 +1,4 @@
-//! Ports `server/runtime/gh/gh-status.ts` (TypeScript reference).
+//! Derives the GitHub CLI status.
 
 use garcon_base::errors::ErrorInput;
 use garcon_contract::gh::{GhAvailabilityReason as Reason, GhStatusResponse};

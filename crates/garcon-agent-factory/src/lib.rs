@@ -1,4 +1,4 @@
-//! Ports `server-agents/factory/src/index.ts` (TypeScript reference).
+//! The Factory integration.
 
 pub mod config;
 mod execution;
@@ -25,7 +25,6 @@ use garcon_agents_common::{
     execution::producer_adapter::create_agent_producer_adapter,
     lifecycle::integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
     logging::scoped_agent_logger::create_scoped_agent_logger,
-    migration::version_1_record_migration::Version1RecordMigration,
     native_session::{
         evidence_source::{AgentNativeEvidenceSnapshot, AgentNativeEvidenceSource},
         native_history_import::{create_history_import, create_native_history_import},
@@ -151,11 +150,6 @@ impl AgentIntegrationClass for FactoryAgentIntegration {
                 }
             })),
         };
-        let migration = Version1RecordMigration {
-            settings: settings.clone(),
-            native_sessions: Some(PathNativeSessionCodec::new(ID)),
-            translate_model: None,
-        };
         let lifecycle = IntegrationLifecycle::new(IntegrationLifecycleOptions {
             start: Some(Box::new({
                 let runtime = runtime.clone();
@@ -172,7 +166,6 @@ impl AgentIntegrationClass for FactoryAgentIntegration {
                 }
                 .boxed_local()
             })),
-            migrate_owned_storage: None,
         });
         // INFALLIBLE: Factory uses the fixed positive default tail size.
         let activity = create_factory_native_activity_probe(sessions)
@@ -187,7 +180,6 @@ impl AgentIntegrationClass for FactoryAgentIntegration {
             catalog: Rc::new(catalog),
             settings,
             lifecycle: Rc::new(lifecycle),
-            migration: Rc::new(migration),
             readiness: None,
             auth: Some(Rc::new(FactoryAuth(config.clone()))),
             commands: None,

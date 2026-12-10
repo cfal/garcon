@@ -12,11 +12,11 @@ use std::{collections::HashSet, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_base::{
+    detached_failures::DetachedFailures,
     keyed_lock::KeyedLock,
     log::{Logger, create_logger},
     reference_retention::RetainReferences,
     subscription::Subscription,
-    unhandled_rejection_policy::UnhandledRejectionPolicy,
 };
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
@@ -60,12 +60,14 @@ use garcon_execution::{
     types::{ChatExecutionQueries, ExecutionOperationResult},
     working_directory_settlement::WorkingDirectorySettler,
 };
+#[cfg(any(test, feature = "test-support"))]
 use garcon_interface::execution_runtime::ExecutionRuntimeApi;
 use garcon_js::clock::{SystemClock, performance_now_ms};
 use garcon_ledger::{
     adoption::TranscriptAdoptionService, contracts::LedgerRowData,
     service::TranscriptLedgerService, store::TranscriptLedgerStore,
 };
+use garcon_link::websocket_link::WebSocketLink;
 use garcon_remote_client::{
     directory::AgentDirectory,
     executor_manager::{ExecutorManager, ExecutorManagerOptions, ResolveExecutorCredential},
@@ -77,11 +79,20 @@ use garcon_stores::{
     settings::SettingsStore,
 };
 
+/// What backs the Local executor.
+pub enum LocalExecutor {
+    /// A controller-managed worker that dials this loopback link (ADR-037).
+    Managed(Rc<WebSocketLink>),
+    /// A runtime double for controller tests; production builds do not contain it.
+    #[cfg(any(test, feature = "test-support"))]
+    TestDouble(Rc<dyn ExecutionRuntimeApi>),
+}
+
 pub struct ExecutionStartup {
     /// The shell opens this once for provider authority and the connection route.
     pub executor_config: Rc<ExecutorConfigStore>,
     pub provider_access: Rc<ApiProviderAccess>,
-    pub local: Option<Rc<dyn ExecutionRuntimeApi>>,
+    pub local: Option<LocalExecutor>,
     pub resolve_credential: ResolveExecutorCredential,
 }
 
@@ -184,14 +195,22 @@ fn subscribe_availability(
 
 impl ExecutionFoundation {
     pub async fn start(options: ExecutionStartup) -> ExecutionOperationResult<Self> {
-        let manager = ExecutorManager::start(ExecutorManagerOptions {
-            local: options.local,
+        let manager_options = ExecutorManagerOptions {
             config: options.executor_config,
             remote_factory: Rc::new(RemoteExecutorClientFactory),
             resolve_credential: options.resolve_credential,
             logger: Rc::new(create_logger("executors")),
-        })
-        .await?;
+        };
+        let manager = match options.local {
+            Some(LocalExecutor::Managed(link)) => {
+                ExecutorManager::start_with_managed_local(manager_options, link).await?
+            }
+            #[cfg(any(test, feature = "test-support"))]
+            Some(LocalExecutor::TestDouble(local)) => {
+                ExecutorManager::start_with_test_local(manager_options, local).await?
+            }
+            None => ExecutorManager::start_without_local(manager_options).await?,
+        };
         let directory = Rc::new(AgentDirectory::new(manager.clone()));
         let endpoints = Rc::new(ApiProviderEndpointResolver::new(
             options.provider_access,
@@ -228,7 +247,7 @@ impl ExecutionFoundation {
     pub fn build_execution(
         &self,
         server_instance_id: String,
-        unhandled_rejections: Rc<UnhandledRejectionPolicy>,
+        detached_failures: Rc<DetachedFailures>,
         stores: ExecutionStores,
         runtime: ExecutionRuntimeBindings,
     ) -> ExecutionOperationResult<ExecutionRuntimeHandles> {
@@ -237,7 +256,7 @@ impl ExecutionFoundation {
                 registry: Rc::new(RouterChats(stores.chats.clone())),
                 directory: self.directory.clone(),
                 ledger: Rc::new(RuntimeTranscriptLedger(stores.ledger.clone())),
-                unhandled_rejections: unhandled_rejections.clone(),
+                detached_failures: detached_failures.clone(),
             },
             directory: self.directory.clone(),
             get_carry_over_revision: stores.get_carry_over_revision,
@@ -362,7 +381,7 @@ impl ExecutionFoundation {
                         transcript: stores.ledger.clone(),
                     }),
                     selection_admission_lock: selection_admission_lock.clone(),
-                    unhandled_rejections: unhandled_rejections.clone(),
+                    detached_failures: detached_failures.clone(),
                 },
             },
             Rc::new(SystemClock),
@@ -386,7 +405,7 @@ impl ExecutionFoundation {
                 chat_mutation_lock,
                 selection_admission_lock,
                 on_committed: runtime.on_settings_committed,
-                unhandled_rejections,
+                detached_failures,
             },
         ));
         let availability_tasks = tokio_util::task::TaskTracker::new();

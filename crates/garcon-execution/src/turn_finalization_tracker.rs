@@ -1,4 +1,4 @@
-//! Ports retained queued-turn finalization outcomes and their multi-waiter handles.
+//! Retained queued-turn finalization outcomes and their multi-waiter handles.
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 

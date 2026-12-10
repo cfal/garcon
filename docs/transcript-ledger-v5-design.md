@@ -2699,7 +2699,7 @@ Implementation and regression references:
 - [OpenAI Chat Completions](../crates/garcon-agent-direct-openai-compatible/src/lib.rs),
   [OpenAI Responses](../crates/garcon-agent-direct-openai-responses-compatible/src/lib.rs), and
   [Anthropic Messages](../crates/garcon-agent-direct-anthropic-compatible/src/lib.rs) integrations
-- [Provider composition boundaries](../crates/garcon-server/tests/workspace_structure.rs)
+- [Provider composition boundaries](../crates/garcon-composition-tests/tests/composition/workspace_structure.rs)
 - `integration-tests/tests/server/direct-native-history.test.ts` and
   `integration-tests/tests/sacs/legacy-history-adoption.test.ts`
 
@@ -3161,7 +3161,7 @@ The catalog cites this revision, but its inventory is not repeated here.
   beginning; Amp, Factory, and unit-only Cursor prove the equivalent provider boundary at
   their strongest deterministic tier. OpenCode adoption remains
   directory-scoped; directoryless discovery is a documented follow-up, not a
-  runtime fallback. The [workspace structure suite](../crates/garcon-server/tests/workspace_structure.rs)
+  runtime fallback. The [workspace structure suite](../crates/garcon-composition-tests/tests/composition/workspace_structure.rs)
   restricts provider crate composition to the executor in production.
   [Default integration registration](../crates/garcon-executor/src/default_agent_integrations.rs)
   is the composition point. No Direct parser, store, or adoption branch

@@ -360,8 +360,7 @@ async fn tlv5_compaction_failure_keeps_provider_prompt_and_cause_out_of_http_and
                 .await
                 .unwrap_err();
             let reply =
-                json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None)
-                    .unwrap();
+                json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None);
             assert_eq!(reply.status().as_u16(), 502);
             let body: Value = json::from_slice(reply.body()).unwrap();
             assert_eq!(body["errorCode"], "CARRYOVER_COMPACTION_FAILED");

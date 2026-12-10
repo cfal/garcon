@@ -12,7 +12,7 @@ import type { IntegrationDirectories } from '../../support/integration-fixture.j
 import { holdOperation, inspectCliContextAt, invokeCliProbe } from '../../support/ipc-cli-probe.js';
 import { throwingRejectionOf } from '../../support/promise-assertions.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`executor administration and provider assignments work through the CLI (${executionBackend})`, async () => {
     await withCliFixture(`executor-cli-management-${executionBackend}`, async fixture => {
       const origin = fixture.client.executorId;

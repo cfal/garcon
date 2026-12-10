@@ -1,8 +1,8 @@
 # Garcon Rust Workspace
 
 Garcon's controller serves the browser API and owns workspace state. Execution
-runs either in the same process through the Local executor or on a remote
-executor. Rust is the sole product implementation and behavioral authority.
+runs on the Local executor, a `garcon-executor` worker process the controller
+starts and supervises, or on a remote executor. Rust is the sole product implementation and behavioral authority.
 Implement changes in `crates/` and update `contract/` and `web/` when
 shared DTOs or UI change.
 
@@ -10,9 +10,8 @@ shared DTOs or UI change.
 
 | Binary | Role |
 | --- | --- |
-| `garcon-server` | A controller with an in-process Local executor. It can also connect to remote executors. Its `executor` subcommand runs only the worker role. |
-| `garcon-controller` | A controller without an in-process executor. It serves the same workspace and browser interfaces, uses remote executors for execution, and reports Local as unavailable. |
-| `garcon-executor` | A standalone worker. It hosts provider processes, native history, files, Git/GH and PTYs, but does not own the controller workspace or serve its browser API. It can accept a controller connection or dial the controller. |
+| `garcon-controller` | The controller. It serves the workspace and browser interfaces and runs Local as a managed `garcon-executor` child over a loopback link ([ADR-037](DECISIONS.md#adr-037-spawned-managed-local-executor-over-loopback-websocketlink)). It also connects to remote executors. With `--without-local-executor` it reports Local as unavailable ([ADR-030](DECISIONS.md#adr-030-a-controller-without-a-local-executor-lists-local-as-unavailable)). |
+| `garcon-executor` | The worker. It hosts provider processes, native history, files, Git/GH and PTYs, but does not own the controller workspace or serve its browser API. As a remote executor it accepts a controller connection or dials the controller; the controller runs it as Local with `--managed-local`. |
 | `garcon-cli` | The command-line client. It connects to the controller or executor gateway over the selected private local endpoint; it does not access controller storage directly. |
 
 Use the same Garcon release for the controller, worker and CLI. See the
@@ -34,7 +33,7 @@ web assets and native binaries:
 bun install --frozen-lockfile
 bun run build
 cargo build --locked --release \
-  -p garcon-server -p garcon-controller -p garcon-executor -p garcon-cli
+  -p garcon-controller -p garcon-executor -p garcon-cli
 bin="${CARGO_TARGET_DIR:-target}/release"
 ```
 
@@ -46,7 +45,7 @@ Start a disposable Local workspace without touching an existing installation:
 ```sh
 config=$(mktemp -d)
 mkdir "$config/projects"
-GARCON_WEB_BUILD_DIR="$PWD/web/build" "$bin/garcon-server" \
+GARCON_WEB_BUILD_DIR="$PWD/web/build" "$bin/garcon-controller" \
   --config-dir "$config" --workspace-dir "$config/workspace" \
   --project-base-dir "$config/projects" --bind-address 127.0.0.1 --port 0
 ```
@@ -54,10 +53,10 @@ GARCON_WEB_BUILD_DIR="$PWD/web/build" "$bin/garcon-server" \
 Open the URL printed as `Started at <url>` and complete first-run setup. In
 another shell, pass the same configuration root to the CLI with
 `garcon-cli --config-dir <directory> --runtime controller list agents`. It
-connects to the private endpoint independently of the web port. To use a
-remote-only controller, substitute `garcon-controller`; start a worker with the
-listener or dial options from the
-[pairing guide](../cli.md#executor-connections). Do not point two running
+connects to the private endpoint independently of the web port. The controller
+runs the `garcon-executor` beside it as Local. For a remote-only controller, add
+`--without-local-executor`; start a worker with the listener or dial options
+from the [pairing guide](../cli.md#executor-connections). Do not point two running
 controllers at the same workspace or two workers at the same executor state.
 
 `bun run build-exe` builds the host bundle in `dist/rust` (`bin/`, `web/build/`
@@ -81,9 +80,12 @@ that directory. Source launches stay on `release`, which links much faster.
 CI runs the workspace tests on the `ci-test` profile: `release` with debug
 assertions and integer overflow checks enabled. The Codex Code Mode parser's
 stack tests also run on `release`, because its production stack budgets
-depend on debug assertions. The CI `rust-dist` job runs the
-native scenario replay, distribution checks and the remote continuity suites
-against the `dist` binaries, including the standalone `garcon-controller`.
+depend on debug assertions. A test latency bound relaxes only for an
+unoptimized build, read from `garcon_base::UNOPTIMIZED_BUILD` rather than
+`cfg!(debug_assertions)`, so `ci-test` keeps the release bound. The CI
+`rust-dist` job runs the native scenario replay, distribution checks and the
+remote continuity suites against the `dist` binaries, including the
+standalone `garcon-controller`.
 
 The profile was chosen from the release profile comparison in
 [BENCHMARKS.md](BENCHMARKS.md) (Release Profiles). Against the release
@@ -129,9 +131,12 @@ cargo test --locked -p garcon-controller
 Substitute the owning crate. Run affected dependents for shared changes and
 use `--release` to reproduce release-only behavior, or `--profile ci-test` to
 reproduce the CI unit test build. For manifest or role
-boundary changes, run `cargo test --locked -p garcon-server --test workspace_structure`.
+boundary changes, run `cargo test --locked -p garcon-composition-tests --test composition workspace_structure`.
 See the [Linux native checks](../../.github/workflows/rust-parity.yml) and
 [Windows smoke](../../.github/workflows/rust-windows.yml) workflows for CI commands.
+The [Rust Coverage](../../.github/workflows/rust-coverage.yml) workflow publishes
+line, function and region coverage per crate for each push to main; it is
+informational, not a merge gate.
 
 The [verification inventory](MAP.md#end-to-end-verification) separates unit
 contracts, public scenarios, and full integrations. Use the narrowest check
@@ -146,9 +151,9 @@ that exercises the behavior, then run the relevant boundary checks:
   behavior outside its scenarios.
   See [the parity CLI](../../parity/cli.ts) for custom binaries and reports.
 - **Native integration:** Build the release binaries and install the
-  integration test dependencies. Run the relevant suites on Local
-  (`in-process`), `remote-controller-dials` and `remote-executor-dials`
-  where applicable.
+  integration test dependencies. Run the relevant suites on the `local`,
+  `remote-controller-dials` and `remote-executor-dials` lanes where
+  applicable.
 
 ```sh
 cargo build --locked --release --workspace
@@ -164,6 +169,40 @@ socket, not incidental scheduler interleaving
 ([ADR-033](DECISIONS.md#adr-033-match-contract-order-not-scheduler-order)).
 For a provider change, also run its compatibility suite (SACS) and scripted
 provider tests where available, not a live credential-backed substitute.
+
+### Platform Coverage
+
+Linux CI runs every crate's tests ([Linux native checks](../../.github/workflows/rust-parity.yml));
+Windows and macOS run only the targets below, and where a workflow asserts an
+exact `test result: ok. N passed` line, N is listed. The workflows are the
+source of truth, and this table must change in the same commit as they do.
+
+| Platform | Crate | Target and filter | Asserted |
+| --- | --- | --- | --- |
+| Windows ([rust-windows.yml](../../.github/workflows/rust-windows.yml)) | `garcon-ipc` | `--lib`, with a second local account | |
+| Windows | `garcon-controller` | `--lib` | |
+| Windows | `garcon-executor` | `--lib` | |
+| Windows | `garcon-executor` | `--test integration managed_local::` | 1 passed |
+| Windows | `garcon-ledger` | `--lib blocking_store::tests::` | 25 passed |
+| Windows | `garcon-runtime` | `--lib terminals::pty::thread_refusal_tests` | 6 passed |
+| Windows | `garcon-base` | `--lib path_boundary::windows_tests::` | 3 passed |
+| Windows | `garcon-base` | `--test integration errors_fs_interop::maps_win32_codes_to_buns_diagnostic_names --exact` | 1 passed |
+| Windows | `garcon-agent-codex` | `--lib code_mode_command_parser` | 28 passed |
+| Windows | `garcon-agent-codex` | `--test cases code_mode_command_parser` | 8 passed |
+| Windows | `garcon-cli` | `--lib config_directory_tests` | 1 passed |
+| Windows | `garcon-cli` | `--test integration ipc_teardown_descendants::` | 4 passed |
+| macOS ([rust-macos.yml](../../.github/workflows/rust-macos.yml)) | `garcon-ipc` | `--lib` | two named `unix::tests` cases pass |
+| macOS | `garcon-ipc` | `--lib unix::tests::accounts::real_accounts_and_namespace --exact --ignored`, through `scripts/test-unix-ipc-accounts.sh` | 1 passed |
+| macOS | `garcon-contract` | `--lib` | |
+| Windows and macOS ([native-app.yml](../../.github/workflows/native-app.yml), only when `native/` or its listed inputs change) | `garcon-native` (`native/src-tauri`, outside the workspace) | all targets | |
+
+Every other crate has no test run on that platform: on Windows, all workspace
+crates except `garcon-agent-codex`, `garcon-base`, `garcon-cli`,
+`garcon-controller`, `garcon-executor`, `garcon-ipc`, `garcon-ledger` and
+`garcon-runtime`; on macOS, all except `garcon-contract` and `garcon-ipc`. Both
+smoke workflows also build the controller, executor and CLI for Bun process
+smokes, and Rust Lint type-checks every target for `x86_64-pc-windows-gnu`
+without running it.
 
 ## Rules For Changes
 

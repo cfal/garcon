@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/routes/commands.ts`.
+//! The commands route.
 
 use std::rc::Rc;
 
@@ -88,7 +88,12 @@ fn commands_routes(
                 let agent = query_value(&url, "agent");
                 let Some(agent) = agent.as_deref().map(trim).filter(|agent| !agent.is_empty())
                 else {
-                    return Ok(route_error("agent is required", 400.0, None, None));
+                    return Ok(route_error(
+                        "agent is required",
+                        StatusCode::BAD_REQUEST,
+                        None,
+                        None,
+                    ));
                 };
                 let commands = discover(agent, &project_path, &target.executor_id).await?;
                 Ok(json_response(

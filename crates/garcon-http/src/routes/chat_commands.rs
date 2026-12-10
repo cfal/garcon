@@ -1,9 +1,11 @@
-//! Ports the controller's chat command and Clear HTTP boundaries.
+//! The chat command and Clear HTTP boundaries.
 
 use std::{error::Error, rc::Rc};
 
 use garcon_base::{
-    domain_error::DomainError, http_body::MalformedJsonError, http_error::json_error,
+    domain_error::DomainError,
+    http_body::MalformedJsonError,
+    http_error::{json_error, status_code},
 };
 use garcon_chats::{chat_list_projector::ProjectedChatListEntry, store::ChatRegistry};
 use garcon_contract::{
@@ -240,21 +242,21 @@ async fn read_queue(
     let Some(chat_id) = chat_id.as_deref().filter(|chat_id| !chat_id.is_empty()) else {
         return Ok(json_error(
             "chatId query parameter is required",
-            400.0,
+            StatusCode::BAD_REQUEST,
             None,
             None,
             None,
-        )?
+        )
         .map(Some));
     };
     if !registry.has_chat(chat_id) {
         return Ok(json_error(
             "Session not found",
-            404.0,
+            StatusCode::NOT_FOUND,
             Some("SESSION_NOT_FOUND"),
             None,
             None,
-        )?
+        )
         .map(Some));
     }
     let control = queries.read_chat_execution_control(chat_id).await?;
@@ -528,18 +530,18 @@ fn command_error(error: &(dyn Error + 'static)) -> RouteResult {
     if let Some(error) = validation {
         return Ok(json_error(
             &error.message,
-            f64::from(error.status),
+            status_code(error.status),
             Some(error.code.as_str()),
             Some(error.retryable),
             None,
-        )?
+        )
         .map(Some));
     }
     if let Some(error) = error.downcast_ref::<AgentIntegrationError>() {
         let status = match error.code {
-            AgentIntegrationErrorCode::SESSION_BUSY => Some(409.0),
-            AgentIntegrationErrorCode::UNAVAILABLE => Some(503.0),
-            AgentIntegrationErrorCode::TIMEOUT => Some(504.0),
+            AgentIntegrationErrorCode::SESSION_BUSY => Some(StatusCode::CONFLICT),
+            AgentIntegrationErrorCode::UNAVAILABLE => Some(StatusCode::SERVICE_UNAVAILABLE),
+            AgentIntegrationErrorCode::TIMEOUT => Some(StatusCode::GATEWAY_TIMEOUT),
             _ => None,
         };
         if let Some(status) = status {
@@ -549,7 +551,7 @@ fn command_error(error: &(dyn Error + 'static)) -> RouteResult {
                 Some(error.code.as_str()),
                 Some(error.retryable),
                 None,
-            )?
+            )
             .map(Some));
         }
     }

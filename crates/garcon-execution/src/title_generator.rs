@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/chats/title-generator.ts`.
+//! Generates chat titles.
 
 use std::rc::Rc;
 

@@ -60,7 +60,7 @@ function assertSnapshot(s: Snapshot, panes: number, enter: boolean) {
 }
 
 await requireCurrentWebBuild();
-const fixture = await createIntegrationFixture({ executionBackend: 'in-process', redactSensitiveDiagnostics: true });
+const fixture = await createIntegrationFixture({ executionBackend: 'local', redactSensitiveDiagnostics: true });
 try {
   async function finished(chatId: string, turnId: string | undefined) {
     assert.ok(turnId, 'Expected a turn identity, not an arbitrary terminal event');

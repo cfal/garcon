@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/routes/chat-parent.ts`.
+//! The chat parent route.
 
 use std::rc::Rc;
 
@@ -21,7 +21,7 @@ pub fn create_chat_parent_routes(service: Rc<ChatParentMutationService>) -> Rout
             let Some(input) = parse_set_chat_parent_request(&body) else {
                 return Ok(route_error(
                     "Valid chatId and parentChatId (or null) are required",
-                    400.0,
+                    StatusCode::BAD_REQUEST,
                     None,
                     None,
                 ));

@@ -1,4 +1,5 @@
-//! Ports `server-agents/common/src/acp/policy.ts` (TypeScript reference).
+//! The per-agent ACP policy: command, prompts, child environment, steering,
+//! and native paths.
 
 use std::collections::BTreeMap;
 use std::rc::Rc;

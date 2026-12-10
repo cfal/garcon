@@ -1,4 +1,5 @@
-//! Native counterpart to integration-tests/tests/server/executor-session-setup.test.ts.
+//! Tests that the link reconnects after a session setup failure on either
+//! side.
 
 use std::{
     cell::{Cell, RefCell},

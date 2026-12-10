@@ -1,5 +1,6 @@
-//! Ports `contract/__tests__/transcript-anchor-page.test.js`. The original builds
-//! its requests and pages as plain JSON; so does the port.
+//! Tests transcript anchor pages, mirroring
+//! `contract/__tests__/transcript-anchor-page.test.js`. Requests and pages are
+//! built as plain JSON.
 
 use garcon_contract::chat_view::TranscriptPage;
 use garcon_contract::transcript_anchor_page::{

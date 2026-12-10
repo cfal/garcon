@@ -55,11 +55,11 @@ pub fn create_api_provider_routes(
                         let Some(id) = query_value(&url, "id").filter(|id| !id.is_empty()) else {
                             return Ok(json_error(
                                 "id query parameter is required",
-                                400.0,
+                                StatusCode::BAD_REQUEST,
                                 None,
                                 None,
                                 None,
-                            )?
+                            )
                             .map(Some));
                         };
                         respond(service.update(id.into_owned(), body).await, StatusCode::OK)
@@ -151,7 +151,7 @@ fn delete_profile(
         async move {
             let Some(id) = query_value(&url, "id").filter(|id| !id.is_empty()) else {
                 return Ok(
-                    json_error("id query parameter is required", 400.0, None, None, None)?
+                    json_error("id query parameter is required", StatusCode::BAD_REQUEST, None, None, None)
                         .map(Some),
                 );
             };
@@ -203,7 +203,13 @@ pub(super) fn provider_error(error: &(dyn Error + 'static)) -> RouteResult {
     if corrupt {
         return unknown_error_response(error);
     }
-    Ok(json_error_from_unknown(ErrorInput::Error(error), Some(400.0), None, None)?.map(Some))
+    Ok(json_error_from_unknown(
+        ErrorInput::Error(error),
+        Some(StatusCode::BAD_REQUEST),
+        None,
+        None,
+    )
+    .map(Some))
 }
 
 #[cfg(test)]

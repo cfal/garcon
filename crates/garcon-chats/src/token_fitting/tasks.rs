@@ -1,4 +1,4 @@
-//! Typed carryover and handoff jobs from `token-fitting/tasks.ts`.
+//! Typed carryover and handoff token fitting jobs.
 
 use std::sync::Arc;
 

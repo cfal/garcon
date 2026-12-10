@@ -6,7 +6,6 @@ use garcon_interface::errors::{
     AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
 };
 use http::{HeaderValue, Response, StatusCode, header};
-use serde::Serialize;
 
 use crate::domain_error::{as_domain_error, transcript_unavailable_message};
 use crate::errors::{ErrorInput, js_string};
@@ -21,7 +20,7 @@ thread_local! {
     static LOGGER: ScopedLogger = create_logger("http:error");
 }
 
-pub fn default_error_code_for_status(status: f64) -> &'static str {
+pub fn default_error_code_for_status(status: StatusCode) -> &'static str {
     if default_retryable_for_status(status) {
         DEFAULT_INTERNAL_ERROR_CODE
     } else {
@@ -29,73 +28,59 @@ pub fn default_error_code_for_status(status: f64) -> &'static str {
     }
 }
 
-pub fn default_retryable_for_status(status: f64) -> bool {
-    status >= 500.0
+pub fn default_retryable_for_status(status: StatusCode) -> bool {
+    status.as_u16() >= 500
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum JsonErrorResponseError {
-    #[error("The status provided ({0}) must be 101 or in the range of [200, 599]")]
-    InvalidStatus(i64),
-    #[error(transparent)]
-    Serialize(#[from] serde_json::Error),
+/// Converts a status held as a number by an error type. A value outside
+/// 400..=599 is not an error status, so it answers 500.
+pub fn status_code(status: u16) -> StatusCode {
+    StatusCode::from_u16(status)
+        .ok()
+        .filter(|status| status.is_client_error() || status.is_server_error())
+        .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 pub fn json_error(
     error: impl Into<String>,
-    status: f64,
+    status: StatusCode,
     error_code: Option<&str>,
     retryable: Option<bool>,
     details: Option<String>,
-) -> Result<Response<Bytes>, JsonErrorResponseError> {
+) -> Response<Bytes> {
     let payload = HttpErrorResponse::new(
         error,
         error_code.unwrap_or_else(|| default_error_code_for_status(status)),
         retryable.unwrap_or_else(|| default_retryable_for_status(status)),
         details,
     );
-    let status = status.trunc();
-    if status != 101.0 && !(200.0..=599.0).contains(&status) {
-        let status =
-            if !(-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&status) {
-                i64::MIN
-            } else {
-                status as i64
-            };
-        return Err(JsonErrorResponseError::InvalidStatus(status));
-    }
-    // INFALLIBLE: the checked statuses are in http's valid range.
-    let status = StatusCode::from_u16(status as u16).expect("checked response status");
-    Ok(json_response(status, &payload)?)
-}
-
-pub(crate) fn json_response(
-    status: StatusCode,
-    payload: &impl Serialize,
-) -> Result<Response<Bytes>, serde_json::Error> {
-    let mut response = Response::new(Bytes::from(serde_json::to_vec(payload)?));
+    // INFALLIBLE: the envelope holds only strings and booleans.
+    let body = serde_json::to_vec(&payload).expect("serialize the HTTP error envelope");
+    let mut response = Response::new(Bytes::from(body));
     *response.status_mut() = status;
     response.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/json;charset=utf-8"),
     );
-    Ok(response)
+    response
 }
 
 pub fn json_error_from_unknown(
     error: ErrorInput<'_>,
-    status: Option<f64>,
+    status: Option<StatusCode>,
     error_code: Option<&str>,
     retryable: Option<bool>,
-) -> Result<Response<Bytes>, JsonErrorResponseError> {
+) -> Response<Bytes> {
     if let Some(error) = error.as_error() {
         if let Some(error) = as_agent_call_error(error) {
             let (status, retryable) = match (error.outcome, error.code) {
                 (AgentDeliveryOutcome::NotDispatched, AgentIntegrationErrorCode::EXECUTOR_BUSY) => {
-                    (429.0, true)
+                    (StatusCode::TOO_MANY_REQUESTS, true)
                 }
-                (_, AgentIntegrationErrorCode::OPERATION_UNSUPPORTED) => (501.0, false),
-                _ => (503.0, false),
+                (_, AgentIntegrationErrorCode::OPERATION_UNSUPPORTED) => {
+                    (StatusCode::NOT_IMPLEMENTED, false)
+                }
+                _ => (StatusCode::SERVICE_UNAVAILABLE, false),
             };
             return json_error(
                 &error.message,
@@ -107,19 +92,23 @@ pub fn json_error_from_unknown(
         }
         if let Some(error) = error.downcast_ref::<AgentIntegrationError>() {
             let policy = match error.code {
-                AgentIntegrationErrorCode::BINARY_NOT_FOUND => {
-                    Some((503.0, false, error.message.as_str()))
-                }
+                AgentIntegrationErrorCode::BINARY_NOT_FOUND => Some((
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    false,
+                    error.message.as_str(),
+                )),
                 AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE => Some((
-                    503.0,
+                    StatusCode::SERVICE_UNAVAILABLE,
                     error.retryable,
                     transcript_unavailable_message(error.retryable),
                 )),
                 AgentIntegrationErrorCode::INVALID_SETTINGS
                 | AgentIntegrationErrorCode::INVALID_ENDPOINT
-                | AgentIntegrationErrorCode::OPERATION_UNSUPPORTED => {
-                    Some((422.0, false, error.message.as_str()))
-                }
+                | AgentIntegrationErrorCode::OPERATION_UNSUPPORTED => Some((
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    false,
+                    error.message.as_str(),
+                )),
                 _ => None,
             };
             if let Some((status, retryable, message)) = policy {
@@ -135,15 +124,15 @@ pub fn json_error_from_unknown(
         if let Some(error) = as_domain_error(error) {
             return json_error(
                 &error.message,
-                f64::from(error.status),
+                status_code(error.status),
                 Some(error.code.as_str()),
                 Some(error.retryable),
                 None,
             );
         }
     }
-    let status = status.unwrap_or(500.0);
-    let message = if status >= 500.0 {
+    let status = status.unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let message = if status.as_u16() >= 500 {
         LOGGER.with(|logger| logger.error(&format!("Unhandled route error: {}", js_string(error))));
         DEFAULT_INTERNAL_ERROR_MESSAGE.into()
     } else {
@@ -169,8 +158,7 @@ mod tests {
         assert_eq!(domain.kind.name(), "CarryOverHistoryUnavailableError");
         assert_eq!(domain.code, ErrorCode::CARRYOVER_HISTORY_UNAVAILABLE);
         assert!(error.source().is_some());
-        let response =
-            json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None).unwrap();
+        let response = json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None);
         assert_eq!(response.status(), 422);
         assert_eq!(
             from_slice::<Value>(response.body()).unwrap(),
@@ -187,12 +175,11 @@ mod tests {
     fn emits_the_shared_http_error_envelope() {
         let response = json_error(
             "Rate limited",
-            429.0,
+            StatusCode::TOO_MANY_REQUESTS,
             Some("RATE_LIMITED"),
             Some(true),
             Some("Retry after the current window.".into()),
-        )
-        .unwrap();
+        );
         assert_eq!(response.status(), 429);
         assert_eq!(
             response.headers()[header::CONTENT_TYPE],
@@ -215,8 +202,7 @@ mod tests {
             AgentIntegrationErrorCode::OPERATION_UNSUPPORTED,
         ] {
             let error = AgentIntegrationError::new(code, "Invalid submitted source", false, None);
-            let response =
-                json_error_from_unknown(ErrorInput::Error(&error), None, None, None).unwrap();
+            let response = json_error_from_unknown(ErrorInput::Error(&error), None, None, None);
             assert_eq!(response.status(), 422);
             assert_eq!(
                 from_slice::<Value>(response.body()).unwrap(),
@@ -230,8 +216,7 @@ mod tests {
     #[test]
     fn does_not_expose_unexpected_500_error_details() {
         let untyped = std::io::Error::other("/private/fixture failed");
-        let response =
-            json_error_from_unknown(ErrorInput::Error(&untyped), None, None, None).unwrap();
+        let response = json_error_from_unknown(ErrorInput::Error(&untyped), None, None, None);
         assert_eq!(response.status(), 500);
         let body = from_slice::<Value>(response.body()).unwrap();
         assert_eq!(body["error"], "Internal server error");
@@ -241,8 +226,12 @@ mod tests {
     #[test]
     fn keeps_explicit_non_500_validation_messages() {
         let error = std::io::Error::other("name is required");
-        let response =
-            json_error_from_unknown(ErrorInput::Error(&error), Some(400.0), None, None).unwrap();
+        let response = json_error_from_unknown(
+            ErrorInput::Error(&error),
+            Some(StatusCode::BAD_REQUEST),
+            None,
+            None,
+        );
         assert_eq!(response.status(), 400);
         let body = from_slice::<Value>(response.body()).unwrap();
         assert_eq!(body["error"], "name is required");
@@ -250,11 +239,29 @@ mod tests {
     }
 
     #[test]
+    fn answers_500_for_a_domain_status_outside_the_error_range() {
+        for status in [400, 409, 499, 503, 599] {
+            assert_eq!(status_code(status).as_u16(), status);
+        }
+        for status in [0, 99, 100, 101, 200, 204, 304, 399, 600, 999, 1000] {
+            assert_eq!(status_code(status), StatusCode::INTERNAL_SERVER_ERROR);
+        }
+        let domain = DomainError::new(ErrorCode::INTERNAL_ERROR, "Operation failed.", 204, false);
+        let response = json_error_from_unknown(ErrorInput::Error(&domain), None, None, None);
+        assert_eq!(response.status(), 500);
+        assert_eq!(
+            from_slice::<Value>(response.body()).unwrap(),
+            json!({
+                "success":false, "error":"Operation failed.", "errorCode":"INTERNAL_ERROR", "retryable":false,
+            })
+        );
+    }
+
+    #[test]
     fn preserves_explicit_domain_policy_without_exposing_its_cause() {
         let domain = DomainError::new(ErrorCode::INTERNAL_ERROR, "Operation failed.", 500, false)
             .with_cause(std::io::Error::other("/secret/internal failure").into());
-        let response =
-            json_error_from_unknown(ErrorInput::Error(&domain), None, None, None).unwrap();
+        let response = json_error_from_unknown(ErrorInput::Error(&domain), None, None, None);
         assert_eq!(response.status(), 500);
         assert_eq!(
             from_slice::<Value>(response.body()).unwrap(),

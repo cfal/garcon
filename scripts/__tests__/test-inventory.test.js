@@ -78,7 +78,7 @@ test('inventory patterns match the executable discovery commands', () => {
     run?.split('\n').includes(`bun test ${pattern('windows teardown probe')}`))).toBe(true);
   const cwd = resolve(root, 'integration-tests');
   const runner = Bun.spawnSync([process.execPath, 'run-server-tests.ts', '--list'], {
-    cwd, env: { ...process.env, GARCON_TEST_EXECUTION_BACKEND: 'in-process', GARCON_TEST_CONTROLLER: 'rust' },
+    cwd, env: { ...process.env, GARCON_TEST_EXECUTION_BACKEND: 'local', GARCON_TEST_CONTROLLER: 'rust' },
   });
   expect(runner.exitCode).toBe(0);
   expect(runner.stdout.toString().trim().split('\n')).toEqual(
@@ -116,9 +116,11 @@ test('every repository test file belongs to exactly one primary lane', () => {
 });
 
 test('native Linux and Windows CI require the three workspace-write shutdown topologies', () => {
-  for (const [workflow, job, profile, cargoFlags, guards] of [
-    ['rust-parity', 'rust-parity', 'release', ' --release', []],
-    ['rust-windows', 'windows-smoke', 'debug', '', ['if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }']],
+  // Every topology's controller runs the profile's garcon-executor as its managed Local worker.
+  for (const [workflow, job, profile, cargoFlags, guards, executorBuild] of [
+    ['rust-parity', 'rust-parity', 'release', ' --release', [], 'cargo build --locked --release --workspace'],
+    ['rust-windows', 'windows-smoke', 'debug', '', ['if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }'],
+      'cargo build --locked -p garcon-controller -p garcon-executor -p garcon-cli'],
   ]) {
     const { jobs } = Bun.YAML.parse(readFileSync(resolve(root, `.github/workflows/${workflow}.yml`), 'utf8'));
     const commands = [
@@ -129,6 +131,10 @@ test('native Linux and Windows CI require the three workspace-write shutdown top
     const steps = jobs[job].steps.filter(step => step.if === undefined
       && step.run?.trimEnd() === commands.join('\n'));
     expect(steps, `${workflow}/${job}`).toHaveLength(1);
+    const built = jobs[job].steps.findIndex(step => step.if === undefined
+      && step.run?.split('\n').includes(executorBuild));
+    expect(built, `${workflow}/${job} builds garcon-executor`).toBeGreaterThanOrEqual(0);
+    expect(built, `${workflow}/${job} builds garcon-executor first`).toBeLessThan(jobs[job].steps.indexOf(steps[0]));
   }
 });
 

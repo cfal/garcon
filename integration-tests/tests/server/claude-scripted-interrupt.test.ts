@@ -10,15 +10,16 @@ import {
   messagesOfType,
   userContents,
 } from '../../support/chat-assertions.js';
-import { executionBackend } from '../../support/execution-backend.js';
 import {
   claudeText,
   claudeToolUse,
 } from '../../support/fake-claude-model.js';
+import { withTimeout } from '../../support/deferred.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import {
   expectStoppedTurnEventOrder,
   LIVE_TURN_TIMEOUT_MS,
+  reloadFromNativeHistory,
   waitForInterruptedTurn,
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
@@ -332,24 +333,22 @@ describe('scripted Claude interrupt lifecycle', () => {
         expect(assistantContents(original.messages)).toEqual([]);
         const stop = await client.stopChat({ chatId, clientRequestId: crypto.randomUUID() });
         expect(stop.outcome).toBe('interrupt-requested');
-        if (executionBackend() !== 'in-process') {
-          // The worker's history RPC also fences native execution that has not drained.
-          const stopped = await client.getMessages(chatId);
-          expect(await rejectionOf(client.reloadChat(chatId))).toMatchObject({ response: {
-            chatId,
-            code: 'HISTORY_LOAD_FAILED',
-            message: 'The turn is still running on the executor. Reload from native history after it finishes.',
-          } });
-          expect(await client.getMessages(chatId)).toEqual(stopped);
-          model.assertSettled();
-          return;
-        }
-        await client.reloadChat(chatId);
+        // The executor's history RPC fences native execution that has not drained.
+        const stopped = await client.getMessages(chatId);
+        expect(await rejectionOf(client.reloadChat(chatId))).toMatchObject({ response: {
+          chatId,
+          code: 'HISTORY_LOAD_FAILED',
+          message: 'The turn is still running on the executor. Reload from native history after it finishes.',
+        } });
+        expect(await client.getMessages(chatId)).toEqual(stopped);
+        // The released reply reaches only the stopped operation's retired sink.
+        const logStart = fixture.executionLogs.length;
+        await protocol.releaseHeldAssistant();
+        await reloadFromNativeHistory(fixture, chatId);
         const replaced = await client.getMessages(chatId);
         expect(replaced.transcriptViewId).not.toBe(original.transcriptViewId);
         expect(assistantContents(replaced.messages)).toEqual([reply]);
         const afterIndex = client.markEvents();
-        const logStart = fixture.executionLogs.length;
         model.scriptTurn([claudeText(next)]);
         const request = liveClaudeRunRequest({
           chatId, command: 'Resume the same native Claude history.', permissionMode: 'bypassPermissions',
@@ -360,10 +359,9 @@ describe('scripted Claude interrupt lifecycle', () => {
         expect(admitted.messages.at(-1)?.message).toMatchObject({
           type: 'user-message', metadata: { clientMessageId: request.clientMessageId },
         });
-        // The CLI drains the interrupted operation before the admitted successor reaches the model.
-        expect(model.requestsSince(modelCursor)).toHaveLength(1);
-        await protocol.releaseHeldAssistant();
         await waitForVisibleResponse({ fixture, chatId, turnId: resumed.turnId, marker: next, afterIndex });
+        // Only the successor reached the model after the interrupted operation drained.
+        expect(model.requestsSince(modelCursor)).toHaveLength(2);
         const final = await client.getMessages(chatId);
         expect(final.transcriptViewId).toBe(replaced.transcriptViewId);
         expect(final.messages.slice(0, replaced.messages.length)).toEqual(replaced.messages);
@@ -371,8 +369,11 @@ describe('scripted Claude interrupt lifecycle', () => {
         const current = await waitForPersistedNativeSession({ directories: dirs, chatId, agentId: 'claude' });
         expect(current.agentSessionId).toBe(binding.agentSessionId);
         expect(current.nativeSession).toEqual(binding.nativeSession);
-        const warnings = droppedTranscriptSinkWarnings(fixture.executionLogs.slice(logStart), 'claude');
-        expect(warnings.filter(fields => fields.chatId === chatId && fields.eventType === 'rows')).toHaveLength(1);
+        const retired = () => droppedTranscriptSinkWarnings(fixture.executionLogs.slice(logStart), 'claude')
+          .filter(fields => fields.chatId === chatId && fields.eventType === 'rows');
+        await withTimeout((async () => { while (retired().length === 0) await Bun.sleep(20); })(), 5_000,
+          () => 'the released reply never reached the retired sink');
+        expect(retired()).toHaveLength(1);
         expect(fixture.executionLogs.slice(logStart).join('\n')).not.toContain(reply);
         model.assertSettled();
       } finally {

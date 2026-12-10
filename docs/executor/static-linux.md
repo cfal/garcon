@@ -48,8 +48,9 @@ The URL fragment is a credential; do not put its value in shell history or logs.
 On the controller host, start a same-release controller with its web build.
 Build that bundle with `bun run build` followed by `bun scripts/build-exe.js`, or extract a release bundle.
 Open the public URL, complete first-run sign-in, and open Executors.
-For a combined controller and Local executor check, use the same flags and
-web build with `/path/to/dist/rust/bin/garcon-server` instead.
+The controller runs the bundle's `garcon-executor` as its Local executor; add
+`--without-local-executor` to check a controller that runs chats only on the
+remote worker.
 
 ```bash
 umask 077
@@ -115,7 +116,7 @@ Do not change the product or update goldens to make a check pass.
 
 1. Build and package the musl worker as above. Build the host controller and
    comparison worker with the shipped profile from the repository root:
-   `cargo build --locked --profile dist -p garcon-controller -p garcon-server -p garcon-executor`.
+   `cargo build --locked --profile dist -p garcon-controller -p garcon-executor`.
    Record the source, toolchain versions, `stat -c %s` size, and SHA-256 of
    both executors.
 2. From the checkout root, set
@@ -142,10 +143,10 @@ Do not change the product or update goldens to make a check pass.
 
    ```bash
    (
-     unset GARCON_TEST_RUST_COMBINED_BINARY GARCON_TEST_TRACE_DIR
+     unset GARCON_TEST_TRACE_DIR
      export GARCON_TEST_WORKER=rust GARCON_TEST_CONTROLLER=rust
      export GARCON_TEST_RUST_EXECUTOR_BINARY="$worker"
-     export GARCON_TEST_RUST_CONTROLLER_BINARY="$host/garcon-server"
+     export GARCON_TEST_RUST_CONTROLLER_BINARY="$host/garcon-controller"
      cd integration-tests
      bun test --max-concurrency=1 \
        tests/server/executor-{files,git,git-concurrency,git-generation,terminals,terminal-pressure}.test.ts

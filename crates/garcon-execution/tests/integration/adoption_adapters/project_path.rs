@@ -96,7 +96,7 @@ async fn fixture(
             registry: Rc::new(IdleFacets),
             directory: directory.clone(),
             ledger: Rc::new(IdleFacets),
-            unhandled_rejections: Rc::new(install_unhandled_rejection_policy(logger.clone())),
+            detached_failures: Rc::new(DetachedFailures::new(logger.clone())),
         },
         directory,
         get_carry_over_revision: Rc::new(|_| "carry-1".into()),

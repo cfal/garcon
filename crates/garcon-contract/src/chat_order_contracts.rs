@@ -1,4 +1,5 @@
-//! Ports `contract/chat-order-contracts.ts`.
+//! Persisted chat order groups and reorder and sort requests, shared with
+//! `contract/chat-order-contracts.ts`.
 
 use garcon_js::trim;
 use serde::{Deserialize, Serialize};

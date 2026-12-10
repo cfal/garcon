@@ -62,7 +62,7 @@ test('fixture creation rejects at the setup barrier when its own revision is hel
       },
     }));
   let fixture: IntegrationFixture | undefined;
-  const creating = createIntegrationFixture({ executionBackend: 'in-process' }).then(value => {
+  const creating = createIntegrationFixture({ executionBackend: 'local' }).then(value => {
     fixture = value;
     return value;
   });
@@ -96,7 +96,7 @@ async function withHeldSocket(run: (fixture: IntegrationFixture, socket: HeldSet
     }));
   let fixture: IntegrationFixture | undefined;
   try {
-    fixture = await createIntegrationFixture({ executionBackend: 'in-process' });
+    fixture = await createIntegrationFixture({ executionBackend: 'local' });
     if (!gated) throw new Error('Expected the starting socket');
     gated.version = fixture.setupSettingsVersion + 1;
     await run(fixture, gated);

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`sidebar project plus opens the owning environment (${executionBackend})`, async () => {
     await withChromiumFixture(`sidebar-project-plus-${executionBackend}`, async ({ page, context, integration, assertNoBrowserErrors }, phase) => {
       const { client, executionDirs } = integration;

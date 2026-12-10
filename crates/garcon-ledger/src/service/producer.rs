@@ -1,5 +1,9 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::RefCell,
+    rc::{Rc, Weak},
+};
 
+use futures::future::LocalBoxFuture;
 use garcon_base::{errors::NamedError, listener_set::ListenerSet, subscription::Subscription};
 use garcon_contract::{
     chat_types::{AssistantMessage, ChatMessage},
@@ -22,9 +26,9 @@ use crate::{
         GarconCommandDispatch, canonicalize_garcon_producer_rows, dispatch_garcon_commands,
     },
     garcon_command_request::notice,
-    producer_lease::{ProducerLease, ProducerWrite},
+    producer_lease::{ProducerLease, ProducerWrite, WriterReadiness},
     sqlite_operations::LedgerResult,
-    store::{LedgerKey, LedgerPin, in_ledger_callback},
+    store::{LedgerAdmissionError, LedgerKey, LedgerPin, in_ledger_callback},
 };
 
 use super::{
@@ -57,6 +61,53 @@ pub struct TranscriptRunRef {
 pub(super) struct ActiveRun {
     id: String,
     pin: Rc<LedgerPin>,
+}
+
+/// The incarnation a ledger-backed lease publishes into, for readiness and warming.
+pub(crate) struct LeaseWriter {
+    service: Weak<TranscriptLedgerService>,
+    chat_id: String,
+    key: LedgerKey,
+}
+
+impl LeaseWriter {
+    pub(crate) fn readiness(&self) -> WriterReadiness {
+        let Some(service) = self.service.upgrade() else {
+            return WriterReadiness::Ready(None);
+        };
+        if service
+            .producers
+            .active_runs
+            .borrow()
+            .contains_key(&self.chat_id)
+        {
+            return WriterReadiness::Ready(None);
+        }
+        match service.pin_installed(&self.key) {
+            Ok(pin) => WriterReadiness::Ready(Some(pin)),
+            Err(error)
+                if matches!(
+                    error.downcast_ref(),
+                    Some(LedgerAdmissionError::NotInstalled | LedgerAdmissionError::CheckoutBusy)
+                ) =>
+            {
+                WriterReadiness::Cold
+            }
+            // Other refusals are fences, which the inline publication reports.
+            Err(_) => WriterReadiness::Ready(None),
+        }
+    }
+
+    pub(crate) fn warm(&self) -> LocalBoxFuture<'static, LedgerResult<Option<LedgerPin>>> {
+        let store = self.service.upgrade().map(|service| service.store.clone());
+        let key = self.key.clone();
+        Box::pin(async move {
+            match store {
+                Some(store) => store.probe_existing_pinned(&key).await,
+                None => Ok(None),
+            }
+        })
+    }
 }
 
 pub(super) struct ProducerState {
@@ -159,6 +210,9 @@ impl TranscriptLedgerService {
         self.producers.run_abandoned.subscribe_unique(listener)
     }
 
+    /// Opens the chat's sink while the caller holds a pin. The lease pins the
+    /// writer only per publication, so an idle chat's writer can be evicted
+    /// while its session stays registered.
     pub fn open_producer(
         self: &Rc<Self>,
         chat_id: &str,
@@ -167,8 +221,8 @@ impl TranscriptLedgerService {
         if owner_agent_id.is_empty() {
             return Err(type_error("Producer owner agent ID is required"));
         }
-        let pin = Rc::new(self.pin_installed(&self.capture_chat_key(chat_id)?)?);
-        let publishing_pin = Rc::downgrade(&pin);
+        let key = self.capture_chat_key(chat_id)?;
+        let _pin = self.pin_installed(&key)?;
         let view_id = self
             .store
             .current_view(chat_id)?
@@ -190,6 +244,11 @@ impl TranscriptLedgerService {
         let closing_chat = chat.clone();
         let weak = Rc::downgrade(self);
         let closing_service = weak.clone();
+        let writer = LeaseWriter {
+            service: weak.clone(),
+            chat_id: chat.clone(),
+            key: key.clone(),
+        };
         let lease = ProducerLease::with_disposition(
             move |lease, event, settled| {
                 in_ledger_callback(|| {
@@ -197,7 +256,7 @@ impl TranscriptLedgerService {
                     if !service.current_producer(&chat, lease) {
                         return Err(TranscriptSinkClosedError.into());
                     }
-                    let _pin = publishing_pin.upgrade().ok_or(TranscriptSinkClosedError)?;
+                    let _pin = service.publication_pin(&chat, &key)?;
                     match service.publish(&chat, &view_id, &owner, event, settled) {
                         Err(error) if is_fenced(error.as_ref()) => {
                             if let Some(run_id) = service.active_run_id(&chat) {
@@ -210,7 +269,6 @@ impl TranscriptLedgerService {
                 })
             },
             move |lease| {
-                let _pin = pin;
                 if let Some(service) = closing_service.upgrade() {
                     if service.current_producer(&closing_chat, lease) {
                         service
@@ -232,12 +290,28 @@ impl TranscriptLedgerService {
                 }
                 Ok(())
             },
+            Some(writer),
         );
         self.producers
             .leases
             .borrow_mut()
             .insert(chat_id.into(), lease.clone());
         Ok(lease)
+    }
+
+    /// An active run's pin covers its publications. Otherwise only an
+    /// installed writer is pinned; a cold one refuses rather than opening.
+    fn publication_pin(&self, chat_id: &str, key: &LedgerKey) -> LedgerResult<Rc<LedgerPin>> {
+        let run_pin = self
+            .producers
+            .active_runs
+            .borrow()
+            .get(chat_id)
+            .map(|run| run.pin.clone());
+        match run_pin {
+            Some(pin) => Ok(pin),
+            None => Ok(Rc::new(self.pin_installed(key)?)),
+        }
     }
 
     pub fn close_producer(&self, chat_id: &str) -> LedgerResult<()> {

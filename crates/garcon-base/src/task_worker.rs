@@ -1,11 +1,10 @@
-//! Ports the controller's stateless TaskWorker supervisor. Owned inputs and
-//! outputs move through typed channels; there is no structured clone to batch
-//! and no dynamically typed event or task ID to validate at receipt.
+//! The stateless TaskWorker supervisor. Owned inputs and outputs move through
+//! typed channels.
 //!
-//! A Rust thread cannot be terminated like a Bun Worker. Cancellation retires
-//! the result and signals the handler immediately. Handlers must check the
-//! token during long operations. The successor waits for the former handler's
-//! slot, even if it ignores cancellation, so retired threads cannot pile up.
+//! A thread cannot be terminated from outside. Cancellation retires the result
+//! and signals the handler immediately. Handlers must check the token during
+//! long operations. The successor waits for the former handler's slot, even if
+//! it ignores cancellation, so retired threads cannot pile up.
 
 use std::{
     cell::RefCell,
@@ -288,7 +287,13 @@ impl<T, I, O> Drop for TaskWorker<T, I, O> {
         self.closed.cancel();
         self.thread.get_mut().take();
         if let Some(join) = self.join.get_mut().take() {
-            join_thread(&join);
+            // A handler may ignore cancellation. Its thread holds no workspace
+            // handle, so the loop leaves the join to the blocking pool;
+            // `close_and_join` remains the orderly path.
+            match tokio::runtime::Handle::try_current() {
+                Ok(runtime) => drop(runtime.spawn_blocking(move || join_thread(&join))),
+                Err(_) => join_thread(&join),
+            }
         }
     }
 }

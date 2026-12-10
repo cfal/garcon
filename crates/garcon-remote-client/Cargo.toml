@@ -14,7 +14,7 @@ test-support = ["dep:tempfile", "garcon-interface/test-support"]
 
 [dependencies]
 async-trait.workspace = true
-base64 = "0.23"
+base64.workspace = true
 bytes.workspace = true
 futures.workspace = true
 garcon-base.workspace = true
@@ -30,7 +30,7 @@ tempfile = { workspace = true, optional = true }
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util = { workspace = true, features = ["rt"] }
-uuid = { version = "1", features = ["v4"] }
+uuid.workspace = true
 
 [dev-dependencies]
 garcon-base = { workspace = true, features = ["test-support"] }

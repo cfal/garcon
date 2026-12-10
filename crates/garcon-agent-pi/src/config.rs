@@ -1,4 +1,5 @@
-//! Ports `server-agents/pi/src/config.ts` (TypeScript reference).
+//! Pi configuration: the binary, the agent and session directory overrides, and
+//! the home directory.
 
 use std::rc::Rc;
 
@@ -58,10 +59,6 @@ impl PiConfig {
         std::env::home_dir()
             .map(|home| home.to_string_lossy().into_owned())
             .ok_or_else(|| "Home directory is unavailable".into())
-    }
-
-    pub fn is_test_environment(&self) -> ExecutorResult<bool> {
-        Ok(self.get("NODE_ENV")?.as_deref() == Some("test"))
     }
 
     fn get(&self, name: &str) -> ExecutorResult<Option<String>> {

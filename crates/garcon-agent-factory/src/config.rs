@@ -1,4 +1,4 @@
-//! Ports `server-agents/factory/src/config.ts` (TypeScript reference).
+//! Factory configuration: the binary, the API key, and the home override.
 
 use std::rc::Rc;
 

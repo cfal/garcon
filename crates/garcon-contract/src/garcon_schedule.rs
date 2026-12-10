@@ -1,8 +1,8 @@
-//! Ports `contract/garcon-schedule.ts`.
+//! The Garcon schedule command, shared with `contract/garcon-schedule.ts`.
 
 use std::sync::LazyLock;
 
-use garcon_js::{Number, date_parse::date_parse, to_iso_string, trim, utf16};
+use garcon_js::{Number, parse_iso_timestamp, to_iso_string, trim, utf16};
 use regex::Regex;
 use serde::Serialize;
 
@@ -50,7 +50,7 @@ pub struct GarconScheduleCommand {
 pub fn parse_garcon_schedule_instant(value: &str) -> Option<String> {
     let captures = MINUTE_INSTANT.captures(value)?;
     let wall = format!("{}.000Z", captures.get(1)?.as_str());
-    let wall_ms = date_parse(&wall)?;
+    let wall_ms = parse_iso_timestamp(&wall)?;
     if to_iso_string(wall_ms).ok()? != wall {
         return None;
     }

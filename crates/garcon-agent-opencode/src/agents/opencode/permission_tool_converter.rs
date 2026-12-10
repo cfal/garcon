@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/permission-tool-converter.ts` (TypeScript reference).
+//! Converts OpenCode permission requests into tool uses.
 
 use garcon_contract::chat_message_coercion::as_record;
 use garcon_contract::chat_types::ToolUseChatMessage;

@@ -1,4 +1,4 @@
-//! Ports `server/runtime/terminals/terminal-replay-buffer.ts` (TypeScript reference).
+//! The bounded replay buffer of a terminal's output.
 
 use std::collections::VecDeque;
 

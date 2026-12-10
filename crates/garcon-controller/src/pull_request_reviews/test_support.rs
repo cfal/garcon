@@ -1,6 +1,5 @@
-//! Fixtures of the review tests, after the harnesses of the original's test
-//! files: a synthetic GitHub, scripted chat commands, and the stores the
-//! services read.
+//! Fixtures of the review tests: a synthetic GitHub, scripted chat commands,
+//! and the stores the services read.
 
 use std::{
     cell::{Cell, RefCell},
@@ -625,7 +624,7 @@ impl Commands {
         commands
     }
 
-    /// Whether the runner started the chat: the original's `turns.has(chat)`.
+    /// Whether the runner started the chat.
     pub fn started(&self, chat: &str) -> bool {
         self.keys.borrow().contains_key(chat)
     }
@@ -872,7 +871,7 @@ impl ArchiveReviewChat for Archive {
     }
 }
 
-/// Waits for spawned work to reach a state, as the original's `until` does.
+/// Waits for spawned work to reach a state.
 pub(super) async fn until(mut check: impl FnMut() -> bool) {
     tokio::time::timeout(Duration::from_secs(15), async {
         let mut attempts = 0usize;
@@ -901,7 +900,7 @@ pub(super) async fn on_local_set(test: impl Future<Output = ()>) {
     tokio::task::LocalSet::new().run_until(test).await;
 }
 
-/// `seedHistory`: history rows written the way the original's test writes them.
+/// Writes review history rows directly into the review database.
 pub(super) fn seed_history(
     directory: &Path,
     repository_id: &str,

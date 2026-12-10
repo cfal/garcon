@@ -1,8 +1,8 @@
-//! Ports `legacy/server/controller/routes/chat-canvases.ts`.
+//! Chat canvas document routes.
 
 use std::{error::Error, rc::Rc};
 
-use garcon_base::http_error::json_error;
+use garcon_base::http_error::{json_error, status_code};
 use garcon_contract::chat_canvas::{
     CanvasContent, ChatCanvas, DeleteCanvasResponse, is_canvas_id, is_canvas_revision,
     parse_canvas_content,
@@ -121,11 +121,11 @@ fn respond<T: Serialize>(result: Result<T>, status: StatusCode) -> RouteResult {
             if let Some(error) = error.downcast_ref::<CanvasError>() {
                 Ok(json_error(
                     &error.message,
-                    f64::from(error.status),
+                    status_code(error.status),
                     Some(error.code),
                     None,
                     None,
-                )?
+                )
                 .map(Some))
             } else {
                 unknown_error_response(error.as_ref())

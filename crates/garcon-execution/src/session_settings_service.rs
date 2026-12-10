@@ -8,10 +8,10 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
+    detached_failures::DetachedFailures,
     domain_error::DomainError,
     interactive_deadline::{interactive_deadline, read_before},
     keyed_lock::KeyedLock,
-    unhandled_rejection_policy::UnhandledRejectionPolicy,
 };
 use garcon_chats::{
     registry_contracts::ChatRegistryEntry,
@@ -248,7 +248,7 @@ pub struct AgentSessionSettingsServiceOptions {
     pub chat_mutation_lock: Rc<KeyedLock>,
     pub selection_admission_lock: Rc<KeyedLock>,
     pub on_committed: Option<Rc<SettingsCommitCallback>>,
-    pub unhandled_rejections: Rc<UnhandledRejectionPolicy>,
+    pub detached_failures: Rc<DetachedFailures>,
 }
 
 pub struct AgentSessionSettingsService {
@@ -354,7 +354,7 @@ impl AgentSessionSettingsService {
             return result;
         }
         // An abandoned waiter cannot release either lock before persistence and cleanup settle.
-        let policy = self.options.unhandled_rejections.clone();
+        let policy = self.options.detached_failures.clone();
         let (done, wait) = oneshot::channel();
         self.mutations.spawn_local(async move {
             if let Err(Err(error)) = done.send(operation.await) {

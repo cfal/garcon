@@ -27,6 +27,7 @@
 use std::borrow::Cow;
 
 use super::DAY_MS;
+use crate::clock::days_from_civil;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Token {
@@ -500,13 +501,4 @@ pub(super) fn parse(text: &str) -> Option<(i64, Option<i64>)> {
         .checked_mul(DAY_MS)?
         .checked_add(i64::from(within_day))?;
     Some((unadjusted, offset.milliseconds()?))
-}
-
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = year - i64::from(month <= 2);
-    let era = year.div_euclid(400);
-    let year_of_era = year.rem_euclid(400);
-    let month_index = if month > 2 { month - 3 } else { month + 9 };
-    let day_of_year = (153 * month_index + 2) / 5 + day - 1;
-    era * 146_097 + year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year - 719_468
 }

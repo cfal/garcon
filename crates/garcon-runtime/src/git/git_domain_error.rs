@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/git-domain-error.ts` (TypeScript reference).
+//! The Git domain error.
 
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 

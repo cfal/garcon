@@ -1,4 +1,5 @@
-//! Ports `server-agents/opencode/src/agents/opencode/instance-lifecycle.ts` (TypeScript reference).
+//! The lifecycle of an OpenCode server instance: creation tracking and
+//! termination.
 
 use std::{cell::RefCell, rc::Rc};
 

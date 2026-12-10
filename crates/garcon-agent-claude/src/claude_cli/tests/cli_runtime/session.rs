@@ -1,4 +1,4 @@
-// The session, model and project-path titles of `cli-runtime.test.js`.
+// Tests sessions, models and project paths in the CLI runtime.
 
 use std::cell::{Cell, RefCell};
 use std::time::Duration;

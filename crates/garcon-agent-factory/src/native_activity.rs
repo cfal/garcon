@@ -1,4 +1,4 @@
-//! Ports `server-agents/factory/src/agents/factory/native-activity.ts` (TypeScript reference).
+//! Probes the native activity of Factory sessions.
 
 use std::rc::Rc;
 

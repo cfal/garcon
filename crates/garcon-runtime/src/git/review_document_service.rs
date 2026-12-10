@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/review-document-service.ts` (TypeScript reference).
+//! Review document operations: file bodies and prefetches.
 
 use std::cell::RefCell;
 use std::rc::Rc;

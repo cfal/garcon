@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect as browserExpect } from 'playwright/test';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`scheduled task actions preserve order and prepare editable chats (${executionBackend})`, async () => {
     await withChromiumFixture(`scheduled-actions-${executionBackend}`, async ({ page, integration }, phase) => {
       const { client } = integration;

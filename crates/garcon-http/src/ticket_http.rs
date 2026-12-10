@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/tickets/http.ts`.
+//! Shared HTTP handling for ticket routes: principals, bodies, and responses.
 
 use std::error::Error;
 

@@ -73,7 +73,7 @@ substring counts as occurrence identity.
 
 ## Remote Coverage
 
-CI runs SACS in-process and in both public dial directions. The shared
+CI runs SACS on the managed Local worker and in both public dial directions. The shared
 `test:server:lane` inventory runs provider-specific permission, escalation,
 queue, compaction, and shutdown suites on the same three backends, using pinned
 CLIs and synthetic model endpoints. Each server lane is sharded four ways;

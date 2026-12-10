@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/direct/openai-compatible-responses-protocol.ts` (TypeScript reference).
+//! Stream parsing and request errors of the OpenAI-compatible Responses API.
 
 use std::error::Error;
 

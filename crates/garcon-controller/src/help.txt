@@ -10,7 +10,9 @@ Options:
   --workspace-dir <directory>    Use an explicit workspace directory path.
   --workspace <name>             Use workspace name under config dir (workspace-<name>).
   --project-base-dir <directory> Restrict file access to a project root directory.
-  --rollback-carryover-migration Restore the pre-migration carryover workspace and exit.
+  --with-local-executor          Start the managed Local executor (default).
+  --without-local-executor       Start without a Local executor; only remote executors run chats.
+  --executor-binary <path>       Local executor binary. Default: garcon-executor beside this binary.
 
 Environment Variables:
   GARCON_PORT                      Listen port (0..65535). If 0, picks a random port.
@@ -33,9 +35,12 @@ Environment Variables:
   GARCON_HTTP_IDLE_TIMEOUT_SECONDS HTTP idle timeout seconds. Default: 120
   GARCON_HTTP_COMPRESSION          Enable streamed HTTP response compression. Default: true
   GARCON_WEB_BUILD_DIR             Serve the web app from this directory. Default: <install>/web/build
+  GARCON_LOCAL_EXECUTOR            Start the managed Local executor. Default: true
+  GARCON_EXECUTOR_BINARY           Local executor binary; PATH is never searched.
   SHELL                            Fallback shell path when GARCON_TERMINAL_SHELL is unset.
 
 Notes:
   CLI options take precedence over environment variables, then defaults apply.
+  Local runs in a garcon-executor child process that stops when the controller exits.
   PTY/agent subprocesses inherit the resolved config root and GARCON_RUNTIME=controller.
   Workspace settings configure controller storage, not garcon-cli discovery.

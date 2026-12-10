@@ -1,4 +1,4 @@
-//! Ports the controller's standalone command validation error.
+//! The standalone command validation error.
 
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_contract::error_codes::ErrorCode;

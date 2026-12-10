@@ -5,7 +5,7 @@ import type { ScheduledPromptsMutationResponse } from '../../../contract/schedul
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { backendsForTrace } from '../../support/execution-backend.js';
 
-for (const executionBackend of backendsForTrace(['in-process', 'remote-controller-dials', 'remote-executor-dials'])) {
+for (const executionBackend of backendsForTrace(['local', 'remote-controller-dials', 'remote-executor-dials'])) {
   test('persists scheduled prompt pauses across controller restart (' + executionBackend + ')', async () => {
     await withIntegrationFixture('scheduled-prompt-toggles-' + executionBackend, async fixture => {
       const { client } = fixture;

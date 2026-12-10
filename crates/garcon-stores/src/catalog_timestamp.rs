@@ -1,7 +1,4 @@
-use garcon_js::{
-    clock::{InvalidTimeValue, to_iso_string},
-    date_parse::date_parse,
-};
+use garcon_js::clock::{InvalidTimeValue, parse_iso_timestamp, to_iso_string};
 
 pub(crate) struct CatalogTimestamp(i64);
 
@@ -15,12 +12,12 @@ impl CatalogTimestamp {
     }
 
     pub(crate) fn monotonic_iso_after(self, previous: &str) -> Result<String, InvalidTimeValue> {
-        let previous = date_parse(previous).ok_or(InvalidTimeValue)?;
+        let previous = parse_iso_timestamp(previous).ok_or(InvalidTimeValue)?;
         to_iso_string(self.0.max(previous + 1))
     }
 
     #[cfg(test)]
     pub(crate) fn fixture(iso: &str) -> Self {
-        Self(date_parse(iso).unwrap())
+        Self(parse_iso_timestamp(iso).unwrap())
     }
 }

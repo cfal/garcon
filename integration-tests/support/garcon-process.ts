@@ -5,6 +5,7 @@ import { BoundedLog } from './bounded-log.js';
 import { Deferred, withTimeout } from './deferred.js';
 import { fixtureAuthToken, prepareFixtureAuth } from './fixture-auth.js';
 import { linuxUptimeTicks } from './fixture-strays.js';
+import { managedLocalWorkers } from './process-probes.js';
 import { recordSuiteLaunch } from './suite-launch-evidence.js';
 import { requireRustTestBinary } from './rust-test-binary.js';
 
@@ -163,7 +164,7 @@ export function controllerLaunch(repoRoot: string) {
   if (controller !== 'rust') throw new Error(`Unknown controller: ${controller}`);
   return {
     controller,
-    command: [requireRustTestBinary(repoRoot, process.env.GARCON_TEST_RUST_CONTROLLER_BINARY, 'garcon-server')],
+    command: [requireRustTestBinary(repoRoot, process.env.GARCON_TEST_RUST_CONTROLLER_BINARY, 'garcon-controller')],
   };
 }
 
@@ -181,6 +182,7 @@ export class GarconProcess {
   #unexpectedExit: string | null = null;
   #exitCode: number | null = null;
   #crashedAtTicks: number | null = null;
+  #localWorkerPids: readonly number[] = [];
 
   private constructor(
     child: GarconChild,
@@ -280,6 +282,8 @@ export class GarconProcess {
       }
       if (credentials) instance.#authToken = await fixtureAuthToken(instance.#baseUrl, credentials);
       instance.#credentials = credentials;
+      // Local is ready before the listener is announced, so its worker exists now.
+      if (process.platform === 'linux') instance.#localWorkerPids = await managedLocalWorkers(child.pid);
       return instance;
     } catch (error) {
       await instance.#terminateAfterStartupFailure();
@@ -307,6 +311,21 @@ export class GarconProcess {
 
   get pid(): number | null {
     return this.#exitCode === null ? this.#child.pid : null;
+  }
+
+  /** The managed Local worker started with this controller; none when it runs without Local. */
+  get localWorkerPids(): readonly number[] {
+    return this.#localWorkerPids;
+  }
+
+  /** The managed Local worker that runs this controller's Local providers. */
+  get localWorkerPid(): number {
+    if (process.platform !== 'linux') throw new Error('Managed Local worker PIDs are only found through /proc on Linux');
+    const [pid, ...others] = this.#localWorkerPids;
+    if (pid === undefined || others.length > 0) {
+      throw new Error(`Expected one managed Local worker, found ${this.#localWorkerPids.length}`);
+    }
+    return pid;
   }
 
   get logs(): readonly string[] {

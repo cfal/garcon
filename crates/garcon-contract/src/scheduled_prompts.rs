@@ -1,11 +1,11 @@
-//! Ports `contract/scheduled-prompts.ts`.
+//! Scheduled prompts: schedules, targets, run logs, mutation requests, and
+//! limits, shared with `contract/scheduled-prompts.ts`.
 
 use std::sync::LazyLock;
 
 use garcon_js::{
     Number, OptionalNullable,
-    clock::to_iso_string,
-    date_parse::date_parse,
+    clock::{parse_iso_timestamp, to_iso_string},
     is_safe_integer,
     json::{Opaque, as_number},
     trim, trim_start, utf16,
@@ -468,7 +468,7 @@ fn minute_aligned_iso(value: &Value) -> Option<&str> {
     if trim(text).is_empty() {
         return None;
     }
-    let at = date_parse(text)?;
+    let at = parse_iso_timestamp(text)?;
     (at % 60_000 == 0 && to_iso_string(at).ok()?.as_str() == text).then_some(text)
 }
 
@@ -671,8 +671,8 @@ pub fn normalize_scheduled_prompt(value: &Value) -> Option<ScheduledPrompt> {
     if utf16::len(prompt) > SCHEDULED_PROMPT_MAX_LENGTH {
         return None;
     }
-    let created_at = to_iso_string(date_parse(raw.get("createdAt")?.as_str()?)?).ok()?;
-    let updated_at = to_iso_string(date_parse(raw.get("updatedAt")?.as_str()?)?).ok()?;
+    let created_at = to_iso_string(parse_iso_timestamp(raw.get("createdAt")?.as_str()?)?).ok()?;
+    let updated_at = to_iso_string(parse_iso_timestamp(raw.get("updatedAt")?.as_str()?)?).ok()?;
     Some(ScheduledPrompt {
         id,
         enabled,
@@ -787,7 +787,7 @@ pub fn normalize_scheduled_prompt_run_log_entry(
 ) -> Option<ScheduledPromptRunLogEntry> {
     let raw = value.as_object()?;
     let at = raw.get("at")?.as_str()?;
-    date_parse(at)?;
+    parse_iso_timestamp(at)?;
     let outcome = match raw.get("outcome")?.as_str()? {
         "created-chat" => ScheduledPromptRunOutcome::CreatedChat,
         "sent" => ScheduledPromptRunOutcome::Sent,

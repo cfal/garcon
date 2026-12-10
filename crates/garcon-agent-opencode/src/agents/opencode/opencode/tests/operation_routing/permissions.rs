@@ -1,4 +1,4 @@
-//! Ports the runtime cases of `permissions.test.js`.
+//! Tests permission handling in the runtime.
 
 use super::*;
 use crate::agents::opencode::permissions::OPENCODE_PERMISSION_KEYS;

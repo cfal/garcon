@@ -1,4 +1,4 @@
-//! Replays `tests/oracles/telegram-lifecycle.ts` across client disconnects.
+//! Tests the Telegram link lifecycle across client disconnects.
 
 use std::{
     cell::{Cell, RefCell},

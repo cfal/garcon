@@ -342,7 +342,7 @@ Documentation validation is not implementation verification. The implementation 
 | Layer | Coverage |
 | --- | --- |
 | Contracts/Local behavior | Extend [Git route tests](../../crates/garcon-http/src/routes/git/workbench_tests.rs), [browser API contracts](../../web/src/lib/api/__tests__/git-contract.test.ts), and service tests for [Git](../../crates/garcon-runtime/src/git/runtime_tests.rs) and [GitHub](../../crates/garcon-runtime/src/gh/tests.rs). Validate every operation DTO, error domain, optional field, and concrete result; exercise Local through the same service boundary. |
-| Executor transport | [Git and GitHub RPC contracts](../../crates/garcon-server/tests/remote_client/git_contract.rs): capability checks, captured session, malformed/oversized requests and results, scoped documents, cancellation, resource bounds, and mutation uncertainty. |
+| Executor transport | [Git and GitHub RPC contracts](../../crates/garcon-composition-tests/tests/remote_client/git_contract.rs): capability checks, captured session, malformed/oversized requests and results, scoped documents, cancellation, resource bounds, and mutation uncertainty. |
 | Real-process integration | Add `integration-tests/tests/server/executor-git.test.ts` and `executor-gh.test.ts`, using public worker fixtures and isolated roots. Reuse [worktree](../../integration-tests/tests/server/git-worktrees.test.ts), [comparison](../../integration-tests/tests/server/git-comparison.test.ts), and [refs](../../integration-tests/tests/server/git-refs.test.ts) scenarios against Local and workers. |
 | Frontend state | Extend target-session, workbench/history chat-switch, commit-controller, review, mutation, PR-store, gh-capability, New Chat, and sidebar tests. Use held promises for same-path executor switches and stale mutation/generation publication, not timing sleeps. |
 | Browser | Extend [multi-repository switching](../../integration-tests/tests/e2e/git-multi-repo-chat-switch.test.ts), [Git surfaces](../../integration-tests/tests/e2e/git-view-surfaces.test.ts), [comparison](../../integration-tests/tests/e2e/git-comparison.test.ts), and [comment draft](../../integration-tests/tests/e2e/git-changes-comment-draft.test.ts) coverage with a remote worker. Add focused executor Git acceptance for executor labels, worktree selection, remote file links, and offline recovery. |
@@ -364,7 +364,7 @@ Required scenarios:
 
 Use disposable repositories and bare local remotes for real Git mutation tests. Use deterministic hooks/fake runners or held transport delivery to place failures after side effects; do not depend on live network timing. Keep fixtures synthetic and tests resource-bounded. No paid model calls, external push, live GitHub account, or new provider SACS tier is needed for this boundary.
 
-For implementation changes, run `bun run check`, `bun run test`, and the focused integration/browser suites above. From the repository root, run a timed fresh `cargo run --release -p garcon-server -- --port 0` startup check. Use the configured integration runners and isolated servers; do not disrupt a user's running controller.
+For implementation changes, run `bun run check`, `bun run test`, and the focused integration/browser suites above. From the repository root, run `cargo build --release -p garcon-controller -p garcon-executor` and a timed fresh `target/release/garcon-controller --port 0` startup check. Use the configured integration runners and isolated servers; do not disrupt a user's running controller.
 
 ## Deferred Work
 

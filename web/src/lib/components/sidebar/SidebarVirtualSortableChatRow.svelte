@@ -192,7 +192,7 @@
 					depth={row.depth}
 					delegationDepth={row.tree?.delegationDepth ?? 0}
 					branch={row.branch}
-					onToggleDelegatedChats={row.branch && onToggleBranch
+					onToggleDelegatedChats={row.branch?.collapsible && onToggleBranch
 						? () => onToggleBranch?.(row.branch!.collapseKey)
 						: undefined}
 					contextOnly={row.contextOnly}

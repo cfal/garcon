@@ -1,4 +1,6 @@
-//! Ports `legacy/server/remote/transport/rpc-journal.ts`.
+//! The RPC reply journal, which tracks received call sequence numbers and
+//! retains replies to journaled calls across session replacement until a
+//! reconciled session acknowledges them.
 
 use std::cell::RefCell;
 use std::collections::HashSet;

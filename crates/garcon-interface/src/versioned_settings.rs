@@ -1,4 +1,5 @@
-//! Ports `legacy/server-agents/common/src/settings/versioned-settings.ts`.
+//! An `AgentSettings` implementation over a versioned envelope: defaults,
+//! descriptor validation, and value migration between schema versions.
 
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;

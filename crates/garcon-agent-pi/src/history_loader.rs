@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/agents/pi/history-loader.ts` (TypeScript reference).
+//! Loads Pi session history as chat messages.
 
 use futures::TryStreamExt;
 use garcon_agents_common::shared::history_loader_utils::{

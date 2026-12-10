@@ -4,8 +4,9 @@
 use std::{
     cell::Cell,
     cell::RefCell,
-    collections::{HashMap, hash_map::Entry},
+    collections::{HashMap, VecDeque, hash_map::Entry},
     error::Error,
+    future::ready,
     rc::{Rc, Weak},
     task::{Context, Poll, Waker},
     time::Duration,
@@ -13,7 +14,7 @@ use std::{
 
 use garcon_base::subscription::Subscription;
 
-use futures::future::pending;
+use futures::future::{LocalBoxFuture, pending};
 use garcon_base::{
     executor_disconnect::{ExecutorSessionLostError, reconnect_timed_out},
     keyed_lock::LockAborted,
@@ -35,7 +36,10 @@ use garcon_interface::{
     },
 };
 use garcon_js::performance_now_ms;
-use garcon_ledger::producer_lease::{ProducerLease, ProducerWrite};
+use garcon_ledger::{
+    producer_lease::{ProducerLease, ProducerWrite, WriterReadiness},
+    store::LedgerPin,
+};
 use tokio::sync::watch;
 
 use crate::{
@@ -45,7 +49,7 @@ use crate::{
 };
 use garcon_remote_client::{
     remote_client::{decode_remote_event, finished_launch},
-    remote_producer_budget::RemoteProducerBudget,
+    remote_producer_budget::{Credit, RemoteProducerBudget},
 };
 
 pub trait TranscriptProducerLease: ProducerLeaseState + AgentProducerSink {
@@ -59,6 +63,12 @@ pub trait TranscriptProducerLease: ProducerLeaseState + AgentProducerSink {
         self.publish(event)?;
         settled(ProducerWrite::Registered);
         Ok(())
+    }
+    fn ready_writer(&self) -> WriterReadiness {
+        WriterReadiness::Ready(None)
+    }
+    fn warm_writer(&self) -> LocalBoxFuture<'static, ExecutorResult<Option<LedgerPin>>> {
+        Box::pin(ready(Ok(None)))
     }
 }
 
@@ -95,6 +105,14 @@ impl TranscriptProducerLease for ProducerLease {
         settled: &mut dyn FnMut(ProducerWrite),
     ) -> ExecutorResult<()> {
         ProducerLease::publish_with_disposition(self, event, settled)
+    }
+
+    fn ready_writer(&self) -> WriterReadiness {
+        ProducerLease::ready_writer(self)
+    }
+
+    fn warm_writer(&self) -> LocalBoxFuture<'static, ExecutorResult<Option<LedgerPin>>> {
+        ProducerLease::warm_writer(self)
     }
 }
 
@@ -203,6 +221,28 @@ struct Route {
     lease: Rc<dyn TranscriptProducerLease>,
     binding: AgentProducerBinding,
     gap_reported: Cell<bool>,
+    /// Events that arrived while the chat's evicted writer reopens off the
+    /// loop, delivered in arrival order once it is pinned.
+    warming: RefCell<Option<VecDeque<Inbound>>>,
+}
+
+enum Inbound {
+    Notification {
+        agent_id: String,
+        event: AgentProducerNotificationEvent,
+    },
+    Offer {
+        agent_id: String,
+        frame: RemoteProducerFrame<'static>,
+        receipt: RemoteProducerReceipt,
+        credit: Credit,
+    },
+    Lost(AgentRunFailureDetail),
+}
+
+enum Intake {
+    Inline(Option<LedgerPin>),
+    Queued,
 }
 
 enum RunProgress {
@@ -378,6 +418,7 @@ impl ProducerBindings {
                 lease: lease.clone(),
                 binding: binding.clone(),
                 gap_reported: Cell::new(false),
+                warming: RefCell::default(),
             }),
         );
         let captured = binding.clone();
@@ -444,11 +485,107 @@ impl ProducerBindings {
         }
     }
 
-    fn on_notification(&self, agent_id: &str, notification: AgentProducerNotification) {
-        if let Some(route) = self.route(&notification.binding)
-            && let Err(error) = self.apply(agent_id, &route, notification.event, &mut |_| {})
-        {
+    fn on_notification(self: &Rc<Self>, agent_id: &str, notification: AgentProducerNotification) {
+        let Some(route) = self.route(&notification.binding) else {
+            return;
+        };
+        match self.intake(&route) {
+            Intake::Inline(_pin) => self.deliver_notification(agent_id, &route, notification.event),
+            Intake::Queued => Self::enqueue(
+                &route,
+                Inbound::Notification {
+                    agent_id: agent_id.into(),
+                    event: notification.event,
+                },
+            ),
+        }
+    }
+
+    fn deliver_notification(
+        &self,
+        agent_id: &str,
+        route: &Route,
+        event: AgentProducerNotificationEvent,
+    ) {
+        if let Err(error) = self.apply(agent_id, route, event, &mut |_| {}) {
             self.events.on_error(error.as_ref());
+        }
+    }
+
+    /// Delivers inline while the writer is pinned or warm. Under ADR-035 an
+    /// evicted writer cannot reopen on the loop, so the route queues until a
+    /// warm pin lands, keeping later events behind earlier ones.
+    fn intake(self: &Rc<Self>, route: &Rc<Route>) -> Intake {
+        if route.warming.borrow().is_some() {
+            return Intake::Queued;
+        }
+        match route.lease.ready_writer() {
+            WriterReadiness::Ready(pin) => Intake::Inline(pin),
+            WriterReadiness::Cold => {
+                route.warming.replace(Some(VecDeque::new()));
+                self.warm(route.clone());
+                Intake::Queued
+            }
+        }
+    }
+
+    fn enqueue(route: &Route, inbound: Inbound) {
+        route
+            .warming
+            .borrow_mut()
+            .get_or_insert_default()
+            .push_back(inbound);
+    }
+
+    fn warm(self: &Rc<Self>, route: Rc<Route>) {
+        let owner = self.clone();
+        let warming = route.lease.warm_writer();
+        let logger = Rc::new(create_logger("producer-bindings"));
+        spawn_contained("execution.producer.warm", logger, async move {
+            let pin = match contain_future("execution.producer.warm.open", warming).await {
+                Ok(pin) => pin,
+                Err(report) => {
+                    log_contained_panic(&report);
+                    Ok(None)
+                }
+            };
+            if let Err(error) = &pin {
+                owner.events.on_error(error.as_ref());
+            }
+            // A failed warm still delivers, so each event meets the fence or
+            // closed sink an inline delivery would.
+            loop {
+                let next = {
+                    let mut warming = route.warming.borrow_mut();
+                    let next = warming.as_mut().and_then(VecDeque::pop_front);
+                    if next.is_none() {
+                        *warming = None;
+                    }
+                    next
+                };
+                let Some(inbound) = next else { break };
+                if let Err(report) = contain_sync("execution.producer.warmed", || {
+                    owner.deliver(&route, inbound);
+                }) {
+                    log_contained_panic(&report);
+                }
+            }
+            drop(pin);
+        });
+    }
+
+    fn deliver(&self, route: &Route, inbound: Inbound) {
+        match inbound {
+            Inbound::Notification { agent_id, event } => {
+                self.deliver_notification(&agent_id, route, event);
+            }
+            Inbound::Offer {
+                agent_id,
+                frame,
+                receipt,
+                credit,
+            } => self.deliver_offer(&agent_id, route, frame, receipt, credit),
+            Inbound::Lost(error) => self.lose(route, &error),
         }
     }
 
@@ -577,55 +714,20 @@ impl RemoteProducerConsumer for BindingConsumer {
         else {
             return Err((RemoteProducerOfferRefusal::Overloaded, receipt));
         };
-        let mut credit = Some(credit);
-        let mut settlement = RemoteProducerSettlement {
-            disposition: RemoteProducerDisposition::Failed,
-            preceding_gap_registered: false,
-            finished_launch: None,
-            failure: None,
-        };
-        let work = contain_sync(
-            "execution.producer.remote.settle",
-            || -> ExecutorResult<()> {
-                use AgentProducerControlEvent::{PublicationFailed, PublicationGap};
-                use AgentProducerNotificationEvent::Control;
-                if frame.missing_before.is_some() {
-                    owner.register_gap(&route)?;
-                    settlement.preceding_gap_registered = true;
-                }
-                let event = decode_remote_event(&frame, &create_logger("producer-bindings"));
-                drop(frame);
-                match event {
-                    Control(PublicationFailed { error }) => {
-                        settlement.failure = Some(error);
-                    }
-                    Control(PublicationGap) => {
-                        owner.register_gap(&route)?;
-                        settlement.disposition = RemoteProducerDisposition::Gap;
-                    }
-                    event => {
-                        route.gap_reported.set(false);
-                        let mut launch = finished_launch(&event);
-                        owner.apply(&self.agent_id, &route, event, &mut |result| {
-                            settlement.finished_launch = launch.take();
-                            settlement.disposition = match result {
-                                ProducerWrite::Registered => RemoteProducerDisposition::Registered,
-                                ProducerWrite::NoOp => RemoteProducerDisposition::NoOp,
-                            };
-                            drop(credit.take());
-                        })?;
-                    }
-                }
-                Ok(())
-            },
-        );
-        drop(credit);
-        // Launch reconciliation must not overtake this frame's inline effects.
-        receipt.settle(settlement);
-        match work {
-            Ok(Err(error)) => owner.events.on_error(error.as_ref()),
-            Err(panic) => log_contained_panic(&panic),
-            Ok(Ok(())) => {}
+        match owner.intake(&route) {
+            Intake::Inline(_pin) => {
+                owner.deliver_offer(&self.agent_id, &route, frame, receipt, credit);
+            }
+            // The receipt stays unsettled, so the worker retains the frame until it commits.
+            Intake::Queued => ProducerBindings::enqueue(
+                &route,
+                Inbound::Offer {
+                    agent_id: self.agent_id.clone(),
+                    frame: frame.into_owned(),
+                    receipt,
+                    credit,
+                },
+            ),
         }
         Ok(())
     }
@@ -643,14 +745,11 @@ impl RemoteProducerConsumer for BindingConsumer {
         if let Some(owner) = self.owner.upgrade()
             && let Some(route) = owner.route(&binding)
         {
-            if let Err(error) = owner
-                .events
-                .on_binding_lost(&route.chat_id, &route.lease, &error)
-            {
-                owner.events.on_error(error.as_ref());
-            }
-            if let Err(error) = route.lease.close() {
-                owner.events.on_error(error.as_ref());
+            // Frames admitted before the loss stay ordered ahead of it.
+            if route.warming.borrow().is_some() {
+                ProducerBindings::enqueue(&route, Inbound::Lost(error));
+            } else {
+                owner.lose(&route, &error);
             }
         }
     }
@@ -663,6 +762,82 @@ impl RemoteProducerConsumer for BindingConsumer {
 }
 
 impl ProducerBindings {
+    fn deliver_offer(
+        &self,
+        agent_id: &str,
+        route: &Route,
+        frame: RemoteProducerFrame<'_>,
+        receipt: RemoteProducerReceipt,
+        credit: Credit,
+    ) {
+        // A queued frame whose lease closed meanwhile was revoked with it.
+        if !receipt.can_settle() {
+            return;
+        }
+        let mut credit = Some(credit);
+        let mut settlement = RemoteProducerSettlement {
+            disposition: RemoteProducerDisposition::Failed,
+            preceding_gap_registered: false,
+            finished_launch: None,
+            failure: None,
+        };
+        let work = contain_sync(
+            "execution.producer.remote.settle",
+            || -> ExecutorResult<()> {
+                use AgentProducerControlEvent::{PublicationFailed, PublicationGap};
+                use AgentProducerNotificationEvent::Control;
+                if frame.missing_before.is_some() {
+                    self.register_gap(route)?;
+                    settlement.preceding_gap_registered = true;
+                }
+                let event = decode_remote_event(&frame, &create_logger("producer-bindings"));
+                drop(frame);
+                match event {
+                    Control(PublicationFailed { error }) => {
+                        settlement.failure = Some(error);
+                    }
+                    Control(PublicationGap) => {
+                        self.register_gap(route)?;
+                        settlement.disposition = RemoteProducerDisposition::Gap;
+                    }
+                    event => {
+                        route.gap_reported.set(false);
+                        let mut launch = finished_launch(&event);
+                        self.apply(agent_id, route, event, &mut |result| {
+                            settlement.finished_launch = launch.take();
+                            settlement.disposition = match result {
+                                ProducerWrite::Registered => RemoteProducerDisposition::Registered,
+                                ProducerWrite::NoOp => RemoteProducerDisposition::NoOp,
+                            };
+                            drop(credit.take());
+                        })?;
+                    }
+                }
+                Ok(())
+            },
+        );
+        drop(credit);
+        // Launch reconciliation must not overtake this frame's inline effects.
+        receipt.settle(settlement);
+        match work {
+            Ok(Err(error)) => self.events.on_error(error.as_ref()),
+            Err(panic) => log_contained_panic(&panic),
+            Ok(Ok(())) => {}
+        }
+    }
+
+    fn lose(&self, route: &Route, error: &AgentRunFailureDetail) {
+        if let Err(error) = self
+            .events
+            .on_binding_lost(&route.chat_id, &route.lease, error)
+        {
+            self.events.on_error(error.as_ref());
+        }
+        if let Err(error) = route.lease.close() {
+            self.events.on_error(error.as_ref());
+        }
+    }
+
     fn register_gap(&self, route: &Route) -> ExecutorResult<()> {
         if !route.gap_reported.get() {
             if !self

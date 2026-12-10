@@ -37,7 +37,7 @@ fn prepare(args: &[String]) -> Result<Option<ServerConfig>, Box<dyn Error>> {
     }
     if args.first().is_some_and(|argument| argument == "executor") {
         return Err(
-            "garcon-controller does not run the executor subcommand; run garcon-server executor or garcon-executor instead"
+            "garcon-controller does not run the executor subcommand; run garcon-executor instead"
                 .into(),
         );
     }

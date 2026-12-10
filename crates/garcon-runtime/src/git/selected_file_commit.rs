@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/selected-file-commit.ts` (TypeScript reference).
+//! Commits a selection of files.
 
 use garcon_base::log::{Logger, create_logger};
 use garcon_interface::resources::ExecutorResult;

@@ -2,8 +2,8 @@ use std::{cell::RefCell, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_base::{
+    detached_failures::DetachedFailures,
     log::{Logger, create_logger},
-    unhandled_rejection_policy::install_unhandled_rejection_policy,
 };
 use garcon_cases::{CaseError, replay, text};
 use garcon_chats::{
@@ -45,9 +45,7 @@ use garcon_interface::{
         ExecutorResult,
     },
     services::{
-        AgentCatalog, AgentCatalogRequest, AgentCatalogSnapshot, AgentLifecycle, AgentMigration,
-        AgentSettings, AgentTranslateLegacyModelRequest, AgentTranslateLegacyNativeSessionRequest,
-        AgentTranslateLegacySettingsRequest,
+        AgentCatalog, AgentCatalogRequest, AgentCatalogSnapshot, AgentLifecycle, AgentSettings,
     },
     transcript::{AgentNativeSessionRef, AgentTranscriptSourceLocation},
     versioned_settings::VersionedSettings,
@@ -243,31 +241,6 @@ impl AgentLifecycle for IdleFacets {
     async fn stop(&self) -> ExecutorResult<()> {
         unused()
     }
-    async fn migrate_owned_storage(&self) -> ExecutorResult<()> {
-        unused()
-    }
-}
-
-#[async_trait(?Send)]
-impl AgentMigration for IdleFacets {
-    async fn translate_legacy_model(
-        &self,
-        _: AgentTranslateLegacyModelRequest,
-    ) -> ExecutorResult<String> {
-        unused()
-    }
-    async fn translate_legacy_native_session(
-        &self,
-        _: AgentTranslateLegacyNativeSessionRequest,
-    ) -> ExecutorResult<Option<AgentNativeSessionRef>> {
-        unused()
-    }
-    async fn translate_legacy_settings(
-        &self,
-        _: AgentTranslateLegacySettingsRequest,
-    ) -> ExecutorResult<Option<AgentSettingsEnvelope>> {
-        unused()
-    }
 }
 
 struct History;
@@ -360,7 +333,6 @@ fn fixture_integration(
         catalog: idle.clone(),
         settings,
         lifecycle: idle.clone(),
-        migration: idle.clone(),
         readiness: None,
         auth: None,
         commands: None,
@@ -528,9 +500,7 @@ async fn describe_source_trace(scenario: &str) -> Value {
             registry: Rc::new(IdleFacets),
             directory: directory.clone(),
             ledger: Rc::new(IdleFacets),
-            unhandled_rejections: Rc::new(install_unhandled_rejection_policy(Rc::new(
-                create_logger("test"),
-            ))),
+            detached_failures: Rc::new(DetachedFailures::new(Rc::new(create_logger("test")))),
         },
         directory,
         ownership_transfer_pending: Rc::new(|_| false),

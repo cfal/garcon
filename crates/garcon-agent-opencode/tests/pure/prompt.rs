@@ -1,4 +1,4 @@
-//! Ports `prompt.test.js`.
+//! Tests for OpenCode prompt requests.
 
 use garcon_agent_opencode::agents::opencode::prompt::{
     GARCON_OPERATION_PART_METADATA_KEY, build_prompt_body, parse_open_code_model,

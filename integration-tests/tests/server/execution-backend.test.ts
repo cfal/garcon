@@ -97,9 +97,9 @@ describe('execution backend fixture', () => {
   }, 120_000);
 });
 
-test('worker-only tests run once on their own remote lane and never on the in-process lane', () => {
+test('worker-only tests run once on their own remote lane and never on the Local lane', () => {
   expect(remoteLaneBackends({})).toEqual([]);
-  expect(remoteLaneBackends({ GARCON_TEST_EXECUTION_BACKEND: 'in-process' })).toEqual([]);
+  expect(remoteLaneBackends({ GARCON_TEST_EXECUTION_BACKEND: 'local' })).toEqual([]);
   expect(remoteLaneBackends({ GARCON_TEST_EXECUTION_BACKEND: 'remote-controller-dials' })).toEqual(['remote-controller-dials']);
   expect(remoteLaneBackends({ GARCON_TEST_EXECUTION_BACKEND: 'remote-executor-dials' })).toEqual(['remote-executor-dials']);
 });

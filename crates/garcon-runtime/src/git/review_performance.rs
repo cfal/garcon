@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/review-performance.ts` (TypeScript reference).
+//! Measures the phases of a Git review.
 
 use std::cell::RefCell;
 use std::future::Future;

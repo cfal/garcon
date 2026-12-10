@@ -99,6 +99,7 @@ describe('LocalSettingsStore', () => {
 		store.setSidebarDisplay({
 			...draft,
 			sidebarSeparateArchivedBranches: true,
+			sidebarHideIdleDelegatedChats: false,
 			sidebarGroupingFields: [
 				{ field: 'status', enabled: false },
 				{ field: 'project', enabled: true },
@@ -113,6 +114,7 @@ describe('LocalSettingsStore', () => {
 			sidebarSortMode: 'manual',
 			sidebarNestDelegatedChats: false,
 			sidebarSeparateArchivedBranches: true,
+			sidebarHideIdleDelegatedChats: false,
 			chatListDock: 'right',
 			sidebarInactivityDuration: '1-week',
 			sidebarGroupNestedProjectPaths: true,
@@ -142,6 +144,24 @@ describe('LocalSettingsStore', () => {
 			store.destroy();
 		},
 	);
+
+	it.each([
+		[undefined, true],
+		[null, true],
+		['false', true],
+		[0, true],
+		[{}, true],
+		[false, false],
+	])('restores idle delegate hiding from %j as %s', (value, expected) => {
+		localStorage.setItem(
+			LOCAL_STORAGE_KEYS.localSettings,
+			JSON.stringify({ sidebarHideIdleDelegatedChats: value }),
+		);
+		const store = createLocalSettingsStore();
+		expect(store.sidebarHideIdleDelegatedChats).toBe(expected);
+		expect(DEFAULT_SIDEBAR_DISPLAY_OPTIONS.hideIdleDelegatedChats).toBe(true);
+		store.destroy();
+	});
 
 	it.each([false, true])('persists archive separation independently of nesting (%s)', (enabled) => {
 		const store = createLocalSettingsStore();

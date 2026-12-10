@@ -1,4 +1,4 @@
-//! Ports `server-agents/factory/src/agents/factory/factory-env.ts` (TypeScript reference).
+//! Builds the Factory CLI environment.
 
 use indexmap::IndexMap;
 

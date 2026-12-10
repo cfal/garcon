@@ -1,4 +1,4 @@
-//! Ports contract/model-routing.ts.
+//! Endpoint model option values, shared with `contract/model-routing.ts`.
 
 const ENDPOINT_MODEL_VALUE_SEPARATOR: char = ':';
 

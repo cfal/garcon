@@ -1,4 +1,5 @@
-//! Ports `server-agents/opencode/src/agents/opencode/permissions.ts` (TypeScript reference).
+//! OpenCode permission rules, modes, and decisions, and the controller that
+//! answers permission requests.
 
 use std::{
     cell::{Cell, RefCell},

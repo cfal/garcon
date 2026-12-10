@@ -1,5 +1,5 @@
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     rc::{Rc, Weak},
     time::Duration,
 };
@@ -40,7 +40,8 @@ use crate::{
 };
 
 use super::{
-    ExecutorManager, ManagedRemote, RemoteExecutorConnection, load_integrations, same_connector,
+    ExecutorManager, Integrations, ManagedRemote, RemoteExecutorConnection, describe_runtime,
+    same_connector,
 };
 
 const LINK_FAILURE_NOTICE_INTERVAL: Duration = Duration::from_secs(1);
@@ -118,7 +119,7 @@ impl ExecutorManager {
             self.remotes.borrow_mut().insert(id.clone(), entry.clone());
             if !self.config.is_durable(&id) {
                 record_error(
-                    &entry,
+                    &entry.error,
                     "Executor configuration durability is unknown. Restart the controller.",
                 );
             }
@@ -155,7 +156,7 @@ impl ExecutorManager {
                 let captured = captured.clone();
                 Rc::new(move |message| {
                     if let Some((manager, entry)) = captured.current()
-                        && record_error(&entry, message)
+                        && record_error(&entry.error, message)
                     {
                         manager.changed();
                     }
@@ -204,16 +205,8 @@ impl ExecutorManager {
         let Some(executor) = executor else {
             return;
         };
-        let result: ExecutionOperationResult<_> = async {
-            let info = executor.get_info(None).await?;
-            let installed = entry.integrations.borrow().clone();
-            let integrations = match installed {
-                Some(integrations) => integrations,
-                None => load_integrations(executor.as_ref(), &info).await?,
-            };
-            Ok((info, integrations))
-        }
-        .await;
+        let installed = entry.integrations.borrow().clone();
+        let result = describe_runtime(executor.as_ref(), installed).await;
         if !self.current(&entry)
             || !entry
                 .preparation
@@ -236,7 +229,7 @@ impl ExecutorManager {
             }
             Ok(_) => {}
             Err(_) => {
-                if record_error(&entry, "Executor inventory could not be initialized") {
+                if record_error(&entry.error, "Executor inventory could not be initialized") {
                     self.changed();
                 }
                 let transport = entry.link.borrow().as_ref().and_then(|link| link.current());
@@ -266,7 +259,7 @@ fn observe_link(link: &WebSocketLink, captured: &RemoteEntry) -> [Subscription; 
                 }
                 None => message,
             };
-            if record_error(&entry, message) {
+            if record_error(&entry.error, message) {
                 notify();
             }
         })
@@ -324,16 +317,15 @@ fn observe_link(link: &WebSocketLink, captured: &RemoteEntry) -> [Subscription; 
     [error, closure]
 }
 
-fn record_error(entry: &ManagedRemote, message: &str) -> bool {
-    if entry
-        .error
+pub(super) fn record_error(slot: &RefCell<Option<ExecutorError>>, message: &str) -> bool {
+    if slot
         .borrow()
         .as_ref()
         .is_some_and(|error| error.message == message)
     {
         return false;
     }
-    entry.error.replace(Some(ExecutorError {
+    slot.replace(Some(ExecutorError {
         code: ErrorCode::EXECUTOR_UNAVAILABLE.as_str().into(),
         message: message.into(),
     }));
@@ -397,29 +389,38 @@ fn bind_reverse_requests(rpc: &Rc<ExecutorRpc>, captured: &RemoteEntry) {
                 {
                     return Err(credential_denied());
                 }
-                let integration = entry
-                    .integrations
-                    .borrow()
-                    .as_ref()
-                    .and_then(|integrations| integrations.get(&call.integration_id).cloned())
-                    .ok_or_else(credential_denied)?;
-                #[derive(Deserialize)]
-                struct CredentialRequest {
-                    reference: AgentCredentialReference,
-                }
-                let CredentialRequest { reference } =
-                    decode(Some(&call.request)).map_err(SessionError::from)?;
-                let resolved = (manager.resolve_credential)(
-                    entry.id.clone(),
-                    integration.descriptor.supported_endpoint_protocols.clone(),
-                    AgentResolveCredentialRequest { reference, signal },
-                )
-                .await
-                .map_err(SessionError::from)?;
-                encode(resolved).map(Some).map_err(SessionError::from)
+                let integrations = entry.integrations.borrow().clone();
+                resolve_credential_call(&manager, &entry.id, integrations, &call, signal).await
             })
         },
     ));
+}
+
+/// Resolves a credential for an integration installed on the calling executor.
+pub(super) async fn resolve_credential_call(
+    manager: &ExecutorManager,
+    executor_id: &str,
+    integrations: Option<Integrations>,
+    call: &ExecutorRpcRequest,
+    signal: CancellationToken,
+) -> RpcResult {
+    let integration = integrations
+        .and_then(|integrations| integrations.get(&call.integration_id).cloned())
+        .ok_or_else(credential_denied)?;
+    #[derive(Deserialize)]
+    struct CredentialRequest {
+        reference: AgentCredentialReference,
+    }
+    let CredentialRequest { reference } =
+        decode(Some(&call.request)).map_err(SessionError::from)?;
+    let resolved = (manager.resolve_credential)(
+        executor_id.to_owned(),
+        integration.descriptor.supported_endpoint_protocols.clone(),
+        AgentResolveCredentialRequest { reference, signal },
+    )
+    .await
+    .map_err(SessionError::from)?;
+    encode(resolved).map(Some).map_err(SessionError::from)
 }
 
 async fn dispatch_cli(
@@ -524,24 +525,28 @@ fn assert_cli_current(
         || lease.is_cancelled()
         || !Rc::ptr_eq(&entry.cli_lease.borrow(), lease)
     {
-        return Err(DomainError::new(
-            ErrorCode::CLI_ACCESS_DENIED,
-            "Workspace CLI access is not enabled for this executor",
-            403,
-            false,
-        ));
+        return Err(cli_access_denied());
     }
     Ok(())
 }
 
-fn credential_denied() -> SessionError {
+pub(super) fn cli_access_denied() -> DomainError {
+    DomainError::new(
+        ErrorCode::CLI_ACCESS_DENIED,
+        "Workspace CLI access is not enabled for this executor",
+        403,
+        false,
+    )
+}
+
+pub(super) fn credential_denied() -> SessionError {
     Rc::new(AgentCallError::new(
         AgentDeliveryOutcome::Rejected,
         "Operation is not permitted on the controller",
     ))
 }
 
-fn shared_domain(error: DomainError) -> SessionError {
+pub(super) fn shared_domain(error: DomainError) -> SessionError {
     Rc::new(error)
 }
 

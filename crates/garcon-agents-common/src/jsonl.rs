@@ -1,5 +1,4 @@
-//! Ports `server-agents/common/src/lib/jsonl.ts` (TypeScript reference). The directory is not a
-//! module of this crate, because `lib` names the crate root.
+//! Parses the first JSON value of a JSONL line.
 
 use garcon_base::errors::NamedError;
 use garcon_js::json::Opaque;

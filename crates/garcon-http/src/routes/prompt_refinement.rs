@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/routes/prompt-refinement.ts`.
+//! The prompt refinement route.
 
 use std::rc::Rc;
 
@@ -45,11 +45,11 @@ pub fn create_prompt_refinement_routes(
             if let Err(error) = limiter.check(request.headers(), context.peer_ip()) {
                 return Ok(json_error(
                     error.to_string(),
-                    429.0,
+                    StatusCode::TOO_MANY_REQUESTS,
                     Some("RATE_LIMITED"),
                     Some(true),
                     None,
-                )?
+                )
                 .map(Some));
             }
             let signal = AbortSignal::from_token(request.body().cancellation().clone());

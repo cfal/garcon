@@ -1,4 +1,4 @@
-//! Ports `server-agents/cursor/src/index.ts` (TypeScript reference).
+//! The Cursor agent integration.
 
 use std::rc::Rc;
 
@@ -16,7 +16,6 @@ use garcon_agents_common::{
     },
     lifecycle::integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
     logging::scoped_agent_logger::create_scoped_agent_logger,
-    migration::version_1_record_migration::Version1RecordMigration,
     native_session::{
         evidence_source::{
             AgentNativeEvidenceRequest, AgentNativeEvidenceSnapshot, AgentNativeEvidenceSource,
@@ -192,7 +191,6 @@ impl CursorAgentIntegration {
                     Ok(())
                 })
             })),
-            migrate_owned_storage: None,
         });
         AgentIntegration {
             descriptor: cursor_descriptor(),
@@ -202,13 +200,8 @@ impl CursorAgentIntegration {
             producers: producer.clone(),
             permissions: producer,
             catalog: Rc::new(catalog),
-            settings: settings.clone(),
+            settings,
             lifecycle: Rc::new(lifecycle),
-            migration: Rc::new(Version1RecordMigration {
-                settings,
-                native_sessions: Some(PathNativeSessionCodec::new(CURSOR_AGENT_ID)),
-                translate_model: None,
-            }),
             readiness: None,
             auth: Some(Rc::new(Auth(config.clone()))),
             commands: None,

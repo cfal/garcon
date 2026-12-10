@@ -1,9 +1,8 @@
-//! Ports `server-agents/common/src/acp/transport.ts` (TypeScript reference).
+//! The JSON-RPC transport to an ACP agent's child process.
 //!
-//! The child process sits behind [`AcpProcess`], which reports a write to the
-//! child's stdin as Bun's `FileSink` does: the bytes it took at once, or a
-//! promise for the rest. The transport keeps the original's order of sends,
-//! replies, output held during a confirmed send, and exit.
+//! The child process sits behind [`AcpProcess`], whose stdin reports a write as
+//! the bytes it took at once, or a future for the rest. The transport preserves
+//! the order of sends, replies, output held during a confirmed send, and exit.
 
 mod pipe;
 
@@ -40,6 +39,7 @@ use super::protocol::{AcpJsonRpcId, AcpJsonRpcMessage};
 use super::shutdown::{AcpChild, AcpShutdown};
 use super::timers::delay;
 use crate::lifecycle::process_exit_fence::TerminatingProcess;
+use crate::lifecycle::process_group::ProcessGroupChild;
 use crate::lifecycle::stdout_frame::{StdoutFrameTooLarge, append_stdout_frame};
 
 const DEFAULT_REQUEST_TIMEOUT_MS: f64 = 120_000.0;
@@ -167,7 +167,7 @@ impl AcpCommand {
         if let Some(shutdown) = shutdown {
             shutdown.assert_open()?;
         }
-        let spawned = command.spawn().map_err(spawn_error)?;
+        let spawned = ProcessGroupChild::spawn(command).map_err(spawn_error)?;
         let process = TransportProcess::new(pipe::from_child(spawned));
         let child = shutdown.map(|scope| scope.register(process.clone()));
         Ok(Self { process, child })

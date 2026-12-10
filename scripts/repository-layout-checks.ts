@@ -63,6 +63,26 @@ export function markdownLinkProblems(root: string, file: string, source: string)
   return problems;
 }
 
+// The combined garcon-server binary is retired: garcon-controller runs Local as its
+// managed garcon-executor worker (ADR-037). x-garcon-server-instance is a wire header.
+const retiredBinary = /\bgarcon[-_]server\b(?!-instance)/;
+
+/** Dated records that may name the retired binary, and the scan's own planted cases. */
+export const retiredBinaryRecords: ReadonlySet<string> = new Set([
+  'docs/rust/BENCHMARKS.md',
+  'docs/rust/DECISIONS.md',
+  'docs/rust/GLOSSARY.md',
+  'docs/rust/LOCAL-EXECUTOR-DECOUPLING.md',
+  'scripts/__tests__/repository-layout.test.ts',
+  'scripts/repository-layout-checks.ts',
+]);
+
+/** Lines that name the retired combined binary outside its dated records. */
+export function retiredBinaryLines(file: string, source: string): number[] {
+  if (retiredBinaryRecords.has(file) || /^docs\/rust\/research\//.test(file)) return [];
+  return source.split('\n').flatMap((line, index) => retiredBinary.test(line) ? [index + 1] : []);
+}
+
 // Historical references are not instructions to run against the checkout.
 const historical = new Map<string, ReadonlySet<string>>([
   ['docs/transcript-ledger-v5-cts.md', new Set([

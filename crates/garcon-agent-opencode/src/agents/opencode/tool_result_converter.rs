@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/tool-result-converter.ts` (TypeScript reference).
+//! Normalizes OpenCode tool results.
 
 use std::borrow::Cow;
 

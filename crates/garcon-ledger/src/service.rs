@@ -34,6 +34,7 @@ pub use permissions::{
     PermissionActionability, PermissionActionabilityChange, PermissionResolutionClaim,
     RetiredPermissionControl,
 };
+pub(crate) use producer::LeaseWriter;
 use producer::ProducerState;
 pub use producer::{
     GarconCommandSink, LedgerSyncListener, RunAbandonedListener, SessionCommitListener,

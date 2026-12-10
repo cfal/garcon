@@ -23,7 +23,6 @@ use crate::{
         AgentIntegrationConformanceOptions, run_agent_integration_conformance,
         validate_agent_integration,
     },
-    transcript::AgentNativeSessionRef,
 };
 use async_trait::async_trait;
 use futures::{channel::oneshot, executor::block_on, poll};
@@ -234,31 +233,6 @@ impl AgentLifecycle for TestAgent {
         self.calls.borrow_mut().push("stop");
         Ok(())
     }
-    async fn migrate_owned_storage(&self) -> ExecutorResult<()> {
-        Ok(())
-    }
-}
-
-#[async_trait(?Send)]
-impl AgentMigration for TestAgent {
-    async fn translate_legacy_model(
-        &self,
-        request: AgentTranslateLegacyModelRequest,
-    ) -> ExecutorResult<String> {
-        Ok(request.model)
-    }
-    async fn translate_legacy_native_session(
-        &self,
-        _request: AgentTranslateLegacyNativeSessionRequest,
-    ) -> ExecutorResult<Option<AgentNativeSessionRef>> {
-        Ok(None)
-    }
-    async fn translate_legacy_settings(
-        &self,
-        _request: AgentTranslateLegacySettingsRequest,
-    ) -> ExecutorResult<Option<AgentSettingsEnvelope>> {
-        Ok(None)
-    }
 }
 
 #[async_trait(?Send)]
@@ -313,7 +287,6 @@ fn fixture(
         catalog: agent.clone(),
         settings: agent.clone(),
         lifecycle: agent.clone(),
-        migration: agent.clone(),
         auth: None,
         commands: None,
         compaction: None,

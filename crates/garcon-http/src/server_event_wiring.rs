@@ -1,4 +1,4 @@
-//! Transcript publication and ordered browser events from `server-event-wiring.ts`.
+//! Transcript publication and ordered browser events.
 
 mod lifecycle;
 mod task_queue;
@@ -214,10 +214,9 @@ impl ServerEventWiring {
     }
 
     pub fn capture_commit_fanout(&self, chat_id: &str) -> LocalBoxFuture<'static, ()> {
-        // In Bun, ledger/service.ts queues the commit microtask before
-        // accepted-input-handler.ts #prepareDirect awaits admitInput and
-        // markScheduled. The fanout scheduled by server-event-wiring.ts then
-        // updates metadata before the command projects the accepted chat.
+        // The ledger queues the commit fanout before direct input preparation
+        // awaits admission and scheduling, so the fanout updates metadata before
+        // the command projects the accepted chat.
         let queue = self.queue.clone();
         let chat = chat_id.to_owned();
         let captured = self

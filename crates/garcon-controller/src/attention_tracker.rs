@@ -1,4 +1,5 @@
-//! Ports `legacy/server/controller/notifications/attention-tracker.ts`.
+//! Tracks which chats need the user's attention and notifies Telegram about
+//! them.
 
 use crate::telegram::TelegramNotifier;
 use garcon_base::{

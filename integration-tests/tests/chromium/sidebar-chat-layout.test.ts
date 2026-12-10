@@ -19,6 +19,7 @@ async function openSidebar(page: Page): Promise<void> {
   await browserExpect(controls).toBeVisible();
 }
 
+// Callers opt out of idle delegate hiding so the preview lists all four sample chats.
 async function chooseMenuOption(page: Page, name: string): Promise<void> {
   await page.getByRole('button', { name: 'More actions', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Sidebar display', exact: true }).click();
@@ -158,7 +159,7 @@ test('inherited groups omit headers while differing groups retain full internal 
     });
     await page.addInitScript(seedLocalSettings, {
       sidebarSortMode: 'manual', sidebarNestDelegatedChats: true,
-      collapseDelegatedChatsByDefault: false,
+      collapseDelegatedChatsByDefault: false, sidebarHideIdleDelegatedChats: false,
       sidebarGroupingFields: ['executor', 'project', 'activity', 'status'].map(field => ({ field, enabled: true })),
     });
     for (const mixed of [false, true]) {
@@ -206,6 +207,7 @@ test('archive separation preserves archived subtrees through dialog apply and re
     await page.addInitScript(seedLocalSettings, {
       sidebarNestDelegatedChats: true,
       collapseDelegatedChatsByDefault: false,
+      sidebarHideIdleDelegatedChats: false,
       sidebarGroupingFields: [],
       sidebarSortMode: 'manual',
     });
@@ -259,6 +261,7 @@ test('multi-line delegation arrows align with titles while single-line keeps tre
     await page.addInitScript(seedLocalSettings, {
       sidebarNestDelegatedChats: true,
       collapseDelegatedChatsByDefault: false,
+      sidebarHideIdleDelegatedChats: false,
       sidebarGroupingFields: [],
       chatListFontSize: '16',
     });
@@ -307,7 +310,7 @@ test('multi-line delegation arrows align with titles while single-line keeps tre
   });
 }, 120_000);
 
-for (const executionBackend of ['in-process', 'remote-controller-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials'] as const) {
   test(`sidebar layouts extend the single-line header (${executionBackend})`, async () => {
     await withChromiumFixture(`sidebar-chat-layout-${executionBackend}`, async ({ page, integration, assertNoBrowserErrors }, phase) => {
       const chatIds: string[] = [];
@@ -321,6 +324,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials'] as cons
         await integration.client.updateSessionName(chatId, title);
         chatIds.push(chatId);
       }
+      await page.addInitScript(seedLocalSettings, { sidebarHideIdleDelegatedChats: false });
       await page.goto(`${integration.garcon.baseUrl}/chat/${chatIds[0]}`);
       await openSidebar(page);
       const row = page.locator(`[data-sidebar-virtual-row="${chatIds[0]}"]`);
@@ -345,7 +349,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials'] as cons
             const header = row.locator('[data-slot="chat-summary-header"]');
             await browserExpect(header.locator('[data-slot="sidebar-chat-timestamp-badge"]')).toHaveCount(1);
             // Project grouping places remote chats beneath an executor header, which replaces the pill.
-            const pillCount = executionBackend !== 'in-process' && layout !== 'single-line' && width === 1440 ? 1 : 0;
+            const pillCount = executionBackend !== 'local' && layout !== 'single-line' && width === 1440 ? 1 : 0;
             await browserExpect(row.locator('[data-slot="chat-executor-pill"]')).toHaveCount(pillCount);
             if (pillCount) {
               await browserExpect(row.locator('[data-slot="chat-executor-pill"]')).toHaveText('Integration worker');

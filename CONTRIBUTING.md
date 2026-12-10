@@ -9,7 +9,7 @@ Thanks for contributing to Garcon.
 - Run local validation:
   - `bun run check`
   - `bun run test`
-  - `cargo run --release -p garcon-server -- --port 0` (with a timeout)
+  - `cargo build --release -p garcon-controller -p garcon-executor`, then `target/release/garcon-controller --port 0` (with a timeout)
 
 ## Pull request guidelines
 
@@ -24,7 +24,8 @@ Thanks for contributing to Garcon.
 bun run setup
 bun run setup:integration
 bun run build
-cargo run --release -p garcon-server
+cargo build --release -p garcon-controller -p garcon-executor
+target/release/garcon-controller
 ```
 
 Bun installs dependencies, builds the web app, and runs the TypeScript tests and tooling. Server, provider, and CLI changes belong in `crates/`.

@@ -3,7 +3,7 @@ use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_contract::{agent_integration::AgentSettingsEnvelope, chat_modes::PermissionMode};
 use garcon_interface::{
     integration::AgentIntegrationClass,
-    services::{AgentCatalogRequest, AgentLegacyModelScope, AgentTranslateLegacyModelRequest},
+    services::AgentCatalogRequest,
     testing::{AgentIntegrationConformanceOptions, run_agent_integration_conformance},
 };
 use serde_json::json;
@@ -101,19 +101,6 @@ async fn exposes_current_amp_modes_without_a_duplicate_mode_setting() {
                 serde_json::to_value(&integration.attachments.unwrap().file_mime_types).unwrap(),
                 json!(["image/jpeg", "image/png", "image/gif", "image/webp"]),
             );
-            let model = integration
-                .migration
-                .translate_legacy_model(AgentTranslateLegacyModelRequest {
-                    scope: AgentLegacyModelScope::Chat {
-                        record_id: "chat-1".into(),
-                        selected_agent_id: "amp".into(),
-                    },
-                    model: "deep".into(),
-                    signal: Default::default(),
-                })
-                .await
-                .unwrap();
-            assert_eq!(model, "medium");
         })
         .await;
 }

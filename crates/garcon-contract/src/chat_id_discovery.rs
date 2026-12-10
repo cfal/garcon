@@ -1,4 +1,5 @@
-//! Ports `contract/chat-id-discovery.ts`.
+//! Chat ID discovery disclosures and notices, shared with
+//! `contract/chat-id-discovery.ts`.
 
 use garcon_js::trim;
 

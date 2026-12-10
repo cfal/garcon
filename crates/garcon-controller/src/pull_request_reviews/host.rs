@@ -1,5 +1,5 @@
 //! The workspace's repository host: the agent registry checks and the provider
-//! reference retention that `service.ts` asks of its deps.
+//! reference retention that the review service asks of its dependencies.
 
 use garcon_base::reference_retention::ReferenceLease;
 use std::rc::Rc;

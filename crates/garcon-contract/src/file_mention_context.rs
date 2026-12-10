@@ -1,4 +1,5 @@
-//! Ports `contract/file-mention-context.ts`.
+//! Resolved file mention context in messages, shared with
+//! `contract/file-mention-context.ts`.
 
 use garcon_js::utf16;
 

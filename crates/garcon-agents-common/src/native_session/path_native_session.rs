@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/native-session/path-native-session.ts` (TypeScript reference).
+//! Encodes and decodes native sessions identified by a path.
 
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::transcript::AgentNativeSessionRef;

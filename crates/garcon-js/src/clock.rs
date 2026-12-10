@@ -107,6 +107,103 @@ pub fn to_iso_string(epoch_ms: i64) -> Result<String, InvalidTimeValue> {
     Ok(text)
 }
 
+/// Reads a machine-written timestamp into milliseconds since the Unix epoch:
+/// RFC 3339's `YYYY-MM-DDTHH:mm:ss[.fraction](Z|±HH:mm)`, with uppercase
+/// designators, and the signed six-digit years `to_iso_string` writes outside
+/// 0000 to 9999. The fraction is truncated to milliseconds. Unlike
+/// `date_parse`, it reads no other format, never applies the process time
+/// zone, and refuses a day its month does not have.
+pub fn parse_iso_timestamp(text: &str) -> Option<i64> {
+    let bytes = text.as_bytes();
+    let (year, rest) = match bytes {
+        [sign @ (b'+' | b'-'), rest @ ..] => {
+            let year = decimal(rest.get(..6)?)?;
+            if *sign == b'-' && year == 0 {
+                return None;
+            }
+            (if *sign == b'-' { -year } else { year }, &rest[6..])
+        }
+        _ => (decimal(bytes.get(..4)?)?, &bytes[4..]),
+    };
+    let (date_time, rest) = (rest.get(..15)?, &rest[15..]);
+    if !matches!(
+        date_time,
+        [b'-', _, _, b'-', _, _, b'T', _, _, b':', _, _, b':', _, _]
+    ) {
+        return None;
+    }
+    let field = |at: usize| decimal(&date_time[at..at + 2]);
+    let (month, day) = (field(1)?, field(4)?);
+    let (hour, minute, second) = (field(7)?, field(10)?, field(13)?);
+    if !(1..=12).contains(&month)
+        || !(1..=days_in_month(year, month)).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return None;
+    }
+    let (millisecond, zone) = match rest {
+        [b'.', fraction @ ..] => {
+            let digits = fraction.iter().take_while(|b| b.is_ascii_digit()).count();
+            if digits == 0 {
+                return None;
+            }
+            let millisecond = fraction[..digits]
+                .iter()
+                .chain(b"00")
+                .take(3)
+                .fold(0, |value, digit| value * 10 + i64::from(digit - b'0'));
+            (millisecond, &fraction[digits..])
+        }
+        _ => (0, rest),
+    };
+    let offset_minutes = match zone {
+        [b'Z'] => 0,
+        [sign @ (b'+' | b'-'), h1, h2, b':', m1, m2] => {
+            let (hours, minutes) = (decimal(&[*h1, *h2])?, decimal(&[*m1, *m2])?);
+            if hours > 23 || minutes > 59 {
+                return None;
+            }
+            let offset = hours * 60 + minutes;
+            if *sign == b'-' { -offset } else { offset }
+        }
+        _ => return None,
+    };
+    let epoch_ms = days_from_civil(year, month, day) * 86_400_000
+        + ((hour * 60 + minute - offset_minutes) * 60 + second) * 1_000
+        + millisecond;
+    (epoch_ms.unsigned_abs() <= 8_640_000_000_000_000).then_some(epoch_ms)
+}
+
+fn decimal(digits: &[u8]) -> Option<i64> {
+    digits.iter().try_fold(0, |value, &digit| {
+        digit
+            .is_ascii_digit()
+            .then(|| value * 10 + i64::from(digit - b'0'))
+    })
+}
+
+fn days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// Counts the days from the Unix epoch to a proleptic Gregorian date.
+pub(crate) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    // Howard Hinnant's `days_from_civil`.
+    let year = year - i64::from(month <= 2);
+    let era = year.div_euclid(400);
+    let year_of_era = year.rem_euclid(400);
+    let month_index = if month > 2 { month - 3 } else { month + 9 };
+    let day_of_year = (153 * month_index + 2) / 5 + day - 1;
+    era * 146_097 + year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year - 719_468
+}
+
 /// Splits a day count since the Unix epoch into a proleptic Gregorian date.
 pub(crate) fn civil_from_days(days: i64) -> (i64, u32, u32) {
     // Howard Hinnant's `civil_from_days`.
@@ -187,6 +284,98 @@ mod tests {
         assert_eq!(to_iso_string(8_640_000_000_000_001), Err(InvalidTimeValue));
         assert_eq!(to_iso_string(-8_640_000_000_000_001), Err(InvalidTimeValue));
         assert_eq!(InvalidTimeValue.to_string(), "Invalid Date");
+    }
+
+    #[test]
+    fn reads_back_every_timestamp_to_iso_string_writes() {
+        for epoch_ms in [
+            0,
+            1_000_000_000_123,
+            -1,
+            8_640_000_000_000_000,
+            -8_640_000_000_000_000,
+            951_782_400_000,
+            1_709_164_800_000,
+            253_402_300_799_999,
+            253_402_300_800_000,
+            -62_167_219_200_000,
+            -62_167_219_200_001,
+        ] {
+            let text = to_iso_string(epoch_ms).unwrap();
+            assert_eq!(parse_iso_timestamp(&text), Some(epoch_ms), "{text}");
+        }
+    }
+
+    #[test]
+    fn reads_rfc_3339_offsets_and_fractions_as_date_parse_does() {
+        for text in [
+            "2026-01-02T03:04:05Z",
+            "2026-01-02T03:04:05.1Z",
+            "2026-01-02T03:04:05.12Z",
+            "2026-01-02T03:04:05.123456789Z",
+            "2026-01-02T03:04:05.999+05:30",
+            "2026-01-02T03:04:05-08:00",
+            "2026-01-02T03:04:05.000-00:00",
+            "2026-01-02T00:00:00.000+23:59",
+            "2024-02-29T23:59:59.999Z",
+            "2000-02-29T00:00:00.000Z",
+            "0000-01-01T00:00:00.000Z",
+            "+002026-01-02T03:04:05.000Z",
+            "-000001-12-31T23:59:59.999Z",
+        ] {
+            let parsed = parse_iso_timestamp(text);
+            assert!(parsed.is_some(), "{text}");
+            assert_eq!(parsed, crate::date_parse::date_parse(text), "{text}");
+        }
+        assert_eq!(
+            parse_iso_timestamp("2026-01-02T03:04:05.123+01:00"),
+            parse_iso_timestamp("2026-01-02T02:04:05.123Z")
+        );
+    }
+
+    #[test]
+    fn refuses_what_is_not_an_rfc_3339_timestamp() {
+        for text in [
+            "",
+            "2026",
+            "2026-01",
+            "2026-01-02",
+            "2026-01-02T03:04Z",
+            "2026-01-02T03:04:05",
+            "2026-01-02T03:04:05.000",
+            "2026-01-02t03:04:05Z",
+            "2026-01-02T03:04:05z",
+            "2026-01-02 03:04:05Z",
+            "2026-01-02T03:04:05.Z",
+            "2026-01-02T03:04:05+0530",
+            "2026-01-02T03:04:05+05",
+            "2026-01-02T03:04:05+24:00",
+            "2026-01-02T03:04:05+05:60",
+            "2026-01-02T03:04:05ZZ",
+            " 2026-01-02T03:04:05Z",
+            "2026-01-02T03:04:05Z ",
+            "2026-1-02T03:04:05Z",
+            "2026-00-02T03:04:05Z",
+            "2026-13-02T03:04:05Z",
+            "2026-01-00T03:04:05Z",
+            "2026-01-32T03:04:05Z",
+            "2026-02-29T00:00:00.000Z",
+            "1900-02-29T00:00:00.000Z",
+            "2026-04-31T00:00:00.000Z",
+            "2026-01-02T24:00:00.000Z",
+            "2026-01-02T03:60:05Z",
+            "2026-01-02T03:04:60Z",
+            "-000000-01-01T00:00:00.000Z",
+            "+02026-01-02T03:04:05Z",
+            "+275760-09-13T00:00:00.001Z",
+            "-271821-04-19T23:59:59.999Z",
+            "Jan 2, 2026",
+            "2026/01/02",
+            "Fri, 02 Jan 2026 03:04:05 GMT",
+            "２０２６-01-02T03:04:05Z",
+        ] {
+            assert_eq!(parse_iso_timestamp(text), None, "{text:?}");
+        }
     }
 
     #[test]

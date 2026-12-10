@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/interface/src/testing/conformance.ts`.
+//! The conformance kit every agent integration runs against.
 
 use std::collections::HashSet;
 

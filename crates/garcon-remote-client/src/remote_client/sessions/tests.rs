@@ -1,4 +1,4 @@
-//! Covers the instance-pin case in legacy/server/remote/__tests__/reconnect-hold.test.ts.
+//! Tests that a call pinned to another worker instance is not dispatched.
 
 use garcon_interface::execution_runtime::ExecutorServices;
 use garcon_link::{

@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/thinking-variant.ts` (TypeScript reference).
+//! Resolves the OpenCode thinking variant for a turn.
 
 use garcon_contract::chat_modes::ThinkingMode;
 use serde_json::Value;

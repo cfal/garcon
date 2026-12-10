@@ -6,7 +6,7 @@ import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../cont
 import { userContents } from '../../support/chat-assertions.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`scheduled existing-chat copies keep configuration but not history (${executionBackend})`, async () => {
     await withChromiumFixture(`scheduled-existing-chat-${executionBackend}`, async ({ page, integration }, phase) => {
       const { client } = integration;

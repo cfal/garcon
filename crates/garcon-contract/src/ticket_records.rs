@@ -1,4 +1,4 @@
-//! Ports `contract/ticket-records.ts`.
+//! Parsing of ticket records, shared with `contract/ticket-records.ts`.
 
 use serde_json::Value;
 

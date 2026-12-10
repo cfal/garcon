@@ -132,7 +132,7 @@ function expectBoundedRequests(sample: LoadingSample): void {
 }
 
 for (const executionBackend of [
-  'in-process',
+  'local',
   'remote-controller-dials',
   'remote-executor-dials',
 ] as const) {

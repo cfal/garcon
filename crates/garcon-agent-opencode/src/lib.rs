@@ -1,8 +1,7 @@
-//! The OpenCode integration (ADR-027). Ports `server-agents/opencode/src/` (TypeScript reference):
-//! one module per TypeScript file, under `agents::opencode`.
+//! The OpenCode integration (ADR-027). The runtime lives under
+//! `agents::opencode`.
 
 pub mod agents;
-mod config;
 mod errors;
 mod integration;
 mod logging;

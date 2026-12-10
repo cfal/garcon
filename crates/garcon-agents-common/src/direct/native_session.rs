@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/direct/native-session.ts` (TypeScript reference).
+//! Native session access and history import for direct integrations.
 
 use std::error::Error;
 use std::future::Future;

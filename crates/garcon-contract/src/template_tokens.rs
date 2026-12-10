@@ -1,4 +1,4 @@
-//! Ports `contract/template-tokens.ts`.
+//! Template tokens and variables, shared with `contract/template-tokens.ts`.
 
 use std::{collections::HashSet, fmt, sync::LazyLock};
 

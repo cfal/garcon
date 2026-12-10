@@ -1,4 +1,4 @@
-//! Ports `contract/schedule-duration.ts`.
+//! Schedule durations, shared with `contract/schedule-duration.ts`.
 
 use std::sync::LazyLock;
 

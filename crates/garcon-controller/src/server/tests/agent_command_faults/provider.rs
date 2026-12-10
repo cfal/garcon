@@ -14,7 +14,7 @@ use garcon_contract::{
     agents::AgentModelOption,
     api_providers::{ApiProtocol, ApiProviderModelDiscoveryResponse},
     chat_modes::{PermissionMode, ThinkingMode},
-    chat_types::ToolUseChatMessage,
+    chat_types::{AssistantMessage, ChatMessage, ToolUseChatMessage},
     project_resolution::ProjectResolution,
     tickets::TicketProjectDefault,
 };
@@ -47,9 +47,9 @@ use garcon_interface::{
     },
     producer::{
         AgentEstablishedSession, AgentPermissionRespondRequest, AgentPermissionResponseCapability,
-        AgentPermissions, AgentProducerBindRequest, AgentProducerControlEvent, AgentProducerEvent,
-        AgentProducerNotification, AgentProducerNotificationEvent, AgentProducerPermission,
-        AgentProducers, AgentRequestedPermission, AgentRunOutcome,
+        AgentPermissions, AgentProducedRow, AgentProducerBindRequest, AgentProducerControlEvent,
+        AgentProducerEvent, AgentProducerNotification, AgentProducerNotificationEvent,
+        AgentProducerPermission, AgentProducers, AgentRequestedPermission, AgentRunOutcome,
     },
     resources::{
         AgentInstanceCallOptions, AgentPermissionResponseKind, AgentProducerBinding,
@@ -58,10 +58,8 @@ use garcon_interface::{
     },
     services::{
         AgentCatalog, AgentCatalogRequest, AgentCatalogSnapshot, AgentCompaction, AgentEndpoints,
-        AgentLifecycle, AgentMigration, AgentSteerFailureOutcome, AgentSteerRequest,
-        AgentSteerResult, AgentSteerTarget, AgentSteerTargetKind, AgentSteerTargetRequest,
-        AgentSteering, AgentTranslateLegacyModelRequest, AgentTranslateLegacyNativeSessionRequest,
-        AgentTranslateLegacySettingsRequest,
+        AgentLifecycle, AgentSteerFailureOutcome, AgentSteerRequest, AgentSteerResult,
+        AgentSteerTarget, AgentSteerTargetKind, AgentSteerTargetRequest, AgentSteering,
     },
     terminals::ExecutionTerminalService,
     transcript::AgentNativeSessionRef,
@@ -167,7 +165,6 @@ impl Local {
                 None,
             )),
             lifecycle: provider.clone(),
-            migration: provider.clone(),
             readiness: None,
             auth: None,
             commands: None,
@@ -489,12 +486,30 @@ impl HeldRun {
         )
     }
 
-    pub(super) fn finish(self) -> ExecutorResult<()> {
+    /// Publishes provider output on the run's binding, also after its terminal.
+    pub(super) fn rows(&self, content: &str) -> ExecutorResult<()> {
+        publish(
+            &self.listeners,
+            &self.context,
+            AgentProducerNotificationEvent::Provider(AgentProducerEvent::Rows {
+                rows: vec![AgentProducedRow {
+                    message: ChatMessage::Assistant(AssistantMessage {
+                        timestamp: super::AT.into(),
+                        content: content.into(),
+                        questions: None,
+                    }),
+                    provider_meta: None,
+                }],
+            }),
+        )
+    }
+
+    pub(super) fn finish(&self) -> ExecutorResult<()> {
         self.finish_with(None)
     }
 
     pub(super) fn finish_with(
-        self,
+        &self,
         final_response: Option<garcon_interface::producer::AgentFinalResponse>,
     ) -> ExecutorResult<()> {
         publish(
@@ -871,31 +886,6 @@ impl AgentLifecycle for Provider {
     }
     async fn stop(&self) -> ExecutorResult<()> {
         Ok(())
-    }
-    async fn migrate_owned_storage(&self) -> ExecutorResult<()> {
-        Ok(())
-    }
-}
-
-#[async_trait(?Send)]
-impl AgentMigration for Provider {
-    async fn translate_legacy_model(
-        &self,
-        request: AgentTranslateLegacyModelRequest,
-    ) -> ExecutorResult<String> {
-        Ok(request.model)
-    }
-    async fn translate_legacy_native_session(
-        &self,
-        _: AgentTranslateLegacyNativeSessionRequest,
-    ) -> ExecutorResult<Option<AgentNativeSessionRef>> {
-        Ok(None)
-    }
-    async fn translate_legacy_settings(
-        &self,
-        _: AgentTranslateLegacySettingsRequest,
-    ) -> ExecutorResult<Option<AgentSettingsEnvelope>> {
-        Ok(None)
     }
 }
 

@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/direct/strip-think-blocks.ts` (TypeScript reference).
+//! Strips think blocks from model output.
 
 use std::sync::LazyLock;
 

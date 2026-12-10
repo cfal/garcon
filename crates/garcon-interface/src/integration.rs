@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/interface/src/contracts/integration.ts`.
+//! The agent integration: its facets, API version, and contract validation.
 
 use std::{collections::HashSet, hash::Hash, rc::Rc};
 
@@ -22,8 +22,8 @@ use crate::{
     resources::ExecutorResult,
     services::{
         AgentAttachments, AgentAuth, AgentCatalog, AgentCommands, AgentCompaction, AgentEndpoints,
-        AgentLifecycle, AgentLiteralExecution, AgentMigration, AgentReadiness, AgentSettings,
-        AgentSingleQuery, AgentSteering,
+        AgentLifecycle, AgentLiteralExecution, AgentReadiness, AgentSettings, AgentSingleQuery,
+        AgentSteering,
     },
     usage_history::AgentUsageHistory,
 };
@@ -38,7 +38,6 @@ pub struct AgentIntegration {
     pub catalog: Rc<dyn AgentCatalog>,
     pub settings: Rc<dyn AgentSettings>,
     pub lifecycle: Rc<dyn AgentLifecycle>,
-    pub migration: Rc<dyn AgentMigration>,
     // The capability order on the executor link.
     pub readiness: Option<Rc<dyn AgentReadiness>>,
     pub auth: Option<Rc<dyn AgentAuth>>,

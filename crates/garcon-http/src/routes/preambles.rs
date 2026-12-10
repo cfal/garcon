@@ -1,8 +1,8 @@
-//! Ports `legacy/server/controller/routes/preambles.ts`.
+//! Preamble routes.
 
 use std::{error::Error, rc::Rc};
 
-use garcon_base::http_error::json_error;
+use garcon_base::http_error::{json_error, status_code};
 use garcon_contract::preambles::{PreambleErrorCode, PreamblesMutationResponse, is_preamble_id};
 use garcon_js::{is_safe_integer, json::as_number};
 use garcon_stores::preambles::{
@@ -89,7 +89,7 @@ async fn mutate(preambles: &Rc<PreambleService>, action: Mutation, body: &Value)
     let invalid = || {
         Ok(route_error(
             message,
-            400.0,
+            StatusCode::BAD_REQUEST,
             Some(PreambleErrorCode::VALIDATION_FAILED.as_str()),
             None,
         ))
@@ -149,11 +149,11 @@ fn response_for_error(error: &(dyn Error + 'static)) -> RouteResult {
     if let Some(domain) = error.downcast_ref::<PreambleDomainError>() {
         Ok(json_error(
             &domain.message,
-            f64::from(domain.status),
+            status_code(domain.status),
             Some(domain.code.as_str()),
             Some(domain.retryable),
             None,
-        )?
+        )
         .map(Some))
     } else {
         unknown_error_response(error)

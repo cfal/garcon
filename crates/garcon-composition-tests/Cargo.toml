@@ -1,0 +1,53 @@
+[package]
+name = "garcon-composition-tests"
+version = "0.0.0"
+description = "Tests that compose the controller with its managed Local worker and remote executors."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The tests spawn these instead of the shipped binaries, so Cargo builds them
+# with the tests' fault hooks and `CARGO_BIN_EXE_*` names them.
+[dependencies]
+garcon-controller.workspace = true
+garcon-executor.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+bytes.workspace = true
+futures.workspace = true
+garcon-agent-opencode.workspace = true
+garcon-agents-common.workspace = true
+garcon-base = { workspace = true, features = ["test-support"] }
+garcon-cases.workspace = true
+garcon-chats.workspace = true
+garcon-cli.workspace = true
+garcon-contract.workspace = true
+garcon-execution = { workspace = true, features = ["test-support"] }
+garcon-executor = { workspace = true, features = ["test-support"] }
+garcon-http = { workspace = true, features = ["test-support"] }
+garcon-interface = { workspace = true, features = ["test-support"] }
+garcon-ipc.workspace = true
+garcon-js.workspace = true
+garcon-ledger = { workspace = true, features = ["test-support"] }
+garcon-link = { workspace = true, features = ["test-support"] }
+garcon-remote-client = { workspace = true, features = ["test-support"] }
+garcon-runtime = { workspace = true, features = ["test-support"] }
+garcon-stores.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client", "http1", "server"] }
+hyper-util.workspace = true
+indexmap.workspace = true
+libc.workspace = true
+url.workspace = true
+uuid.workspace = true
+serde_json.workspace = true
+proc-macro2 = "1"
+syn = { version = "2", features = ["full", "visit"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+tokio-tungstenite = { workspace = true, features = ["connect"] }
+tokio-util.workspace = true

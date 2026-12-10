@@ -1,4 +1,4 @@
-//! Ports the pure controller queue transitions.
+//! The pure chat execution control queue transitions.
 
 use std::collections::HashSet;
 

@@ -1,4 +1,4 @@
-//! Ports `agents/cursor/cursor-native-path.ts`.
+//! Cursor native agent IDs and native paths.
 
 use garcon_agents_common::chats::artificial_native_path::{
     create_artificial_native_path, get_artificial_agent_session_id,

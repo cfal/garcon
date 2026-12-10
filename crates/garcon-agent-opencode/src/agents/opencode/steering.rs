@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/steering.ts` (TypeScript reference).
+//! Steering of OpenCode turns.
 
 use std::{cell::RefCell, rc::Rc};
 

@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/tool-use-converter.ts` (TypeScript reference).
+//! Converts OpenCode tool uses into canonical tool-use messages.
 
 use std::{collections::HashSet, sync::LazyLock};
 

@@ -2,7 +2,7 @@ use std::{cell::RefCell, collections::HashSet, future::Future, path::Path, pin::
 
 use crate::execution::{
     CommandSurface, ExecutionAdoption, ExecutionFoundation, ExecutionHandles, ExecutionStartup,
-    ExecutionStores, HandoffSurface,
+    ExecutionStores, HandoffSurface, LocalExecutor,
 };
 use crate::provider_configuration::ProviderConfiguration;
 use crate::search::startup::{SearchSurface, SearchSurfaceOptions};
@@ -10,12 +10,12 @@ use crate::server::SHUTDOWN_TIMEOUT;
 use async_trait::async_trait;
 use garcon_base::{
     KeyedLock,
+    detached_failures::DetachedFailures,
     errors::abort_error,
     event_loop::spawn_started,
     event_loop_stalls::ActivityTracker,
     log::{Logger, create_agent_logger},
     subscription::Subscription,
-    unhandled_rejection_policy::install_unhandled_rejection_policy,
 };
 use garcon_chats::{
     agent_ownership_journal::{
@@ -53,7 +53,7 @@ use garcon_http::{
     terminal_controller::TerminalController,
     ws::{BrowserChatServices, BrowserSockets, CHAT_TOPIC},
 };
-use garcon_interface::{execution_runtime::ExecutionRuntimeApi, resources::ExecutorResult};
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Clock, clock::performance_now_ms};
 use garcon_ledger::{
     clear::TranscriptClearService,
@@ -123,7 +123,7 @@ pub(crate) struct ChatSurfaceOptions<'a> {
     pub(crate) trust_proxy: bool,
     pub(crate) shared_page: SharedPageOptions,
     pub(crate) instance_id: String,
-    pub(crate) local: Option<Rc<dyn ExecutionRuntimeApi>>,
+    pub(crate) local: Option<LocalExecutor>,
     pub(crate) config: Rc<ExecutorConfigStore>,
     pub(crate) preambles: Rc<PreambleStore>,
     pub(crate) max_sessions: f64,
@@ -205,28 +205,16 @@ pub(crate) async fn start_chat_surface(
                 store_constructor,
             },
     } = options;
-    let artifacts = match TranscriptArtifactRoutes::open(
-        workspace,
-        base_path,
-        trust_proxy,
-        shared_page,
-        clock.clone(),
-    )
-    .await
-    {
-        Ok(artifacts) => Rc::new(artifacts),
-        Err(error) => {
-            // The manager takes over Local disposal only after this stage.
-            if let Some(local) = local
-                && let Err(dispose) = local.dispose().await
-            {
-                logger.warn(&format!(
-                    "Failed to dispose Local after startup failure: {dispose}"
-                ));
-            }
-            return Err(error);
-        }
-    };
+    let artifacts = Rc::new(
+        TranscriptArtifactRoutes::open(
+            workspace,
+            base_path,
+            trust_proxy,
+            shared_page,
+            clock.clone(),
+        )
+        .await?,
+    );
     let provider_access = providers.access();
     let preambles = Rc::new(StoredPreambleSelection(preambles));
     let events = Rc::new(ChatSurfaceEvents::default());
@@ -241,7 +229,7 @@ pub(crate) async fn start_chat_surface(
         let events = events.clone();
         move |chat| events.publish(ChatSurfaceEvent::SettingsCommitted(chat))
     });
-    let unhandled_rejections = Rc::new(install_unhandled_rejection_policy(logger.clone()));
+    let detached_failures = Rc::new(DetachedFailures::new(logger.clone()));
     let foundation = ExecutionFoundation::start(ExecutionStartup {
         executor_config: config.clone(),
         provider_access: provider_access.clone(),
@@ -310,7 +298,7 @@ pub(crate) async fn start_chat_surface(
     let selection_admission_lock = Rc::new(KeyedLock::new());
     let mut execution = match foundation.build_execution(
         instance_id.clone(),
-        unhandled_rejections.clone(),
+        detached_failures.clone(),
         ExecutionStores {
             chats: opened.storage.registry.clone(),
             ownership: opened.ownership.clone(),
@@ -405,7 +393,7 @@ pub(crate) async fn start_chat_surface(
             registry: execution.registry.clone(),
             coordinator: execution.coordinator.clone(),
             chat_mutation_lock: opened.chat_mutation_lock.clone(),
-            unhandled_rejections: unhandled_rejections.clone(),
+            detached_failures: detached_failures.clone(),
             clock: clock.clone(),
         });
         let sockets = bind_browser(
@@ -552,7 +540,7 @@ pub(crate) async fn start_chat_surface(
         &execution,
         ledger.clone(),
         opened.ownership.clone(),
-        unhandled_rejections,
+        detached_failures,
     );
     let parents = Rc::new(ChatParentMutationService::new(
         chats.clone(),

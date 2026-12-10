@@ -142,7 +142,7 @@ jobs:
             (Resolve-Path -LiteralPath $artifacts[0]).ProviderPath
           }
           $controller = Build-TestExecutable 'garcon-controller' 'garcon_controller' 'lib' @('--lib')
-          $peer = Build-TestExecutable 'garcon-server' 'remote_client' 'test' @('--test', 'remote_client')
+          $peer = Build-TestExecutable 'garcon-composition-tests' 'remote_client' 'test' @('--test', 'remote_client')
           $helperTest = 'callback_worker::serve_held_callbacks'
           $helperTests = & $peer --ignored --exact $helperTest --list
           if ($LASTEXITCODE -ne 0 -or $helperTests -notcontains "${helperTest}: test") {

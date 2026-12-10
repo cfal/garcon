@@ -146,11 +146,17 @@ impl IntegrationRegistry {
                 let lifecycle = lifecycle.clone();
                 move || lifecycle.borrow_mut().start = None
             });
-            let handle = spawn_started(async move {
+            let work = spawn_started(contain_lifecycle(
+                "integration_registry.start_all",
+                start_all(integrations),
+            ));
+            // Settles in its own task, so concurrent callers share a startup that completed inline.
+            let handle = tokio::task::spawn_local(async move {
                 let _clear_slot = clear_slot;
-                let result =
-                    contain_lifecycle("integration_registry.start_all", start_all(integrations))
-                        .await;
+                let result = match work.await {
+                    Ok(result) => result,
+                    Err(error) => Err(error.into()),
+                };
                 test_fault::maybe_panic("integration_registry.settle");
                 lifecycle.borrow_mut().started = result.is_ok();
                 result
@@ -253,12 +259,10 @@ async fn contain_lifecycle<T>(
 async fn start_all(integrations: Vec<Rc<AgentIntegration>>) -> ExecutorResult<()> {
     let mut started = Vec::new();
     for integration in integrations {
-        let result = contain_lifecycle("integration_registry.start_provider", async {
-            let migration = integration.lifecycle.migrate_owned_storage().await;
-            microtask_hop().await;
-            migration?;
-            integration.lifecycle.start().await
-        })
+        let result = contain_lifecycle(
+            "integration_registry.start_provider",
+            integration.lifecycle.start(),
+        )
         .await;
         if let Err(cause) = result {
             let mut rollback = stop_in_reverse(&started).await;

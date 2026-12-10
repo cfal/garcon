@@ -1,4 +1,4 @@
-//! Ports `server-agents/factory/src/agents/factory/factory-auth.ts` (TypeScript reference).
+//! Reads whether Factory is authenticated.
 
 use garcon_interface::resources::ExecutorResult;
 

@@ -1,4 +1,4 @@
-//! Ports the native-store tests of `server-agents/shell/src/__tests__/integration.test.ts` (TypeScript reference).
+//! Tests for the native store.
 
 use std::rc::Rc;
 

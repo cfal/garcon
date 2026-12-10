@@ -1,4 +1,4 @@
-//! Ports the controller's turn identity and receipt owner.
+//! Turn identity and the turn receipt owner.
 
 use serde::{Deserialize, Serialize};
 

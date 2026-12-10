@@ -11,7 +11,7 @@ const SHARED_CHAT_RATE_LIMIT_MAX_REQUESTS = 60;
 const SHARED_CHAT_RATE_LIMIT_WINDOW_MS = 60_000;
 
 for (const basePath of ['', '/garcon', '/tools/garcon']) {
-  for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+  for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
     test(`runtime mount ${basePath || '/'}: HTTP, WebSocket, shares and CLI (${executionBackend})`, async () => {
       await withCliFixture(`runtime-mount-${basePath}-${executionBackend}`, async fixture => {
         const baseUrl = fixture.garcon.baseUrl;
@@ -87,12 +87,12 @@ for (const basePath of ['', '/garcon', '/tools/garcon']) {
           expect((await inspectCliContext(fixture, 'controller')).target).toBe('local');
         };
         await checkDiscovery();
-        for (const runtime of (executionBackend === 'in-process' ? ['controller'] : ['controller', 'executor']) as ('controller' | 'executor')[]) {
+        for (const runtime of (executionBackend === 'local' ? ['controller'] : ['controller', 'executor']) as ('controller' | 'executor')[]) {
           const result = await runCli(fixture, ['chats', '--json'], runtime);
           expect(result, result.stderr).toMatchObject({ exitCode: 0, stderr: '' });
           expect(result.stdout).toContain(chatId);
         }
-        if (basePath === '/tools/garcon' && executionBackend === 'in-process') {
+        if (basePath === '/tools/garcon' && executionBackend === 'local') {
           await fixture.restartGarcon();
           await checkDiscovery();
           expect((await runCli(fixture, ['chats', '--json'])).stdout).toContain(chatId);

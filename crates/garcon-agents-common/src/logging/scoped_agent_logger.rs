@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/logging/scoped-agent-logger.ts` (TypeScript reference).
+//! Creates a logger scoped to one agent.
 
 use std::rc::Rc;
 

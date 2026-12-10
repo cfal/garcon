@@ -1,4 +1,5 @@
-//! Ports `legacy/server-agents/interface/src/contracts/producer.ts`.
+//! The producer and permission facets: published events, run outcomes, remote
+//! delivery receipts, and permission responses.
 
 use std::{borrow::Cow, ops::RangeInclusive, rc::Rc};
 

@@ -24,8 +24,7 @@ use garcon_contract::{
     },
 };
 use garcon_js::{
-    clock::{Clock, InvalidTimeValue, SystemClock, to_iso_string},
-    date_parse::date_parse,
+    clock::{Clock, InvalidTimeValue, SystemClock, parse_iso_timestamp, to_iso_string},
     is_safe_integer,
     json::{UnpairedSurrogateSources, as_number},
     path::native,
@@ -622,7 +621,7 @@ impl ScheduledPromptStore {
             let scheduled_prompt = prompt.clone();
             let mut next_scheduled_prompt = None;
             if let ScheduledPromptSchedule::Recurring(schedule) = &mut prompt.schedule {
-                let run_ms = date_parse(&schedule.next_run_at).ok_or(InvalidTimeValue)?;
+                let run_ms = parse_iso_timestamp(&schedule.next_run_at).ok_or(InvalidTimeValue)?;
                 let next = to_iso_string(run_ms + schedule.interval_minutes as i64 * MINUTE_MS)?;
                 if schedule.end_at.as_ref().is_none_or(|end| &next <= end) {
                     schedule.next_run_at = next;
@@ -655,7 +654,7 @@ impl ScheduledPromptStore {
             let mut next_prompts = Vec::with_capacity(draft.prompts.len());
             for mut prompt in std::mem::take(&mut draft.prompts) {
                 let run_at = next_run_at(&prompt.schedule);
-                let missed = date_parse(run_at).is_some_and(|run_ms| {
+                let missed = parse_iso_timestamp(run_at).is_some_and(|run_ms| {
                     run_ms < minute || (include_current_minute && run_ms == minute)
                 });
                 if !prompt.enabled || !missed {
@@ -667,7 +666,8 @@ impl ScheduledPromptStore {
                         "Removed missed one-off prompt scheduled for {}.", schedule.next_run_at
                     )),
                     ScheduledPromptSchedule::Recurring(schedule) => {
-                        let run_ms = date_parse(&schedule.next_run_at).ok_or(InvalidTimeValue)?;
+                        let run_ms =
+                            parse_iso_timestamp(&schedule.next_run_at).ok_or(InvalidTimeValue)?;
                         let interval_ms = schedule.interval_minutes as i64 * MINUTE_MS;
                         let elapsed_ms = minute - run_ms;
                         let count = if include_current_minute {

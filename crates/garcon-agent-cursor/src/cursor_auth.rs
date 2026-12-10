@@ -1,4 +1,4 @@
-//! Ports `agents/cursor/cursor-auth.ts`.
+//! Reads the Cursor auth status.
 
 use std::time::Duration;
 

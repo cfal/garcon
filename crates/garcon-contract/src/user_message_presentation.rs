@@ -1,4 +1,5 @@
-//! Ports `contract/user-message-presentation.ts`.
+//! User message presentations, shared with
+//! `contract/user-message-presentation.ts`.
 
 use garcon_js::array_index;
 use serde::{Serialize, Serializer};

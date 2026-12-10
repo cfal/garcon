@@ -66,8 +66,7 @@ async fn redelivers_after_restart(phases: &mut WatchdogPhases) {
         .unwrap()
         .unwrap();
     let ordinals: Vec<_> = fixture
-        .store
-        .resend_candidates(CHAT)
+        .with_writer(CHAT, || fixture.store.resend_candidates(CHAT))
         .unwrap()
         .into_iter()
         .map(|row| row.ordinal)
@@ -86,7 +85,7 @@ async fn redelivers_after_restart(phases: &mut WatchdogPhases) {
     config.auth_disabled = true;
     config.project_base_path = root.path().to_string_lossy().into_owned();
     let provider = Rc::new(Provider::default());
-    let controller = Controller::start(
+    let controller = Controller::start_with_test_local(
         config,
         Rc::new(Local::new(
             root.path().to_string_lossy().into_owned(),

@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/project-path.ts` (TypeScript reference).
+//! Project path updates for OpenCode sessions.
 
 use std::{error::Error, rc::Rc};
 

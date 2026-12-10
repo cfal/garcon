@@ -8,12 +8,15 @@ use garcon_contract::{
     project_resolution::ProjectResolution, ws_events::ChatProjectPathUpdatedPayload,
 };
 use garcon_interface::resources::ExecutorCallOptions;
-use garcon_ledger::{contracts::TranscriptViewId, store::TranscriptLedgerStore};
+use garcon_ledger::{
+    contracts::TranscriptViewId,
+    store::{LedgerAdmissionError, TranscriptLedgerStore},
+};
 
 use crate::{
     transcript_notice_writer::{AppendTranscriptNotice, TranscriptNoticeInput},
     types::ExecutionOperationResult,
-    working_directory_settlement::{WorkingDirectoryBinding, WorkingDirectoryPorts},
+    working_directory_settlement::{NoticeWriter, WorkingDirectoryBinding, WorkingDirectoryPorts},
 };
 use garcon_remote_client::executor_manager::ExecutorManager;
 
@@ -26,6 +29,28 @@ pub struct RegisteredWorkingDirectory {
 
 #[async_trait(?Send)]
 impl WorkingDirectoryPorts for RegisteredWorkingDirectory {
+    async fn pin_notice_writer(
+        &self,
+        chat_id: &str,
+    ) -> ExecutionOperationResult<Option<NoticeWriter>> {
+        let gone = |error: &(dyn std::error::Error + 'static)| {
+            matches!(
+                error.downcast_ref(),
+                Some(LedgerAdmissionError::UnknownChat | LedgerAdmissionError::Retired)
+            )
+        };
+        let key = match self.ledger.capture_chat_key(chat_id) {
+            Ok(key) => key,
+            Err(error) if gone(error.as_ref()) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        match self.ledger.probe_existing_pinned(&key).await {
+            Ok(pin) => Ok(pin.map(|pin| NoticeWriter(Some(pin)))),
+            Err(error) if gone(error.as_ref()) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     fn get_chat(&self, chat_id: &str) -> Option<WorkingDirectoryBinding> {
         self.chats
             .get_chat(chat_id)

@@ -43,8 +43,7 @@ boundary every crate keeps.
 
 ```text
 crates/
-  garcon-server/                 Controller with the Local executor; the worker subcommand
-  garcon-controller/             Composition, startup and shutdown, workspace lease
+  garcon-controller/             Composition, startup and shutdown, workspace lease, managed Local worker
   garcon-executor/               Worker composition, provider roster, RPC handlers, CLI gateway
   garcon-cli/                    Command-line client
   garcon-http/                   Browser HTTP routes and WebSockets, controller CLI dispatch
@@ -65,6 +64,7 @@ crates/
   garcon-js/                     JavaScript-compatible JSON, numbers, strings, dates and paths
   garcon-tls/, garcon-outbound/  TLS configuration and outbound network primitives
   garcon-cases/, garcon-bench/   Recorded-case test support and benchmark workloads
+  garcon-composition-tests/      Controller, managed Local and remote composition tests; never shipped
 ```
 
 Controller crates and executor crates never depend on each other; only
@@ -74,13 +74,13 @@ registered once, in `crates/garcon-executor/src/default_agent_integrations.rs`.
 ## Names And Boundaries
 
 - Product/configuration term: executor. Local is the built-in executor label.
-- `garcon_executor::Executor` hosts the runtime API and provider integrations.
+- `garcon-executor` hosts the runtime API and provider integrations; its command line, which runs a remote worker or the managed Local worker, is its only public entry.
 - `ExecutionRuntimeApi` is the service-facing contract implemented by the runtime and remote proxy.
 - `RemoteExecutorClient` implements that contract over RPC.
 - `ExecutorRpcServer` dispatches requests on the worker; `ExecutorRpc` carries the typed agent and executor-service protocol.
 - Controller configuration uses `ExecutorManager`, `ExecutorConfigStore`, executor snapshots/targets, and executor-specific reference guards.
 - `executorId` identifies execution targets across persistence, APIs, RPC, resource scopes, UI, CLI, fixtures, and tests. Generic graph/DOM nodes, Node.js imports, linked carryover nodes, and provider-native node concepts retain their names.
-- Commands, routes, storage, events, errors, and environment vocabulary use executor consistently: `garcon-server executor`, `garcon-cli --runtime executor`, and `GARCON_RUNTIME=executor`.
+- Commands, routes, storage, events, errors, and environment vocabulary use executor consistently: `garcon-executor`, `garcon-cli --runtime executor`, and `GARCON_RUNTIME=executor`.
 
 Controller, worker, CLI, and browser must run the same revision: command selectors, configuration filenames, persisted fields, URLs, events, and RPC names change together.
 
@@ -88,8 +88,7 @@ Dependency direction:
 
 ```mermaid
 flowchart TD
-    server[garcon-server] --> controller[garcon-controller]
-    server --> executor[garcon-executor]
+    controller[garcon-controller] -. spawns Local .-> executor[garcon-executor]
     controller --> remote[garcon-remote-client]
     executor --> runtime[garcon-runtime]
     executor --> providers[Provider crates]
@@ -99,7 +98,7 @@ flowchart TD
     executor --> link
 ```
 
-Runtime and transport/client/server adapters must not import controller modules. Remote proxies must not import concrete runtime implementations for incidental helpers. Common must not import runtime, remoting, or controller policy. Provider factory composition is shared at an explicit composition boundary, not hidden inside a controller dependency. [The workspace structure tests](../crates/garcon-server/tests/workspace_structure.rs) enforce these production dependency directions.
+Runtime and transport/client/server adapters must not import controller modules. Remote proxies must not import concrete runtime implementations for incidental helpers. Common must not import runtime, remoting, or controller policy. Provider factory composition is shared at an explicit composition boundary, not hidden inside a controller dependency. [The workspace structure tests](../crates/garcon-composition-tests/tests/composition/workspace_structure.rs) enforce these production dependency directions.
 
 The controller owns chats, ledgers, queues, schedules, provider configuration/credential policy, executor configuration, HTTP authentication, browser delivery, and reverse CLI command admission. The runtime owns integrations, filesystem/Git operations, PTYs, and executor-local discovery.
 

@@ -1,4 +1,4 @@
-//! Ports `agents/antigravity/run-single-query.ts`.
+//! Runs an Antigravity single query.
 
 use std::rc::Rc;
 

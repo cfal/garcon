@@ -1,4 +1,5 @@
-//! Ports `server-agents/common/src/acp/agent-runtime.ts` (TypeScript reference).
+//! The ACP agent runtime: sessions, turns, aborts, steering, settings and
+//! project path updates, and shutdown.
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;

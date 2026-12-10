@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/runtime-options.ts` (TypeScript reference).
+//! OpenCode runtime options and their normalization.
 
 use std::rc::Rc;
 
@@ -12,7 +12,6 @@ use super::{
     instance_lifecycle::OpenCodeInstance, server_instance::create_open_code_instance,
     session_identity_plugin::SessionIdentityPlugin,
 };
-use crate::config::OpenCodeConfig;
 
 // Cold platform-binary starts include transpile and plugin initialization.
 // https://github.com/anomalyco/opencode/blob/49c69c5ed3ccf706b61b3febb43c8aaff7f8325e/packages/opencode/test/lib/cli-process.ts#L363
@@ -31,7 +30,6 @@ pub type OpenCodeInstanceFactory =
 
 #[derive(Default)]
 pub struct OpenCodeRuntimeOptions {
-    pub config: Option<OpenCodeConfig>,
     pub logger: Option<Rc<dyn AgentLogger>>,
     pub startup_timeout_ms: Option<f64>,
     pub model_discovery_timeout_ms: Option<f64>,

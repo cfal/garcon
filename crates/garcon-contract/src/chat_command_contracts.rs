@@ -1,4 +1,5 @@
-//! Ports `contract/chat-command-contracts.ts`.
+//! Chat command requests, responses, and start origins, shared with
+//! `contract/chat-command-contracts.ts`.
 
 mod responses;
 pub use responses::*;

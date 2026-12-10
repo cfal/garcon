@@ -9,20 +9,24 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+test-support = ["garcon-remote-client/test-support"]
+
 [dependencies]
 async-trait.workspace = true
 futures.workspace = true
 garcon-base.workspace = true
-garcon-chats = { path = "../garcon-chats" }
+garcon-chats.workspace = true
 garcon-contract.workspace = true
 garcon-execution.workspace = true
 garcon-http.workspace = true
 garcon-interface.workspace = true
 garcon-js.workspace = true
 garcon-ledger.workspace = true
+garcon-link.workspace = true
 garcon-outbound.workspace = true
 garcon-remote-client.workspace = true
-garcon-search = { path = "../garcon-search" }
+garcon-search.workspace = true
 garcon-stores.workspace = true
 indexmap.workspace = true
 serde.workspace = true
@@ -31,19 +35,26 @@ thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 url.workspace = true
-uuid = { version = "1", features = ["v4"] }
+uuid.workspace = true
 
 [target.'cfg(target_env = "musl")'.dependencies]
 mimalloc.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_Threading"] }
+
 [dev-dependencies]
 garcon-base = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
+garcon-controller = { workspace = true, features = ["test-support"] }
 garcon-execution = { workspace = true, features = ["test-support"] }
 garcon-http = { workspace = true, features = ["test-support"] }
 garcon-ipc.workspace = true
 garcon-ledger = { workspace = true, features = ["test-support"] }
-garcon-link.workspace = true
+garcon-remote-client = { workspace = true, features = ["test-support"] }
 garcon-stores = { workspace = true, features = ["test-support"] }
 rusqlite.workspace = true
 sha2.workspace = true

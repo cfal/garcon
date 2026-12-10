@@ -201,6 +201,7 @@ export interface LocalSettingsSnapshot extends TypographyPreferences, ComposerSt
 	sidebarGroupingFields: SidebarGroupingSelection[];
 	sidebarNestDelegatedChats: boolean;
 	sidebarSeparateArchivedBranches: boolean;
+	sidebarHideIdleDelegatedChats: boolean;
 	sidebarInactivityDuration: SidebarInactivityDuration;
 	sidebarGroupNestedProjectPaths: boolean;
 	sidebarChatItemLayout: ChatItemLayout;
@@ -608,6 +609,7 @@ export class LocalSettingsStore implements LocalSettingsSnapshot {
 	sidebarGroupingFields = $state.raw<SidebarGroupingSelection[]>(defaultSidebarGroupingFields());
 	sidebarNestDelegatedChats = $state(DEFAULTS.sidebarNestDelegatedChats);
 	sidebarSeparateArchivedBranches = $state(DEFAULTS.sidebarSeparateArchivedBranches);
+	sidebarHideIdleDelegatedChats = $state(DEFAULTS.sidebarHideIdleDelegatedChats);
 	sidebarInactivityDuration = $state<SidebarInactivityDuration>(DEFAULTS.sidebarInactivityDuration);
 	sidebarGroupNestedProjectPaths = $state(DEFAULTS.sidebarGroupNestedProjectPaths);
 	sidebarChatItemLayout = $state<ChatItemLayout>(DEFAULTS.sidebarChatItemLayout);
@@ -680,6 +682,7 @@ export class LocalSettingsStore implements LocalSettingsSnapshot {
 		sidebarGroupingFields,
 		sidebarNestDelegatedChats,
 		sidebarSeparateArchivedBranches,
+		sidebarHideIdleDelegatedChats,
 		sidebarInactivityDuration,
 		sidebarGroupNestedProjectPaths,
 		sidebarChatItemLayout,
@@ -690,6 +693,7 @@ export class LocalSettingsStore implements LocalSettingsSnapshot {
 				sidebarGroupingFields: normalizeSidebarGroupingFields(sidebarGroupingFields),
 				sidebarNestDelegatedChats: Boolean(sidebarNestDelegatedChats),
 				sidebarSeparateArchivedBranches: Boolean(sidebarSeparateArchivedBranches),
+				sidebarHideIdleDelegatedChats: Boolean(sidebarHideIdleDelegatedChats),
 				sidebarInactivityDuration,
 				sidebarGroupNestedProjectPaths,
 				sidebarChatItemLayout,

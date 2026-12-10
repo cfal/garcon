@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/agents/pi/lazy-runtime.ts` (TypeScript reference).
+//! Loads the Pi runtime on first use.
 
 use std::{
     cell::{Cell, RefCell},

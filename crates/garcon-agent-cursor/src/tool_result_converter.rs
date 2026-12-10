@@ -1,4 +1,4 @@
-//! Ports `agents/cursor/tool-result-converter.ts`.
+//! Normalizes Cursor tool results.
 
 use std::sync::LazyLock;
 

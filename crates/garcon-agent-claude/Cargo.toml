@@ -17,22 +17,22 @@ garcon-base.workspace = true
 garcon-contract.workspace = true
 garcon-interface.workspace = true
 garcon-js.workspace = true
-icu_normalizer = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
+icu_normalizer.workspace = true
 indexmap.workspace = true
-regress = "0.12"
+regress.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
-uuid = { version = "1", features = ["v4"] }
+uuid.workspace = true
 
 [dev-dependencies]
 garcon-base = { workspace = true, features = ["test-support"] }
 garcon-interface = { workspace = true, features = ["test-support"] }
 garcon-agents-common = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
-libc = "0.2"
+libc.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

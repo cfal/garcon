@@ -293,9 +293,9 @@ an endpoint reachable only from its assigned worker, then revoke the assignment
 and verify rejection without controller fallback. No privileged container or
 network-namespace harness is required for the current change.
 
-Extend the [provider store tests](../crates/garcon-stores/src/api_providers/tests.rs), [executor store tests](../crates/garcon-stores/src/executors/tests.rs), [remote client suites](../crates/garcon-server/tests/remote_client), and provider-settings/catalog frontend tests. Add black-box coverage under `integration-tests/tests/server` and browser workflow coverage under `integration-tests/tests/e2e`. Test the common denial/selection logic independently as well as through HTTP, RPC, and persistence boundaries.
+Extend the [provider store tests](../crates/garcon-stores/src/api_providers/tests.rs), [executor store tests](../crates/garcon-stores/src/executors/tests.rs), [remote client suites](../crates/garcon-composition-tests/tests/remote_client), and provider-settings/catalog frontend tests. Add black-box coverage under `integration-tests/tests/server` and browser workflow coverage under `integration-tests/tests/e2e`. Test the common denial/selection logic independently as well as through HTTP, RPC, and persistence boundaries.
 
-Implementation gates are `bun run check`, `bun run test` with applicable web coverage, focused integration/browser suites, and a timed fresh `cargo run --release -p garcon-server -- --port 0` startup check from the repository root.
+Implementation gates are `bun run check`, `bun run test` with applicable web coverage, focused integration/browser suites, and a timed fresh `target/release/garcon-controller --port 0` startup check after `cargo build --release -p garcon-controller -p garcon-executor` from the repository root.
 
 ## Recorded Decisions
 

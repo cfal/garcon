@@ -69,7 +69,7 @@ test('executor onboarding is available offline and keeps credentials out of publ
     expect((await executorSnapshots(client))[1]).toMatchObject({ label: 'Renamed', enabled: false });
     await client.delete(`/api/v1/executors/${created.id}`);
     expect(await executorSnapshots(client)).toHaveLength(1);
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
 }, 30_000);
 
 test('Local and two public workers coexist and retain chats and settings for deleted executors after restart', async () => {
@@ -184,5 +184,5 @@ test('Local and two public workers coexist and retain chats and settings for del
     } finally {
       for (const worker of workers.reverse()) await worker.stop();
     }
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
 }, 60_000);

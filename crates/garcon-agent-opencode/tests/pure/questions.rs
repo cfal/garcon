@@ -1,4 +1,4 @@
-//! Ports `questions.test.js`.
+//! Tests for OpenCode question requests and decisions.
 
 use std::sync::LazyLock;
 

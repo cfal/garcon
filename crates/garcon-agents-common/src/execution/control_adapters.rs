@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/execution/control-adapters.ts` (TypeScript reference).
+//! Adapts runtime steering to the agent steering facet.
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 

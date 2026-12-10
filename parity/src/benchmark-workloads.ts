@@ -390,8 +390,8 @@ function terminalEvent<K extends TerminalStreamServerMessage['type']>(type: K, a
 
 async function remoteWorkloads(context: Context, build: Build, round: number): Promise<void> {
   const env = { GARCON_TEST_CONTROLLER: 'rust',
-    GARCON_TEST_WORKER: 'rust', GARCON_TEST_RUST_CONTROLLER_BINARY: join(context.binaryDir, 'garcon-server'),
-    GARCON_TEST_RUST_EXECUTOR_BINARY: join(context.binaryDir, 'garcon-executor'), GARCON_TEST_RUST_COMBINED_BINARY: '' };
+    GARCON_TEST_WORKER: 'rust', GARCON_TEST_RUST_CONTROLLER_BINARY: join(context.binaryDir, 'garcon-controller'),
+    GARCON_TEST_RUST_EXECUTOR_BINARY: join(context.binaryDir, 'garcon-executor') };
   const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   const root = await mkdtemp(join(tmpdir(), 'garcon-bench-remote-'));
   const dirs = { root, project: join(root, 'project'), config: join(root, 'config'), workspace: join(root, 'workspace'), home: join(root, 'home') };

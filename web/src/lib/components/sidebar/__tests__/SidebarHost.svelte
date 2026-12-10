@@ -59,6 +59,7 @@
 		sidebarGroupingFields?: SidebarGroupingSelection[];
 		sidebarNestDelegatedChats?: boolean;
 		sidebarSeparateArchivedBranches?: boolean;
+		sidebarHideIdleDelegatedChats?: boolean;
 		sidebarInactivityDuration?: SidebarInactivityDuration;
 		sidebarGroupNestedProjectPaths?: boolean;
 		sidebarChatItemLayout?: ChatItemLayout;
@@ -88,6 +89,7 @@
 		sidebarGroupingFields = [{ field: 'project', enabled: true }],
 		sidebarNestDelegatedChats = false,
 		sidebarSeparateArchivedBranches = false,
+		sidebarHideIdleDelegatedChats = false,
 		sidebarInactivityDuration = '3-days',
 		sidebarGroupNestedProjectPaths = false,
 		sidebarChatItemLayout = 'detailed',
@@ -164,10 +166,14 @@
 		get sidebarSeparateArchivedBranches() {
 			return sidebarSeparateArchivedBranches;
 		},
+		get sidebarHideIdleDelegatedChats() {
+			return sidebarHideIdleDelegatedChats;
+		},
 		setSidebarDisplay(value: SidebarDisplayPreferences) {
 			sidebarGroupingFields = value.sidebarGroupingFields;
 			sidebarNestDelegatedChats = value.sidebarNestDelegatedChats;
 			sidebarSeparateArchivedBranches = value.sidebarSeparateArchivedBranches;
+			sidebarHideIdleDelegatedChats = value.sidebarHideIdleDelegatedChats;
 			sidebarInactivityDuration = value.sidebarInactivityDuration;
 			sidebarGroupNestedProjectPaths = value.sidebarGroupNestedProjectPaths;
 			sidebarChatItemLayout = value.sidebarChatItemLayout;
@@ -197,7 +203,14 @@
 		get reduceMotion() {
 			return reduceMotion;
 		},
-		set(key: 'sidebarSortMode' | 'sidebarSearchResultSort', value: string) {
+		set(
+			key: 'sidebarSortMode' | 'sidebarSearchResultSort' | 'sidebarHideIdleDelegatedChats',
+			value: string | boolean,
+		) {
+			if (key === 'sidebarHideIdleDelegatedChats') {
+				sidebarHideIdleDelegatedChats = value === true;
+				return;
+			}
 			if (key === 'sidebarSortMode') {
 				sidebarSortMode = value as SidebarSortMode;
 				return;
@@ -277,6 +290,8 @@
 		groupingFields: sidebarGroupingFields,
 		nestDelegatedChats: sidebarNestDelegatedChats,
 		separateArchivedBranches: sidebarSeparateArchivedBranches,
+		hideIdleDelegatedChats: sidebarHideIdleDelegatedChats,
+		selectedChatId,
 		currentTime: new Date('2025-01-02T00:00:00.000Z'),
 		inactivityDuration: sidebarInactivityDuration,
 		sortMode: sidebarSortMode,

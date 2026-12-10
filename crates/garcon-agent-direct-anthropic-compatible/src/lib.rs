@@ -1,4 +1,4 @@
-//! Ports `server-agents/direct-anthropic-compatible/src/index.ts` (TypeScript reference).
+//! The direct Anthropic-compatible integration.
 
 use garcon_agents_common::direct::{
     integration::{DirectIntegrationOptions, create_direct_integration},

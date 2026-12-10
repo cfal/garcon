@@ -1,4 +1,5 @@
-//! Ports `contract/chat-transient-feed.ts`.
+//! The transient feed of a chat and its mutations, shared with
+//! `contract/chat-transient-feed.ts`.
 
 use std::collections::HashSet;
 

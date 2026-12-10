@@ -39,7 +39,7 @@ test('concurrent executor deletion fences publication while preserving already-s
     expect(executors.executors.map((executor) => executor.id)).toEqual(['local']);
     const settings = await fixture.client.get<RemoteSettingsSnapshot>('/api/v1/app/settings');
     for (const key of GENERATION_UI_SETTING_KEYS) expect(settings.ui[key]?.executorId).toBe(saved.get(key));
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
 }, 30_000);
 
 test('unknown persisted executors do not prevent chat deletion or handoff to Local', async () => {
@@ -76,7 +76,7 @@ test('unknown persisted executors do not prevent chat deletion or handoff to Loc
     expect(userContents((await fixture.client.getMessages(ids[2]!)).messages)).toEqual([
       'Synthetic original input', 'Synthetic Local handoff',
     ]);
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
 }, 30_000);
 
 test('executor removal cannot abandon failed controller-ledger deletion', async () => {
@@ -118,5 +118,5 @@ test('executor removal cannot abandon failed controller-ledger deletion', async 
     await fixture.client.delete(`/api/v1/executors/${executor.id}`);
     await fixture.restartGarcon();
     expect((JSON.parse(await readFile(journalPath, 'utf8'))).ownershipIntents).toEqual([]);
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
 }, 30_000);

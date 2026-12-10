@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/untracked-patch.ts` (TypeScript reference).
+//! Loads patches for untracked files.
 
 use std::cell::RefCell;
 

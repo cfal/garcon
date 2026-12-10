@@ -1,4 +1,5 @@
-//! Processing heartbeat and reconnect control snapshots from `ws/chat.ts`.
+//! Processing heartbeat and reconnect control snapshots for browser chat
+//! sessions.
 
 use std::{
     convert::Infallible,

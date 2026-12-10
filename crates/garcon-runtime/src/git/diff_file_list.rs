@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/diff-file-list.ts` (TypeScript reference).
+//! Parses NUL-separated Git diff file lists.
 
 use garcon_contract::git::DiffStats;
 use garcon_js::{Number, array_index, parse_int};

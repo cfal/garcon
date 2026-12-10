@@ -1,4 +1,5 @@
-//! Ports the endpoint router and fingerprint from `server-agents/common/src/direct/router.ts` (TypeScript reference).
+//! Routes direct requests to a runtime per endpoint, keyed by its fingerprint,
+//! and creates the direct runtime families.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

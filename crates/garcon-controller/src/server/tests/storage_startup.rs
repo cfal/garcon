@@ -122,8 +122,8 @@ async fn failed_chat_surface_start_drains_metadata_before_releasing_the_lease() 
             let other_root = tempfile::tempdir().unwrap();
             let other = Controller::start_with_resources(
                 config(other_root.path()),
-                async |context| {
-                    fs::write(context.workspace_dir.join("chat-boards.json"), b"{bad").await?;
+                async |workspace| {
+                    fs::write(workspace.join("chat-boards.json"), b"{bad").await?;
                     Ok(None)
                 },
                 ControllerResources::default(),
@@ -139,8 +139,8 @@ async fn failed_chat_surface_start_drains_metadata_before_releasing_the_lease() 
 
             let mut startup = tokio::task::spawn_local(Controller::start_with_resources(
                 config(root.path()),
-                async move |context| {
-                    let workspace = context.workspace_dir.to_owned();
+                async move |workspace| {
+                    let workspace = workspace.to_owned();
                     fs::write(workspace.join("chat-boards.json"), b"{bad").await?;
                     let rename = hold_rename(&workspace.join("chat-metadata.json"), 0);
                     assert!(arm.send((workspace, rename)).is_ok());

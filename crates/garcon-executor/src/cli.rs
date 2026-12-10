@@ -1,4 +1,4 @@
-//! Executor startup arguments. Ports `server/remote/worker-cli.ts` (TypeScript reference).
+//! Executor startup: parses arguments and environment and runs the worker.
 
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
@@ -20,6 +20,7 @@ use tokio::task::LocalSet;
 use url::Url;
 
 use crate::listener_secret::read_listener_secret;
+use crate::managed_local::{ManagedLocalBootstrap, ManagedLocalOptions};
 use crate::worker::{Executor, ExecutorWorkerOptions, WorkerConnection};
 
 const HELP: &str = "Garcon executor
@@ -28,7 +29,6 @@ Usage:
   garcon-executor [options]       Dials GARCON_CONTROLLER_URL.
   garcon-executor --listen <port> [options]
   garcon-executor connection-url --advertise-url <url> [--config-dir <directory>] [--no-tls]
-  garcon-server executor ...      Runs the same worker with the same arguments.
 
 Options:
   --config-dir <directory>     Config root (overrides GARCON_CONFIG_DIR; default: ~/.garcon).
@@ -52,6 +52,11 @@ Noise encryption and shared-secret authentication remain mandatory, even over ws
 Worker storage is <config-dir>/executor. Use separate roots for independent workers.
 Workspace selectors apply only to controllers.
 ";
+
+const INVALID_ARGUMENTS: &str = "Invalid executor arguments; use executor --help";
+
+/// Internal flag for the Local executor a controller spawns (ADR-037); not in HELP.
+const MANAGED_LOCAL: &str = "managed-local";
 
 const WORKER_CLEARED_ENVIRONMENT: [&str; 4] = [
     "GARCON_AGENT_EXECUTOR_CONFIG",
@@ -241,8 +246,7 @@ fn read_worker_cli_options(
     {
         return Err("--workspace-dir is controller-only; use --config-dir <root> for worker storage at <root>/executor".into());
     }
-    let flags =
-        parse_flags(args, false).ok_or("Invalid executor arguments; use executor --help")?;
+    let flags = parse_flags(args, false).ok_or(INVALID_ARGUMENTS)?;
     let listen = flag_value(&flags, "listen");
     if controller_url.is_some() == listen.is_some() {
         return Err("Choose exactly one of GARCON_CONTROLLER_URL or --listen".into());
@@ -336,6 +340,82 @@ fn read_worker_cli_options(
     })
 }
 
+fn is_managed_local_flag(argument: &str) -> bool {
+    argument
+        .strip_prefix("--")
+        .is_some_and(|flag| flag.split_once('=').map_or(flag, |(name, _)| name) == MANAGED_LOCAL)
+}
+
+/// Reads the controller's arguments for its Local executor. The controller
+/// supplies every path, and the link credential arrives on stdin, not argv.
+fn read_managed_local_options(
+    args: &[String],
+    environment: &Environment,
+) -> ExecutorResult<ManagedLocalOptions> {
+    let mut input = args.iter().map(String::as_str);
+    let mut flags = HashMap::new();
+    while let Some(argument) = input.next() {
+        let Some(raw) = argument.strip_prefix("--") else {
+            if argument == "connection-url" {
+                return Err("connection-url is incompatible with --managed-local".into());
+            }
+            return Err(INVALID_ARGUMENTS.into());
+        };
+        let (name, inline) = raw
+            .split_once('=')
+            .map_or((raw, None), |(name, value)| (name, Some(value)));
+        match name {
+            MANAGED_LOCAL if inline.is_none() => {}
+            "config-dir" | "workspace-dir" | "project-base-dir" | "user-shell" => {
+                flags.insert(
+                    name,
+                    string_flag(inline, &mut input).ok_or(INVALID_ARGUMENTS)?,
+                );
+            }
+            "listen"
+            | "bind-address"
+            | "advertise-url"
+            | "tls-cert"
+            | "tls-private-key"
+            | "no-tls"
+            | "allow-unverified-tls" => {
+                return Err(format!("--{name} is incompatible with --managed-local").into());
+            }
+            _ => return Err(INVALID_ARGUMENTS.into()),
+        }
+    }
+    let required = |name: &str| {
+        flags
+            .get(name)
+            .copied()
+            .ok_or_else(|| format!("--managed-local requires --{name}"))
+    };
+    let config_dir = environment.config_dir(Some(required("config-dir")?))?;
+    let cwd = std::env::current_dir()?;
+    let cwd = cwd.to_string_lossy();
+    let directory = |name: &str| {
+        let path = required(name)?;
+        if trim(path).is_empty() {
+            return Err(format!(
+                "Invalid --{name} value: must be a non-empty directory path."
+            ));
+        }
+        Ok(native::resolve(&cwd, &[path]))
+    };
+    let workspace_dir = directory("workspace-dir")?;
+    let project_base_path = directory("project-base-dir")?;
+    let user_shell = required("user-shell")?;
+    if trim(user_shell).is_empty() {
+        return Err("Invalid --user-shell value: must be a non-empty shell.".into());
+    }
+    Ok(ManagedLocalOptions {
+        config_dir,
+        workspace_dir,
+        project_base_path,
+        user_shell: user_shell.to_owned(),
+    })
+}
+
 fn read_listener_tls(cert: &str, key: &str) -> ExecutorResult<ExecutorListenerTls> {
     const INVALID: &str = "Unable to load a valid TLS certificate/private-key pair";
     let cert = std::fs::read(cert).map_err(|_| INVALID)?;
@@ -401,11 +481,29 @@ enum WorkerCommand {
     Help,
     ConnectionUrl(Vec<String>, Environment),
     Serve(ExecutorWorkerOptions, Environment),
+    ManagedLocal(ManagedLocalOptions),
+}
+
+impl WorkerCommand {
+    /// The CLI discovery context its provider children and PTYs inherit:
+    /// the config root and the runtime whose endpoint `garcon-cli` selects.
+    fn child_discovery(&self) -> Option<(&str, &'static str)> {
+        match self {
+            Self::Serve(options, _) => Some((&options.config_dir, "executor")),
+            // Local children keep the controller's direct CLI authority.
+            Self::ManagedLocal(options) => Some((&options.config_dir, "controller")),
+            Self::Help | Self::ConnectionUrl(..) => None,
+        }
+    }
 }
 
 fn prepare(arguments: Vec<String>, mut environment: Environment) -> ExecutorResult<WorkerCommand> {
     if arguments.iter().any(|arg| arg == "--help" || arg == "-h") {
         return Ok(WorkerCommand::Help);
+    }
+    if arguments.iter().any(|arg| is_managed_local_flag(arg)) {
+        return read_managed_local_options(&arguments, &environment)
+            .map(WorkerCommand::ManagedLocal);
     }
     if arguments.first().is_some_and(|arg| arg == "connection-url") {
         environment.remove("GARCON_CONTROLLER_URL");
@@ -432,14 +530,18 @@ pub unsafe fn install_runtime_environment(arguments: Vec<String>) -> WorkerStart
     // SAFETY: the caller guarantees no other thread can access the process environment.
     unsafe { std::env::remove_var("GARCON_CONTROLLER_URL") };
     let command = prepare(arguments, environment);
-    if let Ok(WorkerCommand::Serve(options, _)) = &command {
+    if let Some((config_dir, runtime)) = command
+        .as_ref()
+        .ok()
+        .and_then(WorkerCommand::child_discovery)
+    {
         // SAFETY: the caller guarantees no other thread can access the process environment.
         unsafe {
             for key in WORKER_CLEARED_ENVIRONMENT {
                 std::env::remove_var(key);
             }
-            std::env::set_var("GARCON_CONFIG_DIR", &options.config_dir);
-            std::env::set_var("GARCON_RUNTIME", "executor");
+            std::env::set_var("GARCON_CONFIG_DIR", config_dir);
+            std::env::set_var("GARCON_RUNTIME", runtime);
         }
     }
     WorkerStartup(command.map_err(|error| error.to_string()))
@@ -453,23 +555,7 @@ fn run_worker(startup: WorkerStartup) -> ExitCode {
     let result = startup
         .0
         .map_err(Box::<dyn std::error::Error>::from)
-        .and_then(|command| {
-            let driver = build_server_runtime()?;
-            LocalSet::new().block_on(&driver, async {
-                match command {
-                    WorkerCommand::Help => {
-                        print!("{HELP}");
-                        Ok(())
-                    }
-                    WorkerCommand::ConnectionUrl(args, environment) => {
-                        show_connection_url(&args, &environment).await
-                    }
-                    WorkerCommand::Serve(options, environment) => {
-                        Executor::serve(options, environment.0).await
-                    }
-                }
-            })
-        });
+        .and_then(run_command);
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -477,6 +563,30 @@ fn run_worker(startup: WorkerStartup) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn run_command(command: WorkerCommand) -> ExecutorResult<()> {
+    match command {
+        WorkerCommand::Help => {
+            print!("{HELP}");
+            Ok(())
+        }
+        WorkerCommand::ConnectionUrl(args, environment) => {
+            on_server_runtime(async move { show_connection_url(&args, &environment).await })
+        }
+        WorkerCommand::Serve(options, environment) => {
+            on_server_runtime(Executor::serve(options, environment.0))
+        }
+        WorkerCommand::ManagedLocal(options) => {
+            let bootstrap = ManagedLocalBootstrap::read_from_parent()?;
+            on_server_runtime(Executor::serve_managed_local(options, bootstrap))
+        }
+    }
+}
+
+fn on_server_runtime(work: impl Future<Output = ExecutorResult<()>>) -> ExecutorResult<()> {
+    let driver = build_server_runtime()?;
+    LocalSet::new().block_on(&driver, work)
 }
 
 #[cfg(test)]
@@ -499,12 +609,11 @@ mod tests {
     }
 
     #[test]
-    fn help_names_the_native_worker_binaries() {
+    fn help_names_only_the_native_worker_binary() {
         let usage = HELP.split("\n\nOptions:").next().unwrap();
         assert!(
             usage.contains("\n  garcon-executor [options]       Dials GARCON_CONTROLLER_URL.\n")
         );
-        assert!(usage.contains("\n  garcon-server executor ...      Runs the same worker"));
         assert!(!HELP.contains("garcon executor") && !HELP.contains("bun "));
     }
 
@@ -1026,6 +1135,164 @@ mod tests {
                 parse_bind_address(Some(raw)).unwrap_err().to_string(),
                 "Scoped IPv6 listener bind addresses are not supported"
             );
+        }
+    }
+
+    fn managed_local_args(root: &str) -> Vec<String> {
+        args(&[
+            "--managed-local",
+            "--config-dir",
+            root,
+            "--workspace-dir",
+            "workspace",
+            "--project-base-dir=projects",
+            "--user-shell",
+            "/bin/sh",
+        ])
+    }
+
+    fn managed_local_error(arguments: &[String]) -> String {
+        let secret = create_executor_secret().unwrap();
+        let dial = format!("ws://127.0.0.1:1/executor#secret={secret}");
+        let environment =
+            environment(&[("HOME", "fixture-home"), ("GARCON_CONTROLLER_URL", &dial)]);
+        let error = prepare(arguments.to_vec(), environment)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(!error.contains(&secret));
+        error
+    }
+
+    #[test]
+    fn managed_local_takes_every_path_from_the_controller_and_ignores_a_dial_credential() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().to_str().unwrap();
+        let secret = create_executor_secret().unwrap();
+        let dial = format!("ws://127.0.0.1:1/executor#secret={secret}");
+        let environment = environment(&[
+            ("HOME", config),
+            ("GARCON_CONTROLLER_URL", &dial),
+            ("GARCON_CONFIG_DIR", "inherited"),
+        ]);
+        let Ok(WorkerCommand::ManagedLocal(options)) =
+            prepare(managed_local_args(config), environment)
+        else {
+            panic!("managed-local arguments were refused");
+        };
+        let cwd = std::env::current_dir().unwrap();
+        let cwd = cwd.to_str().unwrap();
+        assert_eq!(options.config_dir, config);
+        assert_eq!(options.workspace_dir, native::resolve(cwd, &["workspace"]));
+        assert_eq!(
+            options.project_base_path,
+            native::resolve(cwd, &["projects"])
+        );
+        assert_eq!(options.user_shell, "/bin/sh");
+        assert!(!root.path().join("executor").exists());
+    }
+
+    #[test]
+    fn managed_local_requires_the_controller_paths_and_refuses_remote_worker_options() {
+        let full = managed_local_args("/config");
+        for (flag, omitted) in [
+            ("config-dir", 1..3),
+            ("workspace-dir", 3..5),
+            ("project-base-dir", 5..6),
+            ("user-shell", 6..8),
+        ] {
+            let mut partial = full.clone();
+            partial.drain(omitted);
+            assert_eq!(
+                managed_local_error(&partial),
+                format!("--managed-local requires --{flag}"),
+            );
+        }
+        for (extra, message) in [
+            (
+                &["--listen", "0"][..],
+                "--listen is incompatible with --managed-local",
+            ),
+            (
+                &["--no-tls"],
+                "--no-tls is incompatible with --managed-local",
+            ),
+            (
+                &["--advertise-url", "ws://127.0.0.1:1/"],
+                "--advertise-url is incompatible with --managed-local",
+            ),
+            (
+                &["--bind-address=127.0.0.1"],
+                "--bind-address is incompatible with --managed-local",
+            ),
+            (
+                &["--tls-cert", "cert.pem"],
+                "--tls-cert is incompatible with --managed-local",
+            ),
+            (
+                &["--tls-private-key", "key.pem"],
+                "--tls-private-key is incompatible with --managed-local",
+            ),
+            (
+                &["--allow-unverified-tls"],
+                "--allow-unverified-tls is incompatible with --managed-local",
+            ),
+            (&["--workspace", "default"], INVALID_ARGUMENTS),
+            (&["--user-shell"], INVALID_ARGUMENTS),
+            (&["stray"], INVALID_ARGUMENTS),
+        ] {
+            let arguments = [full.clone(), args(extra)].concat();
+            assert_eq!(managed_local_error(&arguments), message, "{extra:?}");
+        }
+        assert_eq!(
+            managed_local_error(&[args(&["connection-url"]), full.clone()].concat()),
+            "connection-url is incompatible with --managed-local"
+        );
+        let mut inline = full.clone();
+        inline[0] = "--managed-local=yes".into();
+        assert_eq!(managed_local_error(&inline), INVALID_ARGUMENTS);
+        let secret = create_executor_secret().unwrap();
+        assert_eq!(
+            managed_local_error(&[full.clone(), vec![secret]].concat()),
+            INVALID_ARGUMENTS
+        );
+        for (flag, blank, message) in [
+            (
+                "--workspace-dir",
+                " \t",
+                "Invalid --workspace-dir value: must be a non-empty directory path.",
+            ),
+            (
+                "--project-base-dir",
+                "",
+                "Invalid --project-base-dir value: must be a non-empty directory path.",
+            ),
+            (
+                "--user-shell",
+                " ",
+                "Invalid --user-shell value: must be a non-empty shell.",
+            ),
+        ] {
+            let arguments = [full.clone(), vec![format!("{flag}={blank}")]].concat();
+            assert_eq!(managed_local_error(&arguments), message);
+        }
+    }
+
+    #[test]
+    fn managed_local_children_keep_the_controller_cli_runtime() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().to_str().unwrap();
+        let home = || environment(&[("HOME", config), ("USERPROFILE", config)]);
+        let managed = prepare(managed_local_args(config), home()).unwrap();
+        assert_eq!(managed.child_discovery(), Some((config, "controller")));
+        let standalone = prepare(
+            args(&["--listen", "0", "--no-tls", "--config-dir", config]),
+            home(),
+        )
+        .unwrap();
+        assert_eq!(standalone.child_discovery(), Some((config, "executor")));
+        for command in [args(&["--help"]), args(&["connection-url", "--no-tls"])] {
+            assert_eq!(prepare(command, home()).unwrap().child_discovery(), None);
         }
     }
 

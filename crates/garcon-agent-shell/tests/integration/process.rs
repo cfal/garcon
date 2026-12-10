@@ -1,4 +1,4 @@
-//! Ports `server-agents/shell/src/__tests__/process.test.ts` (TypeScript reference).
+//! Tests for shell command execution.
 
 #![cfg(unix)]
 
@@ -590,6 +590,43 @@ async fn loads_noninteractive_configuration_without_terminal_warnings_or_hiding_
         assert_eq!(captured.stdout, "configured");
         assert_eq!(captured.stderr, "profile diagnostic\ncommand diagnostic\n");
         assert_eq!(captured.result.exit_code, Some(0));
+    });
+}
+
+#[tokio::test]
+async fn loads_the_bash_profile_once_for_a_worker_started_over_ssh() {
+    each_family!(&[ShellFamily::Bash], |family, executable, root| async {
+        fs::write(
+            root.join(".bashrc"),
+            "printf \"profile diagnostic\\n\" >&2\n",
+        )
+        .await
+        .unwrap();
+        // Distribution bash sources ~/.bashrc itself for `bash -c` under SSH at shell level 1.
+        let mut variables = environment(&root);
+        variables.insert("SSH_CLIENT".into(), "192.0.2.1 50000 22".into());
+        variables.shift_remove("SHLVL");
+        let mut stderr = String::new();
+        let root_text = root.to_str().unwrap();
+        let result = execute_shell(ShellProcessOptions {
+            family,
+            executable: &executable,
+            source: "printf done",
+            cwd: root_text,
+            temporary_root: root_text,
+            signal: &CancellationToken::new(),
+            environment: Some(&variables),
+            output: &mut |channel, text| {
+                if let CommandOutputChannel::Stderr = channel {
+                    stderr.push_str(&text);
+                }
+                Ok(())
+            },
+        })
+        .await
+        .unwrap();
+        assert_eq!(stderr, "profile diagnostic\n");
+        assert_eq!(result.exit_code, Some(0));
     });
 }
 

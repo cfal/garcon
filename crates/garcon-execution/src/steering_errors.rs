@@ -1,4 +1,4 @@
-//! Ports the controller's steering error constructors.
+//! Steering error constructors and messages.
 
 use std::error::Error;
 

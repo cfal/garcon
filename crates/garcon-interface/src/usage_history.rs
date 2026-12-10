@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/interface/src/contracts/usage-history.ts`.
+//! The usage history facet, which reads usage from native history.
 
 use crate::{abort_signal::AbortSignal, resources::ExecutorResult};
 use async_trait::async_trait;

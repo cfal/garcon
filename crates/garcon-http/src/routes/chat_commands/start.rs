@@ -71,9 +71,14 @@ pub fn create_chat_start_routes(commands: Rc<StartCommands>) -> RouteMap<Route> 
             match result {
                 Ok(reply) => Ok(reply),
                 Err(error) if error.is::<MalformedJsonError>() => Err(error),
-                Err(error) if error.is::<ModelSelectionError>() => {
-                    Ok(json_error(error.to_string(), 422.0, None, None, None)?.map(Some))
-                }
+                Err(error) if error.is::<ModelSelectionError>() => Ok(json_error(
+                    error.to_string(),
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    None,
+                    None,
+                    None,
+                )
+                .map(Some)),
                 Err(error) => command_error(error.as_ref()),
             }
         }

@@ -33,7 +33,6 @@ use crate::{
         resolve_endpoint::resolve_agent_endpoint_with_abort_signal,
     },
     lifecycle::integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
-    migration::version_1_record_migration::Version1RecordMigration,
 };
 
 use super::{
@@ -132,13 +131,7 @@ pub fn create_direct_integration<R: DirectCompatibleRuntime + 'static>(
                 })
             }
         })),
-        migrate_owned_storage: None,
     });
-    let migration = Version1RecordMigration {
-        settings: settings.clone(),
-        native_sessions: None,
-        translate_model: None,
-    };
     AgentIntegration {
         descriptor: options.descriptor,
         literal_execution: None,
@@ -152,7 +145,6 @@ pub fn create_direct_integration<R: DirectCompatibleRuntime + 'static>(
         catalog: Rc::new(catalog),
         settings,
         lifecycle: Rc::new(lifecycle),
-        migration: Rc::new(migration),
         readiness: None,
         auth: Some(Rc::new(Auth)),
         commands: None,

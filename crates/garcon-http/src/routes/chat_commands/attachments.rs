@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/attachments/validation.ts`.
+//! Validates attachments submitted with chat commands.
 
 use std::sync::LazyLock;
 

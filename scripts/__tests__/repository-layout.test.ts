@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { checkoutLayout } from '../layout-paths.ts';
-import { liveLayoutSites, markdownLinkProblems, repositoryInputExists, rustPathSites, tsPathSites, tsSharedPathOperands } from '../repository-layout-checks.ts';
+import { liveLayoutSites, markdownLinkProblems, repositoryInputExists, retiredBinaryLines, rustPathSites, tsPathSites, tsSharedPathOperands } from '../repository-layout-checks.ts';
 
 const root = resolve(import.meta.dir, '../..');
 const nested = checkoutLayout(['server/Cargo.toml']);
@@ -47,6 +47,26 @@ test('the index and live repository references stay on the active layout', () =>
     }
   }
   expect(violations.join('\n')).toBe('');
+});
+
+test('only dated records name the retired combined binary', () => {
+  const text = /\.(?:[cm]?[jt]sx?|rs|md|toml|ya?ml|json|sh|ps1|txt|html|svelte|css)$|(?:^|\/)(?:Dockerfile|LICENSE)$/;
+  const violations = trackedFiles().filter(file => text.test(file)).flatMap(file =>
+    retiredBinaryLines(file, readFileSync(join(root, file), 'utf8')).map(line => `${file}:${line}`));
+  expect(violations).toEqual([]);
+});
+
+test('the retired binary scan keeps the wire header and finds planted names', () => {
+  const planted = [
+    "headers.set('x-garcon-server-instance', id);",
+    'cargo build --release -p garcon-server',
+    'CMD ["garcon-server"]',
+    'garcon_server::run()',
+    'Run garcon-controller beside garcon-executor.',
+  ].join('\n');
+  expect(retiredBinaryLines('scripts/planted.ts', planted)).toEqual([2, 3, 4]);
+  expect(retiredBinaryLines('docs/rust/DECISIONS.md', planted)).toEqual([]);
+  expect(retiredBinaryLines('docs/rust/research/planted.md', planted)).toEqual([]);
 });
 
 test('crate oracle, fixture and manifest directory operands resolve from their real anchors', () => {

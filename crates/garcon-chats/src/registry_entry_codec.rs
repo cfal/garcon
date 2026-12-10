@@ -20,11 +20,9 @@ use garcon_contract::{
 };
 use garcon_interface::transcript::AgentNativeSessionRef;
 use garcon_js::{
-    OptionalNullable,
-    date_parse::date_parse,
-    is_safe_integer,
+    OptionalNullable, is_safe_integer,
     json::{Opaque, as_number},
-    number_to_string,
+    number_to_string, parse_iso_timestamp,
 };
 use serde_json::{Map, Value};
 
@@ -427,7 +425,7 @@ pub fn required_timestamp<'a>(
 ) -> Result<&'a str, RegistryCodecError> {
     value
         .as_str()
-        .filter(|text| !text.is_empty() && date_parse(text).is_some())
+        .filter(|text| parse_iso_timestamp(text).is_some())
         .ok_or_else(|| invalid(format!("Invalid carryover {field}")))
 }
 

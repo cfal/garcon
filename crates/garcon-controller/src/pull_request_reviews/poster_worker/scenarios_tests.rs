@@ -1,4 +1,5 @@
-//! Ports `legacy/server/controller/pull-request-reviews/__tests__/poster.test.ts`.
+//! Scenario tests for posting reviews: claims, executor preflight, unknown
+//! outcomes, and actor changes.
 
 use std::{rc::Rc, time::Duration};
 

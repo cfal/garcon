@@ -1,4 +1,4 @@
-//! Ports POST /api/v1/chats/read from the chat routes.
+//! Serves POST /api/v1/chats/read.
 
 use std::rc::Rc;
 

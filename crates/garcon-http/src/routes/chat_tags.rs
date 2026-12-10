@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/routes/chat-tags.ts`.
+//! Chat tag routes.
 
 use std::{error::Error, rc::Rc};
 
@@ -236,7 +236,7 @@ fn transition_target(value: &Value) -> Option<ChatTagTransitionTarget> {
 fn validation_error(message: &'static str) -> RouteResponse {
     route_error(
         message,
-        400.0,
+        StatusCode::BAD_REQUEST,
         Some(CHAT_TAG_ERROR_CODES.validation_failed),
         Some(false),
     )

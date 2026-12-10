@@ -1,7 +1,8 @@
-//! Ports `contract/agent-integration.ts`.
+//! Agent integration descriptors and settings by ID, shared with
+//! `contract/agent-integration.ts`.
 //!
 //! Known difference: parsing `{"__proto__":{"ownerId":"__proto__","schemaVersion":1,"values":{}}}`
-//! as settings by ID replaces the original object's prototype and writes
+//! as settings by ID replaces the TypeScript object's prototype and writes
 //! `{}` to JSON. The Rust map retains the key.
 
 use indexmap::IndexMap;

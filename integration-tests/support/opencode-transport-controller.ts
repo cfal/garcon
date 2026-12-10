@@ -34,7 +34,9 @@ export class OpenCodeTransportController {
 
   static forFixture(fixture: IntegrationFixture, executorId = fixture.client.executorId): OpenCodeTransportController {
     const owner = openCodeStateOwner(fixture, executorId);
-    const pid = owner === 'remote-controller' ? fixture.garcon.pid : [...fixture.executionProcessIds].at(-1);
+    // The proxy directory is keyed by the OpenCode wrapper's parent: Local's managed
+    // worker for the controller's Local, otherwise the lane's own execution process.
+    const pid = owner === 'remote-controller' ? fixture.garcon.localWorkerPid : [...fixture.executionProcessIds].at(-1);
     if (pid == null) throw new Error('Execution runtime has not started.');
     return new OpenCodeTransportController(join(openCodePaths(fixture.executionDirs, owner).proxy, String(pid)));
   }

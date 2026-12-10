@@ -4,6 +4,7 @@ pub mod abortable_wait;
 pub mod bounded_text_stream;
 pub mod chat_board_error;
 pub mod concurrency;
+pub mod detached_failures;
 pub mod domain_error;
 pub mod errors;
 pub mod event_loop;
@@ -39,8 +40,12 @@ pub mod terminal_framing;
 pub mod ticket_error;
 pub mod timer_resolution;
 pub mod tracked_tasks;
-pub mod unhandled_rejection_policy;
 pub mod user_shell;
 pub mod workspace_lease;
 
 pub use keyed_lock::KeyedLock;
+
+/// Whether the workspace was compiled with `opt-level = 0`. Test latency
+/// bounds read this rather than `cfg!(debug_assertions)`, which the optimized
+/// `ci-test` profile also enables.
+pub const UNOPTIMIZED_BUILD: bool = matches!(env!("GARCON_OPT_LEVEL").as_bytes(), b"0");

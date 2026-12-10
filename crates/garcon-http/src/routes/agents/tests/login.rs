@@ -1,8 +1,6 @@
 use std::{cell::RefCell, rc::Rc};
 
-use garcon_base::{
-    log::create_logger, unhandled_rejection_policy::install_unhandled_rejection_policy,
-};
+use garcon_base::{detached_failures::DetachedFailures, log::create_logger};
 use garcon_contract::{
     agent_auth::{AgentAuthLoginCompleteResult, AgentAuthLoginLaunchResult, AgentDeviceAuthInfo},
     agents::AgentCatalogEntry,
@@ -244,9 +242,7 @@ async fn status(
 fn cache() -> Rc<ModelCatalogResponseCache> {
     Rc::new(ModelCatalogResponseCache::new(
         Rc::new(ManualClock::new(0)),
-        Rc::new(install_unhandled_rejection_policy(Rc::new(create_logger(
-            "login-test",
-        )))),
+        Rc::new(DetachedFailures::new(Rc::new(create_logger("login-test")))),
     ))
 }
 

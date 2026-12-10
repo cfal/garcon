@@ -1,4 +1,4 @@
-//! Ports `legacy/server/remote/transport/rpc-admission.ts`.
+//! Admission for outstanding RPC calls, bounded in total and on the bulk lane.
 
 use std::cell::Cell;
 use std::rc::Rc;

@@ -1,6 +1,4 @@
 //! The agent integration and execution runtime contracts (ADR-024).
-//!
-//! Ports `legacy/server-agents/interface/src/`, one module per TypeScript file.
 
 pub mod abort_signal;
 pub mod cli_updates;

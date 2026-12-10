@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/agents/pi/pi-rpc-runtime.ts` (TypeScript reference).
+//! The Pi runtime over the long-lived Pi RPC process.
 
 #[cfg(all(test, unix))]
 mod tests;
@@ -19,7 +19,7 @@ use garcon_agents_common::{
         AgentRuntimeEvent, ProviderRunOutcome, RuntimeSteerRequest, RuntimeSteerTarget,
         publish_contained, runtime_event_type, runtime_rows,
     },
-    lifecycle::process_control::spawn_with_child_path,
+    lifecycle::process_group::ProcessGroupChild,
     shared::{
         idle_session_purger::{
             DEFAULT_IDLE_SESSION_MAX_AGE_MS, DEFAULT_IDLE_SESSION_PURGE_INTERVAL_MS,
@@ -518,7 +518,7 @@ impl PiRpcRuntime {
         let (binary, args) = argv.split_first().ok_or("Pi CLI command is empty")?;
         let env = build_pi_cli_env(request.env_overrides.as_ref());
         let path = env.get("PATH").map(OsStr::new);
-        let mut proc = match spawn_with_child_path(binary, path, |command| {
+        let mut proc = match ProcessGroupChild::spawn_with_child_path(binary, path, |command| {
             command
                 .args(args)
                 .current_dir(&request.project_path)
@@ -533,14 +533,12 @@ impl PiRpcRuntime {
             Err(error) => return Err(spawn_failure_async(binary, error).await.into()),
         };
         let stdin = proc
-            .stdin
-            .take()
+            .take_stdin()
             .map(|pipe| Box::new(pipe) as Box<dyn tokio::io::AsyncWrite + Unpin>);
         let stdout = proc
-            .stdout
-            .take()
+            .take_stdout()
             .map(|pipe| Box::new(pipe) as Box<dyn tokio::io::AsyncRead + Unpin>);
-        let stderr = proc.stderr.take();
+        let stderr = proc.take_stderr();
         let process = PiProcess::supervise(proc);
         let now = self.now();
         let id = resume.map_or_else(

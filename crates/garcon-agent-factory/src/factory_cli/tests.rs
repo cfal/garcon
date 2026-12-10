@@ -7,7 +7,9 @@ use std::{
 
 use futures::FutureExt;
 use garcon_agents_common::direct::conformance_host::conformance_host;
-use garcon_agents_common::lifecycle::command_runner::exit_code;
+use garcon_agents_common::lifecycle::{
+    command_runner::exit_code, process_group::ProcessGroupChild,
+};
 use garcon_interface::host::AgentEnvironmentReader;
 use garcon_js::ManualClock;
 use tokio::{
@@ -129,13 +131,14 @@ async fn oversized_stdout_drains_accepted_events_then_fails_and_reaps() {
         let session = runtime.session(CHAT, ID);
         let turn = runtime.turn(fixture.request("frame-limit").execution.operation, None, None);
         session.active.replace(Some(turn.clone()));
-        let mut child = Command::new("cat")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        let _keep_child_alive = child.stdin.take().unwrap();
+        let mut child = ProcessGroupChild::spawn(
+            Command::new("cat")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .kill_on_drop(true),
+        )
+        .unwrap();
+        let _keep_child_alive = child.take_stdin().unwrap();
         let child = Rc::new(CommandChild::supervise(child, None));
         let frame = br#"{"type":"message","role":"assistant","text":"at cap"}"#;
         let (mut stdout, read) = tokio::io::duplex(256);
@@ -264,6 +267,7 @@ async fn escalates_retains_unconfirmed_admission_and_recovers_on_late_exit() {
         let mut child = Command::new("bun")
             .args(["-e", "process.on('SIGTERM', () => console.log('term')); console.log('ready'); setInterval(() => {}, 1000)"])
             .stdout(Stdio::piped())
+            .process_group(0)
             .kill_on_drop(true)
             .spawn().unwrap();
         let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
@@ -583,4 +587,32 @@ fn submits_attachment_removal_before_turn_completion_returns() {
                 "the removal was submitted after completion returned"
             );
         }));
+}
+
+#[tokio::test]
+async fn exec_sweeps_a_grandchild_that_holds_its_output() {
+    use garcon_agents_common::test_support::{GrandchildTerm, OwnedGrandchild};
+
+    let grandchild = OwnedGrandchild::default();
+    let binary = grandchild.directory().join("droid");
+    let script = grandchild.script(GrandchildTerm::Ignore, "cat > /dev/null; printf done");
+    garcon_cases::fixtures::write_executable(
+        &binary,
+        format!("#!/bin/sh\n{script}").as_bytes(),
+        0o700,
+    )
+    .unwrap();
+    let config = crate::config::create_factory_config(Rc::new(Environment {
+        binary: binary.to_str().unwrap().to_owned(),
+        home: grandchild.directory().to_str().unwrap().to_owned(),
+    }));
+    let output = timeout(
+        Duration::from_secs(10),
+        run_factory_exec(&["exec".to_owned()], "synthetic prompt", &config, false),
+    )
+    .await
+    .expect("a grandchild held the Factory output open")
+    .unwrap();
+    assert_eq!(output, "done");
+    grandchild.assert_gone().await;
 }

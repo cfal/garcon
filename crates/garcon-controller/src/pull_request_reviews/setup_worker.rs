@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/pull-request-reviews/setup.ts`.
+//! Prepares the pull request review feature and binds its runtime.
 
 use std::{path::Path, rc::Rc};
 

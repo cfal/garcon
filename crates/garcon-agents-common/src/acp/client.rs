@@ -1,4 +1,5 @@
-//! Ports `server-agents/common/src/acp/client.ts` (TypeScript reference).
+//! The ACP client: its connection and its session, prompt, configuration, and
+//! cancellation requests.
 
 use std::cell::RefCell;
 use std::future::Future;

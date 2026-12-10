@@ -1,4 +1,4 @@
-//! Ports `legacy/server/remote/client/remote-git.ts`.
+//! The remote Git and GitHub services over RPC.
 
 use std::{future::Future, pin::pin, rc::Rc, time::Duration};
 

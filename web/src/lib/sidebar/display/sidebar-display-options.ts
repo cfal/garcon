@@ -11,6 +11,7 @@ export interface SidebarDisplayOptions {
 	groupingFields: readonly SidebarGroupingSelection[];
 	nestDelegatedChats: boolean;
 	separateArchivedBranches: boolean;
+	hideIdleDelegatedChats: boolean;
 	inactivityDuration: SidebarInactivityDuration;
 	groupNestedProjectPaths: boolean;
 	chatItemLayout: ChatItemLayout;
@@ -25,6 +26,7 @@ export type SidebarDisplayPreferences = Pick<
 	| 'sidebarGroupingFields'
 	| 'sidebarNestDelegatedChats'
 	| 'sidebarSeparateArchivedBranches'
+	| 'sidebarHideIdleDelegatedChats'
 	| 'sidebarInactivityDuration'
 	| 'sidebarGroupNestedProjectPaths'
 	| 'sidebarChatItemLayout'
@@ -36,6 +38,7 @@ export function defaultSidebarDisplayPreferences(): SidebarDisplayPreferences {
 		sidebarGroupingFields: defaultSidebarGroupingFields(),
 		sidebarNestDelegatedChats: true,
 		sidebarSeparateArchivedBranches: false,
+		sidebarHideIdleDelegatedChats: true,
 		sidebarInactivityDuration: '3-days',
 		sidebarGroupNestedProjectPaths: false,
 		sidebarChatItemLayout: 'single-line',
@@ -51,6 +54,7 @@ export function sidebarDisplayOptions(
 		groupingFields: preferences.sidebarGroupingFields,
 		nestDelegatedChats: preferences.sidebarNestDelegatedChats,
 		separateArchivedBranches: preferences.sidebarSeparateArchivedBranches,
+		hideIdleDelegatedChats: preferences.sidebarHideIdleDelegatedChats,
 		inactivityDuration: preferences.sidebarInactivityDuration,
 		groupNestedProjectPaths: preferences.sidebarGroupNestedProjectPaths,
 		chatItemLayout: preferences.sidebarChatItemLayout,

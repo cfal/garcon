@@ -83,7 +83,7 @@ test.skipIf(backendsForTrace(['remote-executor-dials']).length === 0)('external 
   }, { executionBackend: 'remote-executor-dials' });
 }, 45_000);
 
-test.each(backendsForTrace(['in-process', 'remote-controller-dials', 'remote-executor-dials']))('provider saves apply draft executor sets, including offline hosts (%s)', async (executionBackend) => {
+test.each(backendsForTrace(['local', 'remote-controller-dials', 'remote-executor-dials']))('provider saves apply draft executor sets, including offline hosts (%s)', async (executionBackend) => {
   await withIntegrationFixture(`provider-save-${executionBackend}`, async ({ client, fakeProviders }) => {
     const offline = await client.post<{ id: string }>('/api/v1/executors', { label: 'Synthetic offline worker', direction: 'executor-connects' });
     const executorIds = [...new Set(['local', client.executorId, offline.id])];

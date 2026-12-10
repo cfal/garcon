@@ -1,4 +1,4 @@
-//! Ports `server/runtime/projects/project-service.ts` (TypeScript reference).
+//! The executor project service.
 
 use std::rc::Rc;
 

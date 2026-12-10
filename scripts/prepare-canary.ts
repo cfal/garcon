@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { chmod, copyFile, cp, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
-import { canaryArchives, canaryChecksums, canaryRoleFiles, canaryRoles, checksumName, verifyCanaryAssets } from './canary-assets.js';
+import { canaryArchives, canaryChecksums, canaryRoleBinaries, canaryRoleFiles, canaryRoles, checksumName, verifyCanaryAssets } from './canary-assets.js';
 import { bundleFiles } from './release-assets.js';
 import { rustBundleBinaries, sha256File } from './rust-packaging.js';
 import { runSmokeCommand, smokeCanaryRole } from './smoke-canary.js';
@@ -12,7 +12,7 @@ const license = join(root, 'LICENSE');
 const manifestName = 'canary-manifest.json';
 
 function roleManifest(role: string, commit: string) {
-  return { commit, role, target: 'x86_64-unknown-linux-musl', linkage: 'static', binaries: [`bin/garcon-${role}`, 'bin/garcon-cli'] };
+  return { commit, role, target: 'x86_64-unknown-linux-musl', linkage: 'static', binaries: canaryRoleBinaries(role) };
 }
 
 export async function extractCanaryRole(archive: string, extracted: string, role: string, inputs: string[], commit: string) {
@@ -71,7 +71,7 @@ async function prepareCanary(bundle: string, musl: string, output: string, commi
   }
   const inputs = await bundleFiles(bundle);
   if (JSON.stringify((await readdir(musl)).sort()) !== JSON.stringify([...rustBundleBinaries].sort())) {
-    throw new Error('Expected the four Linux x86-64 musl binaries');
+    throw new Error(`Expected the ${rustBundleBinaries.length} Linux x86-64 musl binaries`);
   }
   await mkdir(output, { recursive: true });
   if ((await readdir(output)).length !== 0) throw new Error('Expected an empty canary output directory');

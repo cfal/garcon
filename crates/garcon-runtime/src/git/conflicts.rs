@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/conflicts.ts` (TypeScript reference).
+//! Lists merge conflicts and resolves them.
 
 #[cfg(test)]
 mod tests;

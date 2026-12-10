@@ -338,7 +338,7 @@ async fn rejects_image_attachments_when_the_selected_factory_model_does_not_supp
         config.project_base_path.clone_from(&base);
         let provider = Rc::new(Provider::default());
         provider.catalog_model.set(Some(("glm-5", false)));
-        let controller = Controller::start(config, Rc::new(Local::for_agent(base, &provider, "factory")))
+        let controller = Controller::start_with_test_local(config, Rc::new(Local::for_agent(base, &provider, "factory")))
             .await.unwrap();
         let (status, _, body) = http_runs::request(&controller, "POST", "start", json!({
             "origin":"interactive", "clientRequestId":"start-request", "clientMessageId":"start-message",

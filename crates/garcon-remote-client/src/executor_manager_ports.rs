@@ -40,6 +40,13 @@ pub trait ManagedRemoteExecutor: ExecutionRuntimeApi {
     fn bulk_status(&self) -> ExecutorBulkStatus;
     fn on_bulk_changed(&self, listener: RemoteBulkListener) -> Subscription;
     fn diagnostics(&self) -> Option<RpcConnectionDiagnostics>;
+    /// Settles the session of a worker whose process is known to have exited.
+    /// Its producer relay and reply journal died with it, so the reconnect
+    /// grace is skipped and the client goes offline until a replacement
+    /// worker connects on the same link. A report naming an instance applies
+    /// only while that instance is the installed one; it returns whether the
+    /// session was settled.
+    fn worker_process_exited(&self, expected_instance_id: Option<&str>) -> bool;
 }
 
 pub trait RemoteExecutorFactory {

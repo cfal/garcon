@@ -71,7 +71,11 @@ describe('sidebar tree guide geometry', () => {
 		'uses title arrows instead of rails in the %s preview',
 		(chatItemLayout) => {
 			const { container } = render(SidebarDisplayPreview, {
-				options: { ...DEFAULT_SIDEBAR_DISPLAY_OPTIONS, chatItemLayout },
+				options: {
+					...DEFAULT_SIDEBAR_DISPLAY_OPTIONS,
+					hideIdleDelegatedChats: false,
+					chatItemLayout,
+				},
 			});
 			expect(container.querySelector('[data-sidebar-tree-guides]')).toBeNull();
 			const arrows = container.querySelectorAll('[data-sidebar-delegation-arrow]');

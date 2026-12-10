@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/discard.ts` (TypeScript reference).
+//! Discards working tree changes.
 
 use std::io::ErrorKind;
 

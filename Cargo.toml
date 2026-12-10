@@ -20,6 +20,7 @@ members = [
   "crates/garcon-cases",
   "crates/garcon-chats",
   "crates/garcon-cli",
+  "crates/garcon-composition-tests",
   "crates/garcon-contract",
   "crates/garcon-controller",
   "crates/garcon-execution",
@@ -34,7 +35,6 @@ members = [
   "crates/garcon-remote-client",
   "crates/garcon-runtime",
   "crates/garcon-search",
-  "crates/garcon-server",
   "crates/garcon-stores",
   "crates/garcon-tls",
 ]
@@ -45,9 +45,23 @@ license = "GPL-3.0"
 publish = false
 
 [workspace.dependencies]
+garcon-agent-amp = { path = "crates/garcon-agent-amp" }
+garcon-agent-antigravity = { path = "crates/garcon-agent-antigravity" }
+garcon-agent-claude = { path = "crates/garcon-agent-claude" }
+garcon-agent-codex = { path = "crates/garcon-agent-codex" }
+garcon-agent-cursor = { path = "crates/garcon-agent-cursor" }
+garcon-agent-direct-anthropic-compatible = { path = "crates/garcon-agent-direct-anthropic-compatible" }
+garcon-agent-direct-openai-compatible = { path = "crates/garcon-agent-direct-openai-compatible" }
+garcon-agent-direct-openai-responses-compatible = { path = "crates/garcon-agent-direct-openai-responses-compatible" }
+garcon-agent-factory = { path = "crates/garcon-agent-factory" }
+garcon-agent-opencode = { path = "crates/garcon-agent-opencode" }
+garcon-agent-pi = { path = "crates/garcon-agent-pi" }
+garcon-agent-shell = { path = "crates/garcon-agent-shell" }
 garcon-agents-common = { path = "crates/garcon-agents-common" }
 garcon-base = { path = "crates/garcon-base" }
 garcon-cases = { path = "crates/garcon-cases" }
+garcon-chats = { path = "crates/garcon-chats" }
+garcon-cli = { path = "crates/garcon-cli" }
 garcon-contract = { path = "crates/garcon-contract" }
 garcon-controller = { path = "crates/garcon-controller" }
 garcon-execution = { path = "crates/garcon-execution" }
@@ -60,23 +74,47 @@ garcon-ledger = { path = "crates/garcon-ledger" }
 garcon-link = { path = "crates/garcon-link" }
 garcon-outbound = { path = "crates/garcon-outbound" }
 garcon-remote-client = { path = "crates/garcon-remote-client" }
+garcon-runtime = { path = "crates/garcon-runtime" }
+garcon-search = { path = "crates/garcon-search" }
 garcon-stores = { path = "crates/garcon-stores" }
 garcon-tls = { path = "crates/garcon-tls" }
 async-trait = "0.1"
+base64 = "0.23"
 bytes = "1"
+encoding_rs = "0.8"
 futures = "0.3"
+getrandom = "0.4"
+http = "1"
+http-body-util = "0.1"
+hyper = "1"
+hyper-util = { version = "0.1", features = ["tokio"] }
+icu_normalizer = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
 indexmap = { version = "2", features = ["serde"] }
+libc = "0.2"
+memchr = "2"
 mimalloc = { version = "=0.1.52", default-features = false }
+portable-pty = "0.9"
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
+regex = "1"
+regress = "0.12"
 rusqlite = { version = "=0.43.0", features = ["bundled"] }
+rustix = "1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = "1"
 ryu-js = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value", "unbounded_depth"] }
+sha1 = "0.10"
 sha2 = "0.10"
+stacker = "0.1"
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }
+tokio-tungstenite = { version = "0.27", default-features = false }
 tokio-util = "0.7"
 url = "2"
+uuid = { version = "1", features = ["v4"] }
+windows-sys = "0.61"
 
 [workspace.lints.clippy]
 allow_attributes = "deny"

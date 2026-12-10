@@ -11,6 +11,7 @@
 		sidebarGroupingFields: settings.sidebarGroupingFields,
 		sidebarNestDelegatedChats: settings.sidebarNestDelegatedChats,
 		sidebarSeparateArchivedBranches: settings.sidebarSeparateArchivedBranches,
+		sidebarHideIdleDelegatedChats: settings.sidebarHideIdleDelegatedChats,
 		sidebarInactivityDuration: settings.sidebarInactivityDuration,
 		sidebarGroupNestedProjectPaths: settings.sidebarGroupNestedProjectPaths,
 		sidebarChatItemLayout: settings.sidebarChatItemLayout,

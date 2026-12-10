@@ -5,8 +5,8 @@ use std::process::Command;
 
 use garcon_cases::{CaseError, replay, round_tripped};
 use garcon_controller::config::{
-    ConfigEnvironment, ConfigError, HELP_OPTIONS, ServerBinary, ServerConfig, help_text,
-    is_help_requested, parse_server_config,
+    ConfigEnvironment, ConfigError, HELP_OPTIONS, ServerConfig, help_text, is_help_requested,
+    parse_server_config,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -367,12 +367,35 @@ fn validates_websocket_client_limits_during_initialization() {
 }
 
 #[test]
-fn parses_the_explicit_carryover_rollback_startup_flag() {
-    assert!(
-        configure(&["--rollback-carryover-migration"], &[])
-            .unwrap()
-            .rollback_carry_over_migration
-    );
+fn refuses_unknown_options_by_name_without_echoing_their_values() {
+    for (args, name) in [
+        (
+            &["--rollback-carryover-migration"][..],
+            "--rollback-carryover-migration",
+        ),
+        (&["--port", "0", "--prot=1"][..], "--prot"),
+        (
+            &["--workspace-dir=/work", "--secret=private-value"][..],
+            "--secret",
+        ),
+    ] {
+        let error = configure(args, &[]).unwrap_err().to_string();
+        assert_eq!(
+            error,
+            format!("Unknown option: {name}. Use --help for usage.")
+        );
+    }
+    for args in [
+        &["--disable-auth=true", "--trust-proxy=true"][..],
+        &[
+            "--port=0",
+            "--bind-address",
+            "127.0.0.1",
+            "--without-local-executor",
+        ][..],
+    ] {
+        assert!(configure(args, &[]).is_ok(), "{args:?}");
+    }
 }
 
 #[test]
@@ -381,6 +404,113 @@ fn treats_empty_disable_auth_as_unset_so_the_cli_flag_can_apply() {
         configure(&["--disable-auth"], &[("GARCON_DISABLE_AUTH", "")])
             .unwrap()
             .auth_disabled
+    );
+}
+
+#[test]
+fn starts_the_managed_local_executor_unless_the_flag_or_environment_disables_it() {
+    let enabled = |args: &[&str], variables: &[(&str, &str)]| {
+        configure(args, variables).map(|config| config.local_executor_enabled)
+    };
+    assert!(enabled(&[], &[]).unwrap());
+    assert!(enabled(&["--with-local-executor"], &[]).unwrap());
+    assert!(!enabled(&["--without-local-executor"], &[]).unwrap());
+    for value in ["false", "0", "off", "NO"] {
+        assert!(!enabled(&[], &[("GARCON_LOCAL_EXECUTOR", value)]).unwrap());
+    }
+    for value in ["true", "1", "on", "yes", ""] {
+        assert!(enabled(&[], &[("GARCON_LOCAL_EXECUTOR", value)]).unwrap());
+    }
+    assert!(
+        enabled(
+            &["--with-local-executor"],
+            &[("GARCON_LOCAL_EXECUTOR", "false")]
+        )
+        .unwrap()
+    );
+    assert!(
+        !enabled(
+            &["--without-local-executor"],
+            &[("GARCON_LOCAL_EXECUTOR", "true")]
+        )
+        .unwrap()
+    );
+    assert_eq!(
+        enabled(&[], &[("GARCON_LOCAL_EXECUTOR", "sometimes")])
+            .unwrap_err()
+            .to_string(),
+        "Invalid GARCON_LOCAL_EXECUTOR value: sometimes. Must be a boolean-like value."
+    );
+    for variables in [&[][..], &[("GARCON_LOCAL_EXECUTOR", "true")][..]] {
+        assert_eq!(
+            enabled(
+                &["--with-local-executor", "--without-local-executor"],
+                variables
+            )
+            .unwrap_err()
+            .to_string(),
+            "Choose only one of --with-local-executor or --without-local-executor."
+        );
+    }
+}
+
+#[test]
+fn resolves_an_explicit_executor_binary_with_cli_precedence_and_rejects_blank_paths() {
+    let binary = |args: &[&str], variables: &[(&str, &str)]| {
+        configure(args, variables).map(|config| config.executor_binary)
+    };
+    let cwd = std::env::current_dir().unwrap();
+    assert_eq!(binary(&[], &[]).unwrap(), None);
+    assert_eq!(
+        binary(&["--executor-binary", "/opt/garcon/garcon-executor"], &[]).unwrap(),
+        Some("/opt/garcon/garcon-executor".into())
+    );
+    assert_eq!(
+        binary(&["--executor-binary=bin/garcon-executor"], &[]).unwrap(),
+        Some(cwd.join("bin/garcon-executor").to_str().unwrap().to_owned())
+    );
+    assert_eq!(
+        binary(&[], &[("GARCON_EXECUTOR_BINARY", "/env/garcon-executor")]).unwrap(),
+        Some("/env/garcon-executor".into())
+    );
+    assert_eq!(
+        binary(
+            &["--executor-binary", "/cli/garcon-executor"],
+            &[("GARCON_EXECUTOR_BINARY", "/env/garcon-executor")]
+        )
+        .unwrap(),
+        Some("/cli/garcon-executor".into())
+    );
+    for blank in ["", " "] {
+        let flag = format!("--executor-binary={blank}");
+        for result in [
+            binary(&[flag.as_str()], &[]),
+            binary(&[], &[("GARCON_EXECUTOR_BINARY", blank)]),
+        ] {
+            assert_eq!(
+                result.unwrap_err().to_string(),
+                "Invalid --executor-binary value: must be a non-empty file path."
+            );
+        }
+    }
+    assert_eq!(
+        binary(&["--executor-binary"], &[]).unwrap_err().to_string(),
+        "--executor-binary requires a value. Usage: --executor-binary <path>"
+    );
+    // An explicit binary does not re-enable a disabled Local.
+    let config = configure(
+        &[
+            "--without-local-executor",
+            "--executor-binary",
+            "/opt/garcon-executor",
+        ],
+        &[],
+    )
+    .unwrap();
+    assert!(!config.local_executor_enabled);
+    assert_eq!(
+        config.executor_binary.as_deref(),
+        Some("/opt/garcon-executor")
     );
 }
 
@@ -407,13 +537,7 @@ fn help_is_only_for_the_controller_and_names_the_native_binaries() {
     assert!(!is_help_requested(&owned_args(&["executor", "--help"])));
     assert!(!is_help_requested(&owned_args(&["--help=true"])));
     assert_eq!(
-        help_text(ServerBinary::Combined),
-        format!(
-            "Garcon Server\n\nUsage:\n  garcon-server [options]\n  garcon-server executor --help\n\n{HELP_OPTIONS}"
-        )
-    );
-    assert_eq!(
-        help_text(ServerBinary::ControllerOnly),
+        help_text(),
         format!("Garcon Server\n\nUsage:\n  garcon-controller [options]\n\n{HELP_OPTIONS}")
     );
     let output = Command::new(env!("CARGO_BIN_EXE_garcon-controller"))
@@ -423,10 +547,18 @@ fn help_is_only_for_the_controller_and_names_the_native_binaries() {
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
     let output = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(
-        output.trim_end(),
-        help_text(ServerBinary::ControllerOnly).trim_end()
-    );
+    assert_eq!(output.trim_end(), help_text().trim_end());
     assert!(output.contains("  --bind-address <host-or-ip>    Bind hostname/address."));
+    for line in [
+        "  --with-local-executor          Start the managed Local executor (default).",
+        "  --without-local-executor       Start without a Local executor; only remote executors run chats.",
+        "  --executor-binary <path>       Local executor binary. Default: garcon-executor beside this binary.",
+        "  GARCON_LOCAL_EXECUTOR            Start the managed Local executor. Default: true",
+        "  GARCON_EXECUTOR_BINARY           Local executor binary; PATH is never searched.",
+    ] {
+        assert!(output.contains(line), "{line}");
+    }
+    assert!(!output.contains("--no-local-executor"));
+    assert!(!output.contains("--rollback-carryover-migration"));
     assert!(!output.contains("--runtime-origin"));
 }

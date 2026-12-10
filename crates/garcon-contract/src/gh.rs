@@ -1,4 +1,5 @@
-//! Ports `contract/gh.ts`.
+//! GitHub identities, methods, and their requests and results, shared with
+//! `contract/gh.ts`.
 use garcon_js::Number;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};

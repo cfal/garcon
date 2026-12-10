@@ -8,7 +8,7 @@ import { inspectCliContext, invokeCliProbe } from '../../support/ipc-cli-probe.j
 const future = '2099-01-01T09:00:00.000Z';
 interface ScheduleResult { revision: number; scheduledPrompt: ScheduledPrompt }
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`schedule management through the real CLI (${executionBackend})`, async () => {
     await withCliFixture(`cli-schedules-${executionBackend}`, async fixture => {
       const origin = fixture.client.executorId;

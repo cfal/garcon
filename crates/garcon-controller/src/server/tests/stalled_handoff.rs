@@ -230,10 +230,12 @@ async fn tlv5_handoff_05_recovers_a_peer_while_the_first_chat_is_parked_reopenin
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let controller =
-                Controller::start(config(root.path()), Rc::new(DisposeProbe::default()))
-                    .await
-                    .unwrap();
+            let controller = Controller::start_with_test_local(
+                config(root.path()),
+                Rc::new(DisposeProbe::default()),
+            )
+            .await
+            .unwrap();
             let surface = controller.chats();
             let startup = surface.startup_tasks();
             startup.close();

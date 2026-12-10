@@ -12,8 +12,7 @@ use garcon_base::listener_set::ListenerSet;
 use garcon_base::persistence::Persistence;
 use garcon_base::subscription::Subscription;
 use garcon_contract::settings::RemoteTelegramStatus;
-use garcon_js::clock::to_iso_string;
-use garcon_js::date_parse::date_parse;
+use garcon_js::clock::{parse_iso_timestamp, to_iso_string};
 use garcon_js::{Clock, Number, is_safe_integer, path::native, trim};
 use serde::Serialize;
 use serde_json::Value;
@@ -259,7 +258,7 @@ impl TelegramSettingsStore {
 
     fn has_active_pending_link(&self, telegram: &TelegramSecrets) -> bool {
         !telegram.pending_link_code.is_empty()
-            && date_parse(&telegram.pending_link_created_at).is_some_and(|created_at| {
+            && parse_iso_timestamp(&telegram.pending_link_created_at).is_some_and(|created_at| {
                 self.clock.now_ms().saturating_sub(created_at) <= LINK_TTL_MS
             })
     }

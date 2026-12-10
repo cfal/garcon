@@ -1,4 +1,4 @@
-//! Ports `contract/ticket-stored.ts`.
+//! Normalization of stored tickets, shared with `contract/ticket-stored.ts`.
 
 use garcon_js::json::Opaque;
 use serde_json::{Value, json};

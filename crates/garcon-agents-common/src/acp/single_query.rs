@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/acp/single-query.ts` (TypeScript reference).
+//! Runs a single query in a disposable ACP session.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

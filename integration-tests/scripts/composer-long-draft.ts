@@ -15,7 +15,7 @@ const shapes = [
 ] as const;
 
 await requireCurrentWebBuild();
-const fixture = await createIntegrationFixture({ executionBackend: 'in-process', redactSensitiveDiagnostics: true });
+const fixture = await createIntegrationFixture({ executionBackend: 'local', redactSensitiveDiagnostics: true });
 try {
   const id = fixture.newChatId();
   const turn = await fixture.client.startDirectChat({

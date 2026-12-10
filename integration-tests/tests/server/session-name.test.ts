@@ -23,5 +23,5 @@ test('a committed session name is broadcast to connected clients', async () => {
       { afterIndex: cursor, timeoutMs: 3_000 },
     );
     expect(event.title).toBe(title);
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
 });

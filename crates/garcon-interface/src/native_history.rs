@@ -1,4 +1,5 @@
-//! Ports `legacy/server-agents/interface/src/contracts/native-history.ts`.
+//! Native history import and native session access: imported rows, history
+//! streams, and session release.
 
 use async_trait::async_trait;
 use futures::stream::LocalBoxStream;

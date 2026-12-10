@@ -1,4 +1,5 @@
-//! Ports `contract/git-result-validation.ts`.
+//! Validation of Git and GitHub results, shared with
+//! `contract/git-result-validation.ts`.
 
 use std::collections::HashSet;
 

@@ -1,4 +1,4 @@
-//! Browser peer ownership and the post-send limit of `primary-delivery.ts`.
+//! Browser peer ownership and the post-send limit of primary socket delivery.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;

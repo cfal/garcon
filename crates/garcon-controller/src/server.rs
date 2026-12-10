@@ -2,6 +2,7 @@ mod catalog_configuration;
 mod cleanup;
 mod executor_routes;
 mod generation_routes;
+mod local_executor;
 mod provider_catalog_routes;
 mod provider_utility_routes;
 #[cfg(test)]
@@ -66,6 +67,7 @@ use garcon_http::routes::{
 use garcon_http::ws::{
     BrowserSocketLimits, BrowserSocketOptions, BrowserSockets, CHAT_TOPIC, ExecutorSockets,
 };
+#[cfg(any(test, feature = "test-support"))]
 use garcon_interface::execution_runtime::ExecutionRuntimeApi;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::SystemClock;
@@ -82,8 +84,10 @@ use tokio_util::sync::CancellationToken;
 
 use self::catalog_configuration::CatalogConfiguration;
 use self::cleanup::{ControllerResources, LedgerRetirement, RunningListener};
+use self::local_executor::LocalExecutorSupervisor;
 use super::chat_surface::{ChatSurfaceOptions, start_chat_surface};
-use super::config::{ServerBinary, ServerConfig, help_text};
+use super::config::{ServerConfig, help_text};
+use super::execution::LocalExecutor;
 use super::provider_configuration::{ProviderConfiguration, ProviderProfiles};
 use super::pull_request_reviews::setup_worker::PullRequestReviewsRuntime;
 use super::scheduled_prompts::{ScheduledPromptDeps, ScheduledPrompts};
@@ -91,18 +95,11 @@ use super::workspace_features::{WorkspaceFeaturesOptions, compose_workspace_feat
 use super::workspace_lease::{ControllerLease, acquire_controller_lease};
 use super::workspace_version::open_workspace;
 
-pub use super::provider_configuration::LocalCredentials;
 pub use garcon_base::panic_containment::install_panic_hook;
 pub use garcon_base::runtime_thread::run_on_server_thread;
 pub use runtime_environment::{ControllerStartup, install as install_runtime_environment};
 #[cfg(test)]
 pub(crate) use test_hooks::ControllerTestHooks;
-
-pub struct LocalExecutorContext<'a> {
-    pub config: &'a ServerConfig,
-    pub workspace_dir: &'a Path,
-    pub credentials: Rc<LocalCredentials>,
-}
 
 pub(crate) const SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 #[cfg(test)]
@@ -128,66 +125,70 @@ struct StartingController {
     lease: Rc<ControllerLease>,
 }
 
-/// Runs the controller-only binary on its server thread, without a Local executor.
-pub fn run_controller_only(startup: ControllerStartup) -> ExitCode {
+/// What startup composes as Local.
+enum LocalStart {
+    Managed(Box<LocalExecutorSupervisor>),
+    /// The controller tests' runtime double; production builds do not contain it.
+    #[cfg(any(test, feature = "test-support"))]
+    TestDouble(Rc<dyn ExecutionRuntimeApi>),
+}
+
+/// Runs `garcon-controller` on its server thread. Local is a managed
+/// `garcon-executor` child unless the configuration starts without it (ADR-030).
+pub fn run(startup: ControllerStartup) -> ExitCode {
     run_on_server_thread("garcon-controller", move || {
-        run_starting_local(ServerBinary::ControllerOnly, startup, async |_| Ok(None))
+        let result = startup
+            .0
+            .map_err(Box::<dyn Error>::from)
+            .and_then(|config| {
+                if let Some(config) = config {
+                    run_process(config)
+                } else {
+                    print!("{}", help_text());
+                    Ok(())
+                }
+            });
+        match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                create_logger("server").error(&format!("Failed to start or stop server: {error}"));
+                ExitCode::FAILURE
+            }
+        }
     })
 }
 
-/// Builds Local on the controller's LocalSet after the workspace and provider
-/// policy are open and before the listener is bound.
-pub fn run_starting_local(
-    binary: ServerBinary,
-    startup: ControllerStartup,
-    start_local: impl AsyncFnOnce(
-        LocalExecutorContext<'_>,
-    ) -> ExecutorResult<Option<Rc<dyn ExecutionRuntimeApi>>>,
-) -> ExitCode {
-    let result = startup
-        .0
-        .map_err(Box::<dyn Error>::from)
-        .and_then(|config| {
-            if let Some(config) = config {
-                run_process(config, start_local)
-            } else {
-                print!("{}", help_text(binary));
-                Ok(())
-            }
-        });
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            create_logger("server").error(&format!("Failed to start or stop server: {error}"));
-            ExitCode::FAILURE
-        }
+/// Binds the managed Local worker's link unless the configuration starts
+/// without Local (ADR-030).
+async fn start_configured_local(
+    config: &ServerConfig,
+    #[cfg(test)] hooks: local_executor::LocalExecutorTestHooks,
+) -> ExecutorResult<Option<LocalStart>> {
+    if !config.local_executor_enabled {
+        return Ok(None);
     }
+    let supervisor = LocalExecutorSupervisor::bind(
+        config,
+        #[cfg(test)]
+        hooks,
+    )
+    .await?;
+    Ok(Some(LocalStart::Managed(Box::new(supervisor))))
 }
 
-fn run_process(
-    config: ServerConfig,
-    start_local: impl AsyncFnOnce(
-        LocalExecutorContext<'_>,
-    ) -> ExecutorResult<Option<Rc<dyn ExecutionRuntimeApi>>>,
-) -> Result<(), Box<dyn Error>> {
+fn run_process(config: ServerConfig) -> Result<(), Box<dyn Error>> {
     let runtime = build_server_runtime()?;
-    let result =
-        tokio::task::LocalSet::new().block_on(&runtime, run_until_shutdown(config, start_local));
-    // The original calls process.exit once its orderly shutdown returns
-    // (legacy/server/controller/server.ts:971), so a blocking read left behind by the
-    // teardown cannot hold the process open. Dropping the runtime waits for it.
+    let result = tokio::task::LocalSet::new().block_on(&runtime, run_until_shutdown(config));
+    // The process exits once its orderly shutdown returns, so a blocking read left
+    // behind by the teardown cannot hold it open. Dropping the runtime would wait
+    // for that read.
     runtime.shutdown_background();
     result
 }
 
-async fn run_until_shutdown(
-    config: ServerConfig,
-    start_local: impl AsyncFnOnce(
-        LocalExecutorContext<'_>,
-    ) -> ExecutorResult<Option<Rc<dyn ExecutionRuntimeApi>>>,
-) -> Result<(), Box<dyn Error>> {
+async fn run_until_shutdown(config: ServerConfig) -> Result<(), Box<dyn Error>> {
     let signal = ShutdownSignal::register()?;
-    let controller = Controller::start_with_optional_local(config, start_local).await?;
+    let controller = Controller::start(config).await?;
     wait_for_shutdown(controller, signal.wait()).await
 }
 
@@ -208,39 +209,19 @@ async fn wait_for_shutdown(
 }
 
 impl Controller {
-    /// Starts the controller on the caller's LocalSet.
-    pub async fn start(
-        config: ServerConfig,
-        local: Rc<dyn ExecutionRuntimeApi>,
-    ) -> Result<Self, Box<dyn Error>> {
-        Self::start_with_local(config, async move |_| Ok(local)).await
-    }
-
-    pub async fn start_with_local(
-        config: ServerConfig,
-        start_local: impl AsyncFnOnce(
-            LocalExecutorContext<'_>,
-        ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
-    ) -> Result<Self, Box<dyn Error>> {
-        Self::start_with_optional_local(config, async move |context| {
-            start_local(context).await.map(Some)
-        })
-        .await
-    }
-
-    pub async fn start_without_local(config: ServerConfig) -> Result<Self, Box<dyn Error>> {
-        Self::start_with_optional_local(config, async |_| Ok(None)).await
-    }
-
-    async fn start_with_optional_local(
-        config: ServerConfig,
-        start_local: impl AsyncFnOnce(
-            LocalExecutorContext<'_>,
-        ) -> ExecutorResult<Option<Rc<dyn ExecutionRuntimeApi>>>,
-    ) -> Result<Self, Box<dyn Error>> {
-        Self::start_with_resources(
+    /// Starts the controller on the caller's LocalSet, with a managed Local
+    /// worker unless the configuration starts without Local (ADR-030).
+    pub async fn start(config: ServerConfig) -> Result<Self, Box<dyn Error>> {
+        Self::start_with_local_resources(
             config,
-            start_local,
+            async |config, _| {
+                start_configured_local(
+                    config,
+                    #[cfg(test)]
+                    Default::default(),
+                )
+                .await
+            },
             ControllerResources::default(),
             Rc::new(create_logger("server")),
             bind_listener,
@@ -248,20 +229,63 @@ impl Controller {
         .await
     }
 
+    /// Starts the controller without Local (ADR-030).
+    pub async fn start_without_local(mut config: ServerConfig) -> Result<Self, Box<dyn Error>> {
+        config.local_executor_enabled = false;
+        Self::start(config).await
+    }
+
+    /// Starts the controller with a runtime double as Local. This is the
+    /// controller tests' only Local seam; production builds do not contain it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn start_with_test_local(
+        config: ServerConfig,
+        local: Rc<dyn ExecutionRuntimeApi>,
+    ) -> Result<Self, Box<dyn Error>> {
+        Self::start_with_local_resources(
+            config,
+            async move |_, _| Ok(Some(LocalStart::TestDouble(local))),
+            ControllerResources::default(),
+            Rc::new(create_logger("server")),
+            bind_listener,
+        )
+        .await
+    }
+
+    /// Starts with injected resources and, when `start_test_local` returns
+    /// one, a runtime double as Local; it runs after the stores open, where
+    /// a managed worker's link would bind.
+    #[cfg(test)]
     async fn start_with_resources(
         config: ServerConfig,
-        start_local: impl AsyncFnOnce(
-            LocalExecutorContext<'_>,
-        ) -> ExecutorResult<Option<Rc<dyn ExecutionRuntimeApi>>>,
+        start_test_local: impl AsyncFnOnce(&Path) -> ExecutorResult<Option<Rc<dyn ExecutionRuntimeApi>>>,
+        resources: ControllerResources,
+        logger: Rc<dyn Logger>,
+        bind: impl AsyncFnOnce(&ServerConfig) -> ListenerBinding,
+    ) -> Result<Self, Box<dyn Error>> {
+        Self::start_with_local_resources(
+            config,
+            async move |_, workspace| {
+                Ok(start_test_local(workspace)
+                    .await?
+                    .map(LocalStart::TestDouble))
+            },
+            resources,
+            logger,
+            bind,
+        )
+        .await
+    }
+
+    async fn start_with_local_resources(
+        config: ServerConfig,
+        start_local: impl AsyncFnOnce(&ServerConfig, &Path) -> ExecutorResult<Option<LocalStart>>,
         mut resources: ControllerResources,
         logger: Rc<dyn Logger>,
         bind: impl AsyncFnOnce(&ServerConfig) -> ListenerBinding,
     ) -> Result<Self, Box<dyn Error>> {
         if std::env::var_os("GARCON_AGENT_EXECUTOR_CONFIG").is_some_and(|value| !value.is_empty()) {
-            return Err("GARCON_AGENT_EXECUTOR_CONFIG is no longer supported. Add executors in the app and use a fresh workspace for experimental remote-only chats.".into());
-        }
-        if config.rollback_carry_over_migration {
-            return Err("--rollback-carryover-migration is not supported by the Rust controller; use Garcon 0.4.2".into());
+            logger.warn("GARCON_AGENT_EXECUTOR_CONFIG is ignored; configure executors in the app.");
         }
         resources.timer_resolution = Some(Rc::new(HighResolutionTimerGuard::acquire()));
         let lease_lost = CancellationToken::new();
@@ -383,7 +407,7 @@ impl Controller {
             &logger.as_ref(),
             ServerListener {
                 bind_address: &config.bind_address,
-                port: f64::from(address.port()),
+                port: address.port(),
                 auth_disabled: config.auth_disabled,
                 base_path: Some(&config.base_path),
             },
@@ -451,6 +475,22 @@ impl Controller {
         .await
     }
 
+    #[cfg(all(test, unix))]
+    pub(crate) async fn start_managed_with_test_hooks(
+        config: ServerConfig,
+        mut hooks: ControllerTestHooks,
+    ) -> Result<Self, Box<dyn Error>> {
+        let local = std::mem::take(&mut hooks.local_executor);
+        Self::start_with_local_resources(
+            config,
+            async move |config, _| start_configured_local(config, local).await,
+            ControllerResources::with_test_hooks(hooks),
+            Rc::new(create_logger("server")),
+            bind_listener,
+        )
+        .await
+    }
+
     #[cfg(test)]
     fn with_test_shutdown_timeout(mut self, timeout: std::time::Duration) -> Self {
         self.resources.test.shutdown_timeout = Some(timeout);
@@ -511,9 +551,7 @@ async fn bind_controller(
     lease: &Rc<ControllerLease>,
     shutting_down: Rc<Cell<bool>>,
     logger: &Rc<dyn Logger>,
-    start_local: impl AsyncFnOnce(
-        LocalExecutorContext<'_>,
-    ) -> ExecutorResult<Option<Rc<dyn ExecutionRuntimeApi>>>,
+    start_local: impl AsyncFnOnce(&ServerConfig, &Path) -> ExecutorResult<Option<LocalStart>>,
     resources: &mut ControllerResources,
     bind: impl AsyncFnOnce(&ServerConfig) -> ListenerBinding,
 ) -> Result<BoundController, Box<dyn Error>> {
@@ -581,16 +619,14 @@ async fn bind_controller(
         auth_disabled: config.auth_disabled,
         shutting_down: Rc::clone(&shutting_down),
     };
-    let credentials = providers.local_credentials();
-    let local = start_local(LocalExecutorContext {
-        config,
-        workspace_dir: lease.workspace_dir(),
-        credentials: credentials.clone(),
-    })
-    .await?;
-    if let Some(local) = &local {
-        credentials.bind(local);
-    }
+    let local = match start_local(config, lease.workspace_dir()).await? {
+        Some(LocalStart::Managed(supervisor)) => Some(LocalExecutor::Managed(
+            resources.local_executor.insert(*supervisor).link(),
+        )),
+        #[cfg(any(test, feature = "test-support"))]
+        Some(LocalStart::TestDouble(local)) => Some(LocalExecutor::TestDouble(local)),
+        None => None,
+    };
     // A slow database open must not consume the chat surface's startup search publication window.
     #[cfg(not(test))]
     let prepared_tickets =
@@ -665,6 +701,12 @@ async fn bind_controller(
         })
         .await?,
     );
+    // Local is ready before anything reads it.
+    if let Some(local) = &mut resources.local_executor {
+        local
+            .launch(&chats.execution.runtime.manager, lease)
+            .await?;
+    }
     let browser_sockets = chats.sockets.clone();
     let boards = chats.boards.clone();
     let chat_ids = Rc::new(ChatIdAllocator::new(clock.clone()));
@@ -959,10 +1001,7 @@ fn cli_web_origin(address: SocketAddr) -> Result<url::Url, url::ParseError> {
         IpAddr::V6(ip) if ip.is_unspecified() => Ipv6Addr::LOCALHOST.into(),
         ip => ip,
     };
-    url::Url::parse(&advertised_server_url(
-        &ip.to_string(),
-        f64::from(address.port()),
-    ))
+    url::Url::parse(&advertised_server_url(&ip.to_string(), address.port()))
 }
 
 async fn bind_listener(config: &ServerConfig) -> ListenerBinding {
@@ -983,7 +1022,6 @@ mod tests {
     mod event_loop_monitor;
     #[cfg(target_os = "linux")]
     mod ledger_custody;
-    mod local_credentials;
     mod search_status;
     mod share_shutdown;
     mod shutdown_bounds;
@@ -1067,12 +1105,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn failed_start_awaits_local_disposal_before_and_after_manager_ownership() {
+    async fn failed_start_awaits_local_disposal_after_manager_ownership() {
         use super::rollback_fixture::DisposeProbe;
 
         #[derive(Debug)]
         enum FailedStage {
-            Artifacts,
             Stores,
             Journal,
             Listener,
@@ -1081,7 +1118,6 @@ mod tests {
         LocalSet::new()
             .run_until(async {
                 for stage in [
-                    FailedStage::Artifacts,
                     FailedStage::Stores,
                     FailedStage::Journal,
                     FailedStage::Listener,
@@ -1096,26 +1132,29 @@ mod tests {
                         config.port = occupied.local_addr().unwrap().port();
                     }
                     let local = Rc::new(DisposeProbe::default());
-                    let result = Controller::start_with_local(config, async |_| {
-                        match stage {
-                            FailedStage::Artifacts => {
-                                std::fs::write(workspace.join("shares"), "not a directory")
+                    let result = Controller::start_with_resources(
+                        config,
+                        async |_| {
+                            match stage {
+                                FailedStage::Stores => {
+                                    std::fs::write(workspace.join("chats.json"), "not json")
+                                        .unwrap();
+                                }
+                                FailedStage::Journal => {
+                                    std::fs::write(
+                                        workspace.join("agent-ownership-journal.json"),
+                                        "not json",
+                                    )
                                     .unwrap();
+                                }
+                                FailedStage::Listener => {}
                             }
-                            FailedStage::Stores => {
-                                std::fs::write(workspace.join("chats.json"), "not json").unwrap();
-                            }
-                            FailedStage::Journal => {
-                                std::fs::write(
-                                    workspace.join("agent-ownership-journal.json"),
-                                    "not json",
-                                )
-                                .unwrap();
-                            }
-                            FailedStage::Listener => {}
-                        }
-                        Ok(local.clone() as Rc<dyn ExecutionRuntimeApi>)
-                    })
+                            Ok(Some(local.clone() as Rc<dyn ExecutionRuntimeApi>))
+                        },
+                        ControllerResources::default(),
+                        Rc::new(create_logger("server")),
+                        bind_listener,
+                    )
                     .await;
                     assert!(result.is_err());
                     assert_eq!(local.0.get(), 1, "failed stage: {stage:?}");
@@ -1379,9 +1418,10 @@ mod tests {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let local = Rc::new(DisposeProbe::default());
-                let controller = Controller::start(config(root.path()), local.clone())
-                    .await
-                    .unwrap();
+                let controller =
+                    Controller::start_with_test_local(config(root.path()), local.clone())
+                        .await
+                        .unwrap();
                 let (release, held) = tokio::sync::oneshot::channel();
                 let (entered, started) = tokio::sync::oneshot::channel();
                 controller.chats().startup_tasks().spawn_local(async move {
@@ -1442,7 +1482,9 @@ mod tests {
         let config = config(root.path());
         let workspace = PathBuf::from(&config.workspace_dir);
         let local = Rc::new(DisposeProbe::default());
-        let controller = Controller::start(config, local.clone()).await.unwrap();
+        let controller = Controller::start_with_test_local(config, local.clone())
+            .await
+            .unwrap();
         for chat in chats {
             add_controller_chat(&controller, chat);
         }
@@ -2593,7 +2635,9 @@ mod tests {
                             DisposeProbe::default,
                             DisposeProbe::with_project_base_path,
                         ));
-                    let controller = Controller::start(config, local).await.unwrap();
+                    let controller = Controller::start_with_test_local(config, local)
+                        .await
+                        .unwrap();
                     let (status, body) =
                         get_fixture_route(&controller, "/api/v1/app/settings").await;
                     controller.shutdown().await.unwrap();

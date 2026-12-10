@@ -1,4 +1,4 @@
-//! Ports the package's `test/` directory.
+//! Tests for the Noise WebSocket connection, its adapters, and its wire format.
 
 mod adapters;
 mod connection;

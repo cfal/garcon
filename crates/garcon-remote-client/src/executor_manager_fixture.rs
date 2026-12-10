@@ -197,6 +197,13 @@ impl ManagedRemoteExecutor for Runtime {
     fn diagnostics(&self) -> Option<RpcConnectionDiagnostics> {
         None
     }
+    fn worker_process_exited(&self, expected_instance_id: Option<&str>) -> bool {
+        if expected_instance_id.is_some_and(|expected| self.info.borrow().instance_id != expected) {
+            return false;
+        }
+        self.set_availability(ExecutorAvailability::Offline);
+        true
+    }
 }
 
 #[derive(Default)]
@@ -288,14 +295,16 @@ pub async fn fixture_with_optional_local(
         .await
         .unwrap();
     let factory = Rc::new(Factory::default());
-    let manager = ExecutorManager::start(ExecutorManagerOptions {
-        local,
+    let options = ExecutorManagerOptions {
         config,
         remote_factory: factory.clone(),
         resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
         logger,
-    })
-    .await
+    };
+    let manager = match local {
+        Some(local) => ExecutorManager::start_with_test_local(options, local).await,
+        None => ExecutorManager::start_without_local(options).await,
+    }
     .unwrap();
     let remote = factory.take_runtime().unwrap();
     (root, manager, remote)

@@ -2,8 +2,8 @@ use std::{cell::Cell, pin::pin, rc::Rc};
 
 use futures::{TryStreamExt, future::LocalBoxFuture};
 use garcon_base::{
-    domain_error::DomainError, event_loop::EventLoopSteps, keyed_lock::KeyedLock,
-    unhandled_rejection_policy::UnhandledRejectionPolicy,
+    detached_failures::DetachedFailures, domain_error::DomainError, event_loop::EventLoopSteps,
+    keyed_lock::KeyedLock,
 };
 use garcon_contract::{
     chat_clear::{ClearChatRequest, ClearChatResponse, ClearChatTarget},
@@ -62,7 +62,7 @@ pub struct TranscriptClearOptions {
     pub execution: Rc<dyn TranscriptClearExecution>,
     pub reopen_producer: Rc<ReopenProducer>,
     pub chat_mutation_lock: Rc<KeyedLock>,
-    pub unhandled_rejections: Rc<UnhandledRejectionPolicy>,
+    pub detached_failures: Rc<DetachedFailures>,
 }
 
 pub struct TranscriptClearService(TranscriptClearOptions, tokio_util::task::TaskTracker);
@@ -103,7 +103,7 @@ impl TranscriptClearService {
                     )
                     .await?
             }),
-            Rc::clone(&self.0.unhandled_rejections),
+            Rc::clone(&self.0.detached_failures),
             &self.1,
         )
         .await

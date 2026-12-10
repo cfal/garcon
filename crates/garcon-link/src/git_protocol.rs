@@ -1,4 +1,4 @@
-//! Ports `legacy/server/remote/transport/git-protocol.ts`.
+//! Git and GitHub RPC calls: their request shape and method recognition.
 
 use garcon_contract::git_request_validation::{is_gh_method, is_git_method};
 use garcon_js::{Number, json::Opaque};

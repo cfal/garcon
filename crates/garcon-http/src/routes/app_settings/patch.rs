@@ -72,9 +72,14 @@ pub(super) async fn apply(
     } = match parse(&input) {
         Ok(patch) => patch,
         Err(error) => {
-            return Ok(
-                json_error(&error.message, 400.0, Some(error.code), Some(false), None)?.map(Some),
-            );
+            return Ok(json_error(
+                &error.message,
+                StatusCode::BAD_REQUEST,
+                Some(error.code),
+                Some(false),
+                None,
+            )
+            .map(Some));
         }
     };
     if let Some(ui) = &ui {
@@ -99,7 +104,14 @@ pub(super) async fn apply(
                     Ok(()) => (),
                     Err(SearchSettingsError::Lifecycle { code, message }) => {
                         return Ok(Some(
-                            json_error(&message, 500.0, Some(code), Some(false), None)?.map(Some),
+                            json_error(
+                                &message,
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                Some(code),
+                                Some(false),
+                                None,
+                            )
+                            .map(Some),
                         ));
                     }
                     Err(SearchSettingsError::Other(error)) => return Err(error),

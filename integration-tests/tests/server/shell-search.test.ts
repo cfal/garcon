@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`Shell search omits routine completion but retains command evidence (${executionBackend})`, async () => {
     await withIntegrationFixture(`shell-search-${executionBackend}`, async ({ client, newChatId, executionDirs }) => {
       const chatId = newChatId();

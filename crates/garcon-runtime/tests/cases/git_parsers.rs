@@ -1,4 +1,4 @@
-//! Replays the original's pure Git parsers and exercises their live inputs.
+//! Replays the recorded cases of the pure Git parsers.
 
 use std::cmp::Ordering;
 use std::path::PathBuf;
@@ -7,7 +7,6 @@ use garcon_base::errors::{ErrorInput, NamedError};
 use garcon_cases::{CaseError, javascript_number, markers, replay, text, unknown};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use tokio::task::LocalSet;
 
 use garcon_runtime::git::comparison_errors::{
     is_expected_missing_git_result, is_unresolved_revision, needs_revision_failure_diagnostics,
@@ -17,7 +16,6 @@ use garcon_runtime::git::diff_file_list::{
 };
 use garcon_runtime::git::git_domain_error::GitDomainError;
 use garcon_runtime::git::git_error_classifier::classify_git_error;
-use garcon_runtime::git::git_fixture::GitFixture;
 use garcon_runtime::git::log_records::nul_records;
 use garcon_runtime::git::pathspecs::{
     chunk_git_pathspecs, exact_git_pathspecs, literal_git_pathspec,
@@ -25,13 +23,11 @@ use garcon_runtime::git::pathspecs::{
 use garcon_runtime::git::porcelain_status::{
     change_kind_for_status, has_index_change, has_work_tree_change, parse_porcelain_v1_z,
 };
-use garcon_runtime::git::ref_validation::{
-    assert_existing_commit_ref, assert_safe_branch_name, assert_safe_ref, assert_safe_remote_name,
-};
+use garcon_runtime::git::ref_validation::{assert_safe_ref, assert_safe_remote_name};
 use garcon_runtime::git::types::GitProcessError;
-use garcon_runtime::git::worktree_layout::{parse_worktree_layout_probe, probe_worktree_layout};
+use garcon_runtime::git::worktree_layout::parse_worktree_layout_probe;
 use garcon_runtime::git::worktree_porcelain::{
-    parse_worktree_porcelain_lines, parse_worktree_porcelain_z, read_porcelain_worktree_records,
+    parse_worktree_porcelain_lines, parse_worktree_porcelain_z,
 };
 use garcon_runtime::git::worktree_record::{WorktreeRecord, compare_worktree_paths};
 
@@ -207,90 +203,5 @@ fn numstat_lists_numeric_path_keys_first_in_numeric_order() {
     assert_eq!(
         stats.keys().map(String::as_str).collect::<Vec<_>>(),
         ["2", "10", "z", "02"],
-    );
-}
-
-#[tokio::test]
-async fn ref_checks_and_worktree_reads_use_live_git() {
-    LocalSet::new()
-        .run_until(async {
-            let repo = GitFixture::with_commit().await;
-            let path = repo.path().canonicalize().unwrap();
-            let path = path.to_str().unwrap();
-            assert!(
-                assert_existing_commit_ref(path, "HEAD", "base", None)
-                    .await
-                    .is_ok()
-            );
-            let error = assert_existing_commit_ref(path, "no-such-branch", "base", None)
-                .await
-                .unwrap_err();
-            assert_eq!(
-                (error.code.as_str(), error.message.as_str()),
-                ("INVALID_INPUT", "Invalid base ref.")
-            );
-            assert!(
-                assert_safe_branch_name(path, "topic/branch", None, None)
-                    .await
-                    .is_ok()
-            );
-            let error = assert_safe_branch_name(path, "bad~name", None, None)
-                .await
-                .unwrap_err();
-            assert_eq!(
-                (error.code.as_str(), error.message.as_str()),
-                ("INVALID_INPUT", "Invalid branch name.")
-            );
-
-            let layout = probe_worktree_layout(path, None).await.unwrap();
-            assert_eq!(layout.worktree_root, path);
-            assert_eq!(
-                layout.common_dir,
-                repo.path()
-                    .canonicalize()
-                    .unwrap()
-                    .join(".git")
-                    .to_str()
-                    .unwrap()
-            );
-            let records = read_porcelain_worktree_records(path, None).await.unwrap();
-            assert_eq!(
-                records,
-                [WorktreeRecord {
-                    path: path.into(),
-                    branch: "main".into(),
-                    name: "main".into(),
-                    is_main: true
-                }]
-            );
-        })
-        .await;
-}
-
-#[tokio::test]
-async fn real_numstat_keeps_a_legal_proto_path_as_an_own_key() {
-    let repo = GitFixture::with_commit().await;
-    tokio::fs::write(repo.path().join("__proto__"), "one\ntwo\n")
-        .await
-        .unwrap();
-    tokio::fs::write(repo.path().join("constructor"), "other\n")
-        .await
-        .unwrap();
-    repo.run(&["add", "--", "__proto__", "constructor"]).await;
-    let numstat = repo.run(&["diff", "--cached", "--numstat", "-z"]).await;
-    let name_status = repo.run(&["diff", "--cached", "--name-status", "-z"]).await;
-    let stats = parse_numstat_z(&numstat);
-    let expected: Value = garcon_js::json::from_str(r#"{"stats":{"constructor":{"additions":1,"deletions":0}},"files":[{"path":"__proto__","status":"A","additions":2,"deletions":0},{"path":"constructor","status":"A","additions":1,"deletions":0}]}"#).unwrap();
-
-    let mut stats_as_json = to_value(&stats).unwrap();
-    let owned_entry = stats_as_json
-        .as_object_mut()
-        .unwrap()
-        .shift_remove("__proto__");
-    assert_eq!(owned_entry, Some(json!({"additions": 2, "deletions": 0})));
-    assert_eq!(stats_as_json, expected["stats"]);
-    assert_eq!(
-        to_value(parse_name_status_z(&name_status, &stats)).unwrap(),
-        expected["files"]
     );
 }

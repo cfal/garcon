@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/pathspecs.ts` (TypeScript reference).
+//! Builds literal Git pathspecs and splits them into chunks.
 
 use std::collections::HashSet;
 

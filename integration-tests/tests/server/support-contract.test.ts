@@ -396,7 +396,7 @@ describe('integration support contracts', () => {
     }
   });
 
-  test.each(['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const)(
+  test.each(['local', 'remote-controller-dials', 'remote-executor-dials'] as const)(
     'runs cleanup after controller and worker termination but before root removal (%s)', async (executionBackend) => {
     const observations: Array<{ rootExisted: boolean; garconRunning: boolean; runningPids: number[] }> = [];
     let fixture: IntegrationFixture | undefined;
@@ -420,8 +420,9 @@ describe('integration support contracts', () => {
     const root = fixture.dirs.root;
     try {
       expect(fixture.garcon.pid).not.toBeNull();
-      pids = [...new Set([fixture.garcon.pid!, ...fixture.executionProcessIds])];
-      expect(pids).toHaveLength(executionBackend === 'in-process' ? 1 : 2);
+      // Every lane's controller runs a managed Local worker; remote lanes add their worker.
+      pids = [...new Set([fixture.garcon.pid!, fixture.garcon.localWorkerPid, ...fixture.executionProcessIds])];
+      expect(pids).toHaveLength(executionBackend === 'local' ? 2 : 3);
       for (const pid of pids) expect(() => process.kill(pid, 0)).not.toThrow();
     } finally {
       await fixture.dispose();
@@ -453,7 +454,7 @@ describe('integration support contracts', () => {
 
   test.each(['restartGarcon', 'crashAndRestartGarcon'] as const)(
     '%s cannot hide an unexpected outgoing controller exit', async (restart) => {
-    const fixture = await createIntegrationFixture({ executionBackend: 'in-process' });
+    const fixture = await createIntegrationFixture({ executionBackend: 'local' });
     const outgoing = fixture.garcon;
     let beforeStartCalled = false;
     try {
@@ -2260,7 +2261,7 @@ describe('fixture strays', () => {
     return {
       controllerMarker,
       workerMarker,
-      inProcess: false,
+      local: false,
       controllerRust: false,
       workerRust: false,
       controllerCrashTicks: null,
@@ -2380,8 +2381,8 @@ describe('fixture strays', () => {
       ).map(({ side, rust }) => [side, rust]);
       expect(sides({ controllerRust: true })).toEqual([['shared', false]]);
       expect(sides({ controllerRust: true, workerRust: true })).toEqual([['shared', true]]);
-      expect(sides({ inProcess: true, controllerRust: true })).toEqual([['controller', true]]);
-      expect(sides({ inProcess: true, workerRust: true })).toEqual([['controller', false]]);
+      expect(sides({ local: true, controllerRust: true })).toEqual([['controller', true]]);
+      expect(sides({ local: true, workerRust: true })).toEqual([['controller', false]]);
     });
 
     test("marks strays that started no later than their own side's latest crash", () => {

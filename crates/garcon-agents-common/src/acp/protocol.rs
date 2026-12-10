@@ -1,10 +1,9 @@
-//! Ports `server-agents/common/src/acp/protocol.ts` (TypeScript reference).
+//! The ACP protocol messages.
 //!
-//! The agent's answers are untrusted JSON, so the interfaces the original
-//! declares for them stay JSON: an object is a `Map<String, Value>`, and a
-//! result that need not be an object is a `Value`. A `Value` the agent sent
-//! holds every number as a JavaScript double, as `garcon_js::json::Opaque`
-//! reads it.
+//! The agent's answers are untrusted JSON, so the types for them stay JSON: an
+//! object is a `Map<String, Value>`, and a result that need not be an object is
+//! a `Value`. A `Value` the agent sent holds every number as a JavaScript
+//! double, as `garcon_js::json::Opaque` reads it.
 
 use std::fmt;
 use std::ops::Deref;

@@ -254,7 +254,7 @@ to maintain a second implementation or to keep unobservable JS quirks.
 - Timers use `tokio::time`, so tests run with paused time.
 - Rust has no process-wide unhandled-rejection event. A task that nothing
   awaits reports its terminal error to
-  `garcon_base::unhandled_rejection_policy`; dropping its `JoinHandle`
+  `garcon_base::detached_failures`; dropping its `JoinHandle`
   reports nothing and never turns a failure into process termination. A task
   whose owner awaits the result propagates as usual and is not reported twice.
 - A write that must outlive its request (the original keeps running after
@@ -354,8 +354,7 @@ to maintain a second implementation or to keep unobservable JS quirks.
   `tests/*.rs` file links the whole crate graph again. Assets that are not
   Rust live under `tests/cases`, `tests/inputs`, `tests/oracles` or
   `tests/fixtures`. `workspace_structure` enforces the limit; only `garcon-cli`
-  (`http_policy` replaces the libtest harness) and `garcon-server` (the
-  separately built `workspace_structure` gate) keep a third binary. A test that
+  (`http_policy` replaces the libtest harness) keeps a third binary. A test that
   needs a process of its own reruns its binary with its full module path after
   `--exact` and requires exactly one passing test
   (`garcon_cases::child_test::assert_one_passing_test`). When a module moves,
@@ -374,7 +373,7 @@ to maintain a second implementation or to keep unobservable JS quirks.
   crate-specific dependencies in the owning crate's manifest.
 - For reference tests that use the checkout itself as a project, scope
   `GARCON_PROJECT_BASE_DIR` to the repository root in the test command.
-- From the repository root, run `cargo test -p garcon-server --test workspace_structure`
+- From the repository root, run `cargo test -p garcon-composition-tests --test composition workspace_structure`
   for manifest changes, and run the tests of affected dependents for shared
   code changes.
 

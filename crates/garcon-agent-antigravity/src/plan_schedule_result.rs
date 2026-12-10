@@ -1,4 +1,4 @@
-//! Ports `server-agents/antigravity/src/agents/antigravity/plan-schedule-result.ts` (TypeScript reference).
+//! The results of Antigravity plan and schedule tool calls.
 
 use std::borrow::Cow;
 

@@ -1,4 +1,4 @@
-//! Ports `server-agents/shell/src/__tests__/integration.test.ts` (TypeScript reference).
+//! Integration tests for the shell integration.
 
 #[cfg(unix)]
 mod store_parity;
@@ -65,7 +65,6 @@ fn clone_host(host: &AgentHost) -> AgentHost {
     AgentHost {
         agent_id: host.agent_id.clone(),
         scope: host.scope.clone(),
-        migrations: host.migrations.clone(),
         logger: host.logger.clone(),
         storage: host.storage.clone(),
         environment: host.environment.clone(),

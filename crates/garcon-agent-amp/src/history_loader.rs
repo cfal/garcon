@@ -1,4 +1,4 @@
-//! Ports `server-agents/amp/src/agents/amp/history-loader.ts` (TypeScript reference).
+//! Loads Amp thread history as chat messages.
 
 use std::collections::HashSet;
 

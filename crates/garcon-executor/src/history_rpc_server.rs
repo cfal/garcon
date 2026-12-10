@@ -1,4 +1,4 @@
-//! Ports `server/remote/server/history-rpc-server.ts` (TypeScript reference).
+//! Serves native history RPC calls on the worker.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;

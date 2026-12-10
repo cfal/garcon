@@ -1,4 +1,5 @@
-//! Ports `server-agents/pi/src/agents/pi/pi-rpc-protocol.ts` (TypeScript reference).
+//! The Pi RPC protocol: commands, thinking levels, prompt preparation, input
+//! dispositions, and steering rejections.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

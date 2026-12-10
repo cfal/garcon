@@ -1,4 +1,4 @@
-//! Ports `test/helpers.ts`.
+//! Shared runtimes, keys, and in-memory transports for the Noise tests.
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;
@@ -43,7 +43,7 @@ pub(super) fn real(body: impl Future<Output = ()>) {
     }));
 }
 
-/// `deadline(promise, ms)`.
+/// Fails the test if `promise` does not finish within `ms`.
 #[track_caller]
 pub(super) fn deadline<T>(promise: impl Future<Output = T>, ms: u64) -> impl Future<Output = T> {
     let caller = std::panic::Location::caller();
@@ -54,7 +54,7 @@ pub(super) fn deadline<T>(promise: impl Future<Output = T>, ms: u64) -> impl Fut
     }
 }
 
-/// `Bun.sleep(ms)` in a test, which lets queued microtasks run.
+/// Sleeps for `ms`, which lets queued tasks run.
 pub(super) async fn settle(ms: u64) {
     tokio::time::sleep(Duration::from_millis(ms)).await;
 }
@@ -390,10 +390,10 @@ pub(super) async fn received(inbox: &Inbox, count: usize) -> Vec<NoiseMessage> {
     received_within(inbox, count, 5_000).await
 }
 
-/// Preserves the oracle's I/O deadlines in release builds. Unoptimized
+/// Preserves the oracle's I/O deadlines in optimized builds. Unoptimized
 /// RustCrypto can spend several seconds per 16 MiB encryption or decryption.
 pub(super) fn large_exchange_ms(oracle_ms: u64) -> u64 {
-    if cfg!(debug_assertions) {
+    if garcon_base::UNOPTIMIZED_BUILD {
         30_000
     } else {
         oracle_ms

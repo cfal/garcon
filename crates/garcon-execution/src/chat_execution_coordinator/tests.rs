@@ -129,7 +129,7 @@ async fn reports_detached_dispatch_failures_once_and_does_not_report_waited_fail
 
 fn dispatch_fixture(log: Rc<DispatchLog>) -> Rc<ChatExecutionCoordinator> {
     use crate::chat_execution_control_repository::InMemoryChatExecutionControlRepository;
-    use garcon_base::unhandled_rejection_policy::install_unhandled_rejection_policy;
+    use garcon_base::detached_failures::DetachedFailures;
 
     let ports = Rc::new(UnusedPorts);
     ChatExecutionCoordinator::new(
@@ -146,7 +146,7 @@ fn dispatch_fixture(log: Rc<DispatchLog>) -> Rc<ChatExecutionCoordinator> {
                 project_admission: ports.clone(),
                 attachment_admission: ports,
                 selection_admission_lock: Rc::new(KeyedLock::new()),
-                unhandled_rejections: Rc::new(install_unhandled_rejection_policy(log.clone())),
+                detached_failures: Rc::new(DetachedFailures::new(log.clone())),
             },
         },
         Rc::new(garcon_js::clock::ManualClock::new(0)),

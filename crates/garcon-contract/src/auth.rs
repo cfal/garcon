@@ -1,4 +1,5 @@
-//! Ports contract/auth.ts.
+//! Auth requests and responses, and username and password validation, shared
+//! with `contract/auth.ts`.
 
 use garcon_js::{is_safe_integer, trim, utf16};
 use serde::Serialize;

@@ -1,7 +1,7 @@
-//! Load generator for comparing the native Garcon server with the TypeScript
-//! original. Each worker holds one keep-alive connection and issues requests
-//! back to back for the run's duration; latencies go into one histogram. The
-//! result is one JSON object on stdout. See docs/rust/BENCHMARKS.md.
+//! Load generator for benchmarking a Garcon server. Each worker holds one
+//! keep-alive connection and issues requests back to back for the run's
+//! duration; latencies go into one histogram. The result is one JSON object on
+//! stdout. See docs/rust/BENCHMARKS.md.
 //!
 //! Usage:
 //!   garcon-bench http <url> [--header 'Name: value']... [--concurrency N] [--seconds S] [--warmup S]

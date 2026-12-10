@@ -1,4 +1,4 @@
-//! Ports `test/crypto.test.ts`.
+//! Tests for the cipher state: authentication, tag failures, and frame sizes.
 
 use hkdf::Hkdf;
 use sha2::{Digest, Sha256};

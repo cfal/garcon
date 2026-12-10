@@ -1,4 +1,5 @@
-//! Ports `contract/__tests__/permission-message-contracts.test.js`.
+//! Tests permission message contracts, mirroring
+//! `contract/__tests__/permission-message-contracts.test.js`.
 
 use garcon_contract::chat_types::{ChatMessage, parse_chat_message};
 use serde_json::{Value, json};

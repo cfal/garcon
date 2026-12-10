@@ -1,4 +1,5 @@
-//! Ports `legacy/server/remote/transport/rpc-protocol.ts`.
+//! The executor RPC protocol: its revision, method policies, and the payloads
+//! that cross the link.
 
 use garcon_contract::agent_integration::{
     AgentDescriptor, AgentSettingDescriptor, AgentSettingsEnvelope,
@@ -7,7 +8,7 @@ use garcon_interface::{
     execution_runtime::ExecutorInfo,
     integration::AgentIntegration,
     resources::{AgentResourceScope, ExecutorResult},
-    services::{AgentAttachments, AgentLiteralExecution},
+    services::{AgentAttachments, AgentGenerationModel, AgentLiteralExecution},
 };
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
@@ -16,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::git_protocol::is_git_rpc_method;
 use crate::rpc_lane::RpcLane;
 
-pub const EXECUTOR_PROTOCOL_REVISION: u32 = 75;
+pub const EXECUTOR_PROTOCOL_REVISION: u32 = 77;
 
 pub const NULLABLE_AGENT_FACETS: &[&str] = &[
     "readiness",
@@ -55,6 +56,10 @@ pub struct IntegrationManifest {
     pub literal_execution: Option<AgentLiteralExecution>,
     pub auth_methods: IntegrationManifestAuthMethods,
     pub single_query_runs_tools_without_permission: bool,
+    /// The catalog's generation defaults. The controller reads them for its
+    /// managed Local worker, which chooses automatic generation (ADR-037).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<AgentGenerationModel>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -122,6 +127,7 @@ impl IntegrationManifest {
                 .single_query
                 .as_ref()
                 .is_some_and(|facet| facet.runs_tools_without_permission()),
+            generation: integration.catalog.generation().cloned(),
         })
     }
 }
@@ -182,10 +188,6 @@ declare_rpc_methods! {
     SETTINGS_MIGRATE = "settings.migrate", Journaled, Fixed(Primary);
     LIFECYCLE_START = "lifecycle.start", Session, Fixed(Primary);
     LIFECYCLE_STOP = "lifecycle.stop", Session, Fixed(Primary);
-    LIFECYCLE_MIGRATE_OWNED_STORAGE = "lifecycle.migrateOwnedStorage", Session, Fixed(Primary);
-    MIGRATION_TRANSLATE_LEGACY_MODEL = "migration.translateLegacyModel", Journaled, Fixed(Primary);
-    MIGRATION_TRANSLATE_LEGACY_NATIVE_SESSION = "migration.translateLegacyNativeSession", Journaled, Fixed(Primary);
-    MIGRATION_TRANSLATE_LEGACY_SETTINGS = "migration.translateLegacySettings", Journaled, Fixed(Primary);
     AUTH_STATUS = "auth.status", Journaled, Fixed(Primary);
     READINESS_STATUS = "readiness.status", Journaled, Fixed(Primary);
     AUTH_LAUNCH_LOGIN = "auth.launchLogin", Journaled, Fixed(Primary);
@@ -238,7 +240,6 @@ declare_rpc_methods! {
 
 pub const SESSION_INSTALLATION_METHODS: &[&str] = &[
     method::EXECUTOR_DESCRIBE,
-    method::LIFECYCLE_MIGRATE_OWNED_STORAGE,
     method::LIFECYCLE_START,
     method::PRODUCERS_RESUME,
     method::CALLS_RECONCILE,

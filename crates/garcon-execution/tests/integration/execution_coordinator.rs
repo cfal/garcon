@@ -9,13 +9,13 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
+    detached_failures::DetachedFailures,
     domain_error::DomainError,
     errors::error_metadata,
     keyed_lock::KeyedLock,
     log::create_logger,
     panic_containment::{contain_future, test_fault},
     subscription::Subscription,
-    unhandled_rejection_policy::install_unhandled_rejection_policy,
 };
 use garcon_cases::{CaseError, replay, text};
 use garcon_contract::{
@@ -575,9 +575,7 @@ fn fixture_with_settlement(
                 project_admission: ports.clone(),
                 attachment_admission: ports.clone(),
                 selection_admission_lock: ports.selection_lock.clone(),
-                unhandled_rejections: Rc::new(install_unhandled_rejection_policy(Rc::new(
-                    create_logger("test"),
-                ))),
+                detached_failures: Rc::new(DetachedFailures::new(Rc::new(create_logger("test")))),
             },
         },
         Rc::new(ManualClock::new(60_123)),

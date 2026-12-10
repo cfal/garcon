@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/routes/models.ts` and its response projection.
+//! The models route and its response projection.
 
 use std::rc::Rc;
 
@@ -372,9 +372,7 @@ mod tests {
     mod selected;
     use std::cell::Cell;
 
-    use garcon_base::{
-        log::create_logger, unhandled_rejection_policy::install_unhandled_rejection_policy,
-    };
+    use garcon_base::{detached_failures::DetachedFailures, log::create_logger};
     use garcon_js::ManualClock;
     use serde_json::{Value, json};
     use tokio::task::LocalSet;
@@ -470,9 +468,7 @@ mod tests {
     fn cache() -> Rc<ModelCatalogResponseCache> {
         Rc::new(ModelCatalogResponseCache::new(
             Rc::new(ManualClock::new(0)),
-            Rc::new(install_unhandled_rejection_policy(Rc::new(create_logger(
-                "test",
-            )))),
+            Rc::new(DetachedFailures::new(Rc::new(create_logger("test")))),
         ))
     }
 

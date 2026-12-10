@@ -108,6 +108,6 @@ export function selectServerSuites(files: readonly string[], backend: ExecutionB
   return files.filter(file => {
     const name = serverSuiteName(file);
     return !Object.hasOwn(DISTRIBUTION_SERVER_SUITES, name)
-      && (backend === 'in-process' || !Object.hasOwn(SINGLE_RUN_SUITES, name));
+      && (backend === 'local' || !Object.hasOwn(SINGLE_RUN_SUITES, name));
   }).sort();
 }

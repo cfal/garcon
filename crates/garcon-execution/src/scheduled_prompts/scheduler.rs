@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/scheduled-prompts/scheduler.ts`.
+//! The scheduled prompt scheduler: creation, validation, and timed dispatch.
 
 use std::{
     cell::{Cell, RefCell},
@@ -41,8 +41,7 @@ use garcon_contract::{
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{
     Clock, OptionalNullable,
-    clock::{InvalidTimeValue, to_iso_string},
-    date_parse::date_parse,
+    clock::{InvalidTimeValue, parse_iso_timestamp, to_iso_string},
     is_safe_integer, trim,
 };
 use garcon_stores::scheduled_prompts::store::{
@@ -471,7 +470,7 @@ impl ScheduledPromptScheduler {
             replacement.updated_at = to_iso_string(now)?;
             if request.enabled && !previous.enabled {
                 let earliest = next_minute(now);
-                if let Some(scheduled_at) = date_parse(next_run_at(&replacement.schedule))
+                if let Some(scheduled_at) = parse_iso_timestamp(next_run_at(&replacement.schedule))
                     && scheduled_at < earliest
                 {
                     let ScheduledPromptSchedule::Recurring(schedule) = &mut replacement.schedule

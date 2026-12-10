@@ -1,4 +1,5 @@
-//! Ports `test/connection.test.ts`.
+//! Tests for key confirmation, message fidelity, and rejection of mismatched
+//! peers on one connection.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

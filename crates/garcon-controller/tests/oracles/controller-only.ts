@@ -16,7 +16,7 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !n
 env.GARCON_WEB_BUILD_DIR = build;
 const credentials = await prepareFixtureAuth(config);
 
-const child = Bun.spawn([binary, '--config-dir', config, '--workspace-dir', workspace,
+const child = Bun.spawn([binary, '--without-local-executor', '--config-dir', config, '--workspace-dir', workspace,
   '--port', '0', '--bind-address', '127.0.0.1', '--base-path', '/fixture'], {
   env, stdout: 'pipe', stderr: 'pipe',
 });

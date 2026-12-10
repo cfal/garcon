@@ -1,14 +1,9 @@
 //! Joins the two provider files to the controller's executor configuration.
 
-use std::{
-    cell::{OnceCell, RefCell},
-    error::Error,
-    path::Path,
-    rc::{Rc, Weak},
-};
+use std::{cell::RefCell, error::Error, path::Path, rc::Rc};
 
 use garcon_base::{reference_retention::RetainReferences, subscription::Subscription};
-use garcon_contract::{executors::LOCAL_EXECUTOR_ID, ws_events::ApiProvidersInvalidatedMessage};
+use garcon_contract::ws_events::ApiProvidersInvalidatedMessage;
 use garcon_execution::model_catalog_cache::ModelCatalogResponseCache;
 use garcon_http::{
     compose_routes::RouteMap,
@@ -16,12 +11,7 @@ use garcon_http::{
     routes::api_providers::{ProviderReferenceCheck, create_api_provider_routes},
     ws::{BrowserSockets, CHAT_TOPIC},
 };
-use garcon_interface::{
-    errors::{AgentCallError, AgentDeliveryOutcome},
-    execution_runtime::ExecutionRuntimeApi,
-    host::{AgentResolveCredentialRequest, AgentResolvedCredential},
-    resources::{ExecutorCallOptions, ExecutorResult},
-};
+use garcon_interface::resources::ExecutorResult;
 use garcon_stores::{
     api_providers::{
         access::ApiProviderAccess, assignments::ApiProviderAssignmentStore,
@@ -71,13 +61,6 @@ impl ProviderConfiguration {
         Ok(Self {
             access,
             subscriptions: RefCell::default(),
-        })
-    }
-
-    pub(crate) fn local_credentials(&self) -> Rc<LocalCredentials> {
-        Rc::new(LocalCredentials {
-            access: self.access.clone(),
-            executor: OnceCell::new(),
         })
     }
 
@@ -148,51 +131,6 @@ impl ProviderConfiguration {
             self.access.store.persistence(),
             self.access.assignments.persistence(),
         ]
-    }
-}
-
-pub struct LocalCredentials {
-    access: Rc<ApiProviderAccess>,
-    // The installed integrations hold this resolver through their hosts.
-    executor: OnceCell<Weak<dyn ExecutionRuntimeApi>>,
-}
-
-impl LocalCredentials {
-    pub(crate) fn bind(&self, executor: &Rc<dyn ExecutionRuntimeApi>) {
-        assert!(self.executor.set(Rc::downgrade(executor)).is_ok());
-    }
-
-    pub async fn resolve_credential(
-        &self,
-        agent_id: &str,
-        request: AgentResolveCredentialRequest,
-    ) -> ExecutorResult<Option<AgentResolvedCredential>> {
-        if request.signal.is_cancelled() {
-            return Err(garcon_base::errors::abort_error());
-        }
-        let executor = self.executor.get().and_then(Weak::upgrade).ok_or_else(|| {
-            AgentCallError::new(
-                AgentDeliveryOutcome::Rejected,
-                "Local executor is unavailable",
-            )
-        })?;
-        let integration = executor
-            .get_agent_integration(
-                agent_id,
-                Some(ExecutorCallOptions {
-                    signal: Some(request.signal.clone()),
-                    ..Default::default()
-                }),
-            )
-            .await?;
-        if request.signal.is_cancelled() {
-            return Err(garcon_base::errors::abort_error());
-        }
-        Ok(Some(self.access.resolve_integration_credential(
-            LOCAL_EXECUTOR_ID,
-            &request.reference,
-            &integration.descriptor.supported_endpoint_protocols,
-        )?))
     }
 }
 

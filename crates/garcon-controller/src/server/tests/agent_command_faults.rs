@@ -9,6 +9,7 @@ mod http_runs;
 mod http_settings;
 mod http_start;
 mod http_steer;
+mod idle_ledger_residency;
 mod ledger_boundary_matrix;
 mod ledger_conformance;
 mod project_path_publication;
@@ -32,9 +33,7 @@ use std::{
 };
 
 use futures::FutureExt;
-use garcon_base::{
-    log::create_logger, unhandled_rejection_policy::install_unhandled_rejection_policy,
-};
+use garcon_base::{detached_failures::DetachedFailures, log::create_logger};
 use garcon_chats::{
     agent_command_replies::{
         AgentCommandControl, ServerControlDisposition, ServerControlInput, ServerControlReceipt,
@@ -235,6 +234,7 @@ impl Fixture {
             local = local.with_agent(target, id);
         }
         let local: Rc<dyn ExecutionRuntimeApi> = Rc::new(local);
+        let has_repair_gate = resources.test.metadata_repair_gate.is_some();
         let controller = Controller::start_with_resources(
             config,
             async move |_| Ok(Some(local)),
@@ -282,6 +282,17 @@ impl Fixture {
         let ledger = commands.transcript_service.clone();
         let key = store.register_chat_key(CHAT).unwrap();
         let registry = surface.registry();
+        // Startup metadata repair would otherwise race the seeded chat; a held
+        // repair gate keeps it pending on purpose.
+        if !has_repair_gate {
+            timeout(WAIT, async {
+                while !surface.startup_tasks().is_empty() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("startup metadata repair did not settle");
+        }
         registry.add_chat(entry).unwrap();
         registry.flush().await.unwrap();
         if let Some(phases) = phases {
@@ -451,9 +462,9 @@ impl Fixture {
                     .support
                     .chat_mutation_lock
                     .clone(),
-                unhandled_rejections: Rc::new(install_unhandled_rejection_policy(Rc::new(
-                    create_logger("command-fault"),
-                ))),
+                detached_failures: Rc::new(DetachedFailures::new(Rc::new(create_logger(
+                    "command-fault",
+                )))),
                 clock: None,
             },
         ))
@@ -862,7 +873,11 @@ async fn reload_preserves_original_request_addresses_and_trailing_result_evidenc
             }
             *fixture.provider.history.borrow_mut() = history;
             let replaced = timeout(WAIT, reload.reload(CHAT, TranscriptReloadOptions::default())).await.unwrap().unwrap();
-            let rows = fixture.rows(CHAT).unwrap();
+            // The replaced view's rows are deleted in staging batches that an idle writer admits.
+            let rows = {
+                let _pin = probe_fixture_writer(&fixture.store, CHAT).await;
+                fixture.rows(CHAT).unwrap()
+            };
             let requests: Vec<_> = rows.iter().filter(|row| notice_value(row).is_some_and(|detail| detail["type"].as_str().is_some_and(|kind| kind.ends_with("-request")))).map(|row| row.ordinal).collect();
             assert_eq!(requests, [2, 3, 4]);
             let notices = serde_json::to_value(ledger_rows_to_transcript_messages(CHAT, &rows)).unwrap();
@@ -882,7 +897,10 @@ async fn reload_preserves_original_request_addresses_and_trailing_result_evidenc
             assert!(warnings.borrow().is_empty());
 
             let detail = garcon_contract::transcript_notice_details::parse_transcript_notice_detail(&outcomes[trailing].0).unwrap();
-            fixture.notice(&replaced.view_id, "2030-01-01T00:03:00.000Z", Some(&detail));
+            {
+                let _pin = probe_fixture_writer(&fixture.store, CHAT).await;
+                fixture.notice(&replaced.view_id, "2030-01-01T00:03:00.000Z", Some(&detail));
+            }
             fixture.provider.native_at.set(Some("2030-01-01T00:02:00.000Z"));
             // A started probe releases its attempt and publishes its notice after its
             // microtask boundary, where the original's finally block runs.

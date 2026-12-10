@@ -1,4 +1,4 @@
-//! Ports `contract/slash-commands.ts`.
+//! Slash commands and their sources, shared with `contract/slash-commands.ts`.
 
 use serde::{Deserialize, Serialize};
 

@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/worktree-record.ts` (TypeScript reference).
+//! A worktree record and its path ordering.
 
 use std::cmp::Ordering;
 

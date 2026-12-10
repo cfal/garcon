@@ -1,4 +1,5 @@
-//! Ports `contract/command-output-projection.ts`.
+//! The projection of command output, shared with
+//! `contract/command-output-projection.ts`.
 
 use std::borrow::Cow;
 use std::collections::HashMap;

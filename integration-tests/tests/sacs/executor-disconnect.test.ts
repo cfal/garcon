@@ -12,7 +12,7 @@ import { sacsScriptedDriverFactories } from './drivers.js';
 const backend = executionBackend();
 
 for (const factory of sacsScriptedDriverFactories) {
-  test.skipIf(backend === 'in-process')(`link loss resumes the running turn and delivers its reply once (${factory.label})`, async () => {
+  test.skipIf(backend === 'local')(`link loss resumes the running turn and delivers its reply once (${factory.label})`, async () => {
     const driver = await factory.start();
     let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
     try {

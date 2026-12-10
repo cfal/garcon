@@ -1,7 +1,6 @@
-// An in-memory Claude CLI process for the runtime tests. It mirrors the fake that
-// the original's `cli-runtime` and `abort-timer` tests install in place of
-// `Bun.spawn`: a controllable stdout stream, a recording stdin, an exit the test
-// resolves, and a kill that resolves it with SIGTERM's 143.
+// An in-memory Claude CLI process for the runtime and abort timer tests: a
+// controllable stdout stream, a recording stdin, an exit the test resolves, and
+// a kill that resolves it with SIGTERM's 143.
 
 use std::{
     cell::{Cell, RefCell},
@@ -230,7 +229,7 @@ impl AsyncWrite for FakeInput {
     }
 }
 
-/// The fake CLI process that one of the original's tests hands to `Bun.spawn`.
+/// The fake CLI process that a test spawns in place of the CLI.
 pub struct FakeClaude {
     pub stdout: FakeOutput,
     stderr: FakeOutput,
@@ -759,7 +758,7 @@ pub fn prepared() -> PrepareDelivery {
     Rc::new(|| Box::pin(async { Ok(()) }))
 }
 
-/// The events one run publishes, with the projections the original's helpers return.
+/// The events one run publishes, with the projections the tests compare.
 #[derive(Clone, Default)]
 pub struct Events(Rc<RefCell<Vec<AgentRuntimeEvent>>>);
 
@@ -896,7 +895,8 @@ impl Events {
     }
 }
 
-/// Whether `actual` contains `expected` as the original's `toMatchObject` compares.
+/// Whether `actual` contains `expected`: each member of an expected object
+/// matches recursively, and arrays of equal length match element by element.
 pub fn matches(actual: &Value, expected: &Value) -> bool {
     match (actual, expected) {
         (Value::Object(actual), Value::Object(expected)) => expected
@@ -1012,7 +1012,7 @@ impl Recorder {
     }
 }
 
-/// The steer result as the JSON the original compares it with.
+/// The steer result as the JSON the tests compare it with.
 pub fn steer_outcome(result: ExecutorResult<AgentSteerResult>) -> Value {
     serde_json::to_value(result.unwrap()).unwrap()
 }

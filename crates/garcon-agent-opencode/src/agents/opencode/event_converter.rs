@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/event-converter.ts` (TypeScript reference).
+//! Converts OpenCode events into chat messages.
 
 use garcon_agents_common::shared::normalize_util::normalize_tool_result_content;
 use garcon_contract::chat_types::{

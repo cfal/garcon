@@ -1,4 +1,4 @@
-//! Ports `legacy/server/controller/routes/pull-request-reviews.ts`.
+//! Pull request review routes.
 
 use std::rc::Rc;
 
@@ -11,7 +11,7 @@ use garcon_contract::pull_request_reviews::{
     PullRequestReviewRunsResponse, PullRequestReviewsSnapshot,
 };
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::{Number, date_parse::date_parse, is_safe_integer, json::as_number, utf16};
+use garcon_js::{Number, is_safe_integer, json::as_number, parse_iso_timestamp, utf16};
 use garcon_stores::pull_request_reviews::{errors::review_invalid, store::ReviewRunCursor};
 use http::{Method, StatusCode};
 use serde::Serialize;
@@ -69,7 +69,7 @@ fn page_cursor(value: Option<&str>) -> ExecutorResult<Option<ReviewRunCursor>> {
     if utf16::len(value) <= 512
         && let Ok((created_at, sequence)) = garcon_js::json::from_str::<(String, Number)>(value)
         && utf16::len(&created_at) <= 32
-        && date_parse(&created_at).is_some()
+        && parse_iso_timestamp(&created_at).is_some()
         && is_safe_integer(sequence.0)
         && sequence.0 > 0.0
     {

@@ -1079,7 +1079,7 @@ async fn trace(scenario: &str) -> Value {
             registry: Rc::new(RouterChats(chats.clone())),
             directory: directory.clone(),
             ledger: Rc::new(RuntimeTranscriptLedger(ledger.clone())),
-            unhandled_rejections: Rc::new(install_unhandled_rejection_policy(logger.clone())),
+            detached_failures: Rc::new(DetachedFailures::new(logger.clone())),
         },
         directory: directory.clone(),
         get_carry_over_revision: Rc::new(|_| String::new()),

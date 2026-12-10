@@ -1,4 +1,5 @@
-//! Ports `legacy/server/controller/scheduled-prompts/dispatcher.ts`.
+//! Dispatches a due scheduled prompt as a new chat or a message to an existing
+//! chat.
 
 use std::rc::Rc;
 

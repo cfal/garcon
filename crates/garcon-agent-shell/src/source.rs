@@ -1,4 +1,4 @@
-//! Ports `server-agents/shell/src/source.ts` (TypeScript reference).
+//! Parses shell submissions and builds the shell invocation.
 
 use garcon_contract::chat_types::CommandOutputFormat;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
@@ -78,10 +78,12 @@ pub fn shell_invocation(
         "builtin cd"
     };
     // Bash interactive startup requires a terminal even with job control disabled.
+    // `--norc` keeps a `bash -c` under SSH at shell level 1 from also sourcing
+    // ~/.bashrc itself before the explicit source below.
     let (startup, mut flags) = if family == ShellFamily::Bash {
         (
             "shopt -s expand_aliases; if [ -f ~/.bashrc ]; then . ~/.bashrc; fi; ",
-            vec!["-c".to_owned()],
+            vec!["--norc".to_owned(), "-c".to_owned()],
         )
     } else {
         ("", vec!["-i".to_owned(), "-c".to_owned()])

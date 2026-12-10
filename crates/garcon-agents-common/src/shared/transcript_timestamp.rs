@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/shared/transcript-timestamp.ts` (TypeScript reference).
+//! Deterministic timestamps for transcript entries that carry none.
 
 use garcon_js::clock::{InvalidTimeValue, to_iso_string};
 

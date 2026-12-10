@@ -1,4 +1,5 @@
-//! Ports `contract/pull-request-reviews.ts`.
+//! Pull request review settings, runs, and limits, shared with
+//! `contract/pull-request-reviews.ts`.
 
 use std::sync::LazyLock;
 

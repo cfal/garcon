@@ -15,6 +15,7 @@ import { isolatedEnvironment, pumpLines } from '../integration-tests/support/gar
 import { CURRENT_WORKSPACE_VERSION, LedgerFixture } from '../integration-tests/support/ledger-fixture.js';
 
 const chatId = parseChatId('1000000000000001');
+const seededChatId = parseChatId('1000000000000002');
 const viewId = '55555555-5555-4555-8555-555555555555';
 const seedAt = '2026-01-03T12:00:00.000Z';
 const seedContent = 'Synthetic equal reply.';
@@ -31,33 +32,31 @@ function checkStatic(binary: string) {
   assert.doesNotMatch(headers, /^\s*INTERP\s|\(NEEDED\)/m, `${binary} is not statically linked`);
 }
 
-async function seedWorkspace(workspaceDir: string, projectDir: string, pages: boolean) {
+async function seedWorkspace(workspaceDir: string, projectDir: string) {
   const files = {
     'workspace-version.json': { version: CURRENT_WORKSPACE_VERSION },
     'api-provider-assignments.json': { version: 1, revision: 0, assignments: {} },
     'project-settings.json': { ui: { chatTitle: { enabled: false } } },
-    'chats.json': { version: 6, sessions: pages ? { [chatId]: {
+    'chats.json': { version: 6, sessions: { [seededChatId]: {
       agentId: 'shell', agentOwnershipEpoch: 'canary-smoke', agentSettingsById: {}, projectPath: projectDir,
       carryOverSegments: [], nativeSeedReceipt: null, carryOverMigrationQuarantine: null, parentChatId: null, lineage: null,
-    } } : {} },
-    'chat-metadata.json': { version: 1, chats: pages ? { [chatId]: {
-      chatId, transcriptViewId: viewId, createdAt: seedAt, lastActivity: seedAt,
+    } } },
+    'chat-metadata.json': { version: 1, chats: { [seededChatId]: {
+      chatId: seededChatId, transcriptViewId: viewId, createdAt: seedAt, lastActivity: seedAt,
       firstMessage: seedContent, lastMessage: seedContent, source: 'startup',
-    } } : {} },
+    } } },
   };
   for (const [file, data] of Object.entries(files)) {
     await writeFile(join(workspaceDir, file), JSON.stringify(data), { mode: 0o600 });
   }
-  if (pages) {
-    const fixture = new LedgerFixture(join(workspaceDir, 'transcript-ledgers'));
-    try {
-      fixture.initializeCurrentView(chatId, { viewId, createdAt: seedAt, contentStartOrdinal: 1 });
-      fixture.append(chatId, viewId, Array.from({ length: 100 }, () => ({
-        at: seedAt, kind: 'provider-row', message: new AssistantMessage(seedAt, seedContent),
-      })));
-    } finally {
-      fixture.close();
-    }
+  const fixture = new LedgerFixture(join(workspaceDir, 'transcript-ledgers'));
+  try {
+    fixture.initializeCurrentView(seededChatId, { viewId, createdAt: seedAt, contentStartOrdinal: 1 });
+    fixture.append(seededChatId, viewId, Array.from({ length: 100 }, () => ({
+      at: seedAt, kind: 'provider-row', message: new AssistantMessage(seedAt, seedContent),
+    })));
+  } finally {
+    fixture.close();
   }
 }
 
@@ -139,6 +138,11 @@ async function smokeLocal(baseUrl: string, token: string, projectDir: string) {
   }
 }
 
+async function localAvailability(request: ReturnType<typeof requestFrom>) {
+  const { executors } = await requestJson<{ executors: Array<{ id: string; availability: string }> }>(request, '/api/v1/executors');
+  return executors.find(({ id }) => id === 'local')?.availability;
+}
+
 async function smokeAssets(install: string, request: ReturnType<typeof requestFrom>) {
   const web = join(install, 'web/build');
   const template = await readFile(join(web, 'index.html'), 'utf8');
@@ -154,7 +158,7 @@ async function smokeAssets(install: string, request: ReturnType<typeof requestFr
 }
 
 async function smokePages(request: ReturnType<typeof requestFrom>) {
-  const endpoint = `/api/v1/chats/messages?chatId=${chatId}`;
+  const endpoint = `/api/v1/chats/messages?chatId=${seededChatId}`;
   const full = await requestJson<TranscriptPage>(request, `${endpoint}&limit=100`);
   assert.equal(full.transcriptViewId, viewId);
   assert.deepEqual(full.messages, Array.from({ length: 100 }, (_, index) => ({
@@ -165,7 +169,6 @@ async function smokePages(request: ReturnType<typeof requestFrom>) {
   const head = await requestJson<TranscriptPage>(request, `${endpoint}&limit=60&beforeOrdinal=41&transcriptViewId=${viewId}`);
   assert.equal(head.hasMore, false);
   assert.deepEqual([...head.messages, ...tail.messages], full.messages);
-  return full;
 }
 
 async function withWebProcess<T>(command: string[], cwd: string, env: Record<string, string>,
@@ -194,7 +197,7 @@ async function withWebProcess<T>(command: string[], cwd: string, env: Record<str
   }
 }
 
-async function smokeWeb(role: string, install: string, cwd: string) {
+async function smokeController(install: string, cwd: string) {
   const root = await mkdtemp(join(cwd, 'web-smoke-'));
   try {
     const config = join(root, 'config');
@@ -210,23 +213,29 @@ async function smokeWeb(role: string, install: string, cwd: string) {
       assert(tool, `Canary requires ${name} on ${systemPath}`);
       await symlink(tool, join(path, name));
     }
-    const controller = role === 'controller';
     const credentials = await prepareFixtureAuth(config, 'canary');
-    await seedWorkspace(workspace, project, controller);
-    const command = [join(install, 'bin', `garcon-${role}`), '--port', '0', '--bind-address', '127.0.0.1',
+    await seedWorkspace(workspace, project);
+    const command = [join(install, 'bin/garcon-controller'), '--port', '0', '--bind-address', '127.0.0.1',
       '--config-dir', config, '--workspace-dir', workspace, '--project-base-dir', project];
     const env = isolatedEnvironment(home, { PATH: path, GARCON_TERMINAL_SHELL: '/bin/sh' });
     const first = await withWebProcess(command, cwd, env, async baseUrl => {
       const token = await fixtureAuthToken(baseUrl, credentials);
       const request = requestFrom(baseUrl, token);
       await smokeAssets(install, request);
-      const page = controller ? await smokePages(request) : await smokeLocal(baseUrl, token, project);
+      // The controller starts the garcon-executor beside it as Local by default.
+      assert.equal(await localAvailability(request), 'ready', 'The canary controller has no ready Local');
+      await smokePages(request);
+      const page = await smokeLocal(baseUrl, token, project);
       return { token, page };
     });
     await withWebProcess(command, cwd, env, async baseUrl => {
       const request = requestFrom(baseUrl, first.token);
       const recovered = await requestJson<TranscriptPage>(request, `/api/v1/chats/messages?chatId=${chatId}&limit=100`);
       assert.deepEqual(recovered, first.page, 'Canary transcript changed after restart');
+    });
+    await withWebProcess([...command, '--without-local-executor'], cwd, env, async baseUrl => {
+      const request = requestFrom(baseUrl, first.token);
+      assert.equal(await localAvailability(request), 'offline', 'The canary controller started Local without it');
     });
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -262,6 +271,7 @@ async function smokeExecutor(install: string, cwd: string) {
 
 export async function smokeCanaryRole(role: string, install: string, cwd: string) {
   checkStatic(join(install, 'bin', `garcon-${role}`));
+  if (role === 'controller') checkStatic(join(install, 'bin/garcon-executor'));
   const cli = join(install, 'bin/garcon-cli');
   checkStatic(cli);
   runSmokeCommand([cli, '--help'], { cwd, env: { PATH: '/usr/bin:/bin', HOME: cwd } });
@@ -269,7 +279,7 @@ export async function smokeCanaryRole(role: string, install: string, cwd: string
     runSmokeCommand(['sha256sum', '--check', '--strict', 'garcon-executor.sha256'], { cwd: install });
     await smokeExecutor(install, cwd);
   } else {
-    await smokeWeb(role, install, cwd);
+    await smokeController(install, cwd);
   }
   console.log(`Verified the extracted ${role} archive`);
 }

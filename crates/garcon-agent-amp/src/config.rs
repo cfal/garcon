@@ -1,4 +1,4 @@
-//! Ports `server-agents/amp/src/config.ts` (TypeScript reference).
+//! Amp configuration: the binary.
 
 use std::rc::Rc;
 

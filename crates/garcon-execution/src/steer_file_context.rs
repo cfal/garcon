@@ -1,4 +1,4 @@
-//! Ports the bounded file context lookup used by direct and queued steering.
+//! The bounded file context lookup used by direct and queued steering.
 
 use std::{cell::RefCell, collections::HashSet, rc::Rc, time::Duration};
 

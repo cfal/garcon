@@ -1,5 +1,5 @@
-//! Ports `@cfal/noise-ws/src/connection.ts`: the state machine of one
-//! encrypted connection, over any transport that hands it whole binary frames.
+//! The state machine of one encrypted connection, over any transport that hands
+//! it whole binary frames.
 
 use std::cell::{Cell, RefCell};
 use std::fmt;

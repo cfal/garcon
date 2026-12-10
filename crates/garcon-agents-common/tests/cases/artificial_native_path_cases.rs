@@ -1,4 +1,4 @@
-//! Replays cases from `server-agents/common/src/chats/artificial-native-path.ts` (TypeScript reference).
+//! Replays the recorded cases of artificial native paths.
 
 use garcon_agents_common::chats::artificial_native_path::{
     create_artificial_native_path, get_artificial_agent_session_id, is_artificial_native_path,

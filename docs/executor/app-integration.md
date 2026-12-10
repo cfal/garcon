@@ -189,7 +189,7 @@ garcon executor --listen 19781 --allow-insecure-development \
 
 `0.0.0.0` is an editable placeholder, not a remotely reachable destination. The app prompts the user to replace an unspecified address before saving. An optional `--advertise-url wss://worker.example.com/executor` lets a deployment behind TLS print a usable address; it is not certificate automation. Restarting with the same worker state directory reuses the listener secret and provider state. A dialing worker gets its credential from `--connect`; it need not save a second copy of that secret.
 
-Use one public worker mode in the existing Garcon executable, dispatched before normal controller initialization in [main.rs](../../crates/garcon-server/src/main.rs). Run it as `garcon-server executor ...` or as standalone `garcon-executor ...`. The [Rust bundle](../../scripts/rust-packaging.js) includes both binaries; the worker needs no web build at runtime. `--connect` and `--listen` are mutually exclusive. Default worker storage to a dedicated `executor` directory under the Garcon config directory, not the controller's default workspace. Default its project base to the worker account's home directory, matching existing local path policy. Explicit worker flags override these defaults; do not accidentally inherit the controller's workspace environment. A worker state directory must not be shared with a running controller or another worker.
+Run the public worker mode as the standalone `garcon-executor ...` ([main.rs](../../crates/garcon-executor/src/main.rs)); the controller runs the same binary as its managed Local worker. The [Rust bundle](../../scripts/rust-packaging.js) ships it beside `garcon-controller`; the worker needs no web build at runtime. `--connect` and `--listen` are mutually exclusive. Default worker storage to a dedicated `executor` directory under the Garcon config directory, not the controller's default workspace. Default its project base to the worker account's home directory, matching existing local path policy. Explicit worker flags override these defaults; do not accidentally inherit the controller's workspace environment. A worker state directory must not be shared with a running controller or another worker.
 
 ### Secret-Bearing Descriptor, Secret-Free Network URL
 
@@ -282,7 +282,7 @@ load executor config -> construct Local + offline remote objects -> install rout
 independently for each enabled remote:
 wait for inbound connection OR dial immediately
 -> authenticate -> finish replay fence -> describe/validate candidate
--> migrateOwnedStorage/start for that executor's integrations
+-> start that executor's integrations
 -> install candidate and publish ready
 ```
 
@@ -591,7 +591,7 @@ Primary files: [registry_entry_codec.rs](../../crates/garcon-chats/src/registry_
 
 Refactor link listener ownership, role-specific hello, known-ID remote construction, candidate lifecycle initialization, fixed retries, and worker startup as described above. Add manager/config subscriptions and integrate the execution socket union in `server.ts`. A connected remote becomes ready only after describe and lifecycle; the controller process can serve Local before that.
 
-Primary files: [websocket_link.rs](../../crates/garcon-link/src/websocket_link.rs), [session_transport.rs](../../crates/garcon-link/src/session_transport.rs), [executor_client.rs](../../crates/garcon-remote-client/src/remote_client/executor_client.rs), [worker composition](../../crates/garcon-executor/src/worker.rs), [server entrypoint](../../crates/garcon-server/src/main.rs), and [controller composition](../../crates/garcon-controller/src/server.rs). Test both directions, late first connection, authenticated ID assignment, two simultaneous inbound executors, stale socket callbacks, initialization failure isolation, and worker shutdown before any connection. Preserve fresh-session and application-continuity regressions.
+Primary files: [websocket_link.rs](../../crates/garcon-link/src/websocket_link.rs), [session_transport.rs](../../crates/garcon-link/src/session_transport.rs), [executor_client.rs](../../crates/garcon-remote-client/src/remote_client/executor_client.rs), [worker composition](../../crates/garcon-executor/src/worker.rs), [controller entrypoint](../../crates/garcon-controller/src/main.rs), and [controller composition](../../crates/garcon-controller/src/server.rs). Test both directions, late first connection, authenticated ID assignment, two simultaneous inbound executors, stale socket callbacks, initialization failure isolation, and worker shutdown before any connection. Preserve fresh-session and application-continuity regressions.
 
 ### 3. Runtime, Catalog, And Project Routing
 
@@ -621,7 +621,7 @@ Keep the existing checkpoint/journal decision boundary. Test same-agent cross-ex
 
 Adapt [execution-backend.ts](../../integration-tests/support/execution-backend.ts) to configure executors through the management API and public worker mode. Remote fixtures must explicitly choose their executor; otherwise omitted `executorId` would accidentally test Local. Preserve unexpected-worker-exit assertions and isolated storage/ports. Exercise a compiled worker and normal browser onboarding, not only direct construction of test facades.
 
-Remove the stage-1 all-or-nothing production configuration path once app routing is complete. If `GARCON_AGENT_EXECUTOR_CONFIG` is still present, fail with an actionable setup message rather than silently interpreting a previously remote-only workspace as Local. There is no automatic import/migration of experimental unqualified remote chats. Use a fresh validation workspace; adopting old remote-native bindings would require an explicit separate operation, not guessing ownership from a path.
+Remove the stage-1 all-or-nothing production configuration path once app routing is complete. The controller no longer reads `GARCON_AGENT_EXECUTOR_CONFIG`, so a workspace written by that path opens with only the executors configured in the app. There is no automatic import/migration of experimental unqualified remote chats. Use a fresh validation workspace; adopting old remote-native bindings would require an explicit separate operation, not guessing ownership from a path.
 
 ## Test Plan
 
@@ -633,7 +633,7 @@ These are the proposal's test scenarios, with current suite entry points where a
 | [Connection URL cases](../../crates/garcon-link/tests/cases/transport/connection-url/cases.jsonl) | Both descriptor paths, round-trip secret, duplicate/extra fragments, canonical 32-byte decoding, invalid protocol/userinfo/query, ws opt-in, no fragment in WebSocket URL or errors. |
 | [Executor store tests](../../crates/garcon-stores/src/executors/tests.rs) | Atomic persistence/private permissions, generated IDs/secrets, listener-secret reuse, duplicates, CRUD/reference conflicts, no Local record. |
 | [Executor manager tests](../../crates/garcon-remote-client/tests/integration/executor_manager.rs) | Local plus two late/offline executors, independent initialization/lifecycle, candidate not ready early, disabled connector cleanup, no overlapping retry loops, stale callbacks ignored. |
-| [WebSocket link tests](../../crates/garcon-link/src/websocket_link/tests.rs) and [session_replacement.rs](../../crates/garcon-server/tests/remote_client/session_replacement.rs) | Authenticated controller ID assignment, wrong scope rejection, both directions, fresh-session fencing, no re-dispatched mutation. |
+| [WebSocket link tests](../../crates/garcon-link/src/websocket_link/tests.rs) and [session_replacement.rs](../../crates/garcon-composition-tests/tests/remote_client/session_replacement.rs) | Authenticated controller ID assignment, wrong scope rejection, both directions, fresh-session fencing, no re-dispatched mutation. |
 | [Chat registry tests](../../crates/garcon-chats/tests/integration/registry.rs) | Old/missing/null field stays local without backfill; remote save/load; native ID collision by executor; generic patch cannot move ownership. |
 | [Executor session lifecycle tests](../../crates/garcon-execution/tests/integration/executor_session_lifecycle.rs) | All operation facets resolve stored executor; wrong-executor refs reject; loss snapshots isolate runs, handles, permissions, producer leases, and queues. |
 | [Handoff service tests](../../crates/garcon-execution/src/agent_handoff_service/tests.rs) | Idle/queue guards, pre-decision failure, committed roll-forward with destination offline, executor/path atomic config, prepared context identity, no native resume/transfer. |
@@ -674,13 +674,13 @@ bun run check
 bun run test
 bun run test:integration:server
 bun run test:integration:e2e
-GARCON_TEST_EXECUTION_BACKEND=in-process bun run --cwd integration-tests test:sacs
+GARCON_TEST_EXECUTION_BACKEND=local bun run --cwd integration-tests test:sacs
 GARCON_TEST_EXECUTION_BACKEND=remote-controller-dials bun run --cwd integration-tests test:sacs
 GARCON_TEST_EXECUTION_BACKEND=remote-executor-dials bun run --cwd integration-tests test:sacs
 bun run build
 bun run build-exe
 bun run rust:build
-timeout 30s target/release/garcon-server --port 0 --bind-address 0.0.0.0
+timeout 30s target/release/garcon-controller --port 0 --bind-address 0.0.0.0
 ```
 
 Verify the final bounded startup reaches readiness; a timeout after healthy startup is expected, a compile/startup failure is not. Use a separate workspace/port, never the user's running server. Extend executable smoke coverage to worker mode and its full-URL argument. The existing scripted roster remains Claude, Codex, OpenCode on Linux, Pi, and the three Direct integrations; conformance covers all shipped integrations, not equal live behavioral evidence. Cursor remains unit-only. No paid/live gate is claimed by passing these checks.

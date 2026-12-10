@@ -1,10 +1,15 @@
-//! Ports `contract/snippets.ts`.
+//! Snippets, their template tokens, and their limits, shared with
+//! `contract/snippets.ts`.
 
 use std::{cmp::Ordering, collections::HashSet, fmt, sync::LazyLock};
 
 use garcon_js::{
-    OptionalNullable, clock::to_iso_string, collation::Collation, date_parse::date_parse,
-    is_safe_integer, json::as_number, trim, utf16,
+    OptionalNullable,
+    clock::{parse_iso_timestamp, to_iso_string},
+    collation::Collation,
+    is_safe_integer,
+    json::as_number,
+    trim, utf16,
 };
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -256,7 +261,7 @@ fn required_path(value: &Value) -> Option<&str> {
 }
 
 fn iso_timestamp(value: &Value) -> Option<String> {
-    to_iso_string(date_parse(value.as_str()?)?).ok()
+    to_iso_string(parse_iso_timestamp(value.as_str()?)?).ok()
 }
 
 pub fn is_snippet_short_name(value: &Value) -> bool {

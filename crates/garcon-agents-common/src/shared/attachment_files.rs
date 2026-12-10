@@ -1,4 +1,5 @@
-//! Ports `server-agents/common/src/shared/attachment-files.ts` (TypeScript reference).
+//! Materializes attachments as temporary files on the executor and references
+//! them in the prompt.
 
 use std::{borrow::Cow, cell::RefCell, future::Future};
 
@@ -299,7 +300,11 @@ mod tests {
         // The original's 200 ms describes an optimized build. An unoptimized one
         // spends longer on the same linear passes, so its bound only has to
         // fail a super-linear pass over the two megabytes.
-        let bound = if cfg!(debug_assertions) { 5_000 } else { 200 };
+        let bound = if garcon_base::UNOPTIMIZED_BUILD {
+            5_000
+        } else {
+            200
+        };
         assert!(started.elapsed() < std::time::Duration::from_millis(bound));
         assert_eq!(
             named("表格.docx", "application/octet-stream"),

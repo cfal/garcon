@@ -1,4 +1,5 @@
-//! Ports `legacy/server/remote/transport/rpc.ts`.
+//! Request and reply RPC over a session transport, with handlers for producer,
+//! terminal, and bulk control messages.
 
 use garcon_base::subscription::Subscription;
 use std::cell::RefCell;
@@ -376,8 +377,14 @@ impl ExecutorRpc {
         self.state.borrow_mut().terminal = Some(handler);
     }
 
-    pub fn publish_terminal(&self, frame: &TerminalNotification) -> bool {
-        !self.retired() && serialize(frame).is_ok_and(|wire| self.transport.channel.try_send(wire))
+    /// Publishes the delivery parts of one terminal message, all or none.
+    pub fn publish_terminal_batch(&self, frames: &[TerminalNotification]) -> bool {
+        !self.retired()
+            && frames
+                .iter()
+                .map(serialize)
+                .collect::<Result<Vec<_>, _>>()
+                .is_ok_and(|wires| self.transport.channel.try_send_batch(wires))
     }
 
     pub fn publish_terminal_control(&self, frame: &TerminalNotification) {

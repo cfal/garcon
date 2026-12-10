@@ -2,7 +2,7 @@ import { lstat, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sha256File } from './rust-packaging.js';
 
-export const canaryRoles = ['server', 'controller', 'executor'];
+export const canaryRoles = ['controller', 'executor'];
 export const checksumName = 'SHA256SUMS';
 
 export function canaryArchives(commit) {
@@ -12,8 +12,13 @@ export function canaryArchives(commit) {
 
 export function canaryRoleFiles(role, bundle) {
   if (!canaryRoles.includes(role)) throw new Error(`Unknown canary role: ${role}`);
-  return [`bin/garcon-${role}`, 'bin/garcon-cli', 'LICENSE', 'canary-manifest.json',
+  return [...canaryRoleBinaries(role), 'LICENSE', 'canary-manifest.json',
     ...(role === 'executor' ? ['garcon-executor.sha256'] : bundle.filter(file => file.startsWith('web/build/')))].sort();
+}
+
+/** The controller ships its managed Local worker beside it. */
+export function canaryRoleBinaries(role) {
+  return [`bin/garcon-${role}`, ...(role === 'controller' ? ['bin/garcon-executor'] : []), 'bin/garcon-cli'];
 }
 
 export async function canaryChecksums(directory, archives) {
@@ -35,6 +40,6 @@ export async function verifyCanaryAssets(directory, archives) {
   const manifest = join(directory, checksumName);
   if (!(await lstat(manifest)).isFile()
     || await readFile(manifest, 'utf8') !== await canaryChecksums(directory, archives)) {
-    throw new Error('Canary SHA256SUMS does not match the three archives');
+    throw new Error(`Canary SHA256SUMS does not match the ${archives.length} archives`);
   }
 }

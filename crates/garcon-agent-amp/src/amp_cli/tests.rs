@@ -53,6 +53,7 @@ async fn escalates_retains_unconfirmed_admission_and_recovers_on_late_exit() {
         let mut child = Command::new("bun")
             .args(["-e", "process.on('SIGTERM', () => console.log('term')); console.log('ready'); setInterval(() => {}, 1000)"])
             .stdout(Stdio::piped())
+            .process_group(0)
             .kill_on_drop(true)
             .spawn().unwrap();
         let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
@@ -146,13 +147,14 @@ async fn oversized_stdout_fails_the_turn_and_reaps_the_child() {
                 },
             );
             session.active.replace(Some(turn.clone()));
-            let mut child = Command::new("cat")
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .kill_on_drop(true)
-                .spawn()
-                .unwrap();
-            let _keep_child_alive = child.stdin.take().unwrap();
+            let mut child = ProcessGroupChild::spawn(
+                Command::new("cat")
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::null())
+                    .kill_on_drop(true),
+            )
+            .unwrap();
+            let _keep_child_alive = child.take_stdin().unwrap();
             let child = Rc::new(CommandChild::supervise(child, None));
             let frame = br#"{"type":"assistant","message":{"content":[{"type":"text","text":"at cap"}]}}"#;
             let (mut stdout, read) = tokio::io::duplex(256);
@@ -439,4 +441,31 @@ async fn tlv5_l07_10_amp_releases_activation_and_retires_sources_without_disturb
         }))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn thread_creation_sweeps_a_grandchild_that_holds_its_output() {
+    use garcon_agents_common::test_support::{GrandchildTerm, OwnedGrandchild};
+
+    const THREAD: &str = "T-00000000-0000-4000-8000-000000000001";
+    let grandchild = OwnedGrandchild::default();
+    let binary = grandchild.directory().join("amp");
+    let script = grandchild.script(GrandchildTerm::Ignore, &format!("echo {THREAD}"));
+    garcon_cases::fixtures::write_executable(
+        &binary,
+        format!("#!/bin/sh\n{script}").as_bytes(),
+        0o700,
+    )
+    .unwrap();
+    let config =
+        crate::config::create_amp_config(Rc::new(Binary(binary.to_str().unwrap().to_owned())));
+    let created = timeout(
+        Duration::from_secs(10),
+        create_thread(grandchild.directory().to_str().unwrap(), &config),
+    )
+    .await
+    .expect("a grandchild held the Amp output open")
+    .unwrap();
+    assert_eq!(created, THREAD);
+    grandchild.assert_gone().await;
 }

@@ -15,13 +15,13 @@ bytes.workspace = true
 garcon-contract.workspace = true
 garcon-ipc.workspace = true
 garcon-js.workspace = true
-getrandom = "0.4"
-http = "1"
-http-body-util = "0.1"
-hyper = { version = "1", features = ["client", "http1"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
+getrandom.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client", "http1"] }
+hyper-util.workspace = true
 indexmap.workspace = true
-regex = "1"
+regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -29,20 +29,20 @@ thiserror.workspace = true
 tokio.workspace = true
 tokio-util = { workspace = true, features = ["rt"] }
 url.workspace = true
-uuid = { version = "1", features = ["v4"] }
+uuid.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["fs"] }
+rustix = { workspace = true, features = ["fs"] }
 
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+windows-sys = { workspace = true, features = ["Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [target.'cfg(target_env = "musl")'.dependencies]
 mimalloc.workspace = true
 
 [dev-dependencies]
 garcon-cases.workspace = true
-hyper = { version = "1", features = ["server"] }
+hyper = { workspace = true, features = ["server"] }
 tempfile.workspace = true
 
 [[test]]

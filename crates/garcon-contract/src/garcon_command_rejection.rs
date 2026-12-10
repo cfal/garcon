@@ -1,4 +1,5 @@
-//! Ports `contract/garcon-command-rejection.ts`.
+//! Rejections of Garcon commands and their issues, shared with
+//! `contract/garcon-command-rejection.ts`.
 
 use garcon_js::{
     is_safe_integer,

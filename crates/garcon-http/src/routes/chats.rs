@@ -1,4 +1,4 @@
-//! Chat list and selection routes from `legacy/server/controller/routes/chats.ts`.
+//! Chat list and selection routes.
 
 use std::{collections::HashMap, error::Error, rc::Rc};
 

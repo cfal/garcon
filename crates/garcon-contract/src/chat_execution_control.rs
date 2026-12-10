@@ -1,4 +1,5 @@
-//! Ports contract/chat-execution-control.ts.
+//! Chat execution control state, shared with
+//! `contract/chat-execution-control.ts`.
 
 use garcon_js::{trim, utf16};
 use serde::Serialize;

@@ -1,4 +1,5 @@
-//! Ports `server-agents/common/src/acp/turn-prompts.ts` (TypeScript reference).
+//! Tracks the native prompts of one turn, including steering prompts, and
+//! attributes their replies.
 
 use std::cell::{Cell, RefCell};
 use std::error::Error;

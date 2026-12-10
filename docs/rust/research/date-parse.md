@@ -34,8 +34,10 @@ both in UTC and America/New_York. They agreed for every input.
 
 An RFC 3339 parser alone would reject valid original inputs. Keep canonical
 UTC validation (parse then exact ISO comparison) separate from general
-Date.parse acceptance; prefer the shared `garcon_js::date_parse` for actual
-conversion. Model local time independently of the injected wall clock.
+Date.parse acceptance. Use `garcon_js::parse_iso_timestamp` for timestamps
+Garcon writes itself and for canonical validation, and the shared
+`garcon_js::date_parse` where a boundary or its corpus accepts other
+Date.parse forms. Model local time independently of the injected wall clock.
 No native legacy parser was verified in this probe. Sources: original
 call sites, the pinned runtime, and
 [ECMAScript Date.parse](https://tc39.es/ecma262/#sec-date.parse).

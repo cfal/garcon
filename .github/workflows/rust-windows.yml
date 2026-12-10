@@ -149,6 +149,14 @@ jobs:
       - name: Test the executor
         run: cargo test --locked -p garcon-executor --lib
 
+      # The managed Local worker watches a duplicated anonymous stdin pipe for end of input.
+      - name: Test the managed Local worker's end-of-input shutdown
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p garcon-executor --test integration managed_local:: | tee "$RUNNER_TEMP/managed-local.log"
+          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/managed-local.log"
+
       # Windows refuses to rename a directory while a connection is open, so an
       # opener that settles a close before SQLite releases the files fails here.
       - name: Test the ledger opener

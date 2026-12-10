@@ -17,6 +17,7 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
+    detached_failures::DetachedFailures,
     domain_error::DomainError,
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, error_metadata},
     event_loop::microtask_hop,
@@ -27,7 +28,6 @@ use garcon_base::{
         PanicReport, contain_future, contain_sync, defer, spawn_contained, test_fault,
     },
     subscription::Subscription,
-    unhandled_rejection_policy::UnhandledRejectionPolicy,
 };
 use garcon_contract::{
     agents::AgentExecutionPolicy,
@@ -145,7 +145,7 @@ pub struct ChatExecutionCoordinatorOptions {
     pub project_admission: Rc<dyn ProjectAdmissionPort>,
     pub attachment_admission: Rc<dyn QueuedAttachmentAdmissionPort>,
     pub selection_admission_lock: Rc<KeyedLock>,
-    pub unhandled_rejections: Rc<UnhandledRejectionPolicy>,
+    pub detached_failures: Rc<DetachedFailures>,
 }
 
 pub struct ChatExecutionCoordinatorDeps {
@@ -647,7 +647,7 @@ impl ChatExecutionCoordinator {
             return self.execution_result(result);
         }
         let owner = self.owned();
-        let errors = self.options.unhandled_rejections.clone();
+        let errors = self.options.detached_failures.clone();
         let (done, result) = oneshot::channel();
         tokio::task::spawn_local(async move {
             let result = operation.await;
@@ -677,7 +677,7 @@ impl ChatExecutionCoordinator {
             && tracked.waiters.get() == 0
         {
             self.options
-                .unhandled_rejections
+                .detached_failures
                 .report(execution_error_input(error.as_ref()));
         }
     }

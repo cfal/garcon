@@ -93,7 +93,7 @@ test.skipIf(process.env.GARCON_TEST_CONTROLLER === 'original')('native server se
       } },
     });
   }, {
-    executionBackend: 'in-process',
+    executionBackend: 'local',
     prepareControllerWorkspace: async dirs => {
       await writeFile(join(dirs.workspace, 'workspace-version.json'), JSON.stringify({ version: CURRENT_WORKSPACE_VERSION }));
       await writeFile(join(dirs.workspace, 'api-provider-assignments.json'), JSON.stringify({

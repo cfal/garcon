@@ -1,4 +1,4 @@
-//! Ports `server/runtime/files/file-revision.ts` (TypeScript reference).
+//! File revisions, versioned reads and writes, and file size limits.
 
 use std::io;
 

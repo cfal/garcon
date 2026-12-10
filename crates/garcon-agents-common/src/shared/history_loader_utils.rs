@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/shared/history-loader-utils.ts` (TypeScript reference).
+//! Reads JSONL history files line by line.
 
 use std::io;
 

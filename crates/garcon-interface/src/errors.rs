@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/interface/src/errors.ts`.
+//! Agent integration errors and the codes they carry.
 
 use std::fmt;
 use std::ops::Deref;

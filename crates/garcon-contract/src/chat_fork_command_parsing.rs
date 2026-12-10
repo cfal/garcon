@@ -1,4 +1,5 @@
-//! Ports `contract/chat-fork-command-parsing.ts`.
+//! Parsing of fork and delete chat command requests, shared with
+//! `contract/chat-fork-command-parsing.ts`.
 
 use serde_json::{Map, Value};
 

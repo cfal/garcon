@@ -209,7 +209,7 @@ describe('Docker contract', () => {
     const runtime = dockerfile.split(/^FROM /m).at(-1) ?? '';
     expect(runtime.startsWith('base AS runtime\n')).toBe(true);
     expect([...runtime.matchAll(/^USER (.+)$/gm)].at(-1)?.[1]).toBe('garcon');
-    expect(runtime.trimEnd()).toEndWith('CMD ["garcon-server"]');
+    expect(runtime.trimEnd()).toEndWith('CMD ["garcon-controller"]');
   });
 
   test('persists state without overlaying agent binaries or OpenCode cache', () => {

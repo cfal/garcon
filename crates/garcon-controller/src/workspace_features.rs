@@ -1,6 +1,6 @@
 //! Composes pull request reviews and Telegram attention beside the chat
-//! surface: what `server.ts` adds to the command service and the browser
-//! event wiring for the two features.
+//! surface: what the two features add to the command service and the browser
+//! event wiring.
 
 use std::rc::Rc;
 

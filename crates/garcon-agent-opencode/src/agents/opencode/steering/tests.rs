@@ -1,5 +1,4 @@
-//! Ports the `OpenCodeSteeringController` titles of
-//! `server-agents/opencode/src/agents/opencode/__tests__/steering.test.js` (TypeScript reference).
+//! Tests for `OpenCodeSteeringController`.
 
 use std::error::Error;
 

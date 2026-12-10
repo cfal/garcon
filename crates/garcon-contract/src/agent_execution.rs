@@ -1,4 +1,6 @@
-//! Ports contract/agent-execution.ts.
+//! Agent execution inputs and auth: attachments, credential references,
+//! endpoint selection, and auth status, shared with
+//! `contract/agent-execution.ts`.
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};

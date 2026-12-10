@@ -1,4 +1,4 @@
-//! Ports `server-agents/amp/src/index.ts` (TypeScript reference).
+//! The Amp integration.
 
 pub mod amp_auth;
 pub mod amp_cli;
@@ -28,7 +28,6 @@ use garcon_agents_common::{
         process_exit_fence::DEFAULT_TIMINGS,
     },
     logging::scoped_agent_logger::create_scoped_agent_logger,
-    migration::version_1_record_migration::Version1RecordMigration,
     native_session::{
         evidence_source::{AgentNativeEvidenceSnapshot, AgentNativeEvidenceSource},
         native_history_import::{create_history_import, create_native_history_import},
@@ -162,19 +161,7 @@ impl AgentIntegrationClass for AmpAgentIntegration {
                 }
                 .boxed_local()
             })),
-            migrate_owned_storage: None,
         });
-        let migration = Version1RecordMigration {
-            settings: settings.clone(),
-            native_sessions: Some(PathNativeSessionCodec::new(ID)),
-            translate_model: Some(Box::new(|model| {
-                match model {
-                    "smart" | "deep" => AMP_MODELS.default,
-                    _ => model,
-                }
-                .to_owned()
-            })),
-        };
         AgentIntegration {
             descriptor: AgentDescriptor {
                 id: ID.to_owned(),
@@ -207,7 +194,6 @@ impl AgentIntegrationClass for AmpAgentIntegration {
             catalog: Rc::new(catalog),
             settings,
             lifecycle: Rc::new(lifecycle),
-            migration: Rc::new(migration),
             readiness: None,
             auth: Some(Rc::new(AmpAuth(config.clone()))),
             commands: None,
@@ -235,7 +221,12 @@ struct AmpAuth(Rc<AmpConfig>);
 impl AgentAuth for AmpAuth {
     async fn status(&self, signal: CancellationToken) -> ExecutorResult<AgentAuthStatus> {
         check_signal(Some(&signal))?;
-        Ok(get_amp_auth_status(&self.0).await)
+        // A cancelled read drops the probe, which kills its `amp usage` child,
+        // so a stopping executor does not wait for a stuck CLI.
+        tokio::select! {
+            status = get_amp_auth_status(&self.0) => Ok(status),
+            () = signal.cancelled() => Err(garcon_base::errors::abort_error()),
+        }
     }
 
     fn login_capabilities(&self) -> AgentAuthLoginCapabilities {
@@ -366,5 +357,88 @@ impl AgentNativeSessionAccess for AmpNativeEvidence {
             self.thread_id(&request.chat)?.as_deref(),
         );
         Ok(())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod auth_tests {
+    use std::time::Duration;
+
+    use garcon_base::errors::is_abort_error;
+    use garcon_interface::host::AgentEnvironmentReader;
+    use tokio::{task::LocalSet, time::timeout};
+
+    use super::*;
+    use crate::config::create_amp_config;
+
+    struct Binary(String);
+
+    impl AgentEnvironmentReader for Binary {
+        fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
+            Ok((name == "AMP_BINARY").then(|| self.0.clone()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_status_read_ends_a_held_usage_probe() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let pending = root.path().join("pending");
+                let started = root.path().join("started");
+                let binary = root.path().join("amp");
+                garcon_cases::fixtures::write_executable(
+                    &binary,
+                    format!(
+                        "#!/bin/sh\necho $$ > '{}'\nmv '{}' '{}'\nexec sleep 30\n",
+                        pending.display(),
+                        pending.display(),
+                        started.display()
+                    ),
+                    0o700,
+                )
+                .unwrap();
+                let auth = AmpAuth(Rc::new(create_amp_config(Rc::new(Binary(
+                    binary.to_str().unwrap().to_owned(),
+                )))));
+                let signal = CancellationToken::new();
+                let status = tokio::task::spawn_local({
+                    let signal = signal.clone();
+                    async move { auth.status(signal).await }
+                });
+                timeout(Duration::from_secs(10), async {
+                    while !started.exists() {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .expect("the usage probe started");
+                signal.cancel();
+                let error = timeout(Duration::from_secs(5), status)
+                    .await
+                    .expect("a cancelled status read does not wait for the probe")
+                    .unwrap()
+                    .unwrap_err();
+                assert!(is_abort_error(error.as_ref()), "{error}");
+                let pid = tokio::fs::read_to_string(&started).await.unwrap();
+                timeout(Duration::from_secs(5), async {
+                    loop {
+                        let ps = tokio::process::Command::new("ps")
+                            .args(["-o", "stat=", "-p", pid.trim()])
+                            .output()
+                            .await
+                            .unwrap();
+                        let state = String::from_utf8_lossy(&ps.stdout);
+                        // A killed probe the runtime has not reaped yet is a zombie.
+                        if state.trim().is_empty() || state.trim().starts_with('Z') {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .expect("the cancelled usage probe was killed");
+            })
+            .await;
     }
 }

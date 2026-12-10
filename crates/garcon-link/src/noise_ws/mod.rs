@@ -1,5 +1,6 @@
-//! Ports `@cfal/noise-ws`: authenticated, encrypted WebSockets over a fixed
-//! Noise protocol, on either side of a controller and executor link.
+//! Authenticated, encrypted WebSockets over a fixed Noise protocol, on either
+//! side of a controller and executor link. The wire format is that of the
+//! `@cfal/noise-ws` package.
 //!
 //! Both endpoints must share a randomly generated 32-byte key. The key is never
 //! sent. Application messages are encrypted over both `ws:` and `wss:`,

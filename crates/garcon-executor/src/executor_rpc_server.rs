@@ -323,10 +323,6 @@ impl ExecutorRpcServer {
             | method::SETTINGS_MIGRATE
             | method::LIFECYCLE_START
             | method::LIFECYCLE_STOP
-            | method::LIFECYCLE_MIGRATE_OWNED_STORAGE
-            | method::MIGRATION_TRANSLATE_LEGACY_MODEL
-            | method::MIGRATION_TRANSLATE_LEGACY_NATIVE_SESSION
-            | method::MIGRATION_TRANSLATE_LEGACY_SETTINGS
             | method::AUTH_STATUS
             | method::AUTH_LAUNCH_LOGIN
             | method::AUTH_COMPLETE_LOGIN
@@ -622,10 +618,7 @@ async fn handle_integration(
         execution::{AgentSessionConfiguration, AgentSessionConfigurationUpdate},
         native_fork::AgentNativeForkRequest,
         native_history::{AgentHistoryImportRequest, AgentNativeSessionReleaseRequest},
-        services::{
-            AgentCatalogRequest, AgentSingleQueryRequest, AgentTranslateLegacyModelRequest,
-            AgentTranslateLegacyNativeSessionRequest, AgentTranslateLegacySettingsRequest,
-        },
+        services::{AgentCatalogRequest, AgentSingleQueryRequest},
         usage_history::AgentUsageReadRequest,
     };
 
@@ -668,35 +661,6 @@ async fn handle_integration(
         ),
         method::LIFECYCLE_START => reply_void(integration.lifecycle.start().await),
         method::LIFECYCLE_STOP => reply_void(integration.lifecycle.stop().await),
-        method::LIFECYCLE_MIGRATE_OWNED_STORAGE => {
-            reply_void(integration.lifecycle.migrate_owned_storage().await)
-        }
-        method::MIGRATION_TRANSLATE_LEGACY_MODEL => {
-            let mut request: AgentTranslateLegacyModelRequest = integration_request(request)?;
-            request.signal = signal;
-            reply(integration.migration.translate_legacy_model(request).await)
-        }
-        method::MIGRATION_TRANSLATE_LEGACY_NATIVE_SESSION => {
-            let mut request: AgentTranslateLegacyNativeSessionRequest =
-                integration_request(request)?;
-            request.signal = signal;
-            reply(
-                integration
-                    .migration
-                    .translate_legacy_native_session(request)
-                    .await,
-            )
-        }
-        method::MIGRATION_TRANSLATE_LEGACY_SETTINGS => {
-            let mut request: AgentTranslateLegacySettingsRequest = integration_request(request)?;
-            request.signal = signal;
-            reply(
-                integration
-                    .migration
-                    .translate_legacy_settings(request)
-                    .await,
-            )
-        }
         method::AUTH_STATUS => reply(capability(&integration.auth)?.status(signal).await),
         method::AUTH_LAUNCH_LOGIN => {
             let auth = capability(&integration.auth)?.login_capabilities();

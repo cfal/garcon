@@ -1,4 +1,5 @@
-//! Process counterparts to integration-tests/tests/server/cli-runtime-startup.test.ts.
+//! Process tests for controller startup failures: registry damage and the CLI
+//! listener.
 
 use std::{fs, io::ErrorKind, path::Path, process::Output, rc::Rc, time::Duration};
 
@@ -29,6 +30,7 @@ async fn failed_start(root: &Path, port: u16) -> Output {
             .arg(root.join("workspace"))
             .arg("--project-base-dir")
             .arg(root)
+            .arg("--without-local-executor")
             .args(["--bind-address", "127.0.0.1", "--port", &port.to_string()])
             .kill_on_drop(true)
             .output(),

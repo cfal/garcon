@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/acp/errors.ts` (TypeScript reference).
+//! ACP JSON-RPC errors and their classification.
 
 use std::error::Error;
 use std::fmt;
