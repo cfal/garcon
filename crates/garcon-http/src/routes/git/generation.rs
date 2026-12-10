@@ -350,7 +350,7 @@ async fn generate_commit(
     if trim(&diff).is_empty() {
         return commit_error(
             "No staged changes found for selected files.",
-            400.0,
+            StatusCode::BAD_REQUEST,
             "commit_message_no_staged_files",
         );
     }
@@ -383,7 +383,7 @@ async fn generate_commit(
     if trim(&message).is_empty() {
         return commit_error(
             "Provider returned an empty commit message response.",
-            502.0,
+            StatusCode::BAD_GATEWAY,
             "commit_message_empty_response",
         );
     }
@@ -391,7 +391,7 @@ async fn generate_commit(
     if message.is_empty() {
         return commit_error(
             "Provider returned an invalid commit message format.",
-            502.0,
+            StatusCode::BAD_GATEWAY,
             "commit_message_invalid_response",
         );
     }
@@ -410,7 +410,7 @@ async fn generate_commit(
     )?)
 }
 
-fn generation_failure(error: &(dyn Error + 'static)) -> (f64, &'static str) {
+fn generation_failure(error: &(dyn Error + 'static)) -> (StatusCode, &'static str) {
     let code = as_agent_call_error(error)
         .map(|error| error.code)
         .or_else(|| {
@@ -419,22 +419,33 @@ fn generation_failure(error: &(dyn Error + 'static)) -> (f64, &'static str) {
                 .map(|error| error.code)
         });
     match code {
-        Some(AgentIntegrationErrorCode::AUTH_REQUIRED) => {
-            (401.0, "commit_message_agent_auth_required")
+        Some(AgentIntegrationErrorCode::AUTH_REQUIRED) => (
+            StatusCode::UNAUTHORIZED,
+            "commit_message_agent_auth_required",
+        ),
+        Some(AgentIntegrationErrorCode::RATE_LIMITED) => {
+            (StatusCode::TOO_MANY_REQUESTS, "commit_message_rate_limited")
         }
-        Some(AgentIntegrationErrorCode::RATE_LIMITED) => (429.0, "commit_message_rate_limited"),
-        Some(AgentIntegrationErrorCode::TIMEOUT) => (504.0, "commit_message_timeout"),
+        Some(AgentIntegrationErrorCode::TIMEOUT) => {
+            (StatusCode::GATEWAY_TIMEOUT, "commit_message_timeout")
+        }
         Some(
             AgentIntegrationErrorCode::UNAVAILABLE
             | AgentIntegrationErrorCode::BINARY_NOT_FOUND
             | AgentIntegrationErrorCode::EXECUTOR_BUSY,
-        ) => (503.0, "commit_message_agent_unavailable"),
-        _ => (500.0, "commit_message_generation_failed"),
+        ) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "commit_message_agent_unavailable",
+        ),
+        _ => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "commit_message_generation_failed",
+        ),
     }
 }
 
-fn commit_error(message: &'static str, status: f64, code: &'static str) -> RouteResult {
-    Ok(json_error(message, status, Some(code), None, None)?.map(Some))
+fn commit_error(message: &'static str, status: StatusCode, code: &'static str) -> RouteResult {
+    Ok(json_error(message, status, Some(code), None, None).map(Some))
 }
 
 async fn generate_name(
@@ -448,11 +459,11 @@ async fn generate_name(
     if !is_generate_git_name_request(body) {
         return Ok(json_error(
             "Invalid Git name suggestion request.",
-            400.0,
+            StatusCode::BAD_REQUEST,
             None,
             None,
             None,
-        )?
+        )
         .map(Some));
     }
     let ui = settings.ui_settings();
@@ -462,18 +473,18 @@ async fn generate_name(
     else {
         return Ok(json_error(
             "No title generation model is configured or ready.",
-            409.0,
+            StatusCode::CONFLICT,
             None,
             None,
             None,
-        )?
+        )
         .map(Some));
     };
     let selection = query.selection;
     if unrestricted(&selection.agent_id, &selection.executor_id) {
         return commit_error(
             "This agent can run tools without permission and cannot suggest Git names.",
-            422.0,
+            StatusCode::UNPROCESSABLE_ENTITY,
             "UNSUPPORTED_AGENT",
         );
     }
@@ -497,11 +508,11 @@ async fn generate_name(
     else {
         return Ok(json_error(
             "The model did not return a usable new name.",
-            422.0,
+            StatusCode::UNPROCESSABLE_ENTITY,
             None,
             None,
             None,
-        )?
+        )
         .map(Some));
     };
     Ok(json_response(

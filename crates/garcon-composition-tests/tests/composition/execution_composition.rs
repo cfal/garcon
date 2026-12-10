@@ -2,10 +2,7 @@ use std::{path::Path, rc::Rc};
 
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
-use garcon_base::{
-    keyed_lock::KeyedLock, log::create_logger,
-    unhandled_rejection_policy::install_unhandled_rejection_policy,
-};
+use garcon_base::{detached_failures::DetachedFailures, keyed_lock::KeyedLock, log::create_logger};
 use garcon_chats::agent_ownership_journal::{
     AgentOwnershipJournal, OwnershipAgent, OwnershipAgentDirectory, OwnershipJournalOptions,
     OwnershipLedger,
@@ -319,9 +316,7 @@ async fn build_execution(
     foundation
         .build_execution(
             "process-instance".into(),
-            Rc::new(install_unhandled_rejection_policy(Rc::new(create_logger(
-                "test",
-            )))),
+            Rc::new(DetachedFailures::new(Rc::new(create_logger("test")))),
             stores,
             ExecutionRuntimeBindings {
                 preamble_selection: fixture.clone(),

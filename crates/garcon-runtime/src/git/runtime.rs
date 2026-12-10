@@ -5,14 +5,12 @@ use std::io::{self, ErrorKind};
 use std::rc::Rc;
 
 use async_trait::async_trait;
+use garcon_base::detached_failures::DetachedFailures;
 use garcon_base::errors::ErrorInput;
 use garcon_base::executor_path::{to_executor_path, to_native_path};
 use garcon_base::log::{Logger, create_logger};
 use garcon_base::path_boundary::{
     ProjectPathError, assert_real_within_base, resolve_real_within_base,
-};
-use garcon_base::unhandled_rejection_policy::{
-    UnhandledRejectionPolicy, install_unhandled_rejection_policy,
 };
 use garcon_contract::gh::{
     CreatePullRequestCommentRequest, GetPullRequestRequest, GetPullRequestReviewTargetRequest,
@@ -227,7 +225,7 @@ struct GitRuntimeState {
     mutations: Cell<usize>,
     operations: GitOperations,
     gh: GhOperations,
-    unhandled: UnhandledRejectionPolicy,
+    unhandled: DetachedFailures,
     #[cfg(test)]
     hooks: GitRuntimeHooks,
 }
@@ -262,9 +260,7 @@ impl GitRuntime {
                 mutations: Cell::new(0),
                 operations,
                 gh,
-                unhandled: install_unhandled_rejection_policy(Rc::new(create_logger(
-                    "git:runtime",
-                ))),
+                unhandled: DetachedFailures::new(Rc::new(create_logger("git:runtime"))),
                 #[cfg(test)]
                 hooks,
             }),

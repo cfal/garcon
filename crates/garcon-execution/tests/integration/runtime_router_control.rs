@@ -2,10 +2,10 @@ use std::{cell::RefCell, path::Path, rc::Rc, time::Duration};
 
 use async_trait::async_trait;
 use garcon_base::{
+    detached_failures::DetachedFailures,
     errors::error_metadata,
     executor_disconnect::{ExecutorSessionLostError, as_agent_call_error},
     log::create_logger,
-    unhandled_rejection_policy::install_unhandled_rejection_policy,
 };
 use garcon_cases::{CaseError, replay, text, unknown};
 use garcon_contract::{
@@ -349,9 +349,7 @@ fn router_options(mode: &str) -> (AgentRuntimeRouterOptions, Rc<Ports>) {
         registry: ports.clone(),
         directory: Rc::new(Directory(ports.clone())),
         ledger: ports.clone(),
-        unhandled_rejections: Rc::new(install_unhandled_rejection_policy(Rc::new(create_logger(
-            "test",
-        )))),
+        detached_failures: Rc::new(DetachedFailures::new(Rc::new(create_logger("test")))),
     };
     (options, ports)
 }

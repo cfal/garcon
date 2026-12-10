@@ -1,5 +1,5 @@
 //! Agent service facets: readiness, catalogs, settings, auth, commands,
-//! steering, compaction, lifecycle, migration, and single queries.
+//! steering, compaction, lifecycle, and single queries.
 
 use std::rc::Rc;
 
@@ -277,99 +277,6 @@ pub trait AgentCompaction {
 pub trait AgentLifecycle {
     async fn start(&self) -> ExecutorResult<()>;
     async fn stop(&self) -> ExecutorResult<()>;
-    async fn migrate_owned_storage(&self) -> ExecutorResult<()>;
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    rename_all = "kebab-case",
-    rename_all_fields = "camelCase"
-)]
-pub enum AgentLegacyModelScope {
-    Chat {
-        record_id: String,
-        selected_agent_id: String,
-    },
-    ScheduledPrompt {
-        record_id: String,
-        selected_agent_id: String,
-    },
-    RecentAgentSetting {
-        record_id: String,
-        selected_agent_id: String,
-    },
-    Handoff {
-        record_id: String,
-        selected_agent_id: String,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentLegacyExecutionDefaultsScope {
-    pub kind: AgentLegacyExecutionDefaultsKind,
-    pub record_id: String,
-    pub selected_agent_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum AgentLegacyExecutionDefaultsKind {
-    ExecutionDefaults,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum AgentLegacySettingsScope {
-    Model(AgentLegacyModelScope),
-    ExecutionDefaults(AgentLegacyExecutionDefaultsScope),
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AgentTranslateLegacyModelRequest {
-    pub scope: AgentLegacyModelScope,
-    pub model: String,
-    #[serde(skip)]
-    pub signal: CancellationToken,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentTranslateLegacyNativeSessionRequest {
-    pub chat_id: String,
-    pub project_path: String,
-    pub model: String,
-    pub agent_session_id: Option<String>,
-    pub legacy_native_path: Option<String>,
-    pub legacy_values: IndexMap<String, Opaque>,
-    #[serde(skip)]
-    pub signal: CancellationToken,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentTranslateLegacySettingsRequest {
-    pub scope: AgentLegacySettingsScope,
-    pub legacy_values: IndexMap<String, Opaque>,
-    #[serde(skip)]
-    pub signal: CancellationToken,
-}
-
-#[async_trait(?Send)]
-pub trait AgentMigration {
-    async fn translate_legacy_model(
-        &self,
-        request: AgentTranslateLegacyModelRequest,
-    ) -> ExecutorResult<String>;
-    async fn translate_legacy_native_session(
-        &self,
-        request: AgentTranslateLegacyNativeSessionRequest,
-    ) -> ExecutorResult<Option<AgentNativeSessionRef>>;
-    async fn translate_legacy_settings(
-        &self,
-        request: AgentTranslateLegacySettingsRequest,
-    ) -> ExecutorResult<Option<AgentSettingsEnvelope>>;
 }
 
 #[async_trait(?Send)]

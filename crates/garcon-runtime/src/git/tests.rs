@@ -4,6 +4,7 @@ mod discard;
 mod executor_path_safety;
 #[cfg(unix)]
 mod literal_selections;
+mod live_parsers;
 #[cfg(unix)]
 mod network_options;
 #[cfg(unix)]

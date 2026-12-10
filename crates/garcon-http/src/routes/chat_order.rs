@@ -113,7 +113,12 @@ impl ChatOrderRoutes {
                     .filter(|id| !id.is_empty())
             });
         let Some(chat_id) = chat_id else {
-            return Ok(route_error("chatId is required", 400.0, None, None));
+            return Ok(route_error(
+                "chatId is required",
+                StatusCode::BAD_REQUEST,
+                None,
+                None,
+            ));
         };
         // Keeps the chat lock through the settings write if the requester disconnects.
         let pending = self.pending.clone();
@@ -255,7 +260,7 @@ enum ToggledOrder {
 fn validation(message: &'static str) -> crate::http_route_types::RouteResponse {
     route_error(
         message,
-        400.0,
+        StatusCode::BAD_REQUEST,
         Some(ErrorCode::VALIDATION_FAILED.as_str()),
         Some(false),
     )
@@ -264,7 +269,7 @@ fn validation(message: &'static str) -> crate::http_route_types::RouteResponse {
 fn missing_chat(message: &'static str) -> crate::http_route_types::RouteResponse {
     route_error(
         message,
-        404.0,
+        StatusCode::NOT_FOUND,
         Some(ErrorCode::SESSION_NOT_FOUND.as_str()),
         Some(false),
     )

@@ -8,9 +8,7 @@ use garcon_interface::{
     host::AgentEnvironmentReader,
     integration::AgentIntegrationClass,
     resources::ExecutorResult,
-    services::{
-        AgentCatalogRequest, AgentSingleQueryRequest, AgentTranslateLegacyNativeSessionRequest,
-    },
+    services::{AgentCatalogRequest, AgentSingleQueryRequest},
     testing::{AgentIntegrationConformanceOptions, run_agent_integration_conformance},
 };
 use serde_json::json;
@@ -113,7 +111,7 @@ async fn defaults_new_and_generated_codex_work_to_gpt_6_sol() {
 }
 
 #[tokio::test]
-async fn preserves_version_1_settings_and_native_session_migration_envelopes() {
+async fn preserves_version_1_settings_envelopes() {
     let root = tempfile::tempdir().unwrap();
     let integration = CodexAgentIntegration.create(conformance_host("codex", root.path()).unwrap());
     let defaults = integration.settings.defaults().unwrap();
@@ -168,34 +166,6 @@ async fn preserves_version_1_settings_and_native_session_migration_envelopes() {
     assert_eq!(
         error.downcast_ref::<AgentIntegrationError>().unwrap().code,
         AgentIntegrationErrorCode::INVALID_SETTINGS
-    );
-
-    let path = root
-        .path()
-        .join("codex-session.jsonl")
-        .to_str()
-        .unwrap()
-        .to_owned();
-    let native = integration
-        .migration
-        .translate_legacy_native_session(AgentTranslateLegacyNativeSessionRequest {
-            chat_id: "chat-1".to_owned(),
-            project_path: root.path().to_str().unwrap().to_owned(),
-            model: "gpt-5.4".to_owned(),
-            agent_session_id: Some("thread-1".to_owned()),
-            legacy_native_path: Some(path.clone()),
-            legacy_values: [("modelEndpointId".to_owned(), json!("endpoint-1").into())].into(),
-            signal: CancellationToken::new(),
-        })
-        .await
-        .unwrap();
-    assert_eq!(
-        serde_json::to_value(native).unwrap(),
-        json!({
-            "ownerId": "codex",
-            "schemaVersion": 1,
-            "value": {"path": path, "agentSessionId": "thread-1", "modelEndpointId": "endpoint-1"},
-        })
     );
 }
 

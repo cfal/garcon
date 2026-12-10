@@ -6,11 +6,11 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
+    detached_failures::DetachedFailures,
     domain_error::{DomainError, as_domain_error},
     errors::error_metadata,
     executor_disconnect::ExecutorSessionLostError,
     log::{Logger, create_logger},
-    unhandled_rejection_policy::install_unhandled_rejection_policy,
 };
 use garcon_cases::{CaseError, replay, text};
 use garcon_contract::{
@@ -186,9 +186,7 @@ async fn cache_trace(mode: &str) -> Value {
     let clock = Rc::new(ManualClock::new(2_000));
     let cache = Rc::new(ModelCatalogResponseCache::new(
         clock.clone(),
-        Rc::new(install_unhandled_rejection_policy(Rc::new(create_logger(
-            "test",
-        )))),
+        Rc::new(DetachedFailures::new(Rc::new(create_logger("test")))),
     ));
     let read = |instance| cache.get_snapshot(ports.clone(), Some(REMOTE), instance);
     let mut values = Vec::new();
@@ -666,7 +664,7 @@ const CATALOG_PANIC: &str = "model_catalog.load panicked: synthetic catalog unwi
 fn panic_cache(logger: Rc<Rejections>) -> Rc<ModelCatalogResponseCache> {
     Rc::new(ModelCatalogResponseCache::new(
         Rc::new(ManualClock::new(2_000)),
-        Rc::new(install_unhandled_rejection_policy(logger)),
+        Rc::new(DetachedFailures::new(logger)),
     ))
 }
 
@@ -788,9 +786,7 @@ async fn rebuilds_after_clear_is_called() {
             });
             let cache = Rc::new(ModelCatalogResponseCache::new(
                 Rc::new(ManualClock::new(2_000)),
-                Rc::new(install_unhandled_rejection_policy(Rc::new(create_logger(
-                    "test",
-                )))),
+                Rc::new(DetachedFailures::new(Rc::new(create_logger("test")))),
             ));
             let first = cache.get_snapshot(ports.clone(), None, None).await.unwrap();
             assert_eq!(first.body.catalog.agents[0].id, "agent-1");
@@ -815,9 +811,7 @@ async fn does_not_commit_a_stale_snapshot_when_clear_runs_during_an_in_flight_fe
             });
             let cache = Rc::new(ModelCatalogResponseCache::new(
                 Rc::new(ManualClock::new(2_000)),
-                Rc::new(install_unhandled_rejection_policy(Rc::new(create_logger(
-                    "test",
-                )))),
+                Rc::new(DetachedFailures::new(Rc::new(create_logger("test")))),
             ));
             let mut stale = Box::pin(cache.get_snapshot(ports.clone(), None, None));
             assert!(futures::poll!(stale.as_mut()).is_pending());

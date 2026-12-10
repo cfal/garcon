@@ -27,7 +27,6 @@ async fn is_idempotent_and_cleans_up_a_partial_start() {
                 Ok(())
             })
         })),
-        ..Default::default()
     });
     assert_eq!(lifecycle.start().await.unwrap_err().to_string(), "boom");
     assert_eq!(stops.get(), 1);

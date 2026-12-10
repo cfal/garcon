@@ -49,7 +49,7 @@ impl BrowserSockets {
             Ok(principal) => principal,
             Err(error) => {
                 return Ok(
-                    json_error_from_unknown(ErrorInput::Error(&error), None, None, None)?.map(Some),
+                    json_error_from_unknown(ErrorInput::Error(&error), None, None, None).map(Some),
                 );
             }
         };

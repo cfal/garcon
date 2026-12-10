@@ -383,8 +383,7 @@ async fn preserves_one_gap_and_asks_when_projection_eviction_leaves_the_lossless
         .join(&index.pages[0].file);
     fs::write(path, b"corrupt").unwrap();
     let erased = store.load_all(&refs, None).await.unwrap_err();
-    let response =
-        json_error_from_unknown(ErrorInput::Error(erased.as_ref()), None, None, None).unwrap();
+    let response = json_error_from_unknown(ErrorInput::Error(erased.as_ref()), None, None, None);
     let body: Value = json::from_slice(response.body()).unwrap();
     assert_eq!(response.status(), 422, "{body}");
     assert_eq!(body["errorCode"], "CARRYOVER_HISTORY_UNAVAILABLE");

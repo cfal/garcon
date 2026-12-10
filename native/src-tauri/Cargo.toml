@@ -4,11 +4,22 @@ version = "0.4.2"
 description = "Garcon native client"
 edition = "2024"
 rust-version = "1.90"
-license = "GPL-3.0-only"
+license = "GPL-3.0"
 
 [lib]
 name = "garcon_native"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+# A copy of the workspace lint table: this crate is outside the workspace and
+# cannot inherit it, so keep the two in step.
+[lints.clippy]
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+await_holding_refcell_ref = "deny"
+dbg_macro = "deny"
+todo = "deny"
+undocumented_unsafe_blocks = "deny"
+unimplemented = "deny"
 
 [build-dependencies]
 tauri-build = { version = "=2.7.4", features = [] }

@@ -12,12 +12,12 @@ use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, RuntimePermissionResponse,
 };
 use garcon_base::{
+    detached_failures::DetachedFailures,
     domain_error::{DomainError, as_domain_error},
     executor_disconnect::as_agent_call_error,
     interactive_deadline::interactive_deadline,
     log::create_logger,
     subscription::Subscription,
-    unhandled_rejection_policy::install_unhandled_rejection_policy,
 };
 use garcon_chats::chat_transient_feed::{ChatTransientFeedStore, PermissionControl};
 use garcon_contract::{
@@ -296,7 +296,7 @@ impl Permission {
             registry: ports.clone(),
             directory: directory.clone(),
             ledger: ledger_port.clone(),
-            unhandled_rejections: Rc::new(install_unhandled_rejection_policy(logger.clone())),
+            detached_failures: Rc::new(DetachedFailures::new(logger.clone())),
         });
         let sessions = Rc::new(RuntimeSessions::new(
             ports,

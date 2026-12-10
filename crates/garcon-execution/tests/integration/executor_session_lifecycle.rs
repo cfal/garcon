@@ -4,9 +4,7 @@ use std::{
     time::Duration,
 };
 
-use garcon_base::{
-    log::create_logger, unhandled_rejection_policy::install_unhandled_rejection_policy,
-};
+use garcon_base::{detached_failures::DetachedFailures, log::create_logger};
 use garcon_cases::{CaseError, replay, text};
 use garcon_contract::{
     chat_types::{AssistantMessage, ChatMessage},
@@ -156,7 +154,7 @@ async fn trace(scenario: &str) -> Value {
             registry: Rc::new(Fixture),
             directory: directory.clone(),
             ledger: Rc::new(RuntimeTranscriptLedger(ledger.clone())),
-            unhandled_rejections: Rc::new(install_unhandled_rejection_policy(logger.clone())),
+            detached_failures: Rc::new(DetachedFailures::new(logger.clone())),
         },
         directory,
         get_carry_over_revision: Rc::new(|_| String::new()),

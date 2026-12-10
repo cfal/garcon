@@ -436,8 +436,7 @@ async fn tlv5_l11_01_view_reader_unit_01_presents_fenced_reads_as_non_retryable_
                 .await
                 .unwrap_err();
             let response =
-                json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None)
-                    .unwrap();
+                json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None);
             assert_eq!(response.status().as_u16(), 422);
             assert_eq!(
                 garcon_js::json::from_slice::<serde_json::Value>(response.body()).unwrap(),

@@ -58,10 +58,8 @@ use garcon_interface::{
     },
     services::{
         AgentCatalog, AgentCatalogRequest, AgentCatalogSnapshot, AgentCompaction, AgentEndpoints,
-        AgentLifecycle, AgentMigration, AgentSteerFailureOutcome, AgentSteerRequest,
-        AgentSteerResult, AgentSteerTarget, AgentSteerTargetKind, AgentSteerTargetRequest,
-        AgentSteering, AgentTranslateLegacyModelRequest, AgentTranslateLegacyNativeSessionRequest,
-        AgentTranslateLegacySettingsRequest,
+        AgentLifecycle, AgentSteerFailureOutcome, AgentSteerRequest, AgentSteerResult,
+        AgentSteerTarget, AgentSteerTargetKind, AgentSteerTargetRequest, AgentSteering,
     },
     terminals::ExecutionTerminalService,
     transcript::AgentNativeSessionRef,
@@ -167,7 +165,6 @@ impl Local {
                 None,
             )),
             lifecycle: provider.clone(),
-            migration: provider.clone(),
             readiness: None,
             auth: None,
             commands: None,
@@ -889,31 +886,6 @@ impl AgentLifecycle for Provider {
     }
     async fn stop(&self) -> ExecutorResult<()> {
         Ok(())
-    }
-    async fn migrate_owned_storage(&self) -> ExecutorResult<()> {
-        Ok(())
-    }
-}
-
-#[async_trait(?Send)]
-impl AgentMigration for Provider {
-    async fn translate_legacy_model(
-        &self,
-        request: AgentTranslateLegacyModelRequest,
-    ) -> ExecutorResult<String> {
-        Ok(request.model)
-    }
-    async fn translate_legacy_native_session(
-        &self,
-        _: AgentTranslateLegacyNativeSessionRequest,
-    ) -> ExecutorResult<Option<AgentNativeSessionRef>> {
-        Ok(None)
-    }
-    async fn translate_legacy_settings(
-        &self,
-        _: AgentTranslateLegacySettingsRequest,
-    ) -> ExecutorResult<Option<AgentSettingsEnvelope>> {
-        Ok(None)
     }
 }
 

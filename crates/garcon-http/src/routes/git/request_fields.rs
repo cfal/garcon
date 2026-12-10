@@ -17,6 +17,7 @@ use garcon_js::{
     json::{is_truthy, stringify},
     string_to_number,
 };
+use http::StatusCode;
 use serde_json::{Map, Value, json};
 use url::Url;
 
@@ -56,7 +57,10 @@ impl GitInputError {
             Self::Validation(message) => message.to_owned(),
             Self::Message(message) => message,
         };
-        Ok(garcon_base::http_error::json_error(message, 400.0, None, None, None)?.map(Some))
+        Ok(
+            garcon_base::http_error::json_error(message, StatusCode::BAD_REQUEST, None, None, None)
+                .map(Some),
+        )
     }
 }
 

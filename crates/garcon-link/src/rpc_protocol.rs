@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::git_protocol::is_git_rpc_method;
 use crate::rpc_lane::RpcLane;
 
-pub const EXECUTOR_PROTOCOL_REVISION: u32 = 75;
+pub const EXECUTOR_PROTOCOL_REVISION: u32 = 76;
 
 pub const NULLABLE_AGENT_FACETS: &[&str] = &[
     "readiness",
@@ -188,10 +188,6 @@ declare_rpc_methods! {
     SETTINGS_MIGRATE = "settings.migrate", Journaled, Fixed(Primary);
     LIFECYCLE_START = "lifecycle.start", Session, Fixed(Primary);
     LIFECYCLE_STOP = "lifecycle.stop", Session, Fixed(Primary);
-    LIFECYCLE_MIGRATE_OWNED_STORAGE = "lifecycle.migrateOwnedStorage", Session, Fixed(Primary);
-    MIGRATION_TRANSLATE_LEGACY_MODEL = "migration.translateLegacyModel", Journaled, Fixed(Primary);
-    MIGRATION_TRANSLATE_LEGACY_NATIVE_SESSION = "migration.translateLegacyNativeSession", Journaled, Fixed(Primary);
-    MIGRATION_TRANSLATE_LEGACY_SETTINGS = "migration.translateLegacySettings", Journaled, Fixed(Primary);
     AUTH_STATUS = "auth.status", Journaled, Fixed(Primary);
     READINESS_STATUS = "readiness.status", Journaled, Fixed(Primary);
     AUTH_LAUNCH_LOGIN = "auth.launchLogin", Journaled, Fixed(Primary);
@@ -244,7 +240,6 @@ declare_rpc_methods! {
 
 pub const SESSION_INSTALLATION_METHODS: &[&str] = &[
     method::EXECUTOR_DESCRIBE,
-    method::LIFECYCLE_MIGRATE_OWNED_STORAGE,
     method::LIFECYCLE_START,
     method::PRODUCERS_RESUME,
     method::CALLS_RECONCILE,

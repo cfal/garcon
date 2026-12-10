@@ -21,7 +21,6 @@ use garcon_interface::producer::{
 };
 use garcon_interface::resources::{AgentProducerBinding, AgentResourceScope, ExecutorCallOptions};
 use garcon_interface::services::*;
-use garcon_interface::transcript::AgentNativeSessionRef;
 use garcon_js::json::Opaque;
 
 use super::*;
@@ -52,13 +51,9 @@ impl Fixture {
 
 #[async_trait(?Send)]
 impl AgentLifecycle for Fixture {
-    async fn migrate_owned_storage(&self) -> ExecutorResult<()> {
-        self.call("migrate");
-        test_fault::maybe_panic("integration_registry.test_migrate");
-        Ok(())
-    }
     async fn start(&self) -> ExecutorResult<()> {
         self.call("start");
+        test_fault::maybe_panic("integration_registry.test_start");
         let startup = self.startup.take();
         if let Some(startup) = startup {
             startup.await?;
@@ -103,28 +98,6 @@ impl AgentSettings for Fixture {
         _: IndexMap<String, Opaque>,
     ) -> ExecutorResult<AgentSettingsEnvelope> {
         Ok(current)
-    }
-}
-
-#[async_trait(?Send)]
-impl AgentMigration for Fixture {
-    async fn translate_legacy_model(
-        &self,
-        request: AgentTranslateLegacyModelRequest,
-    ) -> ExecutorResult<String> {
-        Ok(request.model)
-    }
-    async fn translate_legacy_native_session(
-        &self,
-        _: AgentTranslateLegacyNativeSessionRequest,
-    ) -> ExecutorResult<Option<AgentNativeSessionRef>> {
-        Ok(None)
-    }
-    async fn translate_legacy_settings(
-        &self,
-        _: AgentTranslateLegacySettingsRequest,
-    ) -> ExecutorResult<Option<AgentSettingsEnvelope>> {
-        Ok(None)
     }
 }
 
@@ -274,8 +247,7 @@ impl AgentIntegrationClass for FixtureClass<'_> {
             permissions: fixture.clone(),
             catalog: fixture.clone(),
             settings: fixture.clone(),
-            lifecycle: fixture.clone(),
-            migration: fixture,
+            lifecycle: fixture,
             readiness: None,
             auth: None,
             commands: None,
@@ -417,11 +389,8 @@ async fn rolls_back_only_started_integrations_in_reverse_order_and_keeps_both_fa
                     .map(|(id, action)| (id.as_str(), *action))
                     .collect::<Vec<_>>(),
                 [
-                    ("alpha", "migrate"),
                     ("alpha", "start"),
-                    ("beta", "migrate"),
                     ("beta", "start"),
-                    ("gamma", "migrate"),
                     ("gamma", "start"),
                     ("beta", "stop"),
                     ("alpha", "stop")
@@ -464,7 +433,7 @@ async fn concurrent_waiters_keep_the_original_structured_lifecycle_failure() {
                 assert!(failure.source().unwrap().is::<AgentIntegrationError>());
             }
             assert!(std::ptr::eq(one.source().unwrap(), two.source().unwrap()));
-            assert_eq!(observation.calls.borrow().len(), 2);
+            assert_eq!(observation.calls.borrow().len(), 1);
         })
         .await;
 }
@@ -530,7 +499,7 @@ async fn enters_provider_hooks_before_the_registry_call_yields() {
             assert!(futures::poll!(start.as_mut()).is_pending());
             assert_eq!(
                 observation.calls.borrow().as_slice(),
-                [("alpha".to_owned(), "migrate")]
+                [("alpha".to_owned(), "start")]
             );
             release.send(()).unwrap();
             start.await.unwrap();
@@ -586,7 +555,7 @@ async fn concurrent_start_and_stop_share_the_process_owned_lifecycle() {
                     .iter()
                     .map(|(_, action)| *action)
                     .collect::<Vec<_>>(),
-                ["migrate", "start", "stop"]
+                ["start", "stop"]
             );
         })
         .await;
@@ -609,7 +578,7 @@ async fn panicking_provider_lifecycle_settles_waiters_rolls_back_and_can_retry()
                     .unwrap();
 
             {
-                let _fault = test_fault::arm_once("integration_registry.test_migrate");
+                let _fault = test_fault::arm_once("integration_registry.test_start");
                 assert!(registry.start().await.is_err());
                 assert!(registry.lifecycle.borrow().start.is_none());
             }

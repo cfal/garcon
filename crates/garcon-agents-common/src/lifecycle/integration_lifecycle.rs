@@ -13,7 +13,6 @@ pub type LifecycleOperation = Box<dyn Fn() -> LocalBoxFuture<'static, ExecutorRe
 pub struct IntegrationLifecycleOptions {
     pub start: Option<LifecycleOperation>,
     pub stop: Option<LifecycleOperation>,
-    pub migrate_owned_storage: Option<LifecycleOperation>,
 }
 
 pub struct IntegrationLifecycle {
@@ -63,10 +62,6 @@ impl AgentLifecycle for IntegrationLifecycle {
         self.active.set(false);
         self.start_attempted.set(false);
         run(self.options.stop.as_ref()).await
-    }
-
-    async fn migrate_owned_storage(&self) -> ExecutorResult<()> {
-        run(self.options.migrate_owned_storage.as_ref()).await
     }
 }
 

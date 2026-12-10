@@ -2,7 +2,6 @@
 //! `agents::opencode`.
 
 pub mod agents;
-mod config;
 mod errors;
 mod integration;
 mod logging;

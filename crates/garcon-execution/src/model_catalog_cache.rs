@@ -14,9 +14,9 @@ use std::{
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use garcon_base::{
+    detached_failures::DetachedFailures,
     log::create_logger,
     panic_containment::{contain_future, defer},
-    unhandled_rejection_policy::UnhandledRejectionPolicy,
 };
 use garcon_contract::{
     agents::{AgentCatalog, AgentCatalogEntry},
@@ -146,15 +146,15 @@ struct ExecutorCatalog {
 pub struct ModelCatalogResponseCache {
     executors: RefCell<HashMap<String, Rc<ExecutorCatalog>>>,
     clock: Rc<dyn Clock>,
-    unhandled_rejections: Rc<UnhandledRejectionPolicy>,
+    detached_failures: Rc<DetachedFailures>,
 }
 
 impl ModelCatalogResponseCache {
-    pub fn new(clock: Rc<dyn Clock>, unhandled_rejections: Rc<UnhandledRejectionPolicy>) -> Self {
+    pub fn new(clock: Rc<dyn Clock>, detached_failures: Rc<DetachedFailures>) -> Self {
         Self {
             executors: RefCell::default(),
             clock,
-            unhandled_rejections,
+            detached_failures,
         }
     }
 
@@ -270,7 +270,7 @@ impl ModelCatalogResponseCache {
                 && resolved.receiver_count() == 0
             {
                 owner
-                    .unhandled_rejections
+                    .detached_failures
                     .report(execution_error_input(error.as_error()));
             }
             resolved.send_replace(Some(result));
@@ -315,11 +315,9 @@ mod tests {
     async fn dropping_the_catalog_loader_releases_its_inflight_claim() {
         let cache = Rc::new(ModelCatalogResponseCache::new(
             Rc::new(ManualClock::new(0)),
-            Rc::new(
-                garcon_base::unhandled_rejection_policy::install_unhandled_rejection_policy(
-                    Rc::new(create_logger("test")),
-                ),
-            ),
+            Rc::new(garcon_base::detached_failures::DetachedFailures::new(
+                Rc::new(create_logger("test")),
+            )),
         ));
         let catalog = Rc::new(HeldCatalog(Cell::new(0)));
         LocalSet::new()

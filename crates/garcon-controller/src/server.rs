@@ -285,10 +285,7 @@ impl Controller {
         bind: impl AsyncFnOnce(&ServerConfig) -> ListenerBinding,
     ) -> Result<Self, Box<dyn Error>> {
         if std::env::var_os("GARCON_AGENT_EXECUTOR_CONFIG").is_some_and(|value| !value.is_empty()) {
-            return Err("GARCON_AGENT_EXECUTOR_CONFIG is no longer supported. Add executors in the app and use a fresh workspace for experimental remote-only chats.".into());
-        }
-        if config.rollback_carry_over_migration {
-            return Err("--rollback-carryover-migration is not supported by the Rust controller; use Garcon 0.4.2".into());
+            logger.warn("GARCON_AGENT_EXECUTOR_CONFIG is ignored; configure executors in the app.");
         }
         resources.timer_resolution = Some(Rc::new(HighResolutionTimerGuard::acquire()));
         let lease_lost = CancellationToken::new();
@@ -410,7 +407,7 @@ impl Controller {
             &logger.as_ref(),
             ServerListener {
                 bind_address: &config.bind_address,
-                port: f64::from(address.port()),
+                port: address.port(),
                 auth_disabled: config.auth_disabled,
                 base_path: Some(&config.base_path),
             },
@@ -1004,10 +1001,7 @@ fn cli_web_origin(address: SocketAddr) -> Result<url::Url, url::ParseError> {
         IpAddr::V6(ip) if ip.is_unspecified() => Ipv6Addr::LOCALHOST.into(),
         ip => ip,
     };
-    url::Url::parse(&advertised_server_url(
-        &ip.to_string(),
-        f64::from(address.port()),
-    ))
+    url::Url::parse(&advertised_server_url(&ip.to_string(), address.port()))
 }
 
 async fn bind_listener(config: &ServerConfig) -> ListenerBinding {

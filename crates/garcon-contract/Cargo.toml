@@ -12,10 +12,10 @@ workspace = true
 [dependencies]
 garcon-js.workspace = true
 # Pins Unicode 17 normalization, matching Bun 1.4.3 and the collation data generation.
-icu_normalizer = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
+icu_normalizer.workspace = true
 indexmap.workspace = true
-regex = "1"
-regress = { version = "0.12", features = ["utf16"] }
+regex.workspace = true
+regress = { workspace = true, features = ["utf16"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

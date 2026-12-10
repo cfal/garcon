@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use garcon_base::http_error::json_error;
+use garcon_base::http_error::{json_error, status_code};
 use garcon_contract::{
     executors::parse_executor_id,
     terminal::{
@@ -106,10 +106,10 @@ fn invalid(message: &'static str) -> RouteResult {
 fn terminal_error(error: TerminalError) -> RouteResult {
     Ok(json_error(
         error.message,
-        f64::from(error.status),
+        status_code(error.status),
         Some(error.code.as_str()),
         Some(error.status >= 500),
         None,
-    )?
+    )
     .map(Some))
 }

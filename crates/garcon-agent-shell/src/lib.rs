@@ -18,7 +18,6 @@ use garcon_agents_common::{
     execution::admission::check_signal,
     execution::project_path_adapter::create_agent_project_path_updates,
     lifecycle::integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
-    migration::version_1_record_migration::Version1RecordMigration,
 };
 use garcon_contract::{
     agent_integration::{
@@ -104,18 +103,12 @@ impl AgentIntegrationClass for ShellIntegration {
                     async move { runtime.stop().await }.boxed_local()
                 }
             })),
-            migrate_owned_storage: None,
         });
         let project_path_updates = create_agent_project_path_updates(
             host.scope,
             Rc::new(|_| async { Ok(None) }.boxed_local()),
             new_id,
         );
-        let migration = Version1RecordMigration {
-            settings: settings.clone(),
-            native_sessions: None,
-            translate_model: None,
-        };
         let native = Rc::new(ShellNativeAccess {
             runtime: runtime.clone(),
             store,
@@ -160,7 +153,6 @@ impl AgentIntegrationClass for ShellIntegration {
             }),
             settings,
             lifecycle: Rc::new(lifecycle),
-            migration: Rc::new(migration),
             readiness: Some(Rc::new(ShellReadiness)),
             auth: None,
             commands: Some(Rc::new(ShellCommands)),

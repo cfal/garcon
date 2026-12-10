@@ -40,12 +40,11 @@ impl AuthenticateHttpRequest for FixtureAuth {
                 Err(Box::new(
                     json_error(
                         "Invalid token",
-                        401.0,
+                        StatusCode::UNAUTHORIZED,
                         Some("AUTH_SESSION_INVALID"),
                         None,
                         None,
                     )
-                    .unwrap()
                     .map(Some),
                 ))
             }

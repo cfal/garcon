@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use garcon_contract::agent_execution::AgentCredentialReference;
-use garcon_js::{Number, json::Opaque};
+use garcon_js::json::Opaque;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
@@ -15,7 +15,6 @@ use crate::resources::{AgentResourceScope, ExecutorResult};
 pub struct AgentHost {
     pub agent_id: String,
     pub scope: AgentResourceScope,
-    pub migrations: Rc<dyn AgentMigrationStore>,
     pub logger: Rc<dyn AgentLogger>,
     pub storage: Rc<dyn AgentScopedStorage>,
     pub environment: Rc<dyn AgentEnvironmentReader>,
@@ -68,20 +67,4 @@ pub trait AgentApiProviderReader {
 pub struct AgentResolvedCredential {
     pub kind: String,
     pub value: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentMigrationCommit {
-    pub expected_version: Number,
-    pub next_version: Number,
-    pub set: IndexMap<String, Opaque>,
-    pub delete: Vec<String>,
-}
-
-#[async_trait(?Send)]
-pub trait AgentMigrationStore {
-    async fn get_version(&self) -> ExecutorResult<Number>;
-    async fn read(&self, key: &str) -> ExecutorResult<Option<Opaque>>;
-    async fn commit(&self, request: AgentMigrationCommit) -> ExecutorResult<()>;
 }

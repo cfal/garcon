@@ -1,7 +1,7 @@
 //! Reports failures from explicitly detached work without stopping the server.
 //!
-//! Rust does not emit Bun's process-wide unhandledRejection event. Detached
-//! work supplies its result to this observer instead.
+//! Work that nothing awaits supplies its terminal error here, since no caller
+//! is left to receive it.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -11,19 +11,19 @@ use crate::{
     log::Logger,
 };
 
-pub struct UnhandledRejectionPolicy {
+pub struct DetachedFailures {
     active: Cell<bool>,
     logger: Rc<dyn Logger>,
 }
 
-pub fn install_unhandled_rejection_policy(logger: Rc<dyn Logger>) -> UnhandledRejectionPolicy {
-    UnhandledRejectionPolicy {
-        active: Cell::new(true),
-        logger,
+impl DetachedFailures {
+    pub fn new(logger: Rc<dyn Logger>) -> Self {
+        Self {
+            active: Cell::new(true),
+            logger,
+        }
     }
-}
 
-impl UnhandledRejectionPolicy {
     pub fn report(&self, error: ErrorInput<'_>) {
         if self.active.get() {
             let message = error_message(error, None);
@@ -32,7 +32,7 @@ impl UnhandledRejectionPolicy {
         }
     }
 
-    pub fn uninstall(&self) {
+    pub fn disable(&self) {
         self.active.set(false);
     }
 }
@@ -55,12 +55,12 @@ mod tests {
     }
 
     #[test]
-    fn logs_without_throwing_until_uninstalled() {
+    fn logs_without_throwing_until_disabled() {
         let logger = Rc::new(Messages::default());
-        let policy = install_unhandled_rejection_policy(logger.clone());
+        let policy = DetachedFailures::new(logger.clone());
         let error = std::io::Error::other("synthetic failure");
         policy.report(ErrorInput::Error(&error));
-        policy.uninstall();
+        policy.disable();
         policy.report(ErrorInput::Error(&error));
         assert_eq!(
             *logger.0.borrow(),

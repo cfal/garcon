@@ -21,7 +21,7 @@ indexmap.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
-uuid = { version = "1", features = ["v4"] }
+uuid.workspace = true
 
 [dev-dependencies]
 garcon-interface = { workspace = true, features = ["test-support"] }

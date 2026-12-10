@@ -453,7 +453,7 @@ impl ChatSearchRouteDeps {
         if !self.registry.has_chat(&chat_id) {
             return Ok(route_error(
                 "Session not found",
-                404.0,
+                StatusCode::NOT_FOUND,
                 Some("SESSION_NOT_FOUND"),
                 None,
             ));
@@ -465,7 +465,7 @@ impl ChatSearchRouteDeps {
         if !valid {
             return Ok(route_error(
                 "The search result no longer matches the chat",
-                409.0,
+                StatusCode::CONFLICT,
                 Some("SEARCH_RESULT_STALE"),
                 None,
             ));
@@ -500,11 +500,11 @@ impl ChatSearchRouteDeps {
             )?),
             Err(SearchRebuildError::Settings { code, message }) => {
                 let status = if code == ErrorCode::TRANSCRIPT_SEARCH_DISABLED.as_str() {
-                    409.0
+                    StatusCode::CONFLICT
                 } else {
-                    500.0
+                    StatusCode::INTERNAL_SERVER_ERROR
                 };
-                Ok(json_error(message, status, Some(code), Some(false), None)?.map(Some))
+                Ok(json_error(message, status, Some(code), Some(false), None).map(Some))
             }
             Err(SearchRebuildError::Other(error)) => unknown_error_response(error.as_ref()),
         }

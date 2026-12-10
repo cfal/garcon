@@ -82,12 +82,9 @@ async fn call(rpc: &Rc<ExecutorRpc>, id: &str, method: &str, request: Value) -> 
 }
 
 async fn start_integration(rpc: &Rc<ExecutorRpc>, id: &str) {
-    for method in [
-        method::LIFECYCLE_MIGRATE_OWNED_STORAGE,
-        method::LIFECYCLE_START,
-    ] {
-        call(rpc, id, method, Value::Null).await.unwrap();
-    }
+    call(rpc, id, method::LIFECYCLE_START, Value::Null)
+        .await
+        .unwrap();
 }
 
 fn assert_missing(path: &Path) {

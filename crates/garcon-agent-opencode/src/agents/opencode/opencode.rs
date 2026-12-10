@@ -61,7 +61,6 @@ use super::{
     steering::{OpenCodeSteeringController, OpenCodeSteeringOptions},
     turn_events::{OpenCodeSession, SessionStatus},
 };
-use crate::config::OpenCodeConfig;
 use crate::errors::{ContainedPanic, error, error_of, shared_error};
 use crate::logging::{log_contained, log_fields};
 
@@ -87,7 +86,6 @@ type AbortWork = Shared<LocalBoxFuture<'static, bool>>;
 type TurnResult = Result<(), SharedError>;
 
 pub struct OpenCodeRuntime {
-    config: OpenCodeConfig,
     logger: Rc<dyn AgentLogger>,
     options: NormalizedOpenCodeRuntimeOptions,
     new_id: Rc<dyn Fn() -> String>,
@@ -143,7 +141,6 @@ impl OpenCodeRuntime {
         processes: TaskTracker,
         plugin: SessionIdentityPlugin,
     ) -> Rc<Self> {
-        let config = options.config.clone().unwrap_or_default();
         let logger: Rc<dyn AgentLogger> = options
             .logger
             .clone()
@@ -368,7 +365,6 @@ impl OpenCodeRuntime {
                 }),
             });
             Self {
-                config,
                 new_id,
                 options: normalized,
                 routes: OpenCodeOperationRoutes::new(logger.clone()),
@@ -464,9 +460,7 @@ impl OpenCodeRuntime {
         *self
             .available
             .get_or_init(|| async {
-                !self.options.requires_executable
-                    || (self.config.is_test_environment)()
-                    || self.find_executable().await
+                !self.options.requires_executable || self.find_executable().await
             })
             .await
     }
@@ -808,9 +802,7 @@ impl OpenCodeRuntime {
         self: &Rc<Self>,
         signal: &AbortSignal,
     ) -> ExecutorResult<Rc<OpenCodeInstance>> {
-        let available = !self.options.requires_executable
-            || (self.config.is_test_environment)()
-            || self.find_executable().await;
+        let available = !self.options.requires_executable || self.find_executable().await;
         if self.shutting_down.get() || signal.aborted() {
             return Err(signal.reason().map_or_else(closed, Into::into));
         }

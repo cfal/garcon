@@ -27,11 +27,11 @@ use crate::{
 pub(super) fn stale_transcript_view() -> RouteResult {
     Ok(json_error(
         "Transcript view changed while paging",
-        409.0,
+        StatusCode::CONFLICT,
         Some("STALE_TRANSCRIPT_VIEW"),
         Some(false),
         None,
-    )?
+    )
     .map(Some))
 }
 

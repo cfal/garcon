@@ -2,7 +2,10 @@
 
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{http_body::MalformedJsonError, http_error::json_error};
+use garcon_base::{
+    http_body::MalformedJsonError,
+    http_error::{json_error, status_code},
+};
 use garcon_contract::{
     scheduled_prompt_render::{
         RenderScheduledPromptResponse, parse_render_scheduled_prompt_request,
@@ -45,11 +48,11 @@ fn scheduled_prompt_error(error: &(dyn Error + 'static)) -> RouteResult {
     if let Some(error) = error.downcast_ref::<ScheduledPromptDomainError>() {
         Ok(json_error(
             &error.message,
-            f64::from(error.status),
+            status_code(error.status),
             Some(&error.code),
             Some(error.retryable),
             None,
-        )?
+        )
         .map(Some))
     } else {
         unknown_error_response(error)
@@ -57,7 +60,12 @@ fn scheduled_prompt_error(error: &(dyn Error + 'static)) -> RouteResult {
 }
 
 fn validation_failed(message: &'static str) -> RouteResult {
-    Ok(route_error(message, 400.0, Some(VALIDATION_FAILED), None))
+    Ok(route_error(
+        message,
+        StatusCode::BAD_REQUEST,
+        Some(VALIDATION_FAILED),
+        None,
+    ))
 }
 
 fn render_prompt(body: &Value, clock: &dyn Clock) -> RouteResult {
@@ -70,11 +78,11 @@ fn render_prompt(body: &Value, clock: &dyn Clock) -> RouteResult {
         Err(TemplateExpansionError::TooLong(error)) => {
             return Ok(json_error(
                 error.to_string(),
-                400.0,
+                StatusCode::BAD_REQUEST,
                 Some(VALIDATION_FAILED),
                 None,
                 None,
-            )?
+            )
             .map(Some));
         }
         Err(error) => return Err(error.into()),

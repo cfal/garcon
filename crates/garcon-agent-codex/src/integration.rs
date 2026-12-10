@@ -14,7 +14,6 @@ use garcon_agents_common::{
     forking::jsonl_forking::{JsonlNativeForkingOptions, create_jsonl_native_forking},
     lifecycle::integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
     logging::scoped_agent_logger::create_scoped_agent_logger,
-    migration::version_1_record_migration::Version1RecordMigration,
     native_session::{
         evidence_source::AgentNativeEvidenceSource,
         native_history_import::{create_history_import, create_native_history_import},
@@ -290,13 +289,7 @@ fn create_integration(
                 .boxed_local()
             }
         })),
-        migrate_owned_storage: None,
     });
-    let migration = Version1RecordMigration {
-        settings: settings.clone(),
-        native_sessions: Some(PathNativeSessionCodec::new("codex")),
-        translate_model: None,
-    };
     let fork_paginated: Rc<ForkPaginated> = Rc::new({
         let execution = execution.clone();
         move |request, last_turn_id| {
@@ -339,7 +332,6 @@ fn create_integration(
         catalog: Rc::new(catalog),
         settings,
         lifecycle: Rc::new(lifecycle),
-        migration: Rc::new(migration),
         readiness: None,
         auth: Some(Rc::new(CodexAuth {
             status: auth_status,
