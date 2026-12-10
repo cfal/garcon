@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use garcon_base::domain_error::DomainError;
+use garcon_base::{domain_error::DomainError, json_file_store::WriteFileError};
 use garcon_contract::{
     agents::AgentModelOption,
     api_provider_templates::api_provider_template,
@@ -334,8 +334,41 @@ fn needs_key(action: &str) -> PreparedDiscovery {
 
 fn is_uncertain(error: &StoreError) -> bool {
     match error {
-        StoreError::Erased(cause) if renamed_write(cause.as_ref()) => true,
-        error => is_storage_unavailable(error),
+        StoreError::Write(write) => {
+            matches!(write.as_ref(), WriteFileError::Atomic(atomic) if atomic.renamed)
+        }
+        StoreError::AtomicWrite(failure) => failure.renamed,
+        StoreError::Erased(cause) => renamed_write(cause.as_ref()) || is_storage_unavailable(error),
+        StoreError::Domain(_)
+        | StoreError::Ticket(_)
+        | StoreError::TicketValidation(_)
+        | StoreError::ChatBoard(_)
+        | StoreError::Snippet(_)
+        | StoreError::Preamble(_)
+        | StoreError::ScheduledPrompt(_)
+        | StoreError::Canvas(_)
+        | StoreError::ModelSelection(_)
+        | StoreError::AgentCall(_)
+        | StoreError::AuthValidation(_)
+        | StoreError::AuthSnapshotChanged(_)
+        | StoreError::ExecutorConfigUpgrade(_)
+        | StoreError::InvalidUrl(_)
+        | StoreError::UrlParse(_)
+        | StoreError::Token(_)
+        | StoreError::TemplateExpansion(_)
+        | StoreError::LoadChatBoards(_)
+        | StoreError::ChatBoardCommittedUnknown(_)
+        | StoreError::SnippetCommittedUnknown(_)
+        | StoreError::PreambleCommittedUnknown(_)
+        | StoreError::InvalidTime(_)
+        | StoreError::Named(_)
+        | StoreError::MalformedStoredJson(_)
+        | StoreError::ReadState(_)
+        | StoreError::Io(_)
+        | StoreError::Json(_)
+        | StoreError::Sqlite(_)
+        | StoreError::Join(_)
+        | StoreError::Message(_) => is_storage_unavailable(error),
     }
 }
 
@@ -544,4 +577,38 @@ fn flatten_patch(input: &Value) -> Result<UpdateApiProviderInput> {
         label,
         endpoint,
     })
+}
+
+#[cfg(test)]
+mod uncertainty_tests {
+    use garcon_base::json_file_store::AtomicWriteFailure;
+
+    use super::*;
+
+    fn storage_unavailable() -> DomainError {
+        DomainError::new(
+            ErrorCode::API_PROVIDER_STORAGE_UNAVAILABLE,
+            "Unavailable",
+            503,
+            false,
+        )
+    }
+
+    #[test]
+    fn a_renamed_write_or_unavailable_storage_leaves_the_assignment_unknown() {
+        let renamed = AtomicWriteFailure::new(true, Box::new(std::fmt::Error));
+        let unrenamed = AtomicWriteFailure::new(false, Box::new(std::fmt::Error));
+        let erased: Box<dyn std::error::Error> = Box::new(storage_unavailable());
+        let cases: [(StoreError, bool); 6] = [
+            (renamed.into(), true),
+            (unrenamed.into(), false),
+            (storage_unavailable().into(), true),
+            (erased.into(), true),
+            (DomainError::new_validation("Invalid").into(), false),
+            ("Invalid provider assignment".into(), false),
+        ];
+        for (error, uncertain) in cases {
+            assert_eq!(is_uncertain(&error), uncertain, "{error}");
+        }
+    }
 }

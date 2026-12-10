@@ -22,13 +22,51 @@ pub(super) enum TicketFault {
 impl TicketFault {
     pub(super) fn capture(error: StoreError) -> Self {
         match error {
-            StoreError::Ticket(error) => Self::Domain {
-                code: error.code,
-                message: error.message.clone(),
-                ticket: error.current_ticket.map(Box::new),
-                comment: error.current_comment.map(Box::new),
+            StoreError::Ticket(error) => Self::domain(*error),
+            StoreError::Erased(error) => match error.downcast::<TicketDomainError>() {
+                Ok(error) => Self::domain(*error),
+                Err(_) => Self::Storage,
             },
-            _ => Self::Storage,
+            StoreError::Domain(_)
+            | StoreError::TicketValidation(_)
+            | StoreError::ChatBoard(_)
+            | StoreError::Snippet(_)
+            | StoreError::Preamble(_)
+            | StoreError::ScheduledPrompt(_)
+            | StoreError::Canvas(_)
+            | StoreError::ModelSelection(_)
+            | StoreError::AgentCall(_)
+            | StoreError::AuthValidation(_)
+            | StoreError::AuthSnapshotChanged(_)
+            | StoreError::ExecutorConfigUpgrade(_)
+            | StoreError::InvalidUrl(_)
+            | StoreError::UrlParse(_)
+            | StoreError::Token(_)
+            | StoreError::TemplateExpansion(_)
+            | StoreError::LoadChatBoards(_)
+            | StoreError::ChatBoardCommittedUnknown(_)
+            | StoreError::SnippetCommittedUnknown(_)
+            | StoreError::PreambleCommittedUnknown(_)
+            | StoreError::InvalidTime(_)
+            | StoreError::Named(_)
+            | StoreError::MalformedStoredJson(_)
+            | StoreError::ReadState(_)
+            | StoreError::Write(_)
+            | StoreError::AtomicWrite(_)
+            | StoreError::Io(_)
+            | StoreError::Json(_)
+            | StoreError::Sqlite(_)
+            | StoreError::Join(_)
+            | StoreError::Message(_) => Self::Storage,
+        }
+    }
+
+    fn domain(error: TicketDomainError) -> Self {
+        Self::Domain {
+            code: error.code,
+            message: error.message.clone(),
+            ticket: error.current_ticket.map(Box::new),
+            comment: error.current_comment.map(Box::new),
         }
     }
 
@@ -88,6 +126,25 @@ mod tests {
     use super::*;
     use garcon_cases::{CaseError, javascript_number, markers::undefined, replay};
     use serde_json::json;
+
+    fn captured_code(error: StoreError) -> Option<TicketErrorCode> {
+        match TicketFault::capture(error) {
+            TicketFault::Domain { code, .. } => Some(code),
+            TicketFault::Storage => None,
+        }
+    }
+
+    #[test]
+    fn a_ticket_domain_error_is_captured_whether_typed_or_erased() {
+        let ticket = || ticket_error(ErrorCode::TICKET_NOT_FOUND, "Missing");
+        let expected = TicketErrorCode::try_from(ErrorCode::TICKET_NOT_FOUND).ok();
+        assert_eq!(captured_code(ticket().into()), expected);
+        let erased: Box<dyn std::error::Error> = Box::new(ticket());
+        assert_eq!(captured_code(erased.into()), expected);
+        let foreign: Box<dyn std::error::Error> = Box::new(std::fmt::Error);
+        assert_eq!(captured_code(foreign.into()), None);
+        assert_eq!(captured_code("Inconsistent ticket record.".into()), None);
+    }
 
     #[test]
     fn next_counter_matches_the_recorded_original() {

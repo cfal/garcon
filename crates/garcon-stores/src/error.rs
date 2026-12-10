@@ -68,39 +68,45 @@ macro_rules! store_error {
     };
 }
 
-store_error! {
-    Domain(DomainError),
-    Ticket(TicketDomainError),
-    TicketValidation(TicketValidationError),
-    ChatBoard(ChatBoardDomainError),
-    Snippet(SnippetDomainError),
-    Preamble(PreambleDomainError),
-    ScheduledPrompt(ScheduledPromptDomainError),
-    Canvas(CanvasError),
-    ModelSelection(ModelSelectionError),
-    AgentCall(AgentCallError),
-    AuthValidation(AuthValidationError),
-    AuthSnapshotChanged(AuthSnapshotChangedError),
-    ExecutorConfigUpgrade(ExecutorConfigUpgradeError),
-    InvalidUrl(InvalidUrl),
-    UrlParse(url::ParseError),
-    Token(jsonwebtoken::errors::Error),
-    TemplateExpansion(TemplateExpansionError),
-    LoadChatBoards(LoadChatBoardsError),
-    ChatBoardCommittedUnknown(ChatBoardCatalogCommittedUnknownError),
-    SnippetCommittedUnknown(SnippetCatalogCommittedUnknownError),
-    PreambleCommittedUnknown(PreambleCatalogCommittedUnknownError),
-    InvalidTime(InvalidTimeValue),
-    Named(NamedError),
-    MalformedStoredJson(MalformedStoredJsonError),
-    ReadState(ReadJsonStateError),
-    Write(WriteFileError),
-    AtomicWrite(AtomicWriteFailure),
-    Io(io::Error),
-    Json(serde_json::Error),
-    Sqlite(rusqlite::Error),
-    Join(JoinError),
+macro_rules! store_error_variants {
+    ($callback:ident) => {
+        $callback! {
+            Domain(DomainError),
+            Ticket(TicketDomainError),
+            TicketValidation(TicketValidationError),
+            ChatBoard(ChatBoardDomainError),
+            Snippet(SnippetDomainError),
+            Preamble(PreambleDomainError),
+            ScheduledPrompt(ScheduledPromptDomainError),
+            Canvas(CanvasError),
+            ModelSelection(ModelSelectionError),
+            AgentCall(AgentCallError),
+            AuthValidation(AuthValidationError),
+            AuthSnapshotChanged(AuthSnapshotChangedError),
+            ExecutorConfigUpgrade(ExecutorConfigUpgradeError),
+            InvalidUrl(InvalidUrl),
+            UrlParse(url::ParseError),
+            Token(jsonwebtoken::errors::Error),
+            TemplateExpansion(TemplateExpansionError),
+            LoadChatBoards(LoadChatBoardsError),
+            ChatBoardCommittedUnknown(ChatBoardCatalogCommittedUnknownError),
+            SnippetCommittedUnknown(SnippetCatalogCommittedUnknownError),
+            PreambleCommittedUnknown(PreambleCatalogCommittedUnknownError),
+            InvalidTime(InvalidTimeValue),
+            Named(NamedError),
+            MalformedStoredJson(MalformedStoredJsonError),
+            ReadState(ReadJsonStateError),
+            Write(WriteFileError),
+            AtomicWrite(AtomicWriteFailure),
+            Io(io::Error),
+            Json(serde_json::Error),
+            Sqlite(rusqlite::Error),
+            Join(JoinError),
+        }
+    };
 }
+
+store_error_variants!(store_error);
 
 impl StoreError {
     pub fn domain_error(&self) -> Option<&DomainError> {
@@ -108,7 +114,36 @@ impl StoreError {
             Self::Domain(error) => Some(error),
             Self::Ticket(error) => Some(&***error),
             Self::Erased(error) => garcon_base::domain_error::as_domain_error(error.as_ref()),
-            _ => None,
+            Self::TicketValidation(_)
+            | Self::ChatBoard(_)
+            | Self::Snippet(_)
+            | Self::Preamble(_)
+            | Self::ScheduledPrompt(_)
+            | Self::Canvas(_)
+            | Self::ModelSelection(_)
+            | Self::AgentCall(_)
+            | Self::AuthValidation(_)
+            | Self::AuthSnapshotChanged(_)
+            | Self::ExecutorConfigUpgrade(_)
+            | Self::InvalidUrl(_)
+            | Self::UrlParse(_)
+            | Self::Token(_)
+            | Self::TemplateExpansion(_)
+            | Self::LoadChatBoards(_)
+            | Self::ChatBoardCommittedUnknown(_)
+            | Self::SnippetCommittedUnknown(_)
+            | Self::PreambleCommittedUnknown(_)
+            | Self::InvalidTime(_)
+            | Self::Named(_)
+            | Self::MalformedStoredJson(_)
+            | Self::ReadState(_)
+            | Self::Write(_)
+            | Self::AtomicWrite(_)
+            | Self::Io(_)
+            | Self::Json(_)
+            | Self::Sqlite(_)
+            | Self::Join(_)
+            | Self::Message(_) => None,
         }
     }
 }
@@ -138,6 +173,8 @@ mod tests {
     };
     use garcon_interface::errors::{AgentDeliveryOutcome, AgentIntegrationErrorCode};
 
+    use garcon_base::errors::error_metadata;
+
     use super::*;
     use crate::api_providers::endpoint_resolver::ModelSelectionErrorCode;
 
@@ -161,42 +198,52 @@ mod tests {
             })
     }
 
-    fn variant_label(error: &StoreError) -> &'static str {
-        match error {
-            StoreError::Domain(_) => "Domain",
-            StoreError::Ticket(_) => "Ticket",
-            StoreError::TicketValidation(_) => "TicketValidation",
-            StoreError::ChatBoard(_) => "ChatBoard",
-            StoreError::Snippet(_) => "Snippet",
-            StoreError::Preamble(_) => "Preamble",
-            StoreError::ScheduledPrompt(_) => "ScheduledPrompt",
-            StoreError::Canvas(_) => "Canvas",
-            StoreError::ModelSelection(_) => "ModelSelection",
-            StoreError::AgentCall(_) => "AgentCall",
-            StoreError::AuthValidation(_) => "AuthValidation",
-            StoreError::AuthSnapshotChanged(_) => "AuthSnapshotChanged",
-            StoreError::ExecutorConfigUpgrade(_) => "ExecutorConfigUpgrade",
-            StoreError::InvalidUrl(_) => "InvalidUrl",
-            StoreError::UrlParse(_) => "UrlParse",
-            StoreError::Token(_) => "Token",
-            StoreError::TemplateExpansion(_) => "TemplateExpansion",
-            StoreError::LoadChatBoards(_) => "LoadChatBoards",
-            StoreError::ChatBoardCommittedUnknown(_) => "ChatBoardCommittedUnknown",
-            StoreError::SnippetCommittedUnknown(_) => "SnippetCommittedUnknown",
-            StoreError::PreambleCommittedUnknown(_) => "PreambleCommittedUnknown",
-            StoreError::InvalidTime(_) => "InvalidTime",
-            StoreError::Named(_) => "Named",
-            StoreError::MalformedStoredJson(_) => "MalformedStoredJson",
-            StoreError::ReadState(_) => "ReadState",
-            StoreError::Write(_) => "Write",
-            StoreError::AtomicWrite(_) => "AtomicWrite",
-            StoreError::Io(_) => "Io",
-            StoreError::Json(_) => "Json",
-            StoreError::Sqlite(_) => "Sqlite",
-            StoreError::Join(_) => "Join",
-            StoreError::Message(_) => "Message",
-            StoreError::Erased(_) => "Erased",
-        }
+    macro_rules! variant_labels {
+        ($($variant:ident($error:ty)),* $(,)?) => {
+            const VARIANTS: &[&str] = &[$(stringify!($variant),)* "Message", "Erased"];
+
+            fn variant_label(error: &StoreError) -> &'static str {
+                match error {
+                    $(StoreError::$variant(_) => stringify!($variant),)*
+                    StoreError::Message(_) => "Message",
+                    StoreError::Erased(_) => "Erased",
+                }
+            }
+        };
+    }
+
+    store_error_variants!(variant_labels);
+
+    type Expected = (&'static str, Option<&'static str>, Option<u16>);
+
+    fn status(error: &(dyn Error + 'static)) -> Option<u16> {
+        garcon_base::domain_error::as_domain_error(error)
+            .map(|error| error.status)
+            .or_else(|| {
+                error
+                    .downcast_ref::<ChatBoardDomainError>()
+                    .map(|error| error.status)
+            })
+            .or_else(|| {
+                error
+                    .downcast_ref::<SnippetDomainError>()
+                    .map(|error| error.status)
+            })
+            .or_else(|| {
+                error
+                    .downcast_ref::<PreambleDomainError>()
+                    .map(|error| error.status)
+            })
+            .or_else(|| {
+                error
+                    .downcast_ref::<ScheduledPromptDomainError>()
+                    .map(|error| error.status)
+            })
+            .or_else(|| {
+                error
+                    .downcast_ref::<CanvasError>()
+                    .map(|error| error.status)
+            })
     }
 
     fn io_failure() -> io::Error {
@@ -205,48 +252,64 @@ mod tests {
 
     #[test]
     fn every_variant_erases_to_the_error_it_holds() {
-        let cases: Vec<(&str, StoreError, IsOriginal)> = vec![
+        let cases: Vec<(&str, StoreError, IsOriginal, Expected)> = vec![
             (
                 "Domain",
                 DomainError::new_validation("Invalid input").into(),
                 |error| error.is::<DomainError>(),
+                (
+                    "ValidationDomainError",
+                    Some("VALIDATION_FAILED"),
+                    Some(400),
+                ),
             ),
             (
                 "Ticket",
                 crate::tickets::errors::ticket_error(ErrorCode::TICKET_NOT_FOUND, "Missing").into(),
                 |error| error.is::<TicketDomainError>(),
+                ("TicketDomainError", Some("TICKET_NOT_FOUND"), Some(404)),
             ),
             (
                 "ChatBoard",
                 ChatBoardDomainError::new("CHAT_BOARD_NOT_FOUND", "Missing", 404, false).into(),
                 |error| error.is::<ChatBoardDomainError>(),
+                (
+                    "ChatBoardDomainError",
+                    Some("CHAT_BOARD_NOT_FOUND"),
+                    Some(404),
+                ),
             ),
             (
                 "Snippet",
                 SnippetDomainError::new(SnippetErrorCode::VALIDATION_FAILED, "Invalid", 400).into(),
                 |error| error.is::<SnippetDomainError>(),
+                ("Error", None, Some(400)),
             ),
             (
                 "Preamble",
                 PreambleDomainError::new(PreambleErrorCode::VALIDATION_FAILED, "Invalid", 400)
                     .into(),
                 |error| error.is::<PreambleDomainError>(),
+                ("Error", None, Some(400)),
             ),
             (
                 "ScheduledPrompt",
                 ScheduledPromptDomainError::new("SCHEDULED_PROMPT_NOT_FOUND", "Missing", 404)
                     .into(),
                 |error| error.is::<ScheduledPromptDomainError>(),
+                ("Error", None, Some(404)),
             ),
             (
                 "Canvas",
                 CanvasError::new("CANVAS_INVALID", "Invalid canvas ID", 400).into(),
                 |error| error.is::<CanvasError>(),
+                ("Error", None, Some(400)),
             ),
             (
                 "ModelSelection",
                 ModelSelectionError::new("No model", ModelSelectionErrorCode::ModelNotFound).into(),
                 |error| error.is::<ModelSelectionError>(),
+                ("Error", None, None),
             ),
             (
                 "AgentCall",
@@ -257,11 +320,13 @@ mod tests {
                 )
                 .into(),
                 |error| error.is::<AgentCallError>(),
+                ("AgentCallError", Some("INVALID_ENDPOINT"), None),
             ),
             (
                 "AuthSnapshotChanged",
                 AuthSnapshotChangedError.into(),
                 |error| error.is::<AuthSnapshotChangedError>(),
+                ("Error", None, None),
             ),
             (
                 "ExecutorConfigUpgrade",
@@ -271,39 +336,49 @@ mod tests {
                 }
                 .into(),
                 |error| error.is::<ExecutorConfigUpgradeError>(),
+                ("Error", None, None),
             ),
             (
                 "ChatBoardCommittedUnknown",
                 ChatBoardCatalogCommittedUnknownError(Box::new(io_failure())).into(),
                 |error| error.is::<ChatBoardCatalogCommittedUnknownError>(),
+                ("Error", None, None),
             ),
             (
                 "SnippetCommittedUnknown",
                 SnippetCatalogCommittedUnknownError(Box::new(io_failure())).into(),
                 |error| error.is::<SnippetCatalogCommittedUnknownError>(),
+                ("Error", None, None),
             ),
             (
                 "PreambleCommittedUnknown",
                 PreambleCatalogCommittedUnknownError(Box::new(io_failure())).into(),
                 |error| error.is::<PreambleCatalogCommittedUnknownError>(),
+                ("Error", None, None),
             ),
-            ("InvalidTime", InvalidTimeValue.into(), |error| {
-                error.is::<InvalidTimeValue>()
-            }),
+            (
+                "InvalidTime",
+                InvalidTimeValue.into(),
+                |error| error.is::<InvalidTimeValue>(),
+                ("RangeError", None, None),
+            ),
             (
                 "Named",
                 garcon_base::errors::abort_error_with_message("Stopped").into(),
                 |error| error.is::<NamedError>(),
+                ("AbortError", None, None),
             ),
             (
                 "TicketValidation",
                 TicketValidationError::new("Invalid ticket").into(),
                 |error| error.is::<TicketValidationError>(),
+                ("TicketValidationError", None, None),
             ),
             (
                 "AuthValidation",
                 AuthValidationError::new("Invalid credentials").into(),
                 |error| error.is::<AuthValidationError>(),
+                ("Error", None, None),
             ),
             (
                 "InvalidUrl",
@@ -311,22 +386,26 @@ mod tests {
                     .unwrap_err()
                     .into(),
                 |error| error.is::<InvalidUrl>(),
+                ("Error", None, None),
             ),
             (
                 "UrlParse",
                 url::Url::parse("not a url").unwrap_err().into(),
                 |error| error.is::<url::ParseError>(),
+                ("Error", None, None),
             ),
             (
                 "Token",
                 jsonwebtoken::errors::Error::from(jsonwebtoken::errors::ErrorKind::InvalidToken)
                     .into(),
                 |error| error.is::<jsonwebtoken::errors::Error>(),
+                ("Error", None, None),
             ),
             (
                 "TemplateExpansion",
                 TemplateExpansionError::MissingValue.into(),
                 |error| error.is::<TemplateExpansionError>(),
+                ("Error", None, None),
             ),
             (
                 "LoadChatBoards",
@@ -336,6 +415,7 @@ mod tests {
                 }
                 .into(),
                 |error| error.is::<LoadChatBoardsError>(),
+                ("Error", None, None),
             ),
             (
                 "MalformedStoredJson",
@@ -343,51 +423,79 @@ mod tests {
                     .unwrap_err()
                     .into(),
                 |error| error.is::<MalformedStoredJsonError>(),
+                ("MalformedStoredJsonError", None, None),
             ),
             (
                 "AtomicWrite",
                 AtomicWriteFailure::new(false, Box::new(io_failure())).into(),
                 |error| error.is::<AtomicWriteFailure>(),
+                ("Error", None, None),
             ),
-            ("Join", aborted_task().into(), |error| {
-                error.is::<JoinError>()
-            }),
-            ("Io", io_failure().into(), |error| error.is::<io::Error>()),
+            (
+                "Join",
+                aborted_task().into(),
+                |error| error.is::<JoinError>(),
+                ("Error", None, None),
+            ),
+            (
+                "Io",
+                io_failure().into(),
+                |error| error.is::<io::Error>(),
+                ("Error", Some("ENOENT"), None),
+            ),
             (
                 "Json",
                 serde_json::from_value::<String>(serde_json::json!(1))
                     .unwrap_err()
                     .into(),
                 |error| error.is::<serde_json::Error>(),
+                ("Error", None, None),
             ),
             (
                 "Sqlite",
                 rusqlite::Error::QueryReturnedNoRows.into(),
                 |error| error.is::<rusqlite::Error>(),
+                ("Error", None, None),
             ),
             (
                 "ReadState",
                 ReadJsonStateError::Io(io_failure()).into(),
                 |error| error.is::<ReadJsonStateError>(),
+                ("Error", Some("ENOENT"), None),
             ),
-            ("Write", WriteFileError::Io(io_failure()).into(), |error| {
-                error.is::<WriteFileError>()
-            }),
-            ("Message", "Stored file is invalid".into(), |error| {
-                format!("{error:?}") == "\"Stored file is invalid\""
-            }),
+            (
+                "Write",
+                WriteFileError::Io(io_failure()).into(),
+                |error| error.is::<WriteFileError>(),
+                ("Error", Some("ENOENT"), None),
+            ),
+            (
+                "Message",
+                "Stored file is invalid".into(),
+                |error| format!("{error:?}") == "\"Stored file is invalid\"",
+                ("Error", None, None),
+            ),
             (
                 "Erased",
                 StoreError::from(Box::<dyn Error>::from(io_failure())),
                 |error| error.is::<io::Error>(),
+                ("Error", Some("ENOENT"), None),
             ),
         ];
-        for (variant, error, is_original) in cases {
+        let mut labels: Vec<&str> = cases.iter().map(|case| case.0).collect();
+        labels.sort_unstable();
+        let mut variants = VARIANTS.to_vec();
+        variants.sort_unstable();
+        assert_eq!(labels, variants);
+        for (variant, error, is_original, expected) in cases {
             assert_eq!(variant_label(&error), variant);
             let message = error.to_string();
             let erased: Box<dyn Error> = error.into();
             assert!(is_original(erased.as_ref()), "{variant}");
             assert_eq!(erased.to_string(), message, "{variant}");
+            let metadata = error_metadata(erased.as_ref());
+            let resolved = (metadata.name, metadata.code, status(erased.as_ref()));
+            assert_eq!(resolved, expected, "{variant}");
         }
     }
 
