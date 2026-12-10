@@ -77,9 +77,6 @@ fn main_dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
             wire(parse_fork_run_command_request(&input).map_err(thrown)?)
         }
         "parseSteerCommandRequest" => wire(parse_steer_command_request(&input).map_err(thrown)?),
-        "parseProjectPathPatchRequest" => {
-            wire(parse_project_path_patch_request(&input).map_err(thrown)?)
-        }
         "normalizeAskUserQuestionDecisionResponse" => {
             wire(normalize_ask_user_question_decision_response(&input))
         }
