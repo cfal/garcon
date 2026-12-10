@@ -12,6 +12,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+env:
+  PROPTEST_RNG_SEED: "20261210"
+
 jobs:
   rust-parity:
     runs-on: ubuntu-latest

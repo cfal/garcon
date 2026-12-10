@@ -357,6 +357,15 @@ to maintain a second implementation or to keep unobservable JS quirks.
   (`garcon_cases::child_test::assert_one_passing_test`). When a module moves,
   update those selectors, workflow filters, rerun commands, and coverage
   citations in the same change.
+- Property tests (`proptest`) live in `src/` in a module whose name ends in
+  `properties`. The gating workflows set `PROPTEST_RNG_SEED`, so a pull
+  request fails only on a property its change breaks, and the failure
+  reproduces locally with the same variable. Local runs draw fresh seeds. The
+  nightly Rust Property Exploration workflow reruns every `properties` module
+  with fresh seeds, fails when a crate that depends on `proptest` has no such
+  module, and uploads the `proptest-regressions` files of a failure; commit
+  such a file in the crate together with the fix, so that every later run
+  replays the counterexample first.
 
 ## Build
 
