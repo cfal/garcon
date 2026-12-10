@@ -450,7 +450,6 @@ impl AgentNativeSessionAccess for OpenCodeNativeEvidence {
 mod tests {
     mod coverage;
 
-    use garcon_agents_common::direct::conformance_host::conformance_host;
     use garcon_interface::testing::{
         AgentIntegrationConformanceOptions, run_agent_integration_conformance,
     };
@@ -458,6 +457,7 @@ mod tests {
         execution_v5::AgentExecutionContextV5,
         resources::{AgentProducerBindingKind, create_agent_resource_ref},
     };
+    use garcon_test_doubles::conformance_host;
     use tokio::task::LocalSet;
 
     use super::*;

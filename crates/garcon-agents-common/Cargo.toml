@@ -46,5 +46,6 @@ windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem", "Win32
 [dev-dependencies]
 garcon-base = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
+garcon-test-doubles.workspace = true
 rcgen.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

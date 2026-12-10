@@ -20,7 +20,6 @@ use garcon_agents_common::{
             AcpSessionSettingsPatch, AcpStartRequest,
         },
     },
-    direct::conformance_host::conformance_host,
     execution::runtime_events::{AgentRuntimeEvent, ProviderRunOutcome, runtime_operation},
 };
 use garcon_contract::{
@@ -39,6 +38,7 @@ use garcon_interface::{
     services::{AgentCatalogRequest, AgentSingleQueryRequest},
     testing::{AgentIntegrationConformanceOptions, run_agent_integration_conformance},
 };
+use garcon_test_doubles::conformance_host;
 use serde_json::{Value, json};
 use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},

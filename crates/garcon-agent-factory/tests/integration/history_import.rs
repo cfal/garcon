@@ -2,7 +2,6 @@ use std::path::Path;
 
 use futures::TryStreamExt;
 use garcon_agent_factory::FactoryAgentIntegration;
-use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_interface::{
     integration::{AgentIntegration, AgentIntegrationClass},
     native_history::{AgentHistoryImport, AgentHistoryImportRequest, AgentImportedTranscriptRow},
@@ -10,6 +9,7 @@ use garcon_interface::{
     transcript::{AgentChatReference, AgentNativeSessionRef},
 };
 use garcon_js::json::Opaque;
+use garcon_test_doubles::conformance_host;
 use serde_json::{Value, json};
 use tokio::fs;
 

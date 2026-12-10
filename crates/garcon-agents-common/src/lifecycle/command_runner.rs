@@ -400,9 +400,9 @@ mod tests {
     use super::*;
     #[cfg(unix)]
     use crate::lifecycle::process_exit_fence::{ProcessExitFence, TerminationTimings};
-    use crate::test_support::RecordingLogger;
     #[cfg(unix)]
     use crate::test_support::{GrandchildTerm, OwnedGrandchild};
+    use garcon_test_doubles::RecordingLogger;
     use std::{future::ready, time::Duration};
     use tokio::{sync::oneshot, task::LocalSet, time::timeout};
 

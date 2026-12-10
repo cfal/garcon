@@ -3,7 +3,6 @@ use std::rc::Rc;
 use crate::native_store::ShellNativeStore;
 use crate::tests::support;
 use futures::TryStreamExt;
-use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_contract::{
     chat_message_coercion::{ChatContentMode, ChatMessageMetadata},
     chat_types::{ChatMessage, UserMessage},
@@ -12,6 +11,7 @@ use garcon_contract::{
 };
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_js::ManualClock;
+use garcon_test_doubles::conformance_host;
 use tokio_util::sync::CancellationToken;
 
 const SESSION_ID: &str = "00000000-0000-4000-8000-000000000001";

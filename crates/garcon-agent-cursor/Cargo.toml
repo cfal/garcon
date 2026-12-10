@@ -31,4 +31,5 @@ garcon-interface = { workspace = true, features = ["test-support"] }
 futures.workspace = true
 garcon-agents-common = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
+garcon-test-doubles.workspace = true
 tempfile.workspace = true

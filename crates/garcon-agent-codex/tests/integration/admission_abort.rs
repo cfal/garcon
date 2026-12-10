@@ -2,7 +2,6 @@ use std::{cell::Cell, pin::pin, rc::Rc, time::Duration};
 
 use async_trait::async_trait;
 use garcon_agent_codex::CodexAgentIntegration;
-use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_interface::{
     errors::{AgentCallError, AgentDeliveryOutcome},
     execution_v5::AgentStartRequestV5,
@@ -14,6 +13,7 @@ use garcon_interface::{
     producer::AgentProducerBindRequest,
     resources::{ExecutorCallOptions, ExecutorResult},
 };
+use garcon_test_doubles::conformance_host;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 

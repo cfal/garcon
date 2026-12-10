@@ -2,13 +2,13 @@ use std::{path::Path, process::Stdio, time::Duration};
 
 use futures::FutureExt;
 use garcon_agents_common::{
-    cli_turn::request::OnSessionActivated, direct::conformance_host::conformance_host,
-    execution::runtime_events::AgentRuntimeOperation,
+    cli_turn::request::OnSessionActivated, execution::runtime_events::AgentRuntimeOperation,
     lifecycle::process_exit_fence::DEFAULT_TIMINGS,
 };
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_interface::host::AgentEnvironmentReader;
 use garcon_js::ManualClock;
+use garcon_test_doubles::conformance_host;
 use tokio::{process::Command, task::LocalSet, time::timeout};
 
 use super::*;

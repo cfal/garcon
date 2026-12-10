@@ -1,7 +1,6 @@
 use std::rc::Rc;
 
 use garcon_agent_codex::CodexAgentIntegration;
-use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_contract::{agent_integration::AgentSettingsEnvelope, chat_modes::ThinkingMode};
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
@@ -11,6 +10,7 @@ use garcon_interface::{
     services::{AgentCatalogRequest, AgentSingleQueryRequest},
     testing::{AgentIntegrationConformanceOptions, run_agent_integration_conformance},
 };
+use garcon_test_doubles::conformance_host;
 use serde_json::json;
 use tokio::task::LocalSet;
 use tokio_util::sync::CancellationToken;

@@ -18,13 +18,12 @@ use garcon_agent_amp::{
 };
 use garcon_agents_common::{
     cli_turn::request::{CliExecutionRequest, CliResumeRequest, CliStartRequest},
-    direct::conformance_host::conformance_host,
     execution::runtime_events::{
         AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, RuntimeSteerRequest,
         runtime_event_type,
     },
     lifecycle::process_exit_fence::{DEFAULT_TIMINGS, TerminationTimings},
-    test_support::{RecordingLogger, assert_cli_probe_skipped},
+    test_support::assert_cli_probe_skipped,
 };
 use garcon_base::errors::{ErrorInput, NamedError, error_metadata, has_node_error_code};
 use garcon_contract::{
@@ -39,6 +38,7 @@ use garcon_interface::{
     services::{AgentSteerRejectionReason, AgentSteerResult},
 };
 use garcon_js::{Clock, ManualClock};
+use garcon_test_doubles::{RecordingLogger, conformance_host};
 use serde_json::{Value, json};
 use tokio::{fs, sync::Notify, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;

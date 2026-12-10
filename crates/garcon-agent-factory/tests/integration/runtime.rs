@@ -16,11 +16,9 @@ use garcon_agent_factory::{
 };
 use garcon_agents_common::{
     cli_turn::request::{CliExecutionRequest, CliResumeRequest, CliStartRequest},
-    direct::conformance_host::conformance_host,
     execution::runtime_events::{
         AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, runtime_event_type,
     },
-    test_support::RecordingLogger,
 };
 use garcon_base::errors::{ErrorInput, error_metadata, has_node_error_code};
 use garcon_contract::{
@@ -34,6 +32,7 @@ use garcon_interface::{
     resources::ExecutorResult,
 };
 use garcon_js::{Clock, ManualClock};
+use garcon_test_doubles::{RecordingLogger, conformance_host};
 use serde_json::{Value, json};
 use tokio::{sync::Notify, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;

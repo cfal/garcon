@@ -7,11 +7,11 @@ use std::{
 use futures::FutureExt;
 use garcon_agents_common::{
     cli_turn::request::OnSessionActivated,
-    direct::conformance_host::conformance_host,
     execution::runtime_events::{AgentRuntimeEvent, AgentRuntimeOperation},
 };
 use garcon_interface::host::AgentEnvironmentReader;
 use garcon_js::ManualClock;
+use garcon_test_doubles::conformance_host;
 use tokio::{
     sync::{Notify, oneshot},
     task::{LocalSet, spawn_local},

@@ -14,8 +14,16 @@ enum Role {
 
 fn role(package: &str) -> Option<Role> {
     match package {
-        "garcon-base" | "garcon-cases" | "garcon-contract" | "garcon-interface" | "garcon-ipc"
-        | "garcon-js" | "garcon-link" | "garcon-outbound" | "garcon-tls" => Some(Role::Shared),
+        "garcon-base"
+        | "garcon-cases"
+        | "garcon-contract"
+        | "garcon-interface"
+        | "garcon-ipc"
+        | "garcon-js"
+        | "garcon-link"
+        | "garcon-outbound"
+        | "garcon-test-doubles"
+        | "garcon-tls" => Some(Role::Shared),
         "garcon-executor" | "garcon-runtime" | "garcon-agents-common" => Some(Role::Executor),
         "garcon-controller"
         | "garcon-stores"
@@ -45,12 +53,13 @@ fn integration_may_depend_on(dependency: &str) -> bool {
     role(dependency) == Some(Role::Shared) || dependency == "garcon-agents-common"
 }
 
-const SHARED_ORDER: [&str; 9] = [
+const SHARED_ORDER: [&str; 10] = [
     "garcon-js",
     "garcon-cases",
     "garcon-contract",
     "garcon-interface",
     "garcon-base",
+    "garcon-test-doubles",
     "garcon-ipc",
     "garcon-tls",
     "garcon-link",

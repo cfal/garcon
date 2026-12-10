@@ -10,13 +10,13 @@ use garcon_agent_cursor::{
         normalize_cursor_blobs,
     },
 };
-use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_base::errors::{ErrorInput, diagnostic_error_code};
 use garcon_contract::agent_integration::AgentSettingsEnvelope;
 use garcon_interface::{
     native_history::{AgentHistoryImport, AgentHistoryImportRequest, AgentImportedTranscriptRow},
     transcript::{AgentChatReference, AgentNativeSessionRef},
 };
+use garcon_test_doubles::conformance_host;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 

@@ -1,11 +1,11 @@
 use garcon_agent_amp::AmpAgentIntegration;
-use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_contract::{agent_integration::AgentSettingsEnvelope, chat_modes::PermissionMode};
 use garcon_interface::{
     integration::AgentIntegrationClass,
     services::AgentCatalogRequest,
     testing::{AgentIntegrationConformanceOptions, run_agent_integration_conformance},
 };
+use garcon_test_doubles::conformance_host;
 use serde_json::json;
 use tokio::task::LocalSet;
 

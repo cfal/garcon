@@ -18,8 +18,6 @@ use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, RuntimeSteerRequest,
     RuntimeSteerTarget,
 };
-pub use garcon_agents_common::test_support::LogLevel as Level;
-use garcon_agents_common::test_support::RecordingLogger;
 use garcon_contract::{
     agent_execution::AgentAttachment,
     chat_modes::{PermissionMode, ThinkingMode},
@@ -30,6 +28,8 @@ use garcon_interface::{
     resources::ExecutorResult,
 };
 use garcon_js::clock::SystemClock;
+pub use garcon_test_doubles::LogLevel as Level;
+use garcon_test_doubles::RecordingLogger;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::{

@@ -1,6 +1,4 @@
 pub mod anthropic_compatible_chat_runtime;
-#[cfg(feature = "test-support")]
-pub mod conformance_host;
 pub mod direct_chat_runtime_base;
 pub mod errors;
 pub mod execution;
