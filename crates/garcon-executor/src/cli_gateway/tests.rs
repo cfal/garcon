@@ -524,43 +524,61 @@ async fn forwards_the_parent_setter_unchanged_and_preserves_permission_and_contr
 }
 
 #[tokio::test]
-async fn forwards_lone_surrogates_as_json_escapes_for_durable_validation() {
+async fn refuses_lone_surrogates_as_the_controller_does_without_forwarding() {
     test(async {
-        let fixture = Fixture::new(Rc::new(|call, _, _, _| {
-            Box::pin(async move {
-                Ok(Some(reply(json!({
-                    "status": 200,
-                    "body": { "raw": call.controller_cli_raw_body, "parsed": call.request["http"]["body"] }
-                }))))
-            })
+        let calls = Rc::new(Cell::new(0));
+        let fixture = Fixture::new(Rc::new({
+            let calls = Rc::clone(&calls);
+            move |call, _, _, _| {
+                calls.update(|count| count + 1);
+                Box::pin(async move {
+                    Ok(Some(reply(json!({
+                        "status": 200, "body": call.request["http"]["body"]
+                    }))))
+                })
+            }
         }))
         .await;
-        for (route, body, raw) in [
+        let refusal: Value = json::from_slice(
+            json_error(
+                MalformedJsonError::LoneSurrogate.message(),
+                StatusCode::BAD_REQUEST,
+                None,
+                None,
+                None,
+            )
+            .body(),
+        )
+        .unwrap();
+        let headers = |body: &str| {
+            format!(
+                "{CLI_SERVER_INSTANCE_HEADER}: controller\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
+                body.len()
+            )
+        };
+        for (route, body) in [
             (
                 "POST /api/v1/tickets/mutate",
                 r#"{ "payload":{"title":"fixture\uD800"} }"#,
-                true,
             ),
+            ("POST /api/v1/chats/rows", r#"{"rows":[{"text":"fixture\udfff"}]}"#),
             (
                 "POST /api/v1/chats/rows",
-                r#"{"rows":[{"text":"fixture\udfff"}]}"#,
-                true,
-            ),
-            (
-                "POST /api/v1/chats/rows",
-                r#"{"rows":[{"text":"fixture\ufffd"}]}"#,
-                false,
+                r#"{"text":"\ud800","text":"fixture\ufffd"}"#,
             ),
         ] {
-            let headers = format!(
-                "{CLI_SERVER_INSTANCE_HEADER}: controller\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
-                body.len()
-            );
-            let response = fixture.request(route, &headers, body.as_bytes()).await;
-            assert_eq!(response.status, 200, "{}", response.body);
-            assert_eq!(response.body["raw"], json!(raw.then_some(body)));
-            assert_eq!(response.body["parsed"], json::parse(body).unwrap());
+            let response = fixture.request(route, &headers(body), body.as_bytes()).await;
+            assert_eq!(response.status, 400, "{body}");
+            assert_eq!(response.body, refusal, "{body}");
         }
+        assert_eq!(calls.get(), 0);
+        let body = r#"{"rows":[{"text":"fixture\ufffd \ud83d\ude03"}]}"#;
+        let response = fixture
+            .request("POST /api/v1/chats/rows", &headers(body), body.as_bytes())
+            .await;
+        assert_eq!(response.status, 200, "{}", response.body);
+        assert_eq!(response.body, json::parse(body).unwrap());
+        assert_eq!(calls.get(), 1);
         fixture.close().await;
     })
     .await;

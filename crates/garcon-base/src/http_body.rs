@@ -1,12 +1,56 @@
-use garcon_js::json;
+use garcon_contract::error_codes::ErrorCode;
+use garcon_js::json::{self, WellFormedJsonError};
 use http::{HeaderMap, HeaderName, Request};
 use http_body::Body;
 use http_body_util::BodyExt;
 use serde_json::Value;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("Malformed JSON")]
-pub struct MalformedJsonError;
+use crate::domain_error::DomainError;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MalformedJsonError {
+    Syntax,
+    LoneSurrogate,
+}
+
+impl MalformedJsonError {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Syntax => "Malformed JSON",
+            Self::LoneSurrogate => "Request body is not well-formed Unicode.",
+        }
+    }
+
+    pub fn lone_surrogate_refusal() -> DomainError {
+        DomainError::new(
+            ErrorCode::VALIDATION_FAILED,
+            Self::LoneSurrogate.message(),
+            400,
+            false,
+        )
+    }
+}
+
+impl std::fmt::Display for MalformedJsonError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.message())
+    }
+}
+
+impl std::error::Error for MalformedJsonError {}
+
+impl From<WellFormedJsonError> for MalformedJsonError {
+    fn from(error: WellFormedJsonError) -> Self {
+        match error {
+            WellFormedJsonError::Syntax(_) => Self::Syntax,
+            WellFormedJsonError::LoneSurrogate => Self::LoneSurrogate,
+        }
+    }
+}
+
+pub fn parse_request_json(text: &str) -> Result<Value, MalformedJsonError> {
+    Ok(json::parse_well_formed(text)?)
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum JsonBodyError<E> {
@@ -49,7 +93,7 @@ fn parse_text(text: &str) -> Result<Value, MalformedJsonError> {
     if text.is_empty() {
         return Ok(Value::Object(Default::default()));
     }
-    json::parse(text).map_err(|_| MalformedJsonError)
+    parse_request_json(text)
 }
 
 pub fn parse_json_text_body(
@@ -117,7 +161,7 @@ mod tests {
             ),
             ("application/json", "", json!({})),
             ("application/json", "null", Value::Null),
-            ("application/json", r#""\ud800""#, json!("\u{fffd}")),
+            ("application/json", r#""\ufffd""#, json!("\u{fffd}")),
         ] {
             let request = Request::builder()
                 .header("content-type", media_type)
@@ -125,14 +169,27 @@ mod tests {
                 .unwrap();
             assert_eq!(parse_json_body(request).await.unwrap(), expected);
         }
-        let request = Request::builder()
-            .header("content-type", "application/json")
-            .body(Full::new(Bytes::from_static(b" \r\n ")))
-            .unwrap();
-        assert!(matches!(
-            parse_json_body(request).await,
-            Err(JsonBodyError::Malformed(_))
-        ));
+        for (body, expected) in [
+            (" \r\n ", MalformedJsonError::Syntax),
+            (r#"{"a":"\ud800"}"#, MalformedJsonError::LoneSurrogate),
+            (r#"{"a":"\ud800","#, MalformedJsonError::Syntax),
+        ] {
+            let request = Request::builder()
+                .header("content-type", "application/json")
+                .body(Full::new(Bytes::from_static(body.as_bytes())))
+                .unwrap();
+            assert!(
+                matches!(
+                    parse_json_body(request).await,
+                    Err(JsonBodyError::Malformed(error)) if error == expected
+                ),
+                "{body}"
+            );
+        }
+        assert_eq!(
+            MalformedJsonError::LoneSurrogate.to_string(),
+            "Request body is not well-formed Unicode."
+        );
     }
 
     #[test]

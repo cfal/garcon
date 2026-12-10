@@ -49,10 +49,12 @@ impl From<GitServiceError> for GitInputError {
 impl GitInputError {
     pub(super) fn response(self) -> RouteResult {
         let message = match self {
-            Self::BodyRead(error) if error.is::<MalformedJsonError>() => {
-                return Ok(malformed_json_response());
+            Self::BodyRead(error) => {
+                return match error.downcast_ref::<MalformedJsonError>() {
+                    Some(&malformed) => Ok(malformed_json_response(malformed)),
+                    None => Err(error),
+                };
             }
-            Self::BodyRead(error) => return Err(error),
             Self::Failure(error) => return git_route_failure(error.as_ref()),
             Self::Validation(message) => message.to_owned(),
             Self::Message(message) => message,

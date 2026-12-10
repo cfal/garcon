@@ -144,7 +144,7 @@ impl AuthRoutes {
         self.register_limiter
             .check(request.headers(), context.peer_ip())?;
         let signal = request.body().cancellation().clone();
-        let body = self.readers.read_username_write(request, &signal).await?;
+        let body = self.readers.read(request, &signal).await?;
         context.assert_workspace_write()?;
         Ok(json_response(
             StatusCode::OK,
@@ -189,12 +189,7 @@ impl AuthRoutes {
         }
         let signal = request.body().cancellation().clone();
         let read = async {
-            let body = match operation {
-                CredentialOperation::Username => {
-                    self.readers.read_username_write(request, &signal).await
-                }
-                CredentialOperation::Password => self.readers.read(request, &signal).await,
-            }?;
+            let body = self.readers.read(request, &signal).await?;
             context.assert_workspace_write()?;
             Ok(body)
         };

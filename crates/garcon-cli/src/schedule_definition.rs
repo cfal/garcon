@@ -6,7 +6,7 @@ use garcon_contract::{
         normalize_scheduled_prompt_definition_input,
     },
 };
-use garcon_js::json;
+use garcon_js::json::{self, WellFormedJsonError};
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 use tokio::io::AsyncRead;
@@ -82,8 +82,12 @@ pub fn parse_schedule_definition(input: &str) -> Result<CliScheduleDefinition, C
             "schedule definition must be valid UTF-8 JSON of at most 256 KiB",
         ));
     }
-    let value: Value = json::from_str(input)
-        .map_err(|_| argument_error("schedule definition must be valid JSON"))?;
+    let value = json::parse_well_formed(input).map_err(|error| {
+        argument_error(match error {
+            WellFormedJsonError::Syntax(_) => "schedule definition must be valid JSON",
+            WellFormedJsonError::LoneSurrogate => "schedule definition must be well-formed Unicode",
+        })
+    })?;
     require_known_fields(
         &value,
         &["name", "schedule", "target", "prompt"],

@@ -9,7 +9,10 @@ use garcon_contract::{
     },
     ticket_validation::{parse_ticket_assignee_query, ticket_chat_id, ticket_uuid},
 };
-use garcon_js::{json as js_json, path::native};
+use garcon_js::{
+    json::{self as js_json, WellFormedJsonError},
+    path::native,
+};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -266,8 +269,12 @@ fn parse_mutation(
         }
         Update => {
             let raw = parsed.text("patch").unwrap_or_default();
-            let patch = js_json::parse_replacing_unpaired_surrogate_values(raw, false)
-                .map_err(ticket_error)?;
+            let patch = js_json::parse_well_formed(raw).map_err(|error| match error {
+                WellFormedJsonError::Syntax(error) => ticket_error(error),
+                WellFormedJsonError::LoneSurrogate => {
+                    argument_error("--patch must be well-formed Unicode")
+                }
+            })?;
             payload.insert("patch".into(), patch);
         }
         Comment => optional_string(&mut payload, "body", body),
