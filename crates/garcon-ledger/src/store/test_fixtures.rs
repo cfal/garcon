@@ -132,6 +132,16 @@ impl TranscriptLedgerStore {
         self.ensure_open_pinned(&key).await
     }
 
+    pub async fn pin_existing_for_test(self: &Rc<Self>, chat_id: &str) -> LedgerResult<LedgerPin> {
+        let key = self.register_chat_key(chat_id)?;
+        self.probe_existing_pinned(&key).await?.ok_or_else(|| {
+            LedgerError::ViewNotInitialized {
+                chat_id: chat_id.into(),
+            }
+            .into()
+        })
+    }
+
     pub fn ledger_directory_for_test(&self, chat_id: &str) -> std::path::PathBuf {
         native::join(&[&self.state.borrow().connections.root_directory, chat_id]).into()
     }

@@ -424,7 +424,7 @@ async fn controller_crash_at_ledger_commit_preserves_only_committed_rows() {
     timeout(LIMIT, async {
         for (phase, committed) in [("before-commit", false), ("after-commit", true)] {
             let workspace = Workspace::new().await;
-            let file = format!("workspace/transcript-ledgers/{CHAT}/ledger.sqlite");
+            let file = format!("workspace/transcript-ledgers/{CHAT}/ledger-v4.sqlite");
             let gate = CrashGate::new(&workspace, &file, phase);
             let mut original = workspace.start(Some(&gate)).await;
             let target = original.get(&format!("{ROWS}?chatId={CHAT}")).await;
@@ -514,7 +514,7 @@ async fn controller_crash_does_not_split_the_preamble_and_input_append_batch() {
             registry["sessions"][CHAT]["preambleSelection"] = json!({"revision":1,"orderedPreambleIds":[preamble]});
             registry["sessions"][CHAT]["pendingPreambleBoundary"] = json!({"kind":"new-chat","ownershipEpoch":"test-chat"});
             workspace.seed("workspace/chats.json", registry).await;
-            let gate = CrashGate::new(&workspace, &format!("workspace/transcript-ledgers/{CHAT}/ledger.sqlite"), phase);
+            let gate = CrashGate::new(&workspace, &format!("workspace/transcript-ledgers/{CHAT}/ledger-v4.sqlite"), phase);
             let mut original = workspace.start(Some(&gate)).await;
             let target = original.get(&format!("{ROWS}?chatId={CHAT}")).await;
             let input = run_input(&target["transcriptViewId"], "batch", "Synthetic batch input");
@@ -578,7 +578,7 @@ async fn controller_crash_recovers_a_prepared_ownership_deletion() {
         let mut original = workspace.start(Some(&gate)).await;
         original.get(&format!("{ROWS}?chatId={CHAT}")).await;
         let ledger = workspace.path(&format!(
-            "workspace/transcript-ledgers/{CHAT}/ledger.sqlite"
+            "workspace/transcript-ledgers/{CHAT}/ledger-v4.sqlite"
         ));
         assert!(ledger.is_file());
         gate.kill_during(

@@ -78,11 +78,11 @@ fn install_view(db: &Connection) {
 fn append(db: &Connection, ordinal: i64) {
     db.execute_batch("BEGIN IMMEDIATE").unwrap();
     db.prepare_cached(
-        "INSERT INTO transcript_rows (view_id, ordinal, kind, at, client_message_id, payload_json)
-        VALUES (?, ?, 'provider-row', ?, NULL, ?)",
+        "INSERT INTO transcript_rows (id, kind, at, client_message_id, payload_bytes, payload_json)
+        VALUES ((1 << 32) | ?, 'provider-row', ?, NULL, ?, ?)",
     )
     .unwrap()
-    .execute(params![VIEW, ordinal, AT, ROW])
+    .execute(params![ordinal, AT, ROW.len() as i64, ROW])
     .unwrap();
     file_sync::commit_phase(true);
     let result = db.execute_batch("COMMIT");
@@ -124,7 +124,7 @@ impl Checkpointer {
                         })
                         .unwrap();
                     let duration = nanos(start.elapsed());
-                    let wal_bytes = std::fs::metadata(path.with_file_name("ledger.sqlite-wal"))
+                    let wal_bytes = std::fs::metadata(path.with_file_name("ledger-v4.sqlite-wal"))
                         .unwrap()
                         .len();
                     json!({"requestedAfterOrdinal": ordinal, "elapsedNs": duration, "busy": busy,
@@ -163,8 +163,9 @@ impl Checkpointer {
 fn page(db: &Connection, before: i64) {
     let rows = db
         .prepare_cached(
-            "SELECT view_id, ordinal, kind, at, client_message_id, payload_json
-        FROM transcript_rows WHERE view_id = ? AND ordinal < ? ORDER BY ordinal DESC LIMIT ?",
+            "SELECT ?1, id & 4294967295, kind, at, client_message_id, payload_json
+        FROM transcript_rows WHERE id > (1 << 32) AND id < ((1 << 32) | ?2)
+        ORDER BY id DESC LIMIT ?3",
         )
         .unwrap()
         .query_map(params![VIEW, before, PAGE_ROWS], read_stored_row)
@@ -266,7 +267,7 @@ fn round(
             })
         })
         .collect();
-    let wal = path.with_file_name("ledger.sqlite-wal");
+    let wal = path.with_file_name("ledger-v4.sqlite-wal");
     let wal_bytes_before_close = std::fs::metadata(&wal).unwrap().len();
     let close_ns = finish_writer(entry);
     assert!(!wal.exists(), "last close retained the WAL");
@@ -274,9 +275,11 @@ fn round(
     assert_eq!(settings, reopen_settings);
     let latest: i64 = reopened
         .db
-        .query_row("SELECT max(ordinal) FROM transcript_rows", [], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT max(id & 4294967295) FROM transcript_rows",
+            [],
+            |row| row.get(0),
+        )
         .unwrap();
     assert_eq!(latest, WARMUP + count);
     finish_writer(reopened);

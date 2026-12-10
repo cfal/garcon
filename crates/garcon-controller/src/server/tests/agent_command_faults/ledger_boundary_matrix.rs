@@ -413,11 +413,11 @@ async fn tlv5_l11_03_a_corrupt_replay_does_not_block_a_peer_provider_or_its_sock
                         .parent()
                         .unwrap()
                         .join(DAMAGED)
-                        .join("ledger.sqlite"),
+                        .join("ledger-v4.sqlite"),
                 )
                 .unwrap();
                 db.execute_batch(
-                    "UPDATE transcript_rows SET payload_json = 'invalid' WHERE ordinal = 1",
+                    "UPDATE transcript_rows SET payload_json = 'invalid' WHERE (id & 4294967295) = 1",
                 )
                 .unwrap();
                 db.close().unwrap();

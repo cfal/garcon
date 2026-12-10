@@ -245,7 +245,7 @@ async fn refused_close(name: &str) {
             let file = workspace
                 .join("transcript-ledgers")
                 .join(CHAT)
-                .join("ledger.sqlite");
+                .join("ledger-v4.sqlite");
             let held = ledger_descriptors(child.id().unwrap(), &file);
             let refused = matches!(
                 acquire_workspace_lease(&workspace, without_retries()).await,
@@ -306,7 +306,7 @@ impl Ledger {
         let file = workspace
             .join("transcript-ledgers")
             .join(CHAT)
-            .join("ledger.sqlite");
+            .join("ledger-v4.sqlite");
         assert!(
             ledger_descriptors(std::process::id(), &file) > 0,
             "the seeded writer is open"

@@ -36,6 +36,15 @@ pub(crate) fn submission_ordinal(
     )
 }
 
+pub const CURRENT_VIEW_HEAD_SQL: &str = "SELECT views.view_id, views.content_start_ordinal, max(
+       COALESCE((SELECT tail.id & 4294967295 FROM transcript_rows AS tail
+         WHERE tail.id BETWEEN (views.view_seq << 32) + 1 AND ((views.view_seq << 32) | 4294967295)
+         ORDER BY tail.id DESC LIMIT 1), 0),
+       COALESCE((SELECT blocks.end_ordinal FROM transcript_blocks AS blocks
+         WHERE blocks.id BETWEEN (views.view_seq << 32) + 1 AND ((views.view_seq << 32) | 4294967295)
+         ORDER BY blocks.id DESC LIMIT 1), 0))
+     FROM transcript_views AS views WHERE views.status = 'current'";
+
 pub const TICKET_OUTCOME_LOOKUP_SQL: &str = "SELECT ordinal FROM transcript_ticket_outcomes
      WHERE view_seq = ? AND request_view_id = ? AND request_ordinal = ?
      ORDER BY ordinal ASC LIMIT 1";

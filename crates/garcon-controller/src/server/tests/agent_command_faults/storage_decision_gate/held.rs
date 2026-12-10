@@ -220,7 +220,7 @@ fn verify_socket_row(
 ) -> Arrival {
     let client_message_id = reader
         .query_row(
-            "SELECT client_message_id FROM transcript_rows WHERE view_id = ? AND ordinal = ?",
+            "SELECT client_message_id FROM ledger_rows WHERE view_id = ? AND ordinal = ?",
             (view, i64::try_from(ordinal).unwrap()),
             |row| row.get(0),
         )
@@ -280,8 +280,8 @@ fn real_readback_rejects_a_wrong_durable_row_beneath_matching_http_and_socket_re
     let writer = Connection::open(&path).unwrap();
     writer
         .execute_batch(
-            "CREATE TABLE transcript_rows(view_id TEXT, ordinal INTEGER, client_message_id TEXT);
-        INSERT INTO transcript_rows VALUES ('view', 2, 'wrong-row')",
+            "CREATE TABLE ledger_rows(view_id TEXT, ordinal INTEGER, client_message_id TEXT);
+        INSERT INTO ledger_rows VALUES ('view', 2, 'wrong-row')",
         )
         .unwrap();
     let reader = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();

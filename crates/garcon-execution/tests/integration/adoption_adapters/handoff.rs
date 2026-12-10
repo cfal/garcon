@@ -815,7 +815,7 @@ async fn closes_checkpoints_decides_and_rolls_ownership_forward_in_order() {
             let producer = f.ledger.open_producer(CHAT, "test").unwrap();
             let old_sink = producer.sink();
             let events = Rc::new(RefCell::new(Vec::new()));
-            let database = root.path().join("ledger").join(CHAT).join("ledger.sqlite");
+            let database = root.path().join("ledger").join(CHAT).join("ledger-v4.sqlite");
             let immutable = format!("{}?immutable=1", url::Url::from_file_path(database).unwrap());
             let durable_rows = move || {
                 rusqlite::Connection::open_with_flags(
@@ -937,7 +937,11 @@ async fn tlv5_handoff_01_a_blocked_checkpoint_cannot_reach_the_decision_and_retr
             let f = Fixture::new(root.path(), "compacted").await;
             let first_checkpoint = f.store.checkpoint_for_test(CHAT).await.unwrap();
             let producer = f.ledger.open_producer(CHAT, "test").unwrap();
-            let database = root.path().join("ledger").join(CHAT).join("ledger.sqlite");
+            let database = root
+                .path()
+                .join("ledger")
+                .join(CHAT)
+                .join("ledger-v4.sqlite");
             let reader = rusqlite::Connection::open(&database).unwrap();
             reader.execute_batch("BEGIN").unwrap();
             let read_count = || {
@@ -1061,7 +1065,7 @@ async fn does_not_persist_an_ownership_decision_when_the_ledger_is_write_fenced(
             let root = tempfile::tempdir().unwrap();
             let f = Fixture::new(root.path(), "fail").await;
             let producer = f.ledger.open_producer(CHAT, "test").unwrap();
-            let db = rusqlite::Connection::open(root.path().join("ledger").join(CHAT).join("ledger.sqlite")).unwrap();
+            let db = rusqlite::Connection::open(root.path().join("ledger").join(CHAT).join("ledger-v4.sqlite")).unwrap();
             db.execute_batch("CREATE TRIGGER fail_append BEFORE INSERT ON transcript_rows BEGIN SELECT RAISE(FAIL, 'fixture write failed'); END;").unwrap();
             let rows = [LedgerRowDraft {
                 at: AT.into(),

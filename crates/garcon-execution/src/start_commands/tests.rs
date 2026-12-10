@@ -114,7 +114,7 @@ async fn scheduled_title_and_registration_are_durable_before_dispatch_and_compen
             assert!(!persisted.has_chat(&id));
             assert!(written.chat_name(&id).is_none());
             assert!(written.snapshot().normal_chat_ids.is_empty());
-            assert!(!root.path().join(id.as_ref()).join("ledger.sqlite").exists());
+            assert!(!root.path().join(id.as_ref()).join("ledger-v4.sqlite").exists());
             let fresh = preparation.transcript_store.with_pin_for_test(&id, |pinned| pinned.initialize_current_view(
                 &id,
                 garcon_ledger::store::InitializeViewInput {
@@ -175,7 +175,7 @@ async fn snapshot_start_promotes_the_seed_and_compensates_cancelled_registration
                 compensated: Cell::new(false),
             };
             let signal = CancellationToken::new();
-            let database = ledger_root.join(id.as_str()).join("ledger.sqlite");
+            let database = ledger_root.join(id.as_str()).join("ledger-v4.sqlite");
             let entered = Cell::new(false);
             let active = || {
                 assert!(database.is_file());

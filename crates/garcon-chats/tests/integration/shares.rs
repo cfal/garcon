@@ -75,7 +75,7 @@ async fn write_rows(root: &Path, count: usize) {
 
 async fn stored_rows(root: &Path) -> Vec<StoredLedgerRow> {
     let store = ledger(root);
-    let store_pin = store.pin_chat_for_test(CHAT).await.unwrap();
+    let store_pin = store.pin_existing_for_test(CHAT).await.unwrap();
     let head = store.high_watermark(CHAT).unwrap();
     let rows = store
         .with_stored_rows_through(CHAT, &head, |rows| ready(Ok(rows)), None)

@@ -240,7 +240,7 @@ async fn tlv5_fork_05_removes_the_seeded_child_when_activation_fails() {
                 if let RegistryEvent::ChatAdded(id) = event
                     && id.as_str() == TARGET
                 {
-                    assert!(target_directory.join("ledger.sqlite").is_file());
+                    assert!(target_directory.join("ledger-v4.sqlite").is_file());
                     assert_eq!(fixture_watermark(&store, TARGET).unwrap().ordinal, 1);
                     announced.set(true);
                 }

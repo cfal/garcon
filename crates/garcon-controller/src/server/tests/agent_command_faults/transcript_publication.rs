@@ -135,7 +135,8 @@ async fn mounted_replay_reports_a_missing_page_instead_of_subscribing_without_pr
 
                 let db = rusqlite::Connection::open(&f.db).unwrap();
                 assert_eq!(db.execute(
-                    "DELETE FROM transcript_rows WHERE view_id = ? AND ordinal = 2",
+                    "DELETE FROM transcript_rows
+                     WHERE id = (SELECT (view_seq << 32) | 2 FROM transcript_views WHERE view_id = ?)",
                     [f.view.as_str()],
                 ).unwrap(), 1);
                 drop(db);
@@ -303,8 +304,9 @@ async fn drains_registered_cli_row_on_both_sockets_before_closing_the_ledger() {
                 let db = rusqlite::Connection::open_with_flags(
                     &f.db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
                 ).unwrap();
+                garcon_ledger::ledger_inspection::attach_tail_rows(&db).unwrap();
                 let row: (String, i64, String, String) = db.query_row(
-                    "SELECT view_id, ordinal, client_message_id, payload_json FROM transcript_rows",
+                    "SELECT view_id, ordinal, client_message_id, payload_json FROM ledger_rows",
                     [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 ).unwrap();
                 assert_eq!(row.0, f.view.as_str());

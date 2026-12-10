@@ -170,7 +170,13 @@ async fn check_interleaving(uncertain: bool, kind: AdmissionKind) {
         on_selection_committed: Rc::new(|_, _| {}),
         clock: Rc::new(ManualClock::new(date_parse(AT).unwrap())),
     });
-    let db = Connection::open(root.path().join("ledger").join(CHAT).join("ledger.sqlite")).unwrap();
+    let db = Connection::open(
+        root.path()
+            .join("ledger")
+            .join(CHAT)
+            .join("ledger-v4.sqlite"),
+    )
+    .unwrap();
     if !uncertain {
         db.execute_batch(
             "CREATE TRIGGER refuse_selection_notice BEFORE INSERT ON transcript_rows

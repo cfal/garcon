@@ -14,7 +14,7 @@ use crate::{
     directories::LedgerFormat,
     errors::LedgerError,
     failure_fences::{ReadFence, StagedWriteError},
-    fault_points,
+    ledger_v4::queries::CURRENT_VIEW_HEAD_SQL,
     sqlite_operations::{LedgerResult, non_negative_integer, run_query},
 };
 
@@ -137,18 +137,9 @@ fn checkpoint_and_read_head(entry: &ConnectionEntry) -> rusqlite::Result<Checkpo
     if entry.format == LedgerFormat::V4 {
         let head = entry
             .db
-            .query_row(
-                "SELECT v.view_id, max(
-                   COALESCE((SELECT r.id & 4294967295 FROM transcript_rows r
-                     WHERE r.id BETWEEN (v.view_seq << 32) + 1 AND ((v.view_seq << 32) | 4294967295)
-                     ORDER BY r.id DESC LIMIT 1), 0),
-                   COALESCE((SELECT b.end_ordinal FROM transcript_blocks b
-                     WHERE b.id BETWEEN (v.view_seq << 32) + 1 AND ((v.view_seq << 32) | 4294967295)
-                     ORDER BY b.id DESC LIMIT 1), 0))
-                 FROM transcript_views v WHERE v.status = 'current'",
-                [],
-                |row| Ok((row.get(0)?, non_negative_integer(row.get(1)?, 1)?)),
-            )
+            .query_row(CURRENT_VIEW_HEAD_SQL, [], |row| {
+                Ok((row.get(0)?, non_negative_integer(row.get(2)?, 2)?))
+            })
             .optional()?;
         return Ok((frames, head));
     }

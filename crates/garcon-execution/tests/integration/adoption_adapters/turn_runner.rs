@@ -1721,9 +1721,13 @@ async fn trace(scenario: &str) -> Value {
     if scenario.starts_with("routing-publication-") {
         let peers = other_peers.as_ref().unwrap();
         let lease = registry.runtime_sessions().producer(CHAT).unwrap();
-        let db =
-            rusqlite::Connection::open(root.path().join("ledger").join(CHAT).join("ledger.sqlite"))
-                .unwrap();
+        let db = rusqlite::Connection::open(
+            root.path()
+                .join("ledger")
+                .join(CHAT)
+                .join("ledger-v4.sqlite"),
+        )
+        .unwrap();
         db.execute_batch(
             "CREATE TRIGGER reject_publication BEFORE INSERT ON transcript_rows
             BEGIN SELECT RAISE(FAIL, 'synthetic publication failure'); END",
