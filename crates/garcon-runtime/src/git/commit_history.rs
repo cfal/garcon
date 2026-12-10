@@ -56,6 +56,13 @@ fn parse_parents(value: &str) -> Vec<String> {
         .collect()
 }
 
+fn iso_strict_date(date: &str) -> String {
+    match date.strip_suffix("+00:00") {
+        Some(local) => format!("{local}Z"),
+        None => date.to_owned(),
+    }
+}
+
 fn parse_commit_list(output: &str) -> Vec<GitHistoryCommitListItem> {
     output
         .split('\x1e')
@@ -70,10 +77,10 @@ fn parse_commit_list(output: &str) -> Vec<GitHistoryCommitListItem> {
             let parents = parse_parents(next());
             let author = next().into();
             let author_email = next().into();
-            let author_date = next().into();
+            let author_date = iso_strict_date(next());
             let committer = next().into();
             let committer_email = next().into();
-            let committer_date = next().into();
+            let committer_date = iso_strict_date(next());
             let refs = parse_decorations(next());
             Some(GitHistoryCommitListItem {
                 hash: hash.into(),
@@ -99,10 +106,10 @@ fn parse_commit_details(output: &str) -> GitCommitDetails {
     let parents = parse_parents(next());
     let author = next().into();
     let author_email = next().into();
-    let author_date = next().into();
+    let author_date = iso_strict_date(next());
     let committer = next().into();
     let committer_email = next().into();
-    let committer_date = next().into();
+    let committer_date = iso_strict_date(next());
     let refs = parse_decorations(next());
     GitCommitDetails {
         hash: hash.into(),
@@ -460,3 +467,6 @@ pub async fn get_commit_snapshot(
         },
     )))
 }
+
+#[cfg(test)]
+mod tests;
