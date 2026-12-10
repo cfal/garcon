@@ -4,14 +4,12 @@ use std::net::SocketAddr;
 use std::rc::Rc;
 
 use bytes::Bytes;
-use garcon_base::domain_error::DomainError;
 use garcon_base::event_loop_stalls::ActivityTracker;
 use garcon_base::http_body::{MalformedJsonError, fetch_header_value};
 use garcon_base::http_error::json_error;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_base::panic_containment::contain_future;
 use garcon_contract::base_path::strip_base_path;
-use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::server_runtime::CLI_SERVER_INSTANCE_HEADER;
 use http::header::{
     CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION,
@@ -27,8 +25,8 @@ use super::http_route_types::{
     AuthenticateHttpRequest, FileRouteResult, HttpRouteContext, LoggedRouteFailure, Route,
     RouteBody, RouteMetadata, RouteResponse, RouteResult, ServerPrincipal, WorkspaceWriteFence,
 };
-use super::json_route::InvalidRequestBody;
 use super::listener::{HttpRequest, HttpResponse};
+use super::route_error::RouteError;
 use super::route_table::RouteTable;
 use super::ws::{BrowserSockets, ExecutorSockets, UpgradeTarget, upgrade_target};
 
@@ -333,20 +331,9 @@ pub(crate) async fn invoke_raw_route(
     context: HttpRouteContext,
 ) -> FileRouteResult {
     match (route.handler)(request, url, context).await {
-        Err(error)
-            if error
-                .downcast_ref::<DomainError>()
-                .is_some_and(|error| error.code == ErrorCode::SERVER_SHUTTING_DOWN) =>
-        {
-            Ok(shutting_down().map(RouteBody::Buffered))
-        }
-        Err(error) => match error.downcast_ref::<MalformedJsonError>() {
-            Some(malformed) => Ok(malformed_json_response(*malformed).map(RouteBody::Buffered)),
-            None => match error.downcast::<InvalidRequestBody>() {
-                Ok(invalid) => Ok(invalid.response().map(RouteBody::Buffered)),
-                Err(error) => Err(error),
-            },
-        },
+        Err(error) => RouteError::from(error)
+            .into_response()
+            .map(|response| response.map(RouteBody::Buffered)),
         reply => reply,
     }
 }

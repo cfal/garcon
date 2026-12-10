@@ -51,6 +51,7 @@ use crate::{
     http_route_types::{Route, RouteResult},
     json_route::{json_response, read_json_body, unknown_error_response},
     listener::HttpRequest,
+    route_error::RouteError,
 };
 
 use super::{
@@ -59,7 +60,6 @@ use super::{
         apply_dir_prefix, commit_prompt, common_dir_prefix, git_name_prompt,
         normalize_commit_message, suggested_name,
     },
-    git_route_failure,
     request_fields::{GitInputError, validate_fields},
 };
 
@@ -196,7 +196,7 @@ fn name_route(
                 &signal,
             )
             .await
-            .or_else(|error| git_route_failure(error.as_ref()))
+            .or_else(|error| RouteError::git(error).into_response())
         }
     })
 }
@@ -222,7 +222,7 @@ fn commit_route(
             };
             generate_commit(&settings, discovery, execution.as_ref(), &body, &signal)
                 .await
-                .or_else(|error| git_route_failure(error.as_ref()))
+                .or_else(|error| RouteError::git(error).into_response())
         }
     })
 }

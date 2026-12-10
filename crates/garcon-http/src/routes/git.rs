@@ -26,9 +26,9 @@ use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
     json_route::json_response,
+    route_error::RouteError,
 };
 
-use super::git_http_error::git_route_failure;
 pub use generation::{GitGenerationRoutes, create_git_generation_routes};
 use request_fields::{GitInputError, number_in_range, read_input};
 
@@ -115,7 +115,7 @@ fn create_git_routes_with(
                 match match_request(method, &input.fields) {
                     Ok(call) => dispatch(&input.executor_id, &signal, call)
                         .await
-                        .or_else(|error| git_route_failure(error.as_ref())),
+                        .or_else(|error| RouteError::git(error).into_response()),
                     Err(error) => error.response(),
                 }
             }

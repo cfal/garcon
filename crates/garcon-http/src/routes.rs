@@ -31,7 +31,6 @@ pub mod folders;
 pub mod generation_model_test;
 pub mod gh;
 pub mod git;
-mod git_http_error;
 pub mod models;
 pub mod preambles;
 mod project_path_resolver;
