@@ -1,11 +1,13 @@
 use garcon_cli::{
-    connection_options::CliConnectionOptions,
+    args::{
+        connection_options::CliConnectionOptions,
+        schedule::{ScheduleCliCommand, ScheduleOperation},
+        schedule_definition::parse_schedule_definition,
+    },
+    client::GarconClientError,
+    commands::schedule::{ScheduleCommandClient, run_schedule_command},
     errors::CliExitCode,
-    garcon_client::GarconClientError,
     output::CliOutput,
-    schedule_args::{ScheduleCliCommand, ScheduleOperation},
-    schedule_commands::{ScheduleCommandClient, run_schedule_command},
-    schedule_definition::parse_schedule_definition,
 };
 use garcon_contract::{
     cli_runtime_paths::RuntimeSelection,

@@ -1,8 +1,8 @@
 use std::{path::Path, process::ExitCode, time::Duration};
 
-use garcon_cli::{
+use garcon_cli::client::{
+    GarconClient, GarconClientError,
     discovery::{RuntimeDiscoveryOptions, discover_runtime},
-    garcon_client::{GarconClient, GarconClientError},
 };
 use garcon_contract::{
     chat_tags_contracts::SetChatTagsRequest, cli_runtime_paths::RuntimeSelection,

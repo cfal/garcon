@@ -1,12 +1,11 @@
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_cli::{
-    args::{CliInput, Command, ParsedCommand, parse_cli_args},
-    chat_metadata::ChatMetadataCommand,
-    chat_permission::PermissionDecision,
-    consultation::ConsultationOptions,
+    args::{CliInput, Command, ParsedCommand, parse_cli_args, parse_options::ParseOptionError},
+    commands::{
+        chat_metadata::ChatMetadataCommand, chat_permission::PermissionDecision,
+        consultation::ConsultationOptions, transcript_search::TranscriptSearchAction,
+    },
     errors::CliError,
-    parse_options::ParseOptionError,
-    transcript_search::TranscriptSearchAction,
 };
 use garcon_contract::{
     chat_id::{InvalidChatIdError, InvalidChatIdValue},

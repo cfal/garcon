@@ -1,9 +1,9 @@
 use std::{cell::Cell, rc::Rc};
 
 use garcon_base::event_loop_stalls::ActivityTracker;
-use garcon_cli::{
+use garcon_cli::client::{
+    GarconClient,
     discovery::{RuntimeDiscoveryOptions, discover_runtime},
-    garcon_client::GarconClient,
 };
 use garcon_contract::cli_runtime_paths::RuntimeSelection;
 use garcon_link::{message_session::SessionError, rpc_lane::RpcLane, rpc_protocol::method};

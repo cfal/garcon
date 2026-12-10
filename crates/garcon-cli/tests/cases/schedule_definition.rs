@@ -1,5 +1,5 @@
 use garcon_cases::{CaseError, replay, text};
-use garcon_cli::schedule_definition::parse_schedule_definition;
+use garcon_cli::args::schedule_definition::parse_schedule_definition;
 use garcon_js::json;
 
 #[test]

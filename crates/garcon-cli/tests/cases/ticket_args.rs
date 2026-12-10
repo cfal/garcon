@@ -1,10 +1,12 @@
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_cli::{
-    connection_options::CliConnectionOptions,
+    args::{
+        connection_options::CliConnectionOptions,
+        parse_options::{OptionSpec, OptionType, parse_options},
+        ticket::{parse_ticket_cli_command, ticket_parse_options},
+    },
+    commands::ticket::apply_ticket_stdin,
     errors::CliError,
-    parse_options::{OptionSpec, OptionType, parse_options},
-    ticket_args::{parse_ticket_cli_command, ticket_parse_options},
-    ticket_commands::apply_ticket_stdin,
 };
 use garcon_contract::{
     cli_runtime_paths::RuntimeSelection, ticket_validation::TicketValidationError,

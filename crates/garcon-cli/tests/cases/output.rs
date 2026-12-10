@@ -1,7 +1,7 @@
 use garcon_cases::{CaseError, replay, text, unknown};
-use garcon_cli::{
-    output::{AsyncDelivery, CliOutput, ConfirmedStopOutcome},
-    terminal_output::{terminal_body, terminal_line},
+use garcon_cli::output::{
+    AsyncDelivery, CliOutput, ConfirmedStopOutcome,
+    terminal::{terminal_body, terminal_line},
     text_table::format_text_table,
 };
 use serde_json::json;

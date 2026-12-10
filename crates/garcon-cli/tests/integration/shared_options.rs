@@ -1,9 +1,9 @@
-use garcon_cli::{
+use garcon_cli::args::{
     connection_options::CliConnectionOptions,
-    executor_args::{EXECUTOR_STRING_OPTIONS, ExecutorOperation, parse_executor_cli_command},
+    executor::{EXECUTOR_STRING_OPTIONS, ExecutorOperation, parse_executor_cli_command},
     parse_options::{OptionSpec, OptionType, parse_options},
     shared_options::SHARED_PARSE_OPTIONS,
-    ticket_args::{TicketOperation, parse_ticket_cli_command, ticket_parse_options},
+    ticket::{TicketOperation, parse_ticket_cli_command, ticket_parse_options},
 };
 use garcon_contract::cli_runtime_paths::RuntimeSelection;
 use serde_json::json;

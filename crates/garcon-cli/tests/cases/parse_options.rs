@@ -1,5 +1,5 @@
 use garcon_cases::{CaseError, replay, unknown};
-use garcon_cli::{
+use garcon_cli::args::{
     parse_options::{OptionSpec, OptionType, parse_options},
     shared_options::SHARED_PARSE_OPTIONS,
 };

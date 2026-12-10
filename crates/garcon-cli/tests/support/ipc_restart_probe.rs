@@ -3,9 +3,9 @@ use std::{
     path::Path,
 };
 
-use garcon_cli::{
+use garcon_cli::client::{
+    GarconClient, GarconClientError,
     discovery::{RuntimeDiscoveryOptions, discover_runtime},
-    garcon_client::{GarconClient, GarconClientError},
 };
 use garcon_contract::{
     cli_runtime_paths::RuntimeSelection,

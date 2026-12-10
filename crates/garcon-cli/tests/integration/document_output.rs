@@ -1,8 +1,8 @@
 use garcon_cli::{
-    atomic_document_output::{
+    errors::{CliErrorPhase, CliExitCode},
+    output::atomic_document::{
         DocumentOutput, publish_atomic_document, refuse_existing_document_output,
     },
-    errors::{CliErrorPhase, CliExitCode},
 };
 use tokio::fs;
 use tokio_util::sync::CancellationToken;
