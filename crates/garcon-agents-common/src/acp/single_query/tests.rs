@@ -145,3 +145,27 @@ async fn rejects_a_preaborted_query_without_spawning_a_process() {
     assert_eq!(error_metadata(error.as_ref()).name, "AbortError");
     assert_eq!(error.to_string(), "The operation was aborted.");
 }
+
+#[tokio::test]
+async fn refuses_a_session_reply_that_is_null_as_a_provider_failure() {
+    LocalSet::new()
+        .run_until(async {
+            let bun = which(OsStr::new("bun")).expect("the pinned Bun is on PATH");
+            let dir = tempfile::tempdir().unwrap();
+            let mut options = options(&bun, "null-session", &dir.path().join("requests.jsonl"));
+            options.configure = None;
+            let error = timeout(LIMIT, run_acp_single_query(options))
+                .await
+                .expect("Rust query must finish")
+                .unwrap_err();
+            let provider = error
+                .downcast_ref::<AgentIntegrationError>()
+                .expect("a null session reply is a provider failure");
+            assert_eq!(provider.code.as_str(), "PROVIDER_FAILURE");
+            assert_eq!(
+                provider.message,
+                "ACP session response did not include a string sessionId"
+            );
+        })
+        .await;
+}

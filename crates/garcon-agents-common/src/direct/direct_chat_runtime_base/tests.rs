@@ -6,6 +6,7 @@ use garcon_interface::{execution::AgentExecutionAdmission, producer::AgentRunFai
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::LocalSet;
 
+use garcon_base::errors::NamedError;
 use garcon_base::panic_containment::test_fault;
 
 use super::*;
@@ -806,4 +807,25 @@ async fn retains_an_input_when_admission_closes_after_its_durable_append() {
         next_events(&mut events).await;
         assert_eq!(observed.transcripts.borrow()[1], ["user: first message", "assistant: OK", "user: admitted then stopped", "user: following message"]);
     }).await;
+}
+
+#[test]
+fn refuses_a_message_limit_below_two_with_a_native_error() {
+    let fixture = Fixture::new();
+    let Err(error) = DirectChatRuntimeBase::new(
+        DirectChatRuntimeBaseConfig {
+            runtime_label: "Synthetic direct".into(),
+            default_model: "model".into(),
+            sessions: fixture.store.clone(),
+            max_messages_per_session: Some(1),
+        },
+        Protocol(Rc::default()),
+    ) else {
+        panic!("a message limit of one was accepted");
+    };
+    assert_eq!(
+        error.to_string(),
+        "Direct runtime message limit must be at least two"
+    );
+    assert_eq!(error_metadata(error.as_ref()).name, "Error");
 }

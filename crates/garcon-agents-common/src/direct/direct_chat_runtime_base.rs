@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::task::Poll;
 
 use async_trait::async_trait;
-use garcon_base::errors::{NamedError, error_metadata};
+use garcon_base::errors::error_metadata;
 use garcon_base::log::create_logger;
 use garcon_base::panic_containment::{contain_future, defer, test_fault};
 use garcon_contract::agent_execution::AgentAttachment;
@@ -147,12 +147,7 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
             .max_messages_per_session
             .unwrap_or(DEFAULT_MAX_MESSAGES_PER_SESSION);
         if !(2..=9_007_199_254_740_991_u64).contains(&(max_messages as u64)) {
-            return Err(NamedError {
-                name: "TypeError".into(),
-                message: "Direct runtime message limit must be at least two".into(),
-                code: None,
-            }
-            .into());
+            return Err("Direct runtime message limit must be at least two".into());
         }
         Ok(Self(Rc::new(Runtime {
             config,

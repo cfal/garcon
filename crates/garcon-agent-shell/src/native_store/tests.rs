@@ -561,3 +561,16 @@ mod store_tests {
         log.close().await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn refuses_an_invalid_session_id_with_a_native_error() {
+    let root = tempfile::tempdir().unwrap();
+    let host = conformance_host("shell", root.path()).unwrap();
+    let store = ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
+    let error = store.reference("not a session").unwrap_err();
+    assert_eq!(error.to_string(), "Invalid shell session ID");
+    assert_eq!(
+        garcon_base::errors::error_metadata(error.as_ref()).name,
+        "Error"
+    );
+}
