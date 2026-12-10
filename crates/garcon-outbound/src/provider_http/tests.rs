@@ -134,9 +134,11 @@ async fn follows_a_redirect_within_the_same_origin() {
 async fn routes_through_the_environment_proxy_unless_the_host_is_bypassed() {
     let (proxy, proxy_origin) = listen().await;
     let (provider, origin) = listen().await;
+    let (bypassed, bypassed_origin) = listen().await;
+    let bypassed_address = bypassed.local_addr().unwrap().to_string();
     let client = provider_client(ProviderProxy::from_lookup(move |key| match key {
         "HTTP_PROXY" => Some(proxy_origin.clone()),
-        "NO_PROXY" => Some("localhost".into()),
+        "NO_PROXY" => Some(bypassed_address.clone()),
         _ => None,
     }));
     let server = tokio::spawn(async move {
@@ -156,9 +158,9 @@ async fn routes_through_the_environment_proxy_unless_the_host_is_bypassed() {
         format!("GET {origin}/v1/models HTTP/1.1")
     );
 
-    let port = provider.local_addr().unwrap().port();
+    drop(provider);
     let server = tokio::spawn(async move {
-        let (mut socket, line) = accept_request(&provider).await;
+        let (mut socket, line) = accept_request(&bypassed).await;
         respond(
             &mut socket,
             "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\n",
@@ -167,7 +169,7 @@ async fn routes_through_the_environment_proxy_unless_the_host_is_bypassed() {
         .await;
         line
     });
-    let response = get(&client, &format!("http://localhost:{port}/v1/models"))
+    let response = get(&client, &format!("{bypassed_origin}/v1/models"))
         .await
         .unwrap();
     assert_eq!(text_body(response).await.unwrap(), "direct");
