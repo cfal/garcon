@@ -1,8 +1,3 @@
-//! Parsed Rust syntax for the architecture tests. A check names the code it
-//! audits by structure, such as a function, a call, or a struct field, and
-//! compares it with a parsed pattern, so formatting, comments, test modules,
-//! and the order of items cannot change its result.
-
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -13,8 +8,6 @@ use syn::visit::Visit;
 use super::crates_root;
 use super::panic_sites::{expr_attrs, item_attrs, test_code};
 
-/// Where a node starts in its file, as line and column, so nodes compare in
-/// source order.
 pub(super) type Position = (usize, usize);
 
 fn start(span: proc_macro2::Span) -> Position {
@@ -26,10 +19,8 @@ fn parse<T: syn::parse::Parse>(pattern: &str) -> T {
     syn::parse_str(pattern).unwrap_or_else(|error| panic!("pattern {pattern:?}: {error}"))
 }
 
-/// The expressions in each macro body, keyed by where the macro starts.
 type MacroBodies = BTreeMap<Position, Vec<syn::Expr>>;
 
-/// A parsed source file.
 pub(super) struct Source {
     path: String,
     file: syn::File,
@@ -37,7 +28,6 @@ pub(super) struct Source {
 }
 
 impl Source {
-    /// The file at a path below the crates directory.
     pub(super) fn at(path: &str) -> Self {
         Self::read(&crates_root().join(path))
     }
@@ -59,21 +49,18 @@ impl Source {
         }
     }
 
-    /// Everything outside code compiled only for tests.
     pub(super) fn production(&self) -> Scope<'_> {
         let mut scope = Scope::new(true, &self.macro_bodies);
         scope.visit_file(&self.file);
         scope
     }
 
-    /// The whole file, tests included.
     pub(super) fn whole(&self) -> Scope<'_> {
         let mut scope = Scope::new(false, &self.macro_bodies);
         scope.visit_file(&self.file);
         scope
     }
 
-    /// The body of the one production function or method with this name.
     pub(super) fn function(&self, name: &str) -> Scope<'_> {
         #[derive(Default)]
         struct Functions<'a> {
@@ -116,7 +103,6 @@ impl Source {
         scope
     }
 
-    /// The initializer of the first production `let` binding with this name.
     pub(super) fn binding(&self, name: &str) -> Scope<'_> {
         let production = self.production();
         let init = production
@@ -132,7 +118,6 @@ impl Source {
         scope
     }
 
-    /// Whether a production item implements a trait with this name.
     pub(super) fn implements(&self, name: &str) -> bool {
         self.production()
             .impls
@@ -140,8 +125,6 @@ impl Source {
             .any(|trait_name| trait_name == name)
     }
 
-    /// The named fields of the one production struct with this name, which
-    /// may sit in a nested module.
     pub(super) fn struct_fields(&self, name: &str) -> Vec<String> {
         #[derive(Default)]
         struct Structs<'a> {
@@ -179,13 +162,11 @@ impl Source {
             .collect()
     }
 
-    /// Whether the file declares a module with this name.
     pub(super) fn declares_module(&self, name: &str) -> bool {
         self.whole().modules.iter().any(|module| module == name)
     }
 }
 
-/// The expressions, bindings, macros, and identifiers in part of a file.
 pub(super) struct Scope<'a> {
     production: bool,
     macro_bodies: &'a MacroBodies,
@@ -217,7 +198,6 @@ impl<'a> Scope<'a> {
         self.production && test_code(attrs)
     }
 
-    /// Where each expression equal to the pattern starts.
     pub(super) fn positions(&self, pattern: &str) -> Vec<Position> {
         let pattern: syn::Expr = parse(pattern);
         self.exprs
@@ -227,12 +207,10 @@ impl<'a> Scope<'a> {
             .collect()
     }
 
-    /// Whether an expression in the scope equals the pattern.
     pub(super) fn contains(&self, pattern: &str) -> bool {
         !self.positions(pattern).is_empty()
     }
 
-    /// Where the first expression equal to the pattern starts.
     pub(super) fn position(&self, pattern: &str) -> Position {
         *self
             .positions(pattern)
@@ -240,7 +218,6 @@ impl<'a> Scope<'a> {
             .unwrap_or_else(|| panic!("no expression {pattern}"))
     }
 
-    /// Whether a `let` statement in the scope equals the pattern.
     pub(super) fn contains_binding(&self, pattern: &str) -> bool {
         let syn::Stmt::Local(pattern) = parse::<syn::Stmt>(pattern) else {
             panic!("{pattern:?} is not a let statement");
@@ -248,8 +225,6 @@ impl<'a> Scope<'a> {
         self.locals.iter().any(|(_, local)| **local == pattern)
     }
 
-    /// Where each call of this method name starts, optionally only on a
-    /// receiver whose last field or variable has the given name.
     pub(super) fn method_calls(&self, receiver: Option<&str>, method: &str) -> Vec<Position> {
         self.exprs
             .iter()
@@ -267,9 +242,6 @@ impl<'a> Scope<'a> {
             .collect()
     }
 
-    /// Where each call of a function path ending in this name starts:
-    /// `name(...)`, or, when `qualified`, only `owner::name(...)` and
-    /// `<Owner>::name(...)`.
     pub(super) fn function_calls(&self, name: &str, qualified: bool) -> Vec<Position> {
         self.exprs
             .iter()
@@ -281,9 +253,6 @@ impl<'a> Scope<'a> {
             .collect()
     }
 
-    /// Where each call of a function whose path is `path`, or ends with it,
-    /// starts: `fs::write` matches `std::fs::write(...)`, and `T::new` matches
-    /// `module::T::new(...)` and `<T>::new(...)`.
     pub(super) fn calls_to(&self, path: &str) -> Vec<Position> {
         let suffix = format!("::{path}");
         self.exprs
@@ -295,8 +264,6 @@ impl<'a> Scope<'a> {
             .collect()
     }
 
-    /// Whether the scope calls `function` with a first argument built by the
-    /// path `argument`: a struct literal, a call, or the path itself.
     pub(super) fn calls_with_first_argument(&self, function: &str, argument: &str) -> bool {
         let (function, argument) = (parse(function), parse(argument));
         self.exprs
@@ -304,7 +271,6 @@ impl<'a> Scope<'a> {
             .any(|(_, expr)| call_with_first_argument(expr, &function, &argument))
     }
 
-    /// Where each `.await` is.
     pub(super) fn awaits(&self) -> Vec<Position> {
         self.exprs
             .iter()
@@ -315,8 +281,6 @@ impl<'a> Scope<'a> {
             .collect()
     }
 
-    /// Where the invocation of this macro whose first token is the string
-    /// literal `first` starts.
     pub(super) fn macro_position(&self, name: &str, first: &str) -> Position {
         self.macros
             .iter()
@@ -332,7 +296,6 @@ impl<'a> Scope<'a> {
             .unwrap_or_else(|| panic!("no {name}!({first:?}, ...)"))
     }
 
-    /// The expressions given for struct fields with this name.
     pub(super) fn field_values(&self, name: &str) -> Vec<&'a syn::Expr> {
         self.field_values
             .iter()
@@ -341,7 +304,6 @@ impl<'a> Scope<'a> {
             .collect()
     }
 
-    /// The struct literals with this path.
     pub(super) fn struct_literals(&self, path: &str) -> Vec<&'a syn::ExprStruct> {
         let path: syn::Path = parse(path);
         self.exprs
@@ -353,29 +315,21 @@ impl<'a> Scope<'a> {
             .collect()
     }
 
-    /// Whether an expression equal to the pattern occurs anywhere inside `expr`,
-    /// one of the scope's expressions.
     pub(super) fn contains_within(&self, expr: &'a syn::Expr, pattern: &str) -> bool {
         let mut scope = Scope::new(self.production, self.macro_bodies);
         scope.visit_expr(expr);
         scope.contains(pattern)
     }
 
-    /// Whether the scope names this identifier anywhere, macro bodies included.
     pub(super) fn mentions(&self, ident: &str) -> bool {
         self.idents.iter().any(|name| name == ident)
     }
 
-    /// Whether an identifier in the scope contains `part`, such as
-    /// `with_prior_context` for `prior_context`.
     pub(super) fn mentions_part(&self, part: &str) -> bool {
         self.idents.iter().any(|name| name.contains(part))
     }
 }
 
-/// The segments of the function path a call names, with a qualified self type
-/// first, so that `<T>::new(...)` and `<T as Trait>::new(...)` read as
-/// `T::new`, and whether the path names an owner.
 fn called_path(expr: &syn::Expr) -> Option<(Vec<String>, bool)> {
     let syn::Expr::Call(call) = expr else {
         return None;
@@ -410,8 +364,6 @@ fn called_path(expr: &syn::Expr) -> Option<(Vec<String>, bool)> {
     ))
 }
 
-/// The last field or variable an expression reads, such as `coordinator` in
-/// `self.runtime.coordinator`.
 fn last_name(expr: &syn::Expr) -> Option<String> {
     match expr {
         syn::Expr::Field(field) => match &field.member {
@@ -425,8 +377,6 @@ fn last_name(expr: &syn::Expr) -> Option<String> {
     }
 }
 
-/// Whether an expression is a call of `function` whose first argument is built
-/// by the path `argument`: a struct literal, a call, or the path itself.
 pub(super) fn is_call_with_first_argument(
     expr: &syn::Expr,
     function: &str,
@@ -450,11 +400,6 @@ fn call_with_first_argument(expr: &syn::Expr, function: &syn::Expr, argument: &s
         }
 }
 
-/// The expressions a macro body holds, read leniently so that formatting
-/// arguments, `select!` branches, and `macro_rules!` templates are audited like
-/// other code: a token that starts no expression, such as a separator or a
-/// `select!` pattern, is skipped, and a group that is no expression, such as a
-/// `json!` object or a template with metavariables, is read the same way.
 fn macro_body(tokens: proc_macro2::TokenStream) -> Vec<syn::Expr> {
     fn read(input: syn::parse::ParseStream<'_>) -> syn::Result<Vec<syn::Expr>> {
         let mut exprs = Vec::new();
@@ -472,8 +417,6 @@ fn macro_body(tokens: proc_macro2::TokenStream) -> Vec<syn::Expr> {
     syn::parse::Parser::parse2(read, tokens).unwrap_or_default()
 }
 
-/// Reads the expressions in every macro body of a file, nested macros
-/// included.
 #[derive(Default)]
 struct MacroBodyReader(MacroBodies);
 

@@ -23,7 +23,6 @@ fn chat_id(id: &str) -> ChatId {
     parse_chat_id(&json!(id)).unwrap()
 }
 
-/// Receipt polling without waiting.
 struct Immediate;
 
 #[async_trait::async_trait(?Send)]
@@ -41,7 +40,6 @@ impl ReceiptPollerDependencies for Immediate {
     }
 }
 
-/// Deterministic identities for one fork attempt sequence.
 struct Identities {
     chat_ids: RefCell<VecDeque<ChatId>>,
     next_id: Cell<u32>,

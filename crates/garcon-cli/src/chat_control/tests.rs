@@ -16,7 +16,6 @@ use crate::{
 
 use super::*;
 
-/// Generates `id-1`, `id-2`, and so on.
 #[derive(Default)]
 struct Ids(Cell<u32>);
 

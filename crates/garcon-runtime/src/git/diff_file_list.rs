@@ -19,7 +19,6 @@ pub struct ParsedDiffFile {
     pub is_binary: Option<bool>,
 }
 
-/// Reads a numstat count as `parseInt` does; a negative count is zero.
 fn stat_count(value: &str) -> JsSafeU64 {
     parse_int(value, 10).map_or(JsSafeU64::ZERO, JsSafeU64::saturating_from_f64)
 }

@@ -26,8 +26,6 @@ use crate::logging::{log_contained, log_fields};
 const DEFAULT_RETIREMENT_DELAY_MS: f64 = 30_000.0;
 const DEFAULT_RETIREMENT_CHECK_INTERVAL_MS: f64 = 5_000.0;
 
-/// The runtime state the idle lifecycle reads and the transitions it asks of
-/// the runtime that owns it.
 pub trait OpenCodeIdleLifecycleHost {
     fn sessions(&self) -> Vec<(String, OpenCodeSession)>;
     fn purge_session(&self, id: String);
@@ -43,8 +41,6 @@ pub trait OpenCodeIdleLifecycleHost {
 
 pub struct OpenCodeIdleLifecycleOptions {
     pub logger: Rc<dyn AgentLogger>,
-    /// Held weakly because the host owns the lifecycle; a dropped host has
-    /// nothing left to purge or retire.
     pub host: Weak<dyn OpenCodeIdleLifecycleHost>,
     pub endpoint: Rc<OpenCodeEndpointCoordinator>,
     pub clock: Rc<dyn Clock>,
@@ -262,7 +258,6 @@ mod tests {
         fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
     }
 
-    /// An instance with no sessions whose only other owner is a pending decision.
     #[derive(Default)]
     struct Host {
         decision_pending: Cell<bool>,

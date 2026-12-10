@@ -1,10 +1,3 @@
-//! The runtime as host of the components it owns. Each component holds the
-//! runtime weakly through its host trait.
-//!
-//! Where a host method shares its name with an inherent method, the call names
-//! `OpenCodeRuntime` explicitly: inherent methods take precedence there, so it
-//! cannot resolve back to the trait method.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;

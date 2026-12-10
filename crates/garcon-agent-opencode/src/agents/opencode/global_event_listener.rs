@@ -46,11 +46,8 @@ pub struct ConfirmEventDeliveryInput {
     pub wait_for_event: WaitForEvent,
 }
 
-/// The runtime that owns the listener: it supplies the client, receives the
-/// stream's events, and decides what a failed stream means for its instance.
 #[async_trait(?Send)]
 pub trait OpenCodeGlobalEventListenerHost {
-    /// Returns the current instance's client, starting the instance if needed.
     async fn client(self: Rc<Self>) -> ExecutorResult<Rc<dyn OpenCodeClient>>;
     fn is_shutting_down(&self) -> bool;
     fn is_temporarily_unavailable(&self) -> bool;
@@ -59,16 +56,11 @@ pub trait OpenCodeGlobalEventListenerHost {
     fn mark_temporarily_unavailable(&self, reason: String, generation: Option<u64>) -> bool;
     fn fail_running_turns(&self, failure: SharedError);
     fn close_unavailable_instance_if_idle(&self) -> bool;
-    /// Starts confirming delivery before it returns, so a waiter it registers
-    /// sees the next event the stream reads.
     fn confirm_event_delivery(
         self: Rc<Self>,
         input: ConfirmEventDeliveryInput,
     ) -> LocalBoxFuture<'static, ExecutorResult<()>>;
     fn handle_event(&self, client: Rc<dyn OpenCodeClient>, event: SseEvent) -> ExecutorResult<()>;
-    /// Retires the instance whose reader cannot continue, failing its running turns;
-    /// the next demand starts a replacement. The retirement is queued before
-    /// this returns.
     fn retire_instance(
         self: Rc<Self>,
         failure: SharedError,

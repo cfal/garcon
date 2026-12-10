@@ -62,8 +62,6 @@ impl AgentLogger for Logger {
     fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
 }
 
-/// An installed runtime at generation 17 whose cooldown is the recorded
-/// unavailability reports.
 #[derive(Default)]
 struct Host {
     cooldown: RefCell<Vec<(String, u64)>>,
@@ -91,7 +89,6 @@ struct Fixture {
     discovery: Rc<OpenCodeModelDiscovery>,
     client: Rc<CatalogClient>,
     clock: Rc<ManualClock>,
-    /// The discovery holds its host weakly, so a test keeps this binding alive.
     host: Rc<Host>,
 }
 

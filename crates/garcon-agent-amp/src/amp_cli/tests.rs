@@ -110,7 +110,6 @@ async fn a_retired_turn_releases_its_waiter_while_its_unconfirmed_exit_still_fen
     LocalSet::new().run_until(timeout(Duration::from_secs(10), async {
         let root = tempfile::tempdir().unwrap();
         let runtime = make_runtime(root.path());
-        // The child ignores SIGTERM, and its exit stays unobserved until the test reports it.
         let mut child = Command::new("bun")
             .args(["-e", "process.on('SIGTERM', () => console.log('term')); console.log('ready'); setInterval(() => {}, 1000)"])
             .stdout(Stdio::piped())

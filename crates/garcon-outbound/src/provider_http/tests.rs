@@ -13,7 +13,6 @@ async fn listen() -> (TcpListener, String) {
     (listener, origin)
 }
 
-/// Reads one bodyless request head and returns its request line.
 async fn request_line(socket: &mut TcpStream) -> String {
     let mut reader = BufReader::new(socket);
     let mut line = String::new();
@@ -195,7 +194,6 @@ async fn cancellation_aborts_a_pending_request_and_closes_its_connection() {
     });
 
     let client = direct_client();
-    // Only the signal, not until_done's own deadline, can end the request within LIMIT.
     let url = format!("{origin}/hold");
     let pending = until_done(&signal, Duration::from_secs(600), get(&client, &url));
     let error = tokio::time::timeout(LIMIT, pending)

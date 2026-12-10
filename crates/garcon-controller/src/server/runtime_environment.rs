@@ -4,9 +4,6 @@ use crate::config::{ServerConfig, initialize_server_config, is_help_requested};
 
 pub struct ControllerStartup(pub(super) Result<Option<ServerConfig>, String>);
 
-/// Installs the process panic hook, prepares the controller startup and sets the
-/// CLI discovery context inherited by children.
-///
 /// # Safety
 /// Call once from main, before starting a runtime or any other threads.
 pub unsafe fn install() -> ControllerStartup {

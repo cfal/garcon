@@ -13,7 +13,6 @@ use crate::{
 
 use super::*;
 
-/// A transcript that answers page requests as the controller pages its view.
 struct Transcript {
     view: &'static str,
     entries: Vec<(u64, Value)>,
@@ -30,7 +29,6 @@ impl Transcript {
         }
     }
 
-    /// `count` assistant messages at ordinals one through `count`.
     fn assistant(count: u64) -> Self {
         Self::new(
             (1..=count)
@@ -87,7 +85,6 @@ impl Transcript {
     }
 }
 
-/// Ordinals 1 to 8: a conversation interleaved with reasoning and a provider error.
 fn mixed() -> Transcript {
     Transcript::new(vec![
         (1, message("user-message", "u1")),

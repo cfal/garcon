@@ -63,7 +63,6 @@ pub fn require_completed_turn_receipt(
     }
 }
 
-/// Prints a completed turn's final response, if it has one.
 pub fn write_terminal_result(
     receipt: &AgentTurnReceipt,
     output: &mut CliOutput<impl Write, impl Write>,

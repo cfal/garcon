@@ -131,15 +131,10 @@ fn routes_transcript_events_through_concrete_operation_publishers() {
     assert!(adapters > 0);
 }
 
-/// Production code a native runtime must contain.
 enum Shape {
-    /// An expression equal to this one.
     Expr(&'static str),
-    /// A `let` statement equal to this one.
     Binding(&'static str),
-    /// A call of the first function whose first argument the second path builds.
     CallWith(&'static str, &'static str),
-    /// A call of a function with this name.
     Call(&'static str),
 }
 

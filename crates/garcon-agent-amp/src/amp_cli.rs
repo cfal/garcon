@@ -1139,7 +1139,6 @@ impl AmpCliRuntime {
                 let (runtime, session) = (self.clone(), session.clone());
                 self.0.session_tasks.spawn_local(async move {
                     let _ = termination.await;
-                    // A retired turn releases its waiter even if its exit stays fenced.
                     runtime.complete_turn(&session, &turn);
                 });
             }

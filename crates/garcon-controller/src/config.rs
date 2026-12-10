@@ -539,9 +539,6 @@ impl ConfigEnvironment<'_> {
 mod tests {
     use super::*;
 
-    /// Whether a row of the help's `Options:` block, at its two-space
-    /// indentation, declares `option`. Descriptions, wrapped lines, and the
-    /// other sections declare nothing.
     fn declares(help: &str, option: &str) -> bool {
         help.lines()
             .skip_while(|line| *line != "Options:")

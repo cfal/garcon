@@ -166,15 +166,10 @@ fn home_unavailable() -> &'static str {
     }
 }
 
-/// Where a worker flag is accepted.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FlagScope {
-    /// Worker startup only.
     Startup,
-    /// Worker startup and `connection-url`.
     Shared,
-    /// The managed Local mode, which `prepare` routes before `parse_flags`;
-    /// deliberately absent from HELP.
     Internal,
 }
 
@@ -193,7 +188,6 @@ const fn worker_flag(name: &'static str, takes_value: bool, scope: FlagScope) ->
     }
 }
 
-/// Every flag the worker parses. HELP documents each one that is not internal.
 const WORKER_FLAGS: [WorkerFlag; 10] = [
     worker_flag("config-dir", true, FlagScope::Shared),
     worker_flag("advertise-url", true, FlagScope::Shared),
@@ -546,9 +540,6 @@ fn prepare(arguments: Vec<String>, mut environment: Environment) -> ExecutorResu
 
 pub struct WorkerStartup(Result<WorkerCommand, String>);
 
-/// Installs the process panic hook, prepares the worker command and sets the
-/// discovery context inherited directly by providers.
-///
 /// # Safety
 /// Call once from main, before starting a runtime or any other threads.
 pub unsafe fn install_runtime_environment(arguments: Vec<String>) -> WorkerStartup {
@@ -688,8 +679,6 @@ mod tests {
         }
     }
 
-    /// Whether `help` names `option` anywhere as a whole word rather than
-    /// inside a longer one.
     fn mentions(help: &str, option: &str) -> bool {
         let word = |character: char| character.is_ascii_alphanumeric() || character == '-';
         help.match_indices(option).any(|(start, _)| {
@@ -697,7 +686,6 @@ mod tests {
         })
     }
 
-    /// The lines after `title` up to the next blank line.
     fn block<'a>(help: &'a str, title: &'a str) -> impl Iterator<Item = &'a str> {
         help.lines()
             .skip_while(move |line| *line != title)
@@ -705,12 +693,10 @@ mod tests {
             .take_while(|line| !line.is_empty())
     }
 
-    /// The synopsis of each `Usage:` line, without its description.
     fn usage_synopses(help: &str) -> impl Iterator<Item = &str> {
         block(help, "Usage:").map(|line| line.trim_start().split("  ").next().unwrap_or_default())
     }
 
-    /// The long flags in `text`, such as `--no-tls` in `[--no-tls]`.
     fn long_flags(text: &str) -> impl Iterator<Item = &str> {
         text.split(|character: char| !character.is_ascii_alphanumeric() && character != '-')
             .filter(|token| {
@@ -720,8 +706,6 @@ mod tests {
             })
     }
 
-    /// The flags `help` declares: those in a `Usage:` synopsis and the flag
-    /// column of each `Options:` row. Descriptions and prose declare nothing.
     fn declared_flags(help: &str) -> Vec<&str> {
         let option_rows = block(help, "Options:").filter_map(|line| {
             let row = line.strip_prefix("  ")?;
