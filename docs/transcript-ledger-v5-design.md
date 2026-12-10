@@ -1270,10 +1270,18 @@ CREATE TRIGGER transcript_view_storage_cleanup AFTER DELETE ON transcript_views 
   diagnostics ever need origin provenance, its only valid
   non-load-bearing form is `{sourceChatId, sourceViewId, ordinal}` — it
   may never become a lookup dependency or second identity.
-- `next_ordinal` is not persisted. The serialized append path seeds an
-  in-memory next ordinal from two primary-key seeks at open (the tail's last
-  row and the last block) and advances it; a durable counter would be a
-  second source of truth and is added only if measurement ever justifies it.
+- `next_ordinal` is not persisted. A cold open seeds the serialized append
+  path's in-memory next ordinal from the validated layout: off the loop, it
+  scans every block extent of the current view, peeks at the final block's
+  frame and checks where the tail starts, then the append path advances the
+  ordinal in memory. The loop stays responsive throughout, and cold-open
+  latency grows linearly with the number of blocks (about 3 ms and 6 MiB read
+  for 3,125 blocks). A durable counter would be a second source of truth and
+  is added only if measurement ever justifies it.
+- Creating a staging view refuses, in the transaction that creates it, a view
+  sequence whose packed row or block range is already occupied, and the last
+  staging batch requires the validated head to end exactly where its batches
+  did, so a seed or replacement never publishes rows it was not given.
 - Work proportional to a whole view never runs as one synchronous pass.
   Staging and seeding insert at most 500 rows or 2 MiB per transaction,
   whole-view reads page by at most 1,000 rows or 4 MiB, and deletion
