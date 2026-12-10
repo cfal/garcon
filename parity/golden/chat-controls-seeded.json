@@ -474,11 +474,7 @@
           "kind": "json",
           "value": {
             "agentSessionId": "{{uuid1}}",
-            "carryOver": {
-              "archivedMessageCount": 0,
-              "revision": "carry-v1:0",
-              "segments": []
-            },
+            "carryOver": null,
             "chatId": "1000000000000001",
             "createdAt": "{{timestamp}}",
             "firstMessage": "Synthetic prompt for native session lookup",

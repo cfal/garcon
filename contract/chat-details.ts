@@ -32,5 +32,5 @@ export interface ChatDetailsResponse {
   readonly lastActivityAt: string | null;
   readonly agentSessionId: string | null;
   readonly transcriptSource: ChatTranscriptSourceDto | null;
-  readonly carryOver: ChatCarryOverDetailsDto;
+  readonly carryOver: ChatCarryOverDetailsDto | null;
 }

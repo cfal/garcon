@@ -16,7 +16,6 @@ GET /api/v1/auth/user | Reads and validates the current principal.
 GET /api/v1/chat-boards | Loads board records.
 GET /api/v1/chat-canvases | Reads and parses stored canvases; corruption is returned, not quarantined.
 GET /api/v1/chats | Projects the chat list without repairing order.
-GET /api/v1/chats/details | Projects stored chat metadata.
 GET /api/v1/chats/preambles | Reads chat preamble selections.
 GET /api/v1/chats/queue | Reads the in-memory queue.
 GET /api/v1/chats/search/status | Reads index status.

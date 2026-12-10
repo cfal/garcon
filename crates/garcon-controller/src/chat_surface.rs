@@ -18,7 +18,9 @@ use std::{collections::HashSet, path::Path, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_base::subscription::Subscription;
-use garcon_base::{KeyedLock, event_loop_stalls::ActivityTracker, log::Logger};
+use garcon_base::{
+    KeyedLock, domain_error::DomainError, event_loop_stalls::ActivityTracker, log::Logger,
+};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     chat_list_projector::{ChatListProjector, ChatListProjectorDeps, ChatListSettings},
@@ -42,7 +44,7 @@ use garcon_chats::{
 };
 use garcon_contract::{
     chat_activity::ChatRunOutcome, chat_id::ChatId, chat_view::ResendCandidate,
-    executors::effective_executor_id,
+    error_codes::ErrorCode, executors::effective_executor_id,
 };
 use garcon_execution::{
     agent_registry::{AdoptionChatRegistry, AgentRegistry},
@@ -52,7 +54,10 @@ use garcon_http::{
     compose_routes::{RouteMap, compose_routes},
     http_route_types::Route,
     routes::{
-        chat_details::{ChatDetailsRoutes, DescribeTranscriptSource, create_chat_details_routes},
+        chat_details::{
+            ChatDetailsRoutes, DescribeTranscriptSource, TranscriptViewPresence,
+            create_chat_details_routes,
+        },
         chat_messages::{ChatMessagesRoutes, create_chat_messages_routes},
         chat_rows::create_chat_row_routes,
         chat_snapshot::{ChatSnapshotRoutes, create_chat_snapshot_routes},
@@ -71,6 +76,7 @@ use garcon_ledger::{
     contracts::{LedgerRowData, transcript_view_id},
     errors::LedgerError,
     service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
+    sqlite_operations::LedgerResult,
     store::{
         LedgerAdmissionError, TranscriptLedgerStore, TranscriptLedgerStoreOptions,
         TranscriptReadSignal, TranscriptWatermark,
@@ -441,6 +447,7 @@ impl ChatReadStartup {
                 registry: self.registry.clone(),
                 metadata: metadata.clone(),
                 sources: Rc::new(RegistrySources(self.ports.agents)),
+                views: Rc::new(LedgerViews(self.transcript.store.clone())),
             })),
             &create_chat_snapshot_routes(&Rc::new(ChatSnapshotRoutes {
                 summaries: projector.clone(),
@@ -567,6 +574,49 @@ impl DescribeTranscriptSource for RegistrySources {
     }
 }
 
+struct LedgerViews(Rc<TranscriptLedgerStore>);
+
+impl LedgerViews {
+    async fn current_view_exists(&self, chat_id: &str) -> LedgerResult<bool> {
+        let key = self.0.capture_chat_key(chat_id)?;
+        let Some(pin) = self.0.probe_existing_pinned(&key).await? else {
+            return Ok(false);
+        };
+        Ok(self.0.current_view_for_pin(&key, &pin)?.is_some())
+    }
+}
+
+#[async_trait(?Send)]
+impl TranscriptViewPresence for LedgerViews {
+    async fn has_current_view(&self, chat_id: &str) -> ExecutorResult<bool> {
+        self.current_view_exists(chat_id)
+            .await
+            .map_err(chat_details_ledger_error)
+    }
+}
+
+fn chat_details_ledger_error(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
+    match error.downcast_ref() {
+        Some(LedgerAdmissionError::UnknownChat | LedgerAdmissionError::Retired) => {
+            DomainError::new(
+                ErrorCode::SESSION_NOT_FOUND,
+                "Session not found",
+                404,
+                false,
+            )
+            .into()
+        }
+        Some(LedgerAdmissionError::Sealed) => DomainError::new(
+            ErrorCode::SERVER_SHUTTING_DOWN,
+            "Server is shutting down",
+            503,
+            true,
+        )
+        .into(),
+        _ => error,
+    }
+}
+
 struct RegistryRunningChats(Rc<AgentRegistry>);
 
 impl RunningChatSource for RegistryRunningChats {
@@ -660,6 +710,9 @@ fn read_resend_candidates(
 
 #[cfg(test)]
 mod resend_candidates_tests;
+
+#[cfg(test)]
+mod chat_details_tests;
 
 struct LedgerOutcomes(Rc<TranscriptLedgerService>);
 
