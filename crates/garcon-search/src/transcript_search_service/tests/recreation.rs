@@ -195,16 +195,14 @@ fn blocking_second_reader(epoch: u64) -> std::io::Result<ReaderWorker> {
 }
 
 fn file_identity(path: &Path) -> Option<u64> {
-    let metadata = std::fs::metadata(path).ok()?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        Some(metadata.ino())
+        std::fs::metadata(path).ok().map(|metadata| metadata.ino())
     }
     #[cfg(not(unix))]
     {
-        drop(metadata);
-        Some(0)
+        std::fs::metadata(path).is_ok().then_some(0)
     }
 }
 
