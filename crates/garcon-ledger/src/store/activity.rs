@@ -368,24 +368,23 @@ fn scan_run_outcome(
     if current.as_deref() != Some(view_id) {
         return Err(ReadOutcomeError::Replaced);
     }
-    if format == LedgerFormat::V4 {
-        let outcome = read_marked_run_outcome(db, view_id, before_ordinal)?;
-        #[cfg(feature = "test-support")]
-        between_pages(db);
-        test_fault::reach_blocking(fault_points::ACTIVITY_BETWEEN_PAGES, path);
-        if token.is_cancelled() {
-            return Err(ReadOutcomeError::Replaced);
-        }
-        return Ok(outcome);
-    }
     let mut before = before_ordinal;
+    let mut marked = None;
     loop {
         if token.is_cancelled() {
             return Err(ReadOutcomeError::Replaced);
         }
-        match read_outcome_page(db, view_id, before)? {
-            OutcomePage::Done(outcome) => return Ok(outcome),
-            OutcomePage::More(cursor) => before = cursor,
+        if let Some(outcome) = marked {
+            return Ok(outcome);
+        }
+        match format {
+            LedgerFormat::V4 => {
+                marked = Some(read_marked_run_outcome(db, view_id, before_ordinal)?);
+            }
+            LedgerFormat::Legacy => match read_outcome_page(db, view_id, before)? {
+                OutcomePage::Done(outcome) => return Ok(outcome),
+                OutcomePage::More(cursor) => before = cursor,
+            },
         }
         #[cfg(feature = "test-support")]
         between_pages(db);
