@@ -24,3 +24,4 @@ url.workspace = true
 
 [dev-dependencies]
 garcon-cases.workspace = true
+proptest.workspace = true
