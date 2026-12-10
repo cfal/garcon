@@ -260,6 +260,7 @@ impl TranscriptSearchService {
         let worker = self
             .indexer
             .worker()
+            .filter(|_| self.recreation_pending.get().is_none())
             .ok_or(SearchServiceError::Unavailable)?;
         let result = self.run_work(&worker, work, life).await;
         if let Err(error) = &result

@@ -1747,5 +1747,4 @@ async fn a_dropped_ingest_drain_releases_its_claims() {
         .await;
 }
 
-#[cfg(unix)]
 mod recreation;

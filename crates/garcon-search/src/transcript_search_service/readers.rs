@@ -153,6 +153,9 @@ impl TranscriptSearchService {
     }
 
     fn try_reader(self: &Rc<Self>) -> Option<ReaderLease> {
+        if self.recreation_pending.get().is_some() {
+            return None;
+        }
         self.readers
             .slots
             .iter()
@@ -242,7 +245,7 @@ impl TranscriptSearchService {
         self: &Rc<Self>,
         request: TranscriptSearchRequest<'_>,
     ) -> SearchResult<SearchIndexResult> {
-        if !self.running() {
+        if !self.running() || self.recreation_pending.get().is_some() {
             return Err(SearchServiceError::Unavailable);
         }
         if request

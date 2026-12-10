@@ -428,7 +428,8 @@ impl TranscriptSearchService {
         if let Some(phase) = self.phase_override.get() {
             return phase;
         }
-        if self.indexer.worker().is_none()
+        if self.recreation_pending.get().is_some()
+            || self.indexer.worker().is_none()
             || self
                 .readers
                 .slots

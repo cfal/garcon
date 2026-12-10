@@ -1,18 +1,12 @@
 use std::{future::Future, io::ErrorKind, pin::Pin, rc::Rc, time::Duration};
 
-use garcon_base::{
-    panic_containment::{contain_future, contain_sync},
-    private_file,
-};
+use garcon_base::panic_containment::{contain_future, contain_sync, defer};
 use garcon_contract::chat_search::TranscriptSearchPhase;
 use serde_json::json;
 use tokio::time::{Instant, sleep};
 use tokio_util::sync::CancellationToken;
 
-use crate::{
-    schema::{SEARCH_SCHEMA_INVALID, remove_search_database},
-    worker_protocol::IndexerEvent,
-};
+use crate::{schema::SEARCH_SCHEMA_INVALID, worker_protocol::IndexerEvent};
 
 use super::{
     CLOSE_TIMEOUT, REQUEST_TIMEOUT, SearchResult, SearchServiceError, TranscriptSearchService,
@@ -68,8 +62,26 @@ impl IndexRecreation {
 }
 
 impl TranscriptSearchService {
+    async fn admit_unless_sealed(
+        self: &Rc<Self>,
+        role: Role,
+        signal: &CancellationToken,
+    ) -> SearchResult<bool> {
+        tokio::select! { biased;
+            () = self.sealed.cancelled() => Err(SearchServiceError::Closed),
+            admitted = self.admit(role, signal) => admitted,
+        }
+    }
+
+    async fn settle_removals(&self) {
+        self.removals.close();
+        self.removals.wait().await;
+        self.removals.reopen();
+    }
+
     pub async fn enable(self: &Rc<Self>, signal: &CancellationToken) -> SearchResult<()> {
         let _lifecycle = self.lifecycle.lock().await;
+        self.settle_removals().await;
         if self.closed.get() {
             return Err(SearchServiceError::Closed);
         }
@@ -87,16 +99,17 @@ impl TranscriptSearchService {
             .set(Some(TranscriptSearchPhase::Opening));
         self.note_status();
         let opened = async {
-            let recreated = match self.admit(Role::Indexer, signal).await {
+            let recreated = match self.admit_unless_sealed(Role::Indexer, signal).await {
                 Err(error) if error.failure_code() == Some(SEARCH_SCHEMA_INVALID) => {
                     self.remove_index_files(IndexRecreation::SchemaInvalid)
                         .await?;
-                    self.admit(Role::Indexer, signal).await?
+                    self.admit_unless_sealed(Role::Indexer, signal).await?
                 }
                 admitted => admitted?,
             };
             for index in 0..self.readers.slots.len() {
-                self.admit(Role::Reader(index), signal).await?;
+                self.admit_unless_sealed(Role::Reader(index), signal)
+                    .await?;
             }
             Ok::<_, SearchServiceError>(recreated)
         }
@@ -141,7 +154,13 @@ impl TranscriptSearchService {
         self: &Rc<Self>,
         signal: &CancellationToken,
     ) -> SearchResult<()> {
+        if self.closed.get() {
+            return Err(SearchServiceError::Closed);
+        }
+        self.enabled.set(false);
+        self.lifecycle_token().cancel();
         let _lifecycle = self.lifecycle.lock().await;
+        self.settle_removals().await;
         if self.closed.get() {
             return Err(SearchServiceError::Closed);
         }
@@ -151,8 +170,17 @@ impl TranscriptSearchService {
         self.reject_ingest();
         self.reject_readers();
         self.stop_workers().await;
+        self.recreations.close();
+        self.recreations.wait().await;
+        self.recreations.reopen();
         cancelled(signal)?;
-        match tokio::fs::remove_dir_all(&self.search_directory).await {
+        let directory = self.search_directory.clone();
+        let removed = self
+            .removals
+            .spawn_blocking(move || std::fs::remove_dir_all(directory))
+            .await
+            .map_err(std::io::Error::other)?;
+        match removed {
             Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
             _ => {}
         }
@@ -162,16 +190,23 @@ impl TranscriptSearchService {
     }
 
     pub async fn close(self: &Rc<Self>) {
+        let closed = self.closed.replace(true);
+        self.enabled.set(false);
+        self.sealed.cancel();
+        self.lifecycle_token().cancel();
         let _lifecycle = self.lifecycle.lock().await;
-        if self.closed.replace(true) {
+        self.removals.close();
+        self.removals.wait().await;
+        if closed {
             return;
         }
-        self.enabled.set(false);
         self.lifecycle_token().cancel();
         self.reject_ingest();
         self.reject_readers();
         self.clear_status_timers();
         self.stop_workers().await;
+        self.recreations.close();
+        self.recreations.wait().await;
     }
 
     async fn admit(self: &Rc<Self>, role: Role, signal: &CancellationToken) -> SearchResult<bool> {
@@ -337,12 +372,24 @@ impl TranscriptSearchService {
     }
 
     pub(super) fn request_recreation(self: &Rc<Self>, reason: IndexRecreation) {
-        if !self.running() || self.recreation_pending.replace(true) {
+        if !self.running() || self.recreation_pending.get().is_some() {
             return;
         }
+        let id = self.recreation_count.get().wrapping_add(1);
+        self.recreation_count.set(id);
+        self.recreation_pending.set(Some(id));
+        self.note_status();
         let mut generation = self.lifecycle_token();
         let weak = Rc::downgrade(self);
-        tokio::task::spawn_local(async move {
+        self.recreations.spawn_local(async move {
+            let _pending = defer({
+                let weak = weak.clone();
+                move || {
+                    if let Some(service) = weak.upgrade() {
+                        service.finish_recreation(id);
+                    }
+                }
+            });
             for attempt in 0.. {
                 let Some(service) = weak.upgrade() else {
                     return;
@@ -363,12 +410,11 @@ impl TranscriptSearchService {
                     }
                 };
                 if let Some(life) = life {
-                    service.recreation_pending.set(false);
+                    service.finish_recreation(id);
                     service.resync(&life).await;
                     return;
                 }
                 if !service.running() || generation.is_cancelled() {
-                    service.recreation_pending.set(false);
                     return;
                 }
                 service.warn(
@@ -386,12 +432,23 @@ impl TranscriptSearchService {
         });
     }
 
+    fn finish_recreation(self: &Rc<Self>, id: u64) {
+        if self.recreation_pending.get() == Some(id) {
+            self.recreation_pending.set(None);
+            self.note_status();
+        }
+    }
+
     async fn recreate(
         self: &Rc<Self>,
         reason: IndexRecreation,
         generation: &mut CancellationToken,
     ) -> SearchResult<Option<CancellationToken>> {
-        let _lifecycle = self.lifecycle.lock().await;
+        let _lifecycle = tokio::select! { biased;
+            () = generation.cancelled() => return Ok(None),
+            lifecycle = self.lifecycle.lock() => lifecycle,
+        };
+        self.settle_removals().await;
         if !self.running() || generation.is_cancelled() {
             return Ok(None);
         }
@@ -399,13 +456,23 @@ impl TranscriptSearchService {
         self.lifetime.replace(life.clone()).cancel();
         *generation = life.clone();
         self.clear_counts_retry();
+        self.reject_ingest();
         self.reject_readers();
-        self.remove_index_files(reason).await?;
-        self.forget_index_counts();
-        self.note_status();
-        self.admit(Role::Indexer, &life).await?;
-        for index in 0..self.readers.slots.len() {
-            self.admit(Role::Reader(index), &life).await?;
+        let opened = async {
+            self.remove_index_files(reason).await?;
+            self.forget_index_counts();
+            self.note_status();
+            self.admit(Role::Indexer, &life).await?;
+            for index in 0..self.readers.slots.len() {
+                self.admit(Role::Reader(index), &life).await?;
+            }
+            Ok::<_, SearchServiceError>(())
+        }
+        .await;
+        if let Err(error) = opened {
+            self.stop_workers().await;
+            self.note_status();
+            return Err(error);
         }
         self.watch(Role::Indexer);
         for index in 0..self.readers.slots.len() {
@@ -418,7 +485,9 @@ impl TranscriptSearchService {
     async fn remove_index_files(&self, reason: IndexRecreation) -> SearchResult<()> {
         self.stop_workers().await;
         let path = self.db_path.clone();
-        tokio::task::spawn_blocking(move || remove_search_database(&path))
+        let removal = self.index_removal;
+        self.removals
+            .spawn_blocking(move || removal(&path))
             .await
             .map_err(std::io::Error::other)??;
         self.warn(

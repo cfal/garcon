@@ -1,9 +1,12 @@
-use std::os::unix::fs::MetadataExt;
-
 use crate::{
     reader::spawn_reader,
-    schema::{SEARCH_INDEX_CORRUPT, TRANSCRIPT_SEARCH_SCHEMA_VERSION, open_search_read_database},
+    schema::{
+        SEARCH_INDEX_CORRUPT, TRANSCRIPT_SEARCH_SCHEMA_VERSION, open_search_read_database,
+        remove_search_database,
+    },
 };
+
+const THIRD: &str = "0000000000000003";
 
 use super::*;
 
@@ -12,8 +15,54 @@ struct HeldClose {
     release: std::sync::mpsc::Receiver<()>,
 }
 
+struct GatedOpen {
+    opening: mpsc::UnboundedSender<()>,
+    release: std::sync::mpsc::Receiver<()>,
+}
+
 thread_local! {
     static HELD_CLOSE: RefCell<Option<HeldClose>> = const { RefCell::new(None) };
+    static BLOCKED_OPEN: RefCell<Option<mpsc::UnboundedSender<()>>> = const { RefCell::new(None) };
+    static GATED_OPEN: RefCell<Option<GatedOpen>> = const { RefCell::new(None) };
+}
+
+fn removal_marker(path: &Path, name: &str) -> PathBuf {
+    path.with_extension(name)
+}
+
+fn controlled_removal(path: &Path) -> std::io::Result<()> {
+    std::fs::write(removal_marker(path, "removal-started"), b"")?;
+    while removal_marker(path, "removal-blocked").exists() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    if removal_marker(path, "removal-refused").exists() {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    remove_search_database(path)
+}
+
+fn gated_failing_second_reader(epoch: u64) -> std::io::Result<ReaderWorker> {
+    if epoch != 2 {
+        return spawn_reader(epoch);
+    }
+    let gate = GATED_OPEN.take();
+    SearchWorker::spawn(
+        "gated-failing-second-reader",
+        epoch,
+        "SEARCH_TIMEOUT",
+        move |mut rx, _| {
+            while let Some(command) = rx.blocking_recv() {
+                if let Some(gate) = &gate {
+                    let _ = gate.opening.send(());
+                    let _ = gate.release.recv();
+                }
+                let _ = command.reply.send.blocking_send((
+                    command.identity,
+                    Err(WorkerFailure::new("READER_INTERNAL", true).into()),
+                ));
+            }
+        },
+    )
 }
 
 fn held_close_reader(epoch: u64) -> std::io::Result<ReaderWorker> {
@@ -57,6 +106,63 @@ fn held_close_reader(epoch: u64) -> std::io::Result<ReaderWorker> {
     )
 }
 
+fn failing_second_reader(epoch: u64) -> std::io::Result<ReaderWorker> {
+    if epoch != 2 {
+        return spawn_reader(epoch);
+    }
+    SearchWorker::spawn(
+        "failing-second-reader",
+        epoch,
+        "SEARCH_TIMEOUT",
+        |mut rx, _| {
+            while let Some(command) = rx.blocking_recv() {
+                let _ = command.reply.send.blocking_send((
+                    command.identity,
+                    Err(WorkerFailure::new("READER_INTERNAL", true).into()),
+                ));
+            }
+        },
+    )
+}
+
+fn blocking_second_reader(epoch: u64) -> std::io::Result<ReaderWorker> {
+    if epoch != 2 {
+        return spawn_reader(epoch);
+    }
+    let opening = BLOCKED_OPEN.take();
+    SearchWorker::spawn(
+        "blocking-second-reader",
+        epoch,
+        "SEARCH_TIMEOUT",
+        move |mut rx, retired| {
+            if let Some(command) = rx.blocking_recv() {
+                if let Some(opening) = opening {
+                    let _ = opening.send(());
+                }
+                tokio::runtime::Builder::new_current_thread()
+                    .build()
+                    .unwrap()
+                    .block_on(retired.cancelled());
+                drop(command);
+            }
+        },
+    )
+}
+
+fn file_identity(path: &Path) -> Option<u64> {
+    let metadata = std::fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(metadata.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        drop(metadata);
+        Some(0)
+    }
+}
+
 fn marker_frames(body: &str) -> Vec<TranscriptSearchSyncFrame> {
     vec![TranscriptSearchSyncFrame {
         rows: vec![row(1, body)],
@@ -64,32 +170,90 @@ fn marker_frames(body: &str) -> Vec<TranscriptSearchSyncFrame> {
     }]
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Readers {
+    Production,
+    HeldClose,
+    FailingSecondOpen,
+    BlockingSecondOpen,
+    GatedFailingSecondOpen,
+}
+
 struct Recreation {
     _dir: tempfile::TempDir,
     service: Rc<TranscriptSearchService>,
+    logs: Rc<Logs>,
     signal: CancellationToken,
     resyncs: Rc<Cell<usize>>,
     before: PathBuf,
     old_readers: [ReaderWorker; 2],
-    inode: u64,
+    identity: Option<u64>,
     held: Option<(mpsc::UnboundedReceiver<()>, std::sync::mpsc::Sender<()>)>,
+    opening: Option<mpsc::UnboundedReceiver<()>>,
+    release_open: Option<std::sync::mpsc::Sender<()>>,
     indexer_epoch: u64,
 }
 
-async fn corrupt_index(rebuild: bool, hold_reader_close: bool) -> Recreation {
+fn corrupt_chunk_bodies(service: &TranscriptSearchService, chat_id: &str) {
+    rusqlite::Connection::open(&service.db_path)
+        .unwrap()
+        .execute(
+            "UPDATE search_chunks SET body_zstd = X'00' WHERE chat_id = ?",
+            [chat_id],
+        )
+        .unwrap();
+}
+
+async fn corrupt_index(rebuild: bool, readers: Readers) -> Recreation {
+    corrupt_index_removing_with(rebuild, readers, remove_search_database).await
+}
+
+async fn corrupt_index_removing_with(
+    rebuild: bool,
+    readers: Readers,
+    removal: fn(&Path) -> std::io::Result<()>,
+) -> Recreation {
     let dir = directory();
-    let mut service = service(dir.path(), Rc::new(Logs::default()));
-    let held = hold_reader_close.then(|| {
-        let (requested, closing) = mpsc::unbounded_channel();
-        let (release, released) = std::sync::mpsc::channel();
-        HELD_CLOSE.set(Some(HeldClose {
-            requested,
-            release: released,
-        }));
-        Rc::get_mut(&mut service).unwrap().readers.slots[0].worker =
-            reader_slot_with(held_close_reader);
-        (closing, release)
-    });
+    let logs = Rc::new(Logs::default());
+    let mut service = service(dir.path(), logs.clone());
+    Rc::get_mut(&mut service).unwrap().index_removal = removal;
+    let mut held = None;
+    let mut opening = None;
+    let mut release_open = None;
+    let slot = match readers {
+        Readers::Production => None,
+        Readers::HeldClose => {
+            let (requested, closing) = mpsc::unbounded_channel();
+            let (release, released) = std::sync::mpsc::channel();
+            HELD_CLOSE.set(Some(HeldClose {
+                requested,
+                release: released,
+            }));
+            held = Some((closing, release));
+            Some((0, reader_slot_with(held_close_reader)))
+        }
+        Readers::FailingSecondOpen => Some((1, reader_slot_with(failing_second_reader))),
+        Readers::BlockingSecondOpen => {
+            let (signal, receive) = mpsc::unbounded_channel();
+            BLOCKED_OPEN.set(Some(signal));
+            opening = Some(receive);
+            Some((0, reader_slot_with(blocking_second_reader)))
+        }
+        Readers::GatedFailingSecondOpen => {
+            let (signal, receive) = mpsc::unbounded_channel();
+            let (release, released) = std::sync::mpsc::channel();
+            GATED_OPEN.set(Some(GatedOpen {
+                opening: signal,
+                release: released,
+            }));
+            opening = Some(receive);
+            release_open = Some(release);
+            Some((1, reader_slot_with(gated_failing_second_reader)))
+        }
+    };
+    if let Some((index, slot)) = slot {
+        Rc::get_mut(&mut service).unwrap().readers.slots[index].worker = slot;
+    }
     let signal = CancellationToken::new();
     service.enable(&signal).await.unwrap();
     for chat in [CHAT, OTHER] {
@@ -122,35 +286,61 @@ async fn corrupt_index(rebuild: bool, hold_reader_close: bool) -> Recreation {
             == 0
     })
     .await;
+    drop(db);
     let before = dir.path().join("before.sqlite");
     std::fs::hard_link(&service.db_path, &before).unwrap();
-    db.execute(
-        "UPDATE search_chunks SET body_zstd = X'00' WHERE chat_id = ?",
-        [CHAT],
-    )
-    .unwrap();
-    drop(db);
+    corrupt_chunk_bodies(&service, CHAT);
     let old_readers = service
         .readers
         .slots
         .each_ref()
         .map(|slot| slot.worker.worker().unwrap());
-    let inode = std::fs::metadata(&service.db_path).unwrap().ino();
+    let identity = file_identity(&service.db_path);
     Recreation {
         _dir: dir,
         service,
+        logs,
         signal,
         resyncs,
         before,
         old_readers,
-        inode,
+        identity,
         held,
+        opening,
+        release_open,
         indexer_epoch: 0,
     }
 }
 
 impl Recreation {
-    async fn assert_recreated_once(&mut self) {
+    async fn become_ready(&self) {
+        let scope = self.service.begin_resync(2).unwrap();
+        scope.chat_settled().unwrap();
+        scope.chat_settled().unwrap();
+        scope.complete().unwrap();
+        eventually(|| self.service.status().phase == TranscriptSearchPhase::Ready).await;
+    }
+
+    fn recreation_failed(&self) -> bool {
+        self.logs
+            .0
+            .borrow()
+            .iter()
+            .any(|code| code == "SEARCH_INDEX_RECREATE_FAILED")
+    }
+
+    fn assert_nothing_runs(&self) {
+        assert!(self.service.indexer.current_worker().is_none());
+        assert!(
+            self.service
+                .readers
+                .slots
+                .iter()
+                .all(|slot| slot.worker.current_worker().is_none())
+        );
+    }
+
+    async fn assert_recreated_once(&mut self, reader_epoch: u64) {
         let service = &self.service;
         eventually(|| {
             self.resyncs.get() == 1
@@ -158,15 +348,14 @@ impl Recreation {
                 && service.readers.slots.iter().all(|slot| {
                     slot.worker
                         .worker()
-                        .is_some_and(|worker| worker.epoch() == 2)
+                        .is_some_and(|worker| worker.epoch() == reader_epoch)
                 })
         })
         .await;
-        assert_ne!(
-            std::fs::metadata(&service.db_path).unwrap().ino(),
-            self.inode
-        );
+        #[cfg(unix)]
+        assert_ne!(file_identity(&service.db_path), self.identity);
         assert!(self.old_readers.iter().all(|old| !old.available()));
+        assert_eq!(service.recreation_pending.get(), None);
         self.indexer_epoch = service.indexer.worker().unwrap().epoch();
         let db = rusqlite::Connection::open(&service.db_path).unwrap();
         assert_eq!(
@@ -195,10 +384,11 @@ impl Recreation {
             .unwrap();
         for _ in 0..10 {
             assert_eq!(
-                std::fs::metadata(&self.service.db_path).unwrap().ino(),
-                self.inode,
+                file_identity(&self.service.db_path),
+                self.identity,
                 "the index file is removed while a reader connection is open"
             );
+            assert_eq!(self.service.status().phase, TranscriptSearchPhase::Degraded);
             sleep(Duration::from_millis(10)).await;
         }
         release.send(()).unwrap();
@@ -234,8 +424,9 @@ impl Recreation {
             service.indexer.worker().unwrap().epoch(),
             self.indexer_epoch
         );
-        assert!(!service.recreation_pending.get());
+        assert_eq!(service.recreation_pending.get(), None);
         service.close().await;
+        assert!(service.recreations.is_empty());
     }
 }
 
@@ -243,10 +434,10 @@ impl Recreation {
 async fn a_corrupt_body_found_by_chat_deletion_recreates_the_index_once() {
     LocalSet::new()
         .run_until(async {
-            let mut index = corrupt_index(false, false).await;
+            let mut index = corrupt_index(false, Readers::Production).await;
             let error = index.service.delete_chat(CHAT.into()).await.unwrap_err();
             assert_eq!(error.to_string(), SEARCH_INDEX_CORRUPT);
-            index.assert_recreated_once().await;
+            index.assert_recreated_once(2).await;
             index.assert_previous_file_was_not_marked();
             assert_eq!(index.indexer_epoch, 2);
             assert!(index.service.chat_states().await.unwrap().is_empty());
@@ -260,7 +451,7 @@ async fn a_corrupt_body_found_by_chat_deletion_recreates_the_index_once() {
 async fn a_corrupt_body_found_by_view_replacement_cleanup_recreates_the_index_once() {
     LocalSet::new()
         .run_until(async {
-            let mut index = corrupt_index(false, false).await;
+            let mut index = corrupt_index(false, Readers::Production).await;
             let replacement = || {
                 let mut request = sync_request(CHAT, 1, marker_frames("Synthetic replacement."));
                 request.transcript_view_id = "synthetic-replacement-view".into();
@@ -268,7 +459,7 @@ async fn a_corrupt_body_found_by_view_replacement_cleanup_recreates_the_index_on
             };
             let error = index.service.sync_chat(replacement()).await.unwrap_err();
             assert_eq!(error.to_string(), SEARCH_INDEX_CORRUPT);
-            index.assert_recreated_once().await;
+            index.assert_recreated_once(2).await;
             index.assert_previous_file_was_not_marked();
             assert_eq!(index.indexer_epoch, 2);
             index.service.sync_chat(replacement()).await.unwrap();
@@ -289,7 +480,7 @@ async fn a_corrupt_body_found_by_view_replacement_cleanup_recreates_the_index_on
 async fn a_corrupt_body_found_by_queries_is_repaired_once_and_the_same_query_then_succeeds() {
     LocalSet::new()
         .run_until(async {
-            let mut index = corrupt_index(true, false).await;
+            let mut index = corrupt_index(true, Readers::Production).await;
             let error = index
                 .service
                 .search(search_request(CHAT, 1, &index.signal))
@@ -302,7 +493,7 @@ async fn a_corrupt_body_found_by_queries_is_repaired_once_and_the_same_query_the
                     .search(search_request(CHAT, 1, &index.signal))
                     .await;
             }
-            index.assert_recreated_once().await;
+            index.assert_recreated_once(2).await;
             index.assert_previous_file_was_not_marked();
             assert_eq!(index.indexer_epoch, 2);
             timeout(Duration::from_secs(10), async {
@@ -338,7 +529,8 @@ async fn recreation_removes_the_index_file_only_after_every_reader_connection_cl
     for invalid_schema in [false, true] {
         LocalSet::new()
             .run_until(async {
-                let mut index = corrupt_index(false, true).await;
+                let mut index = corrupt_index(false, Readers::HeldClose).await;
+                index.become_ready().await;
                 if invalid_schema {
                     rusqlite::Connection::open(&index.service.db_path)
                         .unwrap()
@@ -352,9 +544,258 @@ async fn recreation_removes_the_index_file_only_after_every_reader_connection_cl
                 index
                     .assert_index_file_outlives_the_held_reader_connection()
                     .await;
-                index.assert_recreated_once().await;
+                index.assert_recreated_once(2).await;
                 index.assert_serves_without_another_recreation().await;
             })
             .await;
     }
+}
+
+#[tokio::test]
+async fn a_failed_recreation_admission_stops_the_workers_it_admitted_before_retrying() {
+    LocalSet::new()
+        .run_until(async {
+            let mut index = corrupt_index(false, Readers::FailingSecondOpen).await;
+            let error = index.service.delete_chat(CHAT.into()).await.unwrap_err();
+            assert_eq!(error.to_string(), SEARCH_INDEX_CORRUPT);
+            eventually(|| index.recreation_failed()).await;
+            index.assert_nothing_runs();
+            assert_eq!(index.resyncs.get(), 0);
+            assert!(index.service.recreation_pending.get().is_some());
+            index.assert_recreated_once(3).await;
+            assert_eq!(index.indexer_epoch, 3);
+            index.assert_serves_without_another_recreation().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn closing_during_a_recreation_aborts_its_admissions_and_leaves_nothing_running() {
+    LocalSet::new()
+        .run_until(async {
+            let mut index = corrupt_index(false, Readers::BlockingSecondOpen).await;
+            let error = index.service.delete_chat(CHAT.into()).await.unwrap_err();
+            assert_eq!(error.to_string(), SEARCH_INDEX_CORRUPT);
+            let opening = index.opening.as_mut().unwrap();
+            timeout(Duration::from_secs(10), opening.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            timeout(Duration::from_secs(5), index.service.close())
+                .await
+                .unwrap();
+            index.assert_nothing_runs();
+            assert!(index.service.recreations.is_empty());
+            assert_eq!(index.service.recreation_pending.get(), None);
+            let search_directory = index.service.search_directory.clone();
+            let listing = || {
+                let mut files: Vec<_> = std::fs::read_dir(&search_directory)
+                    .unwrap()
+                    .map(|entry| {
+                        let entry = entry.unwrap();
+                        (entry.file_name(), entry.metadata().unwrap().len())
+                    })
+                    .collect();
+                files.sort();
+                files
+            };
+            let closed = listing();
+            sleep(Duration::from_millis(1_500)).await;
+            assert_eq!(listing(), closed);
+            index.assert_nothing_runs();
+            assert_eq!(index.resyncs.get(), 0);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn disabling_and_enabling_during_a_recreation_backoff_still_recreates_the_next_generation() {
+    LocalSet::new()
+        .run_until(async {
+            let index = corrupt_index(false, Readers::FailingSecondOpen).await;
+            let service = &index.service;
+            let error = service.delete_chat(CHAT.into()).await.unwrap_err();
+            assert_eq!(error.to_string(), SEARCH_INDEX_CORRUPT);
+            eventually(|| index.recreation_failed()).await;
+            assert!(service.recreation_pending.get().is_some());
+
+            service.disable_and_delete(&index.signal).await.unwrap();
+            assert!(service.recreations.is_empty());
+            assert_eq!(service.recreation_pending.get(), None);
+            assert!(!service.db_path.exists());
+
+            service.enable(&index.signal).await.unwrap();
+            service
+                .sync_chat(sync_request(CHAT, 1, marker_frames("Synthetic #731.")))
+                .await
+                .unwrap();
+            corrupt_chunk_bodies(service, CHAT);
+            let error = service.delete_chat(CHAT.into()).await.unwrap_err();
+            assert_eq!(error.to_string(), SEARCH_INDEX_CORRUPT);
+            eventually(|| {
+                index.resyncs.get() == 1
+                    && service.recreation_pending.get().is_none()
+                    && service.indexer.worker().is_some()
+                    && service
+                        .readers
+                        .slots
+                        .iter()
+                        .all(|slot| slot.worker.worker().is_some())
+            })
+            .await;
+            assert!(service.chat_states().await.unwrap().is_empty());
+
+            let recreated = service.indexer.worker().unwrap().epoch();
+            service.indexer.retire();
+            eventually(|| {
+                service
+                    .indexer
+                    .worker()
+                    .is_some_and(|worker| worker.epoch() > recreated)
+            })
+            .await;
+            service.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_partially_admitted_replacement_acknowledges_no_ingest_and_serves_no_query() {
+    LocalSet::new()
+        .run_until(async {
+            let mut index = corrupt_index(false, Readers::GatedFailingSecondOpen).await;
+            let error = index.service.delete_chat(CHAT.into()).await.unwrap_err();
+            assert_eq!(error.to_string(), SEARCH_INDEX_CORRUPT);
+            let opening = index.opening.as_mut().unwrap();
+            timeout(Duration::from_secs(10), opening.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(index.service.indexer.worker().is_some());
+            assert!(index.service.readers.slots[0].worker.worker().is_some());
+            let acknowledged = index
+                .service
+                .sync_chat(sync_request(THIRD, 1, marker_frames("Synthetic #731.")))
+                .await;
+            assert!(matches!(acknowledged, Err(SearchServiceError::Unavailable)));
+            let searched = index
+                .service
+                .search(search_request(OTHER, 1, &index.signal))
+                .await;
+            assert!(matches!(searched, Err(SearchServiceError::Unavailable)));
+            assert_eq!(
+                index.service.status().phase,
+                TranscriptSearchPhase::Degraded
+            );
+            index.release_open.take().unwrap().send(()).unwrap();
+            eventually(|| index.recreation_failed()).await;
+            index.assert_nothing_runs();
+            index.assert_recreated_once(3).await;
+            assert!(index.service.chat_states().await.unwrap().is_empty());
+            index.assert_serves_without_another_recreation().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_failed_file_removal_reports_degraded_through_its_retries() {
+    LocalSet::new()
+        .run_until(async {
+            let mut index =
+                corrupt_index_removing_with(false, Readers::Production, controlled_removal).await;
+            index.become_ready().await;
+            let refused = removal_marker(&index.service.db_path, "removal-refused");
+            std::fs::write(&refused, b"").unwrap();
+            let error = index.service.delete_chat(CHAT.into()).await.unwrap_err();
+            assert_eq!(error.to_string(), SEARCH_INDEX_CORRUPT);
+            eventually(|| index.recreation_failed()).await;
+            index.assert_nothing_runs();
+            for _ in 0..4 {
+                assert_eq!(
+                    index.service.status().phase,
+                    TranscriptSearchPhase::Degraded
+                );
+                assert!(matches!(
+                    index
+                        .service
+                        .search(search_request(OTHER, 1, &index.signal))
+                        .await,
+                    Err(SearchServiceError::Unavailable)
+                ));
+                sleep(Duration::from_millis(100)).await;
+            }
+            std::fs::remove_file(&refused).unwrap();
+            index.assert_recreated_once(2).await;
+            index.assert_serves_without_another_recreation().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn closing_during_a_recreation_backoff_drains_the_recreation() {
+    LocalSet::new()
+        .run_until(async {
+            let index = corrupt_index(false, Readers::FailingSecondOpen).await;
+            let error = index.service.delete_chat(CHAT.into()).await.unwrap_err();
+            assert_eq!(error.to_string(), SEARCH_INDEX_CORRUPT);
+            eventually(|| index.recreation_failed()).await;
+            assert!(!index.service.recreations.is_empty());
+            timeout(Duration::from_secs(5), index.service.close())
+                .await
+                .unwrap();
+            assert!(index.service.recreations.is_empty());
+            assert_eq!(index.service.recreation_pending.get(), None);
+            index.assert_nothing_runs();
+            assert_eq!(index.resyncs.get(), 0);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_dropped_enable_cannot_remove_index_files_after_close_returns() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let mut service = service(dir.path(), Rc::new(Logs::default()));
+            Rc::get_mut(&mut service).unwrap().index_removal = controlled_removal;
+            std::fs::create_dir_all(&service.search_directory).unwrap();
+            std::fs::write(&service.db_path, b"not a search index").unwrap();
+            let blocked = removal_marker(&service.db_path, "removal-blocked");
+            let started = removal_marker(&service.db_path, "removal-started");
+            std::fs::write(&blocked, b"").unwrap();
+            let signal = CancellationToken::new();
+            {
+                let mut enable = std::pin::pin!(service.enable(&signal));
+                timeout(Duration::from_secs(10), async {
+                    while !started.exists() {
+                        tokio::select! { biased;
+                            _ = &mut enable => panic!("enable settled before its removal started"),
+                            () = sleep(Duration::from_millis(5)) => {},
+                        }
+                    }
+                })
+                .await
+                .unwrap();
+            }
+            let closing = tokio::task::spawn_local({
+                let service = service.clone();
+                async move { service.close().await }
+            });
+            sleep(Duration::from_millis(200)).await;
+            assert!(
+                !closing.is_finished(),
+                "close returned while an index file removal is in flight"
+            );
+            std::fs::remove_file(&blocked).unwrap();
+            timeout(Duration::from_secs(10), closing)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(service.removals.is_empty());
+            assert!(service.indexer.current_worker().is_none());
+            std::fs::write(&service.db_path, b"replacement").unwrap();
+            sleep(Duration::from_millis(200)).await;
+            assert_eq!(std::fs::read(&service.db_path).unwrap(), b"replacement");
+        })
+        .await;
 }
