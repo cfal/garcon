@@ -395,6 +395,14 @@ to maintain a second implementation or to keep unobservable JS quirks.
   module, and uploads the `proptest-regressions` files of a failure; commit
   such a file in the crate together with the fix, so that every later run
   replays the counterexample first.
+- A collaborator injected through an Options struct with a production default
+  is the sanctioned replacement for a `cfg(test)` hook: tests set the field,
+  and the shipped binary uses the default. Such a field must have a production
+  meaning, a default the binary really uses, such as the system clock or the
+  standard shutdown timeout, and leaving it unset must not change behavior.
+  `TEST_SEAMS` in `workspace_structure` counts only code compiled differently
+  for tests (`cfg(test)`, `cfg(not(test))` and the `test-support` feature), so
+  moving a hook into such a field lowers the count without removing the hook.
 
 ## Build
 

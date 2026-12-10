@@ -33,7 +33,10 @@ use std::{
 };
 
 use futures::FutureExt;
-use garcon_base::{detached_failures::DetachedFailures, log::create_logger};
+use garcon_base::{
+    detached_failures::DetachedFailures, log::create_logger, panic_containment::test_fault,
+    path_boundary::realpath,
+};
 use garcon_chats::{
     agent_command_replies::{
         AgentCommandControl, ServerControlDisposition, ServerControlInput, ServerControlReceipt,
@@ -82,9 +85,16 @@ use serde_json::{Value, json};
 use tokio::{sync::oneshot, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
 
-use crate::{config::ServerConfig, test_support::WatchdogPhases};
+use crate::{
+    config::ServerConfig,
+    fault_points::{AGENT_COMMAND_REQUEST, AGENT_COMMAND_TURN_TERMINAL_WAIT},
+    test_support::WatchdogPhases,
+};
 
-use super::{Controller, ControllerResources, ControllerTestHooks, bind_listener, config};
+use super::{
+    Controller, ControllerResources, ControllerTestHooks, bind_listener, config,
+    hold_metadata_repair,
+};
 use provider::{AGENT, Local, MODEL, Provider, session, settings};
 
 const CHAT: &str = "1111111111111111";
@@ -118,18 +128,6 @@ async fn seed_fixture_writer(store: &Rc<TranscriptLedgerStore>, chat: &str) -> L
 async fn probe_fixture_writer(store: &Rc<TranscriptLedgerStore>, chat: &str) -> LedgerPin {
     let key = store.capture_chat_key(chat).unwrap();
     store.probe_existing_pinned(&key).await.unwrap().unwrap()
-}
-
-async fn start_with_repair_gate(
-    config: ServerConfig,
-    local: Rc<dyn ExecutionRuntimeApi>,
-    repair: Option<oneshot::Receiver<()>>,
-) -> Controller {
-    let hooks = ControllerTestHooks {
-        metadata_repair_gate: repair,
-        ..Default::default()
-    };
-    start_with_hooks(config, local, hooks).await
 }
 
 async fn start_with_hooks(
@@ -234,7 +232,6 @@ impl Fixture {
             local = local.with_agent(target, id);
         }
         let local: Rc<dyn ExecutionRuntimeApi> = Rc::new(local);
-        let has_repair_gate = resources.test.metadata_repair_gate.is_some();
         let controller = Controller::start_with_resources(
             config,
             async move |_| Ok(Some(local)),
@@ -282,15 +279,13 @@ impl Fixture {
         let ledger = commands.transcript_service.clone();
         let key = store.register_chat_key(CHAT).unwrap();
         let registry = surface.registry();
-        if !has_repair_gate {
-            timeout(WAIT, async {
-                while !surface.startup_tasks().is_empty() {
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .expect("startup metadata repair did not settle");
-        }
+        timeout(WAIT, async {
+            while !surface.startup_tasks().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("startup metadata repair did not settle");
         registry.add_chat(entry).unwrap();
         registry.flush().await.unwrap();
         if let Some(phases) = phases {
@@ -507,6 +502,8 @@ async fn releases_accepted_child_work_after_the_parent_sqlite_ledger_becomes_rea
     LocalSet::new()
         .run_until(async {
             let fixture = Fixture::open(false).await;
+            let scope = realpath(fixture._root.path()).await.unwrap();
+            let terminal_waits = test_fault::count(AGENT_COMMAND_TURN_TERMINAL_WAIT, &scope);
             let (enter, entered) = oneshot::channel();
             fixture.provider.start.set(Some(enter));
             let (release, held) = oneshot::channel();
@@ -537,7 +534,7 @@ async fn releases_accepted_child_work_after_the_parent_sqlite_ledger_becomes_rea
                 .unwrap();
             assert!(fenced.get());
             let surface = fixture.controller.chats();
-            assert_eq!(surface.agent_command_terminal_waits().get(), 1);
+            assert_eq!(terminal_waits.count(), 1);
             let lock = &surface
                 .execution
                 .session_commands
@@ -573,6 +570,7 @@ async fn releases_accepted_child_work_after_the_parent_sqlite_ledger_becomes_rea
             drop(subscription);
             release.send(()).unwrap();
             fixture.execution().wait_for_dispatches().await.unwrap();
+            assert_eq!(terminal_waits.count(), 1);
             fixture.close().await;
         })
         .await;
@@ -844,12 +842,12 @@ async fn reload_preserves_original_request_addresses_and_trailing_result_evidenc
  {
     LocalSet::new().run_until(async {
         let fixture = Fixture::open(true).await;
-        let surface = fixture.controller.chats();
-        surface.capture_agent_command_requests();
+        let scope = realpath(fixture._root.path()).await.unwrap();
+        let requests = test_fault::fail_all(AGENT_COMMAND_REQUEST, &scope);
         let command = format!("{START}\n<garcon-schedule every=\"5m\" />\n<garcon-resume-agent ref=\"followup\" chat-id=\"2222222222222222\">Follow up.</garcon-resume-agent>");
         fixture.notice(&fixture.view, AT, None);
         fixture.publish(&command);
-        assert_eq!(surface.agent_command_request_count(), 3);
+        assert_eq!(requests.count(), 3);
         let outcomes = [
             (json!({ "type":"agent-start-outcome", "ref":"task", "async":false, "status":"completed", "chatId":"2222222222222222", "requestViewId":fixture.view, "requestOrdinal":3, "output":{"availability":"available","completeness":"complete","text":"Synthetic start answer with A & B."} }), "Start agent"),
             (json!({ "type":"agent-schedule-outcome", "status":"failed", "reason":"limit-reached", "requestViewId":fixture.view, "requestOrdinal":4 }), "Schedule prompt"),
@@ -897,7 +895,7 @@ async fn reload_preserves_original_request_addresses_and_trailing_result_evidenc
             tokio::task::yield_now().await;
             assert_eq!(warnings.borrow().len(), 1);
         }
-        assert_eq!(fixture.controller.chats().agent_command_request_count(), 3);
+        assert_eq!(requests.count(), 3);
         fixture.close().await;
     }).await;
 }

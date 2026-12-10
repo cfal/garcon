@@ -1,8 +1,17 @@
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::Cell,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use async_trait::async_trait;
-use garcon_base::subscription::Subscription;
+use futures::future::LocalBoxFuture;
+use garcon_base::{
+    panic_containment::test_fault::{self, Reached},
+    subscription::Subscription,
+};
 use garcon_chats::{
+    agent_child_turn_replies::{ChildTurnReceipt, ChildTurnTerminals},
     agent_command_composition::{
         AgentCommandComposition, AgentCommandCompositionOptions, AgentCommandLedgerNotices,
     },
@@ -15,6 +24,7 @@ use garcon_execution::{
     agent_command_ports::AgentCommandQueue,
     agent_handoff_service::AgentHandoffService,
     agent_start_selection_service::AgentStartSelectionService,
+    command_ledger::CommandLedger,
     delegated_stop_commands::{DelegatedStopCommands, DelegatedStopLifecycle},
     session_commands::SessionCommands,
     start_commands::DelegatedStartCommands,
@@ -23,9 +33,11 @@ use garcon_execution::{
 };
 use garcon_js::Clock;
 use garcon_ledger::{
+    garcon_command_publication::GarconCommandDispatch,
     service::{
         GarconCommandSink, TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService,
     },
+    sqlite_operations::LedgerResult,
     store::TranscriptLedgerStore,
 };
 use garcon_stores::{
@@ -33,18 +45,18 @@ use garcon_stores::{
     tickets::setup::TicketRuntime,
 };
 
-use crate::{execution::ExecutionHandles, scheduled_prompts::ScheduledPrompts};
+use tokio_util::sync::CancellationToken;
 
-#[derive(Default)]
+use crate::{
+    execution::ExecutionHandles,
+    fault_points::{AGENT_COMMAND_REQUEST, AGENT_COMMAND_TURN_TERMINAL_WAIT},
+    scheduled_prompts::ScheduledPrompts,
+};
+
 pub(super) struct AgentCommandRuntime {
     commands: AgentCommandComposition,
     stopped: Cell<bool>,
-    #[cfg(test)]
-    pub(super) requests: Cell<usize>,
-    #[cfg(test)]
-    pub(super) capture_requests: Cell<bool>,
-    #[cfg(test)]
-    pub(super) terminal_waits: Rc<Cell<usize>>,
+    workspace: PathBuf,
 }
 
 pub(super) struct AgentCommandRuntimeOptions<'a> {
@@ -61,21 +73,25 @@ pub(super) struct AgentCommandRuntimeOptions<'a> {
 }
 
 impl AgentCommandRuntime {
+    pub(super) fn new(workspace: &Path) -> Self {
+        Self {
+            commands: AgentCommandComposition::default(),
+            stopped: Cell::new(false),
+            workspace: workspace.to_owned(),
+        }
+    }
+
     pub(super) fn sink(self: &Rc<Self>) -> Rc<GarconCommandSink> {
         let runtime = Rc::downgrade(self);
         Rc::new(move |command| {
             if let Some(runtime) = runtime.upgrade()
                 && !runtime.stopped.get()
             {
-                #[cfg(test)]
-                if matches!(
-                    command,
-                    garcon_ledger::garcon_command_publication::GarconCommandDispatch::Request { .. }
-                ) {
-                    runtime.requests.set(runtime.requests.get() + 1);
-                    if runtime.capture_requests.get() {
-                        return Ok(());
-                    }
+                if matches!(command, GarconCommandDispatch::Request { .. })
+                    && test_fault::reach_blocking(AGENT_COMMAND_REQUEST, &runtime.workspace)
+                        == Reached::Fail
+                {
+                    return Ok(());
                 }
                 runtime.commands.dispatch(command)?;
             }
@@ -132,19 +148,10 @@ impl AgentCommandRuntime {
                     settings: options.settings.clone(),
                 }),
             )),
-            turns: {
-                #[cfg(test)]
-                {
-                    Rc::new(TrackingTerminals {
-                        ledger: execution.runtime.command_ledger.clone(),
-                        registered: self.terminal_waits.clone(),
-                    })
-                }
-                #[cfg(not(test))]
-                {
-                    execution.runtime.command_ledger.clone()
-                }
-            },
+            turns: Rc::new(ScopedTerminals {
+                ledger: execution.runtime.command_ledger.clone(),
+                workspace: self.workspace.clone(),
+            }),
             chat_ids: options.chat_ids,
             scheduler: options.scheduled.agent_scheduler(),
             tickets: Box::new({
@@ -202,28 +209,19 @@ impl AgentCommandRuntime {
     }
 }
 
-#[cfg(test)]
-struct TrackingTerminals {
-    ledger: Rc<garcon_execution::command_ledger::CommandLedger>,
-    registered: Rc<Cell<usize>>,
+struct ScopedTerminals {
+    ledger: Rc<CommandLedger>,
+    workspace: PathBuf,
 }
 
-#[cfg(test)]
-impl garcon_chats::agent_child_turn_replies::ChildTurnTerminals for TrackingTerminals {
+impl ChildTurnTerminals for ScopedTerminals {
     fn wait_for_turn_terminal(
         &self,
         chat_id: &str,
         turn_id: &str,
-        signal: tokio_util::sync::CancellationToken,
-    ) -> futures::future::LocalBoxFuture<
-        'static,
-        garcon_ledger::sqlite_operations::LedgerResult<
-            Option<garcon_chats::agent_child_turn_replies::ChildTurnReceipt>,
-        >,
-    > {
-        use garcon_chats::agent_child_turn_replies::ChildTurnTerminals;
-
-        self.registered.set(self.registered.get() + 1);
+        signal: CancellationToken,
+    ) -> LocalBoxFuture<'static, LedgerResult<Option<ChildTurnReceipt>>> {
+        test_fault::reach_blocking(AGENT_COMMAND_TURN_TERMINAL_WAIT, &self.workspace);
         ChildTurnTerminals::wait_for_turn_terminal(&*self.ledger, chat_id, turn_id, signal)
     }
 }

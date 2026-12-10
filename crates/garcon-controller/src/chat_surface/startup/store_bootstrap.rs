@@ -1,3 +1,7 @@
+use garcon_base::panic_containment::test_fault;
+
+use crate::fault_points::{STARTUP_METADATA_CLOSE, STARTUP_METADATA_CLOSED};
+
 use super::*;
 
 pub(super) struct OpenedChatStores {
@@ -21,8 +25,7 @@ pub(super) struct OpenChatStores<'a> {
     pub(super) events: Rc<ChatSurfaceEvents>,
     pub(super) command_sink: Rc<GarconCommandSink>,
     pub(super) ledger_opened: Box<dyn FnOnce(Rc<TranscriptLedgerService>) + 'a>,
-    #[cfg(test)]
-    pub(super) store_constructor: Option<super::super::TranscriptStoreConstructor>,
+    pub(super) connection_cache_size: Option<usize>,
 }
 
 pub(super) async fn open_chat_stores(
@@ -40,8 +43,7 @@ pub(super) async fn open_chat_stores(
         events,
         command_sink,
         ledger_opened,
-        #[cfg(test)]
-        store_constructor,
+        connection_cache_size,
     } = options;
     providers.bind_executor_retention(foundation.retain_executor_references.clone())?;
     let mut settings_options = providers.settings_options();
@@ -67,8 +69,7 @@ pub(super) async fn open_chat_stores(
             ..Default::default()
         },
         activities,
-        #[cfg(test)]
-        store_constructor,
+        connection_cache_size,
     )
     .await?;
     ledger_opened(storage.transcript.service.clone());
@@ -133,24 +134,11 @@ pub(super) async fn open_chat_stores(
     })
 }
 
-pub(super) async fn close_startup_metadata(
-    metadata: &MetadataIndex,
-    #[cfg(test)] gate: Option<StartupMetadataCloseGate>,
-) {
-    #[cfg(test)]
-    let closed = match gate {
-        Some(gate) => {
-            gate.resume.await.unwrap();
-            Some(gate.closed)
-        }
-        None => None,
-    };
+pub(super) async fn close_startup_metadata(metadata: &MetadataIndex, workspace: &Path) {
+    test_fault::reach(STARTUP_METADATA_CLOSE, workspace).await;
     metadata.cancel_save_waits();
     metadata.close().await;
-    #[cfg(test)]
-    if let Some(closed) = closed {
-        closed.send(()).unwrap();
-    }
+    test_fault::reach(STARTUP_METADATA_CLOSED, workspace).await;
     metadata.drain_saves().await;
 }
 

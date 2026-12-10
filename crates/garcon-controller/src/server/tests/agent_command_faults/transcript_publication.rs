@@ -431,15 +431,18 @@ async fn invalidates_the_browser_list_once_after_paced_startup_metadata_repair_c
             config.auth_disabled = true;
             let base = root.path().to_str().unwrap().to_owned();
             config.project_base_path = base.clone();
-            let (release, hold) = oneshot::channel();
-            let controller =
-                start_with_repair_gate(config, Rc::new(Local::new(base, &provider)), Some(hold))
-                    .await;
+            let repair = hold_metadata_repair(root.path()).await;
+            let controller = start_with_hooks(
+                config,
+                Rc::new(Local::new(base, &provider)),
+                ControllerTestHooks::default(),
+            )
+            .await;
             timeout(WAIT, async {
                 let mut browser = Browser::connect(&controller).await;
                 browser.ping("before-repair").await;
                 assert_ne!(last_preview(&controller).await, "Repaired preview");
-                release.send(()).unwrap();
+                repair.release();
                 let event = browser.next_matching(&["chat-list-refresh-requested"]).await;
                 assert_eq!(event, json!({"type":"chat-list-refresh-requested","reason":"metadata-repaired","chatId":null}));
                 assert_eq!(last_preview(&controller).await, "Repaired preview");

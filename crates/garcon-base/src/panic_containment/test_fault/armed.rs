@@ -5,7 +5,7 @@ use std::{
     path::Path,
     rc::Rc,
     sync::{
-        Mutex, MutexGuard, OnceLock, PoisonError,
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicU64, AtomicUsize, Ordering},
     },
 };
@@ -82,8 +82,18 @@ struct ArmedGate {
     id: u64,
     site: &'static str,
     scope: OsString,
-    entered: oneshot::Sender<()>,
-    action: GateAction,
+    kind: Armed,
+}
+
+enum Armed {
+    Once {
+        entered: oneshot::Sender<()>,
+        action: GateAction,
+    },
+    Every {
+        settle: Settle,
+        hits: Arc<AtomicUsize>,
+    },
 }
 
 impl ArmedGate {
@@ -159,6 +169,15 @@ fn arm(
     release: Option<oneshot::Sender<Settle>>,
 ) -> Gate {
     let (entered, reached) = oneshot::channel();
+    let id = register(site, scope, Armed::Once { entered, action });
+    Gate {
+        id,
+        entered: Some(reached),
+        release,
+    }
+}
+
+fn register(site: &'static str, scope: &OsStr, kind: Armed) -> u64 {
     let id = NEXT_GATE.fetch_add(1, Ordering::Relaxed);
     let mut gates = lock_gates();
     assert!(
@@ -169,14 +188,56 @@ fn arm(
         id,
         site,
         scope: scope.to_owned(),
-        entered,
-        action,
+        kind,
     });
     ARMED_GATES.fetch_add(1, Ordering::Relaxed);
-    Gate {
-        id,
-        entered: Some(reached),
-        release,
+    id
+}
+
+fn disarm(id: u64) {
+    let mut gates = lock_gates();
+    if let Some(index) = gates.iter().position(|gate| gate.id == id) {
+        gates.swap_remove(index);
+        ARMED_GATES.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+#[must_use = "dropping the tally disarms it"]
+pub struct Tally {
+    id: u64,
+    hits: Arc<AtomicUsize>,
+}
+
+pub fn count(site: &'static str, scope: &(impl AsRef<OsStr> + ?Sized)) -> Tally {
+    tally(site, scope.as_ref(), Settle::Proceed)
+}
+
+pub fn fail_all(site: &'static str, scope: &(impl AsRef<OsStr> + ?Sized)) -> Tally {
+    tally(site, scope.as_ref(), Settle::Fail)
+}
+
+fn tally(site: &'static str, scope: &OsStr, settle: Settle) -> Tally {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let id = register(
+        site,
+        scope,
+        Armed::Every {
+            settle,
+            hits: hits.clone(),
+        },
+    );
+    Tally { id, hits }
+}
+
+impl Tally {
+    pub fn count(&self) -> usize {
+        self.hits.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for Tally {
+    fn drop(&mut self) {
+        disarm(self.id);
     }
 }
 
@@ -226,11 +287,7 @@ impl Gate {
 
 impl Drop for Gate {
     fn drop(&mut self) {
-        let mut gates = lock_gates();
-        if let Some(index) = gates.iter().position(|gate| gate.id == self.id) {
-            gates.swap_remove(index);
-            ARMED_GATES.fetch_sub(1, Ordering::Relaxed);
-        }
+        disarm(self.id);
     }
 }
 
@@ -245,11 +302,20 @@ fn take(site: &'static str, scope: &OsStr) -> Option<GateAction> {
     let gate = {
         let mut gates = lock_gates();
         let index = gates.iter().position(|gate| gate.stops(site, scope))?;
+        if let Armed::Every { settle, hits } = &gates[index].kind {
+            hits.fetch_add(1, Ordering::SeqCst);
+            return Some(GateAction::Settle(*settle));
+        }
         ARMED_GATES.fetch_sub(1, Ordering::Relaxed);
         gates.swap_remove(index)
     };
-    let _ = gate.entered.send(());
-    Some(gate.action)
+    match gate.kind {
+        Armed::Once { entered, action } => {
+            let _ = entered.send(());
+            Some(action)
+        }
+        Armed::Every { settle, .. } => Some(GateAction::Settle(settle)),
+    }
 }
 
 pub fn reach_blocking(site: &'static str, scope: &(impl AsRef<OsStr> + ?Sized)) -> Reached {

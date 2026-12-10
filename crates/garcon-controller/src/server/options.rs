@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{config::ServerConfig, telegram::TelegramTransport};
 
-pub type ShutdownPhases = Rc<RefCell<Vec<&'static str>>>;
+pub(super) type ShutdownPhases = Rc<RefCell<Vec<&'static str>>>;
 
 pub struct ControllerOptions {
     pub(crate) config: ServerConfig,
@@ -19,6 +19,7 @@ pub struct ControllerOptions {
     pub(crate) clock: Rc<dyn Clock>,
     pub(crate) logger: Rc<dyn Logger>,
     pub(crate) telegram_transport: Option<TelegramTransport>,
+    pub(crate) ledger_connection_cache_size: Option<usize>,
     pub(super) resources: ControllerResources,
 }
 
@@ -60,6 +61,7 @@ impl ControllerOptions {
             clock: Rc::new(SystemClock),
             logger: Rc::new(create_logger("server")),
             telegram_transport: None,
+            ledger_connection_cache_size: None,
             resources: ControllerResources::default(),
         }
     }
