@@ -393,6 +393,7 @@ fn insert_queue_entry(
         if entry.content != content
             || entry.images != images
             || submitted.handoff != identity.handoff
+            || submitted.expected_queue_destination != identity.expected_queue_destination
         {
             return rejected(
                 current,
@@ -768,6 +769,7 @@ fn record_dispatch(
     next.recently_dispatched
         .retain(|old| old.entry_id != entry.id);
     next.recently_dispatched.push(RecentlyDispatchedQueueEntry {
+        handoff_message_id: entry.handoff_message_id(),
         entry_id: entry.id.clone(),
         revision: entry.revision,
         dispatched_at: now.to_owned(),

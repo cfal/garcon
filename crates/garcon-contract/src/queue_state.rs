@@ -27,6 +27,8 @@ pub struct QueueEntryAttachment {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueEntry {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff_message_id: Option<String>,
     pub id: String,
     pub content: String,
     pub kind: QueueEntryKind,
@@ -41,6 +43,8 @@ pub struct QueueEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecentlyDispatchedQueueEntry {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff_message_id: Option<String>,
     pub entry_id: String,
     pub revision: u64,
     pub dispatched_at: String,
@@ -157,6 +161,7 @@ fn parse_queue_entry(value: &Value) -> Option<QueueEntry> {
         None => None,
     };
     Some(QueueEntry {
+        handoff_message_id: parse_handoff_message_id(item)?,
         owner,
         id: id.to_owned(),
         content: content.to_owned(),
@@ -168,9 +173,17 @@ fn parse_queue_entry(value: &Value) -> Option<QueueEntry> {
     })
 }
 
+fn parse_handoff_message_id(item: &serde_json::Map<String, Value>) -> Option<Option<String>> {
+    match item.get("handoffMessageId") {
+        None => Some(None),
+        Some(id) => Some(Some(nonempty(id)?.to_owned())),
+    }
+}
+
 fn parse_recently_dispatched(value: &Value) -> Option<RecentlyDispatchedQueueEntry> {
     let item = value.as_object()?;
     Some(RecentlyDispatchedQueueEntry {
+        handoff_message_id: parse_handoff_message_id(item)?,
         entry_id: nonempty(item.get("entryId")?)?.to_owned(),
         revision: positive_revision(item.get("revision")?)?,
         dispatched_at: nonempty(item.get("dispatchedAt")?)?.to_owned(),

@@ -559,7 +559,12 @@ describe('chat command request parsers', () => {
     };
     const handoff = { target: { agentId: 'codex', model: 'synthetic-model' }, expectedAgentOwnershipEpoch: 'owner-1' };
 
-    expect(parseQueueEntryCreateCommandRequest({ ...base, handoff })).toEqual({ ...base, handoff });
+    const expectedQueueDestination = { agentId: 'claude', executorId: 'local', projectPath: '/synthetic/folder ' };
+    expect(parseQueueEntryCreateCommandRequest({ ...base, handoff, expectedQueueDestination }))
+      .toEqual({ ...base, handoff, expectedQueueDestination });
+    expect(() => parseQueueEntryCreateCommandRequest({
+      ...base, expectedQueueDestination: { ...expectedQueueDestination, executorId: 'bogus' },
+    })).toThrow();
     expect(() => parseQueueEntryCreateCommandRequest({ ...base, handoff: { ...handoff, target: { agentId: 'codex' } } }))
       .toThrow();
   });

@@ -41,6 +41,7 @@ impl AcceptedInputHandler {
                     &input.content,
                     &queue_identity(&input.command),
                     &StoredQueueSubmissionIdentity {
+                        expected_queue_destination: None,
                         handoff: None,
                         client_message_id: input.client_message_id,
                         transcript_view_id: input.transcript_view_id,

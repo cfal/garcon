@@ -134,7 +134,7 @@ impl QueueCommands {
         let mut payload = json!({"chatId": input.chat_id, "transcriptViewId": input.transcript_view_id,
             "clientMessageId": input.client_message_id, "excludedResendOrdinals": input.excluded_resend_ordinals,
             "content": input.content, "images": input.images, "expectedModel": input.expected_model,
-            "expectedAgentId": input.expected_agent_id, "expectedAgentOwnershipEpoch": input.expected_agent_ownership_epoch, "handoff": input.handoff});
+            "expectedAgentId": input.expected_agent_id, "expectedAgentOwnershipEpoch": input.expected_agent_ownership_epoch, "handoff": input.handoff, "expectedQueueDestination": input.expected_queue_destination});
         if let Some(fields) = payload.as_object_mut() {
             fields.retain(|_, value| !value.is_null());
         }
@@ -201,6 +201,7 @@ impl QueueCommands {
             .queue
             .enqueue_accepted(AcceptedQueueCreate {
                 owner,
+                expected_queue_destination: input.expected_queue_destination,
                 handoff: input.handoff.map(Box::new),
                 command: accepted_command(&record, &input.chat_id, entry_id),
                 content: input.content,

@@ -251,6 +251,8 @@ pub struct QueueDestination {
     try_from = "queue_entry_requests::QueueEntryCreateBody"
 )]
 pub struct QueueEntryCreateCommandRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_queue_destination: Option<QueueDestination>,
     pub client_request_id: String,
     pub client_message_id: String,
     pub chat_id: ChatId,

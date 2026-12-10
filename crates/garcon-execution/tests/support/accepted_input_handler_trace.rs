@@ -575,6 +575,7 @@ async fn trace_with_effects(spec: &Value, on_effect: impl Fn(&str) + 'static) ->
         "enqueue" => outcome(
             handler
                 .enqueue(AcceptedQueueCreate {
+                    expected_queue_destination: None,
                     handoff: None,
                     owner: None,
                     command: queue_command(),
