@@ -3,15 +3,15 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc,
     },
-    thread,
     time::Duration,
 };
 
+use garcon_base::owned_worker::{OwnedWorker, Refused};
 use garcon_interface::resources::ExecutorResult;
 use rusqlite::{Connection, OpenFlags};
 use tokio::sync::{Mutex, OwnedMutexGuard, oneshot};
+use tokio_util::sync::CancellationToken;
 
 use super::unavailable;
 
@@ -58,12 +58,9 @@ impl SessionGuard {
     }
 }
 
-type Job = Box<dyn FnOnce(&Connection) + Send>;
+const QUERY_CAPACITY: usize = 8;
 
-pub(super) struct Database {
-    jobs: mpsc::Sender<Job>,
-    closed: oneshot::Receiver<rusqlite::Result<()>>,
-}
+pub(super) struct Database(Option<OwnedWorker<Connection, ()>>);
 
 impl Database {
     pub(super) async fn open(
@@ -73,96 +70,90 @@ impl Database {
     ) -> ExecutorResult<Self> {
         #[cfg(test)]
         let close_hook = testing::close_hook();
-        let (jobs, receive) = mpsc::channel::<Job>();
-        let (ready, opening) = oneshot::channel();
-        let (closed, closing) = oneshot::channel();
-        thread::Builder::new()
-            .name("shell-native-sqlite".to_owned())
-            .spawn(move || {
-                let db = match Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
-                {
-                    Ok(db) => db,
-                    Err(error) => {
-                        let _ = ready.send(Err(error));
-                        return;
-                    }
-                };
-                let close_connection = |db| {
-                    #[cfg(test)]
-                    if let Some(hook) = &close_hook {
-                        hook(testing::CloseBoundary::Before);
-                    }
-                    let result = close(db, &guard);
-                    #[cfg(test)]
-                    if result.is_ok()
-                        && let Some(hook) = &close_hook
-                    {
-                        hook(testing::CloseBoundary::After);
-                    }
-                    result
-                };
-                let setup = db.busy_timeout(Duration::ZERO).and_then(|()| setup(&db));
-                if matches!(setup, Ok(true)) {
-                    if ready.send(setup).is_ok() {
-                        for job in receive {
-                            job(&db);
-                        }
-                    }
-                    let result = close_connection(db);
-                    drop(guard);
-                    let _ = closed.send(result);
-                } else {
-                    let _ = close_connection(db);
-                    drop(guard);
-                    let _ = ready.send(setup);
+        let (refused, refusal) = oneshot::channel();
+        let (worker, prepared) = OwnedWorker::open_detaching(
+            "shell-native-sqlite",
+            &[QUERY_CAPACITY],
+            move || match Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE) {
+                Ok(db) => {
+                    let setup = db.busy_timeout(Duration::ZERO).and_then(|()| setup(&db));
+                    Some((db, setup))
                 }
-            })?;
-        if !opening.await?? {
-            return Err(unavailable().into());
-        }
-        Ok(Self {
-            jobs,
-            closed: closing,
-        })
+                Err(error) => {
+                    let _ = refused.send(error);
+                    None
+                }
+            },
+            |_| true,
+            move |db| {
+                #[cfg(test)]
+                if let Some(hook) = &close_hook {
+                    hook(testing::CloseBoundary::Before);
+                }
+                let result = close(db, &guard);
+                #[cfg(test)]
+                if result.is_ok()
+                    && let Some(hook) = &close_hook
+                {
+                    hook(testing::CloseBoundary::After);
+                }
+                drop(guard);
+                result.map_err(io::Error::other)
+            },
+            |()| {},
+        )
+        .await?;
+        let database = Self(Some(worker));
+        let failure: Box<dyn std::error::Error> = match prepared {
+            Some(Ok(true)) => return Ok(database),
+            Some(Ok(false)) => unavailable().into(),
+            Some(Err(error)) => error.into(),
+            None => match refusal.await {
+                Ok(error) => error.into(),
+                Err(_) => unavailable().into(),
+            },
+        };
+        let _ = database.close().await;
+        Err(failure)
     }
 
     pub(super) async fn query<T: Send + 'static>(
         &self,
         work: impl FnOnce(&Connection) -> rusqlite::Result<T> + Send + 'static,
     ) -> ExecutorResult<T> {
-        let (send, receive) = oneshot::channel();
-        self.submit(Box::new(move |db| {
-            let _ = send.send(work(db));
-        }))?;
-        Ok(receive.await??)
-    }
-
-    fn submit(&self, job: Job) -> io::Result<()> {
-        self.jobs
-            .send(job)
-            .map_err(|_| io::Error::other("Shell native log worker stopped"))
+        let permit = self
+            .worker()?
+            .reserve(0, &CancellationToken::new())
+            .await
+            .map_err(stopped)?;
+        Ok(permit
+            .call(move |db| (work(db), None))
+            .await
+            .map_err(stopped)??)
     }
 
     pub(super) async fn close(self) -> ExecutorResult<()> {
-        let Self { jobs, closed } = self;
-        drop(jobs);
-        Ok(closed.await??)
+        match self.0.as_ref() {
+            Some(worker) => Ok(worker.close().await?),
+            None => Ok(()),
+        }
     }
 
-    #[cfg(test)]
-    pub(super) fn query_for_test<T: Send + 'static>(
-        &self,
-        work: impl FnOnce(&Connection) -> rusqlite::Result<T> + Send + 'static,
-    ) -> rusqlite::Result<T> {
-        let (send, receive) = mpsc::sync_channel(1);
-        self.submit(Box::new(move |db| {
-            let _ = send.send(work(db));
-        }))
-        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
-        receive
-            .recv()
-            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?
+    fn worker(&self) -> io::Result<&OwnedWorker<Connection, ()>> {
+        self.0.as_ref().ok_or_else(|| stopped(Refused::Closed))
     }
+}
+
+impl Drop for Database {
+    fn drop(&mut self) {
+        if let Some(worker) = self.0.take() {
+            worker.detach_without_joining();
+        }
+    }
+}
+
+fn stopped(_: Refused) -> io::Error {
+    io::Error::other("Shell native log worker stopped")
 }
 
 fn close(db: Connection, guard: &SessionGuard) -> rusqlite::Result<()> {

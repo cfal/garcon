@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use syn::visit::Visit;
 
 use super::syntax::Source;
-use super::{compiled_only_for_tests, crate_sources};
+use super::{compiled_only_for_tests, crate_sources, crates_root};
 
 #[test]
 fn keeps_json_persistence_modules_on_the_shared_atomic_writer() {
@@ -270,4 +270,99 @@ fn production_code_does_not_ask_whether_the_thread_is_panicking() {
          future is dropped and for a plain drop; disarm the guard when its work \
          completes instead: {asking:?}"
     );
+}
+
+const DETACHING_CALLS: [&str; 2] = ["open_detaching", "detach_without_joining"];
+
+const DETACHES_OWNED_WORKER: [(&str, &str); 1] =
+    [("garcon-agent-shell", "src/native_store/database.rs")];
+
+fn detaching_calls(file: &syn::File) -> usize {
+    #[derive(Default)]
+    struct Calls(usize);
+
+    impl Calls {
+        fn count(&mut self, name: &str) {
+            if DETACHING_CALLS.contains(&name) {
+                self.0 += 1;
+            }
+        }
+    }
+
+    impl<'ast> Visit<'ast> for Calls {
+        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+            self.count(&call.method.to_string());
+            syn::visit::visit_expr_method_call(self, call);
+        }
+
+        fn visit_path(&mut self, path: &'ast syn::Path) {
+            if let Some(segment) = path.segments.last() {
+                self.count(&segment.ident.to_string());
+            }
+            syn::visit::visit_path(self, path);
+        }
+
+        fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+            let tokens = mac.tokens.to_string();
+            for word in tokens.split(|c: char| !c.is_alphanumeric() && c != '_') {
+                self.count(word);
+            }
+            syn::visit::visit_macro(self, mac);
+        }
+    }
+
+    let mut calls = Calls::default();
+    calls.visit_file(file);
+    calls.0
+}
+
+#[test]
+fn only_owners_whose_custody_outlives_the_worker_detach_it() {
+    let facility = crates_root().join("garcon-base/src/owned_worker");
+    let mut detaching = BTreeSet::new();
+    for (krate, path) in crate_sources() {
+        if path.with_extension("") == facility || path.starts_with(&facility) {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        let ast =
+            syn::parse_file(&source).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        if detaching_calls(&ast) > 0 {
+            let relative = path
+                .strip_prefix(crates_root().join(&krate))
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            detaching.insert((krate, relative));
+        }
+    }
+    let allowed: BTreeSet<_> = DETACHES_OWNED_WORKER
+        .into_iter()
+        .map(|(krate, path)| (krate.to_owned(), path.to_owned()))
+        .collect();
+    assert_eq!(
+        detaching, allowed,
+        "only an owner whose custody outlives its worker may open or detach an OwnedWorker \
+         without joining it; every other owner joins it before file removal and lease release"
+    );
+}
+
+#[test]
+fn the_detaching_check_sees_method_path_and_macro_calls() {
+    for source in [
+        "fn f(w: W) { w.detach_without_joining(); }",
+        "fn f(w: W) { OwnedWorker::detach_without_joining(w); }",
+        "fn f(w: Vec<W>) { w.into_iter().for_each(OwnedWorker::detach_without_joining); }",
+        "fn f(w: W) { run!(w.detach_without_joining()); }",
+        "async fn f() { OwnedWorker::open_detaching(a, b, c, d, e, g).await; }",
+        "async fn f() { Worker::open_detaching(a, b, c, d, e, g).await; }",
+    ] {
+        let file = syn::parse_file(source).unwrap();
+        assert!(
+            detaching_calls(&file) > 0,
+            "missed a detaching call in {source}"
+        );
+    }
+    let unrelated = syn::parse_file("fn f(w: W) { w.detach(); w.open(); }").unwrap();
+    assert_eq!(detaching_calls(&unrelated), 0);
 }
