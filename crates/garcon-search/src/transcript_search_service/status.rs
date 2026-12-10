@@ -198,6 +198,10 @@ impl TranscriptSearchService {
         status.counts_dirty = false;
     }
 
+    pub(super) fn forget_index_counts(&self) {
+        self.status.borrow_mut().counts = empty_counts();
+    }
+
     pub(super) fn clear_counts_retry(&self) {
         let mut status = self.status.borrow_mut();
         status.retry_step = 0;

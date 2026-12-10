@@ -9,7 +9,10 @@ use serde_json::json;
 use tokio::time::{Instant, sleep};
 use tokio_util::sync::CancellationToken;
 
-use crate::worker_protocol::IndexerEvent;
+use crate::{
+    schema::{SEARCH_SCHEMA_INVALID, remove_search_database},
+    worker_protocol::IndexerEvent,
+};
 
 use super::{
     CLOSE_TIMEOUT, REQUEST_TIMEOUT, SearchResult, SearchServiceError, TranscriptSearchService,
@@ -47,6 +50,23 @@ impl Role {
 
 type WorkerExit = Pin<Box<dyn Future<Output = ()>>>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum IndexRecreation {
+    SchemaInvalid,
+    IndexReplaced,
+    ChunkBodyCorrupt,
+}
+
+impl IndexRecreation {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::SchemaInvalid => "schema-invalid",
+            Self::IndexReplaced => "index-replaced",
+            Self::ChunkBodyCorrupt => "chunk-body-corrupt",
+        }
+    }
+}
+
 impl TranscriptSearchService {
     pub async fn enable(self: &Rc<Self>, signal: &CancellationToken) -> SearchResult<()> {
         let _lifecycle = self.lifecycle.lock().await;
@@ -67,7 +87,14 @@ impl TranscriptSearchService {
             .set(Some(TranscriptSearchPhase::Opening));
         self.note_status();
         let opened = async {
-            let recreated = self.admit(Role::Indexer, signal).await?;
+            let recreated = match self.admit(Role::Indexer, signal).await {
+                Err(error) if error.failure_code() == Some(SEARCH_SCHEMA_INVALID) => {
+                    self.remove_index_files(IndexRecreation::SchemaInvalid)
+                        .await?;
+                    self.admit(Role::Indexer, signal).await?
+                }
+                admitted => admitted?,
+            };
             for index in 0..self.readers.slots.len() {
                 self.admit(Role::Reader(index), signal).await?;
             }
@@ -231,6 +258,13 @@ impl TranscriptSearchService {
                     let recreated = match admitted.await {
                         Ok(Ok(recreated)) => recreated,
                         Ok(Err(_)) if life.is_cancelled() => return,
+                        Ok(Err(error))
+                            if matches!(role, Role::Indexer)
+                                && error.failure_code() == Some(SEARCH_SCHEMA_INVALID) =>
+                        {
+                            service.request_recreation(IndexRecreation::SchemaInvalid);
+                            return;
+                        }
                         failed => {
                             if let Err(report) = failed {
                                 report.log_agent(
@@ -257,37 +291,12 @@ impl TranscriptSearchService {
                         Some(&Self::log_fields(role.restart_code(), [])),
                     );
                     if matches!(role, Role::Indexer) && recreated {
-                        for index in 0..service.readers.slots.len() {
-                            service.retire_reader(index);
-                        }
-                        service.note_durable();
-                    } else {
-                        service.note_status();
+                        service.request_recreation(IndexRecreation::IndexReplaced);
+                        return;
                     }
-                    if matches!(role, Role::Indexer) {
-                        let handler = service.resync_handler.borrow().clone();
-                        if let Some(handler) = handler {
-                            let result = match contain_sync("search.resync", &*handler) {
-                                Ok(resync) => tokio::select! { biased;
-                                    () = life.cancelled() => return,
-                                    result = contain_future("search.resync", resync) => result,
-                                },
-                                Err(report) => Err(report),
-                            };
-                            if let Err(report) = &result {
-                                report.log_agent(
-                                    &*service.logger,
-                                    "Transcript search resync failed.",
-                                    &[],
-                                );
-                            }
-                            if !matches!(result, Ok(Ok(()))) {
-                                service.logger.warn(
-                                    "Transcript search worker restart failed.",
-                                    Some(&Self::log_fields(role.failure_code(), [])),
-                                );
-                            }
-                        }
+                    service.note_status();
+                    if matches!(role, Role::Indexer) && !service.resync(&life).await {
+                        return;
                     }
                     let Some(next) = service.worker_exit(role) else {
                         if life.is_cancelled() {
@@ -301,6 +310,123 @@ impl TranscriptSearchService {
                 }
             }
         });
+    }
+
+    async fn resync(self: &Rc<Self>, life: &CancellationToken) -> bool {
+        let handler = self.resync_handler.borrow().clone();
+        let Some(handler) = handler else {
+            return true;
+        };
+        let result = match contain_sync("search.resync", &*handler) {
+            Ok(resync) => tokio::select! { biased;
+                () = life.cancelled() => return false,
+                result = contain_future("search.resync", resync) => result,
+            },
+            Err(report) => Err(report),
+        };
+        if let Err(report) = &result {
+            report.log_agent(&*self.logger, "Transcript search resync failed.", &[]);
+        }
+        if !matches!(result, Ok(Ok(()))) {
+            self.logger.warn(
+                "Transcript search worker restart failed.",
+                Some(&Self::log_fields(Role::Indexer.failure_code(), [])),
+            );
+        }
+        true
+    }
+
+    pub(super) fn request_recreation(self: &Rc<Self>, reason: IndexRecreation) {
+        if !self.running() || self.recreation_pending.replace(true) {
+            return;
+        }
+        let mut generation = self.lifecycle_token();
+        let weak = Rc::downgrade(self);
+        tokio::task::spawn_local(async move {
+            for attempt in 0.. {
+                let Some(service) = weak.upgrade() else {
+                    return;
+                };
+                let recreated =
+                    contain_future("search.recreate", service.recreate(reason, &mut generation))
+                        .await;
+                let life = match recreated {
+                    Ok(Ok(life)) => life,
+                    Ok(Err(_)) => None,
+                    Err(report) => {
+                        report.log_agent(
+                            &*service.logger,
+                            "Transcript search index recreation failed.",
+                            &[],
+                        );
+                        None
+                    }
+                };
+                if let Some(life) = life {
+                    service.recreation_pending.set(false);
+                    service.resync(&life).await;
+                    return;
+                }
+                if !service.running() || generation.is_cancelled() {
+                    service.recreation_pending.set(false);
+                    return;
+                }
+                service.warn(
+                    "Transcript search index recreation failed.",
+                    "SEARCH_INDEX_RECREATE_FAILED",
+                    [("reason", json!(reason.reason()))],
+                );
+                drop(service);
+                let delay = RESTART_DELAYS[attempt.min(RESTART_DELAYS.len() - 1)];
+                tokio::select! { biased;
+                    () = generation.cancelled() => {},
+                    () = sleep(delay) => {},
+                }
+            }
+        });
+    }
+
+    async fn recreate(
+        self: &Rc<Self>,
+        reason: IndexRecreation,
+        generation: &mut CancellationToken,
+    ) -> SearchResult<Option<CancellationToken>> {
+        let _lifecycle = self.lifecycle.lock().await;
+        if !self.running() || generation.is_cancelled() {
+            return Ok(None);
+        }
+        let life = CancellationToken::new();
+        self.lifetime.replace(life.clone()).cancel();
+        *generation = life.clone();
+        self.clear_counts_retry();
+        self.reject_readers();
+        self.remove_index_files(reason).await?;
+        self.forget_index_counts();
+        self.note_status();
+        self.admit(Role::Indexer, &life).await?;
+        for index in 0..self.readers.slots.len() {
+            self.admit(Role::Reader(index), &life).await?;
+        }
+        self.watch(Role::Indexer);
+        for index in 0..self.readers.slots.len() {
+            self.watch(Role::Reader(index));
+        }
+        self.note_durable();
+        Ok(Some(life))
+    }
+
+    async fn remove_index_files(&self, reason: IndexRecreation) -> SearchResult<()> {
+        self.stop_workers().await;
+        let path = self.db_path.clone();
+        tokio::task::spawn_blocking(move || remove_search_database(&path))
+            .await
+            .map_err(std::io::Error::other)??;
+        self.warn(
+            "Transcript search index recreated.",
+            "SEARCH_INDEX_RECREATED",
+            [("reason", json!(reason.reason()))],
+        );
+        Ok(())
     }
 
     async fn stop_workers(&self) {

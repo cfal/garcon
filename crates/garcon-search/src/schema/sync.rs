@@ -280,6 +280,15 @@ pub fn insert_rows_batch(
     input: InsertRowsBatch<'_>,
     clock: &dyn Clock,
 ) -> SearchSchemaResult<SearchChatState> {
+    insert_rows_batch_with(db, input, clock, &mut ChunkBodyEncoder::default())
+}
+
+pub(crate) fn insert_rows_batch_with(
+    db: &Connection,
+    input: InsertRowsBatch<'_>,
+    clock: &dyn Clock,
+    encoder: &mut ChunkBodyEncoder,
+) -> SearchSchemaResult<SearchChatState> {
     require_identifier(input.chat_id)?;
     require_identifier(input.transcript_view_id)?;
     if input.rows.len() > SEARCH_INGEST_TXN_MAX_ROWS {
@@ -301,7 +310,6 @@ pub fn insert_rows_batch(
         return Err(SearchSchemaError::BatchTooLarge);
     }
 
-    let mut encoder = ChunkBodyEncoder::new()?;
     transaction(db, || {
         let state = get_chat_state(db, input.chat_id)?
             .filter(|state| state.transcript_view_id == input.transcript_view_id)

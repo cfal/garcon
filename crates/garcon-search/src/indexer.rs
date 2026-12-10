@@ -12,11 +12,11 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     rows::HistoricalSearchMessageRow,
     schema::{
-        DeleteStaleRows, InsertRowsBatch, PlanChatSync, SEARCH_INGEST_TXN_MAX_BYTES,
-        SEARCH_INGEST_TXN_MAX_ROWS, SearchSchemaError, SearchSchemaResult, SearchSyncPlan,
-        close_search_database, delete_chat_batch, delete_stale_rows_batch, finish_chat_sync,
-        insert_rows_batch, invalidate_search_database, is_search_error_code, list_chat_states,
-        mark_chat_failed, observe_wal_truncate, open_search_database, plan_chat_sync,
+        ChunkBodyEncoder, DeleteStaleRows, InsertRowsBatch, PlanChatSync,
+        SEARCH_INGEST_TXN_MAX_BYTES, SEARCH_INGEST_TXN_MAX_ROWS, SearchSchemaResult,
+        SearchSyncPlan, close_search_database, delete_chat_batch, delete_stale_rows_batch,
+        finish_chat_sync, insert_rows_batch_with, is_search_error_code, list_chat_states,
+        mark_chat_failed, observe_wal_truncate, open_or_create_search_database, plan_chat_sync,
         run_idle_maintenance, status_counts,
     },
     worker_protocol::{
@@ -78,6 +78,7 @@ struct Indexer {
     syncs: HashMap<u64, ActiveSync>,
     duty_debt: Duration,
     closing: bool,
+    encoder: ChunkBodyEncoder,
 }
 
 async fn run(
@@ -164,7 +165,7 @@ async fn handle(
         state.borrow_mut().syncs.remove(&identity.request_id);
     }
     emit(&reply, result).await;
-    if close || state.borrow().closing {
+    if close {
         closed.cancel();
     }
 }
@@ -197,11 +198,7 @@ async fn pay_duty<T>(
     work: impl FnOnce(&Connection) -> SearchSchemaResult<T>,
 ) -> IndexerResult<T> {
     let started = Instant::now();
-    let result = work(state.borrow().db_in(generation)?);
-    if matches!(result, Err(SearchSchemaError::IndexCorrupt)) {
-        discard_corrupt_index(&mut state.borrow_mut());
-    }
-    let result = result.map_err(schema_failure);
+    let result = work(state.borrow().db_in(generation)?).map_err(schema_failure);
     let delay = {
         let mut state = state.borrow_mut();
         state.duty_debt += started.elapsed();
@@ -215,15 +212,6 @@ async fn pay_duty<T>(
         sleep(delay).await;
     }
     result
-}
-
-fn discard_corrupt_index(state: &mut Indexer) {
-    state.closing = true;
-    state.syncs.clear();
-    if let Some(db) = state.db.take() {
-        let _ = invalidate_search_database(&db);
-        let _ = close_search_database(db);
-    }
 }
 
 fn batch_ranges(rows: &[HistoricalSearchMessageRow]) -> Vec<Range<usize>> {
@@ -265,8 +253,9 @@ async fn apply_rows(
         } else {
             rows[batch.end - 1].ordinal
         };
+        let mut encoder = std::mem::take(&mut state.borrow_mut().encoder);
         let result = pay_duty(state, generation, |db| {
-            insert_rows_batch(
+            insert_rows_batch_with(
                 db,
                 InsertRowsBatch {
                     chat_id: &sync.chat_id,
@@ -275,9 +264,12 @@ async fn apply_rows(
                     advance_to: batch_end,
                 },
                 &SystemClock,
+                &mut encoder,
             )
         })
-        .await?;
+        .await;
+        state.borrow_mut().encoder = encoder;
+        let result = result?;
         sync.indexed_through = result.indexed_through;
         state.borrow().db_in(generation)?;
     }
@@ -301,7 +293,7 @@ async fn process(
             if let Some(db) = state.db.take() {
                 close_search_database(db).map_err(schema_failure)?;
             }
-            let opened = open_search_database(&path).map_err(schema_failure)?;
+            let opened = open_or_create_search_database(&path).map_err(schema_failure)?;
             state.db = Some(opened.db);
             Ok(IndexerEvent::Opened {
                 recreated: opened.recreated,

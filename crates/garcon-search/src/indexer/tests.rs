@@ -91,3 +91,86 @@ async fn reopening_during_a_yield_fences_both_ingest_and_stale_cleanup() {
         );
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_corrupt_delete_reports_its_own_failure_while_a_bystander_request_succeeds() {
+    let directory = tempfile::Builder::new()
+        .prefix("search-corrupt-")
+        .tempdir()
+        .unwrap();
+    let path = directory.path().join("index.sqlite");
+    let state = RefCell::new(Indexer::default());
+    let closed = CancellationToken::new();
+    let (send, mut replies) = mpsc::channel(8);
+    let command = |request_id, request| {
+        let identity = WorkerIdentity {
+            epoch: 1,
+            request_id,
+        };
+        Command {
+            identity,
+            request,
+            reply: Reply {
+                identity,
+                send: send.clone(),
+            },
+        }
+    };
+    for (request_id, request) in [
+        (1, IndexerRequest::Open(path.clone())),
+        (2, begin("view")),
+        (2, rows()),
+        (2, IndexerRequest::SyncFinish),
+    ] {
+        handle(&state, command(request_id, request), &closed).await;
+        assert!(replies.recv().await.unwrap().1.is_ok());
+    }
+    state
+        .borrow()
+        .db
+        .as_ref()
+        .unwrap()
+        .execute("UPDATE search_chunks SET body_zstd = X'00'", [])
+        .unwrap();
+    let pinned = rusqlite::Connection::open(&path).unwrap();
+    pinned.execute_batch("BEGIN").unwrap();
+    let snapshot: i64 = pinned
+        .query_row("SELECT COUNT(*) FROM search_chunks", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(snapshot, 1);
+
+    state.borrow_mut().duty_debt = Duration::from_secs(10);
+    let delete = IndexerRequest::DeleteChat {
+        chat_id: "0000000000000001".into(),
+    };
+    let mut delete = std::pin::pin!(handle(&state, command(3, delete), &closed));
+    tokio::select! { biased;
+        () = &mut delete => panic!("the delete did not reach its duty wait"),
+        () = ready(()) => {},
+    }
+    handle(&state, command(4, IndexerRequest::StatusSnapshot), &closed).await;
+    let (identity, status) = replies.recv().await.unwrap();
+    assert_eq!(identity.request_id, 4);
+    assert!(matches!(
+        status,
+        Ok(IndexerEvent::Status { counts }) if counts.indexed == 1
+    ));
+    assert!(!closed.is_cancelled());
+
+    delete.await;
+    let (identity, deleted) = replies.recv().await.unwrap();
+    assert_eq!(identity.request_id, 3);
+    assert!(matches!(
+        deleted,
+        Err(WorkerError::Failure(failure)) if failure.code == crate::schema::SEARCH_INDEX_CORRUPT
+    ));
+    assert!(!closed.is_cancelled());
+    assert!(!state.borrow().closing);
+    assert_eq!(
+        list_chat_states(state.borrow().db().unwrap())
+            .unwrap()
+            .len(),
+        1
+    );
+    pinned.execute_batch("COMMIT").unwrap();
+}

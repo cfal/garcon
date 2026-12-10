@@ -177,6 +177,11 @@ fn recreates_a_version_11_index_as_an_empty_version_12_index_on_open() {
         open_search_read_database(&path),
         Err(SearchSchemaError::InvalidSchema)
     ));
+    assert!(matches!(
+        open_or_create_search_database(&path),
+        Err(SearchSchemaError::InvalidSchema)
+    ));
+    assert!(file_contains(&path, "Quartz retained but failed"));
     let opened = open_search_database(&path).unwrap();
     assert!(opened.recreated);
     assert_eq!(
@@ -444,27 +449,26 @@ fn a_corrupt_or_oversized_body_is_a_typed_error_and_its_delete_rolls_back() {
         .unwrap()
         .db;
     let clock = ManualClock::new(CLOCK_MS);
-    index_chat(
-        &db,
-        &clock,
-        "corrupt",
-        "view",
-        &["corruptmarker #731 one", "corruptmarker two"],
-    );
+    let corrupt_bodies = [
+        "corruptmarker earlierrowmarker one",
+        "corruptmarker #731 two",
+        "corruptmarker laterrowmarker three",
+    ];
+    index_chat(&db, &clock, "corrupt", "view", &corrupt_bodies);
     index_chat(&db, &clock, "oversized", "view", &["oversizedmarker #731"]);
     let oversized = zstd::bulk::compress(&vec![b'x'; SEARCH_INGEST_ROW_MAX_BYTES + 1], 3).unwrap();
-    for (chat, blob) in [
-        ("corrupt", b"not a zstd frame".to_vec()),
-        ("oversized", oversized),
+    for (chat, ordinal, blob) in [
+        ("corrupt", 2, b"not a zstd frame".to_vec()),
+        ("oversized", 1, oversized),
     ] {
         db.execute(
-            "UPDATE search_chunks SET body_zstd = ? WHERE chat_id = ? AND ordinal = 1",
-            params![blob, chat],
+            "UPDATE search_chunks SET body_zstd = ? WHERE chat_id = ? AND ordinal = ?",
+            params![blob, chat, ordinal],
         )
         .unwrap();
     }
     for chat in ["corrupt", "oversized"] {
-        let allowed = [allowed(chat, "view", 2)];
+        let allowed = [allowed(chat, "view", 3)];
         for query in [format!("{chat}marker"), "#731".to_owned()] {
             assert!(
                 matches!(
@@ -500,13 +504,85 @@ fn a_corrupt_or_oversized_body_is_a_typed_error_and_its_delete_rolls_back() {
     assert!(db.is_autocommit());
     assert_eq!(count(&db, "SELECT COUNT(*) FROM search_chunks"), chunks);
     assert_eq!(list_state_chat_ids(&db).unwrap(), ["corrupt", "oversized"]);
-    assert_eq!(index_postings(&db, "corruptmarker"), 2);
-    assert_eq!(index_postings(&db, "oversizedmarker"), 1);
+    for (marker, postings) in [
+        ("corruptmarker", 3),
+        ("earlierrowmarker", 1),
+        ("laterrowmarker", 1),
+        ("oversizedmarker", 1),
+    ] {
+        assert_eq!(index_postings(&db, marker), postings, "{marker}");
+    }
     db.execute(
         "INSERT INTO search_chunks_fts(search_chunks_fts) VALUES ('integrity-check')",
         [],
     )
     .unwrap();
+    let restore = |chat: &str, ordinal: i64, body: &str| {
+        db.execute(
+            "UPDATE search_chunks SET body_zstd = ? WHERE chat_id = ? AND ordinal = ?",
+            params![
+                zstd::bulk::compress(body.as_bytes(), 3).unwrap(),
+                chat,
+                ordinal
+            ],
+        )
+        .unwrap();
+    };
+    restore("corrupt", 2, corrupt_bodies[1]);
+    restore("oversized", 1, "oversizedmarker #731");
+    assert_postings_match_rows(&db);
+    while !delete_chat_batch(&db, "corrupt", None).unwrap().done {}
+    assert_eq!(index_postings(&db, "corruptmarker"), 0);
+    assert_postings_match_rows(&db);
+}
+
+#[test]
+fn reusing_the_highest_chunk_id_after_its_delete_indexes_only_the_new_row() {
+    let directory = directory();
+    let db = open_search_database(&directory.path().join("index.sqlite"))
+        .unwrap()
+        .db;
+    let clock = ManualClock::new(CLOCK_MS);
+    index_chat(
+        &db,
+        &clock,
+        "kept",
+        "view",
+        &["keptrowmarker one", "keptrowmarker two"],
+    );
+    index_chat(&db, &clock, "highest", "view", &["highestidmarker"]);
+    let highest = count(&db, "SELECT MAX(id) FROM search_chunks");
+    assert_eq!(
+        count(
+            &db,
+            "SELECT id FROM search_chunks WHERE chat_id = 'highest'"
+        ),
+        highest
+    );
+    while !delete_chat_batch(&db, "highest", None).unwrap().done {}
+    index_chat(&db, &clock, "reused", "view", &["reusedidmarker"]);
+    assert_eq!(
+        count(&db, "SELECT id FROM search_chunks WHERE chat_id = 'reused'"),
+        highest
+    );
+    assert_eq!(index_postings(&db, "highestidmarker"), 0);
+    assert_eq!(
+        matching_rowids(&db, "search_chunks_fts", "reusedidmarker"),
+        [highest]
+    );
+    assert_eq!(index_postings(&db, "keptrowmarker"), 2);
+    assert_postings_match_rows(&db);
+    let allowed = [allowed("reused", "view", 1)];
+    assert!(
+        search(&db, "highestidmarker", &allowed)
+            .unwrap()
+            .results
+            .is_empty()
+    );
+    assert_eq!(
+        snippets(&search(&db, "reusedidmarker", &allowed).unwrap()),
+        [(1, "reusedidmarker")]
+    );
 }
 
 fn synthetic_tool_output(index: usize) -> String {

@@ -92,8 +92,6 @@ pub enum SearchError {
     Json(#[from] serde_json::Error),
     #[error(transparent)]
     ChunkBody(#[from] ChunkBodyError),
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
 }
 
 type Key = (String, String);
@@ -317,6 +315,14 @@ pub fn search_transcript_index_v1(
     db: &Connection,
     options: SearchIndexOptions<'_>,
 ) -> Result<SearchIndexResult, SearchError> {
+    search_transcript_index_with(db, options, &mut ChunkBodyDecoder::default())
+}
+
+pub(crate) fn search_transcript_index_with(
+    db: &Connection,
+    options: SearchIndexOptions<'_>,
+    decoder: &mut ChunkBodyDecoder,
+) -> Result<SearchIndexResult, SearchError> {
     let maximum_snippets = CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT as u64;
     let snippet_limit = clamp(options.snippet_limit, maximum_snippets, maximum_snippets) as usize;
     if options.mode == ChatSearchResultMode::Prefix {
@@ -352,10 +358,9 @@ pub fn search_transcript_index_v1(
     let results = if allowed.is_empty() || terms.is_empty() {
         Vec::new()
     } else {
-        let mut decoder = ChunkBodyDecoder::new()?;
         let matches = terms
             .iter()
-            .map(|term| term_matches(db, term, &mut decoder))
+            .map(|term| term_matches(db, term, decoder))
             .collect::<Result<Vec<_>, _>>()?;
         let ordered = coverage(&matches, &allowed, options.order);
         page.total = ordered.len() as u64;
@@ -371,7 +376,7 @@ pub fn search_transcript_index_v1(
             &terms,
             &matches,
             snippet_limit,
-            &mut decoder,
+            decoder,
         )?
     };
     Ok(SearchIndexResult {

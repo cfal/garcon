@@ -4,11 +4,11 @@ use zstd::zstd_safe::get_frame_content_size;
 use super::*;
 
 fn encode(body: &str) -> Vec<u8> {
-    ChunkBodyEncoder::new().unwrap().encode(body).unwrap()
+    ChunkBodyEncoder::default().encode(body).unwrap()
 }
 
 fn decode(blob: &[u8]) -> Result<String, ChunkBodyError> {
-    ChunkBodyDecoder::new().unwrap().decode(blob)
+    ChunkBodyDecoder::default().decode(blob)
 }
 
 #[test]
@@ -19,8 +19,9 @@ fn one_encoder_and_decoder_round_trip_every_body_in_a_batch() {
         "line\n\ttab\r\nnul\u{0}end",
         &"synthetic tool output line with repeated context\n".repeat(2_000),
     ];
-    let mut encoder = ChunkBodyEncoder::new().unwrap();
-    let mut decoder = ChunkBodyDecoder::new().unwrap();
+    let mut encoder = ChunkBodyEncoder::default();
+    let mut decoder = ChunkBodyDecoder::default();
+    assert!(encoder.0.is_none() && decoder.0.is_none());
     for body in bodies {
         let blob = encoder.encode(body).unwrap();
         assert_eq!(
@@ -30,6 +31,7 @@ fn one_encoder_and_decoder_round_trip_every_body_in_a_batch() {
         assert_eq!(decoder.decode(&blob).unwrap(), body);
         assert_eq!(decoder.decode_value(ValueRef::Blob(&blob)).unwrap(), body);
     }
+    assert!(encoder.0.is_some() && decoder.0.is_some());
     let repetitive = encoder.encode(bodies[3]).unwrap();
     assert!(repetitive.len() * 20 < bodies[3].len());
 }
@@ -50,10 +52,16 @@ fn a_damaged_or_truncated_frame_is_a_typed_error() {
         b"not a zstd frame",
         &[],
     ];
+    let mut decoder = ChunkBodyDecoder::default();
     for corrupt in frames {
-        let error = decode(corrupt).unwrap_err();
+        let error = decoder.decode(corrupt).unwrap_err();
+        assert!(matches!(error, ChunkBodyError::Invalid(_)));
         assert_eq!(error.to_string(), CHUNK_BODY_INVALID);
     }
+    assert_eq!(
+        decoder.decode(&blob).unwrap(),
+        "synthetic checksum protected body"
+    );
 }
 
 #[test]
@@ -72,7 +80,7 @@ fn rejects_non_utf8_empty_and_non_blob_bodies() {
     let invalid_utf8 = zstd::bulk::compress(&[0x66, 0xff, 0xfe, 0x66], 3).unwrap();
     assert!(decode(&invalid_utf8).is_err());
     assert!(decode(&encode("")).is_err());
-    let mut decoder = ChunkBodyDecoder::new().unwrap();
+    let mut decoder = ChunkBodyDecoder::default();
     for value in [
         ValueRef::Null,
         ValueRef::Integer(1),

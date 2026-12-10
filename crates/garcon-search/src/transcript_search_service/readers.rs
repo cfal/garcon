@@ -15,11 +15,15 @@ use crate::{
     query_frames::search_frames,
     query_latency_stats::QueryLatencySample,
     reader::{ReaderSlot, ReaderWorker, reader_slot},
+    schema::SEARCH_INDEX_CORRUPT,
     worker_protocol::{ReaderEvent, ReaderRequest, ReaderSearch},
     worker_supervisor::{Response, WorkerError},
 };
 
-use super::{SearchResult, SearchServiceError, TranscriptSearchService, milliseconds};
+use super::{
+    SearchResult, SearchServiceError, TranscriptSearchService, lifecycle::IndexRecreation,
+    milliseconds,
+};
 
 const MAX_QUEUED_READERS: usize = 4;
 
@@ -275,7 +279,18 @@ impl TranscriptSearchService {
                 self.warn_timeout(&request, admission, framing, executing.elapsed());
                 return Err(SearchServiceError::Timeout);
             }
-            Err(error) => return Err(error.into()),
+            Err(error) => {
+                let error = SearchServiceError::from(error);
+                if error.failure_code() == Some(SEARCH_INDEX_CORRUPT)
+                    && self.readers.slots[lease.index]
+                        .worker
+                        .current_worker()
+                        .is_some_and(|current| current.epoch() == lease.worker.epoch())
+                {
+                    self.request_recreation(IndexRecreation::ChunkBodyCorrupt);
+                }
+                return Err(error);
+            }
         };
         drop(lease);
         let ReaderEvent::SearchResult(result) = event else {

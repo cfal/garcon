@@ -17,6 +17,8 @@ pub use crate::rows::SEARCH_TIMESTAMP_MAX_BYTES;
 pub(crate) use chunk_body::{CHUNK_BODY_INVALID, ChunkBodyDecoder, ChunkBodyEncoder};
 
 pub const TRANSCRIPT_SEARCH_SCHEMA_VERSION: u32 = 12;
+pub const SEARCH_SCHEMA_INVALID: &str = "SEARCH_SCHEMA_INVALID";
+pub const SEARCH_INDEX_CORRUPT: &str = "SEARCH_INDEX_CORRUPT";
 pub const SEARCH_INGEST_TXN_MAX_ROWS: usize = 256;
 pub const SEARCH_INGEST_TXN_MAX_BYTES: usize = 1_048_576;
 pub const SEARCH_INGEST_ROW_MAX_BYTES: usize = 1_048_576;
@@ -43,7 +45,7 @@ pub struct SearchDatabase {
 
 #[derive(Debug, Error)]
 pub enum SearchSchemaError {
-    #[error("SEARCH_SCHEMA_INVALID")]
+    #[error("{}", SEARCH_SCHEMA_INVALID)]
     InvalidSchema,
     #[error("SEARCH_IDENTIFIER_INVALID")]
     InvalidIdentifier,
@@ -63,7 +65,7 @@ pub enum SearchSchemaError {
     InvalidRow,
     #[error("INVALID_SEARCH_ERROR_CODE")]
     InvalidErrorCode,
-    #[error("SEARCH_INDEX_CORRUPT")]
+    #[error("{}", SEARCH_INDEX_CORRUPT)]
     IndexCorrupt,
     #[error(transparent)]
     Sql(#[from] rusqlite::Error),

@@ -13,41 +13,50 @@ const CHUNK_BODY_ZSTD_LEVEL: i32 = 3;
 pub(crate) const CHUNK_BODY_INVALID: &str = "SEARCH_CHUNK_BODY_INVALID";
 
 #[derive(Debug, Error)]
-#[error("{}", CHUNK_BODY_INVALID)]
-pub struct ChunkBodyError(#[source] io::Error);
+pub enum ChunkBodyError {
+    #[error("{}", CHUNK_BODY_INVALID)]
+    Invalid(#[source] io::Error),
+    #[error(transparent)]
+    Codec(io::Error),
+}
 
 impl ChunkBodyError {
     fn invalid_data(source: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
-        Self(io::Error::new(io::ErrorKind::InvalidData, source))
+        Self::Invalid(io::Error::new(io::ErrorKind::InvalidData, source))
     }
 }
 
-pub(crate) struct ChunkBodyEncoder(Compressor<'static>);
+#[derive(Default)]
+pub(crate) struct ChunkBodyEncoder(Option<Compressor<'static>>);
 
 impl ChunkBodyEncoder {
-    pub(crate) fn new() -> io::Result<Self> {
-        let mut compressor = Compressor::new(CHUNK_BODY_ZSTD_LEVEL)?;
-        compressor.include_checksum(true)?;
-        Ok(Self(compressor))
-    }
-
     pub(crate) fn encode(&mut self, body: &str) -> io::Result<Vec<u8>> {
-        self.0.compress(body.as_bytes())
+        let mut compressor = match self.0.take() {
+            Some(compressor) => compressor,
+            None => {
+                let mut compressor = Compressor::new(CHUNK_BODY_ZSTD_LEVEL)?;
+                compressor.include_checksum(true)?;
+                compressor
+            }
+        };
+        let encoded = compressor.compress(body.as_bytes());
+        self.0 = Some(compressor);
+        encoded
     }
 }
 
-pub(crate) struct ChunkBodyDecoder(Decompressor<'static>);
+#[derive(Default)]
+pub(crate) struct ChunkBodyDecoder(Option<Decompressor<'static>>);
 
 impl ChunkBodyDecoder {
-    pub(crate) fn new() -> io::Result<Self> {
-        Decompressor::new().map(Self)
-    }
-
     pub(crate) fn decode(&mut self, blob: &[u8]) -> Result<String, ChunkBodyError> {
-        let bytes = self
-            .0
-            .decompress(blob, SEARCH_INGEST_ROW_MAX_BYTES)
-            .map_err(ChunkBodyError)?;
+        let mut decompressor = match self.0.take() {
+            Some(decompressor) => decompressor,
+            None => Decompressor::new().map_err(ChunkBodyError::Codec)?,
+        };
+        let decompressed = decompressor.decompress(blob, SEARCH_INGEST_ROW_MAX_BYTES);
+        self.0 = Some(decompressor);
+        let bytes = decompressed.map_err(ChunkBodyError::Invalid)?;
         if bytes.is_empty() {
             return Err(ChunkBodyError::invalid_data("empty chunk body"));
         }

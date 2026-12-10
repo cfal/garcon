@@ -74,6 +74,19 @@ pub enum SearchServiceError {
     Source(Box<dyn Error>),
 }
 
+impl SearchServiceError {
+    fn failure_code(&self) -> Option<&str> {
+        match self {
+            Self::Failure(failure)
+            | Self::Worker(WorkerError::Failure(failure))
+            | Self::Slot(WorkerSlotError::Worker(WorkerError::Failure(failure))) => {
+                Some(&failure.code)
+            }
+            _ => None,
+        }
+    }
+}
+
 pub struct TranscriptSearchServiceOptions {
     pub workspace_directory: PathBuf,
     pub logger: Rc<dyn AgentLogger>,
@@ -98,6 +111,7 @@ pub struct TranscriptSearchService {
     latency: RefCell<QueryLatencyStats>,
     last_log: RefCell<HashMap<&'static str, Instant>>,
     resync_handler: RefCell<Option<ResyncHandler>>,
+    recreation_pending: Cell<bool>,
 }
 
 impl TranscriptSearchService {
@@ -125,6 +139,7 @@ impl TranscriptSearchService {
             latency: RefCell::new(QueryLatencyStats::default()),
             last_log: RefCell::new(HashMap::new()),
             resync_handler: RefCell::new(None),
+            recreation_pending: Cell::new(false),
         })
     }
 

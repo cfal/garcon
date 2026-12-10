@@ -119,7 +119,7 @@ pub fn configure_connection(db: &Connection) -> SearchSchemaResult<()> {
 }
 
 fn register_chunk_body_function(db: &Connection) -> SearchSchemaResult<()> {
-    let decoder = RefCell::new(ChunkBodyDecoder::new()?);
+    let decoder = RefCell::new(ChunkBodyDecoder::default());
     db.create_scalar_function(
         SEARCH_CHUNK_BODY_FUNCTION,
         1,
@@ -135,11 +135,6 @@ fn register_chunk_body_function(db: &Connection) -> SearchSchemaResult<()> {
                 .map_err(|error| rusqlite::Error::UserFunctionError(Box::new(error)))
         },
     )?;
-    Ok(())
-}
-
-pub fn invalidate_search_database(db: &Connection) -> SearchSchemaResult<()> {
-    db.pragma_update(None, "user_version", 0)?;
     Ok(())
 }
 
@@ -255,8 +250,8 @@ fn ignore_missing(result: std::io::Result<()>) -> std::io::Result<()> {
     }
 }
 
-fn unlink_database_files(path: &Path) -> SearchSchemaResult<()> {
-    for file in database_files(path) {
+pub fn remove_search_database(db_path: &Path) -> std::io::Result<()> {
+    for file in database_files(db_path) {
         ignore_missing(fs::remove_file(file))?;
     }
     Ok(())
@@ -283,7 +278,17 @@ fn create_fresh_database(db_path: &Path) -> SearchSchemaResult<SearchDatabase> {
 }
 
 pub fn open_search_database(db_path: &Path) -> SearchSchemaResult<SearchDatabase> {
-    let mut directory = private_file::directory_builder();
+    match open_or_create_search_database(db_path) {
+        Err(SearchSchemaError::InvalidSchema) => {
+            remove_search_database(db_path)?;
+            create_fresh_database(db_path)
+        }
+        opened => opened,
+    }
+}
+
+pub fn open_or_create_search_database(db_path: &Path) -> SearchSchemaResult<SearchDatabase> {
+    let mut directory = fs::DirBuilder::new();
     directory.recursive(true);
     let parent = db_path
         .parent()
@@ -303,15 +308,12 @@ pub fn open_search_database(db_path: &Path) -> SearchSchemaResult<SearchDatabase
         protect_database_files(db_path)?;
         Ok(db)
     };
-    if let Ok(db) = open_existing() {
-        return Ok(SearchDatabase {
-            db,
-            db_path: db_path.to_owned(),
-            recreated: false,
-        });
-    }
-    unlink_database_files(db_path)?;
-    create_fresh_database(db_path)
+    let db = open_existing().map_err(|_| SearchSchemaError::InvalidSchema)?;
+    Ok(SearchDatabase {
+        db,
+        db_path: db_path.to_owned(),
+        recreated: false,
+    })
 }
 
 pub fn open_search_read_database(db_path: &Path) -> SearchSchemaResult<Connection> {
