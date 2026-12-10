@@ -1,0 +1,82 @@
+use std::{path::PathBuf, rc::Rc};
+
+use futures::future::LocalBoxFuture;
+use garcon_base::panic_containment::contain_future;
+
+use crate::{blocking_store::CloseOutcome, sqlite_operations::LedgerResult};
+
+use super::{LedgerKey, TranscriptLedgerStore, residency::CheckoutReason};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MigrationCustodyEffect {
+    Unchanged,
+    Replaced,
+    AuthorityChanged,
+}
+
+pub(crate) type CustodyWork<T> =
+    Box<dyn FnOnce() -> LocalBoxFuture<'static, (T, MigrationCustodyEffect)>>;
+
+impl TranscriptLedgerStore {
+    pub(crate) fn ledger_chat_directory(&self, chat_id: &str) -> PathBuf {
+        PathBuf::from(&self.state.borrow().connections.root_directory).join(chat_id)
+    }
+
+    pub(crate) fn ledger_root_directory(&self) -> PathBuf {
+        PathBuf::from(&self.state.borrow().connections.root_directory)
+    }
+
+    pub(crate) fn is_chat_idle_for_migration(&self, key: &LedgerKey) -> bool {
+        self.is_idle_for_migration(key)
+    }
+
+    pub(crate) async fn with_migration_custody<T: 'static>(
+        self: &Rc<Self>,
+        key: &LedgerKey,
+        work: CustodyWork<T>,
+    ) -> LedgerResult<T> {
+        let opener = self.opener();
+        let ticket = self.begin_checkout(key, CheckoutReason::Migrate)?;
+        let store = self.clone();
+        let key = key.clone();
+        self.lifecycle_tasks()
+            .spawn_local(async move {
+                let _passive = store.retire_passive_checkpoints(key.chat_id()).await;
+                let _readers = store.retire_activity_readers(key.chat_id()).await;
+                let (ticket, entry) = store.take_reserved_writer(ticket).await?;
+                let closed = match entry {
+                    Some(entry) => {
+                        match opener.close_off_loop(key.clone(), entry).outcome().await {
+                            outcome @ (CloseOutcome::Closed
+                            | CloseOutcome::ClosedCheckpointFailed(_)) => Some(outcome),
+                            outcome => {
+                                return Err(store
+                                    .finish_close(&ticket, Some(outcome))
+                                    .err()
+                                    .unwrap_or_else(|| {
+                                        "Ledger writer did not close for migration".into()
+                                    }));
+                            }
+                        }
+                    }
+                    None => None,
+                };
+                match contain_future("ledger.migration.custody", work()).await {
+                    Ok((value, effect)) => {
+                        store.finish_migration_custody(&ticket, closed, effect)?;
+                        Ok(value)
+                    }
+                    Err(report) => {
+                        report.log(&*super::LOGGER, "Ledger migration custody panicked");
+                        store.finish_migration_custody(
+                            &ticket,
+                            closed,
+                            MigrationCustodyEffect::Unchanged,
+                        )?;
+                        Err("Ledger migration custody panicked".into())
+                    }
+                }
+            })
+            .await?
+    }
+}

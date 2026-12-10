@@ -392,6 +392,33 @@ fn scan_run_outcome(
     }
 }
 
+pub(crate) fn run_outcome_before(
+    db: &Connection,
+    format: LedgerFormat,
+    view_id: &str,
+    before_ordinal: u64,
+) -> LedgerResult<Option<ChatRunOutcome>> {
+    let outcome = if format == LedgerFormat::V4 {
+        read_marked_run_outcome(db, view_id, before_ordinal)
+    } else {
+        let mut before = before_ordinal;
+        loop {
+            match read_outcome_page(db, view_id, before) {
+                Ok(OutcomePage::More(cursor)) => before = cursor,
+                Ok(OutcomePage::Done(outcome)) => break Ok(outcome),
+                Err(error) => break Err(error),
+            }
+        }
+    };
+    outcome.map_err(|error| match error {
+        ReadOutcomeError::Sqlite(error) => Box::new(SqliteError::new(error)) as Box<dyn Error>,
+        ReadOutcomeError::Undecodable => Box::new(crate::errors::UndecodableLedgerRowError {
+            cause: crate::errors::LedgerCodecError::Type(error.to_string()),
+        }),
+        ReadOutcomeError::Replaced => Box::new(error),
+    })
+}
+
 fn read_marked_run_outcome(
     db: &Connection,
     view_id: &str,

@@ -25,7 +25,7 @@ pub(in crate::store) enum CheckoutReason {
     Delete,
     HandoffFull,
     StageBatch,
-    Maintain,
+    Migrate,
 }
 
 impl CheckoutReason {
@@ -678,6 +678,44 @@ impl TranscriptLedgerStore {
         }
         residency.signal();
         result
+    }
+
+    pub(in crate::store) fn finish_migration_custody(
+        &self,
+        ticket: &CheckoutTicket,
+        outcome: Option<CloseOutcome>,
+        effect: crate::store::MigrationCustodyEffect,
+    ) -> LedgerResult<()> {
+        use crate::store::MigrationCustodyEffect as Effect;
+        let result = self.finish_close(ticket, outcome);
+        if effect != Effect::Unchanged {
+            let mut state = self.state.borrow_mut();
+            let cache = &mut state.connections;
+            cache.open_failures.shift_remove(ticket.key.chat_id());
+            if effect == Effect::AuthorityChanged
+                && let Ok(slot) = cache.residency.slot_mut(&ticket.key)
+            {
+                slot.mirror = ViewMirror::Unprobed;
+            }
+            cache.residency.signal();
+        }
+        result
+    }
+
+    pub(in crate::store) fn is_idle_for_migration(&self, key: &LedgerKey) -> bool {
+        let state = self.state.borrow();
+        let residency = &state.connections.residency;
+        residency.require_admitting().is_ok()
+            && residency.slot(key).is_ok_and(|slot| {
+                slot.require_live().is_ok()
+                    && slot.checkout.is_none()
+                    && slot.opening.is_none()
+                    && slot.pending_rejected_open().is_none()
+                    && slot
+                        .pins
+                        .as_ref()
+                        .is_none_or(|pins| pins.count.get() == 0 && pins.pending.get() == 0)
+            })
     }
 
     pub(in crate::store) fn finish_delete(

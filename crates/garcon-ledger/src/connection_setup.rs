@@ -392,24 +392,7 @@ pub(crate) fn check_legacy_schema(db: &Connection) -> LedgerResult<i64> {
     Ok(version)
 }
 
-fn configure_legacy_reader(db: &Connection) -> rusqlite::Result<()> {
-    db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT)?;
-    db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
-        .map(|_| ())
-}
-
-fn upgrade_legacy_indexes(path: &str, version: i64) -> LedgerResult<()> {
-    let db = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(as_error)?;
-    db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT).map_err(as_error)?;
-    migrate_schema(&db, version)?;
-    db.close().map_err(|(_, error)| as_error(error))
-}
-
-fn migrate_schema(db: &Connection, version: i64) -> LedgerResult<()> {
+pub(crate) fn migrate_schema(db: &Connection, version: i64) -> LedgerResult<()> {
     run_transaction(db, || {
         if version < 2 {
             db.execute_batch(TICKET_OUTCOME_INDEX_SQL)

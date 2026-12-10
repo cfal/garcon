@@ -91,6 +91,7 @@ impl TranscriptLedgerStore {
         let opener = self.opener();
         let chat = key.chat_id().to_owned();
         validate_chat_directory_name(&chat)?;
+        self.release_legacy_upgrade(&chat).await;
         let root = PathBuf::from(&self.state.borrow().connections.root_directory);
         let ticket = self.begin_checkout(key, CheckoutReason::Delete)?;
         let (store, key) = (self.clone(), key.clone());

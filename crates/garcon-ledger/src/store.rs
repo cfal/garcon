@@ -54,7 +54,7 @@ mod cleanup;
 mod close_fault;
 mod handoff_checkpoint;
 mod legacy_upgrade;
-mod maintenance;
+mod migration_custody;
 mod passive_checkpoint;
 mod read_pages;
 mod residency;
@@ -63,11 +63,13 @@ mod retirement;
 mod storage_gate_support;
 #[cfg(any(test, feature = "test-support"))]
 mod test_fixtures;
+pub(crate) use activity::run_outcome_before;
 pub use anchors::{TranscriptReadSignal, TranscriptWatermark};
 pub use bulk::{ManagedStagedView, StageViewInput};
 #[cfg(any(test, feature = "test-support"))]
 pub use close_fault::HeldWriterStatement;
 pub use legacy_upgrade::LegacyLedgerUpgrade;
+pub(crate) use migration_custody::{CustodyWork, MigrationCustodyEffect};
 pub use residency::{LedgerAdmissionError, LedgerKey, LedgerPin, ProbeFailure, ProspectiveLedger};
 
 #[inline]

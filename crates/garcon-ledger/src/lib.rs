@@ -22,6 +22,7 @@ pub mod input_submission;
 pub mod ledger_inspection;
 pub mod ledger_v4;
 pub mod legacy_reader;
+pub mod migration;
 mod native_activity_query;
 pub mod native_history_seed;
 mod off_loop_connection;
