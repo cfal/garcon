@@ -42,6 +42,7 @@ const TABLE_COLUMNS: [&str; 6] = [
 ];
 const MODEL_CACHE_TTL_MS: i64 = 5 * 60 * 1000;
 const DISCOVERY_TIMEOUT_MS: u64 = 20_000;
+const DISCOVERY_RETRY_DELAYS_MS: [u64; 3] = [0, 75, 250];
 const FAILURE_COOLDOWN_MS: i64 = 15_000;
 const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 const DISCOVERY: &str = "discovery";
@@ -301,7 +302,6 @@ enum DiscoveryOutcome {
 }
 
 struct State {
-    config: Rc<PiConfig>,
     clock: Rc<dyn Clock>,
     discover: Rc<DiscoverModels>,
     cache: RefCell<Option<(i64, Vec<AgentModelOption>)>>,
@@ -315,7 +315,6 @@ pub struct PiModelCatalogService(Rc<State>);
 impl PiModelCatalogService {
     pub fn new(config: Rc<PiConfig>) -> Self {
         Self::with_discover(
-            config.clone(),
             Rc::new(SystemClock),
             Rc::new(move |signal| {
                 let config = config.clone();
@@ -325,13 +324,8 @@ impl PiModelCatalogService {
         )
     }
 
-    pub fn with_discover(
-        config: Rc<PiConfig>,
-        clock: Rc<dyn Clock>,
-        discover: Rc<DiscoverModels>,
-    ) -> Self {
+    pub fn with_discover(clock: Rc<dyn Clock>, discover: Rc<DiscoverModels>) -> Self {
         Self(Rc::new(State {
-            config,
             clock,
             discover,
             cache: RefCell::default(),
@@ -436,14 +430,9 @@ impl State {
         lifetime: &CancellationToken,
         timed_out: &Cell<bool>,
     ) -> DiscoveryOutcome {
-        let delays = match self.config.is_test_environment() {
-            Ok(true) => [0, 0, 0],
-            Ok(false) => [0, 75, 250],
-            Err(error) => return self.unavailable(error.to_string(), true),
-        };
         let mut last_error = "undefined".to_owned();
         let mut missing = false;
-        for delay in delays {
+        for delay in DISCOVERY_RETRY_DELAYS_MS {
             if delay > 0 {
                 tokio::select! {
                     _ = signal.cancelled() => (),
